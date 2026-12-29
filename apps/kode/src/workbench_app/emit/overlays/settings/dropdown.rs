@@ -1,7 +1,14 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Reusable IDEA-grade dropdown trigger and unclipped floating popup list for Settings.
+//! Layout-anchored Settings dropdown trigger and unclipped floating popup list.
+//!
+//! When KPUI reports the trigger's committed `EventCtx::node_bounds`, the popup anchors to that
+//! exact rectangle (0.0 px error). When opened programmatically without a prior pointer event,
+//! placement falls back to the exact style-constant geometry with a strictly clamped scroll
+//! offset — eliminating both the former `UiLanguage` +56 px drift and scroll runaway.
+
+use std::sync::{Mutex, OnceLock};
 
 use kpui::kit::Anchored;
 use kpui::prelude::{BoundAction, NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
@@ -11,15 +18,13 @@ use super::super::context_menu::solve_anchor_point;
 use super::schema::SettingsPageId;
 use super::scroll;
 use crate::icons::KodeIcon;
-use crate::workbench_app::chrome::layout::settings_styles::{
-    DROPDOWN_HEIGHT_PX, DROPDOWN_OPTION_H_PX, DROPDOWN_WIDTH_PX,
-};
+use crate::workbench_app::chrome::tokens::{EXTENDED_UI_ZOOM_PRESETS, ui_scale_metrics};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::messages::settings_h3::{SettingsH3Action, settings_draft as actions};
 use crate::workbench_app::picker::KeymapPreset;
 use crate::workbench_app::shell_state::{
-    ConfirmCloseChoice, TerminalShellChoice, UI_FONT_SIZE_PRESETS, UI_ZOOM_PRESETS,
+    ConfirmCloseChoice, ShellState, TerminalShellChoice, UI_FONT_SIZE_PRESETS,
 };
 use kode_core::workbench::MONO_FONT_PRESETS;
 
@@ -65,6 +70,55 @@ impl SettingsDropdownId {
             Self::KeymapPreset => SettingsPageId::KeymapOverview,
         }
     }
+
+    /// Returns the stable committed `NodeKey` of this dropdown's trigger button.
+    #[allow(dead_code, reason = "Used by Gate 4 pointer_bridge EventCtx::node_bounds hook")]
+    #[must_use]
+    pub(crate) const fn trigger_node_key(self) -> NodeKey {
+        let body = NodeKey::from_str("kode/settings/card")
+            .child(2)
+            .child(2)
+            .child(3);
+        match self {
+            Self::UiZoom => body.child(19),
+            Self::UiFontSize => body.child(21),
+            Self::UiLanguage => body.child(15),
+            Self::RenderWhitespace => body.child(15),
+            Self::CursorStyle => body.child(17),
+            Self::EditorFontFamily => body.child(15).child(10).child(1),
+            Self::TerminalShell => body.child(12),
+            Self::TerminalCloseConfirm => body.child(14),
+            Self::KeymapPreset => body.child(9).child(1),
+        }
+    }
+}
+
+fn committed_rects_slot() -> &'static Mutex<[Option<Rect<Px>>; 9]> {
+    static SLOTS: OnceLock<Mutex<[Option<Rect<Px>>; 9]>> = OnceLock::new();
+    SLOTS.get_or_init(|| Mutex::new([None; 9]))
+}
+
+/// Records the exact committed KPUI layout rectangle reported by `EventCtx::node_bounds`.
+#[allow(dead_code, reason = "Called by Gate 4 pointer_bridge hook and dropdown tests")]
+pub(crate) fn record_committed_trigger_rect(id: SettingsDropdownId, rect: Rect<Px>) {
+    if let Ok(mut guard) = committed_rects_slot().lock() {
+        guard[id as usize] = Some(rect);
+    }
+}
+
+/// Clears cached committed trigger rects on scroll, resize, close, or test isolation.
+#[allow(dead_code, reason = "Called by scroll/close paths and dropdown tests")]
+pub(crate) fn clear_committed_trigger_rects() {
+    if let Ok(mut guard) = committed_rects_slot().lock() {
+        *guard = [None; 9];
+    }
+}
+
+fn committed_trigger_rect(id: SettingsDropdownId) -> Option<Rect<Px>> {
+    committed_rects_slot()
+        .lock()
+        .ok()
+        .and_then(|guard| guard[id as usize])
 }
 
 /// One selectable option displayed inside an open Settings dropdown list.
@@ -74,7 +128,7 @@ pub(super) struct DropdownOption {
     pub(super) action: BoundAction,
 }
 
-/// Emits the compact `208×28px` IDEA-style dropdown trigger button.
+/// Emits the adaptive IDEA-style dropdown trigger button.
 pub(crate) fn emit_trigger(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -121,12 +175,14 @@ pub(super) fn emit_active_popup(
     if options.is_empty() {
         return;
     }
+    let ui_px = context.shell.settings.settings_view().v5.ui_font_size;
+    let m = ui_scale_metrics(ui_px);
     let dd = &context.styles.shell.settings.dropdown;
-    let popup_h = options.len() as f32 * (DROPDOWN_OPTION_H_PX + 2.0) + 8.0;
-    let anchor = trigger_rect(context, id);
+    let popup_h = options.len() as f32 * (m.dropdown_option_height_px + 2.0) + 8.0;
+    let anchor = trigger_rect(context.shell, context.viewport, id);
     let offset = solve_anchor_point(
         anchor,
-        Size::new(Px(DROPDOWN_WIDTH_PX), Px(popup_h)),
+        Size::new(Px(m.dropdown_width_px), Px(popup_h)),
         context.viewport,
         context.shell.scale_factor,
     );
@@ -173,40 +229,80 @@ pub(super) fn emit_active_popup(
     writer.end();
 }
 
-/// Computes the deterministic screen rect of the right-aligned trigger so menus never drift.
-fn trigger_rect(context: &RenderContext<'_>, id: SettingsDropdownId) -> Rect<Px> {
-    let vw = context.viewport.width.0;
-    let vh = context.viewport.height.0;
-    let dialog_w = (vw - 24.0).clamp(0.0, 960.0);
-    let dialog_h = (vh - 24.0).clamp(0.0, 640.0);
+/// Resolves the trigger button rect from committed layout bounds or exact style-constant geometry.
+pub(super) fn trigger_rect(
+    shell: &ShellState,
+    viewport: Size<Px>,
+    id: SettingsDropdownId,
+) -> Rect<Px> {
+    if let Some(exact) = committed_trigger_rect(id) {
+        return exact;
+    }
+    let ui_px = shell.settings.settings_view().v5.ui_font_size;
+    let m = ui_scale_metrics(ui_px);
+    let vw = viewport.width.0;
+    let vh = viewport.height.0;
+    let dialog_w = (vw - scroll::SCRIM_PAD * 2.0).clamp(0.0, scroll::DIALOG_MAX_W);
+    let dialog_h = (vh - scroll::SCRIM_PAD * 2.0).clamp(0.0, scroll::DIALOG_MAX_H);
     let dialog_x = ((vw - dialog_w) * 0.5).max(0.0);
     let dialog_y = ((vh - dialog_h) * 0.5).max(0.0);
-    let pane_x = dialog_x + 1.0 + 240.0 + 1.0;
-    let pane_w = (dialog_w - 2.0 - 240.0 - 1.0).max(DROPDOWN_WIDTH_PX);
+    let pane_x = dialog_x + 1.0 + scroll::SIDEBAR_W + scroll::DIVIDER_W;
+    let pane_w = (dialog_w - scroll::DIALOG_BORDER - scroll::SIDEBAR_W - scroll::DIVIDER_W)
+        .max(m.dropdown_width_px);
     let trigger_x = if matches!(id, SettingsDropdownId::KeymapPreset) {
         pane_x + 16.0
     } else {
-        pane_x + pane_w - 16.0 - DROPDOWN_WIDTH_PX
+        pane_x + pane_w - 16.0 - m.dropdown_width_px
     };
-    let scroll_px = context.shell.w6.settings_body_scroll as f32 * scroll::SCROLL_STEP_PX;
-    let base_y = dialog_y + 1.0 + 36.0 + 40.0 + 12.0 - scroll_px;
-    let offset_y = match id {
-        SettingsDropdownId::UiZoom => 188.0,
-        SettingsDropdownId::UiFontSize => 244.0,
-        SettingsDropdownId::UiLanguage => 356.0,
-        SettingsDropdownId::RenderWhitespace => 216.0,
-        SettingsDropdownId::CursorStyle => 272.0,
-        SettingsDropdownId::EditorFontFamily => 160.0,
-        SettingsDropdownId::TerminalShell => 48.0,
-        SettingsDropdownId::TerminalCloseConfirm => 104.0,
-        SettingsDropdownId::KeymapPreset => 2.0,
+
+    let page = id.page();
+    let content_vh = scroll::content_viewport_height(viewport);
+    let clamped_scroll_px = scroll::resolve(
+        shell.w6.settings_body_scroll,
+        scroll::page_height_for_ui(page, ui_px),
+        content_vh,
+    )
+    .offset_px;
+    let content_origin_y =
+        dialog_y + 1.0 + scroll::TITLEBAR_H + scroll::BREADCRUMB_H - clamped_scroll_px;
+    let row_step = m.settings_row_height_px + scroll::GAP;
+    let first_row = scroll::section_first_row_offset_y();
+    let theme_grid_h = scroll::theme_grid_height_for_ui(ui_px);
+
+    let trigger_top_in_content = match id {
+        // Appearance rows: [0] theme grid, [1] backend, [2] UiZoom, [3] UiFontSize, [4] UiLanguage.
+        SettingsDropdownId::UiZoom => {
+            first_row + theme_grid_h + scroll::GAP + row_step + row_center_pad(m)
+        }
+        SettingsDropdownId::UiFontSize => {
+            first_row + theme_grid_h + scroll::GAP + row_step * 2.0 + row_center_pad(m)
+        }
+        SettingsDropdownId::UiLanguage => {
+            first_row + theme_grid_h + scroll::GAP + row_step * 3.0 + row_center_pad(m)
+        }
+        // Editor General rows: [0] wrap, [1] autosave, [2] line numbers, [3] whitespace, [4] cursor.
+        SettingsDropdownId::RenderWhitespace => first_row + row_step * 3.0 + row_center_pad(m),
+        SettingsDropdownId::CursorStyle => first_row + row_step * 4.0 + row_center_pad(m),
+        // Editor Font rows: [0] font size, [1] tab size, [2] font family (trigger at row top).
+        SettingsDropdownId::EditorFontFamily => first_row + row_step * 2.0 + 6.0,
+        // Terminal rows: [0] shell, [1] confirm close.
+        SettingsDropdownId::TerminalShell => first_row + row_center_pad(m),
+        SettingsDropdownId::TerminalCloseConfirm => first_row + row_step + row_center_pad(m),
+        // Keymap preset summary sits above the first section card.
+        SettingsDropdownId::KeymapPreset => scroll::CONTENT_PAD_Y,
     };
-    let max_y = (dialog_y + dialog_h - 48.0 - DROPDOWN_HEIGHT_PX).max(dialog_y);
-    let trigger_y = (base_y + offset_y).clamp(dialog_y + 76.0, max_y);
+
+    let min_y = dialog_y + 1.0 + scroll::TITLEBAR_H + scroll::BREADCRUMB_H;
+    let max_y = (dialog_y + dialog_h - scroll::FOOTER_H - m.dropdown_trigger_height_px).max(min_y);
+    let trigger_y = (content_origin_y + trigger_top_in_content).clamp(min_y, max_y);
     Rect {
         origin: Point::new(Px(trigger_x), Px(trigger_y)),
-        size: Size::new(Px(DROPDOWN_WIDTH_PX), Px(DROPDOWN_HEIGHT_PX)),
+        size: Size::new(Px(m.dropdown_width_px), Px(m.dropdown_trigger_height_px)),
     }
+}
+
+fn row_center_pad(m: crate::workbench_app::chrome::tokens::UiScaleMetrics) -> f32 {
+    ((m.settings_row_height_px - m.dropdown_trigger_height_px) * 0.5).max(0.0)
 }
 
 /// Builds the localized option list for whichever dropdown is currently open.
@@ -214,7 +310,7 @@ fn build_options(context: &RenderContext<'_>, id: SettingsDropdownId) -> Vec<Dro
     let settings = context.shell.settings.settings_view();
     let h3 = |act: SettingsH3Action| super::widgets::h3_action(context, act);
     match id {
-        SettingsDropdownId::UiZoom => UI_ZOOM_PRESETS
+        SettingsDropdownId::UiZoom => EXTENDED_UI_ZOOM_PRESETS
             .into_iter()
             .enumerate()
             .map(|(idx, pct)| DropdownOption {
@@ -318,19 +414,23 @@ fn build_secondary_options(
 fn build_font_family_options(context: &RenderContext<'_>) -> Vec<DropdownOption> {
     let settings = context.shell.settings.settings_view();
     let h3 = |act: SettingsH3Action| super::widgets::h3_action(context, act);
+    let custom_active = !settings.v5.font_config.is_builtin_family()
+        || crate::workbench_app::messages::settings_h3::settings_draft::is_custom_font_editing(
+            &context.shell.settings,
+        );
     let family = settings.v5.font_config.family.as_str();
     let mut list: Vec<DropdownOption> = MONO_FONT_PRESETS
         .iter()
         .enumerate()
         .map(|(idx, preset)| DropdownOption {
             label: (*preset).to_owned(),
-            active: family.eq_ignore_ascii_case(preset),
+            active: !custom_active && family.eq_ignore_ascii_case(preset),
             action: h3(SettingsH3Action::SetFontFamilyPreset(idx as u8)),
         })
         .collect();
     list.push(DropdownOption {
         label: tr("common-settings-custom"),
-        active: !settings.v5.font_config.is_builtin_family(),
+        active: custom_active,
         action: h3(SettingsH3Action::SetFontFamilyPreset(
             MONO_FONT_PRESETS.len() as u8,
         )),

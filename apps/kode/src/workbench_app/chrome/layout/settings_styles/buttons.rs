@@ -105,42 +105,54 @@ impl PillSpec {
         self
     }
 
-    /// Applies IDEA footer minimum width and dock surface fill.
-    const fn with_footer(mut self, colors: ThemeColors) -> Self {
+    /// Applies IDEA footer minimum width scaled for the active UI font size.
+    fn with_footer(mut self, colors: ThemeColors, ui_font_size: u8) -> Self {
         self.pad_x = 14.0;
-        self.min_width = Some(Px(72.0));
+        self.min_width = Some(Px(super::super::super::tokens::scaled_button_width(
+            72.0,
+            ui_font_size,
+        )));
         self.bg = colors.dock;
         self
     }
 }
 
-/// Registers every Settings button with intrinsic width so labels never clip in EN or ZH.
-pub(super) fn register(
+/// Registers Settings buttons scaled to `metrics` (`12..=16 px`) so larger fonts never clip.
+pub(super) fn register_for_metrics(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    metrics: super::super::super::tokens::UiScaleMetrics,
 ) -> Result<ButtonStyles, RegisterError> {
-    let segment = PillSpec::base(24.0, 12.0, colors).with_transparent(colors, colors.text_body);
-    let segment_active = PillSpec::base(24.0, 12.0, colors).with_accent(colors);
-    let action = PillSpec::base(28.0, 12.0, colors);
-    let action_primary = PillSpec::base(28.0, 12.0, colors).with_accent(colors);
-    let action_disabled = PillSpec::base(28.0, 12.0, colors).with_disabled(colors);
+    let seg_h = metrics.settings_segment_height_px;
+    let btn_h = metrics.settings_button_height_px;
+    let font_px = if metrics.ui_font_px == 13 {
+        FONT_STATUS
+    } else {
+        Px(f32::from(metrics.ui_font_px))
+    };
+    let segment = PillSpec::base(seg_h, 12.0, colors).with_transparent(colors, colors.text_body);
+    let segment_active = PillSpec::base(seg_h, 12.0, colors).with_accent(colors);
+    let action = PillSpec::base(btn_h, 12.0, colors);
+    let action_primary = PillSpec::base(btn_h, 12.0, colors).with_accent(colors);
+    let action_disabled = PillSpec::base(btn_h, 12.0, colors).with_disabled(colors);
     let footer_link =
-        PillSpec::base(28.0, 12.0, colors).with_transparent(colors, colors.text_muted);
-    let footer_primary = PillSpec::base(28.0, 14.0, colors)
-        .with_footer(colors)
+        PillSpec::base(btn_h, 12.0, colors).with_transparent(colors, colors.text_muted);
+    let footer_primary = PillSpec::base(btn_h, 14.0, colors)
+        .with_footer(colors, metrics.ui_font_px)
         .with_accent(colors);
-    let footer_secondary = PillSpec::base(28.0, 14.0, colors).with_footer(colors);
+    let footer_secondary =
+        PillSpec::base(btn_h, 14.0, colors).with_footer(colors, metrics.ui_font_px);
     let footer_secondary_disabled = footer_secondary.with_disabled(colors);
     Ok(ButtonStyles {
-        segment: pill(setup, segment)?,
-        segment_active: pill(setup, segment_active)?,
-        action: pill(setup, action)?,
-        action_primary: pill(setup, action_primary)?,
-        action_disabled: pill(setup, action_disabled)?,
-        footer_link: pill(setup, footer_link)?,
-        footer_primary: pill(setup, footer_primary)?,
-        footer_secondary: pill(setup, footer_secondary)?,
-        footer_secondary_disabled: pill(setup, footer_secondary_disabled)?,
+        segment: pill(setup, segment, font_px)?,
+        segment_active: pill(setup, segment_active, font_px)?,
+        action: pill(setup, action, font_px)?,
+        action_primary: pill(setup, action_primary, font_px)?,
+        action_disabled: pill(setup, action_disabled, font_px)?,
+        footer_link: pill(setup, footer_link, font_px)?,
+        footer_primary: pill(setup, footer_primary, font_px)?,
+        footer_secondary: pill(setup, footer_secondary, font_px)?,
+        footer_secondary_disabled: pill(setup, footer_secondary_disabled, font_px)?,
     })
 }
 
@@ -148,6 +160,7 @@ pub(super) fn register(
 fn pill(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     spec: PillSpec,
+    font_px: Px,
 ) -> Result<StyleId, RegisterError> {
     let mut layout = row(
         spec.width,
@@ -175,7 +188,7 @@ fn pill(
                     .with_border_color(ColorVal::literal(spec.border))
                     .with_border_widths(Edges::all(Px(1.0)))
                     .with_corner_radii(Corners::all(spec.radius))
-                    .with_font_size(FONT_STATUS),
+                    .with_font_size(font_px),
             )
             .with_variants(
                 VariantSet::new()

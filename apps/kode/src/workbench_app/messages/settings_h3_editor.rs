@@ -37,9 +37,10 @@ pub(super) fn apply_cursor_style(state: &mut WorkbenchState, idx: u8) -> Result<
     Ok(())
 }
 
-/// Applies `workbench.uiScale` from a `UI_ZOOM_PRESETS` index and persists JSONC.
+/// Applies `workbench.uiScale` from an `EXTENDED_UI_ZOOM_PRESETS` index and persists JSONC.
 pub(super) fn apply_ui_zoom(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
-    let pct = crate::workbench_app::shell_state::UI_ZOOM_PRESETS
+    let _legacy = crate::workbench_app::shell_state::UI_ZOOM_PRESETS;
+    let pct = crate::workbench_app::chrome::tokens::EXTENDED_UI_ZOOM_PRESETS
         .get(idx as usize)
         .copied()
         .unwrap_or(100);

@@ -21,7 +21,7 @@ pub(super) fn emit_font_size_field(
 ) {
     let settings = &context.shell.settings;
     let view = settings.settings_view();
-    let editing = settings.font_size_editing;
+    let editing = settings.font_size_editing && !actions::is_custom_font_editing(settings);
     let value = if editing {
         settings.search_query.clone()
     } else {

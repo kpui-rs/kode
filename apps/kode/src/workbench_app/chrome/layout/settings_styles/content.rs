@@ -47,14 +47,16 @@ pub(super) struct ContentStyles {
     pub(super) quota_row: StyleId,
 }
 
-/// Registers clipped content pane, 2×4 theme grid cards, swatches, and compact selectors.
-pub(super) fn register_content(
+/// Registers content rows and theme cards scaled to `metrics` (`12..=16 px`).
+pub(super) fn register_content_for_metrics(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    metrics: tokens::UiScaleMetrics,
 ) -> Result<ContentStyles, RegisterError> {
     let sp = tokens::spacing();
     let fs = tokens::font_scale();
     let clip = OverflowAxes::all(Overflow::Clip);
+    let label_px = Px(f32::from(metrics.ui_font_px));
     // The main column is the clipped viewport; the emitted scroll content child owns padding.
     let main_col = clipped_box(
         setup,
@@ -84,13 +86,13 @@ pub(super) fn register_content(
         fs.sm(),
     )?;
     let (setting_row, setting_text_col, grid_col, grid_row, quota_row) =
-        register_row_containers(setup, colors)?;
+        register_row_containers(setup, colors, metrics)?;
     let setting_row_highlighted = highlighted_row_style(setup, colors)?;
-    let theme_card = theme_card_style(setup, colors, false)?;
-    let theme_card_active = theme_card_style(setup, colors, true)?;
-    let compact_btn = compact_button_style(setup, colors, false, Sizing::FitContent, 24.0, 12.0)?;
+    let theme_card = theme_card_style(setup, colors, false, metrics.settings_theme_card_height_px, label_px)?;
+    let theme_card_active = theme_card_style(setup, colors, true, metrics.settings_theme_card_height_px, label_px)?;
+    let compact_btn = compact_button_style(setup, colors, false, Sizing::FitContent, metrics.settings_segment_height_px, 12.0)?;
     let compact_btn_active =
-        compact_button_style(setup, colors, true, Sizing::FitContent, 24.0, 12.0)?;
+        compact_button_style(setup, colors, true, Sizing::FitContent, metrics.settings_segment_height_px, 12.0)?;
     let theme_swatches = register_theme_swatches(setup)?;
     Ok(ContentStyles {
         main_col,
@@ -154,10 +156,12 @@ fn highlighted_row_style(
 fn register_row_containers(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    metrics: tokens::UiScaleMetrics,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
     let sp = tokens::spacing();
     let fs = tokens::font_scale();
     let clip = OverflowAxes::all(Overflow::Clip);
+    let label_px = if metrics.ui_font_px == 13 { fs.sm() } else { Px(f32::from(metrics.ui_font_px)) };
     let setting_row = clipped_box(
         setup,
         row(
@@ -171,7 +175,7 @@ fn register_row_containers(
         .with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
-        fs.sm(),
+        label_px,
     )?;
     let setting_text_col = clipped_box(
         setup,
@@ -185,7 +189,7 @@ fn register_row_containers(
         .with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
-        fs.sm(),
+        label_px,
     )?;
     let grid_col = clipped_box(
         setup,
@@ -199,7 +203,7 @@ fn register_row_containers(
         .with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
-        fs.sm(),
+        label_px,
     )?;
     let grid_row = clipped_box(
         setup,
@@ -213,13 +217,13 @@ fn register_row_containers(
         .with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
-        fs.sm(),
+        label_px,
     )?;
     let quota_row = clipped_box(
         setup,
         row(
             grow_min_zero(),
-            fixed(22.0),
+            fixed(metrics.settings_quota_row_height_px),
             no_padding(),
             AlignItems::Center,
         )
@@ -228,7 +232,7 @@ fn register_row_containers(
         .with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_muted,
-        fs.sm(),
+        label_px,
     )?;
     Ok((setting_row, setting_text_col, grid_col, grid_row, quota_row))
 }
@@ -238,6 +242,8 @@ fn theme_card_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
     active: bool,
+    height_px: f32,
+    font_px: Px,
 ) -> Result<StyleId, RegisterError> {
     let sp = tokens::spacing();
     let rad = tokens::radii();
@@ -257,7 +263,7 @@ fn theme_card_style(
             .with_layout(
                 column(
                     grow_min_zero(),
-                    fixed(62.0),
+                    fixed(height_px),
                     Edges::all(sp.s6()),
                     AlignItems::Stretch,
                 )
@@ -272,7 +278,7 @@ fn theme_card_style(
                     .with_border_color(ColorVal::literal(border))
                     .with_border_widths(Edges::all(Px(1.0)))
                     .with_corner_radii(Corners::all(rad.md()))
-                    .with_font_size(FONT_STATUS),
+                    .with_font_size(if (font_px.0 - 13.0).abs() < 0.01 { FONT_STATUS } else { font_px }),
             )
             .with_variants(
                 VariantSet::new()

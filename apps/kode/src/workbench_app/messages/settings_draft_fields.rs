@@ -8,6 +8,66 @@ use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::shell_state::SettingsState;
 use kode_core::workbench::MONO_FONT_PRESETS;
 
+/// Prefix marking `font_size_saved_query` as owned by the custom font-family input.
+pub(crate) const CUSTOM_FONT_SAVED_PREFIX: &str = "\x1eFONT:";
+
+/// Returns true while the Custom editor font-family input borrows `search_query`.
+#[must_use]
+pub(crate) fn is_custom_font_editing(settings: &SettingsState) -> bool {
+    settings.font_size_editing
+        && settings
+            .font_size_saved_query
+            .starts_with(CUSTOM_FONT_SAVED_PREFIX)
+}
+
+/// Enters inline Custom font-family editing without writing a fake placeholder family.
+pub(crate) fn enter_custom_font_input(settings: &mut SettingsState) {
+    if is_custom_font_editing(settings) {
+        return;
+    }
+    let saved = if settings.font_size_editing {
+        std::mem::take(&mut settings.font_size_saved_query)
+    } else {
+        std::mem::take(&mut settings.search_query)
+    };
+    let clean_saved = saved
+        .strip_prefix(CUSTOM_FONT_SAVED_PREFIX)
+        .unwrap_or(&saved)
+        .to_owned();
+    let current = settings.settings_view().v5.font_config.clone();
+    let prefill = if current.is_builtin_family() {
+        String::new()
+    } else {
+        current.family
+    };
+    settings.font_size_saved_query = format!("{CUSTOM_FONT_SAVED_PREFIX}{clean_saved}");
+    settings.search_query = prefill;
+    settings.font_size_editing = true;
+    settings.font_size_show_range = false;
+    settings.search_focused = true;
+}
+
+/// Commits an in-progress custom font-family edit to the draft and live preview typography.
+pub(crate) fn blur_custom_font_input(settings: &mut SettingsState) {
+    if !is_custom_font_editing(settings) {
+        return;
+    }
+    let typed = settings.search_query.trim().to_owned();
+    let saved = std::mem::take(&mut settings.font_size_saved_query);
+    let restored = saved
+        .strip_prefix(CUSTOM_FONT_SAVED_PREFIX)
+        .unwrap_or("")
+        .to_owned();
+    settings.search_query = restored;
+    settings.font_size_editing = false;
+    settings.search_focused = false;
+    if !typed.is_empty() && !typed.eq_ignore_ascii_case("Custom Mono") {
+        let escaped = typed.replace('\\', "\\\\").replace('"', "\\\"");
+        edit(settings, "editor.fontFamily", &format!("\"{escaped}\""));
+        crate::workbench_app::typography::install_family(&typed);
+    }
+}
+
 /// Result of parsing a numeric settings text field while the user is still editing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NumericFieldInput {
@@ -154,11 +214,12 @@ fn h3_jsonc_pair(current: &SettingsState, action: SettingsH3Action) -> Option<(&
             (!current.v5.font_config.ligatures).to_string(),
         )),
         SettingsH3Action::SetFontFamilyPreset(index) => {
-            let family = MONO_FONT_PRESETS
-                .get(index as usize)
-                .copied()
-                .unwrap_or("Custom Mono");
-            Some(("editor.fontFamily", format!("\"{family}\"")))
+            if let Some(family) = MONO_FONT_PRESETS.get(index as usize).copied() {
+                crate::workbench_app::typography::install_family(family);
+                Some(("editor.fontFamily", format!("\"{family}\"")))
+            } else {
+                None
+            }
         }
         SettingsH3Action::SetRenderBackend(i) => Some(("render.backend", pick(&["auto", "gpu", "cpu"], i, "auto"))),
         SettingsH3Action::SetLocale(i) => Some(("workbench.locale", if i == 1 { "\"en-US\"" } else { "\"zh-CN\"" }.to_owned())),
@@ -166,7 +227,7 @@ fn h3_jsonc_pair(current: &SettingsState, action: SettingsH3Action) -> Option<(&
         SettingsH3Action::SetRenderWhitespace(i) => Some(("editor.renderWhitespace", pick(&["none", "selection", "all"], i, "selection"))),
         SettingsH3Action::SetCursorStyle(i) => Some(("editor.cursorStyle", pick(&["line", "block", "underline"], i, "line"))),
         SettingsH3Action::SetUiZoom(index) => {
-            let pct = crate::workbench_app::shell_state::UI_ZOOM_PRESETS
+            let pct = crate::workbench_app::chrome::tokens::EXTENDED_UI_ZOOM_PRESETS
                 .get(index as usize)
                 .copied()
                 .unwrap_or(100);

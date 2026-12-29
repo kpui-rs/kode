@@ -38,12 +38,14 @@ pub(crate) struct EditorFontTier {
     pub(crate) sticky_root: StyleId,
 }
 
-/// All 8 built-in Kode theme presets are registered up front so switching themes swaps style sets.
+/// All 8 built-in Kode theme presets are registered up front so switching themes, UI font
+/// sizes (`12..=16 px`), and built-in editor font families hot-swap without restarting.
 #[derive(Clone, Debug)]
 pub(crate) struct ThemeStyleSets {
     presets: Box<[ChromeStyles; 8]>,
-    preset_tiers: Box<[[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 8]>,
+    preset_tiers: Box<[[[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 6]; 8]>,
     ui_text_tiers: Box<[[text::TextStyles; 5]; 8]>,
+    settings_tiers: Box<[[layout::settings_styles::SettingsStyles; 5]; 8]>,
 }
 
 impl ThemeStyleSets {
@@ -67,7 +69,7 @@ impl ThemeStyleSets {
         &self.presets[Self::preset_index(preset)]
     }
 
-    /// Selects the theme preset with UI text scaled to `ui_font_size` (`12..=16 px`).
+    /// Selects the theme preset with UI text and Settings chrome scaled to `ui_font_size`.
     pub(crate) fn get_preset_with_ui_font(
         &self,
         preset: crate::theme::KodeThemeId,
@@ -77,18 +79,31 @@ impl ThemeStyleSets {
         let tier = ui_font_size.clamp(12, 16).saturating_sub(12) as usize;
         let mut styles = self.presets[idx];
         styles.text = self.ui_text_tiers[idx][tier];
+        styles.shell.settings = self.settings_tiers[idx][tier];
         styles
     }
 
-    /// Selects the pre-registered syntax and gutter tier matching live preset and `editor.fontSize`.
+    /// Selects the pre-registered syntax and gutter tier matching live preset, size, and family.
     pub(crate) fn editor_font_tier_preset(
         &self,
         preset: crate::theme::KodeThemeId,
         font_size: u8,
     ) -> &EditorFontTier {
+        let family = super::typography::resolved_code_font_family();
+        self.editor_font_tier_for_family(preset, font_size, &family)
+    }
+
+    /// Selects the pre-registered syntax and gutter tier for an explicit code font family.
+    pub(crate) fn editor_font_tier_for_family(
+        &self,
+        preset: crate::theme::KodeThemeId,
+        font_size: u8,
+        family: &str,
+    ) -> &EditorFontTier {
         let clamped = font_size.clamp(MIN_EDITOR_FONT_PX, MAX_EDITOR_FONT_PX);
         let idx = (clamped - MIN_EDITOR_FONT_PX) as usize;
-        &self.preset_tiers[Self::preset_index(preset)][idx]
+        let fam_idx = super::typography::preset_family_index(family);
+        &self.preset_tiers[Self::preset_index(preset)][fam_idx][idx]
     }
 }
 
@@ -119,54 +134,32 @@ pub(crate) fn register_styles(
     let mut presets = Vec::with_capacity(8);
     let mut preset_tiers = Vec::with_capacity(8);
     let mut ui_text_tiers = Vec::with_capacity(8);
+    let mut settings_tiers = Vec::with_capacity(8);
     for preset in crate::theme::KodeThemeId::ALL {
         let colors = super::theme::theme_colors_for_preset(preset);
         presets.push(register_theme(setup, preset, font_size)?);
-        preset_tiers.push(register_font_tiers(setup, preset)?);
+        preset_tiers.push(text::register_family_font_tiers(setup, preset)?);
         ui_text_tiers.push(text::register_ui_tiers(setup, colors, font_size)?);
+        settings_tiers.push(text::register_settings_ui_tiers(setup, colors)?);
     }
     let presets: [ChromeStyles; 8] = presets
         .try_into()
         .map_err(|_| RegisterError::RegistryFull)?;
-    let preset_tiers: [[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 8] = preset_tiers
+    let preset_tiers: [[[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 6]; 8] = preset_tiers
         .try_into()
         .map_err(|_| RegisterError::RegistryFull)?;
     let ui_text_tiers: [[text::TextStyles; 5]; 8] = ui_text_tiers
+        .try_into()
+        .map_err(|_| RegisterError::RegistryFull)?;
+    let settings_tiers: [[layout::settings_styles::SettingsStyles; 5]; 8] = settings_tiers
         .try_into()
         .map_err(|_| RegisterError::RegistryFull)?;
     Ok(ThemeStyleSets {
         presets: Box::new(presets),
         preset_tiers: Box::new(preset_tiers),
         ui_text_tiers: Box::new(ui_text_tiers),
+        settings_tiers: Box::new(settings_tiers),
     })
-}
-
-/// Pre-registers syntax and gutter styles for `10..=24` px so `editor.fontSize` updates live.
-fn register_font_tiers(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    preset: crate::theme::KodeThemeId,
-) -> Result<[EditorFontTier; EDITOR_FONT_TIER_COUNT], RegisterError> {
-    let colors = super::theme::theme_colors_for_preset(preset);
-    let mut tiers = Vec::with_capacity(EDITOR_FONT_TIER_COUNT);
-    for size in MIN_EDITOR_FONT_PX..=MAX_EDITOR_FONT_PX {
-        let px = Px(f32::from(size));
-        let row_h = f32::from(super::shell_state::code_font_line_height_px(size));
-        let rows = layout::register_row_tier(setup, colors, row_h, px)?;
-        tiers.push(EditorFontTier {
-            row_height_px: row_h,
-            syntax: text::register_syntax(setup, colors, px)?,
-            gutter_dim: mono_text(setup, colors.gutter_dim, px)?,
-            gutter_active: mono_text(setup, colors.gutter_active, px)?,
-            row: rows.row,
-            row_active: rows.row_active,
-            gutter: rows.gutter,
-            code_layer: rows.code_layer,
-            fold_slot: rows.fold_slot,
-            caret: rows.caret,
-            sticky_root: rows.sticky_root,
-        });
-    }
-    tiers.try_into().map_err(|_| RegisterError::RegistryFull)
 }
 
 /// Registers one complete token set without sharing literal colors across appearances.

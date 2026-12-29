@@ -12,7 +12,10 @@ use super::SettingsH3Action;
 use crate::workbench_app::emit::overlays::settings::schema::SettingsPageId;
 use crate::workbench_app::messages::WorkbenchState;
 use fields::{NumericFieldInput, edit, edit_h3, parse_font_size_field};
-pub(crate) use fields::{preview_polarity, reduce_field};
+pub(crate) use fields::{
+    blur_custom_font_input, enter_custom_font_input, is_custom_font_editing, preview_polarity,
+    reduce_field,
+};
 
 pub(crate) const APPLY: u64 = 0x2000;
 pub(crate) const OK: u64 = 0x2001;
@@ -27,6 +30,7 @@ pub(crate) const TOGGLE_GIT_REPOSITORY_HOOKS: u64 = 0x2009;
 pub(crate) const SELECT_PAGE: u64 = 0x2100;
 pub(crate) const TOGGLE_CATEGORY: u64 = 0x2200;
 pub(crate) const FOCUS_FONT_SIZE: u64 = 0x2300;
+pub(crate) const FOCUS_CUSTOM_FONT: u64 = 0x2330;
 pub(crate) const FOCUS_SEARCH: u64 = 0x2310;
 pub(crate) const CLEAR_SEARCH: u64 = 0x2320;
 pub(crate) const CLEAR_KEYMAP_BINDING: u64 = 0x2400;
@@ -48,6 +52,8 @@ pub(crate) fn open(state: &mut WorkbenchState) {
     state.shell.settings.font_size_saved_query.clear();
     state.shell.settings.font_size_show_range = false;
     state.shell.settings.open_dropdown = None;
+    state.shell.w6.settings_body_scroll = 0;
+    state.shell.w6.settings_tree_scroll = 0;
     if let Ok(controller) = state.controller.try_borrow() {
         state.shell.settings.lsp_status_label = controller.lsp_status_label();
     }
@@ -67,6 +73,10 @@ pub(crate) fn cancel(state: &mut WorkbenchState) {
         state.shell.settings.v5.selected_theme_id =
             session.persisted_baseline.v5.selected_theme_id.clone();
         crate::workbench_app::i18n::set_app_locale(session.applied_locale);
+        crate::workbench_app::typography::install_from_config(
+            &session.persisted_baseline.v5.font_config,
+            session.persisted_baseline.font_size,
+        );
         state.shell.commit_composer.refresh_placeholder();
     }
     state.shell.settings.search_query.clear();
@@ -126,6 +136,11 @@ pub(crate) fn try_reduce_action(
         open_json(state);
         return Some(Ok(()));
     }
+    if matches!(action, SettingsH3Action::SetFontFamilyPreset(idx) if idx as usize >= kode_core::workbench::MONO_FONT_PRESETS.len()) {
+        // Selecting `Custom` opens the editable font-family input without writing a fake literal.
+        enter_custom_font_input(&mut state.shell.settings);
+        return Some(Ok(()));
+    }
     edit_h3(state, action);
     Some(Ok(()))
 }
@@ -154,6 +169,7 @@ fn reduce_dropdown_action(state: &mut WorkbenchState, raw: u64) -> bool {
 fn handle_text_field_action(state: &mut WorkbenchState, raw: u64) -> bool {
     match raw {
         FOCUS_FONT_SIZE => {
+            blur_custom_font_input(&mut state.shell.settings);
             if !state.shell.settings.font_size_editing {
                 let current = state.shell.settings.settings_view().font_size.to_string();
                 let saved = std::mem::take(&mut state.shell.settings.search_query);
@@ -163,6 +179,13 @@ fn handle_text_field_action(state: &mut WorkbenchState, raw: u64) -> bool {
                 state.shell.settings.font_size_show_range = false;
                 state.shell.settings.search_focused = true;
             }
+            true
+        }
+        FOCUS_CUSTOM_FONT => {
+            if state.shell.settings.font_size_editing && !is_custom_font_editing(&state.shell.settings) {
+                blur_font_size_field(state);
+            }
+            enter_custom_font_input(&mut state.shell.settings);
             true
         }
         FOCUS_SEARCH => {
@@ -198,6 +221,10 @@ fn handle_text_field_action(state: &mut WorkbenchState, raw: u64) -> bool {
 /// leaves the supported range hint visible instead of silently clamping.
 fn blur_font_size_field(state: &mut WorkbenchState) {
     if !state.shell.settings.font_size_editing {
+        return;
+    }
+    if is_custom_font_editing(&state.shell.settings) {
+        blur_custom_font_input(&mut state.shell.settings);
         return;
     }
     let raw = state.shell.settings.search_query.clone();
@@ -397,6 +424,10 @@ fn sync_services(state: &mut WorkbenchState) -> Result<(), String> {
         controller.set_editor_row_height_px(row_h);
         controller.refresh_open_settings_file(settings);
     }
+    crate::workbench_app::typography::install_from_config(
+        &settings.v5.font_config,
+        settings.font_size,
+    );
     state.shell.show_ignored_files = showing_ignored;
     if let Ok(root) = kode_core::workbench::JsoncParser.parse(&settings.jsonc_source)
         && let Some(locale) = root

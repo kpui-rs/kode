@@ -117,6 +117,7 @@ fn all_top_level_sidebar_categories_reserve_fixed_16px_leading_chevron_slot() {
 
 #[test]
 fn dropdown_open_select_escape_outside_click_and_overlay_region_mask() {
+    let _typo_guard = crate::workbench_app::typography::test_lock();
     let dir = TempDir::new("dropdown");
     let (_, mut session) = session_with(&dir, "{}\n");
     session

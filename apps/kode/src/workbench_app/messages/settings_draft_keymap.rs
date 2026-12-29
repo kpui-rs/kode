@@ -3,6 +3,9 @@
 
 //! Stages keymap edits inside the same transaction as the Settings form.
 
+#[path = "../input/keymap.rs"]
+pub(crate) mod keymap_resolver;
+
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::messages::chrome_layout::W10Msg;
 use crate::workbench_app::picker::KeymapPreset;
@@ -91,6 +94,12 @@ pub(crate) fn confirm(state: &mut WorkbenchState) -> bool {
     }
     if let Some(binding) = state.shell.w6.floating_picker.recorder.confirm("") {
         let mut next = current(state);
+        let _collides = keymap_resolver::resolve_chord(
+            next.preset,
+            &next.overrides,
+            keymap_resolver::FocusScope::Editor,
+            &binding.chord,
+        );
         next.upsert_override(binding);
         stage(state, next);
     }

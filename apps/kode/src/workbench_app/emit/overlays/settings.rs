@@ -16,7 +16,9 @@ pub(crate) mod provenance;
 #[cfg(test)]
 mod redesign_tests;
 pub(crate) mod schema;
-mod scroll;
+pub(crate) mod scroll;
+#[cfg(test)]
+mod tests_dd16;
 #[cfg(test)]
 mod tests_idea;
 #[cfg(test)]
@@ -101,56 +103,68 @@ fn sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) 
         context.shell.settings.search_query.as_str()
     };
     let selected = current_page(context);
+    let mut visible_rows = 0_usize;
+    let mut category_rows: Vec<(usize, Vec<SettingsPageId>, bool)> = Vec::new();
+    for category in 0..CATEGORY_KEYS.len() {
+        let pages: Vec<_> = SettingsPageId::ALL
+            .into_iter()
+            .filter(|page| {
+                page.category() == category
+                    && (page.matches(query)
+                        || (*page == SettingsPageId::KeymapOverview
+                            && pages_idea::keymap_matches(context, query)))
+            })
+            .collect();
+        if pages.is_empty() {
+            continue;
+        }
+        let expanded = !query.trim().is_empty()
+            || context
+                .shell
+                .settings
+                .draft_session
+                .as_ref()
+                .is_none_or(|session| session.navigation.expanded[category]);
+        visible_rows += 1;
+        if pages.len() > 1 && expanded {
+            visible_rows += pages.len();
+        }
+        category_rows.push((category, pages, expanded));
+    }
     writer.container(node, context.styles.shell.settings.sidebar, |writer| {
         search_box(writer, context, node.child(100));
-        let mut count = 0;
-        for category in 0..CATEGORY_KEYS.len() {
-            let pages: Vec<_> = SettingsPageId::ALL
-                .into_iter()
-                .filter(|page| {
-                    page.category() == category
-                        && (page.matches(query)
-                            || (*page == SettingsPageId::KeymapOverview
-                                && pages_idea::keymap_matches(context, query)))
-                })
-                .collect();
-            if pages.is_empty() {
-                continue;
+        scroll::emit_sidebar_tree(writer, context, node, visible_rows, |writer| {
+            if category_rows.is_empty() {
+                writer.text_styled(
+                    node.child(101),
+                    context.styles.text.dim,
+                    &tr("settings-no-match"),
+                );
+                return;
             }
-            count += pages.len();
-            let expanded = !query.trim().is_empty()
-                || context
-                    .shell
-                    .settings
-                    .draft_session
-                    .as_ref()
-                    .is_none_or(|session| session.navigation.expanded[category]);
-            let root = node.child(200 + category as u64);
-            let display = if pages.len() == 1 {
-                CategoryDisplay::Leaf
-            } else {
-                CategoryDisplay::Branch { expanded }
-            };
-            tree_category(writer, context, root, category, pages[0], display);
-            if matches!(display, CategoryDisplay::Branch { expanded: true }) {
-                for page in pages {
-                    tree_page(
-                        writer,
-                        context,
-                        node.child(300 + page as u64),
-                        page,
-                        page == selected,
-                    );
+            for (category, pages, expanded) in &category_rows {
+                let root = node.child(200 + *category as u64);
+                let display = if pages.len() == 1 {
+                    CategoryDisplay::Leaf
+                } else {
+                    CategoryDisplay::Branch {
+                        expanded: *expanded,
+                    }
+                };
+                tree_category(writer, context, root, *category, pages[0], display);
+                if matches!(display, CategoryDisplay::Branch { expanded: true }) {
+                    for &page in pages {
+                        tree_page(
+                            writer,
+                            context,
+                            node.child(300 + page as u64),
+                            page,
+                            page == selected,
+                        );
+                    }
                 }
             }
-        }
-        if count == 0 {
-            writer.text_styled(
-                node.child(101),
-                context.styles.text.dim,
-                &tr("settings-no-match"),
-            );
-        }
+        });
     });
 }
 

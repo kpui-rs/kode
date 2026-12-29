@@ -408,3 +408,55 @@ pub(crate) const PERF_HUD_STAGE_BAR_H_PX: f32 = 48.0;
 pub(crate) const HEADLESS_VIEWPORT_W: Px = Px(900.0);
 #[cfg(test)]
 pub(crate) const HEADLESS_VIEWPORT_H: Px = Px(600.0);
+
+/// Extended UI zoom percentage presets offered in Settings -> Appearance (`75..=200%`).
+pub(crate) const EXTENDED_UI_ZOOM_PRESETS: [u8; 8] = [75, 90, 100, 110, 125, 150, 175, 200];
+
+/// Container heights and widths derived from a single `ui_font_size` (`12..=16 px`).
+///
+/// At the default `13 px`, every field matches the historical layout constants bit-for-bit;
+/// larger sizes grow containers proportionally so `15-16 px` labels never clip vertically.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct UiScaleMetrics {
+    pub(crate) ui_font_px: u8,
+    pub(crate) status_height_px: f32,
+    pub(crate) status_pill_height_px: f32,
+    pub(crate) tree_row_height_px: f32,
+    pub(crate) dropdown_width_px: f32,
+    pub(crate) dropdown_trigger_height_px: f32,
+    pub(crate) dropdown_option_height_px: f32,
+    pub(crate) settings_nav_item_height_px: f32,
+    pub(crate) settings_search_height_px: f32,
+    pub(crate) settings_quota_row_height_px: f32,
+    pub(crate) settings_button_height_px: f32,
+    pub(crate) settings_segment_height_px: f32,
+    pub(crate) settings_theme_card_height_px: f32,
+    pub(crate) settings_row_height_px: f32,
+}
+
+/// Returns adaptive UI metrics for `ui_font_size` clamped to `12..=16 px`.
+#[must_use]
+pub(crate) const fn ui_scale_metrics(ui_font_size: u8) -> UiScaleMetrics {
+    const TABLE: [UiScaleMetrics; 5] = [
+        UiScaleMetrics { ui_font_px: 12, status_height_px: 24.0, status_pill_height_px: 20.0, tree_row_height_px: 22.0, dropdown_width_px: 200.0, dropdown_trigger_height_px: 26.0, dropdown_option_height_px: 24.0, settings_nav_item_height_px: 26.0, settings_search_height_px: 24.0, settings_quota_row_height_px: 20.0, settings_button_height_px: 26.0, settings_segment_height_px: 22.0, settings_theme_card_height_px: 60.0, settings_row_height_px: 46.0 },
+        UiScaleMetrics { ui_font_px: 13, status_height_px: STATUS_HEIGHT, status_pill_height_px: STATUS_PILL_H, tree_row_height_px: TREE_ROW, dropdown_width_px: 208.0, dropdown_trigger_height_px: 28.0, dropdown_option_height_px: 26.0, settings_nav_item_height_px: 28.0, settings_search_height_px: 26.0, settings_quota_row_height_px: 22.0, settings_button_height_px: 28.0, settings_segment_height_px: 24.0, settings_theme_card_height_px: 62.0, settings_row_height_px: 48.0 },
+        UiScaleMetrics { ui_font_px: 14, status_height_px: 26.0, status_pill_height_px: 22.0, tree_row_height_px: 26.0, dropdown_width_px: 220.0, dropdown_trigger_height_px: 30.0, dropdown_option_height_px: 28.0, settings_nav_item_height_px: 30.0, settings_search_height_px: 28.0, settings_quota_row_height_px: 24.0, settings_button_height_px: 30.0, settings_segment_height_px: 26.0, settings_theme_card_height_px: 66.0, settings_row_height_px: 52.0 },
+        UiScaleMetrics { ui_font_px: 15, status_height_px: 28.0, status_pill_height_px: 24.0, tree_row_height_px: 28.0, dropdown_width_px: 232.0, dropdown_trigger_height_px: 32.0, dropdown_option_height_px: 30.0, settings_nav_item_height_px: 32.0, settings_search_height_px: 30.0, settings_quota_row_height_px: 26.0, settings_button_height_px: 32.0, settings_segment_height_px: 28.0, settings_theme_card_height_px: 70.0, settings_row_height_px: 56.0 },
+        UiScaleMetrics { ui_font_px: 16, status_height_px: 30.0, status_pill_height_px: 26.0, tree_row_height_px: 30.0, dropdown_width_px: 244.0, dropdown_trigger_height_px: 34.0, dropdown_option_height_px: 32.0, settings_nav_item_height_px: 34.0, settings_search_height_px: 32.0, settings_quota_row_height_px: 28.0, settings_button_height_px: 34.0, settings_segment_height_px: 30.0, settings_theme_card_height_px: 74.0, settings_row_height_px: 60.0 },
+    ];
+    let idx = if ui_font_size <= 12 {
+        0
+    } else if ui_font_size >= 16 {
+        4
+    } else {
+        (ui_font_size - 12) as usize
+    };
+    TABLE[idx]
+}
+
+/// Scales a nominal `13 px` button width tier proportionally for `ui_font_size` (`12..=16 px`).
+#[must_use]
+pub(crate) fn scaled_button_width(base_width_px: f32, ui_font_size: u8) -> f32 {
+    let px = f32::from(ui_font_size.clamp(12, 16));
+    (base_width_px * (px / UI_FONT)).ceil().max(base_width_px)
+}

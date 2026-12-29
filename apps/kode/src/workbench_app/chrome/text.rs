@@ -216,3 +216,123 @@ pub(crate) fn register_syntax(
         markdown_link: mono_text(setup, colors.accent, font_size)?,
     })
 }
+
+/// Registers every syntax role for an explicit font family so live font-family swaps work.
+pub(crate) fn register_syntax_for_family(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    font_size: Px,
+    family: kpui::types::FontFamily,
+) -> Result<SyntaxStyles, RegisterError> {
+    let comment_sel = selected_comment_color(colors.text_body);
+    let mono = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+                fg: Color,
+                weight: kpui::types::FontWeight,
+                style: kpui::style::FontStyle| {
+        intern(
+            setup,
+            StyleEntry::new().with_paint(
+                PaintStyle::new()
+                    .with_foreground(ColorVal::literal(fg))
+                    .with_font_size(font_size)
+                    .with_font_family(family)
+                    .with_font_weight(weight)
+                    .with_font_style(style),
+            ),
+        )
+    };
+    let n = kpui::types::FontWeight::NORMAL;
+    let b = kpui::types::FontWeight::BOLD;
+    let norm = kpui::style::FontStyle::Normal;
+    let ital = kpui::style::FontStyle::Italic;
+    Ok(SyntaxStyles {
+        body: mono(setup, colors.text_body, n, norm)?,
+        comment: mono(setup, colors.syn_comment, n, ital)?,
+        comment_normal: mono(setup, colors.syn_comment, n, norm)?,
+        comment_selected: mono(setup, comment_sel, n, ital)?,
+        comment_selected_normal: mono(setup, comment_sel, n, norm)?,
+        keyword: mono(setup, colors.syn_keyword, b, norm)?,
+        type_: mono(setup, colors.syn_type, n, norm)?,
+        function: mono(setup, colors.syn_fn, n, norm)?,
+        string: mono(setup, colors.syn_string, n, norm)?,
+        number: mono(setup, colors.syn_num, n, norm)?,
+        attribute: mono(setup, colors.syn_tag, n, norm)?,
+        tag: mono(setup, colors.syn_tag, n, norm)?,
+        markdown_code: mono(setup, colors.syn_fn, b, norm)?,
+        markdown_link: mono(setup, colors.accent, n, norm)?,
+    })
+}
+
+/// Registers a single monospace foreground-only style using an explicit font family.
+pub(crate) fn mono_text_for_family(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    foreground: Color,
+    font_size: Px,
+    family: kpui::types::FontFamily,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new().with_paint(
+            PaintStyle::new()
+                .with_foreground(ColorVal::literal(foreground))
+                .with_font_size(font_size)
+                .with_font_family(family),
+        ),
+    )
+}
+
+/// Pre-registers five adaptive Settings style sets (`12..=16 px`) for one theme preset.
+pub(crate) fn register_settings_ui_tiers(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<[super::layout::settings_styles::SettingsStyles; 5], RegisterError> {
+    let mut tiers = Vec::with_capacity(5);
+    for ui_px in crate::workbench_app::shell_state::UI_FONT_SIZE_PRESETS {
+        tiers.push(super::layout::settings_styles::register_for_ui_font(
+            setup, colors, ui_px,
+        )?);
+    }
+    tiers.try_into().map_err(|_| RegisterError::RegistryFull)
+}
+
+/// Pre-registers syntax and gutter tiers for every built-in `MONO_FONT_PRESETS` family.
+pub(crate) fn register_family_font_tiers(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    preset: crate::theme::KodeThemeId,
+) -> Result<[[super::EditorFontTier; super::EDITOR_FONT_TIER_COUNT]; 6], RegisterError> {
+    let mut by_family = Vec::with_capacity(6);
+    for family in kode_core::workbench::MONO_FONT_PRESETS {
+        by_family.push(register_font_tiers(setup, preset, family)?);
+    }
+    by_family.try_into().map_err(|_| RegisterError::RegistryFull)
+}
+
+/// Pre-registers syntax and gutter styles for `10..=24` px so size and family swap live.
+fn register_font_tiers(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    preset: crate::theme::KodeThemeId,
+    family_name: &str,
+) -> Result<[super::EditorFontTier; super::EDITOR_FONT_TIER_COUNT], RegisterError> {
+    let colors = crate::workbench_app::theme::theme_colors_for_preset(preset);
+    let family = crate::workbench_app::typography::family_spec_for(family_name);
+    let mut tiers = Vec::with_capacity(super::EDITOR_FONT_TIER_COUNT);
+    for size in super::MIN_EDITOR_FONT_PX..=super::MAX_EDITOR_FONT_PX {
+        let px = Px(f32::from(size));
+        let row_h = f32::from(crate::workbench_app::shell_state::code_font_line_height_px(size));
+        let rows = super::layout::register_row_tier(setup, colors, row_h, px)?;
+        tiers.push(super::EditorFontTier {
+            row_height_px: row_h,
+            syntax: register_syntax_for_family(setup, colors, px, family)?,
+            gutter_dim: mono_text_for_family(setup, colors.gutter_dim, px, family)?,
+            gutter_active: mono_text_for_family(setup, colors.gutter_active, px, family)?,
+            row: rows.row,
+            row_active: rows.row_active,
+            gutter: rows.gutter,
+            code_layer: rows.code_layer,
+            fold_slot: rows.fold_slot,
+            caret: rows.caret,
+            sticky_root: rows.sticky_root,
+        });
+    }
+    tiers.try_into().map_err(|_| RegisterError::RegistryFull)
+}
