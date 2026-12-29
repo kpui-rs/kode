@@ -11,6 +11,7 @@ pub(crate) mod explorer_tabs_ops;
 pub(crate) mod feedback;
 mod g3;
 pub(crate) mod git_log_lsp;
+pub(crate) mod impact;
 mod menu_bar;
 pub(crate) mod palette_edit_ops;
 mod reduce;

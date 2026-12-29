@@ -67,11 +67,13 @@ impl UiTheme {
     }
 
     /// Returns the canonical 64-slot `kpui::kit::ThemeColor` table for this appearance.
+    #[allow(dead_code, reason = "Retained theme helper after D6 moved initial palette read to palette_for_preset")]
     pub(crate) fn theme_color(self) -> ThemeColor {
         self.preset().build_palette().to_kpui_theme_color()
     }
 
     /// Builds the runtime palette strictly from `kpui::kit::ThemeColor` slots `0..64`.
+    #[allow(dead_code, reason = "Retained theme helper after D6 moved initial palette read to palette_for_preset")]
     pub(crate) fn palette(self) -> Palette {
         self.theme_color().to_palette()
     }

@@ -1,0 +1,242 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Exhaustive static message-to-region mask table paired with `messages/impact.rs`.
+
+use super::ImpactSnapshot;
+use super::super::WorkbenchMsg;
+use super::super::chrome_layout::W10Msg;
+use crate::workbench_app::regions::RegionMask;
+use crate::workbench_app::shell_state::PanelId;
+
+/// Exhaustive static region declaration for every `WorkbenchMsg` variant (no `_ =>`).
+#[allow(
+    clippy::too_many_lines,
+    reason = "Exhaustive matrix matching every WorkbenchMsg variant"
+)]
+pub(super) fn static_message_mask(
+    msg: &WorkbenchMsg,
+    before: &ImpactSnapshot,
+    after: &ImpactSnapshot,
+) -> RegionMask {
+    use WorkbenchMsg as M;
+    match msg {
+        M::Noop => RegionMask::NONE,
+        M::ToggleLeftPanel(_) | M::ToggleLeftDock => RegionMask::ROOT.union(RegionMask::LEFT),
+        M::ToggleRightPanel(_) => RegionMask::ROOT.union(RegionMask::RIGHT),
+        M::ToggleBottomPanel(_) | M::ToggleBottomDock | M::ReturnToEditor => {
+            RegionMask::ROOT.union(RegionMask::BOTTOM)
+        }
+        M::HidePanel(_) | M::RestorePanel(_) | M::MovePanel(_, _) => RegionMask::NONE,
+        M::ToggleOverflow(_) => RegionMask::OVERLAY,
+        M::OpenFile(_)
+        | M::OpenLocation(_)
+        | M::ActivateTab(_)
+        | M::CloseTab(_)
+        | M::NewTab
+        | M::SplitEditor
+        | M::TogglePreview
+        | M::ClosePreview
+        | M::TabHistoryBack
+        | M::TabHistoryForward
+        | M::PreviewModeSet(_)
+        | M::ImageFitReset
+        | M::OpenActiveAsHex
+        | M::OpenCsvPreview
+        | M::OpenHexPreview
+        | M::OpenImagePreview
+        | M::FocusSplitGroup(_) => RegionMask::EDITOR.union(RegionMask::STATUS),
+        M::JumpToLine(_) => RegionMask::EDITOR
+            .union(RegionMask::STATUS)
+            .union(after.visible_dock_for(PanelId::Outline)),
+        M::ToggleDir(_)
+        | M::CollapseAllDirs
+        | M::RefreshExplorer
+        | M::LocateActiveFile
+        | M::ToggleIgnoredFiles
+        | M::ConfirmNewEntry
+        | M::CancelNewEntry
+        | M::OpenExplorerMenu(_)
+        | M::ExplorerDrag(_)
+        | M::ExplorerMenuAction(_)
+        | M::ExplorerRenameConfirm
+        | M::ExplorerRenameCancel
+        | M::ExplorerTrashConfirm
+        | M::ExplorerTrashCancel
+        | M::NewFile
+        | M::NewFolder => after.visible_dock_for(PanelId::Project),
+        M::NewTerminal | M::CloseTerminal | M::SwitchTerminalSession(_) | M::TerminalG1Action(_) => {
+            after.visible_dock_for(PanelId::Terminal)
+        }
+        M::ToggleSearchCase
+        | M::ToggleSearchWholeWord
+        | M::ToggleSearchRegex
+        | M::RunSearch
+        | M::SearchToggleFilter
+        | M::SearchToggleReplace
+        | M::SearchToggleFileCollapse(_)
+        | M::SearchFocusInclude
+        | M::SearchFocusExclude
+        | M::SearchFocusReplace
+        | M::SearchReplaceAll
+        | M::SearchConfirmReplaceAll
+        | M::SearchCancelReplaceAll
+        | M::SearchCollapseAll
+        | M::SearchExpandAll
+        | M::SearchToggleViewMode
+        | M::SearchReplaceCurrent(_)
+        | M::SearchDismissHit(_)
+        | M::SearchDismissFile(_) => after.visible_dock_for(PanelId::Search),
+        M::FocusSearch => after
+            .visible_dock_for(PanelId::Search)
+            .union(RegionMask::ROOT),
+        M::FocusEditor => RegionMask::EDITOR.union(RegionMask::ROOT),
+        M::FocusCommit => after
+            .visible_dock_for(PanelId::Commit)
+            .union(RegionMask::ROOT),
+        M::FocusTerminal => after
+            .visible_dock_for(PanelId::Terminal)
+            .union(RegionMask::ROOT),
+        M::FocusGitLogFilter | M::OpenGitLog => {
+            after.visible_dock_for(PanelId::Git).union(RegionMask::ROOT)
+        }
+        M::OpenCommit => after
+            .visible_dock_for(PanelId::Commit)
+            .union(RegionMask::ROOT),
+        M::ToggleStageFile(_)
+        | M::ToggleStageFolder(_)
+        | M::ToggleCommitFolder(_)
+        | M::CommitSelected
+        | M::CommitAndPush
+        | M::RetryPendingPush
+        | M::ToggleAmend
+        | M::CommitExpandAll
+        | M::CommitCollapseAll
+        | M::CommitRefresh
+        | M::CommitStub
+        | M::GroupByStatus
+        | M::GroupByDir
+        | M::GroupByFlat
+        | M::CommitE2(_)
+        | M::PromptStageRemaining
+        | M::PromptUnstageAll
+        | M::PromptViewHunk
+        | M::PromptSaveAndStage
+        | M::PromptStageDiskOnly
+        | M::DismissCommitPrompt
+        | M::DismissPushBanner
+        | M::PushCurrentBranch
+        | M::UpdateProject
+        | M::DismissUpdatePrompt
+        | M::CheckoutBranch(_) => RegionMask::TOPBAR
+            .union(RegionMask::LEFT)
+            .union(RegionMask::EDITOR)
+            .union(after.visible_dock_for(PanelId::Commit))
+            .union(after.visible_dock_for(PanelId::Git)),
+        M::GitLog
+        | M::GitConsole
+        | M::GitLogSelectCommit(_)
+        | M::GitLogSelectBranch(_)
+        | M::GitLogSelectParent(_)
+        | M::GitLogOpenCommitFile(_)
+        | M::GitLogToggleDir(_) => after.visible_dock_for(PanelId::Git),
+        M::ProblemsCurrent | M::ProblemsProject => after.visible_dock_for(PanelId::Problems),
+        M::DiffToggleFold(_) => RegionMask::EDITOR,
+        M::TogglePopup(_)
+        | M::CloseOverlays
+        | M::DismissNotice
+        | M::OpenTabMenu(_)
+        | M::QuickOpenAcceptRow(_)
+        | M::FocusBranchFilter
+        | M::ToggleNewBranchInput
+        | M::ConfirmNewBranch
+        | M::CancelNewBranch
+        | M::ToggleNewBranchCheckout
+        | M::OpenQuickOpen(_)
+        | M::CloseVetoCancel
+        | M::CloseVetoApprove
+        | M::SaveAndApproveClose
+        | M::DiscardAndApproveClose
+        | M::ToggleSettings
+        | M::SetSettingsCategory(_)
+        | M::SettingsClearSearch
+        | M::SettingsFocusSearch
+        | M::SettingsH3(_) => RegionMask::OVERLAY,
+        M::TopMenuAction(_) => RegionMask::TOPBAR.union(RegionMask::OVERLAY),
+        M::WindowAction(_) => RegionMask::NONE,
+        M::TabOverflowPrev
+        | M::TabOverflowNext
+        | M::TabRailAction(_)
+        | M::TabContextAction(_)
+        | M::EditorContextAction(_)
+        | M::FindToggleCase
+        | M::FindToggleWholeWord
+        | M::FindToggleRegex
+        | M::FindToggleInSelection
+        | M::FindFocusQuery
+        | M::FindPrev
+        | M::FindNext
+        | M::FindReplaceOne
+        | M::FindReplaceAll
+        | M::FindClose
+        | M::SaveActive
+        | M::FileCopy
+        | M::FileCut
+        | M::FilePaste
+        | M::WelcomeAction(_) => RegionMask::NONE,
+        M::SetTheme(_) | M::SettingsFontSizeDec | M::SettingsFontSizeInc => {
+            if before.overlay_sig != after.overlay_sig && before.theme == after.theme {
+                RegionMask::OVERLAY
+            } else {
+                RegionMask::NONE
+            }
+        }
+        M::SettingsToggleWordWrap
+        | M::SettingsToggleLineNumbers
+        | M::SettingsToggleMinimap
+        | M::SettingsTabSize(_)
+        | M::SettingsSetShell(_)
+        | M::SettingsSetConfirmClose(_)
+        | M::SettingsToggleIgnoreRules
+        | M::SettingsToggleGitAutoRefresh
+        | M::SettingsToggleLspEnabled
+        | M::SettingsTogglePluginsAutoActivate
+        | M::SettingsToggleAutoSave => RegionMask::NONE,
+        M::OpenFolderDialog | M::SelectRecentWorkspace(_) => RegionMask::OVERLAY,
+        M::G3(_) | M::W9(_) => RegionMask::NONE,
+        M::W10(w10) => static_w10_mask(*w10),
+        M::Statusbar(_) => RegionMask::STATUS.union(RegionMask::OVERLAY),
+        M::Feedback(_) => RegionMask::OVERLAY
+            .union(after.visible_dock_for(PanelId::Output))
+            .union(RegionMask::ROOT),
+    }
+}
+
+/// Maps every `W10Msg` variant explicitly; splitter drags invalidate only `REGION_ROOT`.
+fn static_w10_mask(msg: W10Msg) -> RegionMask {
+    match msg {
+        W10Msg::SplitterPointerDown(_)
+        | W10Msg::SplitterPointerMove(_)
+        | W10Msg::SplitterPointerUp(_) => RegionMask::ROOT,
+        W10Msg::OpenStripeMenu(_)
+        | W10Msg::StripeMenuAction(_)
+        | W10Msg::CloseStripeMenu
+        | W10Msg::OpenShortcutsModal
+        | W10Msg::CloseShortcutsModal
+        | W10Msg::SelectKeymapPreset(_)
+        | W10Msg::ResetKeymapOverrides
+        | W10Msg::OpenKeyRecorder(_)
+        | W10Msg::ConfirmKeyRecorder
+        | W10Msg::CancelKeyRecorder
+        | W10Msg::RebaseSelectRow(_)
+        | W10Msg::RebaseCycleAction(_)
+        | W10Msg::RebaseMoveUp(_)
+        | W10Msg::RebaseMoveDown(_)
+        | W10Msg::RebaseConfirm(_)
+        | W10Msg::GutterPopupOp(_) => RegionMask::OVERLAY,
+        W10Msg::ToggleEditorFold(_) | W10Msg::MinimapJumpLine(_) => RegionMask::EDITOR,
+        W10Msg::NodeWheel(_) => RegionMask::NONE,
+        #[cfg(test)]
+        W10Msg::OpenFindCard => RegionMask::EDITOR,
+    }
+}

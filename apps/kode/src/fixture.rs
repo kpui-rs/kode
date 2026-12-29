@@ -7,22 +7,26 @@ pub(crate) mod bench;
 pub(crate) mod host;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod launch;
+mod regions;
 pub(crate) mod runtime_recovery;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kode_core::WorkbenchSettings;
 use kpui::prelude::{AppRuntime, HeadlessHost, WindowConfig, WindowId};
-use kpui::types::ScopeId;
 
 use self::host::HitTestHostExt;
 #[cfg(not(test))]
 use self::host::WorkbenchHost;
 #[cfg(test)]
 pub(crate) use self::host::WorkbenchHost;
+use self::regions::create_and_subscribe_region_scopes;
+pub(crate) use self::regions::WorkbenchSession;
 use crate::workbench_app::messages::WorkbenchMsg;
+use crate::workbench_app::regions::RegionEmitCounters;
 use crate::workbench_app::{KodeWorkbench, WorkbenchApp};
 
 pub(crate) const WINDOW_TITLE: &str = "Kode";
@@ -31,50 +35,6 @@ pub(crate) const DEFAULT_VIEWPORT: kpui::types::Size<kpui::prelude::Px> =
         kpui::prelude::Px(crate::workbench_app::chrome::tokens::DEFAULT_WINDOW_W),
         kpui::prelude::Px(crate::workbench_app::chrome::tokens::DEFAULT_WINDOW_H),
     );
-
-/// Holds the concrete runtime and controller handle so tests and automation inspect the same state.
-pub(crate) struct WorkbenchSession<H: HitTestHostExt> {
-    pub(crate) runtime: AppRuntime<WorkbenchApp, WorkbenchHost<H>>,
-    pub(crate) scope: ScopeId,
-    pub(crate) controller: Rc<RefCell<KodeWorkbench>>,
-}
-
-impl<H: HitTestHostExt> WorkbenchSession<H> {
-    /// Dispatches a typed action and synchronizes the active v7 runtime palette.
-    pub(crate) fn dispatch_message(&mut self, message: WorkbenchMsg) -> Result<(), String> {
-        self.runtime
-            .dispatch_message(message)
-            .map_err(|error| format!("workbench message dispatch failed: {error}"))?;
-        self.sync_palette()
-    }
-
-    /// Activates one committed native slot and synchronizes the active v7 runtime palette.
-    pub(crate) fn activate(&mut self, slot_index: usize) -> Result<(), String> {
-        let scope = self.scope;
-        self.runtime
-            .activate(scope, slot_index)
-            .map_err(|error| format!("workbench slot activation failed: {error}"))?;
-        self.sync_palette()
-    }
-
-    /// Applies the current 8-preset theme to KPUI's palette and presents a fresh derived frame.
-    pub(crate) fn sync_palette(&mut self) -> Result<(), String> {
-        let preset = {
-            let st = self
-                .runtime
-                .state()
-                .map_err(|error| format!("workbench state read failed: {error}"))?;
-            crate::theme::KodeThemeId::from_id(&st.0.shell.settings.v5.selected_theme_id)
-                .unwrap_or_else(|| st.0.shell.theme.preset())
-        };
-        self.runtime
-            .set_palette(crate::workbench_app::theme::palette_for_preset(preset));
-        self.runtime
-            .rebuild_frame()
-            .map_err(|error| format!("workbench palette frame failed: {error}"))?;
-        Ok(())
-    }
-}
 
 /// Builds the stateful controller, shared app facade, root scope, and first planned frame.
 pub(crate) fn create_workbench_runtime<H: HitTestHostExt>(
@@ -129,36 +89,33 @@ fn create_workbench_runtime_with_controller<H: HitTestHostExt>(
     }
     let viewport = host.viewport();
     let shared = host.viewport_share();
+    let scopes_cell = Rc::new(Cell::new(None));
+    let emit_counters = Arc::new(RegionEmitCounters::default());
     let app = WorkbenchApp::new(Rc::clone(&controller), &effective_settings)
         .with_host_context(viewport, shared, window_id)
-        .with_backend_bridge(backend_bridge.clone());
+        .with_backend_bridge(backend_bridge.clone())
+        .with_regions(Rc::clone(&scopes_cell), Arc::clone(&emit_counters));
     let mut runtime = AppRuntime::new(app, host)
         .map_err(|error| format!("workbench app registration failed: {error}"))?;
     runtime_recovery::attach(&mut runtime, backend_bridge);
-    runtime.register_asset_source(std::sync::Arc::new(crate::icons::KodeAssetSource));
+    runtime.register_asset_source(Arc::new(crate::icons::KodeAssetSource));
+    let scopes = create_and_subscribe_region_scopes(&mut runtime)?;
+    scopes_cell.set(Some(scopes));
+    runtime_recovery::register_overlays(&mut runtime, scopes.overlay);
     // Hydrate persisted SettingsState into ShellState before reading palette or building frame 0.
     runtime
         .dispatch_message(WorkbenchMsg::Noop)
         .map_err(|error| format!("workbench settings hydration failed: {error}"))?;
-    let theme = runtime
-        .state()
-        .map_err(|error| format!("initial workbench state failed: {error}"))?
-        .0
-        .shell
-        .theme;
-    runtime.set_palette(theme.palette());
-    let scope = runtime
-        .create_scope()
-        .map_err(|error| format!("workbench root scope failed: {error}"))?;
-    runtime_recovery::register_overlays(&mut runtime, scope);
+    emit_counters.reset();
     let mut session = WorkbenchSession {
         runtime,
-        scope,
+        scope: scopes.root,
+        scopes,
+        emit_counters,
         controller,
+        last_palette: None,
     };
-    session
-        .sync_palette()
-        .map_err(|error| format!("workbench first frame failed: {error}"))?;
+    session.build_initial_frame()?;
     Ok(session)
 }
 
@@ -174,7 +131,7 @@ pub(crate) fn fixture_smoke_summary(
     let menu_slot = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.topbar)
         .and_then(|slots| {
             slots.iter().position(|slot| {
                 slot.key == kpui::prelude::NodeKey::from_str("kode/topbar/menu")
@@ -182,24 +139,25 @@ pub(crate) fn fixture_smoke_summary(
             })
         });
     if let Some(index) = menu_slot {
-        session.activate(index)?;
+        session.activate_in(session.scopes.topbar, index)?;
     }
     session.dispatch_message(WorkbenchMsg::Noop)?;
-    let slots = session
-        .runtime
-        .kernel()
-        .committed_scope_slots(session.scope)
-        .ok_or_else(|| "workbench root scope was not committed".to_string())?;
-    let text_nodes = slots
-        .iter()
-        .filter(|slot| {
-            session
-                .runtime
-                .kernel()
-                .committed_text(session.scope, slot)
-                .is_some()
-        })
-        .count();
+    let mut text_nodes = 0usize;
+    for scope in session.scopes.all() {
+        let Some(slots) = session.runtime.kernel().committed_scope_slots(scope) else {
+            return Err("workbench region scope was not committed".to_string());
+        };
+        text_nodes += slots
+            .iter()
+            .filter(|slot| {
+                session
+                    .runtime
+                    .kernel()
+                    .committed_text(scope, slot)
+                    .is_some()
+            })
+            .count();
+    }
     let frame = session.runtime.frame_plan();
     if text_nodes == 0 || frame.quads().is_empty() {
         return Err(format!(
@@ -325,7 +283,7 @@ pub(crate) fn run_native_workbench_with_launch(
         if let Ok(mut c) = session.controller.try_borrow_mut()
             && let Some(srv) = crate::cli::SingleInstanceServer::start_for_current_env_with_wake(c.wake_handle())
         {
-            c.attach_ipc_server(std::sync::Arc::new(srv));
+            c.attach_ipc_server(Arc::new(srv));
         }
         let loop_res = session
             .runtime
@@ -456,7 +414,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("sub")).unwrap_or_else(|e| panic!("mkdir sub: {e}"));
         std::fs::write(dir.join("sub").join("a.rs"), "fn a() {}\n")
             .unwrap_or_else(|e| panic!("{e}"));
-        let ws_fs = std::sync::Arc::new(kode_core::workspace::StdWorkspaceFs::new(dir.clone()));
+        let ws_fs = Arc::new(kode_core::workspace::StdWorkspaceFs::new(dir.clone()));
         let mut tree = kode_core::workspace::WorkspaceTree::new("ws", ws_fs)
             .unwrap_or_else(|e| panic!("tree init: {e}"));
         tree.expand_dir("")

@@ -33,16 +33,6 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             &[("name", ArgValue::Str(&panel.label()))],
         ),
     );
-    if context.drawer == DrawerMode::Split
-        && let Some(w10) = context.w10
-    {
-        let eff_h = w10
-            .layout_prefs
-            .effective_bottom_height(context.viewport.height.0, context.diff_toolbar);
-        if let Some(ov) = crate::workbench_app::input::splitters::layout_override_fixed_h(eff_h) {
-            writer.set_layout_override(ov);
-        }
-    }
     emit_header(writer, context, panel, node);
     writer.container(node.child(1), context.styles.shell.dock.body, |writer| {
         emit_body(writer, context, panel);

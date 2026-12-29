@@ -16,26 +16,16 @@ use super::stripes::zone_raw;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::{DockArea, PanelId};
 
-/// Emits the left dock with persisted responsive width and vertical splitter handle.
-pub(crate) fn emit_left(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+/// Emits the left dock region inside its independent `REGION_LEFT` scope (no splitter/override).
+pub(crate) fn emit_left_region(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     if context.left_visible {
         emit_dock(writer, context, DockArea::Left);
-        emit_vertical_splitter(
-            writer,
-            context,
-            crate::workbench_app::input::splitters::SplitterId::LeftDock,
-        );
     }
 }
 
-/// Emits the right dock with vertical splitter handle and persisted responsive width.
-pub(crate) fn emit_right(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+/// Emits the right dock region inside its independent `REGION_RIGHT` scope (no splitter/override).
+pub(crate) fn emit_right_region(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     if context.right_visible {
-        emit_vertical_splitter(
-            writer,
-            context,
-            crate::workbench_app::input::splitters::SplitterId::RightDock,
-        );
         emit_dock(writer, context, DockArea::Right);
     }
 }
@@ -52,7 +42,7 @@ pub(crate) fn bind_splitter_events(
     writer.on_pointer_up(context.routes.w10.splitter_pointer_up.bind(raw));
 }
 
-fn emit_vertical_splitter(
+pub(super) fn emit_vertical_splitter(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     id: crate::workbench_app::input::splitters::SplitterId,
@@ -81,24 +71,6 @@ fn emit_dock(writer: &mut SlotWriter, context: &RenderContext<'_>, area: DockAre
         &[("panel", kode_core::i18n::ArgValue::Str(&active_lbl))],
     );
     writer.a11y(SemanticRole::Pane, &pane_a11y);
-    if let Some(w10) = context.w10 {
-        let vis = crate::workbench_app::shell_state::SideDockVisibility {
-            left: context.left_visible,
-            right: context.right_visible,
-        };
-        let eff_w = match area {
-            DockArea::Left => w10
-                .layout_prefs
-                .effective_left_width(context.viewport.width.0, vis),
-            DockArea::Right => w10
-                .layout_prefs
-                .effective_right_width(context.viewport.width.0, vis),
-            DockArea::Bottom => 0.0,
-        };
-        if let Some(ov) = crate::workbench_app::input::splitters::layout_override_fixed_w(eff_w) {
-            writer.set_layout_override(ov);
-        }
-    }
     emit_header(writer, context, dock.active);
     writer.container(node.child(1), context.styles.shell.dock.body, |writer| {
         emit_panel(writer, context, dock.active);

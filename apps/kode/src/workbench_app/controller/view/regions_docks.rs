@@ -66,7 +66,7 @@ impl KodeWorkbench {
                 terminal = Some(Arc::new(self.terminal.screen_view(params.term_rows)));
                 terminal_selection = self.terminal.active_selection().cloned();
             }
-            PanelId::Git => {
+            PanelId::Git | PanelId::Output => {
                 #[cfg(test)]
                 self.region_build_counters.bump_git_log();
                 git_log = Some(Arc::new(self.git_log_view_data()));
@@ -298,7 +298,7 @@ impl KodeWorkbench {
                     selection: self.terminal.active_selection().cloned(),
                 })
             }
-            PanelId::Git => {
+            PanelId::Git | PanelId::Output => {
                 #[cfg(test)]
                 self.region_build_counters.bump_git_log();
                 Some(DockedToolView::GitLog(Arc::new(self.git_log_view_data())))
@@ -318,7 +318,7 @@ impl KodeWorkbench {
                     project: Arc::from(self.problems_projection(true)),
                 })
             }
-            PanelId::Output | PanelId::Plugins | PanelId::Notifications | PanelId::Preview => None,
+            PanelId::Plugins | PanelId::Notifications | PanelId::Preview => None,
         }
     }
 }

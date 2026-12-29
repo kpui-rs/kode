@@ -262,8 +262,8 @@ mod b9_tests {
         let slots = session
             .runtime
             .kernel()
-            .committed_scope_slots(session.scope)
-            .expect("committed slots");
+            .committed_scope_slots(session.scopes.overlay)
+            .expect("committed overlay slots");
         let idx = slots
             .iter()
             .position(|slot| slot.key == card)
@@ -315,11 +315,17 @@ mod b9_tests {
     }
 
     fn push_preview_texts(root: &Path, seed: fn(&mut WorkbenchState)) -> Vec<String> {
+        use crate::workbench_app::regions::{RegionEmitCounters, RegionScopes};
         let controller = std::rc::Rc::new(std::cell::RefCell::new(
             crate::workbench_app::controller::KodeWorkbench::new(root)
                 .unwrap_or_else(|error| panic!("open workbench: {error}")),
         ));
-        let inner = WorkbenchApp::new(std::rc::Rc::clone(&controller), &WorkbenchSettings::new());
+        let scopes_cell = std::rc::Rc::new(std::cell::Cell::new(None));
+        let inner = WorkbenchApp::new(std::rc::Rc::clone(&controller), &WorkbenchSettings::new())
+            .with_regions(
+                std::rc::Rc::clone(&scopes_cell),
+                std::sync::Arc::new(RegionEmitCounters::default()),
+            );
         let app = SeededPushApp { inner, seed };
         let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
         let mut runtime = AppRuntime::new(app, host)
@@ -327,6 +333,17 @@ mod b9_tests {
         let scope = runtime
             .create_scope()
             .unwrap_or_else(|error| panic!("scope: {error}"));
+        let dummy = ScopeId::INVALID;
+        scopes_cell.set(Some(RegionScopes {
+            root: dummy,
+            topbar: dummy,
+            left: dummy,
+            editor: dummy,
+            bottom: dummy,
+            right: dummy,
+            status: dummy,
+            overlay: scope,
+        }));
         runtime
             .dispatch_message(WorkbenchMsg::Noop)
             .unwrap_or_else(|error| panic!("noop: {error}"));

@@ -130,7 +130,7 @@ pub(crate) fn visible_button_count(total: usize, available_height: f32) -> (usiz
 /// only while there is at least one unread entry. Both stay dots so the icon is never obscured.
 fn panel_has_status_dot(context: &RenderContext<'_>, panel: PanelId) -> bool {
     match panel {
-        PanelId::Commit => !context.view.commit_entries.is_empty(),
+        PanelId::Commit => context.has_commit_changes,
         PanelId::Notifications => context.shell.notifications.unread_count() > 0,
         _ => false,
     }

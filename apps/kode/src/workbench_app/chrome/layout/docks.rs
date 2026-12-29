@@ -15,9 +15,7 @@ use super::super::{
     column, container, fixed, grow, grow_min_zero, intern, no_padding, padding, row,
 };
 use super::DockStyles;
-use crate::workbench_app::geometry::{
-    LEFT_DOCK, PANEL_HEADER_H, RIGHT_DOCK, TERMINAL_DEFAULT, TREE_ROW,
-};
+use crate::workbench_app::geometry::{PANEL_HEADER_H, TREE_ROW};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
@@ -94,7 +92,7 @@ pub(crate) fn register(
         setup,
         column(
             grow_min_zero(),
-            fixed(TERMINAL_DEFAULT),
+            grow_min_zero(),
             no_padding(),
             AlignItems::Stretch,
         )
@@ -138,7 +136,7 @@ fn register_surfaces(
         flat_surface(
             setup,
             column(
-                fixed(LEFT_DOCK),
+                grow_min_zero(),
                 grow_min_zero(),
                 no_padding(),
                 AlignItems::Stretch,
@@ -150,7 +148,7 @@ fn register_surfaces(
         flat_surface(
             setup,
             column(
-                fixed(RIGHT_DOCK),
+                grow_min_zero(),
                 grow_min_zero(),
                 no_padding(),
                 AlignItems::Stretch,

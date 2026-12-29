@@ -169,18 +169,26 @@ pub(crate) struct ActiveTooltip {
     shown_gen: u64,
 }
 
+impl ActiveTooltip {
+    /// Returns the generation token fenced when this tooltip was displayed.
+    #[must_use]
+    pub(crate) const fn shown_gen(&self) -> u64 {
+        self.shown_gen
+    }
+
+    /// Returns the localization key naming this tooltip's content.
+    #[must_use]
+    pub(crate) const fn label_key(&self) -> &'static str {
+        self.label_key
+    }
+}
+
 #[cfg(test)]
 impl ActiveTooltip {
     /// Returns the hovered target identity.
     #[must_use]
     pub(crate) const fn target(&self) -> TooltipTargetId {
         self.target
-    }
-
-    /// Returns the generation token fenced when this tooltip was displayed.
-    #[must_use]
-    pub(crate) const fn shown_gen(&self) -> u64 {
-        self.shown_gen
     }
 
     /// Formats the combined display text (`"<label> · <shortcut>"` when a chord exists).

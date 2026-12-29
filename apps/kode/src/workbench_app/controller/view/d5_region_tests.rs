@@ -201,7 +201,7 @@ fn arc_handles_are_shared_without_cloning_across_regions_and_compat_view() {
         },
     );
     let regions = wb.build_regional_views(&params);
-    let compat = WorkbenchView::from_regions(&regions);
+    let compat = WorkbenchView::from_regions_for_test(&regions);
 
     let git_entries = wb.git.commit_entries_arc();
     let git_folders = wb.git.folder_summaries_arc();
@@ -237,7 +237,7 @@ fn check_parity(
         anchor,
         params.term_rows,
     );
-    let rebuilt = WorkbenchView::from_regions(&wb.build_regional_views(&params));
+    let rebuilt = WorkbenchView::from_regions_for_test(&wb.build_regional_views(&params));
     assert_core_parity(&legacy, &rebuilt, label);
     (legacy, rebuilt)
 }

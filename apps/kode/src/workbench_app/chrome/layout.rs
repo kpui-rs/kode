@@ -6,11 +6,13 @@ mod controls;
 mod docks;
 mod editor;
 mod frame;
+mod frame_mounts;
 mod git_diff;
 mod settings_styles;
 
 pub(crate) use self::editor::register_row_tier;
 pub(crate) use self::frame::TOPBAR_MENU_BUTTON_WIDTH_PX;
+pub(crate) use self::frame_mounts::MountStyles;
 pub(crate) use self::git_diff::GitDiffStyles;
 pub(crate) use self::settings_styles::SettingsStyles;
 
@@ -66,6 +68,7 @@ pub(crate) struct FrameStyles {
     )]
     pub(crate) statusbar: StyleId,
     pub(crate) spacer: StyleId,
+    pub(crate) mounts: MountStyles,
 }
 
 #[derive(Clone, Copy, Debug)]

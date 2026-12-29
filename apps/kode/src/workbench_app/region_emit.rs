@@ -1,0 +1,217 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Per-region emit dispatch reading exclusively the D5 view belonging to the dirty `ScopeId`.
+
+use kpui::prelude::{Px, RegionId, Size, SlotWriter};
+
+use super::chrome::ThemeStyleSets;
+use super::controller::KodeWorkbench;
+use super::emit::{self, RenderContext};
+use super::messages::{WorkbenchRoutes, WorkbenchState};
+use super::model::WorkbenchView;
+use super::region_frame::region_frame_params;
+use super::regions::{
+    REGION_BOTTOM, REGION_EDITOR, REGION_LEFT, REGION_OVERLAY, REGION_RIGHT, REGION_ROOT,
+    REGION_STATUS, REGION_TOPBAR, RegionScopes,
+};
+use super::shell_state::{DrawerMode, PanelId, SideDockVisibility, effective_side_docks};
+
+/// Immutable inputs shared across per-region emitters without cloning unrelated subsystems.
+pub(super) struct EmitInputs<'a> {
+    pub(super) controller: &'a KodeWorkbench,
+    pub(super) state: &'a WorkbenchState,
+    pub(super) routes: &'a WorkbenchRoutes,
+    pub(super) style_sets: &'a ThemeStyleSets,
+    pub(super) viewport: Size<Px>,
+    pub(super) backend_notice: Option<&'a str>,
+    pub(super) scopes: Option<RegionScopes>,
+}
+
+/// Emits strictly the subtree owned by `region`, keeping inactive docks at zero slots.
+#[allow(clippy::too_many_lines, reason = "Flat 8-region dispatch matching stable RegionId constants")]
+pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &EmitInputs<'_>) {
+    let shell = &inputs.state.shell;
+    let docks = effective_side_docks(
+        inputs.viewport.width.0,
+        SideDockVisibility {
+            left: shell.left.open,
+            right: shell.right.open,
+        },
+    );
+    let params = region_frame_params(
+        inputs.controller,
+        shell,
+        inputs.viewport,
+        docks,
+        &inputs.state.lsp_bridge,
+    );
+    let active_preset =
+        crate::theme::KodeThemeId::from_id(&shell.settings.v5.selected_theme_id)
+            .unwrap_or_else(|| shell.theme.preset());
+    let styles = inputs.style_sets.get_preset(active_preset);
+    let editor_font_tier =
+        inputs
+            .style_sets
+            .editor_font_tier_preset(active_preset, shell.settings.font_size);
+    let empty_workspaces: &[kode_core::RecentWorkspaceEntry] = &[];
+    let base_notice = inputs.backend_notice.or(shell.notice.as_deref());
+    let base_ctx = RenderContext {
+        styles,
+        editor_font_tier,
+        routes: inputs.routes,
+        view: &WorkbenchView::empty_adapter(),
+        shell,
+        paths: inputs.state.paths.as_ref(),
+        viewport: inputs.viewport,
+        drawer: params.drawer,
+        diff_toolbar: params.diff_toolbar,
+        left_visible: docks.left,
+        right_visible: docks.right,
+        has_commit_changes: false,
+        notice: base_notice,
+        tab_spaces: shell.settings.tab_size,
+        editor_selection: None,
+        editor_bracket_pair: None,
+        editor_find_matches: &[],
+        editor_active_find: None,
+        terminal_selection: None,
+        recent_workspaces: empty_workspaces,
+        workspace_root: "",
+        split_secondary: None,
+        lsp_bridge: Some(&inputs.state.lsp_bridge),
+        w10: Some(&inputs.state.w10),
+        ime_composition: inputs.state.ime_composition.as_ref(),
+    };
+    let with_view = |view, has_commit_changes, notice| RenderContext {
+        view,
+        has_commit_changes,
+        notice,
+        ..base_ctx
+    };
+
+    match region {
+        REGION_ROOT => {
+            let Some(scopes) = inputs.scopes else {
+                return;
+            };
+            let has_commit_changes = !inputs.controller.git_commit_entries().is_empty();
+            let view = WorkbenchView::for_topbar(
+                &inputs.controller.build_topbar_view(),
+                inputs.controller.active_tab().is_some(),
+            );
+            let ctx = with_view(&view, has_commit_changes, base_notice);
+            emit::emit_root_shell(writer, ctx, scopes);
+        }
+        REGION_TOPBAR => {
+            let topbar = inputs.controller.build_topbar_view();
+            let view = WorkbenchView::for_topbar(&topbar, inputs.controller.active_tab().is_some());
+            let ctx = with_view(&view, false, base_notice);
+            emit::emit_topbar_region(writer, &ctx);
+        }
+        REGION_LEFT => {
+            if !docks.left || params.drawer == DrawerMode::FullBody {
+                return;
+            }
+            let left = inputs.controller.build_left_panel_view(&params);
+            let (branches, repo_op) = if shell.left.active == PanelId::Commit {
+                (
+                    Some(inputs.controller.git_branches_arc()),
+                    inputs.controller.git_repo_op_state(),
+                )
+            } else {
+                (None, kode_git::RepoOpState::Normal)
+            };
+            let (cursor_line, active_path) = if shell.left.active == PanelId::Outline {
+                (
+                    inputs.controller.cursor_line_1based() as u64,
+                    inputs.controller.active_relative_path(),
+                )
+            } else {
+                (0, String::new())
+            };
+            let view = WorkbenchView::for_left(
+                &left,
+                inputs.controller.pane_heights(),
+                branches,
+                repo_op,
+                cursor_line,
+                active_path,
+            );
+            let ctx = with_view(&view, left.has_commit_changes, base_notice);
+            emit::project::emit_left_region(writer, &ctx);
+        }
+        REGION_EDITOR => {
+            if params.drawer == DrawerMode::FullBody {
+                return;
+            }
+            let editor = inputs.controller.build_editor_area_view(&params);
+            let problems_current = inputs.controller.problems_projection(false);
+            let view = WorkbenchView::for_editor(&editor, problems_current);
+            let mut ctx = with_view(&view, false, base_notice);
+            ctx.editor_selection = editor.editor_selection;
+            ctx.editor_bracket_pair = editor.editor_bracket_pair;
+            ctx.editor_find_matches = &editor.editor_find_matches;
+            ctx.editor_active_find = editor.editor_active_find;
+            ctx.recent_workspaces = &editor.recent_workspaces;
+            ctx.workspace_root = &editor.workspace_root;
+            ctx.split_secondary = editor.split_secondary.as_ref();
+            emit::editor::emit(writer, &ctx);
+        }
+        REGION_BOTTOM => {
+            if params.drawer == DrawerMode::Hidden {
+                return;
+            }
+            let bottom = inputs.controller.build_bottom_panel_view(&params);
+            let view = WorkbenchView::for_bottom(&bottom);
+            let mut ctx = with_view(&view, false, base_notice);
+            ctx.terminal_selection = bottom.terminal_selection.as_ref();
+            emit::bottom::emit(writer, &ctx);
+        }
+        REGION_RIGHT => {
+            if !docks.right || params.drawer == DrawerMode::FullBody {
+                return;
+            }
+            let right = inputs.controller.build_right_panel_view(&params);
+            let (cursor_line, active_path) = if shell.right.active == PanelId::Outline {
+                (
+                    inputs.controller.cursor_line_1based() as u64,
+                    inputs.controller.active_relative_path(),
+                )
+            } else {
+                (0, String::new())
+            };
+            let view = WorkbenchView::for_right(
+                &right,
+                inputs.controller.pane_heights(),
+                cursor_line,
+                active_path,
+            );
+            let ctx = with_view(&view, right.has_commit_changes, base_notice);
+            emit::project::emit_right_region(writer, &ctx);
+        }
+        REGION_STATUS => {
+            let status = inputs.controller.build_status_view();
+            let view = WorkbenchView::for_status(&status);
+            let notice = base_notice.or(status.service_error.as_deref());
+            let ctx = with_view(&view, false, notice);
+            emit::emit_status_region(writer, &ctx);
+        }
+        REGION_OVERLAY => {
+            let overlay = inputs.controller.build_overlay_view(&params, None);
+            let terminal_menu_open = inputs.controller.terminal_slot().screen_view(1).menu_open;
+            let picker_doc_meta = (shell.statusbar_picker
+                != emit::statusbar::pickers::StatusbarPickerState::default())
+            .then(|| {
+                let status = inputs.controller.build_status_view();
+                (status.eol, status.encoding, status.language)
+            });
+            let view = WorkbenchView::for_overlay(&overlay, terminal_menu_open, picker_doc_meta);
+            let mut ctx = with_view(&view, false, base_notice);
+            ctx.recent_workspaces = &overlay.recent_workspaces;
+            ctx.workspace_root = &overlay.workspace_root;
+            emit::overlays::emit(writer, &ctx);
+        }
+        _ => {}
+    }
+}

@@ -15,10 +15,9 @@ use super::super::KodeWorkbench;
 use super::projection::{active_encoding, active_eol};
 use super::tabs::build_tabs;
 use crate::workbench_app::input::FindReplaceState;
-use crate::workbench_app::model::{
-    DiagnosticCounts, EditorAreaView, LeftPanelView, RegionVersions, RegionalViews, StatusView,
-    TopbarView,
-};
+#[cfg(test)]
+use crate::workbench_app::model::{RegionVersions, RegionalViews};
+use crate::workbench_app::model::{DiagnosticCounts, EditorAreaView, LeftPanelView, StatusView, TopbarView};
 use crate::workbench_app::shell_state::{DrawerMode, PanelId, ShellState, SideDockVisibility};
 use crate::workbench_app::syntax::language_label;
 
@@ -275,6 +274,7 @@ impl KodeWorkbench {
     }
 
     /// Assembles all seven independent regional views from pure `&self` reads.
+    #[cfg(test)]
     pub(crate) fn build_regional_views(&self, params: &RegionFrameParams<'_>) -> RegionalViews {
         let topbar = self.build_topbar_view();
         let left = self.build_left_panel_view(params);

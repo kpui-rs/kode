@@ -386,7 +386,7 @@ impl KodeWorkbench {
     }
 
     /// Returns a bounded view of freshness-gated diagnostics for current-file or project scope.
-    pub(super) fn problems_projection(
+    pub(crate) fn problems_projection(
         &self,
         project_scope: bool,
     ) -> Vec<crate::workbench_app::lsp::ProblemItemView> {

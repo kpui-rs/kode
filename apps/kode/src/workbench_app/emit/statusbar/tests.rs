@@ -275,13 +275,13 @@ fn statusbar_right_pills_sit_inside_700_to_1280_at_1280x820() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
-        .unwrap_or_else(|| panic!("missing root scope slots"));
+        .committed_scope_slots(session.scopes.status)
+        .unwrap_or_else(|| panic!("missing status scope slots"));
     let state = session
         .runtime
         .state()
         .unwrap_or_else(|e| panic!("state read failed: {e}"));
-    let scopes = [session.scope];
+    let scopes = session.scopes.all();
     let palette = state.0.shell.theme.palette();
     let input = kpui::runtime::CommittedFrameInput::new(
         session.runtime.kernel(),
@@ -356,7 +356,7 @@ fn assert_statusbar_rect(
     let node_id = session
         .runtime
         .kernel()
-        .committed_scope_node_id(session.scope, slot_idx)
+        .committed_scope_node_id(session.scopes.status, slot_idx)
         .unwrap_or_else(|| panic!("missing node id for {label}"));
     let rect = snapshot
         .snapped_bounds()
@@ -428,8 +428,8 @@ fn toasts_anchor_pins_notices_to_bottom_right_above_statusbar() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
-        .unwrap_or_else(|| panic!("missing slots"));
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or_else(|| panic!("missing overlay slots"));
     let toast_root = NodeKey::from_str("kode/overlay/toasts");
     let root_slot = slots
         .iter()
@@ -439,7 +439,7 @@ fn toasts_anchor_pins_notices_to_bottom_right_above_statusbar() {
         .runtime
         .kernel()
         .committed_layout_override(
-            session.scope,
+            session.scopes.overlay,
             kpui::types::LocalNodeKey::semantic(toast_root),
         )
         .unwrap_or_else(|| panic!("expected overlay override on toast root"));

@@ -131,7 +131,7 @@ fn build_snapshot(context: &RenderContext<'_>) -> StatusSnapshot {
     let source = EmptyStatusDataSource;
     let symbols = source.symbol_tail();
     let (breadcrumbs, language, has_active_document) = resolve_document_readout(
-        context.view.diff.as_ref().map(|diff| diff.path.as_str()),
+        context.view.diff_path.as_deref(),
         &context.view.breadcrumb,
         context.view.language,
         context.view.has_active_document,

@@ -4,13 +4,15 @@
 
 use kode_buffer::LineEnding;
 use kode_editor::SymbolKind;
+#[cfg(test)]
 use kpui::prelude::{Px, Size};
 
 use super::super::super::editor::DocumentTab;
-use super::super::super::model::{
-    CloseView, DiagnosticCounts, OutlineRow, SearchHitView, SearchView, WorkbenchView, encoding_label,
-};
+#[cfg(test)]
+use super::super::super::model::{CloseView, DiagnosticCounts, WorkbenchView};
+use super::super::super::model::{OutlineRow, SearchHitView, SearchView, encoding_label};
 use super::super::super::shell_state::DrawerMode;
+#[cfg(test)]
 use super::super::super::syntax::language_label;
 use super::super::KodeWorkbench;
 use super::tabs::build_tabs;
@@ -57,11 +59,8 @@ impl KodeWorkbench {
         self.explorer.has_pending()
     }
 
-    /// Builds chrome from visible slices only; no whole-document read is needed for emission.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "Retained for D5 parity and acceptance tests")
-    )]
+    /// Builds chrome from visible slices only; retained strictly for parity/acceptance tests.
+    #[cfg(test)]
     pub(crate) fn view_for_viewport(
         &self,
         viewport: Size<Px>,
@@ -71,11 +70,8 @@ impl KodeWorkbench {
         self.view_for_viewport_with_panes(viewport, drawer, &default_scroll)
     }
 
-    /// Builds chrome with explicit per-pane viewport scroll offsets so long lists stay reachable.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "Retained for D5 parity and acceptance tests")
-    )]
+    /// Builds chrome with explicit per-pane viewport scroll offsets (tests only).
+    #[cfg(test)]
     pub(crate) fn view_for_viewport_with_panes(
         &self,
         viewport: Size<Px>,
@@ -97,11 +93,8 @@ impl KodeWorkbench {
         )
     }
 
-    /// Builds chrome with an explicit terminal row budget derived from the terminal's actual dock.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "Retained for D5 parity and acceptance tests")
-    )]
+    /// Builds chrome with an explicit terminal row budget (tests only).
+    #[cfg(test)]
     #[allow(
         clippy::too_many_lines,
         reason = "The workbench snapshot aggregates many independent pane fields"
@@ -179,6 +172,7 @@ impl KodeWorkbench {
             breadcrumb: active_path.clone(),
             language: language_label(&active_path),
             active_path,
+            diff_path: self.git_log.diff_projection().map(|d| d.path),
             has_active_document: active.is_some(),
             branch: self.git.branch().to_string(),
             #[cfg(test)]

@@ -296,7 +296,7 @@ fn diff_toolbar_and_rows_truncate_long_text_and_flat_details_separates_status_ba
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.bottom)
         .unwrap_or(&[]);
     let status_slot = slots.iter().find(|s| {
         s.key

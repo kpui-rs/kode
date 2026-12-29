@@ -325,8 +325,13 @@ fn statusbar_and_stripes_emit_real_layout_and_active_stripe_icon_at_1280x820() {
                 .child(crate::workbench_app::shell_state::PanelId::Notifications.raw())
     }));
     // Statusbar right group must be emitted with fixed-width cursor/indent/eol/encoding pills.
+    let status_slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.status)
+        .unwrap_or_else(|| panic!("missing status scope slots"));
     assert!(
-        slots
+        status_slots
             .iter()
             .any(|slot| slot.key == kpui::prelude::NodeKey::from_str("kode/statusbar").child(4))
     );

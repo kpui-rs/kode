@@ -13,21 +13,27 @@ use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::messages::{G3Command, WorkbenchMsg};
 use crate::workbench_app::shell_state::PanelId;
 
-fn find_bound_slot(session: &WorkbenchSession<HeadlessHost>, key: NodeKey) -> Option<usize> {
-    session
-        .runtime
-        .kernel()
-        .committed_scope_slots(session.scope)?
-        .iter()
-        .position(|slot| slot.key == key && slot.binding != Slot::NONE_INDEX)
+fn find_bound_slot(
+    session: &WorkbenchSession<HeadlessHost>,
+    key: NodeKey,
+) -> Option<(kpui::types::ScopeId, usize)> {
+    session.scopes.all().into_iter().find_map(|scope| {
+        let idx = session
+            .runtime
+            .kernel()
+            .committed_scope_slots(scope)?
+            .iter()
+            .position(|slot| slot.key == key && slot.binding != Slot::NONE_INDEX)?;
+        Some((scope, idx))
+    })
 }
 
 fn activate_key(session: &mut WorkbenchSession<HeadlessHost>, key: NodeKey) -> bool {
-    let Some(index) = find_bound_slot(session, key) else {
+    let Some((scope, index)) = find_bound_slot(session, key) else {
         return false;
     };
     session
-        .activate(index)
+        .activate_in(scope, index)
         .unwrap_or_else(|e| panic!("slot activation failed for {key:?}: {e}"));
     true
 }
@@ -308,7 +314,7 @@ fn assert_connector_divider_styled(session: &WorkbenchSession<HeadlessHost>) {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.editor)
         .unwrap_or(&[]);
     let first_changed_id = rows_snapshot
         .rows

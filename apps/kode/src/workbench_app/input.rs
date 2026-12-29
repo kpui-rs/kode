@@ -23,6 +23,7 @@ pub(crate) mod focus;
 mod idea_shortcuts;
 pub(crate) mod ime;
 mod ime_area;
+pub(crate) mod invalidation;
 mod lsp_local;
 mod notification_pointer;
 mod overlay_dispatch;

@@ -82,7 +82,11 @@ fn editor_menu_runtime(click: (f32, f32)) -> (AppRuntime<EditorMenuApp, Headless
         crate::workbench_app::controller::KodeWorkbench::new(&root)
             .unwrap_or_else(|e| panic!("open workbench: {e}")),
     ));
-    let inner = WorkbenchApp::new(Rc::clone(&controller), &WorkbenchSettings::new());
+    let scopes_cell = Rc::new(std::cell::Cell::new(None));
+    let inner = WorkbenchApp::new(Rc::clone(&controller), &WorkbenchSettings::new()).with_regions(
+        Rc::clone(&scopes_cell),
+        std::sync::Arc::new(crate::workbench_app::regions::RegionEmitCounters::default()),
+    );
     let app = EditorMenuApp { inner, click };
     let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
     let mut runtime =
@@ -90,6 +94,17 @@ fn editor_menu_runtime(click: (f32, f32)) -> (AppRuntime<EditorMenuApp, Headless
     let scope = runtime
         .create_scope()
         .unwrap_or_else(|e| panic!("scope: {e}"));
+    let dummy = ScopeId::INVALID;
+    scopes_cell.set(Some(crate::workbench_app::regions::RegionScopes {
+        root: dummy,
+        topbar: dummy,
+        left: dummy,
+        editor: dummy,
+        bottom: dummy,
+        right: dummy,
+        status: dummy,
+        overlay: scope,
+    }));
     runtime
         .dispatch_message(WorkbenchMsg::Noop)
         .unwrap_or_else(|e| panic!("noop: {e}"));

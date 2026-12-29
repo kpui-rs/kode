@@ -8,7 +8,7 @@ use kode_buffer::ByteOffset;
 use kpui::prelude::{CloseDecision, NodeKey, WindowId};
 
 use super::TempWorkspace;
-use super::support::{Session, activate_key, key, new_session, slots, subtree, texts};
+use super::support::{Session, activate_key, key, new_session, subtree, texts};
 use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::shell_state::PanelId;
 
@@ -126,7 +126,8 @@ fn explorer_directory_body_and_chevron_have_distinct_committed_actions() {
         std::thread::yield_now();
     }
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|error| panic!("{error}"));
     let row = session
         .controller
@@ -136,15 +137,13 @@ fn explorer_directory_body_and_chevron_have_distinct_committed_actions() {
         .find(|row| row.path == "src")
         .unwrap_or_else(|| panic!("missing src"));
     let node = NodeKey::from_row(row.key);
-    let slots = slots(&session);
-    let index = slots
-        .iter()
-        .position(|slot| slot.key == node)
+    let (scope, index, _) = session
+        .find_slot_across_scopes(node)
         .unwrap_or_else(|| panic!("missing row slot"));
     let (role, _, _, expand) = session
         .runtime
         .kernel()
-        .committed_a11y_meta(session.scope, index as u32)
+        .committed_a11y_meta(scope, index as u32)
         .unwrap_or_else(|| panic!("missing tree item semantics"));
     assert_eq!(role, SemanticRole::TreeItem);
     assert_eq!(

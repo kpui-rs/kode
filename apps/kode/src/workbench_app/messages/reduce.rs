@@ -5,7 +5,7 @@
 use std::cell::RefMut;
 
 use kpui::platform::PlatformCommand;
-use kpui::prelude::{CloseDecision, Effect, ReduceError, TopicId, Tx, ValueState, WindowId};
+use kpui::prelude::{CloseDecision, Effect, ReduceError, Tx, ValueState, WindowId};
 
 use super::reduce_p1::try_reduce_p1;
 use super::reduce_tools::{reduce_new_entry, reduce_tool_message};
@@ -26,6 +26,8 @@ pub(crate) fn reduce_workbench(
     let persist = crate::workbench_app::controller::msg_affects_session(&message);
     super::explorer_click::blur_for_message(&mut state.0, &message);
     let geom_before = crate::workbench_app::region_frame::capture_geometry_key_for_state(&state.0);
+    let impact_before = super::impact::ImpactSnapshot::capture(&state.0);
+    let impact_msg = message.clone();
     let result = match message {
         message @ (WorkbenchMsg::ToggleLeftPanel(_)
         | WorkbenchMsg::ToggleRightPanel(_)
@@ -100,7 +102,9 @@ pub(crate) fn reduce_workbench(
     let diff_toolbar = state.0.controller.try_borrow().is_ok_and(|c| c.is_diff_toolbar_active());
     state.0.shell.reconcile_active_input_with_diff(diff_toolbar);
     let _ = crate::workbench_app::input::explorer_view::reconcile(&mut state.0);
-    transaction.changed(TopicId(1));
+    let impact_after = super::impact::ImpactSnapshot::capture(&state.0);
+    super::impact::classify_message_impact(&impact_msg, &impact_before, &impact_after)
+        .record_topics(transaction);
     Ok(())
 }
 

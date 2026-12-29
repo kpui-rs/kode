@@ -25,7 +25,9 @@ pub(crate) mod navigation;
 pub(crate) mod picker;
 mod preview;
 pub(crate) mod quick_open;
+mod region_emit;
 pub(crate) mod region_frame;
+pub(crate) mod regions;
 pub(crate) mod services;
 pub(crate) mod shell_state;
 pub(crate) mod startup_view;
@@ -44,25 +46,28 @@ pub(crate) use self::terminal_geometry::sync_terminal_geometry_for_state;
 
 #[cfg(test)]
 mod acceptance;
+#[cfg(test)]
+mod d6_mount_regions_tests;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use kode_core::WorkbenchSettings;
 use kpui::platform::{PlatformCommand, PlatformEvent};
 use kpui::prelude::{
-    AppSetup, Application, CaptureRequest, CloseDecision, EventCtx, Px, Rect, ScaleFactor, Size,
-    SlotWriter, ValueState, WindowId,
+    AppSetup, Application, CaptureRequest, CloseDecision, EventCtx, Px, Rect, RegionId,
+    ScaleFactor, Size, SlotWriter, ValueState, WindowId,
 };
 use kpui::style::Palette;
 use kpui::types::ScopeId;
 
 use self::chrome::ThemeStyleSets;
 pub(crate) use self::controller::KodeWorkbench;
-use self::emit::RenderContext;
 use self::messages::{WorkbenchMsg, WorkbenchRoutes, WorkbenchState, reduce_workbench};
-use self::region_frame::{WorkbenchGeometryKey, collect_emit_regions, sync_workbench_geometry};
-use self::shell_state::{DrawerMode, SideDockVisibility, effective_side_docks};
+use self::region_frame::{WorkbenchGeometryKey, sync_workbench_geometry};
+use self::regions::{REGION_ROOT, RegionEmitCounters, RegionScopes};
+use self::shell_state::DrawerMode;
 pub(crate) use self::util::{current_workspace_root, inspect_summary_json};
 
 /// Host-owned logical viewport shared with resize-aware emission.
@@ -87,6 +92,8 @@ pub(crate) struct WorkbenchApp {
     clock_origin: std::time::Instant,
     backend_bridge: Option<crate::fixture::host::BackendBridge>,
     toast_wake_deadline: Cell<Option<u64>>,
+    region_scopes: Rc<Cell<Option<RegionScopes>>>,
+    emit_counters: Arc<RegionEmitCounters>,
 }
 
 impl WorkbenchApp {
@@ -115,7 +122,28 @@ impl WorkbenchApp {
             clock_origin: std::time::Instant::now(),
             backend_bridge: None,
             toast_wake_deadline: Cell::new(None),
+            region_scopes: Rc::new(Cell::new(None)),
+            emit_counters: Arc::new(RegionEmitCounters::default()),
         }
+    }
+
+    /// Supplies the shared `RegionScopes` cell and emit counters before frame 0.
+    pub(crate) fn with_regions(
+        mut self,
+        scopes: Rc<Cell<Option<RegionScopes>>>,
+        emit_counters: Arc<RegionEmitCounters>,
+    ) -> Self {
+        self.region_scopes = scopes;
+        self.emit_counters = emit_counters;
+        self
+    }
+
+    /// Resolves a committed `ScopeId` back to its logical `RegionId`, defaulting to `REGION_ROOT`.
+    fn region_of(&self, scope: ScopeId) -> RegionId {
+        self.region_scopes
+            .get()
+            .and_then(|scopes| scopes.region_of(scope))
+            .unwrap_or(REGION_ROOT)
     }
 
     /// Attaches the shared backend preference and fallback notice bridge.
@@ -172,74 +200,36 @@ impl Application for WorkbenchApp {
         WorkbenchRoutes::register(setup)
     }
 
-    /// Emits one pure read-only regional frame using only an immutable controller borrow.
+    /// Emits strictly the single region owning `scope` using an immutable controller borrow.
     fn emit(
         &self,
         state: &Self::State,
         routes: &Self::Routes,
-        _scope: ScopeId,
+        scope: ScopeId,
         writer: &mut SlotWriter,
     ) {
         let Some(style_sets) = &self.styles else {
             return;
         };
-        let viewport = self.viewport.get();
-        let docks = effective_side_docks(
-            viewport.width.0,
-            SideDockVisibility {
-                left: state.0.shell.left.open,
-                right: state.0.shell.right.open,
-            },
-        );
-        let Some(frame) = collect_emit_regions(
-            &self.controller,
-            &state.0.shell,
-            viewport,
-            docks,
-            &state.0.lsp_bridge,
-        ) else {
+        let region = self.region_of(scope);
+        self.emit_counters.record(region);
+        let Ok(controller) = self.controller.try_borrow() else {
             return;
         };
         let backend_notice = self
             .backend_bridge
             .as_ref()
             .and_then(crate::fixture::host::BackendBridge::active_notice);
-        let notice = backend_notice
-            .as_deref()
-            .or(state.0.shell.notice.as_deref())
-            .or(frame.regions.status.service_error.as_deref());
-        let active_preset =
-            crate::theme::KodeThemeId::from_id(&state.0.shell.settings.v5.selected_theme_id)
-                .unwrap_or_else(|| state.0.shell.theme.preset());
-        let context = RenderContext {
-            styles: style_sets.get_preset(active_preset),
-            editor_font_tier: style_sets
-                .editor_font_tier_preset(active_preset, state.0.shell.settings.font_size),
+        let inputs = region_emit::EmitInputs {
+            controller: &controller,
+            state: &state.0,
             routes,
-            view: &frame.compat_view,
-            regions: &frame.regions,
-            shell: &state.0.shell,
-            paths: state.0.paths.as_ref(),
-            viewport,
-            drawer: frame.drawer,
-            diff_toolbar: frame.diff_toolbar,
-            left_visible: docks.left,
-            right_visible: docks.right,
-            notice,
-            tab_spaces: state.0.shell.settings.tab_size,
-            editor_selection: frame.regions.editor.editor_selection,
-            editor_bracket_pair: frame.regions.editor.editor_bracket_pair,
-            editor_find_matches: &frame.regions.editor.editor_find_matches,
-            editor_active_find: frame.regions.editor.editor_active_find,
-            terminal_selection: frame.regions.bottom.terminal_selection.as_ref(),
-            recent_workspaces: &frame.regions.editor.recent_workspaces,
-            workspace_root: &frame.regions.editor.workspace_root,
-            split_secondary: frame.regions.editor.split_secondary.as_ref(),
-            lsp_bridge: Some(&state.0.lsp_bridge),
-            w10: Some(&state.0.w10),
-            ime_composition: state.0.ime_composition.as_ref(),
+            style_sets,
+            viewport: self.viewport.get(),
+            backend_notice: backend_notice.as_deref(),
+            scopes: self.region_scopes.get(),
         };
-        emit::emit_workbench(writer, context);
+        region_emit::emit_region(writer, region, &inputs);
     }
 
     /// Dispatches real native actions through the typed workbench reducer.
@@ -331,6 +321,7 @@ impl Application for WorkbenchApp {
         event: &PlatformEvent,
         ctx: &EventCtx<'_>,
     ) -> kpui::Invalidation {
+        let before = messages::impact::ImpactSnapshot::capture(&state.0);
         let recovered = self
             .backend_bridge
             .as_ref()
@@ -388,8 +379,20 @@ impl Application for WorkbenchApp {
             bridge.recovery().capture_popup(state.0.shell.open_popup);
         }
         toast_wake::arm_toast_expiry_wake(self.window_id, &state.0, &self.toast_wake_deadline);
-        (rebuild || heights_changed || recovered || notice.is_some() || expired || commit_applied)
-            .into()
+        let after = messages::impact::ImpactSnapshot::capture(&state.0);
+        input::invalidation::classify_platform_invalidation(
+            event,
+            &before,
+            &after,
+            input::invalidation::EventInvalidationExtras {
+                rebuild,
+                heights_changed,
+                recovered,
+                notice_arrived: notice.is_some(),
+                toast_expired: expired,
+                commit_applied,
+            },
+        )
     }
 
     /// Publishes explicit pointer capture requests computed by `on_platform_event_with_ctx`.

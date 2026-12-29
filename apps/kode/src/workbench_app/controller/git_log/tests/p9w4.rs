@@ -176,7 +176,7 @@ fn graph_pane_steady_state_has_no_load_more_button_and_uses_outlined_ref_pills()
     let style = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.bottom)
         .and_then(|slots| slots.iter().find(|slot| slot.key == pill_key))
         .map(|slot| slot.style)
         .unwrap_or_else(|| panic!("missing ref pill slot at {pill_key:?}"));
@@ -227,7 +227,7 @@ fn bottom_header_active_tab_uses_flat_three_pixel_blue_underline() {
     let style = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.bottom)
         .and_then(|slots| slots.iter().find(|slot| slot.key == log_tab))
         .map(|slot| slot.style)
         .unwrap_or_else(|| panic!("missing active Log subtab"));

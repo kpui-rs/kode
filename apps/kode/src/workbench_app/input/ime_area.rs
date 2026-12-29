@@ -404,8 +404,8 @@ mod tests {
         let slots = session
             .runtime
             .kernel()
-            .committed_scope_slots(session.scope)
-            .unwrap_or_else(|| panic!("missing committed slots"));
+            .committed_scope_slots(session.scopes.bottom)
+            .unwrap_or_else(|| panic!("missing committed bottom slots"));
         let expected_key = TERMINAL_GRID_KEY
             .child(TERMINAL_ROW_KEY_BASE.saturating_add(row_idx as u64))
             .child(2);
@@ -458,8 +458,8 @@ mod tests {
         let slots = session
             .runtime
             .kernel()
-            .committed_scope_slots(session.scope)
-            .unwrap_or_else(|| panic!("missing committed slots"));
+            .committed_scope_slots(session.scopes.editor)
+            .unwrap_or_else(|| panic!("missing committed editor slots"));
         assert!(
             slots.iter().any(|s| s.key == FIND_CARD_KEY),
             "missing find card"

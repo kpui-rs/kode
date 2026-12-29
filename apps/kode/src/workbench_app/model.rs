@@ -2,6 +2,7 @@
 
 //! Redacted semantic snapshots and bounded v7 presentation projections.
 
+mod region_adapters;
 mod region_versions;
 mod regions;
 
@@ -9,9 +10,11 @@ pub(crate) use self::region_versions::{
     BottomPanelVersion, EditorAreaVersion, LeftPanelVersion, OverlayVersion, RegionVersions,
     RightPanelVersion, StatusVersion, TopbarVersion,
 };
+#[cfg(test)]
+pub(crate) use self::regions::RegionalViews;
 pub(crate) use self::regions::{
-    BottomPanelView, DockedToolView, EditorAreaView, LeftPanelView, OverlayView, RegionalViews,
-    RightPanelView, StatusView, TopbarView,
+    BottomPanelView, DockedToolView, EditorAreaView, LeftPanelView, OverlayView, RightPanelView,
+    StatusView, TopbarView,
 };
 
 use std::collections::BTreeMap;
@@ -231,6 +234,7 @@ pub(crate) struct WorkbenchView {
     pub(crate) tabs: Vec<TabView>,
     pub(crate) active_path: String,
     pub(crate) breadcrumb: String,
+    pub(crate) diff_path: Option<String>,
     pub(crate) has_active_document: bool,
     pub(crate) branch: String,
     #[cfg(test)]

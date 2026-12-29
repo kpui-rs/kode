@@ -8,14 +8,11 @@
 //! Layout/PTY geometry mutations live exclusively in `sync_workbench_geometry`, invoked from
 //! startup, viewport resize, `EventCtx` height updates, and geometry-changing reducer paths.
 
-use std::cell::RefCell;
-
 use kpui::prelude::{Px, Size};
 
 use super::controller::{GitLogController, KodeWorkbench, RegionFrameParams};
 use super::emit;
 use super::lsp_bridge::LspBridge;
-use super::model::{RegionalViews, WorkbenchView};
 use super::shell_state::{
     DockArea, DrawerMode, PanelId, ShellState, SideDockVisibility, code_font_line_height_px,
     effective_side_docks,
@@ -166,23 +163,14 @@ pub(crate) fn overlay_needs_folding(lsp_bridge: &LspBridge) -> bool {
         || lsp_bridge.intel().code_actions.open
 }
 
-/// Pure immutable regional frame output consumed by `WorkbenchApp::emit`.
-pub(crate) struct PureEmitFrame {
-    pub(crate) regions: RegionalViews,
-    pub(crate) compat_view: WorkbenchView,
-    pub(crate) drawer: DrawerMode,
-    pub(crate) diff_toolbar: bool,
-}
-
-/// Builds all regional views through an immutable `try_borrow()` with zero side effects.
-pub(crate) fn collect_emit_regions(
-    controller_cell: &RefCell<KodeWorkbench>,
-    shell: &ShellState,
+/// Builds immutable `RegionFrameParams` for one region emit without mutating the controller.
+pub(crate) fn region_frame_params<'a>(
+    controller: &KodeWorkbench,
+    shell: &'a ShellState,
     viewport: Size<Px>,
     docks: SideDockVisibility,
     lsp_bridge: &LspBridge,
-) -> Option<PureEmitFrame> {
-    let controller = controller_cell.try_borrow().ok()?;
+) -> RegionFrameParams<'a> {
     let diff_toolbar = controller.is_diff_toolbar_active();
     let drawer = shell.drawer_mode_with_diff(viewport.height.0, diff_toolbar);
     let term_rows = if is_terminal_visible(shell, docks, drawer) {
@@ -193,7 +181,7 @@ pub(crate) fn collect_emit_regions(
     } else {
         controller.terminal_visible_rows()
     };
-    let params = RegionFrameParams {
+    RegionFrameParams {
         viewport,
         docks,
         drawer,
@@ -201,13 +189,5 @@ pub(crate) fn collect_emit_regions(
         term_rows,
         overlay_needs_folding: overlay_needs_folding(lsp_bridge),
         shell,
-    };
-    let regions = controller.build_regional_views(&params);
-    let compat_view = WorkbenchView::from_regions(&regions);
-    Some(PureEmitFrame {
-        regions,
-        compat_view,
-        drawer,
-        diff_toolbar,
-    })
+    }
 }

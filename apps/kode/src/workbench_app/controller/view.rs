@@ -79,6 +79,16 @@ impl KodeWorkbench {
         self.git.commit_entries()
     }
 
+    /// Returns a shared handle to the cached Git branch list without building a full snapshot.
+    pub(crate) fn git_branches_arc(&self) -> std::sync::Arc<kode_git::BranchList> {
+        self.git.branches_arc()
+    }
+
+    /// Returns the active repository operation state without building a full snapshot.
+    pub(crate) fn git_repo_op_state(&self) -> kode_git::RepoOpState {
+        self.git.repo_op_state()
+    }
+
     /// Returns the total local and remote branch count without building a full snapshot.
     pub(crate) fn git_branch_count(&self) -> usize {
         self.git.branches().local().len() + self.git.branches().remote().len()

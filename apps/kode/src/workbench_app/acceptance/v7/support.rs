@@ -25,19 +25,23 @@ pub(in crate::workbench_app::acceptance) fn new_session(
     .unwrap_or_else(|error| panic!("v7 runtime creation failed: {error}"))
 }
 
-/// Clones the fixed-size slot records so mutable activation can follow inspection.
+/// Clones the fixed-size slot records from all mounted scopes for v7 assertions.
 pub(in crate::workbench_app::acceptance) fn slots(session: &Session) -> Vec<Slot> {
-    session
-        .runtime
-        .kernel()
-        .committed_scope_slots(session.scope)
-        .map_or_else(Vec::new, <[Slot]>::to_vec)
+    let mut all = Vec::new();
+    for scope in session.scopes.all() {
+        if let Some(committed) = session.runtime.kernel().committed_scope_slots(scope) {
+            all.extend_from_slice(committed);
+        }
+    }
+    all
 }
 
-/// Returns one node and all of its descendants through the committed child links.
+/// Returns one node and all of its descendants across whichever scope owns `root`.
 pub(in crate::workbench_app::acceptance) fn subtree(session: &Session, root: NodeKey) -> Vec<Slot> {
-    let slots = slots(session);
-    let Some(root_index) = slots.iter().position(|slot| slot.key == root) else {
+    let Some((scope, root_index, _)) = session.find_slot_across_scopes(root) else {
+        return Vec::new();
+    };
+    let Some(slots) = session.runtime.kernel().committed_scope_slots(scope) else {
         return Vec::new();
     };
     let mut result = Vec::new();
@@ -61,7 +65,7 @@ pub(in crate::workbench_app::acceptance) fn subtree(session: &Session, root: Nod
     result
 }
 
-/// Reads committed text from an arbitrary slot slice.
+/// Reads committed text matching any slot inside its owning scope.
 pub(in crate::workbench_app::acceptance) fn texts(
     session: &Session,
     slots: &[Slot],
@@ -69,38 +73,56 @@ pub(in crate::workbench_app::acceptance) fn texts(
     slots
         .iter()
         .filter_map(|slot| {
+            let scope = session.scopes.all().into_iter().find(|&scope| {
+                session
+                    .runtime
+                    .kernel()
+                    .committed_scope_slots(scope)
+                    .is_some_and(|list| list.contains(slot))
+            })?;
             session
                 .runtime
                 .kernel()
-                .committed_text(session.scope, slot)
+                .committed_text(scope, slot)
                 .map(str::to_string)
         })
         .collect()
 }
 
-/// Reads committed open `IconSource` descriptors from an arbitrary slot slice.
+/// Reads committed open `IconSource` descriptors matching any slot inside its owning scope.
 pub(super) fn icon_sources(session: &Session, slots: &[Slot]) -> Vec<kpui::render::IconSource> {
     slots
         .iter()
         .filter_map(|slot| {
+            let scope = session.scopes.all().into_iter().find(|&scope| {
+                session
+                    .runtime
+                    .kernel()
+                    .committed_scope_slots(scope)
+                    .is_some_and(|list| list.contains(slot))
+            })?;
             session
                 .runtime
                 .kernel()
-                .committed_icon_source(session.scope, slot)
+                .committed_icon_source(scope, slot)
         })
         .collect()
 }
 
-/// Activates a real bound native container and reports whether its key existed.
+/// Activates a real bound native container in its owning scope and reports whether it existed.
 pub(in crate::workbench_app::acceptance) fn activate_key(
     session: &mut Session,
     node: NodeKey,
 ) -> Result<bool, String> {
-    let index = slots(session)
-        .iter()
-        .position(|slot| slot.key == node && slot.binding != Slot::NONE_INDEX);
-    if let Some(index) = index {
-        session.activate(index)?;
+    let found = session.scopes.all().into_iter().find_map(|scope| {
+        let committed = session.runtime.kernel().committed_scope_slots(scope)?;
+        let idx = committed
+            .iter()
+            .position(|slot| slot.key == node && slot.binding != Slot::NONE_INDEX)?;
+        Some((scope, idx))
+    });
+    if let Some((scope, index)) = found {
+        session.activate_in(scope, index)?;
         return Ok(true);
     }
     Ok(false)
