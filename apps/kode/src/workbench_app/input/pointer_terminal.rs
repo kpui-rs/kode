@@ -1,26 +1,38 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Terminal pointer link-open and keyboard chord routing extracted from `pointer_bridge.rs`.
+//! Terminal pointer link-open, split-pane hit resolution, and chord dispatch.
+
+mod keys;
 
 use kpui::platform::PlatformCommand;
 use kpui::prelude::{EventCtx, LocalNodeKey, NodeKey, Point, Px};
 
+use self::keys::{handle_terminal_find_key, handle_terminal_modal_or_rename_key};
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::{ActiveInput, PanelId};
 use crate::workbench_app::terminal::links::{ResolvedLinkAction, open_safe_url};
 
 const TERMINAL_GRID_KEY: NodeKey = NodeKey::from_str("kode/terminal/root").child(2);
+const TERMINAL_DIVIDER_KEY_BASE: u64 = 450;
+const TERMINAL_PANE_KEY_BASE: u64 = 500;
 const TERMINAL_ROW_KEY_BASE: u64 = 100;
 const VK_F: u32 = 0x46;
 
-/// Routes text input into the terminal find bar when open, or forwards UTF-8 bytes to the PTY.
+/// Routes text input into rename, find bar, or the active PTY (suppressed while modals are open).
 pub(super) fn handle_terminal_text_input(state: &mut WorkbenchState, text: &str) -> bool {
-    if let Ok(mut controller) = state.controller.try_borrow_mut()
-        && controller.terminal_slot().is_find_open()
-    {
-        controller.terminal_slot_mut().append_find_query(text);
-        return true;
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        let slot = controller.terminal_slot_mut();
+        if slot.pending_close().is_some() || slot.pending_paste().is_some() {
+            return true;
+        }
+        if slot.rename_state().is_some() {
+            return slot.rename_insert_text(text);
+        }
+        if slot.is_find_open() {
+            slot.append_find_query(text);
+            return true;
+        }
     }
     let Ok(controller) = state.controller.try_borrow() else {
         return false;
@@ -28,7 +40,7 @@ pub(super) fn handle_terminal_text_input(state: &mut WorkbenchState, text: &str)
     super::terminal::send_text(controller.terminal_slot(), text).is_ok()
 }
 
-/// Handles `Ctrl+Shift+C/V/K/F`, `Ctrl+Up/Down` OSC-133 jump, and find navigation inside terminal.
+/// Handles modal confirms, inline tab rename, find navigation/editing, OSC-133 jumps, and chords.
 pub(super) fn handle_terminal_chord(
     state: &mut WorkbenchState,
     virtual_key: u32,
@@ -42,6 +54,9 @@ pub(super) fn handle_terminal_chord(
         return None;
     }
     let exact = modifiers & 0x0F;
+    if let Some(handled) = handle_terminal_modal_or_rename_key(state, virtual_key, exact) {
+        return Some(handled);
+    }
     if (exact == super::MOD_CONTROL || exact == (super::MOD_CONTROL | super::MOD_SHIFT))
         && virtual_key == VK_F
     {
@@ -63,25 +78,8 @@ pub(super) fn handle_terminal_chord(
         };
         return jumped.is_some().then_some(true);
     }
-    if let Ok(mut controller) = state.controller.try_borrow_mut()
-        && controller.terminal_slot().is_find_open()
-    {
-        if virtual_key == super::VK_ESCAPE && exact == 0 {
-            controller.terminal_slot_mut().close_find();
-            return Some(true);
-        }
-        if virtual_key == super::VK_BACK && exact == 0 {
-            controller.terminal_slot_mut().pop_find_query();
-            return Some(true);
-        }
-        if virtual_key == super::VK_RETURN && exact == 0 {
-            let _ = controller.terminal_slot_mut().find_next_match();
-            return Some(true);
-        }
-        if virtual_key == super::VK_RETURN && exact == super::MOD_SHIFT {
-            let _ = controller.terminal_slot_mut().find_prev_match();
-            return Some(true);
-        }
+    if let Some(handled) = handle_terminal_find_key(state, virtual_key, exact) {
+        return Some(handled);
     }
     let outcome = {
         let mut controller = state.controller.try_borrow_mut().ok()?;
@@ -111,7 +109,7 @@ pub(super) fn handle_terminal_chord(
     }
 }
 
-/// Resolves and opens a safe URL or workspace `file:line[:col]` link on `Ctrl+Click`.
+/// Resolves and opens a safe URL or workspace `file:line[:col]` link on `Ctrl+Click` in any pane.
 pub(super) fn try_open_terminal_link(
     state: &mut WorkbenchState,
     ctx: &EventCtx<'_>,
@@ -120,18 +118,43 @@ pub(super) fn try_open_terminal_link(
     fallback_col: usize,
     visible_rows: usize,
 ) -> bool {
-    let row_key = TERMINAL_GRID_KEY.child(TERMINAL_ROW_KEY_BASE.saturating_add(row_idx as u64));
-    let hit_byte = ctx
-        .text_hit_test(LocalNodeKey::semantic(row_key.child(2)), pt)
-        .map(|caret| caret.byte_offset());
     let action = state.controller.try_borrow().ok().and_then(|c| {
         let slot = c.terminal_slot();
-        let byte_offset = hit_byte.unwrap_or_else(|| {
-            let screen = slot.screen_view(visible_rows);
-            let line = screen.lines.get(row_idx).map_or("", String::as_str);
-            terminal_col_to_byte(line, fallback_col)
-        });
-        slot.resolve_link_at(row_idx, byte_offset, visible_rows)
+        let screen = slot.screen_view(visible_rows);
+        let (target_id, row_key, line) = if screen.split_panes.len() >= 2 {
+            let pending = slot.pending_hit_pane();
+            let (pane_idx, pane) = screen
+                .split_panes
+                .iter()
+                .enumerate()
+                .find(|(_, p)| Some(p.id) == pending)
+                .or_else(|| {
+                    screen
+                        .split_panes
+                        .iter()
+                        .enumerate()
+                        .find(|(_, p)| p.active)
+                })?;
+            let rk = TERMINAL_GRID_KEY
+                .child(TERMINAL_PANE_KEY_BASE + pane_idx as u64)
+                .child(TERMINAL_ROW_KEY_BASE + row_idx as u64);
+            let txt = pane.lines.get(row_idx).map_or("", String::as_str);
+            (pane.id, rk, txt)
+        } else {
+            let active_id = slot
+                .active_session_raw()
+                .map(kode_terminal::TerminalSessionId::new)?;
+            let rk = TERMINAL_GRID_KEY.child(TERMINAL_ROW_KEY_BASE + row_idx as u64);
+            let txt = screen.lines.get(row_idx).map_or("", String::as_str);
+            (active_id, rk, txt)
+        };
+        let byte_offset = ctx
+            .text_hit_test(LocalNodeKey::semantic(row_key.child(2)), pt)
+            .map_or_else(
+                || terminal_col_to_byte(line, fallback_col),
+                |caret| caret.byte_offset(),
+            );
+        slot.resolve_link_at_session(target_id, row_idx, byte_offset, visible_rows)
     });
     match action {
         Some(ResolvedLinkAction::OpenUrl(url)) => {
@@ -160,7 +183,11 @@ pub(super) fn try_open_terminal_link(
     }
 }
 
-/// Resolves a window-logical pointer position inside the visible terminal grid.
+/// Resolves a window-logical pointer position across single or split terminal panes.
+///
+/// Updates `TerminalSlot::pending_hit_pane` so subsequent selection drags, double-click word
+/// selection, and `Ctrl+Click` link opens target the exact split leaf under the pointer. Returns
+/// `None` over split dividers so interacting with a divider never initiates text selection.
 pub(super) fn resolve_terminal_hit(
     state: &WorkbenchState,
     ctx: &EventCtx<'_>,
@@ -174,23 +201,60 @@ pub(super) fn resolve_terminal_hit(
         return None;
     }
     let grid_bounds = ctx.node_bounds(LocalNodeKey::semantic(TERMINAL_GRID_KEY))?;
-    if pt.x.0 < grid_bounds.origin.x.0
-        || pt.x.0 >= grid_bounds.origin.x.0 + grid_bounds.size.width.0
-        || pt.y.0 < grid_bounds.origin.y.0
-        || pt.y.0 >= grid_bounds.origin.y.0 + grid_bounds.size.height.0
-    {
+    if !point_in_rect(pt, grid_bounds) {
         return None;
     }
     let visible_rows = super::super::emit::bottom::MAX_TERMINAL_VISIBLE_ROWS;
-    let term_rows = state
-        .controller
-        .try_borrow()
-        .ok()
-        .map_or(visible_rows, |c| {
-            c.terminal_visible_rows().clamp(1, visible_rows)
-        });
+    let cell_w = crate::workbench_app::font_metrics::TextMetrics::for_font_size(f32::from(
+        state.shell.settings.font_size.max(8),
+    ))
+    .cell_width_px();
+    let controller = state.controller.try_borrow().ok()?;
+    let slot = controller.terminal_slot();
+    let term_rows = controller.terminal_visible_rows().clamp(1, visible_rows);
+    let screen = slot.screen_view(term_rows);
+
+    if screen.split_panes.len() >= 2 {
+        for div_idx in 0..screen.split_panes.len().saturating_sub(1) {
+            let div_key = TERMINAL_GRID_KEY.child(TERMINAL_DIVIDER_KEY_BASE + div_idx as u64);
+            if ctx
+                .node_bounds(LocalNodeKey::semantic(div_key))
+                .is_some_and(|b| point_in_rect(pt, b))
+            {
+                slot.set_pending_hit_pane(None);
+                return None;
+            }
+        }
+        for (pane_idx, pane) in screen.split_panes.iter().enumerate() {
+            let pane_key = TERMINAL_GRID_KEY.child(TERMINAL_PANE_KEY_BASE + pane_idx as u64);
+            let Some(pane_bounds) = ctx.node_bounds(LocalNodeKey::semantic(pane_key)) else {
+                continue;
+            };
+            if !point_in_rect(pt, pane_bounds) {
+                continue;
+            }
+            slot.set_pending_hit_pane(Some(pane.id));
+            return resolve_row_in_container(ctx, pt, pane_key, &pane.lines, term_rows, cell_w);
+        }
+        slot.set_pending_hit_pane(None);
+        return None;
+    }
+
+    slot.set_pending_hit_pane(None);
+    resolve_row_in_container(ctx, pt, TERMINAL_GRID_KEY, &screen.lines, term_rows, cell_w)
+}
+
+/// Resolves `(row_idx, cell_col, term_rows)` inside either the single grid or one split pane node.
+fn resolve_row_in_container(
+    ctx: &EventCtx<'_>,
+    pt: Point<Px>,
+    container_key: NodeKey,
+    lines: &[String],
+    term_rows: usize,
+    cell_w: f32,
+) -> Option<(usize, usize, usize)> {
     for row_idx in 0..term_rows {
-        let row_key = TERMINAL_GRID_KEY.child(TERMINAL_ROW_KEY_BASE.saturating_add(row_idx as u64));
+        let row_key = container_key.child(TERMINAL_ROW_KEY_BASE + row_idx as u64);
         let Some(row_bounds) = ctx.node_bounds(LocalNodeKey::semantic(row_key)) else {
             break;
         };
@@ -198,43 +262,34 @@ pub(super) fn resolve_terminal_hit(
             && pt.y.0 < row_bounds.origin.y.0 + row_bounds.size.height.0
         {
             let text_key = LocalNodeKey::semantic(row_key.child(2));
-            let cell_w = crate::workbench_app::font_metrics::TextMetrics::for_font_size(f32::from(
-                state.shell.settings.font_size.max(8),
-            ))
-            .cell_width_px();
-            let (col, max_rows) = state.controller.try_borrow().ok().map_or(
-                (
-                    ((pt.x.0 - row_bounds.origin.x.0).max(0.0) / cell_w).floor() as usize,
-                    term_rows,
-                ),
-                |c| {
-                    let screen = c.terminal_slot().screen_view(term_rows);
-                    let row_text = screen.lines.get(row_idx).map_or("", String::as_str);
-                    let cell_col = ctx
-                        .text_hit_test(text_key, pt)
-                        .map(|caret| {
-                            crate::workbench_app::terminal::byte_offset_to_cell_col(
-                                row_text,
-                                caret.byte_offset(),
-                            )
-                        })
-                        .unwrap_or_else(|| {
-                            let rel_x = (pt.x.0 - row_bounds.origin.x.0).max(0.0);
-                            (rel_x / cell_w).floor() as usize
-                        });
-                    (cell_col, term_rows)
-                },
-            );
-            return Some((row_idx, col, max_rows));
+            let row_text = lines.get(row_idx).map_or("", String::as_str);
+            let col = ctx
+                .text_hit_test(text_key, pt)
+                .map(|caret| {
+                    crate::workbench_app::terminal::byte_offset_to_cell_col(
+                        row_text,
+                        caret.byte_offset(),
+                    )
+                })
+                .unwrap_or_else(|| {
+                    let rel_x = (pt.x.0 - row_bounds.origin.x.0).max(0.0);
+                    (rel_x / cell_w).floor() as usize
+                });
+            return Some((row_idx, col, term_rows));
         }
     }
     None
 }
 
+/// Returns `true` when `pt` falls inside the half-open logical pixel bounds of `rect`.
+fn point_in_rect(pt: Point<Px>, rect: kpui::prelude::Rect<Px>) -> bool {
+    pt.x.0 >= rect.origin.x.0
+        && pt.x.0 < rect.origin.x.0 + rect.size.width.0
+        && pt.y.0 >= rect.origin.y.0
+        && pt.y.0 < rect.origin.y.0 + rect.size.height.0
+}
+
 /// Opens the editor right-click context menu when secondary-clicking inside the editor surface.
-///
-/// Resolves the spatial target first so a click on blank chrome or the Explorer is a clean miss
-/// that never changes keyboard focus or dismisses anything.
 pub(super) fn handle_editor_secondary_down(
     state: &mut WorkbenchState,
     ctx: &EventCtx<'_>,
@@ -246,10 +301,6 @@ pub(super) fn handle_editor_secondary_down(
 }
 
 /// Applies an already-resolved secondary-click target.
-///
-/// On a real editor hit this transfers keyboard focus into the editor (via the canonical
-/// `ShellState::focus_editor` helper), closes any popup, and anchors the context menu at the
-/// click point. On a miss it returns `false` and leaves every focus owner untouched.
 pub(crate) fn handle_editor_secondary_target(
     state: &mut WorkbenchState,
     target: super::editor::EditorPointerTarget,

@@ -215,10 +215,10 @@ fn terminal_dual_dock_and_split_tree_invariants() {
 
 #[test]
 fn terminal_context_menu_all_12_actions_wired() {
-    assert_eq!(TerminalContextAction::ALL.len(), 12);
+    assert_eq!(TerminalContextAction::ALL.len(), 13);
     assert_eq!(TerminalContextAction::ALL[0].0, TerminalContextAction::Copy);
     assert_eq!(
-        TerminalContextAction::ALL[11].0,
+        TerminalContextAction::ALL[12].0,
         TerminalContextAction::KillSession
     );
 }

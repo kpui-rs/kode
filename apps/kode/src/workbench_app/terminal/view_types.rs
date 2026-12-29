@@ -5,6 +5,9 @@
 
 use kode_terminal::TerminalSessionId;
 
+use super::dialogs::{PendingCloseConfirm, PendingMultilinePaste};
+use super::find::TerminalFindMatch;
+use super::selection::TerminalSelection;
 use super::style_runs::AnsiStyleRun;
 
 /// Outcome of applying one `GridDelta` into `TermScreenMirror`.
@@ -29,6 +32,10 @@ pub(crate) struct TerminalTabView {
     pub(crate) id: TerminalSessionId,
     pub(crate) label: String,
     pub(crate) active: bool,
+    pub(crate) renaming: bool,
+    pub(crate) rename_draft: String,
+    pub(crate) rename_cursor_byte: usize,
+    pub(crate) rename_select_all: bool,
 }
 
 /// Projection for one live leaf pane inside a split terminal layout.
@@ -41,10 +48,14 @@ pub(crate) struct TerminalSplitPaneView {
     pub(crate) style_runs: Vec<Vec<AnsiStyleRun>>,
     pub(crate) first_abs_row: usize,
     pub(crate) cursor: Option<(usize, usize)>,
+    /// Per-pane selection projected independently so split panes never mirror crosstalk.
+    pub(crate) selection: Option<TerminalSelection>,
+    /// Per-pane visible search matches intersecting this leaf's viewport.
+    pub(crate) find_matches: Vec<(TerminalFindMatch, bool)>,
 }
 
 /// Bounded terminal screen projection consumed by `emit/bottom/terminal.rs`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TerminalScreenView {
     pub(crate) status_label: String,
     pub(crate) sessions: Vec<TerminalTabView>,
@@ -61,9 +72,16 @@ pub(crate) struct TerminalScreenView {
     pub(crate) available_profiles: Vec<String>,
     pub(crate) find_open: bool,
     pub(crate) find_query: String,
+    pub(crate) find_cursor_byte: usize,
+    pub(crate) find_case_sensitive: bool,
+    pub(crate) find_regex: bool,
+    pub(crate) find_regex_error: Option<String>,
     pub(crate) find_match_label: String,
-    pub(crate) find_matches: Vec<(super::find::TerminalFindMatch, bool)>,
+    pub(crate) find_matches: Vec<(TerminalFindMatch, bool)>,
     pub(crate) command_blocks: Vec<super::layout_state::CommandBlockRowView>,
     pub(crate) split_axis: Option<super::layout_state::SplitAxis>,
+    pub(crate) split_ratio: f32,
     pub(crate) split_panes: Vec<TerminalSplitPaneView>,
+    pub(crate) pending_close: Option<PendingCloseConfirm>,
+    pub(crate) pending_paste: Option<PendingMultilinePaste>,
 }

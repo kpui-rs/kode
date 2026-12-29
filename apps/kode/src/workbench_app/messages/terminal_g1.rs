@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Route registration and reducer for the WP-G1 terminal context menu and layout actions.
+//! Route registration and reducer for terminal context menu, rename, close/paste confirms, and splits.
 
 use kpui::kernel::RegisterError;
 use kpui::platform::PlatformCommand;
@@ -9,7 +9,7 @@ use kpui::prelude::{AppSetup, Route, ValueState};
 
 use super::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::emit::overlays::terminal_menu::TerminalContextAction;
-use crate::workbench_app::shell_state::{DockArea, PanelId};
+use crate::workbench_app::shell_state::{ActiveInput, DockArea, PanelId};
 use crate::workbench_app::terminal::layout_state::{SplitAxis, TerminalDockPlacement};
 
 /// Raw route tag toggling the terminal context menu overlay open/closed.
@@ -30,12 +30,30 @@ pub(crate) const RAW_FIND_NEXT: u64 = 106;
 pub(crate) const RAW_FIND_CLOSE: u64 = 107;
 /// Raw route tag toggling the inline shell profile picker bar.
 pub(crate) const RAW_TOGGLE_PROFILE_MENU: u64 = 108;
+/// Raw route tag toggling case-sensitive search (`Aa`) in terminal find.
+pub(crate) const RAW_FIND_TOGGLE_CASE: u64 = 109;
+/// Raw route tag toggling regex search (`.*`) in terminal find.
+pub(crate) const RAW_FIND_TOGGLE_REGEX: u64 = 110;
+/// Raw route tag confirming a pending per-tab terminal close dialog.
+pub(crate) const RAW_CONFIRM_CLOSE_OK: u64 = 111;
+/// Raw route tag canceling a pending per-tab terminal close dialog.
+pub(crate) const RAW_CONFIRM_CLOSE_CANCEL: u64 = 112;
+/// Raw route tag confirming a pending multiline terminal paste dialog.
+pub(crate) const RAW_CONFIRM_PASTE_OK: u64 = 113;
+/// Raw route tag canceling a pending multiline terminal paste dialog.
+pub(crate) const RAW_CONFIRM_PASTE_CANCEL: u64 = 114;
+/// Raw route tag toggling "Don't ask again for this session" in the paste dialog.
+pub(crate) const RAW_CONFIRM_PASTE_TOGGLE_SUPPRESS: u64 = 115;
 /// Base raw tag for `TerminalContextAction::ALL[idx]` menu dispatch.
 pub(crate) const RAW_ACTION_BASE: u64 = 200;
-/// Base raw tag for closing the terminal session whose raw id follows the base.
-pub(crate) const RAW_CLOSE_SESSION_BASE: u64 = 400;
 /// Base raw tag for launching discovered shell profile `idx`.
 pub(crate) const RAW_PROFILE_BASE: u64 = 300;
+/// Base raw tag for closing the terminal session whose raw id follows the base.
+pub(crate) const RAW_CLOSE_SESSION_BASE: u64 = 400;
+/// Base raw tag for opening inline rename on the session whose raw id follows the base.
+pub(crate) const RAW_RENAME_SESSION_BASE: u64 = 1_000_000;
+/// Base raw tag for resetting split divider `idx` back to `0.5` on double-click.
+pub(crate) const RAW_RESET_SPLIT_BASE: u64 = 2_000_000;
 
 /// Registers the single multiplexed `Route<u64>` backing terminal context menu actions.
 pub(super) fn register_terminal_g1_route(
@@ -52,9 +70,12 @@ pub(super) fn close_menu(state: &WorkbenchState) {
     });
 }
 
-/// Dispatches one WP-G1 terminal context menu, split, find, or profile picker action.
+/// Dispatches one terminal context menu, rename, close/paste confirmation, split, or find action.
 pub(super) fn reduce_terminal_g1(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
     if reduce_terminal_bar_action(state, raw)? {
+        return Ok(());
+    }
+    if reduce_terminal_dialog_action(state, raw)? {
         return Ok(());
     }
     match raw {
@@ -70,19 +91,38 @@ pub(super) fn reduce_terminal_g1(state: &mut WorkbenchState, raw: u64) -> Result
             close_menu(state);
             Ok(())
         }
+        reset_raw if reset_raw >= RAW_RESET_SPLIT_BASE => {
+            let idx = (reset_raw - RAW_RESET_SPLIT_BASE) as usize;
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().reset_split_ratio(idx);
+                Ok(())
+            })?;
+            Ok(())
+        }
+        rename_raw if rename_raw >= RAW_RENAME_SESSION_BASE => {
+            let id = kode_terminal::TerminalSessionId::new(rename_raw - RAW_RENAME_SESSION_BASE);
+            state.shell.active_input = ActiveInput::Terminal;
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().begin_rename_session(id);
+                Ok(())
+            })?;
+            Ok(())
+        }
         close_raw if close_raw >= RAW_CLOSE_SESSION_BASE => {
             let id = kode_terminal::TerminalSessionId::new(close_raw - RAW_CLOSE_SESSION_BASE);
-            state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Terminal;
+            state.shell.active_input = ActiveInput::Terminal;
             super::reduce::with_controller(state, |c| {
-                c.terminal_slot_mut().close_session(id);
+                let _ = c.terminal_slot_mut().request_close_session(id);
                 Ok(())
             })?;
             Ok(())
         }
         profile_raw if profile_raw >= RAW_PROFILE_BASE => {
             let idx = (profile_raw - RAW_PROFILE_BASE) as usize;
-            state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Terminal;
+            let jsonc = state.shell.settings.jsonc_source.clone();
+            state.shell.active_input = ActiveInput::Terminal;
             super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut().apply_env_from_jsonc(&jsonc);
                 let _ = c.terminal_slot_mut().open_shell_profile(idx);
                 Ok(())
             })?;
@@ -100,8 +140,48 @@ pub(super) fn reduce_terminal_g1(state: &mut WorkbenchState, raw: u64) -> Result
     }
 }
 
+fn reduce_terminal_dialog_action(state: &mut WorkbenchState, raw: u64) -> Result<bool, String> {
+    match raw {
+        RAW_CONFIRM_CLOSE_OK => {
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().confirm_pending_close();
+                Ok(())
+            })?;
+            Ok(true)
+        }
+        RAW_CONFIRM_CLOSE_CANCEL => {
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().cancel_pending_close();
+                Ok(())
+            })?;
+            Ok(true)
+        }
+        RAW_CONFIRM_PASTE_OK => {
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().confirm_pending_paste();
+                Ok(())
+            })?;
+            Ok(true)
+        }
+        RAW_CONFIRM_PASTE_CANCEL => {
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().cancel_pending_paste();
+                Ok(())
+            })?;
+            Ok(true)
+        }
+        RAW_CONFIRM_PASTE_TOGGLE_SUPPRESS => {
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().toggle_pending_paste_suppress();
+                Ok(())
+            })?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
 fn reduce_terminal_bar_action(state: &mut WorkbenchState, raw: u64) -> Result<bool, String> {
-    use crate::workbench_app::shell_state::ActiveInput;
     match raw {
         RAW_SPLIT_VERTICAL | RAW_SPLIT_HORIZONTAL => {
             state.shell.active_input = ActiveInput::Terminal;
@@ -110,7 +190,9 @@ fn reduce_terminal_bar_action(state: &mut WorkbenchState, raw: u64) -> Result<bo
             } else {
                 SplitAxis::Horizontal
             };
+            let jsonc = state.shell.settings.jsonc_source.clone();
             super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut().apply_env_from_jsonc(&jsonc);
                 c.terminal_slot_mut().split_active(axis);
                 Ok(())
             })?;
@@ -142,6 +224,20 @@ fn reduce_terminal_bar_action(state: &mut WorkbenchState, raw: u64) -> Result<bo
             })?;
             Ok(true)
         }
+        RAW_FIND_TOGGLE_CASE => {
+            super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut().toggle_find_case_sensitive();
+                Ok(())
+            })?;
+            Ok(true)
+        }
+        RAW_FIND_TOGGLE_REGEX => {
+            super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut().toggle_find_regex();
+                Ok(())
+            })?;
+            Ok(true)
+        }
         RAW_TOGGLE_PROFILE_MENU => {
             super::reduce::with_controller(state, |c| {
                 c.terminal_slot_mut().toggle_profile_menu();
@@ -166,6 +262,7 @@ fn dispatch_context_action(
         TerminalContextAction::SplitHorizontal
         | TerminalContextAction::SplitVertical
         | TerminalContextAction::SwitchProfile
+        | TerminalContextAction::Rename
         | TerminalContextAction::MoveToBottom
         | TerminalContextAction::MoveToRight
         | TerminalContextAction::MoveToEditor
@@ -224,22 +321,33 @@ fn dispatch_layout_action(
     state: &mut WorkbenchState,
     action: TerminalContextAction,
 ) -> Result<(), String> {
+    let jsonc = state.shell.settings.jsonc_source.clone();
     match action {
         TerminalContextAction::SplitHorizontal => {
             super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut().apply_env_from_jsonc(&jsonc);
                 c.terminal_slot_mut().split_active(SplitAxis::Horizontal);
                 Ok(())
             })?;
         }
         TerminalContextAction::SplitVertical => {
             super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut().apply_env_from_jsonc(&jsonc);
                 c.terminal_slot_mut().split_active(SplitAxis::Vertical);
                 Ok(())
             })?;
         }
         TerminalContextAction::SwitchProfile => {
             super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut().apply_env_from_jsonc(&jsonc);
                 let _ = c.terminal_slot_mut().cycle_shell_profile();
+                Ok(())
+            })?;
+        }
+        TerminalContextAction::Rename => {
+            state.shell.active_input = ActiveInput::Terminal;
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().begin_rename_active();
                 Ok(())
             })?;
         }
@@ -268,7 +376,7 @@ fn dispatch_layout_action(
         }
         TerminalContextAction::KillSession => {
             super::reduce::with_controller(state, |c| {
-                let _ = c.terminal_slot_mut().close_active();
+                let _ = c.terminal_slot_mut().request_close_active();
                 Ok(())
             })?;
         }

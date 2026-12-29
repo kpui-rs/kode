@@ -1,0 +1,277 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! DD-15 `TerminalSlot` helpers for split-pane selection/links/ratios and enhanced find controls.
+
+use std::sync::PoisonError;
+
+use kode_terminal::TerminalSessionId;
+use kpui::prelude::CaptureRequest;
+
+use super::TerminalSlot;
+use super::find::{FindScanMode, TerminalFindState};
+use super::links::{ResolvedLinkAction, link_at_byte, resolve_link_action};
+use super::selection::TermPos;
+
+/// Minimum width or height (logical px) allowed for any split terminal pane when dragging.
+#[cfg(test)]
+pub(crate) const MIN_SPLIT_PANE_PX: f32 = 80.0;
+
+impl TerminalSlot {
+    /// Records the split pane currently targeted by pointer hit-testing.
+    pub(crate) fn set_pending_hit_pane(&self, id: Option<TerminalSessionId>) {
+        *self.hit_pane.lock().unwrap_or_else(PoisonError::into_inner) = id;
+    }
+
+    /// Returns the split pane recorded by the most recent `resolve_terminal_hit`.
+    pub(crate) fn pending_hit_pane(&self) -> Option<TerminalSessionId> {
+        *self.hit_pane.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Starts mouse drag selection inside an explicit terminal session pane.
+    pub(crate) fn begin_selection_drag_for(
+        &mut self,
+        session_id: TerminalSessionId,
+        visible_row: usize,
+        col: usize,
+        max_rows: usize,
+    ) -> CaptureRequest {
+        let Some(abs_row) = self.visible_row_to_abs(session_id, visible_row, max_rows) else {
+            return CaptureRequest::Keep;
+        };
+        self.selection_session = Some(session_id);
+        self.selection.begin_drag(TermPos::new(abs_row, col))
+    }
+
+    /// Selects the full word token surrounding `(visible_row, col)` inside `session_id`.
+    pub(crate) fn select_word_at(
+        &mut self,
+        session_id: TerminalSessionId,
+        visible_row: usize,
+        col: usize,
+        max_rows: usize,
+    ) -> bool {
+        let Some(abs_row) = self.visible_row_to_abs(session_id, visible_row, max_rows) else {
+            return false;
+        };
+        let Some(line) = self.mirrors.get(&session_id).and_then(|m| m.line_at(abs_row)) else {
+            return false;
+        };
+        let Some((start_col, end_col)) = word_cell_span_at(line, col) else {
+            return false;
+        };
+        self.selection_session = Some(session_id);
+        let _ = self.selection.begin_drag(TermPos::new(abs_row, start_col));
+        let _ = self.selection.end_drag(TermPos::new(abs_row, end_col));
+        true
+    }
+
+    /// Resolves a clickable URL or `file:line[:col]` link inside an explicit split or active pane.
+    pub(crate) fn resolve_link_at_session(
+        &self,
+        session_id: TerminalSessionId,
+        visible_row: usize,
+        byte_offset: usize,
+        max_rows: usize,
+    ) -> Option<ResolvedLinkAction> {
+        let abs_row = self.visible_row_to_abs(session_id, visible_row, max_rows)?;
+        let line = self.mirrors.get(&session_id)?.line_at(abs_row)?;
+        let link = link_at_byte(line, byte_offset)?;
+        let cwd = self
+            .session_cwds
+            .get(&session_id)
+            .map(std::path::PathBuf::as_path);
+        resolve_link_action(&link, cwd, self.workspace_root.as_deref())
+    }
+
+    /// Toggles case-sensitive search inside the terminal find bar and re-scans immediately.
+    pub(crate) fn toggle_find_case_sensitive(&mut self) {
+        self.extras.find.toggle_case_sensitive();
+        self.rescan_find_preserving_cursor();
+    }
+
+    /// Toggles regex search inside the terminal find bar and re-scans immediately.
+    pub(crate) fn toggle_find_regex(&mut self) {
+        self.extras.find.toggle_regex();
+        self.rescan_find_preserving_cursor();
+    }
+
+    /// Deletes the scalar immediately after the find bar cursor and re-scans immediately.
+    pub(crate) fn find_delete_forward(&mut self) {
+        if self.extras.find.delete_at_cursor() {
+            self.rescan_find_preserving_cursor();
+        }
+    }
+
+    /// Moves the find bar cursor left.
+    pub(crate) fn find_move_cursor_left(&mut self) {
+        self.extras.find.move_cursor_left();
+    }
+
+    /// Moves the find bar cursor right.
+    pub(crate) fn find_move_cursor_right(&mut self) {
+        self.extras.find.move_cursor_right();
+    }
+
+    /// Moves the find bar cursor to start.
+    pub(crate) fn find_move_cursor_home(&mut self) {
+        self.extras.find.move_cursor_home();
+    }
+
+    /// Moves the find bar cursor to end.
+    pub(crate) fn find_move_cursor_end(&mut self) {
+        self.extras.find.move_cursor_end();
+    }
+
+    /// Returns the current split ratio for `divider_idx`, if present.
+    pub(crate) fn split_ratio_at(&self, divider_idx: usize) -> Option<f32> {
+        self.extras
+            .split_tree
+            .as_ref()
+            .and_then(|t| t.ratio_at(divider_idx))
+    }
+
+    /// Updates the split ratio for `divider_idx`, clamped into `0.15..=0.85`.
+    pub(crate) fn set_split_ratio(&mut self, divider_idx: usize, ratio: f32) -> bool {
+        let Some(tree) = self.extras.split_tree.as_mut() else {
+            return false;
+        };
+        if tree.set_ratio_at(divider_idx, ratio) {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Resets `divider_idx` back to `0.5` (triggered on divider double-click).
+    pub(crate) fn reset_split_ratio(&mut self, divider_idx: usize) -> bool {
+        self.set_split_ratio(divider_idx, 0.5)
+    }
+
+    /// Computes and applies a dragged divider ratio enforcing `MIN_SPLIT_PANE_PX` (`80 px`).
+    #[cfg(test)]
+    pub(crate) fn drag_split_divider(
+        &mut self,
+        divider_idx: usize,
+        pointer_px: f32,
+        start_px: f32,
+        total_px: f32,
+    ) -> bool {
+        if !total_px.is_finite() || total_px < MIN_SPLIT_PANE_PX * 2.0 {
+            return false;
+        }
+        let clamped_px =
+            (pointer_px - start_px).clamp(MIN_SPLIT_PANE_PX, total_px - MIN_SPLIT_PANE_PX);
+        self.set_split_ratio(divider_idx, clamped_px / total_px)
+    }
+
+    /// Re-runs active terminal search preserving `cursor_byte` and updating regex error feedback.
+    pub(super) fn rescan_find_preserving_cursor(&mut self) {
+        let query = self.extras.find.query.clone();
+        let cursor = self.extras.find.cursor_byte;
+        let mode = FindScanMode {
+            case_sensitive: self.extras.find.case_sensitive,
+            regex: self.extras.find.regex_enabled,
+        };
+        let generation = self
+            .extras
+            .find
+            .begin_search_keep_cursor(query.clone(), cursor);
+        let rows: Vec<(u64, String)> = self
+            .active_mirror()
+            .map(|mirror| {
+                (0..mirror.total_lines())
+                    .filter_map(|i| mirror.line_at(i).map(|s| (i as u64, s.to_owned())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let borrowed: Vec<(u64, &str)> = rows.iter().map(|(r, s)| (*r, s.as_str())).collect();
+        match TerminalFindState::scan_lines_with_mode(&query, mode, &borrowed) {
+            Ok(matches) => {
+                self.extras.find.regex_error = None;
+                let _ = self.extras.find.apply_results(generation, matches);
+            }
+            Err(err) => {
+                self.extras.find.regex_error = Some(err);
+                let _ = self.extras.find.apply_results(generation, Vec::new());
+            }
+        }
+    }
+
+    /// Computes visible find matches for an individual split leaf mirror.
+    pub(super) fn pane_visible_find_matches(
+        &self,
+        id: TerminalSessionId,
+        first_abs_row: usize,
+        row_count: usize,
+    ) -> Vec<(super::find::TerminalFindMatch, bool)> {
+        if !self.extras.find.open || self.extras.find.query.is_empty() || row_count == 0 {
+            return Vec::new();
+        }
+        let Some(mirror) = self.mirrors.get(&id) else {
+            return Vec::new();
+        };
+        let end_row = first_abs_row
+            .saturating_add(row_count)
+            .min(mirror.total_lines());
+        let rows: Vec<(u64, String)> = (first_abs_row..end_row)
+            .filter_map(|i| mirror.line_at(i).map(|s| (i as u64, s.to_owned())))
+            .collect();
+        let borrowed: Vec<(u64, &str)> = rows.iter().map(|(r, s)| (*r, s.as_str())).collect();
+        let mode = FindScanMode {
+            case_sensitive: self.extras.find.case_sensitive,
+            regex: self.extras.find.regex_enabled,
+        };
+        let Ok(matches) =
+            TerminalFindState::scan_lines_with_mode(&self.extras.find.query, mode, &borrowed)
+        else {
+            return Vec::new();
+        };
+        let is_active_pane = self.manager.active_session_id() == Some(id);
+        matches
+            .into_iter()
+            .enumerate()
+            .map(|(idx, m)| (m, is_active_pane && idx == self.extras.find.active_idx))
+            .collect()
+    }
+}
+
+/// Computes the half-open cell-column span of the word token at `target_col` inside `line`.
+fn word_cell_span_at(line: &str, target_col: usize) -> Option<(usize, usize)> {
+    if line.is_empty() {
+        return None;
+    }
+    let mut cells: Vec<(usize, usize, char)> = Vec::new();
+    let mut col = 0_usize;
+    for ch in line.chars() {
+        let mut buf = [0_u8; 4];
+        let w = super::selection::cluster_cell_width(ch.encode_utf8(&mut buf));
+        cells.push((col, col.saturating_add(w.max(1)), ch));
+        col = col.saturating_add(w);
+    }
+    let hit_idx = cells
+        .iter()
+        .position(|&(s, e, _)| target_col >= s && target_col < e)
+        .or_else(|| cells.len().checked_sub(1))?;
+    let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
+    let target_kind = is_word(cells[hit_idx].2);
+    if !target_kind && cells[hit_idx].2.is_whitespace() {
+        return None;
+    }
+    let mut left = hit_idx;
+    while left > 0
+        && is_word(cells[left - 1].2) == target_kind
+        && !cells[left - 1].2.is_whitespace()
+    {
+        left -= 1;
+    }
+    let mut right = hit_idx;
+    while right + 1 < cells.len()
+        && is_word(cells[right + 1].2) == target_kind
+        && !cells[right + 1].2.is_whitespace()
+    {
+        right += 1;
+    }
+    Some((cells[left].0, cells[right].1))
+}
