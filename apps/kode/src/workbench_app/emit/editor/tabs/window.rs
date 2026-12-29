@@ -152,8 +152,7 @@ fn tab_rail_budget_for_overflow(
 /// Reserves width for active non-registry Diff or Preview tabs emitted on the same rail.
 fn aux_tabs_width_px(context: &RenderContext<'_>) -> f32 {
     let mut reserved = 0.0_f32;
-    if context.shell.preview_active
-        && context.view.diff.is_none()
+    if super::should_emit_aux_preview_tab(context)
         && let Some(label) = context.view.preview_tab_label.as_deref()
     {
         reserved += estimate_tab_width(&truncate_tab_label(label, 28), false) + TAB_DIVIDER_PX;

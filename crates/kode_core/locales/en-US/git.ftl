@@ -439,7 +439,10 @@ git-stash-conflict = Stash pop hit conflicts; entry preserved: { $paths }
 git-stash-failed = Stash operation failed: { $err }
 git-file-history-btn = File History
 git-file-history-empty = No commit history for active file
-git-file-history-loaded = Loaded { $count } commit(s) for active file
+git-file-history-loaded = { $count ->
+    [one] Loaded 1 commit for active file
+   *[other] Loaded { $count } commits for active file
+}
 git-tree-stage-toggle = Toggle Stage
 git-tree-open-file = Open File
 git-tree-gitignore = Add to .gitignore

@@ -6,6 +6,7 @@
 
 mod blocks;
 mod inline_emit;
+mod toc;
 
 use std::collections::BTreeMap;
 
@@ -106,11 +107,10 @@ pub(crate) fn emit_markdown(
         emit_preview_scrollbar(writer, context, viewport_node.child(50), props, stream_w, view_h);
             });
             if dock_toc {
-                emit_toc_rail(writer, context, node.child(3), props.toc, props.active_toc, None, view_h);
+                toc::emit_toc_rail(writer, context, node.child(3), props.toc, props.active_toc, None, view_h);
             } else if show_toc {
-                let float_w = (pane_w * 0.48).clamp(156.0, 224.0).min((pane_w - 16.0).max(120.0));
-                let float_x = (pane_w - float_w - 10.0).max(4.0);
-                emit_toc_rail(writer, context, node.child(3), props.toc, props.active_toc, Some((float_x, float_w)), view_h);
+                let (float_w, float_x) = toc::floating_toc_width_and_x(pane_w);
+                toc::emit_toc_rail(writer, context, node.child(3), props.toc, props.active_toc, Some((float_x, float_w)), view_h);
             }
         });
     });
@@ -413,42 +413,6 @@ fn emit_clickable_inline_block(
         return;
     }
     emit_rich_inline(writer, node, inline, base_style, ps);
-}
-
-#[allow(clippy::too_many_arguments, reason = "Keeps docked and floating TOC rail geometry explicit")]
-fn emit_toc_rail(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    toc: &[TocItem],
-    active_toc: Option<usize>,
-    floating: Option<(f32, f32)>,
-    view_h: f32,
-) {
-    let ps = &context.styles.shell.preview;
-    let rail_style = if floating.is_some() { ps.toc_floating } else { ps.toc_rail };
-    writer.begin_container(node, rail_style);
-    if let Some((float_x, float_w)) = floating {
-        let max_h = (view_h - 16.0).max(120.0);
-        let est_h = (36.0 + toc.len().min(20) as f32 * 24.0).min(max_h);
-        let _ = LocalOffset::apply_box(writer, float_x, 8.0, float_w, est_h);
-    }
-    let toc_title = crate::workbench_app::i18n::tr("editor-preview-toc");
-    writer.text_styled(node.child(1), context.styles.text.title, &toc_title);
-    for (idx, item) in toc.iter().take(64).enumerate() {
-        let indent = "  ".repeat(usize::from(item.level.saturating_sub(1)));
-        let label = format!("{indent}{}", item.title);
-        let is_active = active_toc == Some(idx);
-        let row_style = if is_active { ps.toc_item_active } else { ps.toc_item };
-        let text_style = if is_active { ps.toc_item_text_active } else { ps.toc_item_text };
-        let row_node = node.child(10 + idx as u64);
-        writer.begin_container(row_node, row_style);
-        writer.a11y(SemanticRole::Button, &item.title);
-        writer.on_click(context.routes.preview_action.bind(preview_actions::encode_jump_heading(item.source_line)));
-        writer.text_styled(row_node.child(1), text_style, &label);
-        writer.end();
-    }
-    writer.end();
 }
 
 fn block_intersects_viewport(block_y: f32, block_bottom: f32, view_top: f32, view_bottom: f32) -> bool {

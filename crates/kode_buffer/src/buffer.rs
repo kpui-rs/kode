@@ -279,15 +279,6 @@ impl TextBuffer {
     pub fn summary(&self) -> PieceSummary {
         self.table.summary()
     }
-    /// Returns the logical line count, including the final line after a trailing break.
-    #[must_use]
-    pub fn line_count(&self) -> u64 {
-        let summary = match self.table.resolve_summary() {
-            Resolution::Ready(summary) => summary,
-            Resolution::Pending(_) | Resolution::Unavailable(_) => self.table.summary(),
-        };
-        summary.line_breaks().saturating_add(1)
-    }
     /// Returns the entire document as UTF-8 text.
     pub fn read_text(&self) -> BufferIoResult<String> {
         self.table.read_text()

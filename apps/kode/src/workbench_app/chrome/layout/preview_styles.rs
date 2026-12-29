@@ -4,6 +4,8 @@
 //! Preview pane single header, pixel-scrolled viewport, H1..H6 scale, neutral inline code
 //! capsules, real table grids, Mermaid cards, and docked/floating TOC rail styles.
 
+mod toc;
+
 use kpui::kernel::RegisterError;
 use kpui::kit::with_alpha;
 use kpui::prelude::{
@@ -106,7 +108,7 @@ pub(crate) fn register(
         register_table_styles(setup, colors)?;
     let cards = register_rich_cards(setup, colors)?;
     let (toc_rail, toc_floating, toc_item, toc_item_active, toc_item_text, toc_item_text_active) =
-        register_toc_styles(setup, colors)?;
+        toc::register_toc_styles(setup, colors)?;
     // Neutral subtle pill tint matching Winc/GitHub so inline code never resembles blue links.
     let code_pill_bg = with_alpha(colors.text_body, 0.09);
     let code_pill_border = with_alpha(colors.text_body, 0.14);
@@ -264,33 +266,6 @@ fn register_header_chips(
         )
     };
     Ok((build(setup, false)?, build(setup, true)?))
-}
-
-fn register_toc_styles(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
-    let sp = tokens::spacing();
-    let rad = tokens::radii();
-    let fs = tokens::font_scale();
-    let clip = OverflowAxes::all(Overflow::Clip);
-    let docked_layout = column(fixed(200.0), grow_min_zero(), Edges::all(sp.s8()), AlignItems::Stretch)
-        .with_gap(Px(2.0))
-        .with_overflow(clip);
-    let left_line = Edges::new(Px(0.0), Px(0.0), Px(0.0), tokens::DIVIDER_PX);
-    let toc_rail = bordered_box(setup, docked_layout, colors.dock, colors.text_muted, colors.divider, left_line, Corners::all(Px(0.0)), fs.sm())?;
-    let float_layout = column(grow_min_zero(), Sizing::FitContent, Edges::all(sp.s8()), AlignItems::Stretch)
-        .with_gap(Px(2.0))
-        .with_overflow(clip);
-    let toc_floating = bordered_box(setup, float_layout, colors.popup, colors.text_muted, colors.popup_border, Edges::all(tokens::DIVIDER_PX), Corners::all(rad.md()), fs.sm())?;
-    let item_layout = row(grow_min_zero(), Sizing::FitContent, Edges::new(Px(3.0), sp.s6(), Px(3.0), sp.s6()), AlignItems::Center)
-        .with_overflow(clip);
-    let active_border = Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(2.0));
-    let toc_item = bordered_box(setup, item_layout, Color::TRANSPARENT, colors.text_muted, Color::TRANSPARENT, active_border, Corners::all(rad.sm()), fs.sm())?;
-    let toc_item_active = bordered_box(setup, item_layout, colors.active_line, colors.accent, colors.accent, active_border, Corners::all(rad.sm()), fs.sm())?;
-    let toc_item_text = wrapped_text(setup, colors.text_muted, fs.sm(), FontWeight::NORMAL)?;
-    let toc_item_text_active = wrapped_text(setup, colors.accent, fs.sm(), FontWeight::BOLD)?;
-    Ok((toc_rail, toc_floating, toc_item, toc_item_active, toc_item_text, toc_item_text_active))
 }
 
 fn register_cards(

@@ -65,6 +65,27 @@ impl TextBuffer {
         self.read_bounded_text_window(offset, max_bytes)
     }
 
+    /// Returns a thread-safe job handle when background sparse indexing is still pending.
+    #[must_use]
+    pub fn sparse_index_job(&self) -> Option<super::index::seek::SparseIndexJob> {
+        self.table.sparse_index_job()
+    }
+
+    /// Returns the logical line count, including progressive lines covered while indexing runs.
+    #[must_use]
+    pub fn line_count(&self) -> u64 {
+        let summary = match self.table.resolve_summary() {
+            crate::Resolution::Ready(summary) => summary,
+            crate::Resolution::Pending(_) | crate::Resolution::Unavailable(_) => {
+                if let Some(lines) = self.table.indexed_line_breaks() {
+                    return lines.saturating_add(1);
+                }
+                self.table.summary()
+            }
+        };
+        summary.line_breaks().saturating_add(1)
+    }
+
     /// Normalizes all line terminators in the document to `target` as a single revision.
     ///
     /// Scans in bounded chunks first so already-uniform documents avoid full-file allocation.

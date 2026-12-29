@@ -411,3 +411,41 @@ fn parser_rejects_malformed_resources_with_line_numbers() {
     let oversized = "a = x\n".repeat((MAX_EXTERNAL_FTL_BYTES / 6) + 4);
     assert!(validate_external_ftl(&oversized).is_err());
 }
+
+#[test]
+fn git_file_history_loaded_pluralizes_en_and_matches_zh_key_parity() {
+    let en = load_embedded_locale(LocaleId::EnUs).unwrap_or_else(|e| panic!("en load: {e:?}"));
+    let zh = load_embedded_locale(LocaleId::ZhCn).unwrap_or_else(|e| panic!("zh load: {e:?}"));
+    let args_one = [("count", ArgValue::Int(1))];
+    let args_two = [("count", ArgValue::Int(2))];
+    let ctx_en_one = EvalContext {
+        locale: LocaleId::EnUs,
+        args: &args_one,
+        platform: "windows",
+        primary: &en,
+        fallback: &en,
+        debug_missing: true,
+    };
+    let ctx_en_two = EvalContext {
+        args: &args_two,
+        ..ctx_en_one
+    };
+    assert_eq!(
+        format_message(&ctx_en_one, "git-file-history-loaded"),
+        "Loaded 1 commit for active file"
+    );
+    assert_eq!(
+        format_message(&ctx_en_two, "git-file-history-loaded"),
+        "Loaded 2 commits for active file"
+    );
+
+    let ctx_zh_one = EvalContext {
+        locale: LocaleId::ZhCn,
+        args: &args_one,
+        platform: "windows",
+        primary: &zh,
+        fallback: &en,
+        debug_missing: true,
+    };
+    assert!(format_message(&ctx_zh_one, "git-file-history-loaded").contains('1'));
+}

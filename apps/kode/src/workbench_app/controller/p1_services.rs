@@ -230,6 +230,7 @@ impl KodeWorkbench {
             }
         }
         let analysis_changed = self.poll_deferred_analysis(now);
+        let sparse_index_changed = self.poll_sparse_indexing();
         let auto_saved = self.poll_scheduled_auto_save(now);
         let has_error = self.oldest_service_error().is_some();
         let ipc_changed = self.drain_ipc_requests();
@@ -244,6 +245,7 @@ impl KodeWorkbench {
             || git_watcher_changed
             || terminal_changed
             || analysis_changed
+            || sparse_index_changed
             || auto_saved
             || (!had_error && has_error)
     }

@@ -50,6 +50,28 @@ pub(super) fn emit_tabbar_v5(writer: &mut SlotWriter, context: &RenderContext<'_
     writer.end();
 }
 
+/// Returns whether an auxiliary preview tab should be rendered beside the registry tabs.
+///
+/// Markdown `Code | Split | Preview` switches the active Markdown tab in-place, so emitting an
+/// auxiliary tab when the active tab already displays that Markdown document creates a duplicate.
+pub(super) fn should_emit_aux_preview_tab(context: &RenderContext<'_>) -> bool {
+    if !context.shell.preview_active
+        || context.view.diff.is_some()
+        || context.view.preview_tab_label.is_none()
+    {
+        return false;
+    }
+    let active_md_preview = matches!(
+        context.view.preview_snapshot.as_ref(),
+        Some(crate::workbench_app::preview::PreviewSnapshot::Markdown { .. })
+    ) && context
+        .view
+        .tabs
+        .iter()
+        .any(|tab| tab.active && tab.markdown);
+    !active_md_preview
+}
+
 /// Emits visible tabs separated by `1x16` dividers (hidden next to active/hovered).
 ///
 /// Inline `<` / `>` arrows are intentionally omitted so tabs fill cleanly to `[v] [+] [split]`;
@@ -108,8 +130,7 @@ fn emit_tab_rail(
                     locked_cap,
                 );
             }
-            if context.shell.preview_active
-                && context.view.diff.is_none()
+            if should_emit_aux_preview_tab(context)
                 && let Some(label) = context.view.preview_tab_label.as_deref()
             {
                 aux_tabs::emit_preview_tab(writer, context, label, rail_node.child(997_000));
@@ -292,8 +313,7 @@ fn emit_tab_in_pane_with_lock(
 ) {
     let node = parent.child(tab.view_id.raw());
     let tab_ui = &context.shell.w6.tabs_ui;
-    let preview_tab_active =
-        context.shell.preview_active && context.view.preview_tab_label.is_some();
+    let preview_tab_active = should_emit_aux_preview_tab(context);
     let is_active = tab.active && context.view.diff.is_none() && !preview_tab_active;
     let is_pinned = tab_ui.is_pinned(tab.view_id.raw());
     let is_preview = tab_ui.is_preview(tab.view_id.raw());

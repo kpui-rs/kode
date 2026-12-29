@@ -62,6 +62,8 @@ pub(crate) struct Wave8ControllerState {
     pub(crate) loading_opens: BTreeMap<kode_core::services::ViewId, LoadingOpen>,
     /// Zero-idle debounce scheduler for `files.autoSave = afterDelay`.
     pub(crate) auto_save_scheduler: super::editor_ops::AutoSaveScheduler,
+    /// Deduplicated background sparse-index workers for large (`>= 32 MiB`) files.
+    pub(crate) sparse_indexer: super::documents::SparseIndexCoordinator,
 }
 
 impl Wave8ControllerState {
@@ -95,6 +97,7 @@ impl Wave8ControllerState {
             external_conflicts: BTreeMap::new(),
             loading_opens: BTreeMap::new(),
             auto_save_scheduler: super::editor_ops::AutoSaveScheduler::default(),
+            sparse_indexer: super::documents::SparseIndexCoordinator::default(),
         }
     }
 
