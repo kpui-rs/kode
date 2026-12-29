@@ -6,6 +6,7 @@ use crate::icons::KodeIcon;
 use kpui::prelude::{SemanticRole, SlotWriter};
 
 use super::common::{RenderContext, icon_button_a11y, key, panel_action};
+use crate::workbench_app::chrome::tokens::TAB_DIRTY_DOT_PX;
 use crate::workbench_app::geometry::{PANEL_GAP, STATUS_HEIGHT, STRIPE_BTN, TOP_BAR};
 use crate::workbench_app::shell_state::{PanelId, StripeZone};
 
@@ -81,12 +82,21 @@ fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZ
                 writer.a11y(SemanticRole::ToggleButton, &panel_label);
                 writer.icon_source(btn_key.child(1), panel.icon_source(), icon_style);
                 if panel_has_status_dot(context, panel) {
-                    // Subtle dot only; never a number badge covering the icon.
-                    writer.container(
+                    // Use parent-relative LOCAL_OFFSET so the dot stays clipped at top-right
+                    // without floating to the viewport origin or shifting the centered icon.
+                    writer.begin_container(
                         btn_key.child(2),
                         context.styles.shell.editor.tab_dirty_dot,
-                        |_writer| {},
                     );
+                    let dot_x = (STRIPE_BTN - TAB_DIRTY_DOT_PX - 3.0).max(0.0);
+                    let _ = kpui::kit::LocalOffset::apply_box(
+                        writer,
+                        dot_x,
+                        3.0,
+                        TAB_DIRTY_DOT_PX,
+                        TAB_DIRTY_DOT_PX,
+                    );
+                    writer.end();
                 }
                 writer.end();
             }
@@ -297,5 +307,61 @@ mod tests {
 
         check("Kode Dark", &DARK);
         check("Kode Light", &LIGHT);
+    }
+
+    /// Regression: the stripe status dot must use parent-relative `LOCAL_OFFSET`, never `OVERLAY_OFFSET`.
+    #[test]
+    fn stripe_status_dot_uses_local_offset_not_overlay_offset() {
+        use kpui::prelude::{HeadlessHost, LocalNodeKey, Px, Size, WindowId};
+
+        let dir = std::env::temp_dir().join(format!(
+            "kode-w6-stripe-dot-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let run = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(args)
+                .output()
+                .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+            assert!(out.status.success(), "git {args:?} failed");
+        };
+        run(&["init", "-b", "main"]);
+        run(&["config", "user.name", "Kode"]);
+        run(&["config", "user.email", "kode@local"]);
+        std::fs::write(dir.join("seed.txt"), "seed\n").unwrap_or_else(|e| panic!("write: {e}"));
+        run(&["add", "-A"]);
+        run(&["commit", "-m", "seed"]);
+        std::fs::write(dir.join("dirty.txt"), "dirty\n").unwrap_or_else(|e| panic!("write: {e}"));
+
+        let mut session = crate::fixture::create_workbench_runtime(
+            &kode_core::WorkbenchSettings::new(),
+            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+        session.controller.borrow_mut().refresh_git_state();
+        session
+            .runtime
+            .rebuild_frame()
+            .unwrap_or_else(|e| panic!("rebuild failed: {e}"));
+        let dot_key = crate::workbench_app::emit::common::panel_key(PanelId::Commit).child(2);
+        let over = session
+            .runtime
+            .kernel()
+            .committed_layout_override(session.scopes.root, LocalNodeKey::semantic(dot_key))
+            .unwrap_or_else(|| panic!("expected Commit stripe status dot override"));
+        assert!(over.has_local_offset(), "dot must use LOCAL_OFFSET");
+        assert!(!over.is_overlay(), "dot must not use viewport-relative OVERLAY_OFFSET");
+        assert_eq!(over.offset_x_px(), STRIPE_BTN - TAB_DIRTY_DOT_PX - 3.0);
+        assert_eq!(over.offset_y_px(), 3.0);
+        assert_eq!(over.width_px(), TAB_DIRTY_DOT_PX);
+        assert_eq!(over.height_px(), TAB_DIRTY_DOT_PX);
+        drop(session);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

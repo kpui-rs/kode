@@ -14,7 +14,7 @@ use crate::search_panel::replace::preview::{
 };
 use crate::search_panel::view_state::{SEARCH_DIM_OPACITY, SearchPanelViewState};
 use crate::workbench_app::emit::common::{
-    RenderContext, command_action, icon_button, key as make_key, spacer, text_button,
+    RenderContext, command_action, icon_button, key as make_key, spacer,
 };
 use crate::workbench_app::messages::Command;
 
@@ -25,7 +25,10 @@ mod inputs;
 #[path = "find_in_files_dialog/preview.rs"]
 mod preview;
 
-use self::inputs::{apply_fixed_h, emit_filter_and_replace_bars, emit_query_bar, emit_scope_pills};
+use self::inputs::{
+    apply_fixed_h, emit_filter_and_replace_bars, emit_footer_replace_button, emit_measured_btn,
+    emit_query_bar, emit_scope_pills,
+};
 use self::preview::emit_preview_pane;
 
 #[cfg_attr(
@@ -406,19 +409,16 @@ fn emit_dialog_footer(
     spacer(writer, context, node.child(40));
     writer.container(node.child(41), context.styles.shell.frame.fit_row, |fw| {
         if let Some(act) = actions.open_in_dock {
-            let label = crate::workbench_app::i18n::tr("common-find-open-dock");
-            text_button(fw, node.child(32), controls.button_for(&label, false), &label, context.styles.text.body, act);
+            emit_measured_btn(fw, node.child(32), controls, "common-find-open-dock", context.styles.text.body, act, false);
         }
         if let Some(act) = actions.open_in_editor_tab {
-            let label = crate::workbench_app::i18n::tr("common-find-open-tab");
-            text_button(fw, node.child(34), controls.button_for(&label, false), &label, context.styles.text.body, act);
+            emit_measured_btn(fw, node.child(34), controls, "common-find-open-tab", context.styles.text.body, act, false);
         }
         if state.replace_mode {
             emit_footer_replace_button(fw, context, node.child(36), can_replace, actions.replace_all);
         }
         if let Some(act) = actions.dismiss {
-            let label = crate::workbench_app::i18n::tr("common-close");
-            text_button(fw, node.child(38), controls.button_for(&label, false), &label, context.styles.text.muted, act);
+            emit_measured_btn(fw, node.child(38), controls, "common-close", context.styles.text.muted, act, false);
         }
     });
     writer.end();
@@ -439,24 +439,6 @@ fn format_dialog_footer_status(state: &FindInFilesDialogState<'_>) -> String {
             "common-find-status-count",
             &[("count", kode_core::i18n::ArgValue::Int(state.hits.len() as i64))],
         )
-    }
-}
-
-fn emit_footer_replace_button(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    can_replace: bool,
-    replace_all: Option<BoundAction>,
-) {
-    let controls = &context.styles.shell.controls;
-    let label = crate::workbench_app::i18n::tr("common-find-replace-all");
-    if can_replace && let Some(act) = replace_all {
-        text_button(writer, node, controls.button_for(&label, true), &label, context.styles.text.white, act);
-    } else {
-        writer.container(node, controls.button_for(&label, false), |bw| {
-            bw.text_styled(node.child(1), context.styles.text.dim, &label);
-        });
     }
 }
 

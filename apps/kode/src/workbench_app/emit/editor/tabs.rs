@@ -384,7 +384,7 @@ fn emit_right_slot(
                 writer,
                 slot_node,
                 context.styles.shell.editor.tab_close,
-                KodeIcon::Tag,
+                KodeIcon::Pin,
                 context.styles.text.accent,
                 context.routes.activate_tab.bind(tab.view_id.raw()),
                 (SemanticRole::Button, &pinned_lbl),

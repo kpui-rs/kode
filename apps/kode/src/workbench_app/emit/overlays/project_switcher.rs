@@ -150,7 +150,7 @@ pub(crate) fn emit_contents(
         writer,
         context,
         menu.child(11),
-        crate::icons::KodeIcon::GitPull,
+        crate::icons::KodeIcon::GitBranch,
         &clone_label,
         routes.clone_repo,
     );

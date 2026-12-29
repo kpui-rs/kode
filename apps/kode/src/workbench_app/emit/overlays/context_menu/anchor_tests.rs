@@ -233,7 +233,6 @@ fn branch_popup_aligns_with_live_branch_pill_trigger() {
         &title,
         &branch,
         "",
-        !branch.trim().is_empty() && branch != "No repository",
     );
     let expected_x = crate::workbench_app::geometry::STRIPE_W + gap + plan.project_width + gap;
     assert!(

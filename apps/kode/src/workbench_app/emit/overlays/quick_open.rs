@@ -159,7 +159,7 @@ fn emit_mode_pills(
             writer,
             node.child(10),
             context.styles.shell.controls.icon_button,
-            KodeIcon::Tag,
+            KodeIcon::Pin,
             pin_ink,
             keep_open_action,
             (SemanticRole::ToggleButton, &keep_lbl),

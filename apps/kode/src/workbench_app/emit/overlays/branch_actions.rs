@@ -1,15 +1,18 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Branch picker ranking, virtual window sizing, and row action emitters (`Favorite`, `Merge`, `Rebase`, `Delete`).
+//! Branch picker ranking, virtual window sizing, and expandable IDEA branch action submenu.
 
 use kode_core::i18n::ArgValue;
 use kode_git::{BranchEntry, score_branch_query};
-use kpui::prelude::{NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
+use crate::icons::KodeIcon;
 use crate::workbench_app::chrome::tokens::{BRANCH_PICKER_MAX_HEIGHT_PX, BRANCH_ROW_HEIGHT_PX};
-use crate::workbench_app::emit::common::RenderContext;
-use crate::workbench_app::i18n::tr_args;
+use crate::workbench_app::emit::common::{RenderContext, command_action, icon_source_button_a11y};
+use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
+use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::messages::Command;
 
 /// Deterministic inner content width of the branch popover list, matching the IDEA popup grid.
 pub(crate) const BRANCH_LIST_WIDTH_PX: f32 = 352.0;
@@ -145,87 +148,133 @@ pub(crate) fn branch_list_height(rows: usize) -> f32 {
     count * BRANCH_ROW_HEIGHT_PX + (count - 1.0) * BRANCH_ROW_GAP_PX
 }
 
-/// Emits favorite, merge, rebase, and delete controls for one inactive local branch row.
-pub(super) fn emit_local_branch_ops(
+/// Emits the trailing `>` chevron toggle opening this branch's clean IDEA action submenu.
+pub(super) fn emit_submenu_toggle(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     row: NodeKey,
     branch: &BranchEntry,
     ref_id: u64,
+    expanded: bool,
 ) {
-    use crate::icons::KodeIcon;
-    use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
-    use kpui::prelude::{IconId, SemanticRole};
+    let label = format!("Actions for {}", branch.name()); // I18N-ALLOW: pending shared FTL key
+    let chevron = if expanded {
+        KodeIcon::ChevronDown
+    } else {
+        KodeIcon::ChevronRight
+    };
+    icon_source_button_a11y(
+        writer,
+        row.child(25),
+        context.styles.shell.git_diff.diff_icon_btn,
+        chevron.source(),
+        context.styles.text.muted,
+        context.routes.extra_w9.branch_toggle_menu.bind(ref_id),
+        (SemanticRole::Button, &label),
+    );
+}
 
-    let star = if context
+/// Collects the ordered submenu actions for one branch so every git op stays reachable.
+fn branch_submenu_items(
+    context: &RenderContext<'_>,
+    branch: &BranchEntry,
+    is_local: bool,
+    ref_id: u64,
+) -> Vec<(KodeIcon, String, kpui::prelude::StyleId, kpui::prelude::BoundAction)> {
+    let has_worktree = branch.occupied_by_other_worktree();
+    let is_fav = context
         .shell
         .w6
         .branch_prefs
         .favorites
-        .contains(branch.full_ref())
-    {
-        "★"
+        .contains(branch.full_ref());
+    let body = context.styles.text.body;
+    let mut items = Vec::with_capacity(6);
+    if !branch.is_current() && !has_worktree {
+        items.push((
+            KodeIcon::Check,
+            tr("git-branch-switch"),
+            body,
+            context.routes.checkout_branch.bind(ref_id),
+        ));
+    }
+    if branch.upstream().is_some() {
+        items.push((
+            KodeIcon::GitPull,
+            tr("git-branch-action-update"),
+            body,
+            command_action(context, Command::UpdateProject),
+        ));
+    }
+    if !branch.is_current() {
+        let merge_lbl = tr_args("git-branch-merge-a11y", &[("branch", ArgValue::Str(branch.name()))]);
+        items.push((
+            KodeIcon::MergeConflict,
+            merge_lbl,
+            body,
+            context.routes.extra_w9.branch_merge.bind(ref_id),
+        ));
+        items.push((
+            KodeIcon::GitBranch,
+            format!("Rebase onto {}", branch.name()), // I18N-ALLOW: pending shared FTL key
+            body,
+            context.routes.commit_e2.bind(CommitE2Msg::BranchRebase(ref_id).encode()),
+        ));
+    }
+    let fav_lbl = if is_fav {
+        "Remove from Favorites".to_owned() // I18N-ALLOW: pending shared FTL key
     } else {
-        "☆"
+        "Add to Favorites".to_owned() // I18N-ALLOW: pending shared FTL key
     };
-    let fav_lbl = tr_args("git-branch-favorite-a11y", &[("branch", ArgValue::Str(branch.name()))]);
-    let merge_lbl = tr_args("git-branch-merge-a11y", &[("branch", ArgValue::Str(branch.name()))]);
-    let rebase_lbl = format!("Rebase onto {}", branch.name()); // I18N-ALLOW: pending Gate 4 shared FTL key
-    let del_lbl = tr_args("git-branch-delete-a11y", &[("branch", ArgValue::Str(branch.name()))]);
-    writer.begin_container(row.child(20), context.styles.shell.git_diff.diff_icon_btn);
-    writer.on_click(context.routes.extra_w9.branch_toggle_favorite.bind(ref_id));
-    writer.a11y(SemanticRole::ToggleButton, &fav_lbl);
-    writer.text_static(row.child(21), context.styles.text.accent, star);
-    writer.end();
-    super::super::common::icon_source_button_a11y(
-        writer,
-        row.child(22),
-        context.styles.shell.git_diff.diff_icon_btn,
-        KodeIcon::GitPull.source(),
-        context.styles.text.muted,
-        context.routes.extra_w9.branch_merge.bind(ref_id),
-        (SemanticRole::Button, &merge_lbl),
-    );
-    super::super::common::icon_source_button_a11y(
-        writer,
-        row.child(24),
-        context.styles.shell.git_diff.diff_icon_btn,
-        KodeIcon::GitBranch.source(),
-        context.styles.text.accent,
-        context.routes.commit_e2.bind(CommitE2Msg::BranchRebase(ref_id).encode()),
-        (SemanticRole::Button, &rebase_lbl),
-    );
-    super::super::common::icon_button_a11y(
-        writer,
-        row.child(23),
-        context.styles.shell.git_diff.diff_icon_btn,
-        IconId::Trash,
-        context.styles.text.muted,
-        context.routes.extra_w9.branch_delete.bind(ref_id),
-        (SemanticRole::Button, &del_lbl),
-    );
+    items.push((
+        KodeIcon::Tag,
+        fav_lbl,
+        context.styles.text.warn,
+        context.routes.extra_w9.branch_toggle_favorite.bind(ref_id),
+    ));
+    if is_local && !branch.is_current() && !has_worktree {
+        let del_lbl = tr_args("git-branch-delete-a11y", &[("branch", ArgValue::Str(branch.name()))]);
+        items.push((
+            KodeIcon::Trash,
+            del_lbl,
+            context.styles.text.error,
+            context.routes.extra_w9.branch_delete.bind(ref_id),
+        ));
+    }
+    items
 }
 
-/// Emits a `Rebase onto <remote>` control on inactive remote branch rows.
-pub(super) fn emit_remote_branch_ops(
+/// Emits the expanded inline action panel for one selected branch so zero actions are lost.
+pub(super) fn emit_branch_submenu(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    row: NodeKey,
+    panel: NodeKey,
     branch: &BranchEntry,
+    is_local: bool,
     ref_id: u64,
 ) {
-    use crate::icons::KodeIcon;
-    use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
-    use kpui::prelude::SemanticRole;
+    let items = branch_submenu_items(context, branch, is_local, ref_id);
+    writer.container(panel, context.styles.shell.dock.commit_footer, |writer| {
+        for (idx, (icon, label, icon_style, action)) in items.into_iter().enumerate() {
+            emit_submenu_item(writer, context, panel.child(idx as u64 + 1), icon, &label, icon_style, action);
+        }
+    });
+}
 
-    let rebase_lbl = format!("Rebase onto {}", branch.name()); // I18N-ALLOW: pending Gate 4 shared FTL key
-    super::super::common::icon_source_button_a11y(
-        writer,
-        row.child(24),
-        context.styles.shell.git_diff.diff_icon_btn,
-        KodeIcon::GitBranch.source(),
-        context.styles.text.accent,
-        context.routes.commit_e2.bind(CommitE2Msg::BranchRebase(ref_id).encode()),
-        (SemanticRole::Button, &rebase_lbl),
-    );
+/// Emits one clickable action row inside the expanded branch submenu.
+fn emit_submenu_item(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    icon: KodeIcon,
+    label: &str,
+    icon_style: kpui::prelude::StyleId,
+    action: kpui::prelude::BoundAction,
+) {
+    writer.begin_container(node, context.styles.shell.controls.menu_item);
+    writer.on_click(action);
+    writer.a11y(SemanticRole::MenuItem, label);
+    writer.icon_source(node.child(1), icon.source(), icon_style);
+    writer.text_styled(node.child(2), context.styles.text.body, label);
+    writer.end();
 }

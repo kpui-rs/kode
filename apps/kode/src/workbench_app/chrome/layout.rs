@@ -57,7 +57,6 @@ pub(crate) struct FrameStyles {
     pub(crate) topbar_drag_space: StyleId,
     pub(crate) topbar_group: StyleId,
     pub(crate) topbar_caption_group: StyleId,
-    pub(crate) topbar_divider: StyleId,
     pub(crate) topbar_pill: StyleId,
     pub(crate) fit_row: StyleId,
     pub(crate) body: StyleId,

@@ -7,19 +7,12 @@ use super::*;
 
 #[test]
 fn measured_pills_keep_full_names_at_normal_widths_and_fit_at_420() {
-    let wide = plan_pills(1280.0, "personal-projects", "feature/wave-8.5b-polish", "", true);
+    let wide = plan_pills(1280.0, "personal-projects", "feature/wave-8.5b-polish", "");
     assert_eq!(wide.project_text, "personal-projects");
     assert_eq!(wide.branch_text, "feature/wave-8.5b-polish");
-    assert!(wide.show_git_actions);
     assert!(wide.total_width <= LEFT_CONTROLS_WIDE_MAX.max(wide.total_width));
 
-    let compact = plan_pills(
-        420.0,
-        "个人工作台超长项目名称测试",
-        "功能分支/超长中文名称",
-        "",
-        true,
-    );
+    let compact = plan_pills(420.0, "个人工作台超长项目名称测试", "功能分支/超长中文名称", "");
     assert!(compact.show_branch);
     assert!(compact.total_width <= topbar_layout::pill_budget_px(420.0) + 0.01);
     assert!(compact.project_width <= LEFT_CONTROLS_COMPACT_MAX.max(compact.project_width));
@@ -237,13 +230,53 @@ fn maximize_swaps_caption_icon_to_restore_and_back() {
 }
 
 #[test]
+fn topbar_matches_clean_idea_layout_without_inline_git_buttons() {
+    let session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        kpui::prelude::HeadlessHost::new(kpui::types::Size::new(
+            kpui::types::Px(1280.0),
+            kpui::types::Px(820.0),
+        )),
+        env!("CARGO_MANIFEST_DIR"),
+        kpui::types::WindowId::INVALID,
+    )
+    .unwrap_or_else(|error| panic!("runtime init failed: {error}"));
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.topbar)
+        .unwrap_or_else(|| panic!("missing topbar scope"));
+    for forbidden in [
+        "kode/topbar/git-divider",
+        "kode/topbar/git-update",
+        "kode/topbar/git-commit",
+        "kode/topbar/git-push",
+    ] {
+        assert!(
+            !slots.iter().any(|slot| slot.key == key(forbidden)),
+            "topbar must omit non-IDEA inline VCS control {forbidden}"
+        );
+    }
+    for required in [
+        "kode/topbar/menu",
+        "kode/topbar/project",
+        "kode/topbar/branch",
+        "kode/topbar/search",
+        "kode/topbar/settings",
+    ] {
+        assert!(
+            slots.iter().any(|slot| slot.key == key(required)),
+            "topbar missing required IDEA control {required}"
+        );
+    }
+}
+
+#[test]
 fn topbar_search_binds_open_quick_open_files_and_branch_shows_sync_counts() {
     let src = include_str!("topbar.rs");
     let layout = include_str!("topbar_layout.rs");
     assert!(src.contains("Command::OpenQuickOpenFiles"));
-    assert!(src.contains("Command::UpdateProject"));
-    assert!(src.contains("Command::OpenCommit"));
-    assert!(src.contains("Command::PushCurrentBranch"));
+    assert!(!src.contains("emit_git_quick_actions"));
     assert!(layout.contains("current.behind()"));
     assert!(layout.contains("current.ahead()"));
     assert!(layout.contains("upstream().is_some()"));

@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Refined monochrome `16x16` UI chrome vector paths for all 65 `KodeIcon` variants.
+//! Refined monochrome `16x16` UI chrome vector paths for all 75 `KodeIcon` variants.
 //!
 //! Chrome icons stay monochrome so `SlotWriter::icon_source` can tint them with the
 //! active idle/hover/active/focus foreground token while sharing one uniform stroke weight.
@@ -98,7 +98,7 @@ const fn editor_path(icon: KodeIcon) -> &'static str {
     }
 }
 
-/// Tool-window, palette, editing action, and workbench utility symbol paths (`41..=65`).
+/// Tool-window, palette, editing action, and workbench utility symbol paths (`41..=75`).
 const fn tool_path(icon: KodeIcon) -> &'static str {
     match icon {
         KodeIcon::IgnoreWhitespace => "M2 4H10M2 8H8M2 12H6 M11 8L14 12M14 8L11 12",
@@ -142,6 +142,20 @@ const fn tool_path(icon: KodeIcon) -> &'static str {
         KodeIcon::CopyPath => {
             "M7 9L9 7 M6.5 5.5L8 4C9.1 2.9 10.9 2.9 12 4C13.1 5.1 13.1 6.9 12 8L10.5 9.5 M9.5 10.5L8 12C6.9 13.1 5.1 13.1 4 12C2.9 10.9 2.9 9.1 4 8L5.5 6.5"
         }
+        KodeIcon::Pin => "M6 2H10L9 6L12 8H4L7 6Z M8 8V14",
+        KodeIcon::Undo => "M6 2L2 6L6 10 M2 6H10C12.2 6 14 7.8 14 10C14 12.2 12.2 14 10 14H6",
+        KodeIcon::Redo => "M10 2L14 6L10 10 M14 6H6C3.8 6 2 7.8 2 10C2 12.2 3.8 14 6 14H10",
+        KodeIcon::GitLog => "M2.5 8A5.5 5.5 0 1 0 4.5 3.7L2 6 M2 2V6H6 M8 6V8L10 10",
+        KodeIcon::PanelLeft => "M2 2H14V14H2Z M6 2V14",
+        KodeIcon::PanelBottom => "M2 2H14V14H2Z M2 10H14",
+        KodeIcon::Worktree => {
+            "M2 8H6 M6 8L10 4H14 M6 8L10 12H14 M12 2L14 4L12 6 M12 10L14 12L12 14"
+        }
+        KodeIcon::SelectAll => {
+            "M2 4V2H4 M6 2H10 M12 2H14V4 M14 6V10 M14 12V14H12 M10 14H6 M4 14H2V12 M2 10V6 M6 6H10V10H6Z"
+        }
+        KodeIcon::SymbolType => "M2 2H14V14H2Z M6 6H10 M8 6V12",
+        KodeIcon::GoToDef => "M10 2H14V14H10 M2 8H10 M6 4L10 8L6 12",
         _ => "",
     }
 }
@@ -329,7 +343,7 @@ mod tests {
         (segments, numbers)
     }
 
-    /// Ensures all 65 UI icons begin with `M` and use only supported path commands.
+    /// Ensures all 75 UI icons begin with `M` and use only supported path commands.
     #[test]
     fn all_ui_icon_paths_are_non_empty_and_well_formed() {
         for icon in KodeIcon::ALL {

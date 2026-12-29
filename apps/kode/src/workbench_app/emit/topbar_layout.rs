@@ -20,8 +20,6 @@ use crate::workbench_app::i18n::{display_branch_label, tr};
 const TOPBAR_RIGHT_CONTROLS_PX: f32 = 188.0;
 /// Two 6px topbar gaps + menu slot (40px) + two 4px pill gaps (flush 0px right padding).
 const TOPBAR_FIXED_RESERVE_PX: f32 = TOPBAR_RIGHT_CONTROLS_PX + 60.0;
-/// Divider (1px) + four 4px gaps + three 28px Git quick-action buttons.
-const TOPBAR_GIT_ACTIONS_PX: f32 = 101.0;
 /// Badge container is a fixed 20x20 square.
 const PROJECT_BADGE_PX: f32 = 20.0;
 /// Visual icon square used by badge, branch glyph, and chevrons.
@@ -34,7 +32,6 @@ pub(crate) struct PillPlan {
     pub(crate) branch_text: String,
     pub(crate) show_branch: bool,
     pub(crate) show_aux: bool,
-    pub(crate) show_git_actions: bool,
     pub(crate) project_width: f32,
     pub(crate) branch_width: f32,
     pub(crate) total_width: f32,
@@ -63,7 +60,6 @@ pub(crate) fn plan_pills(
     project_label: &str,
     branch_label: &str,
     aux_label: &str,
-    has_git_repo: bool,
 ) -> PillPlan {
     let fs = tokens::font_scale();
     let gap = tokens::CONTROL_GAP.0;
@@ -83,7 +79,6 @@ pub(crate) fn plan_pills(
             branch_text: String::new(),
             show_branch: false,
             show_aux: false,
-            show_git_actions: false,
             project_width,
             branch_width: 0.0,
             total_width: project_width,
@@ -108,13 +103,11 @@ pub(crate) fn plan_pills(
     if full_width <= available {
         let project_width = project_overhead + project_natural;
         let branch_width = branch_fixed + branch_natural;
-        let show_git_actions = has_git_repo && full_width + TOPBAR_GIT_ACTIONS_PX <= available;
         return PillPlan {
             project_text: project_label.to_owned(),
             branch_text: branch_label.to_owned(),
             show_branch: true,
             show_aux,
-            show_git_actions,
             project_width,
             branch_width,
             total_width: project_width + branch_width,
@@ -164,7 +157,6 @@ pub(crate) fn plan_pills(
         branch_text,
         show_branch,
         show_aux: show_aux && show_branch,
-        show_git_actions: false,
         project_width,
         branch_width,
         total_width: project_width + branch_width,
@@ -244,7 +236,7 @@ mod tests {
         let branch = "feature/wave-8.5b-polish";
         let mut previous_total = 0.0;
         for width in 420..=1600 {
-            let plan = plan_pills(width as f32, project, branch, "↓2 ↑1", true);
+            let plan = plan_pills(width as f32, project, branch, "↓2 ↑1");
             assert!(
                 plan.total_width <= pill_budget_px(width as f32) + 0.01,
                 "width {width}"
@@ -262,7 +254,7 @@ mod tests {
     fn long_cjk_labels_truncate_on_measured_pixels() {
         let project = "个人工作台超长项目名称测试";
         let branch = "功能分支/超长中文分支名称需要优雅省略";
-        let plan = plan_pills(420.0, project, branch, "", true);
+        let plan = plan_pills(420.0, project, branch, "");
         assert!(plan.show_branch);
         assert!(plan.total_width <= pill_budget_px(420.0) + 0.01);
         assert!(plan.project_text.ends_with('…') || plan.project_text == project);
@@ -275,22 +267,13 @@ mod tests {
 
     #[test]
     fn aux_counts_collapse_before_names_when_space_is_tight() {
-        let wide = plan_pills(1600.0, "kode", "main", "↓2 ↑3", true);
+        let wide = plan_pills(1600.0, "kode", "main", "↓2 ↑3");
         assert!(wide.show_aux);
-        assert!(wide.show_git_actions);
         assert_eq!(wide.project_text, "kode");
         assert_eq!(wide.branch_text, "main");
-        assert!(!plan_pills(1600.0, "kode", "No repository", "", false).show_git_actions);
 
-        let narrow = plan_pills(
-            420.0,
-            "personal-projects",
-            "feature/long-branch-name",
-            "↓2 ↑3",
-            true,
-        );
+        let narrow = plan_pills(420.0, "personal-projects", "feature/long-branch-name", "↓2 ↑3");
         assert!(!narrow.show_aux);
-        assert!(!narrow.show_git_actions);
         assert!(narrow.show_branch);
     }
 
@@ -310,11 +293,10 @@ mod tests {
     }
 
     #[test]
-    fn blank_branch_hides_branch_pill_and_git_actions() {
-        let plan = plan_pills(1280.0, "kode", "   ", "", false);
+    fn blank_branch_hides_branch_pill() {
+        let plan = plan_pills(1280.0, "kode", "   ", "");
         assert!(!plan.show_branch);
         assert!(!plan.show_aux);
-        assert!(!plan.show_git_actions);
         assert_eq!(plan.branch_width, 0.0);
         assert!(plan.branch_text.is_empty());
         assert_eq!(plan.project_text, "kode");

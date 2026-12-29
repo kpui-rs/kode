@@ -51,11 +51,10 @@ pub(crate) fn register(
         ),
     )?;
     let topbar_caption_group = container(setup, row(Sizing::FitContent, fixed(TOP_BAR), no_padding(), AlignItems::Center), Color::TRANSPARENT, colors.text_body, tokens::font_scale().base())?;
-    let topbar_divider = container(setup, LayoutStyle::new().with_width(fixed(1.0)).with_height(fixed(16.0)), colors.divider, colors.divider, tokens::font_scale().base())?;
     let mounts = super::frame_mounts::register(setup)?;
     Ok(FrameStyles {
         root_stack, root, workbench, topbar, topbar_leading, topbar_menu_bar, topbar_menu,
-        topbar_menu_active, topbar_drag_space, topbar_group, topbar_caption_group, topbar_divider,
+        topbar_menu_active, topbar_drag_space, topbar_group, topbar_caption_group,
         topbar_pill, fit_row, body, stripe, stripe_zone, stripe_button, stripe_button_active,
         stripe_icon, spacer, mounts,
     })

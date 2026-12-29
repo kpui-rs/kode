@@ -236,6 +236,18 @@ fn emit_diagnostics_pill(
     );
     writer.icon_source(node.child(1), KodeIcon::ErrorCircle.source(), err_style);
     writer.text_styled(node.child(2), err_style, &snapshot.errors.to_string());
+    // Visual break between the error pair and warning pair (icon-to-count stays 3px via MICRO_GAP).
+    writer.begin_container(node.child(5), context.styles.shell.frame.spacer);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        2.0,
+        0.0,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    writer.end();
     writer.icon_source(node.child(3), KodeIcon::WarningTriangle.source(), warn_style);
     writer.text_styled(node.child(4), warn_style, &snapshot.warnings.to_string());
     writer.end();

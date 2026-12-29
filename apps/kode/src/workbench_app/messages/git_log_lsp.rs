@@ -58,6 +58,8 @@ pub(crate) enum W9Msg {
     BranchToggleFavorite(u64),
     BranchToggleRemote,
     BranchOpenWorktreeDialog,
+    BranchToggleMenu(u64),
+    BranchCheckoutTagOrRevision,
 }
 
 /// Route handles for Wave 9 inline Commit quick-actions and Branch popup operations.
@@ -72,6 +74,8 @@ pub(crate) struct ExtraW9Routes {
     pub(crate) branch_toggle_favorite: Route<u64>,
     pub(crate) branch_toggle_remote: Route<u64>,
     pub(crate) branch_worktrees: Route<u64>,
+    pub(crate) branch_toggle_menu: Route<u64>,
+    pub(crate) branch_checkout_tag: Route<u64>,
 }
 
 /// Route handles backing the clickable Wave 9 LSP status pill and floating overlays.
@@ -116,17 +120,12 @@ pub(super) fn register_lsp_w9_routes(
         pill_click: setup.route(|_| WorkbenchMsg::W9(W9Msg::LspPillClick))?,
         close_popups: setup.route(|_| WorkbenchMsg::W9(W9Msg::LspClosePopups))?,
         confirm_rename: setup.route(|_| WorkbenchMsg::W9(W9Msg::LspConfirmRename))?,
-        accept_completion: setup
-            .route(|r| WorkbenchMsg::W9(W9Msg::LspAcceptCompletion(r as usize)))?,
+        accept_completion: setup.route(|r| WorkbenchMsg::W9(W9Msg::LspAcceptCompletion(r as usize)))?,
         jump_peek: setup.route(|r| WorkbenchMsg::W9(W9Msg::LspJumpPeek(r as usize)))?,
-        apply_code_action: setup
-            .route(|r| WorkbenchMsg::W9(W9Msg::LspApplyCodeAction(r as usize)))?,
-        jump_workspace_symbol: setup
-            .route(|r| WorkbenchMsg::W9(W9Msg::LspJumpWorkspaceSymbol(r as usize)))?,
-        problems_quick_fix: setup
-            .route(|r| WorkbenchMsg::W9(W9Msg::ProblemsQuickFix(r)))?,
-        inline_conflict_action: setup
-            .route(|r| WorkbenchMsg::W9(W9Msg::InlineConflictAction(r)))?,
+        apply_code_action: setup.route(|r| WorkbenchMsg::W9(W9Msg::LspApplyCodeAction(r as usize)))?,
+        jump_workspace_symbol: setup.route(|r| WorkbenchMsg::W9(W9Msg::LspJumpWorkspaceSymbol(r as usize)))?,
+        problems_quick_fix: setup.route(|r| WorkbenchMsg::W9(W9Msg::ProblemsQuickFix(r)))?,
+        inline_conflict_action: setup.route(|r| WorkbenchMsg::W9(W9Msg::InlineConflictAction(r)))?,
     })
 }
 
@@ -143,10 +142,11 @@ pub(super) fn register_extra_w9_routes(
             let delta = if r == 0 { -10 } else { 10 };
             WorkbenchMsg::W9(W9Msg::BranchScrollPage(delta))
         })?,
-        branch_toggle_favorite: setup
-            .route(|r| WorkbenchMsg::W9(W9Msg::BranchToggleFavorite(r)))?,
+        branch_toggle_favorite: setup.route(|r| WorkbenchMsg::W9(W9Msg::BranchToggleFavorite(r)))?,
         branch_toggle_remote: setup.route(|_| WorkbenchMsg::W9(W9Msg::BranchToggleRemote))?,
         branch_worktrees: setup.route(|_| WorkbenchMsg::W9(W9Msg::BranchOpenWorktreeDialog))?,
+        branch_toggle_menu: setup.route(|r| WorkbenchMsg::W9(W9Msg::BranchToggleMenu(r)))?,
+        branch_checkout_tag: setup.route(|_| WorkbenchMsg::W9(W9Msg::BranchCheckoutTagOrRevision))?,
     })
 }
 
@@ -166,6 +166,7 @@ pub(super) fn try_reduce_w9(
             log.cancel_destructive_reset();
         }
         state.lsp_bridge.close_popups();
+        state.shell.w6.branch_menu_ref = None;
         return Ok(Some(message));
     }
     let WorkbenchMsg::W9(msg) = message else {
@@ -211,9 +212,9 @@ fn git_log_lsp(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), String> {
             state.shell.w6.branch_remote_collapsed = !state.shell.w6.branch_remote_collapsed;
             state.shell.w6.branch_popup_scroll = 0;
         }
-        W9Msg::BranchOpenWorktreeDialog => {
-            git_branch::reduce_branch_open_worktrees(state)?;
-        }
+        W9Msg::BranchOpenWorktreeDialog => git_branch::reduce_branch_open_worktrees(state)?,
+        W9Msg::BranchToggleMenu(ref_id) => git_branch::reduce_branch_toggle_menu(state, ref_id),
+        W9Msg::BranchCheckoutTagOrRevision => git_branch::reduce_branch_checkout_tag(state)?,
         git_msg => reduce_git_log_w9(state, git_msg)?,
     }
     Ok(())

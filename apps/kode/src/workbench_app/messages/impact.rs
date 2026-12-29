@@ -465,6 +465,9 @@ fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
     if let Some(notice) = s.notice.as_deref() {
         h = h.rotate_left(3) ^ hash_bytes(notice.as_bytes());
     }
+    if let Some(menu_ref) = s.w6.branch_menu_ref.as_deref() {
+        h = h.rotate_left(11) ^ hash_bytes(menu_ref.as_bytes());
+    }
     if let Some(active_tip) = state.w10.tooltip.active() {
         h = h.rotate_left(5)
             ^ active_tip.shown_gen()

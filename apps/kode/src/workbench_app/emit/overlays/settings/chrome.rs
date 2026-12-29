@@ -88,7 +88,8 @@ pub(super) fn breadcrumb(
                     writer,
                     context,
                     node.child(2).child(1),
-                    "←",
+                    KodeIcon::ArrowLeft,
+                    "Back",
                     nav.is_some_and(|n| n.cursor > 0),
                     actions::BACK,
                 );
@@ -96,7 +97,8 @@ pub(super) fn breadcrumb(
                     writer,
                     context,
                     node.child(2).child(2),
-                    "→",
+                    KodeIcon::ArrowRight,
+                    "Forward",
                     nav.is_some_and(|n| n.cursor + 1 < n.history.len()),
                     actions::FORWARD,
                 );
@@ -220,12 +222,13 @@ fn button(
     writer.end();
 }
 
-/// Emits one fixed-size history arrow while preserving its disabled affordance.
+/// Emits one fixed-size 16px vector history arrow while preserving its disabled affordance.
 fn history_button(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    glyph: &str,
+    icon: KodeIcon,
+    label: &str,
     enabled: bool,
     action: u64,
 ) {
@@ -233,13 +236,22 @@ fn history_button(
     if enabled {
         writer.on_click(route(context, action));
     }
-    writer.a11y(SemanticRole::Button, glyph);
+    writer.a11y(SemanticRole::Button, label);
     let color = if enabled {
         context.styles.text.body
     } else {
         context.styles.text.dim
     };
-    writer.text_styled(node.child(1), color, glyph);
+    writer.icon_source(node.child(1), icon.source(), color);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        16.0,
+        16.0,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W | kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
     writer.end();
 }
 

@@ -100,11 +100,22 @@ pub(crate) enum KodeIcon {
     Paste = 63,
     Rename = 64,
     CopyPath = 65,
+    // Wave 6 IDEA parity UI icons.
+    Pin = 66,
+    Undo = 67,
+    Redo = 68,
+    GitLog = 69,
+    PanelLeft = 70,
+    PanelBottom = 71,
+    Worktree = 72,
+    SelectAll = 73,
+    SymbolType = 74,
+    GoToDef = 75,
 }
 
 impl KodeIcon {
     /// Complete list of all `KodeIcon` variants for coverage testing.
-    pub(crate) const ALL: [Self; 65] = [
+    pub(crate) const ALL: [Self; 75] = [
         Self::ChevronUp,
         Self::ChevronDown,
         Self::ChevronLeft,
@@ -170,6 +181,16 @@ impl KodeIcon {
         Self::Paste,
         Self::Rename,
         Self::CopyPath,
+        Self::Pin,
+        Self::Undo,
+        Self::Redo,
+        Self::GitLog,
+        Self::PanelLeft,
+        Self::PanelBottom,
+        Self::Worktree,
+        Self::SelectAll,
+        Self::SymbolType,
+        Self::GoToDef,
     ];
 
     /// Encodes this icon into a stable namespaced 128-bit `AssetKey` for `kpui_render`.

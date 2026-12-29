@@ -198,14 +198,14 @@ fn branch_popup_renders_the_slice_starting_at_persisted_scroll() {
 }
 
 #[test]
-fn feature_visual_baseline_is_not_truncated_with_local_ops() {
+fn feature_visual_baseline_is_not_truncated_with_submenu_chevron() {
     let name = "feature/visual-baseline";
     let max_no_gutter = branch_name_max_chars(BranchRowBudget {
-        show_local_ops: true,
+        show_submenu_chevron: true,
         ..BranchRowBudget::default()
     });
     let max_with_gutter = branch_name_max_chars(BranchRowBudget {
-        show_local_ops: true,
+        show_submenu_chevron: true,
         has_scrollbar_gutter: true,
         ..BranchRowBudget::default()
     });
@@ -221,4 +221,65 @@ fn feature_visual_baseline_is_not_truncated_with_local_ops() {
     );
     assert_eq!(truncate_branch_name(name, max_no_gutter), name);
     assert_eq!(truncate_branch_name(name, max_with_gutter), name);
+}
+
+#[test]
+fn branch_popup_matches_idea_header_actions_and_expandable_submenu() {
+    let tmp = branch_fixture_repo("branch-idea-submenu", 2);
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session = create_workbench_runtime_with_settings(
+        &WorkbenchSettings::new(),
+        SettingsState::default(),
+        host,
+        &tmp.root,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::TogglePopup(PopupKind::Branch))
+        .unwrap_or_else(|e| panic!("open branch popup: {e}"));
+    let popup = NodeKey::from_str("kode/popup/menu");
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or_else(|| panic!("missing overlay slots"));
+    // Header has both Fetch (child 4) and Settings gear (child 5).
+    assert!(slots.iter().any(|s| s.key == popup.child(1).child(4)));
+    assert!(slots.iter().any(|s| s.key == popup.child(1).child(5)));
+    let texts: Vec<String> = slots
+        .iter()
+        .filter_map(|slot| {
+            session
+                .runtime
+                .kernel()
+                .committed_text(session.scopes.overlay, slot)
+                .map(str::to_string)
+        })
+        .collect();
+    assert!(!texts.iter().any(|t| t == "Git Log"));
+    assert!(texts.iter().any(|t| t.contains("Checkout Tag or Revision")));
+
+    // First inactive row has clean `>` toggle (child 25) and NO permanent delete/favorite clutter.
+    let list_node = popup.child(40).child(10);
+    let row = list_node.child(102);
+    assert!(!slots.iter().any(|s| s.key == row.child(20)));
+    assert!(!slots.iter().any(|s| s.key == row.child(22)));
+    assert!(!slots.iter().any(|s| s.key == row.child(23)));
+    let toggle_idx = slots
+        .iter()
+        .position(|s| s.key == row.child(25))
+        .unwrap_or_else(|| panic!("missing submenu toggle >"));
+    session
+        .activate_in(session.scopes.overlay, toggle_idx)
+        .unwrap_or_else(|e| panic!("click submenu toggle: {e}"));
+    let expanded_slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or_else(|| panic!("missing expanded overlay slots"));
+    assert!(
+        expanded_slots.iter().any(|s| s.key == row.child(900)),
+        "clicking > must expand the branch action submenu"
+    );
 }
