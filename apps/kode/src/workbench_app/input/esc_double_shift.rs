@@ -54,7 +54,10 @@ pub(crate) fn handle_shift_key_event(
     if state.shell.w6.double_shift.on_shift_up(now_ms, composing)
         && !super::has_blocking_overlay(state)
     {
-        crate::workbench_app::messages::search_quick_open::open_quick_open(state, QuickOpenMode::Files);
+        crate::workbench_app::messages::search_quick_open::open_quick_open(
+            state,
+            QuickOpenMode::All,
+        );
         return true;
     }
     false

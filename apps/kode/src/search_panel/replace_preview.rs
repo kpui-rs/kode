@@ -9,7 +9,37 @@
 use std::collections::BTreeMap;
 use std::fs;
 
+use crate::search_panel::replace_regex::expand_replacement_preview;
 use super::types::{ReplaceMatchSpan, ReplaceSnapshot};
+
+/// Live per-row old -> new preview rendered inside the floating Replace in Files modal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ModalRowReplacePreview {
+    pub(crate) old_text: String,
+    pub(crate) new_text: String,
+}
+
+/// Matching options controlling capture-group replacement preview expansion.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReplacePreviewOptions {
+    pub(crate) case_sensitive: bool,
+    pub(crate) is_regex: bool,
+}
+
+/// Builds a live capture-group replacement preview for one hit row in Replace in Files.
+#[must_use]
+pub(crate) fn build_modal_row_replace_preview(
+    pattern: &str,
+    replacement: &str,
+    matched_text: &str,
+    options: ReplacePreviewOptions,
+) -> ModalRowReplacePreview {
+    let new_text = expand_replacement_preview(pattern, replacement, matched_text, options);
+    ModalRowReplacePreview {
+        old_text: matched_text.to_owned(),
+        new_text,
+    }
+}
 
 /// One line-level before/after diff entry inside a cross-file replace preview.
 #[derive(Clone, Debug, PartialEq, Eq)]

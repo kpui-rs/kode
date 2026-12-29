@@ -21,11 +21,10 @@ pub(crate) fn build_live_search_query(
 /// Starts or clears the workspace search generation from the live shell fields.
 pub(crate) fn restart_search(state: &mut super::WorkbenchState) {
     let query = build_live_search_query(state);
-    if let Ok(mut controller) = state.controller.try_borrow_mut()
-        && let Err(error) = controller.search_with_options(query)
-    {
+    if let Ok(mut controller) = state.controller.try_borrow_mut() && let Err(error) = controller.search_with_options(query) {
         state.shell.notice = Some(error);
     }
+    super::dialog_events::search_modal::sync_validation_and_preview(state);
 }
 
 /// Returns whether `text` is the translated ASCII char or control byte of a Ctrl chord.
@@ -105,6 +104,7 @@ pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
     crate::workbench_app::emit::statusbar::actions::sync_conflict_banner(state);
     let intel_changed = super::diff_lsp_events::apply_lsp_intel(state, lsp_intel);
     if let Some(last) = notices.into_iter().last() { state.shell.notice = Some(last); }
+    if changed && state.shell.w6.find_in_files_open { super::dialog_events::search_modal::sync_modal_preview_context(state); }
     let anchored = super::explorer_view::reconcile(state);
     let revealed = reconcile_explorer_reveal(state);
     crate::workbench_app::emit::editor::gutter_diff::ensure_head_blob_requested(state, None);

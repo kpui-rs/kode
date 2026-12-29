@@ -342,8 +342,18 @@ pub(super) fn mount_workspace_projections(
     }
     let explorer = ExplorerController::mount(workspace.clone())
         .map_err(|error| format!("explorer controller could not be mounted: {error}"))?;
-    let engine = GlobalSearchEngine::from_source(workspace.search_source(), 4);
-    Ok((explorer, SearchPanelController::mount(engine)))
+    let overlay = crate::search_panel::dirty_overlay::DirtyOverlayHandle::new();
+    let source = Arc::new(
+        crate::search_panel::dirty_overlay::DirtyOverlaySearchSource::new(
+            workspace.search_source(),
+            overlay.clone(),
+            Some(root.to_path_buf()),
+        ),
+    );
+    let engine = GlobalSearchEngine::from_source(source, 4);
+    let mut search = SearchPanelController::mount(engine);
+    search.set_dirty_overlay(overlay);
+    Ok((explorer, search))
 }
 
 /// Finds the first directory that startup should expand without scanning the full tree.

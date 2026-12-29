@@ -42,6 +42,27 @@ pub(super) fn route_overlay_key(
             super::super::filter::handle_settings_search_key(state, virtual_key)
         }
         TopmostOverlay::QuickOpen => dialog_events_quick_open_key(state, virtual_key, modifiers),
+        TopmostOverlay::FindInFiles => {
+            if let Some(handled) =
+                super::super::dialog_events::search_modal::handle_find_in_files_modal_key(
+                    state,
+                    virtual_key,
+                    modifiers,
+                )
+            {
+                return handled;
+            }
+            if let Some(handled) =
+                super::super::dialog_events::search_modal::handle_search_aux_key(
+                    state,
+                    virtual_key,
+                    modifiers,
+                )
+            {
+                return handled;
+            }
+            route_without_overlay(state, virtual_key, exact, modifiers)
+        }
         TopmostOverlay::BranchPopup => {
             super::super::branch::handle_branch_popup_key(state, virtual_key)
         }

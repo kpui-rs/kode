@@ -237,6 +237,11 @@ fn route_text_sink_key(
         | ActiveInput::SearchInclude
         | ActiveInput::SearchExclude
         | ActiveInput::SearchReplace => {
+            if let Some(handled) =
+                super::dialog_events::search_modal::handle_search_aux_key(state, virtual_key, modifiers)
+            {
+                return handled;
+            }
             if virtual_key == VK_BACK {
                 return super::handle_backspace(state);
             }

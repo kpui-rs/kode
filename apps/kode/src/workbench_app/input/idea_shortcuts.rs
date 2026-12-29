@@ -13,6 +13,7 @@ const VK_6: u32 = 0x36;
 const VK_7: u32 = 0x37;
 const VK_9: u32 = 0x39;
 const VK_F: u32 = 0x46;
+const VK_H: u32 = 0x48;
 const VK_J: u32 = 0x4A;
 const VK_K: u32 = 0x4B;
 const VK_R: u32 = 0x52;
@@ -113,10 +114,11 @@ fn handle_ctrl_shift_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> O
             state.shell.active_input = ActiveInput::Search;
             Some(true)
         }
-        VK_R => {
-            state.shell.suppress_ctrl_char = Some('r');
+        VK_R | VK_H => {
+            state.shell.suppress_ctrl_char = Some(if virtual_key == VK_H { 'h' } else { 'r' });
             state.shell.w6.find_in_files_open = true;
             state.shell.w6.find_in_files_replace = true;
+            state.shell.w6.search_view.replace.expanded = true;
             state.shell.left.open = true;
             state.shell.left.active = PanelId::Search;
             state.shell.active_input = ActiveInput::Search;

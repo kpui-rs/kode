@@ -240,6 +240,7 @@ impl KodeWorkbench {
         } else {
             Vec::new()
         };
+        self.sync_dirty_search_overlay();
         self.search
             .update_query(query)
             .map(|_| ())

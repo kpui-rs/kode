@@ -235,6 +235,139 @@ impl KodeWorkbench {
             .document_for_key(key)
             .and_then(|doc| doc.buffer().read_text().ok())
     }
+
+    /// Snapshots all open dirty file buffers and untitled documents into the search overlay.
+    pub(crate) fn sync_dirty_search_overlay(&mut self) {
+        if let Some(overlay) = self.search.dirty_overlay() {
+            overlay.sync_from_registry(&self.registry, &self.root);
+        }
+    }
+
+    /// Returns authoritative `(regex_error, results_stale, replace_enabled)` from the search controller.
+    #[must_use]
+    pub(crate) fn search_validation_state(&self) -> (Option<&str>, bool, bool) {
+        (
+            self.search.regex_error(),
+            self.search.results_stale(),
+            self.search.replace_enabled(),
+        )
+    }
+
+    /// Returns the active global search hits slice for modal previews and editor snapshots.
+    #[must_use]
+    pub(crate) fn all_search_hits(&self) -> &[kode_core::search::SearchHit] {
+        self.search.hits()
+    }
+
+    /// Opens the active global search results inside an untitled `.kode-search` editor tab.
+    #[cfg(test)]
+    pub(crate) fn open_search_results_in_editor_tab(&mut self, query: &str) -> Result<(), String> {
+        let (title, body) =
+            crate::workbench_app::emit::overlays::find_in_files_dialog::build_search_editor_snapshot(
+                query,
+                self.search.hits(),
+            );
+        let untitled_id = self.next_search_untitled_id();
+        let full_body = format!("# {title}\n{body}");
+        let entry = self
+            .registry
+            .open_untitled(untitled_id, &full_body)
+            .map_err(|e| format!("failed to open search results tab: {e}"))?;
+        let doc_id = entry.document_id();
+        let view_id = self
+            .registry
+            .views_for_document(doc_id)
+            .into_iter()
+            .next()
+            .ok_or_else(|| "search results view unavailable".to_string())?;
+        self.activate_view(view_id)?;
+        Ok(())
+    }
+
+    /// Allocates an unused non-zero untitled document id for virtual `.kode-search` snapshots.
+    #[cfg(test)]
+    fn next_search_untitled_id(&self) -> u64 {
+        let max_id = self
+            .registry
+            .documents()
+            .filter_map(|doc| match doc.resource_key() {
+                kode_core::services::ResourceKey::Untitled(id) => Some(*id),
+                _ => None,
+            })
+            .max()
+            .unwrap_or(0);
+        max_id.saturating_add(1).max(1)
+    }
+
+    /// Loads syntax-highlighted context lines around `target_line`, preferring live dirty buffers.
+    #[must_use]
+    pub(crate) fn load_search_preview_context(
+        &self,
+        rel_path: &str,
+        target_line: u64,
+        radius: u64,
+        match_text: &str,
+    ) -> Option<crate::search_panel::modal_state::ModalPreviewContext> {
+        use crate::search_panel::modal_state::{
+            ModalPreviewContext, ModalPreviewLine, tokenize_preview_line,
+        };
+        let text = self.read_live_or_disk_text(rel_path)?;
+        let lines: Vec<&str> = text.lines().collect();
+        if lines.is_empty() {
+            return None;
+        }
+        let target_idx = target_line.saturating_sub(1) as usize;
+        let clamped_idx = target_idx.min(lines.len() - 1);
+        let start = clamped_idx.saturating_sub(radius as usize);
+        let end = clamped_idx
+            .saturating_add(radius as usize + 1)
+            .min(lines.len());
+        let mut out = Vec::with_capacity(end - start);
+        for (idx, raw) in lines[start..end].iter().enumerate() {
+            let line_idx = start + idx;
+            let is_target = line_idx == clamped_idx;
+            let match_bytes = if is_target && !match_text.is_empty() {
+                raw.find(match_text).map(|s| (s, s + match_text.len()))
+            } else {
+                None
+            };
+            out.push(ModalPreviewLine {
+                line_number: (line_idx as u64) + 1,
+                text: (*raw).to_owned(),
+                is_target,
+                match_bytes,
+                tokens: tokenize_preview_line(rel_path, raw),
+            });
+        }
+        Some(ModalPreviewContext {
+            path: rel_path.to_owned(),
+            target_line: (clamped_idx as u64) + 1,
+            lines: out,
+        })
+    }
+
+    /// Reads live text for an open dirty/untitled document, falling back to a bounded disk read.
+    fn read_live_or_disk_text(&self, rel_path: &str) -> Option<String> {
+        if let Some(overlay) = self.search.dirty_overlay() {
+            if let Some(dirty) = overlay.dirty_snapshot(rel_path) {
+                return Some(dirty.content().to_owned());
+            }
+            if let Some(untitled) = overlay
+                .snapshot()
+                .untitled_docs()
+                .iter()
+                .find(|d| d.label == rel_path)
+            {
+                return Some(untitled.text.to_string());
+            }
+        }
+        let full = self.root.join(rel_path);
+        let meta = std::fs::metadata(&full).ok()?;
+        if meta.len() > 2 * 1024 * 1024 {
+            return None;
+        }
+        std::fs::read_to_string(full).ok()
+    }
 }
 
 /// Finds non-overlapping literal match byte spans in `text` for untitled in-memory replace.

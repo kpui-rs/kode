@@ -10,6 +10,8 @@ use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 use super::super::super::common::{RenderContext, command_action, icon_button, text_button};
 use super::SearchPanelActions;
 use super::styles::SearchPanelStyles;
+use crate::search_panel::modal_state::SearchModalState;
+use crate::search_panel::single_line_input::SingleLineInput;
 use crate::search_panel::view_state::{SearchFilterState, SearchReplaceUiState};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
@@ -183,17 +185,21 @@ pub(super) fn emit_glob_filter_rows(
     context: &RenderContext<'_>,
     node: NodeKey,
     filters: &SearchFilterState,
+    modal: &SearchModalState,
     actions: &SearchPanelActions,
 ) {
     if !filters.open && !filters.has_active_filter() {
         return;
     }
+    use crate::workbench_app::shell_state::ActiveInput;
     emit_input_row(
         writer,
         context,
         node.child(30),
         &tr("search-glob-include"),
         &filters.include_spec,
+        &modal.include_input,
+        context.shell.active_input == ActiveInput::SearchInclude,
         actions.focus_include_glob,
     );
     emit_input_row(
@@ -202,29 +208,37 @@ pub(super) fn emit_glob_filter_rows(
         node.child(35),
         &tr("search-glob-exclude"),
         &filters.exclude_spec,
+        &modal.exclude_input,
+        context.shell.active_input == ActiveInput::SearchExclude,
         actions.focus_exclude_glob,
     );
 }
 
 /// Emits the expandable Replace input row, action pills, confirmation prompt, and report banner.
+#[allow(clippy::too_many_arguments, reason = "Flat toolbar emitter passes borrowed state without allocation")]
 pub(super) fn emit_replace_rows(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     replace: &SearchReplaceUiState,
+    modal: &SearchModalState,
     actions: &SearchPanelActions,
     matched_files: usize,
     matched_hits: usize,
 ) {
     if replace.expanded {
+        use crate::workbench_app::shell_state::ActiveInput;
         emit_input_row(
             writer,
             context,
             node.child(40),
             &tr("search-replace-placeholder"),
             &replace.replacement,
+            &modal.replace_input,
+            context.shell.active_input == ActiveInput::SearchReplace,
             actions.focus_replace,
         );
+        let replace_allowed = modal.can_replace_all(matched_hits);
         writer.container(
             node.child(45),
             context.styles.shell.frame.fit_row,
@@ -242,8 +256,8 @@ pub(super) fn emit_replace_rows(
                     context,
                     node.child(47),
                     &tr("search-replace-all"),
-                    matched_hits > 0,
-                    actions.replace_all,
+                    replace_allowed,
+                    replace_allowed.then_some(actions.replace_all).flatten(),
                 );
             },
         );
@@ -362,23 +376,44 @@ fn emit_optional_icon(
     );
 }
 
-/// Emits one labeled glob or replace input row descriptor.
+/// Emits one labeled glob or replace input row descriptor with caret/selection support.
+#[allow(clippy::too_many_arguments, reason = "Flat input row emitter passes borrowed slices directly")]
 fn emit_input_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     placeholder: &str,
     value: &str,
+    input: &SingleLineInput,
+    focused: bool,
     focus_action: Option<BoundAction>,
 ) {
     writer.begin_container(node, context.styles.shell.dock.input);
     if let Some(bound) = focus_action {
         writer.on_click(bound);
     }
-    if value.is_empty() {
-        writer.text_styled(node.child(1), context.styles.text.dim, placeholder);
+    let display_val = if input.text().is_empty() && !value.is_empty() {
+        value
     } else {
-        writer.text_styled(node.child(1), context.styles.text.body, value);
+        input.text()
+    };
+    if display_val.is_empty() {
+        if focused {
+            writer.text_static(node.child(1), context.styles.text.accent, "|");
+        } else {
+            writer.text_styled(node.child(1), context.styles.text.dim, placeholder);
+        }
+    } else if focused {
+        let (prefix, selected, suffix) = input.render_parts();
+        if selected.is_empty() {
+            let text = format!("{prefix}|{suffix}");
+            writer.text_styled(node.child(1), context.styles.text.body, &text);
+        } else {
+            let text = format!("{prefix}[{selected}]{suffix}");
+            writer.text_styled(node.child(1), context.styles.text.accent, &text);
+        }
+    } else {
+        writer.text_styled(node.child(1), context.styles.text.body, display_val);
     }
     writer.end();
 }

@@ -3,6 +3,9 @@
 
 //! Wave 8 event bridge for Quick Open shortcuts/modal, `FolderDialogResult`, and `HostActionError`.
 
+#[path = "search_modal.rs"]
+pub(super) mod search_modal;
+
 use kode_core::i18n::ArgValue;
 use kpui::platform::PlatformEvent;
 
@@ -156,8 +159,14 @@ fn handle_w8_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
         open_quick_open(state, mode);
         return Some(true);
     }
-    if virtual_key == super::VK_BACK {
-        return handle_search_aux_backspace(state);
+    if state.shell.w6.find_in_files_open
+        && let Some(handled) =
+            search_modal::handle_find_in_files_modal_key(state, virtual_key, modifiers)
+    {
+        return Some(handled);
+    }
+    if let Some(handled) = search_modal::handle_search_aux_key(state, virtual_key, modifiers) {
+        return Some(handled);
     }
     None
 }
@@ -234,52 +243,6 @@ pub(super) fn handle_trash_key(state: &mut WorkbenchState, virtual_key: u32) -> 
         _ => {}
     }
     true
-}
-
-/// Handles `Backspace` for Search Include Glob, Exclude Glob, and Replace input fields.
-fn handle_search_aux_backspace(state: &mut WorkbenchState) -> Option<bool> {
-    use crate::workbench_app::shell_state::ActiveInput;
-    match state.shell.active_input {
-        ActiveInput::SearchInclude => {
-            let changed = state
-                .shell
-                .w6
-                .search_view
-                .filters
-                .include_spec
-                .pop()
-                .is_some();
-            if changed {
-                super::filter::restart_search(state);
-            }
-            Some(changed)
-        }
-        ActiveInput::SearchExclude => {
-            let changed = state
-                .shell
-                .w6
-                .search_view
-                .filters
-                .exclude_spec
-                .pop()
-                .is_some();
-            if changed {
-                super::filter::restart_search(state);
-            }
-            Some(changed)
-        }
-        ActiveInput::SearchReplace => Some(
-            state
-                .shell
-                .w6
-                .search_view
-                .replace
-                .replacement
-                .pop()
-                .is_some(),
-        ),
-        _ => None,
-    }
 }
 
 /// Handles keystrokes while the centered `KeyChordRecorder` modal is open.
@@ -407,37 +370,23 @@ pub(super) fn handle_w8_text(state: &mut WorkbenchState, text: &str) -> Option<b
     if filtered.is_empty() {
         return None;
     }
+    state.shell.w6.search_view.sync_specs_to_inputs();
     match state.shell.active_input {
         ActiveInput::SearchInclude => {
-            state
-                .shell
-                .w6
-                .search_view
-                .filters
-                .include_spec
-                .push_str(&filtered);
+            state.shell.w6.search_view.modal.include_input.insert_text(&filtered);
+            state.shell.w6.search_view.sync_inputs_to_specs();
             super::filter::restart_search(state);
             Some(true)
         }
         ActiveInput::SearchExclude => {
-            state
-                .shell
-                .w6
-                .search_view
-                .filters
-                .exclude_spec
-                .push_str(&filtered);
+            state.shell.w6.search_view.modal.exclude_input.insert_text(&filtered);
+            state.shell.w6.search_view.sync_inputs_to_specs();
             super::filter::restart_search(state);
             Some(true)
         }
         ActiveInput::SearchReplace => {
-            state
-                .shell
-                .w6
-                .search_view
-                .replace
-                .replacement
-                .push_str(&filtered);
+            state.shell.w6.search_view.modal.replace_input.insert_text(&filtered);
+            state.shell.w6.search_view.sync_inputs_to_specs();
             Some(true)
         }
         _ => None,

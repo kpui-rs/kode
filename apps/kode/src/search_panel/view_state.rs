@@ -12,8 +12,10 @@ use std::collections::BTreeSet;
 use kode_core::search::{ReplaceReloadAction, SearchScopeConfig, SearchViewMode};
 use kode_core::search_groups::GlobFilter;
 
+use super::modal_state::SearchModalState;
 use super::replace::GlobalReplaceReport;
 use super::replace::preview::ReplacePreviewSummary;
+use super::replace_regex::validate_regex_syntax_detail;
 
 /// Opacity applied to stale search results while a newer search generation is running.
 pub(crate) use crate::workbench_app::chrome::tokens::SEARCH_DIM_OPACITY;
@@ -28,24 +30,16 @@ pub(crate) fn normalize_search_path(path: &str) -> String {
     slice.to_owned()
 }
 
-/// Returns a concise error when `pattern` is an invalid regular expression, else `None`.
+/// Returns a detailed syntax error when `pattern` is an invalid regular expression, else `None`.
 ///
-/// The sidebar validates the live pattern on its own so it can keep the last valid result set on
-/// screen while showing "invalid regex" beneath the input; the controller independently preserves
-/// those hits. Literal searches and empty patterns never produce an error here.
+/// Validates syntactically with zero buffer allocation per frame; authoritative validation still
+/// comes from `SearchPanelController::regex_error()`.
+#[must_use]
 pub(crate) fn regex_pattern_error(pattern: &str) -> Option<String> {
     if pattern.trim().is_empty() {
         return None;
     }
-    let buffer = kode_buffer::TextBuffer::new("").ok()?;
-    let query = kode_buffer::SearchQuery::Regex {
-        pattern: pattern.to_owned(),
-        case_sensitive: false,
-    };
-    query
-        .find_all(&buffer, buffer.revision(), &kode_buffer::CancelToken::new())
-        .err()
-        .map(|_| "Invalid regular expression".to_owned())
+    validate_regex_syntax_detail(pattern)
 }
 
 /// Tracks collapsed file headers inside the grouped global search result tree.
@@ -262,6 +256,7 @@ pub(crate) struct SearchPanelViewState {
     pub(crate) debounce_deadline_ms: Option<u64>,
     pub(crate) browse_deadline_ms: Option<u64>,
     pub(crate) conflict_queue: Vec<ReplaceReloadAction>,
+    pub(crate) modal: SearchModalState,
 }
 
 impl SearchPanelViewState {
@@ -358,6 +353,26 @@ impl SearchPanelViewState {
             .filter(|a| matches!(a, ReplaceReloadAction::ConflictDirtyBuffer { .. }))
             .count()
     }
+
+    /// Synchronizes modal `SingleLineInput` mirrors with legacy string fields after edits.
+    pub(crate) fn sync_inputs_to_specs(&mut self) {
+        self.filters.include_spec = self.modal.include_input.text().to_owned();
+        self.filters.exclude_spec = self.modal.exclude_input.text().to_owned();
+        self.replace.replacement = self.modal.replace_input.text().to_owned();
+    }
+
+    /// Synchronizes modal `SingleLineInput` buffers from legacy string fields before editing.
+    pub(crate) fn sync_specs_to_inputs(&mut self) {
+        self.modal
+            .include_input
+            .sync_from_external(&self.filters.include_spec);
+        self.modal
+            .exclude_input
+            .sync_from_external(&self.filters.exclude_spec);
+        self.modal
+            .replace_input
+            .sync_from_external(&self.replace.replacement);
+    }
 }
 
 #[cfg(test)]
@@ -366,10 +381,8 @@ mod tests {
 
     #[test]
     fn regex_pattern_error_flags_invalid_patterns_only() {
-        assert_eq!(
-            regex_pattern_error("[unclosed"),
-            Some("Invalid regular expression".to_owned())
-        );
+        let err = regex_pattern_error("[unclosed").unwrap_or_default();
+        assert!(err.contains("unclosed character class"), "{err}");
         assert_eq!(regex_pattern_error("foo(bar)"), None);
         assert_eq!(regex_pattern_error(""), None);
     }

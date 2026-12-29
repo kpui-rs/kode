@@ -3,6 +3,7 @@
 
 //! Unified centered Quick Open, Go-to-Line, Command Palette, and Outline Symbols state machine.
 
+pub(crate) mod all_results;
 pub(crate) mod commands_catalog;
 pub(crate) mod file_results;
 pub(crate) mod fuzzy_text;
@@ -105,6 +106,7 @@ pub(crate) enum QuickOpenAccept {
 #[derive(Clone, Debug)]
 pub(crate) struct QuickOpenState {
     pub(crate) open: bool,
+    pub(crate) all_mode: bool,
     pub(crate) keep_open: bool,
     pub(crate) query: String,
     pub(crate) selected: usize,
@@ -136,6 +138,7 @@ impl QuickOpenState {
     pub(crate) fn new() -> Self {
         Self {
             open: false,
+            all_mode: false,
             keep_open: false,
             query: String::new(),
             selected: 0,
@@ -164,10 +167,15 @@ impl QuickOpenState {
         }
     }
 
-    /// Returns the active mode derived strictly from `self.query`'s leading prefix.
+    /// Returns the active mode derived from `self.query`'s prefix or `all_mode`.
     #[must_use]
     pub(crate) fn mode(&self) -> QuickOpenMode {
-        QuickOpenMode::from_query(&self.query)
+        let parsed = QuickOpenMode::from_query(&self.query);
+        if self.all_mode && parsed == QuickOpenMode::Files {
+            QuickOpenMode::All
+        } else {
+            parsed
+        }
     }
 
     /// Opens the modal in the requested mode and refreshes its result list immediately.
@@ -176,6 +184,7 @@ impl QuickOpenState {
     /// bounce between the two most-recently-used files without any extra arrow-key work.
     pub(crate) fn open_with_mode(&mut self, mode: QuickOpenMode) {
         self.open = true;
+        self.all_mode = mode == QuickOpenMode::All;
         self.query = mode.prefix().to_owned();
         self.selected = 0;
         self.scroll_offset = 0;
@@ -190,6 +199,7 @@ impl QuickOpenState {
     /// Closes the modal cleanly and resets selection and scroll window state.
     pub(crate) fn close(&mut self) {
         self.open = false;
+        self.all_mode = false;
         self.query.clear();
         self.selected = 0;
         self.scroll_offset = 0;
@@ -200,6 +210,7 @@ impl QuickOpenState {
 
     /// Switches mode while keeping the modal open.
     pub(crate) fn switch_mode(&mut self, mode: QuickOpenMode) {
+        self.all_mode = mode == QuickOpenMode::All;
         let inner = QuickOpenMode::strip_prefix(&self.query).to_owned();
         let next = if mode == QuickOpenMode::GoToLine {
             mode.prefix().to_owned()
@@ -252,7 +263,7 @@ impl QuickOpenState {
         self.workspace_gen = snapshot.workspace_gen();
         self.index = snapshot;
         self.loading = false;
-        if self.open && self.mode() == QuickOpenMode::Files {
+        if self.open && matches!(self.mode(), QuickOpenMode::All | QuickOpenMode::Files) {
             self.refresh_results();
         }
         true
@@ -268,7 +279,7 @@ impl QuickOpenState {
         self.loading = true;
         self.selected = 0;
         self.scroll_offset = 0;
-        if self.open && self.mode() == QuickOpenMode::Files {
+        if self.open && matches!(self.mode(), QuickOpenMode::All | QuickOpenMode::Files) {
             self.refresh_results();
         }
     }
@@ -423,6 +434,7 @@ impl QuickOpenState {
         let inner = QuickOpenMode::strip_prefix(&self.query).to_owned();
         self.items.clear();
         match self.mode() {
+            QuickOpenMode::All => self.refresh_all_results(&inner),
             QuickOpenMode::Files | QuickOpenMode::RecentFiles => self.refresh_file_results(&inner),
             QuickOpenMode::GoToLine => {
                 let max_col = self.active_line_max_col;
