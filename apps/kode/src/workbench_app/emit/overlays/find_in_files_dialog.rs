@@ -9,9 +9,6 @@ use kode_core::search::{BROWSE_DELAY_MS, SEARCH_DELAY_MS, SearchHit};
 use kpui::prelude::{BoundAction, NodeKey, Route, SlotWriter};
 
 use crate::search_panel::modal_state::ModalPreviewContext;
-use crate::search_panel::replace::preview::{
-    ReplacePreviewOptions, build_modal_row_replace_preview,
-};
 use crate::search_panel::view_state::{SEARCH_DIM_OPACITY, SearchPanelViewState};
 use crate::workbench_app::emit::common::{
     RenderContext, command_action, icon_button, key as make_key, spacer,
@@ -24,12 +21,15 @@ mod grouped;
 mod inputs;
 #[path = "find_in_files_dialog/preview.rs"]
 mod preview;
+#[path = "find_in_files_dialog/results.rs"]
+mod results;
 
 use self::inputs::{
     apply_fixed_h, emit_filter_and_replace_bars, emit_footer_replace_button, emit_measured_btn,
     emit_query_bar, emit_scope_pills,
 };
 use self::preview::emit_preview_pane;
+use self::results::emit_dialog_results;
 
 #[cfg_attr(
     not(test),
@@ -231,7 +231,7 @@ pub(crate) fn emit(
     let show_filters = state.view_state.modal.show_filters
         || !state.view_state.filters.include_spec.is_empty()
         || !state.view_state.filters.exclude_spec.is_empty();
-    let overhead = 122.0
+    let overhead = 123.0
         + if show_filters { 32.0 } else { 0.0 }
         + if state.replace_mode { 34.0 } else { 0.0 }
         + if state.regex_error.is_some() { 22.0 } else { 0.0 };
@@ -306,86 +306,6 @@ fn emit_dialog_header(
             context.styles.text.muted,
             dismiss,
         );
-    }
-    writer.end();
-}
-
-fn emit_dialog_results(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    state: &FindInFilesDialogState<'_>,
-    actions: FindDialogActions,
-    results_h: f32,
-) {
-    let list_style = if state.view_state.refreshing || state.results_stale {
-        context.styles.search_panel.dimmed_results
-    } else {
-        context.styles.shell.dock.body
-    };
-    writer.begin_container(node.child(10), list_style);
-    apply_fixed_h(writer, results_h);
-    if state.hits.is_empty() {
-        writer.container(node.child(100), context.styles.shell.dock.tree_row, |rw| {
-            let empty = crate::workbench_app::i18n::tr("common-find-empty");
-            rw.text_styled(node.child(101), context.styles.text.dim, &empty);
-        });
-        writer.end();
-        return;
-    }
-    let rows = grouped::build_grouped_result_rows(state.hits);
-    let max_rows = ((results_h / 26.0).floor() as usize).max(1);
-    let replacement = state.view_state.replace.replacement.as_str();
-    for (slot, row) in rows.iter().take(max_rows).enumerate() {
-        let row_node = node.child(100 + slot as u64);
-        match row {
-            grouped::FindResultRow::FileHeader { path, count } => {
-                writer.container(row_node, context.styles.shell.dock.header, |rw| {
-                    rw.text_styled(row_node.child(1), context.styles.text.title, path);
-                    let badge = format!("({count})");
-                    rw.text_styled(row_node.child(2), context.styles.text.dim, &badge);
-                });
-            }
-            grouped::FindResultRow::Hit { hit, ordinal } => {
-                let row_style = if *ordinal == state.selected_index {
-                    context.styles.shell.dock.tree_row_selected
-                } else {
-                    context.styles.shell.dock.tree_row
-                };
-                let snippet = if hit.snippet.is_empty() {
-                    hit.matched_text.as_str()
-                } else {
-                    hit.snippet.as_ref()
-                };
-                let loc = format!("{}:{}", hit.path, hit.line);
-                writer.begin_container(row_node, row_style);
-                if let Some(route) = actions.open_location_route {
-                    let loc_id = context.intern_location(&hit.path, hit.line, hit.column);
-                    writer.on_click(route.bind(loc_id));
-                }
-                writer.text_styled(row_node.child(1), context.styles.text.body, &loc);
-                writer.text_styled(row_node.child(2), context.styles.text.muted, snippet);
-                if state.replace_mode {
-                    let preview = build_modal_row_replace_preview(
-                        state.query,
-                        replacement,
-                        &hit.matched_text,
-                        ReplacePreviewOptions {
-                            case_sensitive: context.shell.search_case_sensitive,
-                            is_regex: context.shell.search_regex,
-                        },
-                    );
-                    let old_lbl = format!("  {} → ", preview.old_text);
-                    writer.text_styled(row_node.child(3), context.styles.text.error, &old_lbl);
-                    writer.text_styled(
-                        row_node.child(4),
-                        context.styles.text.accent,
-                        &preview.new_text,
-                    );
-                }
-                writer.end();
-            }
-        }
     }
     writer.end();
 }

@@ -109,3 +109,119 @@ fn quick_open_dialog_style_allows_620px_and_centers_dead_on() {
     drop(session);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn assert_ctrl_shift_p_case(state: &mut crate::workbench_app::messages::WorkbenchState, case: u8) {
+    use crate::workbench_app::input::handle_platform_event;
+    use crate::workbench_app::shell_state::{ActiveInput, PanelId};
+    use kpui::platform::PlatformEvent;
+
+    const MOD_SHIFT: u16 = 1;
+    const MOD_CONTROL: u16 = 2;
+    const VK_ESCAPE: u32 = 0x1B;
+    const VK_P: u32 = 0x50;
+    let key_down = |vk: u32, mods: u16| PlatformEvent::KeyInput {
+        window: kpui::prelude::WindowId::INVALID,
+        virtual_key: vk,
+        pressed: true,
+        modifiers: mods,
+    };
+    state.shell.w6.quick_open.close();
+    state.shell.w6.explorer_tree_focused = false;
+    state.shell.w6.explorer_filter_focused = false;
+    match case {
+        0 => {
+            state.shell.left.open = false;
+            state.shell.bottom.open = false;
+            state.shell.active_input = ActiveInput::Editor;
+        }
+        1 => {
+            if let Ok(mut c) = state.controller.try_borrow_mut() {
+                let _ = c.open_file("main.rs");
+            }
+            state.shell.left.open = false;
+            state.shell.active_input = ActiveInput::Editor;
+        }
+        2 => {
+            state.shell.activate_panel(PanelId::Project);
+            state.shell.w6.explorer_tree_focused = true;
+            state.shell.active_input = ActiveInput::Editor;
+        }
+        3 => {
+            state.shell.activate_panel(PanelId::Commit);
+            state.shell.active_input = ActiveInput::Commit;
+        }
+        _ => {
+            state.shell.activate_panel(PanelId::Terminal);
+            state.shell.active_input = ActiveInput::Terminal;
+        }
+    }
+    assert!(handle_platform_event(state, &key_down(VK_P, MOD_CONTROL | MOD_SHIFT)), "case {case}");
+    assert!(state.shell.w6.quick_open.open, "case {case}: Command Palette must open");
+    assert_eq!(state.shell.w6.quick_open.mode(), QuickOpenMode::Commands, "case {case}");
+    let _ = handle_platform_event(state, &PlatformEvent::TextInput { window: kpui::prelude::WindowId::INVALID, text: "P".to_owned(), from_ime: false });
+    assert_eq!(QuickOpenMode::strip_prefix(&state.shell.w6.quick_open.query), "", "case {case}: leaked P");
+    assert!(handle_platform_event(state, &PlatformEvent::TextInput { window: kpui::prelude::WindowId::INVALID, text: "theme".to_owned(), from_ime: false }));
+    assert_eq!(QuickOpenMode::strip_prefix(&state.shell.w6.quick_open.query), "theme");
+    assert!(handle_platform_event(state, &key_down(VK_ESCAPE, 0)));
+    assert!(!state.shell.w6.quick_open.open, "case {case}: Escape must close Command Palette");
+}
+
+fn assert_palette_textbox_a11y(dir: &std::path::Path) {
+    use kpui::prelude::SemanticRole;
+    let host = kpui::prelude::HeadlessHost::new(kpui::prelude::Size::new(
+        kpui::prelude::Px(1280.0),
+        kpui::prelude::Px(820.0),
+    ));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        host,
+        dir,
+        kpui::prelude::WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    let cmd_idx = QuickOpenMode::ALL
+        .iter()
+        .position(|&m| m == QuickOpenMode::Commands)
+        .unwrap_or(0) as u64;
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::OpenQuickOpen(cmd_idx))
+        .unwrap_or_else(|e| panic!("open quick open: {e}"));
+    let _ = session.runtime.rebuild_frame();
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or_else(|| panic!("missing overlay slots"));
+    let input_key = key("kode/quick_open/card").child(2);
+    let (slot_idx, _) = slots
+        .iter()
+        .enumerate()
+        .find(|(_, slot)| slot.key == input_key)
+        .unwrap_or_else(|| panic!("missing command palette input slot"));
+    let meta = session
+        .runtime
+        .kernel()
+        .committed_a11y_meta(session.scopes.overlay, slot_idx as u32);
+    assert_eq!(meta.map(|(role, _, _, _)| role), Some(SemanticRole::TextBox));
+}
+
+#[test]
+fn ctrl_shift_p_opens_command_palette_across_focus_states_and_exposes_textbox() {
+    let dir = std::env::temp_dir().join(format!("kode-w11-cmd-palette-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("main.rs"), "fn main() {}\n");
+    let controller = std::rc::Rc::new(std::cell::RefCell::new(
+        crate::workbench_app::controller::KodeWorkbench::new(&dir)
+            .unwrap_or_else(|e| panic!("wb init failed: {e}")),
+    ));
+    let mut state = crate::workbench_app::messages::WorkbenchState::new(
+        controller,
+        kpui::prelude::WindowId::INVALID,
+    );
+    for case in 0_u8..5 {
+        assert_ctrl_shift_p_case(&mut state, case);
+    }
+    assert_palette_textbox_a11y(&dir);
+    let _ = std::fs::remove_dir_all(&dir);
+}

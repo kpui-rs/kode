@@ -177,24 +177,27 @@ fn emit_search_input(
 ) {
     let mode = state.mode();
     let inner = QuickOpenMode::strip_prefix(&state.query);
-    writer.container(node, context.styles.shell.dock.input, |writer| {
-        writer.icon_source(
-            node.child(1),
-            KodeIcon::Search.source(),
-            context.styles.text.muted,
-        );
-        let prefix = mode.prefix();
-        if !prefix.is_empty() {
-            writer.text_static(node.child(2), context.styles.text.accent, prefix);
-        }
-        if inner.is_empty() {
-            let ph = mode.placeholder();
-            writer.text_styled(node.child(3), context.styles.text.dim, &ph);
-        } else {
-            let display = truncate_end(inner, 96);
-            writer.text_styled(node.child(3), context.styles.text.body, &display);
-        }
-    });
+    let a11y_label = mode.label();
+    writer.begin_container(node, context.styles.shell.dock.input);
+    writer.a11y(SemanticRole::TextBox, &a11y_label);
+    writer.a11y_value(inner);
+    writer.icon_source(
+        node.child(1),
+        KodeIcon::Search.source(),
+        context.styles.text.muted,
+    );
+    let prefix = mode.prefix();
+    if !prefix.is_empty() {
+        writer.text_static(node.child(2), context.styles.text.accent, prefix);
+    }
+    if inner.is_empty() {
+        let ph = mode.placeholder();
+        writer.text_styled(node.child(3), context.styles.text.dim, &ph);
+    } else {
+        let display = truncate_end(inner, 96);
+        writer.text_styled(node.child(3), context.styles.text.body, &display);
+    }
+    writer.end();
 }
 
 /// Emits either the Go-to-Line live preview banner or the bounded result list.

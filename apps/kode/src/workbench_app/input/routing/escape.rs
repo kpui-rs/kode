@@ -14,12 +14,14 @@ pub(crate) fn handle_escape(state: &mut WorkbenchState) -> bool {
     if state.ime_composing {
         return false;
     }
-    if state.shell.active_input == ActiveInput::Terminal && super::super::terminal_owns_input(state)
+    // Completion unwinds before ordinary popups, while LSP pickers stacked above completion dismiss first.
+    let top = resolve_topmost(state);
+    if top.is_none()
+        && state.shell.active_input == ActiveInput::Terminal
+        && super::super::terminal_owns_input(state)
     {
         return route_terminal_key(state, VK_ESCAPE, 0);
     }
-    // Completion unwinds before ordinary popups, while LSP pickers stacked above completion dismiss first.
-    let top = resolve_topmost(state);
     if state.lsp_bridge.completion().is_open()
         && !matches!(
             top,
@@ -51,6 +53,25 @@ pub(crate) fn handle_escape(state: &mut WorkbenchState) -> bool {
         state.shell.w6.find_in_files_open = false;
         return true;
     }
+    if unwind_multicursor_or_panel_focus(state) {
+        return true;
+    }
+    if super::super::filter::editor_owns_input(state)
+        && let Some(handled) = super::super::vim::try_handle_vim_key(state, VK_ESCAPE, 0)
+    {
+        return handled;
+    }
+    if super::super::dialog_events::dismiss_overlays(state) {
+        return true;
+    }
+    if super::super::esc_double_shift::dispatch_esc_priority(state) {
+        return true;
+    }
+    false
+}
+
+/// Collapses multi-cursor selection, explorer filter, panel focus, or git refs filter on `Esc`.
+fn unwind_multicursor_or_panel_focus(state: &mut WorkbenchState) -> bool {
     if state.shell.w6.multi_cursor_count > 1
         || !state.shell.w6.editor_extra_carets.is_empty()
         || !state.shell.w6.editor_extra_selections.is_empty()
@@ -80,17 +101,6 @@ pub(crate) fn handle_escape(state: &mut WorkbenchState) -> bool {
     }
     if state.shell.w6.git_log_refs_filter_focused {
         state.shell.w6.close_git_log_refs_filter();
-        return true;
-    }
-    if super::super::filter::editor_owns_input(state)
-        && let Some(handled) = super::super::vim::try_handle_vim_key(state, VK_ESCAPE, 0)
-    {
-        return handled;
-    }
-    if super::super::dialog_events::dismiss_overlays(state) {
-        return true;
-    }
-    if super::super::esc_double_shift::dispatch_esc_priority(state) {
         return true;
     }
     false

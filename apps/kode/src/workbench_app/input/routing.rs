@@ -390,6 +390,7 @@ pub(crate) fn route_global_key(
             0x41 => Some('a'),
             0x47 => Some('g'),
             0x4F => Some('o'),
+            0x50 => Some('p'),
             _ => None,
         };
         crate::workbench_app::messages::search_quick_open::open_quick_open(state, mode);

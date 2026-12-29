@@ -5,10 +5,10 @@
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, CursorIcon, Edges, LayoutStyle, PaintOverride, PaintStyle, Px, Sizing,
-    StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
+    AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, LayoutStyle, PaintOverride, PaintStyle, Px,
+    Sizing, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
 };
-use kpui::style::{AlignItems, JustifyContent};
+use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::{Color, Corners, StateMask};
 
 use crate::workbench_app::chrome::ChromeStyles;
@@ -57,8 +57,14 @@ impl SearchPanelStyles {
             StyleEntry::new()
                 .with_layout(
                     LayoutStyle::new()
+                        .with_display(DisplayMode::FlexCol)
                         .with_width(Sizing::Percent(1.0))
-                        .with_height(Sizing::FitContent),
+                        .with_height(Sizing::Grow {
+                            weight: 1.0,
+                            min: Some(Px(0.0)),
+                            max: None,
+                        })
+                        .with_overflow(OverflowAxes::all(Overflow::Clip)),
                 )
                 .with_paint(
                     PaintStyle::new()
