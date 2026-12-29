@@ -393,6 +393,7 @@ impl KodeWorkbench {
             );
             let grammar_generation = self.editor.grammar_generation();
             let _ = self.lsp.refresh_stamp(buffer, grammar_generation);
+            let _ = self.lsp.sync_did_save(buffer.id().raw());
             self.request_analysis(doc_id);
         } else {
             self.lsp

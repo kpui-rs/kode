@@ -220,6 +220,41 @@ impl LspFeatureClient {
         )
     }
 
+    /// Starts code-action lookup encoding typed [`crate::diagnostics::Diagnostic`] values directly
+    /// so callers without a direct `serde_json` dependency can supply overlapping diagnostics.
+    pub fn code_actions_for_diagnostics(
+        &self,
+        document: &LspDocumentSnapshot,
+        range: Utf8Range,
+        diagnostics: &[&crate::diagnostics::Diagnostic],
+        cancellation: CancellationToken,
+    ) -> Result<LspFeatureRequest<Vec<CodeAction>>, LspError> {
+        let codec = codec_for(document.stamp());
+        let mut encoded_diags = Vec::with_capacity(diagnostics.len());
+        for diag in diagnostics {
+            let Ok(encoded_range) = encode_range(diag.range(), document.text(), codec) else {
+                continue;
+            };
+            let mut obj = Map::new();
+            obj.insert("range".into(), encoded_range.to_value());
+            obj.insert("message".into(), Value::String(diag.message().to_owned()));
+            if let Some(sev) = diag.severity() {
+                obj.insert("severity".into(), Value::Number(Number::from(u64::from(sev))));
+            }
+            if let Some(code) = diag.code() {
+                obj.insert("code".into(), Value::String(code.to_owned()));
+            }
+            if let Some(source) = diag.source() {
+                obj.insert("source".into(), Value::String(source.to_owned()));
+            }
+            if let Some(data) = diag.data() {
+                obj.insert("data".into(), data.clone());
+            }
+            encoded_diags.push(Value::Object(obj));
+        }
+        self.code_actions_with_diagnostics(document, range, encoded_diags, cancellation)
+    }
+
     /// Starts full semantic-token retrieval and decodes delta positions into UTF-8 spans.
     pub fn semantic_tokens(
         &self,

@@ -63,6 +63,9 @@ pub(super) fn reduce_lsp_apply_code_action(
         return Ok(());
     };
     let Some(plan) = entry.plan else {
+        if crate::workbench_app::input::diff_lsp_events::dispatch_code_action_command(state, index) {
+            return Ok(());
+        }
         state.shell.notice = Some(tr("dialog-lsp-code-action-no-edit"));
         return Ok(());
     };

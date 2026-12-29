@@ -379,12 +379,22 @@ fn apply_lsp_completion(state: &mut WorkbenchState, row_index: usize) -> Result<
         return Ok(());
     };
     state.lsp_bridge.select_completion_row(row_index);
-    match state.lsp_bridge.accept_completion(
-        &source,
-        version,
-        state.ime_composing,
-        CompletionEditMode::Insert,
-    ) {
+    let cursor = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|c| c.active_nav_location())
+        .map(|(_, line, col)| kode_lsp::Utf8Position::new(line.saturating_sub(1) as usize, col.saturating_sub(1) as usize));
+    let outcome = match cursor {
+        Some(pos) => state
+            .lsp_bridge
+            .accept_completion_at_cursor(&source, version, pos, state.ime_composing, CompletionEditMode::Insert)
+            .map(|plan| plan.transaction),
+        None => state
+            .lsp_bridge
+            .accept_completion(&source, version, state.ime_composing, CompletionEditMode::Insert),
+    };
+    match outcome {
         Ok(tx) => {
             super::reduce::with_controller(state, |c| {
                 c.apply_lsp_text_edits(tx.document_version, &tx.edits)
@@ -413,11 +423,20 @@ fn reduce_commit_discard_file(state: &mut WorkbenchState, path_id: u64) -> Resul
 
 /// Syncs the Wave 9 LSP staleness fence with the active document path and buffer revision.
 pub(super) fn sync_lsp_active_doc(state: &mut WorkbenchState) {
-    let info = state
+    let (info, triggers) = state
         .controller
         .try_borrow()
         .ok()
-        .and_then(|c| c.active_display_path().zip(c.active_document_identity()));
+        .map(|c| {
+            (
+                c.active_display_path().zip(c.active_document_identity()),
+                c.lsp_server_triggers(),
+            )
+        })
+        .unwrap_or((None, (Vec::new(), Vec::new())));
+    if !triggers.0.is_empty() || !triggers.1.is_empty() {
+        state.lsp_bridge.set_server_triggers(triggers.0, triggers.1);
+    }
     if let Some((path, (view, rev))) = info {
         let generation = state.lsp_bridge.pointer_hover_gen();
         let had_hover = state.lsp_bridge.pointer_hover().is_some();

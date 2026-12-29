@@ -8,7 +8,10 @@ mod actions;
 pub(crate) mod async_aux;
 pub(crate) mod async_navigation;
 
-pub(crate) use actions::{handle_code_actions, handle_signature_help, handle_workspace_symbols};
+pub(crate) use actions::{
+    dispatch_code_action_command, handle_code_actions, handle_signature_help,
+    handle_workspace_symbols,
+};
 
 use std::time::Instant;
 

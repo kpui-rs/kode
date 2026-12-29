@@ -354,18 +354,7 @@ fn resolve_hover_anchor(
     line_h: f32,
     viewport: kpui::prelude::Size<kpui::prelude::Px>,
 ) -> kpui::prelude::Point<kpui::prelude::Px> {
-    if hover.anchor_x < 100 && hover.anchor_y < 100 {
-        let popup_size = kpui::prelude::Size::new(
-            crate::workbench_app::chrome::tokens::LSP_HOVER_MAX_W,
-            crate::workbench_app::chrome::tokens::LSP_HOVER_MAX_H,
-        );
-        lsp_popups::extra::compute_caret_popup_origin(caret, line_h, popup_size, viewport)
-    } else {
-        kpui::prelude::Point::new(
-            kpui::prelude::Px(hover.anchor_x as f32),
-            kpui::prelude::Px(hover.anchor_y as f32),
-        )
-    }
+    lsp_popups::hover::resolve_hover_anchor_explicit(hover, caret, line_h, viewport)
 }
 
 /// Emits active LSP hover, completion, signature help, peek, and rename preview overlays.

@@ -30,10 +30,6 @@ use crate::workbench_app::messages::Command;
 pub(crate) const HOVER_VISIBLE_LINES: usize = 14;
 
 /// Resolves hover anchor explicitly from [`HoverAnchor`] (fixes `Ctrl+Q` on `line >= 100`).
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "Gate 3 wiring: replace < 100 heuristic in emit/overlays.rs")
-)]
 #[must_use]
 pub(crate) fn resolve_hover_anchor_explicit(
     hover: &ActiveHoverPopup,

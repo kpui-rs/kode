@@ -28,7 +28,6 @@ pub(crate) fn begin(state: &mut WorkbenchState, request: AuxRequest) -> Result<(
 /// Designed for direct invocation from `input/editor/edit_entry.rs` so typing `.`, `::`, `->`,
 /// identifiers (`120 ms` debounce), `(`, `,` (`90 ms` debounce), and `)` feels instantaneous
 /// without ever raising `VersionMismatch`.
-#[allow(dead_code, reason = "Gate 3 1-line hook in input/editor/edit_entry.rs")]
 pub(crate) fn on_editor_char_for_lsp(state: &mut WorkbenchState, ch: char, now: Instant) {
     if state.ime_composing {
         return;
@@ -59,7 +58,6 @@ pub(crate) fn on_editor_char_for_lsp(state: &mut WorkbenchState, ch: char, now: 
 }
 
 /// Updates client-side completion filtering on Backspace without triggering `VersionMismatch`.
-#[allow(dead_code, reason = "Gate 3 1-line hook in input/editor/edit_entry.rs")]
 pub(crate) fn on_editor_backspace_for_lsp(state: &mut WorkbenchState) {
     let (prefix, start_col) = state
         .controller

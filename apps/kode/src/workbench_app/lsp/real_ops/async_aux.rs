@@ -183,6 +183,7 @@ impl AsyncAux {
         hover_gen: u64,
         position: Utf8Position,
         request: AuxRequest,
+        diags: Vec<kode_lsp::Diagnostic>,
         wake: Option<AsyncWakeHandle>,
     ) -> Result<(), String> {
         let slot = request.slot();
@@ -200,7 +201,7 @@ impl AsyncAux {
             .name("kode-lsp-query".to_owned())
             .spawn(move || {
                 let client = LspFeatureClient::new(session, QUERY_TIMEOUT);
-                let value = run(&client, &doc, position, request, worker_cancel);
+                let value = run(&client, &doc, position, request, &diags, worker_cancel);
                 let _ = sender.send(AuxCompletion {
                     context,
                     symbol_offset: offset,
@@ -281,6 +282,11 @@ impl LspIntegration {
             doc_version: doc.stamp().revision,
             editor_view_id: view_id,
         };
+        let diags = if matches!(request, AuxRequest::CodeActions) {
+            self.active_diagnostics_at(position.line(), position.character())
+        } else {
+            Vec::new()
+        };
         slots.start(
             Arc::clone(&self.session),
             doc,
@@ -289,6 +295,7 @@ impl LspIntegration {
             hover_gen,
             position,
             request,
+            diags,
             self.wake.clone(),
         )
     }
@@ -311,11 +318,13 @@ fn query_code_actions(
     client: &LspFeatureClient,
     doc: &LspDocumentSnapshot,
     pos: Utf8Position,
+    diags: &[kode_lsp::Diagnostic],
     cancel: CancellationToken,
 ) -> Result<AuxValue, QueryFailure> {
     let range = Utf8Range::new(pos, pos).map_err(query_failure)?;
+    let refs: Vec<&kode_lsp::Diagnostic> = diags.iter().collect();
     let req = client
-        .code_actions_with_diagnostics(doc, range, Vec::new(), cancel)
+        .code_actions_for_diagnostics(doc, range, &refs, cancel)
         .map_err(query_failure)?;
     let mut items = Vec::new();
     let mut commands = Vec::new();
@@ -362,6 +371,7 @@ fn run(
     doc: &LspDocumentSnapshot,
     pos: Utf8Position,
     request: AuxRequest,
+    diags: &[kode_lsp::Diagnostic],
     cancel: CancellationToken,
 ) -> Result<AuxValue, QueryFailure> {
     match request {
@@ -421,7 +431,7 @@ fn run(
                 edits: receive(req, doc)?,
             })
         }
-        AuxRequest::CodeActions => query_code_actions(client, doc, pos, cancel),
+        AuxRequest::CodeActions => query_code_actions(client, doc, pos, diags, cancel),
         AuxRequest::WorkspaceSymbols(query) => query_workspace_symbols(client, doc, query, cancel),
     }
 }

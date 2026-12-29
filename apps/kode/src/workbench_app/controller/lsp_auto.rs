@@ -443,5 +443,13 @@ fn launch_for_language(
     start_resolved_server(&server, root, None, language, cancelled)
 }
 
+impl KodeWorkbench {
+    /// Returns negotiated `(completion_triggers, signature_triggers)` for the active LSP server.
+    #[must_use]
+    pub(crate) fn lsp_server_triggers(&self) -> (Vec<char>, Vec<char>) {
+        (self.lsp.completion_triggers(), self.lsp.signature_triggers())
+    }
+}
+
 #[cfg(test)]
 mod tests;

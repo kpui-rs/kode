@@ -18,10 +18,6 @@ use super::types::{COMPLETION_DEBOUNCE, CompletionOrigin};
 pub(crate) const COMPLETION_VISIBLE_ROWS: usize = 10;
 
 /// Result of accepting a completion item with separate primary and auto-import edits.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "Gate 3 wiring: apply primary + amend auto-imports + snippet caret")
-)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CompletionAcceptPlan {
     /// Combined edit list for single-call callers.
@@ -248,10 +244,6 @@ impl LspBridge {
     /// Snippet items expand through `kode_lsp::expand_snippet` (zero raw `$1` written into the
     /// buffer), and `additional_edits` (auto-imports) are returned separately so callers can fold
     /// them into the same undo entry via `kode_buffer::UndoTree::amend_last_transaction`.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "Gate 3 wiring: apply primary + amend auto-imports + snippet caret")
-    )]
     pub(crate) fn accept_completion_at_cursor(
         &mut self,
         source: &str,

@@ -144,6 +144,9 @@ pub(crate) fn handle_editor_text_char(
         if let Ok(mut c) = state.controller.try_borrow_mut() {
             c.mark_active_dirty_for_auto_save(state.shell.settings.auto_save);
         }
+        if !from_ime && let Some(ch) = text.chars().next() && text.chars().count() == 1 && !ch.is_control() {
+            super::super::diff_lsp_events::async_aux::on_editor_char_for_lsp(state, ch, std::time::Instant::now());
+        }
         crate::workbench_app::messages::search_quick_open::record_current_edit_location(state);
     }
     changed
@@ -171,7 +174,11 @@ pub(crate) fn handle_editor_backspace(state: &mut WorkbenchState) -> bool {
             McDispatchFlags::EDIT_ATOMIC,
         );
     }
-    with_notice(state, |c| c.backspace_at_cursor().map(|_| ()))
+    let changed = with_notice(state, |c| c.backspace_at_cursor().map(|_| ()));
+    if changed {
+        super::super::diff_lsp_events::async_aux::on_editor_backspace_for_lsp(state);
+    }
+    changed
 }
 
 /// Deletes forward across all active cursors.

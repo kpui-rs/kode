@@ -15,14 +15,12 @@ use super::LspIntegration;
 
 impl LspIntegration {
     /// Returns the negotiated completion trigger characters from the initialized server.
-    #[allow(dead_code, reason = "Gate 3 wiring: sync server triggers to LspBridge")]
     #[must_use]
     pub(crate) fn completion_triggers(&self) -> Vec<char> {
         self.session.completion_triggers()
     }
 
     /// Returns the negotiated signature-help trigger characters from the initialized server.
-    #[allow(dead_code, reason = "Gate 3 wiring: sync server triggers to LspBridge")]
     #[must_use]
     pub(crate) fn signature_triggers(&self) -> Vec<char> {
         self.session.signature_triggers()
@@ -50,7 +48,6 @@ impl LspIntegration {
     }
 
     /// Returns exact active diagnostics covering `(line_0based, col_byte)`.
-    #[allow(dead_code, reason = "Gate 3 wiring: pass active diagnostics to codeAction/hover")]
     #[must_use]
     pub(crate) fn active_diagnostics_at(
         &self,
