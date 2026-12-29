@@ -200,6 +200,7 @@ fn editor_typing_emits_only_editor_and_status() {
         vec![PlatformEvent::TextInput {
             window: WindowId::INVALID,
             text: "a".to_owned(),
+            from_ime: false,
         }],
     );
     assert!(counts.editor >= 1 && counts.status >= 1, "typing={counts:?}");

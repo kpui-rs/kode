@@ -141,10 +141,15 @@ pub(super) fn route_overlay_text(
 }
 
 /// Routes text to the focused Explorer filter input.
-pub(super) fn route_explorer_filter_text(state: &mut WorkbenchState, text: &str) -> bool {
+pub(super) fn route_explorer_filter_text(
+    state: &mut WorkbenchState,
+    text: &str,
+    from_ime: bool,
+) -> bool {
     let event = PlatformEvent::TextInput {
         window: state.window_id,
         text: text.to_string(),
+        from_ime,
     };
     if let Some(handled) =
         super::super::explorer_filter::try_handle_explorer_filter_event(state, &event)

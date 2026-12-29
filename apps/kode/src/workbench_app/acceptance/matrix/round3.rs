@@ -158,6 +158,7 @@ fn r3_p1_01_prompt_enter_does_not_leak_newline_into_opened_file() {
         &PlatformEvent::TextInput {
             window: valid_window(),
             text: "fresh.txt".to_string(),
+            from_ime: false,
         }
     ));
     assert!(handle_platform_event(
@@ -174,6 +175,7 @@ fn r3_p1_01_prompt_enter_does_not_leak_newline_into_opened_file() {
         &PlatformEvent::TextInput {
             window: valid_window(),
             text: "\r".to_string(),
+            from_ime: false,
         }
     ));
     let content = session
@@ -208,7 +210,7 @@ fn r3_p1_02_hidden_editor_and_search_ignore_keystrokes() {
     state.shell.bottom.active = PanelId::Git;
     state.shell.active_input = ActiveInput::Editor;
     // With FullBody auto-hide retired, Editor stays visible and accepts input at 720x450.
-    let z = PlatformEvent::TextInput { window: valid_window(), text: "Z".to_string() };
+    let z = PlatformEvent::TextInput { window: valid_window(), text: "Z".to_string(), from_ime: false };
     assert!(handle_platform_event(&mut state, &z));
     let cur = session.controller.borrow().active_buffer().and_then(|b| b.read_text().ok()).unwrap_or_default();
     assert_ne!(cur, before);
@@ -225,6 +227,7 @@ fn r3_p1_02_hidden_editor_and_search_ignore_keystrokes() {
         &PlatformEvent::TextInput {
             window: valid_window(),
             text: "hidden".to_string(),
+            from_ime: false,
         },
     ));
     assert!(!handle_platform_event(
@@ -270,6 +273,7 @@ fn r3_p1_03_close_dialog_precedence_over_new_entry_prompt() {
         &PlatformEvent::TextInput {
             window: valid_window(),
             text: "should_not_exist.txt".to_string(),
+            from_ime: false,
         }
     ));
     assert_eq!(

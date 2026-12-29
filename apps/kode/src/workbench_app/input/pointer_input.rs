@@ -122,11 +122,12 @@ pub(super) fn resolve_tab_hit(
 pub(super) fn handle_text_with_ime_for_test(
     state: &mut WorkbenchState,
     text: &str,
-    _ime_composing: bool,
+    ime_composing: bool,
 ) -> bool {
     let event = PlatformEvent::TextInput {
         window: state.window_id,
         text: text.to_string(),
+        from_ime: ime_composing,
     };
     super::routing::handle_platform_input(state, &event)
 }

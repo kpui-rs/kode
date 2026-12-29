@@ -58,6 +58,7 @@ fn commit_text(state: &mut WorkbenchState, text: &str) -> bool {
     let event = PlatformEvent::TextInput {
         window: state.window_id,
         text: text.to_string(),
+        from_ime: true,
     };
     crate::workbench_app::input::routing::handle_platform_input(state, &event)
 }

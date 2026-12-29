@@ -257,7 +257,7 @@ mod tests {
         state.shell.preview_active = true;
         let typing = PlatformEvent::TextInput {
             window: WindowId::INVALID,
-            text: "X".to_string(),
+            text: "X".to_string(), from_ime: false,
         };
         assert!(!handle_platform_event(&mut state, &typing));
         assert!(!handle_platform_event(&mut state, &key_down(0x08)));

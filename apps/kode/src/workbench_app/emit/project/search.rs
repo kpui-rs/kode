@@ -334,6 +334,7 @@ mod repro_tests {
             let ev = PlatformEvent::TextInput {
                 window: WindowId::INVALID,
                 text: ch.to_string(),
+                from_ime: false,
             };
             assert!(handle_platform_event(&mut state, &ev));
         }

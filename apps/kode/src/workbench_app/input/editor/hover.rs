@@ -327,6 +327,7 @@ mod tests {
             PlatformEvent::TextInput {
                 window: WindowId::INVALID,
                 text: "x".to_owned(),
+                from_ime: false,
             },
             PlatformEvent::PointerLeft {
                 window: WindowId::INVALID,

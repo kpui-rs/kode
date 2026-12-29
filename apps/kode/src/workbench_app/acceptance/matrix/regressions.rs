@@ -39,6 +39,7 @@ fn p0_01_typing_into_2mib_document_preserves_order() {
         let ev = PlatformEvent::TextInput {
             window: WindowId::INVALID,
             text: ch.to_string(),
+            from_ime: false,
         };
         assert!(handle_platform_event(&mut state, &ev));
     }
@@ -73,6 +74,7 @@ fn p1_02_hidden_search_never_steals_typing_focus() {
     let ev = PlatformEvent::TextInput {
         window: WindowId::INVALID,
         text: "你好".to_string(),
+        from_ime: true,
     };
     assert!(handle_platform_event(&mut state, &ev));
     assert!(state.shell.search_query.is_empty());
@@ -105,6 +107,7 @@ fn p1_03_modal_gating_exact_modifiers_and_ctrl_comma_suppression() {
     let leaked_comma = PlatformEvent::TextInput {
         window: WindowId::INVALID,
         text: ",".to_string(),
+        from_ime: false,
     };
     assert!(handle_platform_event(&mut state, &ctrl_comma));
     assert!(state.shell.settings_open);
@@ -122,6 +125,7 @@ fn p1_03_modal_gating_exact_modifiers_and_ctrl_comma_suppression() {
         &PlatformEvent::TextInput {
             window: WindowId::INVALID,
             text: "Z".to_string(),
+            from_ime: false,
         }
     ));
     let after = session
@@ -152,6 +156,7 @@ fn char_event(text: &str) -> PlatformEvent {
     PlatformEvent::TextInput {
         window: WindowId::INVALID,
         text: text.to_string(),
+        from_ime: false,
     }
 }
 

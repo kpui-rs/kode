@@ -72,6 +72,7 @@ fn f1_01_chinese_ime_preedit_commit_undo_and_esc() {
             PlatformEvent::TextInput {
                 window: WindowId::INVALID,
                 text: "你好".to_owned(),
+                from_ime: true,
             },
         ],
     );
@@ -320,6 +321,7 @@ fn f1_08_split_editor_live_sync_and_independent_cursor_scroll() {
         [PlatformEvent::TextInput {
             window: WindowId::INVALID,
             text: "SYNC_".to_owned(),
+            from_ime: false,
         }],
     );
     let live_text = buffer_text(&controller);

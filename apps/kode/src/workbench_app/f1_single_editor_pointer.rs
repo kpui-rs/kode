@@ -206,6 +206,7 @@ impl PointerDriverApp {
         q.push_back(PlatformEvent::TextInput {
             window: WindowId::INVALID,
             text: "XY".to_owned(),
+            from_ime: false,
         });
         q.push_back(key_down(VK_BACK, 0));
         q.push_back(key_down(VK_S, MOD_CONTROL));

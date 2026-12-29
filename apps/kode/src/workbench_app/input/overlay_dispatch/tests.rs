@@ -398,6 +398,7 @@ fn git_log_refs_filter_receives_text_backspace_and_esc() {
         &PlatformEvent::TextInput {
             window: WindowId::INVALID,
             text: "feat".to_owned(),
+            from_ime: false,
         }
     ));
     assert_eq!(state.shell.w6.git_log_refs_filter, "feat");

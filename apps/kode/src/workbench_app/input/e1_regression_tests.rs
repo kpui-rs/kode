@@ -66,6 +66,7 @@ fn type_text(state: &mut WorkbenchState, text: &str) {
         &PlatformEvent::TextInput {
             window: WindowId::INVALID,
             text: text.to_owned(),
+            from_ime: false,
         },
     );
 }

@@ -128,6 +128,7 @@ mod tests {
         let text_ev = PlatformEvent::TextInput {
             window: WindowId::INVALID,
             text: "libx".to_owned(),
+            from_ime: false,
         };
         assert_eq!(try_handle_explorer_filter_event(&mut state.0, &text_ev), Some(true));
         assert_eq!(state.0.shell.w6.explorer_filter_query, "libx");
@@ -254,6 +255,7 @@ mod tests {
         let text_ev = PlatformEvent::TextInput {
             window: WindowId::INVALID,
             text: "alpha".to_owned(),
+            from_ime: false,
         };
         let handled = super::super::pointer_bridge::handle_text_with_ime_for_test(
             &mut state.0,

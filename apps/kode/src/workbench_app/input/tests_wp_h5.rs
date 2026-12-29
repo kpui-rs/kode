@@ -192,6 +192,7 @@ fn settings_shortcut_search_and_escape_cancel_the_draft() {
     let text = PlatformEvent::TextInput {
         window: WindowId::INVALID,
         text: "自动保存".to_owned(),
+        from_ime: false,
     };
     assert!(handle_platform_event(&mut state, &text));
     assert_eq!(state.shell.settings.search_query, "自动保存");

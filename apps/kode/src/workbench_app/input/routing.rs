@@ -103,7 +103,7 @@ pub(crate) fn handle_platform_input(state: &mut WorkbenchState, event: &Platform
             modifiers,
             ..
         } => handle_key_up(state, *virtual_key, *modifiers),
-        PlatformEvent::TextInput { text, .. } => text::handle_text_input(state, text),
+        PlatformEvent::TextInput { text, from_ime, .. } => text::handle_text_input(state, text, *from_ime),
         _ => false,
     };
     let now_open = focus::shell_overlay_open(&state.shell);

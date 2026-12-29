@@ -8,7 +8,7 @@ use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::{ActiveInput, PanelId};
 use kpui::platform::PlatformEvent;
 
-pub(super) fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool {
+pub(super) fn handle_text_input(state: &mut WorkbenchState, text: &str, from_ime: bool) -> bool {
     if let Some(suppressed) = state.shell.suppress_ctrl_char.take()
         && super::super::filter::is_suppressed_chord_text(text, suppressed)
     {
@@ -33,19 +33,22 @@ pub(super) fn handle_text_input(state: &mut WorkbenchState, text: &str) -> bool 
     };
     match target {
         InputTarget::Overlay(overlay) => overlay::route_overlay_text(state, overlay, text),
-        InputTarget::Panel(PanelId::Project) => overlay::route_explorer_filter_text(state, text),
+        InputTarget::Panel(PanelId::Project) => {
+            overlay::route_explorer_filter_text(state, text, from_ime)
+        }
         InputTarget::TextSink(_) | InputTarget::Panel(_) | InputTarget::GlobalShortcut => {
-            route_text_sink_text(state, text)
+            route_text_sink_text(state, text, from_ime)
         }
         InputTarget::ImeComposition => false,
     }
 }
 
 /// Routes text to the active text sink after overlays have been excluded.
-fn route_text_sink_text(state: &mut WorkbenchState, text: &str) -> bool {
+fn route_text_sink_text(state: &mut WorkbenchState, text: &str, from_ime: bool) -> bool {
     let event = PlatformEvent::TextInput {
         window: state.window_id,
         text: text.to_string(),
+        from_ime,
     };
     if let Some(handled) =
         super::super::explorer_filter::try_handle_explorer_filter_event(state, &event)
@@ -94,7 +97,11 @@ fn route_text_sink_text(state: &mut WorkbenchState, text: &str) -> bool {
             if let Some(handled) = super::super::vim::try_handle_vim_text(state, &filtered) {
                 return handled;
             }
-            super::super::editor::handle_editor_text_char(state, &filtered, state.ime_composing)
+            super::super::editor::handle_editor_text_char(
+                state,
+                &filtered,
+                state.ime_composing || from_ime,
+            )
         }
         _ => false,
     }

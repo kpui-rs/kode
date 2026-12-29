@@ -79,6 +79,7 @@ fn a13_ime_single_commit_no_duplicate_insertion() {
     let commit = PlatformEvent::TextInput {
         window,
         text: "你好".to_string(),
+        from_ime: true,
     };
     // Wave C routes transient preedit for inline display (requiring re-emit) without editing docs.
     assert!(crate::workbench_app::input::handle_platform_event(

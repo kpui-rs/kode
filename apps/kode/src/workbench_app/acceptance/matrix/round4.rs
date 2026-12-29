@@ -249,6 +249,7 @@ fn r4_p1_02_narrow_search_suspends_input_and_moved_bottom_panels_render() {
         &PlatformEvent::TextInput {
             window: valid_window(),
             text: "findme".to_string(),
+            from_ime: false,
         }
     ));
     assert!(state.shell.search_query.is_empty());
