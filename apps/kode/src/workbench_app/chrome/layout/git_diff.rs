@@ -47,6 +47,8 @@ pub(crate) struct GitDiffStyles {
     pub(crate) diff_gutter: StyleId,
     pub(crate) diff_divider_v: StyleId,
     pub(crate) diff_divider_h: StyleId,
+    pub(crate) diff_center_gutter: StyleId,
+    pub(crate) diff_hunk_arrow_btn: StyleId,
     pub(crate) diff_connector_add: StyleId,
     pub(crate) diff_connector_del: StyleId,
     pub(crate) diff_connector_mod: StyleId,
@@ -96,23 +98,24 @@ pub(crate) fn half_pane_layout() -> LayoutStyle {
 
 /// Shared layout geometry for diff fold bars matching `DIFF_ROW_HEIGHT_PX`.
 pub(crate) fn fold_bar_layout() -> LayoutStyle {
-    pad_row(
-        grow(),
-        GitLogController::DIFF_ROW_HEIGHT_PX as f32,
-        10.0,
-        10.0,
-        6.0,
-    )
+    pad_row(grow(), GitLogController::DIFF_ROW_HEIGHT_PX as f32, 10.0, 10.0, 6.0)
+        .with_justify_content(JustifyContent::Center)
 }
 
-/// Shared 1px vertical divider layout used on equal Side-by-Side rows and headers.
+/// Shared 1px vertical divider layout used on toolbars and non-SBS separators.
 pub(crate) fn divider_v_layout() -> LayoutStyle {
     column(fixed(1.0), grow(), no_padding(), AlignItems::Stretch)
 }
 
-/// Shared 1px vertical connector layout keeping changed rows flush with equal rows.
+/// Shared 1px vertical connector layout retained for compatibility with existing layout tests.
 pub(crate) fn connector_v_layout() -> LayoutStyle {
     column(fixed(1.0), grow(), no_padding(), AlignItems::Stretch)
+}
+
+/// Shared 24px IDEA-style center Bezier gutter layout locking Side-by-Side panes in alignment.
+pub(crate) fn sbs_center_gutter_layout() -> LayoutStyle {
+    row(fixed(24.0), grow(), no_padding(), AlignItems::Center)
+        .with_justify_content(JustifyContent::Center)
 }
 
 /// Shared layout for the Side-by-Side revision header row (`left_header | 1px | right_header`).
@@ -160,6 +163,8 @@ struct DiffStyleGroup {
     gutter: StyleId,
     divider_v: StyleId,
     divider_h: StyleId,
+    center_gutter: StyleId,
+    hunk_arrow_btn: StyleId,
 }
 
 /// Registers every Diff and Git Log style using active Dark or Light theme tokens.
@@ -195,6 +200,8 @@ pub(crate) fn register(
         diff_gutter: diff.gutter,
         diff_divider_v: diff.divider_v,
         diff_divider_h: diff.divider_h,
+        diff_center_gutter: diff.center_gutter,
+        diff_hunk_arrow_btn: diff.hunk_arrow_btn,
         diff_connector_add: conn_add,
         diff_connector_del: conn_del,
         diff_connector_mod: conn_mod,
@@ -278,45 +285,44 @@ fn register_diff_styles(
         half_pane_gap: half_pane_style(setup, gap_bg, colors.text_dim)?,
         intraline_add_bg: intern_bg_only(setup, intraline_add)?,
         intraline_del_bg: intern_bg_only(setup, intraline_del)?,
-        fold_bar: intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(fold_bar_layout())
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(elev))
-                        .with_foreground(ColorVal::literal(muted))
-                        .with_font_size(FONT_STATUS),
-                )
-                .with_variants(
-                    VariantSet::new()
-                        .with_rule(
-                            StateMask::HOVER,
-                            PaintOverride::new()
-                                .with_background(ColorVal::literal(colors.active_row))
-                                .with_foreground(ColorVal::literal(fg)),
-                        )
-                        .with_rule(
-                            StateMask::ACTIVE,
-                            PaintOverride::new()
-                                .with_background(ColorVal::literal(colors.active_surface))
-                                .with_foreground(ColorVal::literal(fg)),
-                        ),
-                )
-                .with_cursor(CursorIcon::Pointer)
-                .with_transition(TransitionSpec::fast()),
-        )?,
+        fold_bar: register_fold_bar_style(setup, colors)?,
         pane: container(setup, pane_l, Color::TRANSPARENT, fg, FONT_TITLE)?,
-        gutter: container(
-            setup,
-            gutter_l,
-            Color::TRANSPARENT,
-            colors.gutter_dim,
-            FONT_STATUS,
-        )?,
+        gutter: container(setup, gutter_l, Color::TRANSPARENT, colors.gutter_dim, FONT_STATUS)?,
         divider_v: container(setup, divider_v_layout(), div, div, FONT_MICRO)?,
         divider_h: container(setup, div_h_l, div, div, FONT_MICRO)?,
+        center_gutter: container(setup, sbs_center_gutter_layout(), Color::TRANSPARENT, div, FONT_MICRO)?,
+        hunk_arrow_btn: register_hunk_arrow_btn(setup, colors)?,
     })
+}
+
+fn register_fold_bar_style(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    let fg = colors.text_body;
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(fold_bar_layout())
+            .with_paint(PaintStyle::new().with_background(ColorVal::literal(colors.card_elevated)).with_foreground(ColorVal::literal(colors.text_muted)).with_font_size(FONT_STATUS))
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(StateMask::HOVER, PaintOverride::new().with_background(ColorVal::literal(colors.active_row)).with_foreground(ColorVal::literal(fg)))
+                    .with_rule(StateMask::ACTIVE, PaintOverride::new().with_background(ColorVal::literal(colors.active_surface)).with_foreground(ColorVal::literal(fg))),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::fast()),
+    )
+}
+
+fn register_hunk_arrow_btn(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    let layout = row(fixed(11.0), fixed(18.0), no_padding(), AlignItems::Center).with_justify_content(JustifyContent::Center);
+    let paint = PaintStyle::new().with_background(ColorVal::literal(Color::TRANSPARENT)).with_foreground(ColorVal::literal(colors.text_muted)).with_corner_radii(Corners::all(tokens::radii().sm()));
+    let hover = PaintOverride::new().with_background(ColorVal::literal(colors.active_row)).with_foreground(ColorVal::literal(colors.text_body));
+    intern(setup, StyleEntry::new().with_layout(layout).with_paint(paint).with_variants(VariantSet::new().with_rule(StateMask::HOVER, hover)).with_cursor(CursorIcon::Pointer).with_transition(TransitionSpec::fast()))
 }
 
 fn register_connector_styles(

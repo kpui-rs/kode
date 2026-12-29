@@ -4,6 +4,7 @@
 //! Pure 1:1 IDEA Diff viewer with a single-row 34px non-overlapping toolbar and NO left file list.
 
 pub(crate) mod combined;
+pub(crate) mod gutter_widgets;
 pub(crate) mod header;
 mod highlight;
 pub(crate) mod image_view;
@@ -34,37 +35,12 @@ pub(crate) const DIFF_CMD_TOGGLE_WORD_WRAP: u64 = 170;
 /// Unused WP-G3 raw command ID reserved for `F4` Jump-to-Source from the Diff viewer (`140..=179`).
 pub(crate) const DIFF_CMD_JUMP_TO_SOURCE: u64 = 179;
 
-/// Emits the pure 1:1 Diff viewer (34px toolbar + v5 Row-2 header + specialized/synchronized surface).
+/// Emits the pure 1:1 IDEA Diff viewer (single 34px toolbar + synchronized diff surface).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &DiffViewData) {
     let styles = &context.styles.shell.git_diff;
     let root = key("kode/diff/root");
     writer.container(root, styles.diff_scroll, |writer| {
         emit_toolbar(writer, context, diff);
-        if diff.is_commit_diff {
-            let props = header::TwoRowHeaderProps {
-                source_label: &diff.path,
-                show_back_to_log: true,
-                left_rev: &diff.left_badge,
-                right_rev: &diff.right_badge,
-                hunk_index: diff.active_hunk,
-                hunk_count: diff.hunk_count,
-                added_lines: diff.added_lines,
-                removed_lines: diff.removed_lines,
-                selected_line_count: diff.selected_line_count,
-                back_to_log: Some(g3_action(context, G3Command::DiffClose)),
-                prev_file: Some(g3_action(context, G3Command::DiffPrevFile)),
-                next_file: Some(g3_action(context, G3Command::DiffNextFile)),
-                prev_hunk: Some(g3_action(context, G3Command::DiffPrevHunk)),
-                next_hunk: Some(g3_action(context, G3Command::DiffNextHunk)),
-                stage_selected: (diff.selected_line_count > 0 && diff.can_stage_lines).then(|| {
-                    context
-                        .routes
-                        .commit_e2
-                        .bind(crate::workbench_app::emit::project::commit::actions::CommitE2Msg::DiffStageSelectedLines.encode())
-                }),
-            };
-            header::emit_row2_header(writer, context, root.child(10), &props);
-        }
         writer.begin_container(root.child(2), styles.diff_divider_h);
         writer.end();
         emit_surface_body(writer, context, diff, root);
@@ -413,13 +389,13 @@ fn emit_layout_group(
             diff.ignore_whitespace,
             G3Command::DiffToggleIgnoreWhitespace,
         );
-        toolbar_chip(
+        gutter_widgets::emit_word_wrap_button(
             writer,
             context,
             node.child(5),
-            &tr("git-diff-word-wrap"),
             word_wrap,
             context.routes.command.bind(DIFF_CMD_TOGGLE_WORD_WRAP),
+            &tr("git-diff-word-wrap"),
         );
         icon_button(
             writer,

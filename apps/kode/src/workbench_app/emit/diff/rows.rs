@@ -8,12 +8,13 @@ use std::borrow::Cow;
 use kode_git::{DiffRow, DiffViewLayout, DiffViewRow};
 use kpui::prelude::{NodeKey, SlotWriter};
 
-use super::super::common::RenderContext;
+use super::super::common::{RenderContext, g3_action};
 use super::highlight;
 use super::panes::{
-    EMPTY_SLICE, PaneEmit, cell_text, connector_style_for_row, emit_sbs_visual_row,
+    EMPTY_SLICE, PaneEmit, cell_text, emit_sbs_visual_row, row_hunk_band,
     row_intraline_highlights, split_row_panes, wrapped_row_key,
 };
+use super::ribbons::HunkGutterActions;
 #[path = "rows_top_bottom.rs"]
 mod rows_top_bottom;
 #[path = "rows_wrap.rs"]
@@ -23,6 +24,7 @@ use super::unified::{UnifiedViewport, emit_unified, visual_row_count_wrapped};
 use super::viewport::{format_clipped_display, wrap_line_segments};
 use crate::workbench_app::controller::{DiffViewData, GitLogController};
 use crate::workbench_app::i18n::tr;
+use crate::workbench_app::messages::G3Command;
 use crate::workbench_app::shell_state::ListViewport;
 
 const MAX_SIDE_BY_SIDE_CHARS: usize = 54;
@@ -117,7 +119,7 @@ fn emit_body_with_scrollbar(
     });
 }
 
-/// Emits a pinned 50/50 revision header bar matching the razor-straight 1px center divider.
+/// Emits a pinned 50/50 revision header bar aligned to the `24px` center Bezier gutter.
 fn emit_side_by_side_header(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -133,7 +135,7 @@ fn emit_side_by_side_header(
                 &diff.left_header,
             );
         });
-        writer.begin_container(node.child(2), styles.diff_divider_v);
+        writer.begin_container(node.child(2), styles.diff_center_gutter);
         writer.end();
         writer.container(node.child(3), styles.diff_half_header, |writer| {
             writer.text_styled(
@@ -162,7 +164,7 @@ fn emit_side_by_side(
         }
         let row = &diff.rows[row_idx];
         let base_id = row.id().raw();
-        let visual_idx = emitted;
+        let band = row_hunk_band(&diff.rows, row_idx);
         emitted += match row {
             DiffViewRow::UnchangedFold {
                 fold_id,
@@ -190,7 +192,7 @@ fn emit_side_by_side(
                 diff,
                 parent,
                 base_id,
-                visual_idx,
+                band,
                 content,
                 *whitespace_ignored,
                 stream,
@@ -226,7 +228,7 @@ fn emit_sbs_content_row(
     diff: &DiffViewData,
     parent: NodeKey,
     base_id: u64,
-    local_idx: usize,
+    band: Option<(kode_git::ConnectorKind, usize, usize)>,
     content: &DiffRow,
     whitespace_ignored: bool,
     stream: StreamViewport,
@@ -236,42 +238,20 @@ fn emit_sbs_content_row(
     let styles = &context.styles.shell.git_diff;
     let (left, right, left_bg, right_bg) = split_row_panes(styles, content, whitespace_ignored);
     let (left_hl, right_hl) = row_intraline_highlights(styles, content, whitespace_ignored);
-    let (left_sel_line, right_sel_line) = sbs_select_lines(diff, content);
-    let left_selected = left_sel_line.is_some_and(|l| diff.selected_lines.contains(&l));
-    let right_selected = right_sel_line.is_some_and(|l| diff.selected_lines.contains(&l));
-    let divider_style = connector_style_for_row(styles, &diff.connectors, local_idx);
+    let show_cb = diff.can_stage_lines || diff.can_unstage_lines || diff.can_revert_lines;
+    let (left_sel, right_sel) = sbs_select_lines(diff, content);
+    let l_on = left_sel.is_some_and(|l| diff.selected_lines.contains(&l));
+    let r_on = right_sel.is_some_and(|l| diff.selected_lines.contains(&l));
+    let actions = HunkGutterActions {
+        revert_right: diff.allows_revert.then(|| g3_action(context, G3Command::DiffRevertActiveHunk)),
+        stage_left: diff.allows_stage.then(|| g3_action(context, G3Command::DiffStageActiveHunk)),
+    };
     if !stream.word_wrap {
-        let (ld, ls) =
-            format_clipped_display(cell_text(left), stream.scroll_col, MAX_SIDE_BY_SIDE_CHARS);
-        let (rd, rs) =
-            format_clipped_display(cell_text(right), stream.scroll_col, MAX_SIDE_BY_SIDE_CHARS);
-        emit_sbs_visual_row(
-            writer,
-            context,
-            parent.child(base_id),
-            &diff.path,
-            divider_style,
-            PaneEmit {
-                cell: left,
-                display: ld,
-                slice: ls,
-                bg_style: left_bg,
-                highlights: &left_hl,
-                show_number: true,
-                select_line: left_sel_line,
-                selected: left_selected,
-            },
-            PaneEmit {
-                cell: right,
-                display: rd,
-                slice: rs,
-                bg_style: right_bg,
-                highlights: &right_hl,
-                show_number: true,
-                select_line: right_sel_line,
-                selected: right_selected,
-            },
-        );
+        let (ld, ls) = format_clipped_display(cell_text(left), stream.scroll_col, MAX_SIDE_BY_SIDE_CHARS);
+        let (rd, rs) = format_clipped_display(cell_text(right), stream.scroll_col, MAX_SIDE_BY_SIDE_CHARS);
+        let lp = PaneEmit { cell: left, display: ld, slice: ls, bg_style: left_bg, highlights: &left_hl, show_number: true, show_checkbox_col: show_cb, select_line: left_sel, selected: l_on };
+        let rp = PaneEmit { cell: right, display: rd, slice: rs, bg_style: right_bg, highlights: &right_hl, show_number: true, show_checkbox_col: show_cb, select_line: right_sel, selected: r_on };
+        emit_sbs_visual_row(writer, context, parent.child(base_id), &diff.path, band, actions, lp, rp);
         return 1;
     }
     let left_segs = wrap_line_segments(cell_text(left), MAX_SIDE_BY_SIDE_CHARS);
@@ -282,33 +262,10 @@ fn emit_sbs_content_row(
     for seg_idx in start_seg..start_seg.saturating_add(count) {
         let ls = left_segs.get(seg_idx).copied().unwrap_or(EMPTY_SLICE);
         let rs = right_segs.get(seg_idx).copied().unwrap_or(EMPTY_SLICE);
-        emit_sbs_visual_row(
-            writer,
-            context,
-            parent.child(wrapped_row_key(base_id, seg_idx)),
-            &diff.path,
-            divider_style,
-            PaneEmit {
-                cell: left,
-                display: Cow::Borrowed(ls.text),
-                slice: ls,
-                bg_style: left_bg,
-                highlights: &left_hl,
-                show_number: seg_idx == 0,
-                select_line: left_sel_line,
-                selected: left_selected,
-            },
-            PaneEmit {
-                cell: right,
-                display: Cow::Borrowed(rs.text),
-                slice: rs,
-                bg_style: right_bg,
-                highlights: &right_hl,
-                show_number: seg_idx == 0,
-                select_line: right_sel_line,
-                selected: right_selected,
-            },
-        );
+        let seg_actions = if seg_idx == 0 { actions } else { HunkGutterActions::default() };
+        let lp = PaneEmit { cell: left, display: Cow::Borrowed(ls.text), slice: ls, bg_style: left_bg, highlights: &left_hl, show_number: seg_idx == 0, show_checkbox_col: show_cb, select_line: left_sel, selected: l_on };
+        let rp = PaneEmit { cell: right, display: Cow::Borrowed(rs.text), slice: rs, bg_style: right_bg, highlights: &right_hl, show_number: seg_idx == 0, show_checkbox_col: show_cb, select_line: right_sel, selected: r_on };
+        emit_sbs_visual_row(writer, context, parent.child(wrapped_row_key(base_id, seg_idx)), &diff.path, band, seg_actions, lp, rp);
     }
     count
 }

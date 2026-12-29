@@ -50,7 +50,7 @@ pub(crate) fn toolbar_path_max_chars(input: ToolbarBudgetInput) -> usize {
     let action_chips_px = if input.is_commit_diff { 40.0 } else { 104.0 }
         + if input.allows_stage { 52.0 } else { 0.0 }
         + if input.allows_revert { 52.0 } else { 0.0 };
-    let right_icons_px = 192.0;
+    let right_icons_px = 162.0;
     let chrome_padding_px = 42.0;
 
     let remaining = center_width

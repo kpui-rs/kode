@@ -9,7 +9,9 @@ use kode_git::{ConnectorKind, DiffLine, DiffRow};
 use kpui::prelude::{NodeKey, SlotWriter, StyleId, TextHighlight};
 
 use super::super::common::RenderContext;
+use super::gutter_widgets::emit_checkbox_slot;
 use super::highlight;
+use super::ribbons::{HunkGutterActions, emit_sbs_center_gutter};
 use super::viewport::{LineSlice, clip_highlights_to_slice, compute_line_intraline_highlights};
 use crate::workbench_app::chrome::layout::GitDiffStyles;
 use crate::workbench_app::controller::GitLogController;
@@ -29,6 +31,7 @@ pub(super) struct PaneEmit<'a> {
     pub(super) bg_style: StyleId,
     pub(super) highlights: &'a [TextHighlight],
     pub(super) show_number: bool,
+    pub(super) show_checkbox_col: bool,
     pub(super) select_line: Option<kode_git::StageLine>,
     pub(super) selected: bool,
 }
@@ -48,39 +51,29 @@ pub(super) fn cell_text<'a>(cell: PaneCell<'a>) -> &'a str {
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "Renders one aligned left/right visual row sharing a single divider style"
+    reason = "Renders one aligned left/right visual row sharing a 24px IDEA center Bezier gutter"
 )]
 pub(super) fn emit_sbs_visual_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     path: &str,
-    divider_style: StyleId,
+    band: Option<(ConnectorKind, usize, usize)>,
+    hunk_actions: HunkGutterActions,
     left: PaneEmit<'_>,
     right: PaneEmit<'_>,
 ) {
     let styles = &context.styles.shell.git_diff;
     writer.container(node, styles.diff_row, |writer| {
         emit_pane(writer, context, node.child(1), path, left);
-        if divider_style != styles.diff_divider_v {
-            let color = if divider_style == styles.diff_connector_add {
-                context.shell.theme.colors().git_a
-            } else if divider_style == styles.diff_connector_del {
-                context.shell.theme.colors().git_d
-            } else {
-                context.shell.theme.colors().git_m
-            };
-            super::ribbons::emit_connector_ribbon(
-                writer,
-                node.child(2),
-                divider_style,
-                color,
-                GitLogController::DIFF_ROW_HEIGHT_PX as f32,
-            );
-        } else {
-            writer.begin_container(node.child(2), divider_style);
-            writer.end();
-        }
+        emit_sbs_center_gutter(
+            writer,
+            context,
+            node.child(2),
+            GitLogController::DIFF_ROW_HEIGHT_PX as f32,
+            band,
+            hunk_actions,
+        );
         emit_pane(writer, context, node.child(3), path, right);
     });
 }
@@ -95,6 +88,30 @@ pub(super) fn emit_pane(
     let styles = &context.styles.shell.git_diff;
     let clipped_hl = clip_highlights_to_slice(&item.slice, item.highlights);
     writer.container(node, item.bg_style, |writer| {
+        if item.show_checkbox_col {
+            let toggle_action = if item.show_number {
+                item.select_line.map(|line| {
+                    use crate::workbench_app::emit::project::commit::actions::{
+                        CommitE2Msg, dd14_actions::encode_stage_line,
+                    };
+                    let raw = encode_stage_line(line, false);
+                    context.routes.commit_e2.bind(CommitE2Msg::DiffToggleLine(raw).encode())
+                })
+            } else {
+                None
+            };
+            let label = item
+                .cell
+                .map_or_else(String::new, |(_, line_no)| format!("line {line_no}"));
+            emit_checkbox_slot(
+                writer,
+                context,
+                node.child(3),
+                item.selected,
+                toggle_action,
+                &label,
+            );
+        }
         writer.begin_container(node.child(1), styles.diff_gutter);
         let number = if item.show_number {
             item.cell
@@ -102,22 +119,6 @@ pub(super) fn emit_pane(
         } else {
             String::new()
         };
-        if item.show_number
-            && let Some(line) = item.select_line
-        {
-            use crate::workbench_app::emit::project::commit::actions::{
-                CommitE2Msg, dd14_actions::encode_stage_line,
-            };
-            let raw = encode_stage_line(line, false);
-            writer.on_click(context.routes.commit_e2.bind(CommitE2Msg::DiffToggleLine(raw).encode()));
-            let glyph = if item.selected { "☑" } else { "☐" };
-            let glyph_style = if item.selected {
-                context.styles.text.accent
-            } else {
-                context.styles.text.gutter_dim
-            };
-            writer.text_static(node.child(1).child(2), glyph_style, glyph);
-        }
         writer.text_styled(
             node.child(1).child(1),
             context.styles.text.gutter_dim,
@@ -219,20 +220,45 @@ pub(super) fn split_row_panes<'a>(
     }
 }
 
-/// Maps viewport-relative connector band coordinates onto each side-by-side divider row.
-pub(super) fn connector_style_for_row(
-    styles: &GitDiffStyles,
-    connectors: &[kode_git::DiffConnectorBand],
-    local_row_index: usize,
-) -> StyleId {
-    let top = local_row_index as f64 * GitLogController::DIFF_ROW_HEIGHT_PX;
-    let bottom = top + GitLogController::DIFF_ROW_HEIGHT_PX;
-    connectors
-        .iter()
-        .find(|band| band.left_top < bottom && band.left_bottom > top)
-        .map_or(styles.diff_divider_v, |band| {
-            connector_kind_style(styles, band.kind)
-        })
+/// Returns the connector kind for a single content diff row when whitespace is active.
+pub(super) const fn row_connector_kind(
+    row: &DiffRow,
+    whitespace_ignored: bool,
+) -> Option<ConnectorKind> {
+    if whitespace_ignored {
+        return None;
+    }
+    match row {
+        DiffRow::Added(_) => Some(ConnectorKind::Added),
+        DiffRow::Removed(_) => Some(ConnectorKind::Removed),
+        DiffRow::Modified { .. } => Some(ConnectorKind::Modified),
+        DiffRow::Equal(_) | DiffRow::Gap => None,
+    }
+}
+
+/// Computes `(kind, row_in_hunk, hunk_len)` for `row_idx` inside its contiguous changed band.
+pub(super) fn row_hunk_band(
+    rows: &[kode_git::DiffViewRow],
+    row_idx: usize,
+) -> Option<(ConnectorKind, usize, usize)> {
+    let kind_at = |idx: usize| -> Option<ConnectorKind> {
+        match rows.get(idx)? {
+            kode_git::DiffViewRow::Content { row, whitespace_ignored, .. } => {
+                row_connector_kind(row, *whitespace_ignored)
+            }
+            kode_git::DiffViewRow::UnchangedFold { .. } => None,
+        }
+    };
+    let kind = kind_at(row_idx)?;
+    let mut start = row_idx;
+    while start > 0 && kind_at(start - 1) == Some(kind) {
+        start -= 1;
+    }
+    let mut end = row_idx + 1;
+    while kind_at(end) == Some(kind) {
+        end += 1;
+    }
+    Some((kind, row_idx - start, end - start))
 }
 
 pub(super) const fn connector_kind_style(styles: &GitDiffStyles, kind: ConnectorKind) -> StyleId {

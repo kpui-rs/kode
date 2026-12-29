@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 
 use kpui::prelude::{NodeKey, Route, SemanticRole, SlotWriter};
 
+use crate::icons::KodeIcon;
 use crate::workbench_app::emit::common::{RenderContext, key};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::lsp::ProblemItemView;
@@ -163,10 +164,10 @@ fn emit_problem_row(
     writer.begin_container(node, context.styles.shell.dock.tree_row);
     writer.on_click(jump_action);
     writer.a11y(SemanticRole::ListItem, &line_text);
-    writer.text_styled(
+    writer.icon_source(
         node.child(1),
+        severity_icon(item.is_error).source(),
         sev_style,
-        if item.is_error { "⊘" } else { "△" },
     );
     writer.text_styled(node.child(2), context.styles.text.body, &line_text);
     if let Some(route) = quick_fix_route {
@@ -181,6 +182,15 @@ fn emit_problem_row(
         writer.end();
     }
     writer.end();
+}
+
+/// Maps diagnostic severity onto the matching crisp vector icon used by the statusbar.
+const fn severity_icon(is_error: bool) -> KodeIcon {
+    if is_error {
+        KodeIcon::ErrorCircle
+    } else {
+        KodeIcon::WarningTriangle
+    }
 }
 
 /// Flattens multi-line LSP diagnostic messages onto one clean line so rows never overflow.
@@ -215,5 +225,11 @@ mod tests {
         let (base, dir) = split_display_path("C:/repo/src/sub/demo.rs", "C:/repo");
         assert_eq!(base, "demo.rs");
         assert_eq!(dir, "src/sub");
+    }
+
+    #[test]
+    fn maps_problem_severity_to_vector_icons() {
+        assert_eq!(super::severity_icon(true), crate::icons::KodeIcon::ErrorCircle);
+        assert_eq!(super::severity_icon(false), crate::icons::KodeIcon::WarningTriangle);
     }
 }

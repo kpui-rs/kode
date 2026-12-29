@@ -20,11 +20,10 @@ use self::blocks::{
 };
 use self::inline_emit::emit_rich_inline;
 use crate::icons::KodeIcon;
-use crate::workbench_app::emit::common::{RenderContext, command_action, text_button};
+use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::emit::scrollbar::{
     SCROLLBAR_THUMB_INSET_PX, SCROLLBAR_TRACK_WIDTH_PX, compute_thumb,
 };
-use crate::workbench_app::messages::Command;
 use crate::workbench_app::messages::preview_actions;
 
 /// Document top origin matching `kode_preview::build_rich_markdown`.
@@ -146,16 +145,6 @@ fn emit_single_header(
                 writer.text_styled(node.child(4).child(2).child(1), context.styles.text.inherit_sm, "Pin");
                 writer.end();
             }
-
-            let close_label = crate::workbench_app::i18n::tr("editor-preview-back-source");
-            text_button(
-                writer,
-                node.child(4).child(3),
-                context.styles.shell.controls.button_for(&close_label, false),
-                &close_label,
-                context.styles.text.body,
-                command_action(context, Command::ClosePreview),
-            );
         });
     });
 }
