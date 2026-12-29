@@ -56,6 +56,10 @@ fn dismiss_blocking_overlay(state: &mut WorkbenchState, overlay: TopmostOverlay)
                 return true;
             }
             if state.shell.w6.explorer_rename_prompt.take().is_some() {
+                if let Ok(mut c) = state.controller.try_borrow_mut() {
+                    c.explorer_ops_mut().cancel_inline_name_input();
+                }
+                crate::workbench_app::emit::project::explorer::set_inline_name_mirror(None);
                 return true;
             }
             state.shell.w6.explorer_trash_confirm.take().is_some()

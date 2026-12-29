@@ -152,8 +152,8 @@ fn keyboard_f2_rename_and_delete_drive_ops_for_the_selected_file() {
     let (target, draft) = rename.unwrap_or_else(|| panic!("expected F2 rename prompt"));
     assert_eq!(target, "file10.rs");
     assert_eq!(draft, "file10.rs");
-    // Cancel restores the tree without renaming anything.
-    dispatch(&mut state, WorkbenchMsg::ExplorerRenameCancel);
+    // Cancel via inline Esc restores the tree without renaming anything.
+    assert_eq!(handle_key(&mut state.0, 0x1B, 0), Some(true));
     assert!(state.0.shell.w6.explorer_rename_prompt.is_none());
     assert!(scratch.0.join("file10.rs").exists());
 

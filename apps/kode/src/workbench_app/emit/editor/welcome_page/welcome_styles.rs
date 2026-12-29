@@ -184,11 +184,6 @@ impl<'a> WelcomeStyles<'a> {
         self.chrome.shell.editor.card
     }
 
-    /// Transparent stack used to position the centered content block.
-    pub(crate) fn stage(&self) -> StyleId {
-        self.chrome.shell.controls.popup_scrim
-    }
-
     /// Transparent clipped content column.
     pub(crate) fn content(&self) -> StyleId {
         self.chrome.shell.dock.body

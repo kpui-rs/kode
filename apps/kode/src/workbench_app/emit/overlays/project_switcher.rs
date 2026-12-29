@@ -14,6 +14,7 @@ use kpui::prelude::{
 use super::super::common::RenderContext;
 use crate::workbench_app::emit::scrollbar;
 use crate::workbench_app::font_metrics::ui_char_width_px;
+use super::terminal_menu::tr_or;
 use crate::workbench_app::i18n::tr;
 
 /// Fixed inner width of the recent-project list so the overlay scrollbar anchors deterministically.
@@ -22,7 +23,7 @@ const PROJECT_ROW_HEIGHT_PX: f32 = 48.0;
 const PROJECT_ROW_GAP_PX: f32 = 2.0;
 const PROJECT_ANCHOR_TOP_PX: f32 = 42.0;
 const PROJECT_BOTTOM_MARGIN_PX: f32 = 12.0;
-const PROJECT_CHROME_PX: f32 = 136.0;
+const PROJECT_CHROME_PX: f32 = 196.0;
 /// Pixel budget available to the project name and path inside one two-line row.
 const PROJECT_LABEL_BUDGET_PX: f32 = 272.0;
 const PROJECT_NAME_FONT_PX: f32 = 13.0;
@@ -32,7 +33,9 @@ const PROJECT_PATH_FONT_PX: f32 = 12.0;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ProjectSwitcherRoutes {
     pub(crate) select_recent: kpui::prelude::Route<u64>,
+    pub(crate) new_project: BoundAction,
     pub(crate) open_folder: BoundAction,
+    pub(crate) clone_repo: BoundAction,
 }
 
 /// Builds the native asynchronous folder picker command for the Project Switcher.
@@ -115,7 +118,7 @@ fn apply_row_height(writer: &mut SlotWriter) {
     }
 }
 
-/// Emits Open, Current Project, and the scrollable Recent Projects section.
+/// Emits New Project, Open, Clone Repository, Current Project, and deduplicated Recent Projects.
 pub(crate) fn emit_contents(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -124,7 +127,33 @@ pub(crate) fn emit_contents(
     active_root: &str,
     routes: ProjectSwitcherRoutes,
 ) {
-    emit_open_folder_row(writer, context, menu.child(1), routes.open_folder);
+    let new_label = tr_or("explorer-project-new", "New Project…", "新建项目…");
+    let open_label = tr("menubar-open");
+    let clone_label = tr_or("explorer-project-clone", "Clone Repository…", "克隆仓库…");
+    emit_header_action_row(
+        writer,
+        context,
+        menu.child(10),
+        crate::icons::KodeIcon::Plus,
+        &new_label,
+        routes.new_project,
+    );
+    emit_header_action_row(
+        writer,
+        context,
+        menu.child(1),
+        crate::icons::KodeIcon::FolderOpen,
+        &open_label,
+        routes.open_folder,
+    );
+    emit_header_action_row(
+        writer,
+        context,
+        menu.child(11),
+        crate::icons::KodeIcon::GitPull,
+        &clone_label,
+        routes.clone_repo,
+    );
     emit_separator(writer, context, menu.child(2));
 
     let current_heading = tr("explorer-project-current-heading");
@@ -205,23 +234,20 @@ fn emit_recent_list(
     writer.end();
 }
 
-/// Emits the Open... action with the folder icon and its native folder-picker route.
-fn emit_open_folder_row(
+/// Emits one header action row (New Project / Open / Clone Repository) matching IDEA layout.
+fn emit_header_action_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
+    icon: crate::icons::KodeIcon,
+    label: &str,
     action: BoundAction,
 ) {
-    let label = tr("menubar-open");
     writer.begin_container(node, context.styles.shell.controls.menu_item);
     writer.on_click(action);
-    writer.a11y(SemanticRole::MenuItem, &label);
-    writer.icon_source(
-        node.child(1),
-        crate::icons::KodeIcon::FolderOpen.source(),
-        context.styles.text.muted,
-    );
-    writer.text_styled(node.child(2), context.styles.text.body, &label);
+    writer.a11y(SemanticRole::MenuItem, label);
+    writer.icon_source(node.child(1), icon.source(), context.styles.text.muted);
+    writer.text_styled(node.child(2), context.styles.text.body, label);
     writer.end();
 }
 
@@ -277,13 +303,44 @@ fn emit_separator(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
     writer.end();
 }
 
-/// Compares normalized path spellings so the active workspace is excluded from Recent Projects.
+/// Normalizes separators, verbatim prefixes, and trailing slashes for workspace deduplication.
+fn normalize_workspace_key(path: &str) -> String {
+    let stripped = strip_windows_verbatim_prefix(path);
+    let mut normalized = String::with_capacity(stripped.len());
+    let mut prev_slash = false;
+    for ch in stripped.chars() {
+        let out = if ch == '\\' { '/' } else { ch };
+        if out == '/' {
+            if !prev_slash {
+                normalized.push('/');
+            }
+            prev_slash = true;
+        } else {
+            normalized.push(out);
+            prev_slash = false;
+        }
+    }
+    normalized.trim_end_matches('/').to_owned()
+}
+
+/// Compares normalized path spellings (and canonical paths when distinct) to deduplicate Current.
 fn is_active_workspace(path: &str, active_root: &str) -> bool {
-    let candidate = strip_windows_verbatim_prefix(path);
-    let active = strip_windows_verbatim_prefix(active_root);
-    candidate
-        .trim_end_matches(['/', '\\'])
-        .eq_ignore_ascii_case(active.trim_end_matches(['/', '\\']))
+    let candidate = normalize_workspace_key(path);
+    let active = normalize_workspace_key(active_root);
+    if candidate.eq_ignore_ascii_case(&active) {
+        return true;
+    }
+    if candidate.is_empty() || active.is_empty() {
+        return false;
+    }
+    match (
+        std::fs::canonicalize(strip_windows_verbatim_prefix(path).as_ref()),
+        std::fs::canonicalize(strip_windows_verbatim_prefix(active_root).as_ref()),
+    ) {
+        (Ok(left), Ok(right)) => normalize_workspace_key(&left.to_string_lossy())
+            .eq_ignore_ascii_case(&normalize_workspace_key(&right.to_string_lossy())),
+        _ => false,
+    }
 }
 
 /// Reports whether a recent project's stored path is no longer present on disk.
@@ -401,6 +458,20 @@ mod tests {
         assert!(!display.contains("\\\\?\\"));
         assert_eq!(display, r"C:\kong\projects\repo");
         assert!(crate::workbench_app::i18n::tr("menubar-open").ends_with('…'));
+    }
+
+    /// Deduplicates Current Project even when recent entries differ in slash style or casing.
+    #[test]
+    fn is_active_workspace_deduplicates_mixed_slashes_and_verbatim_prefixes() {
+        assert!(is_active_workspace(
+            r"C:\Users\dev\AppData\Local\Temp\kode-visual-sample",
+            "C:/Users/dev/AppData/Local/Temp/kode-visual-sample/",
+        ));
+        assert!(is_active_workspace(
+            r"\\?\C:\Users\dev\proj\",
+            "c:/users/dev//proj",
+        ));
+        assert!(!is_active_workspace(r"C:\repo-a", r"C:\repo-b"));
     }
 
     /// Stale recent-project paths are detected (for dimming) without removing them from disk.

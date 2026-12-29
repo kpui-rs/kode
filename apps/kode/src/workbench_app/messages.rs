@@ -260,8 +260,6 @@ pub(crate) enum WorkbenchMsg {
     SearchDismissHit(u64),
     SearchDismissFile(u64),
     FocusSplitGroup(u64),
-    ExplorerRenameConfirm,
-    ExplorerRenameCancel,
     ExplorerTrashConfirm,
     ExplorerTrashCancel,
     W9(git_log_lsp::W9Msg),

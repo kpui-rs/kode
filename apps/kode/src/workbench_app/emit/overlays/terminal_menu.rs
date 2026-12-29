@@ -198,7 +198,7 @@ fn emit_close_confirm_modal(
                 text_button(
                     writer,
                     dialog.child(10),
-                    context.styles.shell.controls.button_for(&close_lbl, true),
+                    context.styles.shell.controls.button_for(&close_lbl, false),
                     &close_lbl,
                     context.styles.text.error,
                     context.routes.terminal_g1.bind(RAW_CONFIRM_CLOSE_OK),
@@ -207,9 +207,9 @@ fn emit_close_confirm_modal(
                 text_button(
                     writer,
                     dialog.child(11),
-                    context.styles.shell.controls.button_for(&cancel_lbl, false),
+                    context.styles.shell.controls.button_for(&cancel_lbl, true),
                     &cancel_lbl,
-                    context.styles.text.body,
+                    context.styles.text.white,
                     context.routes.terminal_g1.bind(RAW_CONFIRM_CLOSE_CANCEL),
                 );
             },
@@ -304,7 +304,7 @@ fn emit_paste_confirm_modal(
 }
 
 /// Uses Fluent localization when present, falling back cleanly before Gate 4 `.ftl` updates land.
-fn tr_or(key: &str, en: &str, zh: &str) -> String {
+pub(super) fn tr_or(key: &str, en: &str, zh: &str) -> String {
     let resolved = tr(key);
     if resolved != key {
         return resolved;

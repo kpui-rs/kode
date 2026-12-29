@@ -198,11 +198,13 @@ fn emit_hamburger_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, men
     emit_menu_items(writer, context, menu, &items);
 }
 
-/// Emits the topbar project switcher popup backed by recent workspaces and `OpenFolderDialog`.
+/// Emits the topbar project switcher popup backed by recent workspaces and real host actions.
 fn emit_project_switcher(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
     let routes = super::project_switcher::ProjectSwitcherRoutes {
         select_recent: context.routes.open_recent_project,
+        new_project: command_action(context, Command::OpenFolderDialog),
         open_folder: command_action(context, Command::OpenFolderDialog),
+        clone_repo: command_action(context, Command::NewTerminal),
     };
     super::project_switcher::emit_contents(
         writer,

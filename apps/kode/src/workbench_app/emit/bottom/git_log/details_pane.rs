@@ -4,7 +4,7 @@
 
 use kode_core::i18n::ArgValue;
 use kode_git::{CommitDetails, CommitFileTreeNode, DiffstatBlock};
-use kpui::prelude::{NodeKey, SlotWriter};
+use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, g3_action, icon_source_button, spacer};
 use super::graph_lanes_ui::truncate_width;
@@ -18,6 +18,23 @@ const MAX_VISIBLE_DETAIL_ROWS: usize = GitLogController::MAX_VISIBLE_DETAIL_ROWS
 const META_MAX_COLS: usize = 44;
 const PARENTS_PER_ROW: usize = 3;
 const MAX_DISPLAYED_PARENTS: usize = 6;
+/// Compact header height for the changed-files strip so more file rows fit at 1280x820.
+const FILES_HEADER_HEIGHT_PX: f32 = 22.0;
+/// Compact row height for changed-file entries so the 3rd+ rows stay unclipped at 1280x820.
+const FILE_ROW_HEIGHT_PX: f32 = 20.0;
+
+/// Applies a fixed logical height override to the most recently opened slot.
+fn apply_fixed_height(writer: &mut SlotWriter, height_px: f32) {
+    if let Ok(ov) = LayoutOverride::new_checked(
+        0.0,
+        height_px,
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
+}
 
 /// Emits metadata (or Virtual Row 0 uncommitted summary) on top and changed-file tree on bottom.
 pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
@@ -242,27 +259,28 @@ fn emit_files_bottom(
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
     writer.container(node, styles.log_files_box, |writer| {
-        writer.container(node.child(1), styles.log_filter_bar, |writer| {
-            let header = tr_args(
-                "git-details-files-changed",
-                &[("count", ArgValue::Int(file_count as i64))],
-            );
-            writer.text_styled(node.child(1).child(1), context.styles.text.muted, &header);
-            spacer(writer, context, node.child(1).child(2));
-            let mode_icon = if data.tree_mode {
-                KodeIcon::GroupByDir.source()
-            } else {
-                KodeIcon::ListFlat.source()
-            };
-            icon_source_button(
-                writer,
-                node.child(1).child(3),
-                styles.diff_icon_btn,
-                mode_icon,
-                context.styles.text.muted,
-                g3_action(context, G3Command::GitLogToggleTreeFlat),
-            );
-        });
+        writer.begin_container(node.child(1), styles.log_filter_bar);
+        apply_fixed_height(writer, FILES_HEADER_HEIGHT_PX);
+        let header = tr_args(
+            "git-details-files-changed",
+            &[("count", ArgValue::Int(file_count as i64))],
+        );
+        writer.text_styled(node.child(1).child(1), context.styles.text.muted, &header);
+        spacer(writer, context, node.child(1).child(2));
+        let mode_icon = if data.tree_mode {
+            KodeIcon::GroupByDir.source()
+        } else {
+            KodeIcon::ListFlat.source()
+        };
+        icon_source_button(
+            writer,
+            node.child(1).child(3),
+            styles.diff_icon_btn,
+            mode_icon,
+            context.styles.text.muted,
+            g3_action(context, G3Command::GitLogToggleTreeFlat),
+        );
+        writer.end();
         let start = data
             .details_scroll_offset
             .min(data.file_nodes.len().saturating_sub(1));
@@ -313,6 +331,7 @@ fn emit_file_tree_row(
     let styles = &context.styles.shell.git_diff;
     let is_virtual = context.view.git_log.virtual_row_selected;
     writer.begin_container(node, styles.log_row);
+    apply_fixed_height(writer, FILE_ROW_HEIGHT_PX);
     if item.is_dir {
         let dir_id = context.intern(&item.path);
         writer.on_click(context.routes.git_log_toggle_dir.bind(dir_id));

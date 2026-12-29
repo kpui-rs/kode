@@ -16,7 +16,7 @@ use crate::workbench_app::chrome::tokens::{
     self, LEFT_DOCK, RIGHT_DOCK, SPLITTER_HIT_PX, STRIPE_W, TIGHT_GAP,
 };
 use crate::workbench_app::emit::common::RenderContext;
-use crate::workbench_app::font_metrics::text_width_px;
+use crate::workbench_app::font_metrics::ui_char_width_px;
 use crate::workbench_app::model::TabView;
 use crate::workbench_app::shell_state::SideDockVisibility;
 use crate::workbench_app::tabs_state::{TAB_MAX_WIDTH_PX, TAB_MIN_WIDTH_PX, clamped_tab_width};
@@ -306,13 +306,39 @@ pub(crate) fn visible_tab_window_with_offset(
     (start..end, tabs.len().saturating_sub(end - start))
 }
 
+/// Measures proportional UI tab-label width so narrow ASCII glyphs never over-reserve space.
+///
+/// `ui_char_width_px` calibrates on lowercase `"abcdefghij"`, which slightly overestimates
+/// filenames containing narrow glyphs like `l`, `.`, `_`, `r`, `i`, and digits (e.g. `sample_09.rs`).
+fn measure_tab_text_px(text: &str, font_px: f32) -> f32 {
+    let ascii = ui_char_width_px(font_px, true);
+    let cjk = ui_char_width_px(font_px, false);
+    text.chars()
+        .map(|ch| {
+            if !ch.is_ascii() {
+                cjk
+            } else if matches!(ch, 'M' | 'W') {
+                ascii * 1.35
+            } else if ch.is_ascii_uppercase() {
+                ascii * 1.15
+            } else if matches!(ch, 'i' | 'l' | 'j' | 't' | 'f' | 'r' | '.' | ',' | ':' | ';' | '!' | '|' | '-' | ' ') {
+                ascii * 0.58
+            } else if ch.is_ascii_digit() || ch == '_' {
+                ascii * 0.88
+            } else {
+                ascii * 0.94
+            }
+        })
+        .sum()
+}
+
 /// Measures one tab's clamped width inside `[TAB_MIN_WIDTH_PX, TAB_MAX_WIDTH_PX]`.
 ///
-/// Uses real glyph advances at the title font size so ASCII and CJK labels are budgeted
-/// accurately instead of with a fixed per-script guess. The dirty dot and close `×` share the
+/// Uses proportional glyph advances at the title font size so ASCII and CJK labels are budgeted
+/// accurately and the rail fills cleanly before overflowing. The dirty dot and close `×` share the
 /// same `16px` status slot, so dirty state never changes tab width.
 pub(super) fn estimate_tab_width(display_label: &str, _dirty: bool) -> f32 {
-    let text = text_width_px(display_label, tokens::FONT_TITLE.0);
+    let text = measure_tab_text_px(display_label, tokens::FONT_TITLE.0);
     let raw = TAB_CHROME_PX + text;
     let clamped = clamped_tab_width(raw);
     // Guard against a NaN from an uncalibrated backend so layout never collapses the tab.
@@ -345,7 +371,8 @@ pub(crate) fn fit_tab_label_chars(label: &str, max_chars: usize, max_tab_width_p
     let mut used = 0.0_f32;
     let mut fit = 0_usize;
     for ch in label.chars().take(max_chars.saturating_sub(1)) {
-        let char_w = text_width_px(&ch.to_string(), tokens::FONT_TITLE.0);
+        let mut buf = [0u8; 4];
+        let char_w = measure_tab_text_px(ch.encode_utf8(&mut buf), tokens::FONT_TITLE.0);
         if used + char_w > usable {
             break;
         }

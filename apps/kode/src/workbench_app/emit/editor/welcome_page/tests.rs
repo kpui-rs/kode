@@ -248,6 +248,24 @@ fn empty_recent_state_emits_hint_and_no_row_actions() {
     );
 }
 
+#[test]
+fn welcome_emits_zero_overlay_offsets_so_modals_never_occlude() {
+    let mut session = welcome_session("no-overlay-offset");
+    session
+        .dispatch_message(WorkbenchMsg::Noop)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let editor = session.scopes.editor;
+    let overrides = session
+        .runtime
+        .kernel()
+        .committed_layout_overrides(editor)
+        .unwrap_or(&[]);
+    assert!(
+        overrides.iter().all(|(_, ov)| !ov.is_overlay()),
+        "Welcome in-flow content must never set OVERLAY_OFFSET (would bleed over modals): {overrides:?}"
+    );
+}
+
 fn fixed_width_of(table: &kpui::style::StyleTable, style: kpui::prelude::StyleId) -> Option<f32> {
     table
         .get(style)

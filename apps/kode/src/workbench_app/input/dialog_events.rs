@@ -205,6 +205,7 @@ pub(super) fn handle_rename_key(state: &mut WorkbenchState, virtual_key: u32) ->
             if let Ok(mut c) = state.controller.try_borrow_mut() {
                 c.explorer_ops_mut().cancel_inline_name_input();
             }
+            crate::workbench_app::emit::project::explorer::set_inline_name_mirror(None);
         }
         super::VK_RETURN => {
             if let Err(err) =

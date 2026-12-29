@@ -13,7 +13,6 @@ mod welcome_sections;
 mod welcome_styles;
 
 use kpui::kernel::FocusSpec;
-use kpui::kit::Anchored;
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use self::welcome_sections::{
@@ -67,10 +66,18 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
 
     writer.begin_container(root, styles.page());
     writer.a11y(SemanticRole::Pane, &tr("welcome-pane-a11y"));
-    writer.container(root.child(1), styles.stage(), |writer| {
-        let content = root.child(1).child(1);
+    // Center in normal flow via a spacer + FIXED_W instead of OVERLAY_OFFSET so Welcome
+    // content never escapes into kpui's deferred overlay pass above modals/scrims.
+    writer.container(root.child(1), styles.compact_row(), |writer| {
+        horizontal_gap(
+            writer,
+            root.child(1).child(1),
+            metrics.content_x,
+            styles.spacer(),
+        );
+        let content = root.child(1).child(2);
         writer.begin_container(content, styles.content());
-        let _ = Anchored::apply_fixed_width(writer, metrics.content_x, 0.0, metrics.content_w);
+        apply_fixed_width(writer, metrics.content_w);
         vertical_gap(writer, content.child(1), metrics.top_gap, styles.spacer());
         if metrics.two_column {
             emit_two_columns(writer, context, content.child(2), &styles);
