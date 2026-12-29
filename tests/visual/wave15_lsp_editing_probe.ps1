@@ -112,6 +112,17 @@ function Save-Shot {
     }
 }
 
+function Get-UiaValue {
+    param([Parameter(Mandatory)]$El)
+    try {
+        $pat = $null
+        if ($El.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pat) -and $null -ne $pat) {
+            return [string]$pat.Current.Value
+        }
+    } catch { }
+    return ''
+}
+
 function Get-UiaElements {
     param([Parameter(Mandatory)][IntPtr]$Hwnd)
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($Hwnd)
@@ -124,6 +135,7 @@ function Get-UiaElements {
                 Element = $el
                 Type    = ($el.Current.ControlType.ProgrammaticName -replace '^ControlType\.', '')
                 Name    = [string]$el.Current.Name
+                Value   = (Get-UiaValue -El $el)
                 Rect    = $el.Current.BoundingRectangle
             })
         } catch { }
@@ -355,11 +367,22 @@ try {
     # Click on compute_value (line 5, shifted right by inline `: i32` inlay pill)
     Click-Screen -Hwnd $hwnd -ScreenX ($dx + 260 * $scale) -ScreenY ($dy + 98 * $scale) -SettleMs 240
     Send-Chord -Hwnd $hwnd -Vk 0x51 -Ctrl # Ctrl+Q
-    Start-Sleep -Milliseconds 750
+    $elsHov = Wait-Uia -Hwnd $hwnd -TimeoutMs 4000 -Description 'LSP hover Tooltip with real compute_value doc/signature' -Predicate {
+        param($e)
+        $null -ne ($e | Where-Object {
+            $_.Type -eq 'ToolTip' -and (($_.Name + "`n" + $_.Value) -match 'Adds two integers|pub fn compute_value')
+        } | Select-Object -First 1)
+    }
     [void](Save-Shot -Hwnd $hwnd -FileName 'w15-lsp-hover.png' -WaitMs 260)
-    $elsHov = @(Get-UiaElements -Hwnd $hwnd)
-    $hovFound = $null -ne ($elsHov | Where-Object { $_.Name -match 'Adds two integers|pub fn compute_value' } | Select-Object -First 1)
-    Add-Check -Name 'w15-lsp-hover' -Passed $hovFound -Detail "raReady=$raReady hovFound=$hovFound"
+    $hovTip = $elsHov | Where-Object { $_.Type -eq 'ToolTip' -and (($_.Name + "`n" + $_.Value) -match 'Adds two integers|pub fn compute_value') } | Select-Object -First 1
+    if ($null -eq $hovTip) { $hovTip = $elsHov | Where-Object { $_.Type -eq 'ToolTip' } | Select-Object -First 1 }
+    $hovText = if ($null -ne $hovTip) { ($hovTip.Name + "`n" + $hovTip.Value).Trim() } else { '' }
+    $hasRealDoc = ($null -ne $hovTip) -and ($hovText -match 'Adds two integers|pub fn compute_value')
+    $notRawFallback = ($null -ne $hovTip) -and ($hovText -notmatch 'let ans = compute_value\(2, 3\);')
+    $hovPreview = ($hovText -replace '\s+', ' ')
+    if ($hovPreview.Length -gt 120) { $hovPreview = $hovPreview.Substring(0, 120) + '...' }
+    Add-Check -Name 'w15-lsp-hover' -Passed ($hasRealDoc -and $notRawFallback) `
+        -Detail "raReady=$raReady tooltip=$($null -ne $hovTip) hasRealDoc=$hasRealDoc notRawFallback=$notRawFallback text='$hovPreview'"
     Send-Key -Hwnd $hwnd -Vk 0x1B -SettleMs 160
 
     # ===== 2. Ctrl+Space Completion Popup =====

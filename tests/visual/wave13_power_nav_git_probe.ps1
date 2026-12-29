@@ -387,12 +387,18 @@ try {
     }
     $elsFiles = Wait-Uia -Hwnd $hwnd -TimeoutMs 2500 -Description 'Changed file in Git Log details pane' -Predicate {
         param($e) $null -ne ($e | Where-Object {
-            -not $_.Rect.IsEmpty -and $_.Rect.Left -gt ($wr.Left + 800 * $scale) -and $_.Rect.Top -gt ($wr.Top + 420 * $scale) -and $_.Type -eq 'Button' -and $_.Name -match 'main\.rs'
+            -not $_.Rect.IsEmpty -and $_.Rect.Left -gt ($wr.Left + 700 * $scale) -and $_.Rect.Top -gt ($wr.Top + 400 * $scale) -and
+            $_.Type -in @('Button', 'ListItem', 'TreeItem') -and $_.Name -match '(^|/)main\.rs$'
         } | Select-Object -First 1)
     }
     $changedFile = $elsFiles | Where-Object {
-        -not $_.Rect.IsEmpty -and $_.Rect.Left -gt ($wr.Left + 800 * $scale) -and $_.Rect.Top -gt ($wr.Top + 420 * $scale) -and $_.Type -eq 'Button' -and $_.Name -match 'main\.rs'
+        -not $_.Rect.IsEmpty -and $_.Rect.Left -gt ($wr.Left + 700 * $scale) -and $_.Rect.Top -gt ($wr.Top + 400 * $scale) -and
+        $_.Type -in @('Button', 'ListItem', 'TreeItem') -and $_.Name -match '(^|/)main\.rs$'
     } | Select-Object -First 1
+    if ($null -eq $changedFile) {
+        $detDump = ($elsFiles | Where-Object { -not $_.Rect.IsEmpty -and $_.Rect.Left -gt ($wr.Left + 700 * $scale) -and $_.Rect.Top -gt ($wr.Top + 400 * $scale) -and $_.Name } | Select-Object -First 16 | ForEach-Object { "$($_.Type):$($_.Name)" }) -join ' | '
+        Write-Host "[GIT_DETAILS_DUMP] $detDump"
+    }
     if ($null -ne $changedFile) { Click-Element -Hwnd $hwnd -El $changedFile -SettleMs 520 }
     $elsDiff = @(Get-UiaElements -Hwnd $hwnd)
     $commitDiffTab = Find-Uia -Elements $elsDiff -Type 'TabItem' -Pattern 'Diff.*main\.rs'
