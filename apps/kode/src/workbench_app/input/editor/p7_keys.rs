@@ -3,11 +3,15 @@
 
 //! Domain A advanced editor keybinding helpers split from `input/editor.rs` (`WP-P7-A-EDIT`).
 
-use super::super::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, with_notice};
+use super::super::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_DOWN, VK_UP, with_notice};
+use super::edit_entry;
 use crate::workbench_app::messages::WorkbenchState;
 
 const VK_A: u32 = 0x41;
+const VK_D: u32 = 0x44;
+const VK_I: u32 = 0x49;
 const VK_J: u32 = 0x4A;
+const VK_K: u32 = 0x4B;
 const VK_L: u32 = 0x4C;
 const VK_U: u32 = 0x55;
 const VK_Z: u32 = 0x5A;
@@ -17,108 +21,173 @@ const VK_OEM_6: u32 = 0xDD;
 const VK_OEM_PLUS: u32 = 0xBB;
 const VK_OEM_MINUS: u32 = 0xBD;
 
-/// Routes `Ctrl+Shift+{Z,\,L,J,U,[,]} ` and `Shift+Alt+A` editor shortcuts.
+/// Routes `Ctrl+Shift+{Z,\,L,J,K,D,U,[,],-,+}`, `Ctrl+Alt+{Up,Down}`, and `Shift+Alt+{A,I}`.
 pub(super) fn handle_advanced_chord(
     state: &mut WorkbenchState,
     virtual_key: u32,
     exact_mods: u16,
 ) -> Option<bool> {
-    if exact_mods == (MOD_CONTROL | MOD_SHIFT) {
-        return match virtual_key {
-            VK_Z => {
-                state.shell.suppress_ctrl_char = Some('z');
-                Some(with_notice(state, |c| c.redo_active().map(|_| ())))
-            }
-            VK_J => {
-                state.shell.suppress_ctrl_char = Some('j');
-                Some(with_notice(state, |c| c.join_lines_active().map(|_| ())))
-            }
-            VK_U => {
-                state.shell.suppress_ctrl_char = Some('u');
-                Some(with_notice(state, |c| {
-                    c.transform_case_active(kode_editor::edit_core::CaseTransform::Upper)
-                }))
-            }
-            VK_OEM_4 => {
-                Some(with_notice(state, |c| {
-                    let _ = c.apply_fold_command(
-                        crate::workbench_app::controller::fold_layout::FoldCommand::FoldAll,
-                    );
-                    Ok(())
-                }))
-            }
-            VK_OEM_6 => {
-                Some(with_notice(state, |c| {
-                    let _ = c.apply_fold_command(
-                        crate::workbench_app::controller::fold_layout::FoldCommand::UnfoldAll,
-                    );
-                    Ok(())
-                }))
-            }
-            VK_OEM_MINUS => Some(with_notice(state, |c| {
-                let _ = c.apply_fold_command(
-                    crate::workbench_app::controller::fold_layout::FoldCommand::FoldCurrent,
-                );
-                Ok(())
-            })),
-            VK_OEM_PLUS => Some(with_notice(state, |c| {
-                let _ = c.apply_fold_command(
-                    crate::workbench_app::controller::fold_layout::FoldCommand::UnfoldCurrent,
-                );
-                Ok(())
-            })),
-            VK_OEM_5 => {
-                state.shell.suppress_ctrl_char = Some('\\');
-                Some(with_notice(state, |c| {
-                    c.jump_to_matching_bracket_active().map(|_| ())
-                }))
-            }
-            VK_L => {
-                state.shell.suppress_ctrl_char = Some('l');
-                let mut extras = std::mem::take(&mut state.shell.w6.editor_extra_carets);
-                let handled = state
-                    .controller
-                    .try_borrow_mut()
-                    .map_err(|_| "editor busy".to_string())
-                    .and_then(|mut c| c.select_all_occurrences_active(&mut extras))
-                    .is_ok();
-                state.shell.w6.editor_extra_carets = extras;
-                state.shell.w6.multi_cursor_count =
-                    1 + state.shell.w6.editor_extra_carets.len();
-                Some(handled)
-            }
-            _ => None,
-        };
+    if exact_mods == (MOD_CONTROL | MOD_ALT) {
+        return handle_ctrl_alt_chord(state, virtual_key);
     }
-    if exact_mods == (MOD_SHIFT | MOD_ALT) && virtual_key == VK_A {
-        state.shell.suppress_ctrl_char = Some('a');
-        return Some(with_notice(state, |c| {
-            c.toggle_block_comment_active().map(|_| ())
-        }));
+    if exact_mods == (MOD_CONTROL | MOD_SHIFT) {
+        return handle_ctrl_shift_chord(state, virtual_key);
+    }
+    if exact_mods == (MOD_SHIFT | MOD_ALT) {
+        return handle_shift_alt_chord(state, virtual_key);
     }
     None
 }
 
-/// Handles `Ctrl+D`: adds next occurrence when text is selected, otherwise duplicates the line.
+fn handle_ctrl_alt_chord(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {
+    match virtual_key {
+        VK_UP | VK_DOWN => {
+            let down = virtual_key == VK_DOWN;
+            let tab_w = edit_entry::active_tab_width(state);
+            let extra_c = state.shell.w6.editor_extra_carets.clone();
+            let extra_s = state.shell.w6.editor_extra_selections.clone();
+            let res = state
+                .controller
+                .try_borrow_mut()
+                .map_err(|_| "editor busy".to_string())
+                .and_then(|mut c| {
+                    c.ensure_active_selection_set(&extra_c, &extra_s);
+                    c.add_cursor_vertically_mc_tuple(down, tab_w)
+                });
+            match res {
+                Ok((_, proj)) => {
+                    edit_entry::sync_mc_projection(state, proj);
+                    Some(true)
+                }
+                Err(_) => Some(false),
+            }
+        }
+        _ => None,
+    }
+}
+
+fn handle_ctrl_shift_chord(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {
+    match virtual_key {
+        VK_Z => {
+            state.shell.suppress_ctrl_char = Some('z');
+            Some(with_notice(state, |c| c.redo_active().map(|_| ())))
+        }
+        VK_D => {
+            state.shell.suppress_ctrl_char = Some('d');
+            Some(with_notice(state, |c| {
+                c.duplicate_active_line().map(|_| ())
+            }))
+        }
+        VK_J => {
+            state.shell.suppress_ctrl_char = Some('j');
+            Some(with_notice(state, |c| c.join_lines_active().map(|_| ())))
+        }
+        VK_K => {
+            state.shell.suppress_ctrl_char = Some('k');
+            Some(with_notice(state, |c| c.delete_active_lines().map(|_| ())))
+        }
+        VK_U => {
+            state.shell.suppress_ctrl_char = Some('u');
+            Some(with_notice(state, |c| {
+                c.transform_case_active(kode_editor::edit_core::CaseTransform::Upper)
+            }))
+        }
+        VK_OEM_4 => fold_cmd(state, crate::workbench_app::controller::fold_layout::FoldCommand::FoldAll),
+        VK_OEM_6 => fold_cmd(state, crate::workbench_app::controller::fold_layout::FoldCommand::UnfoldAll),
+        VK_OEM_MINUS => fold_cmd(state, crate::workbench_app::controller::fold_layout::FoldCommand::FoldCurrent),
+        VK_OEM_PLUS => fold_cmd(state, crate::workbench_app::controller::fold_layout::FoldCommand::UnfoldCurrent),
+        VK_OEM_5 => {
+            state.shell.suppress_ctrl_char = Some('\\');
+            Some(with_notice(state, |c| {
+                c.jump_to_matching_bracket_active().map(|_| ())
+            }))
+        }
+        VK_L => handle_select_all_occurrences(state),
+        _ => None,
+    }
+}
+
+fn fold_cmd(
+    state: &mut WorkbenchState,
+    cmd: crate::workbench_app::controller::fold_layout::FoldCommand,
+) -> Option<bool> {
+    Some(with_notice(state, |c| {
+        let _ = c.apply_fold_command(cmd);
+        Ok(())
+    }))
+}
+
+fn handle_select_all_occurrences(state: &mut WorkbenchState) -> Option<bool> {
+    state.shell.suppress_ctrl_char = Some('l');
+    let extra_c = state.shell.w6.editor_extra_carets.clone();
+    let extra_s = state.shell.w6.editor_extra_selections.clone();
+    let res = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| "editor busy".to_string())
+        .and_then(|mut c| {
+            c.ensure_active_selection_set(&extra_c, &extra_s);
+            c.select_all_occurrences_mc_tuple()
+        });
+    match res {
+        Ok((_, proj)) => {
+            edit_entry::sync_mc_projection(state, proj);
+            Some(true)
+        }
+        Err(_) => Some(false),
+    }
+}
+
+fn handle_shift_alt_chord(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {
+    match virtual_key {
+        VK_A => {
+            state.shell.suppress_ctrl_char = Some('a');
+            Some(with_notice(state, |c| {
+                c.toggle_block_comment_active().map(|_| ())
+            }))
+        }
+        VK_I => {
+            let extra_c = state.shell.w6.editor_extra_carets.clone();
+            let extra_s = state.shell.w6.editor_extra_selections.clone();
+            let res = state
+                .controller
+                .try_borrow_mut()
+                .map_err(|_| "editor busy".to_string())
+                .and_then(|mut c| {
+                    c.ensure_active_selection_set(&extra_c, &extra_s);
+                    c.add_cursors_to_line_ends_mc_tuple()
+                });
+            match res {
+                Ok((_, proj)) => {
+                    edit_entry::sync_mc_projection(state, proj);
+                    Some(true)
+                }
+                Err(_) => Some(false),
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Handles `Ctrl+D`: selects the word under caret (with `whole_word`) or adds the next
+/// occurrence as a full selected range in `SelectionSet`.
 pub(super) fn handle_ctrl_d(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some('d');
-    let has_selection = state
+    let extra_c = state.shell.w6.editor_extra_carets.clone();
+    let extra_s = state.shell.w6.editor_extra_selections.clone();
+    let res = state
         .controller
-        .try_borrow()
-        .ok()
-        .is_some_and(|c| c.active_view_state().selection_range().is_some());
-    if has_selection {
-        let mut extras = std::mem::take(&mut state.shell.w6.editor_extra_carets);
-        let handled = state
-            .controller
-            .try_borrow_mut()
-            .ok()
-            .and_then(|mut c| c.add_next_occurrence_active(&mut extras).ok())
-            .unwrap_or(false);
-        state.shell.w6.editor_extra_carets = extras;
-        state.shell.w6.multi_cursor_count = 1 + state.shell.w6.editor_extra_carets.len();
-        handled
-    } else {
-        with_notice(state, |c| c.duplicate_active_line().map(|_| ()))
+        .try_borrow_mut()
+        .map_err(|_| "editor busy".to_string())
+        .and_then(|mut c| {
+            c.ensure_active_selection_set(&extra_c, &extra_s);
+            c.add_next_occurrence_mc_tuple()
+        });
+    match res {
+        Ok((added, proj)) => {
+            edit_entry::sync_mc_projection(state, proj);
+            added
+        }
+        Err(_) => false,
     }
 }

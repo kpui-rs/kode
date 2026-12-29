@@ -9,28 +9,24 @@
 //! size, and fold-aware display rows. Every composition is reconciled against its starting
 //! target here before a new area is published.
 
-use kode_buffer::{ByteOffset, Edit};
+mod surfaces;
+
+#[cfg(test)]
+use kode_editor::multicursor::MultiCursorCommand;
 use kpui::platform::PlatformCommand;
-use kpui::prelude::{EventCtx, LocalNodeKey, NodeKey, Px, Rect, WindowId};
+use kpui::prelude::{EventCtx, Px, Rect, WindowId};
+use kpui::types::{ImeTargetSnapshot, Revision};
 
-use super::editor::pointer::compute_ime_cursor_area;
-use super::filter::editor_owns_input;
-use crate::workbench_app::font_metrics::TextMetrics;
+#[cfg(test)]
+use self::surfaces::{
+    FIND_CARD_KEY, FIND_QUERY_BOX_KEY, FIND_QUERY_TEXT_KEY, TERMINAL_GRID_KEY,
+    TERMINAL_ROW_KEY_BASE, terminal_col_to_byte,
+};
+use self::surfaces::{active_preedit_len, resolve_active_ime_area};
 use crate::workbench_app::messages::WorkbenchState;
-use crate::workbench_app::shell_state::ActiveInput;
 
-const SEARCH_INPUT_KEY: NodeKey = NodeKey::from_str("kode/search").child(2);
-const SEARCH_TEXT_KEY: NodeKey = NodeKey::from_str("kode/search").child(4);
-const COMMIT_INPUT_KEY: NodeKey = NodeKey::from_str("kode/commit").child(20).child(10);
-const COMMIT_TEXT_KEY: NodeKey = NodeKey::from_str("kode/commit").child(20).child(11);
-const TERMINAL_GRID_KEY: NodeKey = NodeKey::from_str("kode/terminal/root").child(2);
-const TERMINAL_ROW_KEY_BASE: u64 = 100;
-const FIND_CARD_KEY: NodeKey = NodeKey::from_str("kode/editor/find-card");
-const FIND_QUERY_BOX_KEY: NodeKey = FIND_CARD_KEY.child(1);
-const FIND_QUERY_TEXT_KEY: NodeKey = FIND_CARD_KEY.child(1).child(1);
-const FIND_REPLACE_KEY: NodeKey = FIND_CARD_KEY.child(31).child(1);
-
-/// Computes and queues `SetImeCursorArea` for the currently focused input surface.
+/// Computes and queues `SetImeCursorArea` and `SetImeTarget` exclusion rect for the focused
+/// input surface across Editor, `QuickOpen`, Settings, Explorer, Search, Git, Branch, and Terminal.
 pub(super) fn sync_ime_cursor_area(
     state: &mut WorkbenchState,
     ctx: &EventCtx<'_>,
@@ -43,27 +39,27 @@ pub(super) fn sync_ime_cursor_area(
     // Cancel a composition whose recorded target no longer owns focus (tab/panel/input switch)
     // before its preedit caret can anchor the candidate window over a foreign surface.
     let _ = super::ime::reconcile_composition_target(state);
-    let area = match state.shell.active_input {
-        ActiveInput::Editor if editor_owns_input(state) => editor_caret_area(state, ctx),
-        ActiveInput::Search => ctx
-            .text_caret_rect(
-                LocalNodeKey::semantic(SEARCH_TEXT_KEY),
-                state.shell.search_query.len(),
-            )
-            .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(SEARCH_INPUT_KEY))),
-        ActiveInput::Commit => ctx
-            .text_caret_rect(
-                LocalNodeKey::semantic(COMMIT_TEXT_KEY),
-                state.shell.commit_composer.text().len(),
-            )
-            .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(COMMIT_INPUT_KEY))),
-        ActiveInput::Terminal => terminal_caret_area(state, ctx),
-        ActiveInput::EditorFind => editor_find_caret_area(state, ctx),
-        _ => None,
-    };
-    let Some(area) = area else {
+    let Some(area) = resolve_active_ime_area(state, ctx) else {
         return;
     };
+    // Expand the exclusion rect across active preedit text so the candidate window never covers
+    // live inline composition glyphs.
+    let preedit_len = active_preedit_len(state);
+    let excl_width = if preedit_len > 0 {
+        let cell_w = crate::workbench_app::font_metrics::TextMetrics::for_font_size(f32::from(
+            state.shell.settings.font_size.max(8),
+        ))
+        .cell_width_px();
+        area.size.width.0.max((preedit_len as f32) * cell_w * 0.5)
+    } else {
+        area.size.width.0.max(1.0)
+    };
+    let exclusion = Rect::from_xywh(
+        area.origin.x.0,
+        area.origin.y.0,
+        excl_width,
+        area.size.height.0.max(1.0),
+    );
     let changed = last_ime_area.is_none_or(|prev| {
         (prev.origin.x.0 - area.origin.x.0).abs() > 0.5
             || (prev.origin.y.0 - area.origin.y.0).abs() > 0.5
@@ -72,158 +68,62 @@ pub(super) fn sync_ime_cursor_area(
     });
     if changed {
         *last_ime_area = Some(area);
+        let doc_rev = state
+            .controller
+            .try_borrow()
+            .ok()
+            .and_then(|c| c.active_document_identity().map(|(_, rev)| rev))
+            .unwrap_or(0);
+        let snapshot = ImeTargetSnapshot::new(
+            doc_rev,
+            exclusion,
+            area,
+            Revision::INITIAL,
+        )
+        .with_window_id(window)
+        .with_focused_target_generation(state.shell.active_input as u64 + 1)
+        .with_base_session_revision(doc_rev)
+        .with_document_revision(doc_rev)
+        .with_line_height(Px(area.size.height.0.max(1.0)));
+        state.pending_commands.push(PlatformCommand::SetImeTarget {
+            window,
+            snapshot,
+        });
         state
             .pending_commands
             .push(PlatformCommand::SetImeCursorArea { window, area });
     }
 }
 
-/// Resolves the live Editor caret rectangle using grapheme-exact slice byte offsets.
-fn editor_caret_area(state: &WorkbenchState, ctx: &EventCtx<'_>) -> Option<Rect<Px>> {
-    let (line_number, cursor_in_slice) = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| c.active_cursor_line_and_slice_byte())?;
-    compute_ime_cursor_area(ctx, line_number, cursor_in_slice)
-}
-
-/// Resolves the live Terminal cursor cell rectangle from active row bounds and column offset.
-fn terminal_caret_area(state: &WorkbenchState, ctx: &EventCtx<'_>) -> Option<Rect<Px>> {
-    let cursor_info = state.controller.try_borrow().ok().and_then(|c| {
-        let max_rows = c.terminal_visible_rows().clamp(
-            1,
-            crate::workbench_app::emit::bottom::MAX_TERMINAL_VISIBLE_ROWS,
-        );
-        let screen = c.terminal_slot().screen_view(max_rows);
-        let (row, col) = screen.cursor?;
-        let line = screen.lines.get(row).cloned().unwrap_or_default();
-        Some((row, col, line))
-    });
-    if let Some((row, col, line)) = cursor_info {
-        let row_node = TERMINAL_GRID_KEY
-            .child(TERMINAL_ROW_KEY_BASE.saturating_add(row as u64))
-            .child(2);
-        let row_key = LocalNodeKey::semantic(row_node);
-        let preedit_len = state
-            .ime_composition
-            .as_ref()
-            .filter(|_| state.ime_composing)
-            .map_or(0, |comp| comp.caret_range_utf8.end.min(comp.text.len()));
-        let caret_byte = terminal_col_to_byte(&line, col).saturating_add(preedit_len);
-        if let Some(rect) = ctx.text_caret_rect(row_key, caret_byte)
-            && rect.size.height.0 > 0.0
-        {
-            return Some(rect);
-        }
-        if let Some(row_rect) = ctx.node_bounds(row_key) {
-            let cell_w =
-                TextMetrics::for_font_size(f32::from(state.shell.settings.font_size.max(8)))
-                    .cell_width_px();
-            let x = row_rect.origin.x.0 + (col as f32) * cell_w;
-            return Some(Rect::from_xywh(
-                x,
-                row_rect.origin.y.0,
-                cell_w,
-                row_rect.size.height.0,
-            ));
-        }
-    }
-    ctx.node_bounds(LocalNodeKey::semantic(TERMINAL_GRID_KEY))
-}
-
-/// Resolves the floating Find/Replace bar input caret rect for `FR-05` IME positioning.
-fn editor_find_caret_area(state: &WorkbenchState, ctx: &EventCtx<'_>) -> Option<Rect<Px>> {
-    let find = &state.shell.w6.find_replace;
-    let preedit_len = state
-        .ime_composition
-        .as_ref()
-        .filter(|_| state.ime_composing)
-        .map_or(0, |comp| comp.caret_range_utf8.end.min(comp.text.len()));
-    if find.replace_open && find.focus_replace {
-        let byte = find.replacement.len().saturating_add(preedit_len);
-        ctx.text_caret_rect(LocalNodeKey::semantic(FIND_REPLACE_KEY), byte)
-            .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(FIND_REPLACE_KEY)))
-            .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(FIND_CARD_KEY)))
-    } else {
-        let byte = find.query.len().saturating_add(preedit_len);
-        ctx.text_caret_rect(LocalNodeKey::semantic(FIND_QUERY_TEXT_KEY), byte)
-            .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(FIND_QUERY_BOX_KEY)))
-            .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(FIND_CARD_KEY)))
-    }
-}
-
-/// Maps a terminal cell column inside `line` to its UTF-8 byte offset for shaped caret queries.
-fn terminal_col_to_byte(line: &str, target_col: usize) -> usize {
-    let mut col = 0_usize;
-    for (byte_idx, ch) in line.char_indices() {
-        if col >= target_col {
-            return byte_idx;
-        }
-        let mut buf = [0_u8; 4];
-        col = col.saturating_add(crate::workbench_app::terminal::cluster_cell_width(
-            ch.encode_utf8(&mut buf),
-        ));
-    }
-    line.len()
-}
-
-/// Inserts a committed phrase at primary and all unique extra carets as ONE atomic `EditTransaction`.
+/// Inserts a committed IME phrase at primary and all unique extra carets via `SelectionSet::edit_each`
+/// as ONE atomic non-coalescing `EditTransaction`.
+#[cfg(test)]
 pub(super) fn handle_multi_cursor_commit(state: &mut WorkbenchState, text: &str) -> bool {
     let extra_raw = state.shell.w6.editor_extra_carets.clone();
-    let delta = text.len() as u64;
-    let updated_extra = state
+    let extra_sels = state.shell.w6.editor_extra_selections.clone();
+    let tab_width = match state.shell.settings.tab_size {
+        2 => 2,
+        8 => 8,
+        _ => 4,
+    };
+    let result = state
         .controller
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_string())
         .and_then(|mut c| {
-            let (doc_id, primary, buf_len, safe_offsets) = {
-                let tab = c
-                    .active_tab()
-                    .ok_or_else(|| "active document state is unavailable".to_string())?;
-                let doc_id = tab.document_id();
-                let buf = tab.buffer();
-                let buf_len = buf.len();
-                let clamp_boundary = |raw: u64| -> u64 {
-                    crate::workbench_app::util::floor_utf8_boundary(buf, raw.min(buf_len))
-                        .unwrap_or(0)
-                };
-                let primary = clamp_boundary(c.active_view_state().offset);
-                let mut offsets = vec![primary];
-                for pos in extra_raw {
-                    let clamped = clamp_boundary(pos);
-                    if !offsets.contains(&clamped) {
-                        offsets.push(clamped);
-                    }
-                }
-                offsets.sort_unstable();
-                (doc_id, primary, buf_len, offsets)
-            };
-            let _ = buf_len;
-            let edits: Vec<Edit> = safe_offsets
-                .iter()
-                .map(|&pos| Edit::new(ByteOffset(pos), ByteOffset(pos), text))
-                .collect();
-            let first = safe_offsets.first().copied().unwrap_or(0);
-            let last = safe_offsets.last().copied().unwrap_or(0);
-            c.apply_multi_edit_atomic(doc_id, edits, first, last)?;
-            let primary_rank = safe_offsets.iter().position(|&p| p == primary).unwrap_or(0) as u64;
-            let new_primary =
-                primary.saturating_add(primary_rank.saturating_add(1).saturating_mul(delta));
-            c.place_cursor_at_byte(new_primary, false);
-            let mut new_extras = Vec::with_capacity(safe_offsets.len().saturating_sub(1));
-            for (rank, &pos) in safe_offsets.iter().enumerate() {
-                if pos != primary {
-                    new_extras.push(
-                        pos.saturating_add((rank as u64).saturating_add(1).saturating_mul(delta)),
-                    );
-                }
-            }
-            Ok(new_extras)
+            c.ensure_active_selection_set(&extra_raw, &extra_sels);
+            let opts = c.multicursor_edit_options(tab_width, false);
+            c.apply_multicursor_command_tuple(
+                &MultiCursorCommand::InsertText(text.to_owned()),
+                &opts,
+                true,
+            )
         });
-    match updated_extra {
-        Ok(extras) => {
-            state.shell.w6.editor_extra_carets = extras;
+    match result {
+        Ok((count, extra_carets, extra_selections)) => {
+            state.shell.w6.multi_cursor_count = count.max(1);
+            state.shell.w6.editor_extra_carets = extra_carets;
+            state.shell.w6.editor_extra_selections = extra_selections;
             true
         }
         Err(error) => {
@@ -242,6 +142,8 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use crate::workbench_app::controller::KodeWorkbench;
+
+    use crate::workbench_app::shell_state::ActiveInput;
 
     #[test]
     fn multi_cursor_ime_commit_is_one_atomic_undo_step_across_all_carets() {

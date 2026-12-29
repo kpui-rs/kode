@@ -10,6 +10,7 @@ mod edit_actions;
 mod editing;
 mod gesture_scroll;
 mod history;
+mod multicursor_ops;
 mod persistence;
 mod pointer;
 mod search;
@@ -17,19 +18,19 @@ mod search_scan;
 #[cfg(test)]
 mod wp_p7_6c_tests;
 
+pub(crate) use self::multicursor_ops::detect_buffer_uses_tabs;
+
 #[cfg(test)]
 pub(crate) use self::editing::CharInsertOutcome;
 #[cfg(test)]
 pub(crate) use self::search::FindOptions;
 
-use kode_buffer::{
-    BufferError, ByteOffset, EditTransaction, SearchDirection, TextBuffer, UndoTree,
-};
+use kode_buffer::{ByteOffset, SearchDirection};
 use kode_core::services::DocumentId;
 use kode_editor::commands::{move_lines_down, move_lines_up};
 
 pub(super) use self::history::DocumentUndoState;
-use self::history::{CursorHistoryEntry, minimal_byte_diff};
+use self::history::{CoalescePolicy, CursorHistoryEntry, active_line_range, minimal_byte_diff};
 use self::search::collect_bounded_matches;
 #[cfg(test)]
 use self::search::word_range_at;
@@ -91,6 +92,44 @@ impl KodeWorkbench {
         break_coalescing: bool,
         final_cursor_override: Option<u64>,
     ) -> Result<(), String> {
+        let policy = if break_coalescing {
+            CoalescePolicy::Break
+        } else {
+            CoalescePolicy::Coalesce
+        };
+        self.apply_tracked_edit_inner(start, end, replacement, policy, final_cursor_override)
+    }
+
+    /// Applies one atomic non-coalescing edit (used for IME phrase commits so consecutive commits
+    /// within 500 ms each become an independent Undo step).
+    pub(crate) fn apply_tracked_edit_non_coalescing(
+        &mut self,
+        start: ByteOffset,
+        end: ByteOffset,
+        replacement: &str,
+        final_cursor_override: Option<u64>,
+    ) -> Result<(), String> {
+        self.apply_tracked_edit_inner(
+            start,
+            end,
+            replacement,
+            CoalescePolicy::NonCoalescing,
+            final_cursor_override,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Edit transaction keeps undo history, view transforms, and delta projection atomic"
+    )]
+    fn apply_tracked_edit_inner(
+        &mut self,
+        start: ByteOffset,
+        end: ByteOffset,
+        replacement: &str,
+        policy: CoalescePolicy,
+        final_cursor_override: Option<u64>,
+    ) -> Result<(), String> {
         let _ = self.poll_deferred_analysis(std::time::Instant::now());
         // E0-016: the Welcome surface and any in-flight loading tab are bookkeeping views and must
         // never accept text edits (typing on them can never mark a document dirty).
@@ -111,28 +150,10 @@ impl KodeWorkbench {
                 .ok_or_else(|| "active document state is unavailable".to_string())?;
             let buffer = tab.buffer_mut();
             let entry = self.undo_history.entry(document_id).or_default();
-            if break_coalescing {
-                entry.tree.break_coalescing();
-                entry.seal_merge();
-            }
             let prev_depth = entry.tree.undo_depth();
             let delta_start = EditDelta::capture_before(buffer, start, end).ok();
-            let tx = EditTransaction::single(buffer.revision(), start, end, replacement);
-            let mut reset_history = false;
-            match entry.tree.apply(buffer, tx) {
-                Ok(()) => {}
-                Err(BufferError::StaleHistory) => {
-                    let mut fresh = UndoTree::new();
-                    let retry_tx =
-                        EditTransaction::single(buffer.revision(), start, end, replacement);
-                    fresh
-                        .apply(buffer, retry_tx)
-                        .map_err(|error| format!("document edit was rejected: {error}"))?;
-                    entry.tree = fresh;
-                    reset_history = true;
-                }
-                Err(error) => return Err(format!("document edit was rejected: {error}")),
-            }
+            let reset_history =
+                entry.apply_single_to_buffer(buffer, start, end, replacement, policy)?;
             let next_offset = final_cursor_override
                 .unwrap_or(edit_new_end)
                 .min(buffer.len());
@@ -190,6 +211,8 @@ impl KodeWorkbench {
                     deltas,
                     before_views,
                     after_views,
+                    before_mc: None,
+                    after_mc: None,
                 },
             );
         }
@@ -445,28 +468,10 @@ impl KodeWorkbench {
     }
 }
 
-/// Computes the 0-based inclusive line range targeted by a line-move command.
-fn active_line_range(buffer: &TextBuffer, state: super::cursor::ViewCursorState) -> (u64, u64) {
-    let Some((sel_start, sel_end)) = state.selection_range() else {
-        let line = buffer
-            .offset_to_line_col(ByteOffset(state.offset))
-            .map_or(0, |pos| pos.line);
-        return (line, line);
-    };
-    let start_line = buffer
-        .offset_to_line_col(ByteOffset(sel_start))
-        .map_or(0, |pos| pos.line);
-    let end_pos = buffer.offset_to_line_col(ByteOffset(sel_end)).ok();
-    let end_line = match end_pos {
-        Some(pos) if pos.line > start_line && pos.byte_column == 0 => pos.line - 1,
-        Some(pos) => pos.line,
-        None => start_line,
-    };
-    (start_line, end_line)
-}
-
 #[cfg(test)]
 mod a1_tests;
+#[cfg(test)]
+mod dd06_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

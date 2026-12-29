@@ -75,7 +75,6 @@ const VK_B: u32 = 0x42;
 const VK_J: u32 = 0x4A;
 const VK_S: u32 = 0x53;
 const VK_OEM_COMMA: u32 = 0xBC;
-const DEFAULT_TAB_SPACES: u8 = 4;
 /// Applies platform event to workbench state and returns whether re-emit is required.
 pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &PlatformEvent) -> bool {
     if matches!(
@@ -344,17 +343,12 @@ fn handle_enter(state: &mut WorkbenchState) -> bool {
     }
 }
 
-/// Inserts tab indentation spaces inside the visible active Editor document.
-fn handle_tab(state: &mut WorkbenchState) -> bool {
+/// Indents (`shift == false`) or outdents (`shift == true`) inside the visible active Editor.
+fn handle_tab(state: &mut WorkbenchState, shift: bool) -> bool {
     let diff = diff_toolbar_active(state);
     state.shell.reconcile_active_input_with_diff(diff);
     if !editor_owns_input(state) {
         return false;
     }
-    let tab_spaces = match state.shell.settings.tab_size {
-        2 => 2,
-        8 => 8,
-        _ => DEFAULT_TAB_SPACES,
-    };
-    with_notice(state, |c| c.insert_tab_at_cursor(tab_spaces))
+    editor::handle_editor_tab(state, shift)
 }

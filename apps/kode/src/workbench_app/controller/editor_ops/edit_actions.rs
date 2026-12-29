@@ -8,12 +8,11 @@
 
 use kode_buffer::ByteOffset;
 use kode_editor::edit_core::{
-    CaseTransform, all_occurrence_ranges, ensure_final_newline, next_occurrence_range,
-    surround_selection_with_delimiter, toggle_block_comment, transform_case,
+    CaseTransform, ensure_final_newline, surround_selection_with_delimiter, toggle_block_comment,
+    transform_case,
 };
-use kode_editor::editing_helpers::{find_matching_bracket, word_bounds_at};
+use kode_editor::editing_helpers::find_matching_bracket;
 use kode_editor::idea_ops::{SortLinesOptions, join_lines, sort_lines, trim_trailing_whitespace};
-use kode_editor::multicursor::MAX_MULTI_CURSORS;
 
 use super::super::KodeWorkbench;
 use super::super::cursor::line_end_offset;
@@ -23,6 +22,28 @@ use super::history::minimal_byte_diff;
 const MAX_EDIT_ACTION_DOC_BYTES: u64 = 2 * 1024 * 1024;
 
 impl KodeWorkbench {
+    /// Returns the active document UTF-8 text (bounded by `MAX_LINE_MOVE_BYTES`) for Ex `:s`.
+    pub(crate) fn active_buffer_text(&self) -> Result<String, String> {
+        let tab = self
+            .active_tab()
+            .ok_or_else(|| "no active document".to_owned())?;
+        if tab.buffer().len() > super::MAX_LINE_MOVE_BYTES {
+            return Err("file exceeds 1 MiB Ex substitute limit".to_owned());
+        }
+        tab.buffer()
+            .read_text()
+            .map_err(|error| format!("failed to read active buffer: {error}"))
+    }
+
+    /// Returns the 1-based cursor line index used by Ex commands (`:s`, `:<line>`).
+    pub(crate) const fn cursor_line_1based(&self) -> usize {
+        if self.cursor_line == 0 {
+            1
+        } else {
+            self.cursor_line as usize
+        }
+    }
+
     /// Toggles language block comments around the active selection (`Shift+Alt+A`).
     pub(crate) fn toggle_block_comment_active(&mut self) -> Result<(), String> {
         let (doc, start, end, lang) = self.read_bounded_doc_and_selection()?;
@@ -70,69 +91,30 @@ impl KodeWorkbench {
         Ok(true)
     }
 
-    /// Selects the current word (if empty) or adds the next occurrence (`Ctrl+D` multi-cursor).
+    /// Selects the current word (if empty) or adds the next occurrence (`Ctrl+D` multi-cursor)
+    /// using the authoritative `SelectionSet`.
+    #[cfg(test)]
     pub(crate) fn add_next_occurrence_active(
         &mut self,
         extra_carets: &mut Vec<u64>,
     ) -> Result<bool, String> {
-        let (doc, start, end, _) = self.read_bounded_doc_and_selection()?;
-        if start == end {
-            let (ws, we) = word_bounds_at(&doc, start);
-            if ws < we {
-                self.select_byte_range(ws as u64, we as u64);
-                return Ok(true);
-            }
-            return Ok(false);
-        }
-        let needle = &doc[start..end];
-        let search_after = extra_carets
-            .iter()
-            .copied()
-            .max()
-            .map_or(end, |off| (off as usize).max(end));
-        let Some((ns, ne)) = next_occurrence_range(&doc, needle, search_after) else {
-            return Ok(false);
-        };
-        let candidate = ne as u64;
-        if candidate == end as u64 || extra_carets.contains(&candidate) {
-            return Ok(false);
-        }
-        if extra_carets.len() + 1 < MAX_MULTI_CURSORS {
-            extra_carets.push(candidate);
-            extra_carets.sort_unstable();
-            extra_carets.dedup();
-            let _ = ns;
-            return Ok(true);
-        }
-        Ok(false)
+        self.ensure_active_selection_set(extra_carets, &[]);
+        let (added, proj) = self.add_next_occurrence_mc()?;
+        *extra_carets = proj.extra_carets;
+        Ok(added)
     }
 
-    /// Selects every occurrence of the active selection or word under caret (`Ctrl+Shift+L`).
+    /// Selects every occurrence of the active selection or word under caret (`Ctrl+Shift+L`)
+    /// using the authoritative `SelectionSet`.
+    #[cfg(test)]
     pub(crate) fn select_all_occurrences_active(
         &mut self,
         extra_carets: &mut Vec<u64>,
     ) -> Result<usize, String> {
-        let (doc, start, end, _) = self.read_bounded_doc_and_selection()?;
-        let (s, e) = if start < end {
-            (start, end)
-        } else {
-            word_bounds_at(&doc, start)
-        };
-        if s >= e {
-            return Ok(0);
-        }
-        let needle = &doc[s..e];
-        let matches = all_occurrence_ranges(&doc, needle, MAX_MULTI_CURSORS);
-        if matches.is_empty() {
-            return Ok(0);
-        }
-        let (first_s, first_e) = matches[0];
-        self.select_byte_range(first_s as u64, first_e as u64);
-        extra_carets.clear();
-        for &(_, me) in &matches[1..] {
-            extra_carets.push(me as u64);
-        }
-        Ok(matches.len())
+        self.ensure_active_selection_set(extra_carets, &[]);
+        let (count, proj) = self.select_all_occurrences_mc()?;
+        *extra_carets = proj.extra_carets;
+        Ok(count)
     }
 
     /// Joins the selected lines (or current + next line) in one undo step.
@@ -348,7 +330,7 @@ mod tests {
             wb.add_next_occurrence_active(&mut extras)
                 .unwrap_or_else(|e| panic!("{e}"))
         );
-        assert_eq!(extras, vec![11]);
+        assert_eq!(extras, vec![3]);
         assert_eq!(
             wb.select_all_occurrences_active(&mut extras)
                 .unwrap_or_else(|e| panic!("{e}")),

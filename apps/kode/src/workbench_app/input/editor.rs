@@ -4,14 +4,21 @@
 //! Daily editor keybindings, clipboard bridge, inline find bar, Git log filter, and auto-save.
 
 mod clipboard;
+pub(super) mod edit_entry;
 mod find_replace;
 mod find_replace_apply;
 pub(super) mod hover;
 pub(crate) mod ime_clipboard_wire;
 mod p7_keys;
 pub(super) mod pointer;
+mod word_select;
 
 pub(super) use self::clipboard::{handle_clipboard_text, handle_clipboard_write_result};
+pub(crate) use self::edit_entry::{
+    LineEdgeMove, handle_editor_backspace, handle_editor_enter, handle_editor_line_edge,
+    handle_editor_nav, handle_editor_tab, handle_editor_text_char,
+};
+pub(super) use self::edit_entry::{handle_focus_lost_auto_save, handle_prompt_key_down};
 #[allow(
     unused_imports,
     reason = "Public-crate Wave 7B Find & Replace hooks wired by Integration Owner"
@@ -100,9 +107,7 @@ pub(super) fn handle_editor_key(
         return handle_shift_nav(state, virtual_key);
     }
     if exact_mods == 0 && virtual_key == VK_DELETE && editor_owns_input(state) {
-        return Some(with_notice(state, |c| {
-            c.delete_forward_at_cursor().map(|_| ())
-        }));
+        return Some(edit_entry::handle_editor_delete(state));
     }
     if exact_mods == 0
         && virtual_key == VK_F3
@@ -140,9 +145,31 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
         VK_D if editor_owns_input(state) => Some(p7_keys::handle_ctrl_d(state)),
         VK_OEM_2 if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('/');
+            if edit_entry::has_multi_cursors(state) {
+                return Some(edit_entry::dispatch_multicursor_command(
+                    state,
+                    kode_editor::multicursor::MultiCursorCommand::ToggleLineComment,
+                    edit_entry::McDispatchFlags::LITERAL_ATOMIC,
+                ));
+            }
             Some(with_notice(state, |c| {
                 c.toggle_line_comment_active().map(|_| ())
             }))
+        }
+        0xDB if editor_owns_input(state) => Some(edit_entry::handle_indent_chord(state, true)),
+        0xDD if editor_owns_input(state) => Some(edit_entry::handle_indent_chord(state, false)),
+        0x55 if editor_owns_input(state) => {
+            state.shell.suppress_ctrl_char = Some('u');
+            let undone = state
+                .controller
+                .try_borrow_mut()
+                .ok()
+                .and_then(|mut c| c.undo_cursor_mc_tuple());
+            if let Some(proj) = undone {
+                edit_entry::sync_mc_projection(state, proj);
+                return Some(true);
+            }
+            Some(false)
         }
         VK_N => {
             state.shell.suppress_ctrl_char = Some('n');
@@ -198,7 +225,20 @@ fn handle_clipboard_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Op
         }
         VK_C if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('c');
-            if let Some((text, _)) = ime_clipboard_wire::smart_copy_or_cut(state, false) {
+            let mc_text = if edit_entry::has_multi_cursors(state) {
+                state
+                    .controller
+                    .try_borrow()
+                    .ok()
+                    .and_then(|c| c.copy_multicursor_text())
+            } else {
+                None
+            };
+            if let Some(text) = mc_text {
+                state
+                    .pending_commands
+                    .push(PlatformCommand::SetClipboardText { text });
+            } else if let Some((text, _)) = ime_clipboard_wire::smart_copy_or_cut(state, false) {
                 state
                     .pending_commands
                     .push(PlatformCommand::SetClipboardText { text });
@@ -233,22 +273,17 @@ fn handle_clipboard_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Op
     }
 }
 
-/// Extends editor selection on Shift+Arrow and exact line-edge Shift+Home/End.
+/// Extends editor selection on Shift+Arrow and Smart-Home/visual-End Shift+Home/End.
 fn handle_shift_nav(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {
-    let Ok(mut controller) = state.controller.try_borrow_mut() else {
-        return Some(false);
-    };
     match virtual_key {
-        VK_UP => controller.extend_cursor_selection(-1, 0),
-        VK_DOWN => controller.extend_cursor_selection(1, 0),
-        VK_LEFT => controller.extend_cursor_selection(0, -1),
-        VK_RIGHT => controller.extend_cursor_selection(0, 1),
-        VK_HOME => controller.extend_cursor_column_edge(false),
-        VK_END => controller.extend_cursor_column_edge(true),
-        _ => return None,
+        VK_UP => Some(handle_editor_nav(state, -1, 0, true)),
+        VK_DOWN => Some(handle_editor_nav(state, 1, 0, true)),
+        VK_LEFT => Some(handle_editor_nav(state, 0, -1, true)),
+        VK_RIGHT => Some(handle_editor_nav(state, 0, 1, true)),
+        VK_HOME => Some(handle_editor_line_edge(state, LineEdgeMove::ExtendHome)),
+        VK_END => Some(handle_editor_line_edge(state, LineEdgeMove::ExtendEnd)),
+        _ => None,
     }
-    state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
-    Some(true)
 }
 
 /// Handles text input for the inline editor Find & Replace bar and Git Log filter input.
@@ -351,57 +386,6 @@ fn run_find(state: &mut WorkbenchState, direction: SearchDirection) -> bool {
     true
 }
 
-/// Triggers silent file-backed auto-save when the window loses focus and `files.autoSave` is on.
-pub(super) fn handle_focus_lost_auto_save(state: &mut WorkbenchState) {
-    if !state.shell.settings.auto_save {
-        return;
-    }
-    if let Ok(mut controller) = state.controller.try_borrow_mut() {
-        let _ = controller.auto_save_dirty_file_backed();
-    }
-}
-
-/// Inserts a newline using language-aware indentation matching `settings.tab_size`.
-#[allow(
-    dead_code,
-    reason = "Called by input.rs handle_enter once Integration Owner wires auto-indent"
-)]
-pub(crate) fn handle_editor_enter(state: &mut WorkbenchState) -> bool {
-    let tab_width = match state.shell.settings.tab_size {
-        2 => 2,
-        8 => 8,
-        _ => 4,
-    };
-    with_notice(state, |c| c.insert_newline_auto_indent(tab_width))
-}
-mod word_select;
-/// Inserts committed editor text atomically across primary and secondary carets.
-///
-/// Bracket auto-close and skip-over are strictly disabled while `ime_composing` is true.
-pub(crate) fn handle_editor_text_char(
-    state: &mut WorkbenchState,
-    text: &str,
-    ime_composing: bool,
-) -> bool {
-    if !state.shell.w6.editor_extra_carets.is_empty() && !text.is_empty() {
-        return super::ime_area::handle_multi_cursor_commit(state, text);
-    }
-    let mut chars = text.chars();
-    let changed = if let (Some(ch), None) = (chars.next(), chars.next())
-        && !ch.is_control()
-    {
-        with_notice(state, |c| {
-            c.insert_char_with_pairs(ch, ime_composing).map(|_| ())
-        })
-    } else {
-        with_notice(state, |c| c.replace_selection_or_insert(text))
-    };
-    if changed {
-        crate::workbench_app::messages::search_quick_open::record_current_edit_location(state);
-    }
-    changed
-}
-
 /// Forwards encoded VT key sequences to the active terminal PTY session.
 pub(super) fn route_terminal_key(
     state: &mut WorkbenchState,
@@ -446,44 +430,4 @@ fn open_find_with_selection(state: &mut WorkbenchState, replace_open: bool) {
     find.sync_to_w6(state);
     state.shell.w6.find_replace = find;
     state.shell.active_input = ActiveInput::EditorFind;
-}
-
-/// Handles Escape, Backspace, and Enter inside the inline New File / New Folder prompt.
-pub(super) fn handle_prompt_key_down(state: &mut WorkbenchState, virtual_key: u32) -> bool {
-    match virtual_key {
-        VK_ESCAPE => {
-            state.shell.new_entry_prompt = None;
-            true
-        }
-        VK_BACK => {
-            if let Some(prompt) = state.shell.new_entry_prompt.as_mut() {
-                prompt.error = None;
-                return prompt.input.pop().is_some();
-            }
-            false
-        }
-        VK_RETURN => {
-            let Some(prompt) = state.shell.new_entry_prompt.clone() else {
-                return false;
-            };
-            let result = state
-                .controller
-                .try_borrow_mut()
-                .map_err(|_| "workbench controller is already borrowed".to_string())
-                .and_then(|mut c| c.create_entry(&prompt.base_dir, &prompt.input, prompt.is_dir));
-            match result {
-                Ok(_) => {
-                    state.shell.new_entry_prompt = None;
-                    state.shell.active_input = ActiveInput::Editor;
-                }
-                Err(error) => {
-                    if let Some(active) = state.shell.new_entry_prompt.as_mut() {
-                        active.error = Some(error);
-                    }
-                }
-            }
-            true
-        }
-        _ => false,
-    }
 }

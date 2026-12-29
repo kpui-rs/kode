@@ -65,19 +65,40 @@ pub(crate) fn compute_ime_cursor_area(
     line_number: u64,
     cursor_in_slice: usize,
 ) -> Option<Rect<Px>> {
-    for seg_idx in 0..MAX_WRAP_SEGMENTS_PER_LINE {
-        let row_key = kode_editor::visual_row_node_key(EDITOR_LINES_KEY, line_number, seg_idx);
-        if let Some(rect) =
-            ctx.text_caret_rect(LocalNodeKey::semantic(row_key.child(4)), cursor_in_slice)
-        {
-            return Some(rect);
-        }
-        if let Some(bounds) = ctx.node_bounds(LocalNodeKey::semantic(row_key.child(5))) {
-            return Some(bounds);
+    compute_ime_cursor_area_for_segment(ctx, line_number, 0, cursor_in_slice)
+}
+
+/// Computes the window-logical caret rectangle inside a specific visual soft-wrap segment.
+///
+/// Resolves `seg_idx` directly against `kode_editor::visual_row_node_key(EDITOR_LINES_KEY,
+/// line_number, seg_idx)` so soft-wrapped lines with `seg_idx > 0` anchor the IME candidate
+/// window to the continuation row rather than segment 0.
+pub(crate) fn compute_ime_cursor_area_for_segment(
+    ctx: &EventCtx<'_>,
+    line_number: u64,
+    seg_idx: u16,
+    cursor_in_segment: usize,
+) -> Option<Rect<Px>> {
+    let row_key = kode_editor::visual_row_node_key(EDITOR_LINES_KEY, line_number, seg_idx);
+    if let Some(rect) =
+        ctx.text_caret_rect(LocalNodeKey::semantic(row_key.child(4)), cursor_in_segment)
+    {
+        return Some(rect);
+    }
+    if let Some(bounds) = ctx.node_bounds(LocalNodeKey::semantic(row_key.child(5))) {
+        return Some(bounds);
+    }
+    if seg_idx > 0 {
+        // Fallback probe across earlier/later segments if the exact node was clipped.
+        for probe in 0..MAX_WRAP_SEGMENTS_PER_LINE {
+            let probe_key = kode_editor::visual_row_node_key(EDITOR_LINES_KEY, line_number, probe);
+            if let Some(bounds) = ctx.node_bounds(LocalNodeKey::semantic(probe_key.child(5))) {
+                return Some(bounds);
+            }
         }
     }
     let row_key = EDITOR_LINES_KEY.child(ROW_KEY_BASE.saturating_add(line_number));
-    ctx.text_caret_rect(LocalNodeKey::semantic(row_key.child(4)), cursor_in_slice)
+    ctx.text_caret_rect(LocalNodeKey::semantic(row_key.child(4)), cursor_in_segment)
         .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(row_key.child(5))))
         .or_else(|| ctx.node_bounds(LocalNodeKey::semantic(row_key.child(3))))
 }
@@ -137,13 +158,24 @@ fn hit_within_row(
 
 /// Converts a resolved `EditorPointerTarget` into an authoritative document byte offset.
 ///
-/// Uses `RowXLayout` (`controller.row_byte_at_x`) when shaped `text_hit_test` is unavailable so
-/// CJK double-width characters, 4-column tabs, and soft-wrapped segments use half-cell affinity.
+/// Accounts for soft-wrapped segment bases (`seg_idx > 0`) and segment-end clicks when
+/// `word_wrap` is enabled, and falls back to `visual_col_to_doc_byte` / `RowXLayout` when
+/// shaped `text_hit_test` is unavailable.
 pub(crate) fn resolve_doc_byte(
     state: &crate::workbench_app::messages::WorkbenchState,
     target: EditorPointerTarget,
 ) -> Option<u64> {
     let controller = state.controller.try_borrow().ok()?;
+    let wrap_cols = state.shell.settings.word_wrap.then(|| {
+        crate::workbench_app::emit::editor_columns_for(
+            state.shell.viewport_width,
+            crate::workbench_app::shell_state::SideDockVisibility {
+                left: state.shell.left.open,
+                right: state.shell.right.open,
+            },
+        )
+    });
+    let tab_width = usize::from(state.shell.settings.tab_size.max(1));
     match target {
         EditorPointerTarget::Outside => None,
         EditorPointerTarget::Gutter { line_number } => controller
@@ -156,50 +188,118 @@ pub(crate) fn resolve_doc_byte(
             seg_idx,
         } => {
             let (start, end) = controller.line_byte_range_for_view(line_number)?;
-            let scroll_base = controller.line_scroll_byte_offset(line_number).unwrap_or(0);
-            match byte_in_line {
-                Some(usize::MAX) => Some(end),
-                Some(rel) => {
-                    let src_rel = unmap_selected_dot_offset(
-                        &controller,
-                        line_number,
-                        start,
-                        end,
-                        scroll_base,
-                        rel,
-                    );
-                    Some(
-                        start
-                            .saturating_add(scroll_base as u64)
-                            .saturating_add(src_rel as u64)
-                            .min(end),
-                    )
-                }
-                None => {
-                    if let Some(rel_x) = rel_x_px {
-                        let wrap_cols = state.shell.settings.word_wrap.then(|| {
-                            crate::workbench_app::emit::editor_columns_for(
-                                state.shell.viewport_width,
-                                crate::workbench_app::shell_state::SideDockVisibility {
-                                    left: state.shell.left.open,
-                                    right: state.shell.right.open,
-                                },
-                            )
-                        });
-                        let metrics = controller.editor_row_metrics(wrap_cols);
-                        if let Some(rel) = controller.row_byte_at_x(
-                            line_number,
-                            usize::from(seg_idx),
-                            rel_x,
-                            metrics,
-                        ) {
-                            // Fallback `row_byte_at_x` already includes the horizontal scroll slice.
-                            return Some(start.saturating_add(rel as u64).min(end));
-                        }
-                    }
-                    Some(start)
+            if let Some(cols) = wrap_cols {
+                return Some(resolve_wrapped_doc_byte(
+                    &controller,
+                    line_number,
+                    start,
+                    end,
+                    cols,
+                    tab_width,
+                    seg_idx,
+                    byte_in_line,
+                    rel_x_px,
+                ));
+            }
+            resolve_unwrapped_doc_byte(
+                &controller,
+                line_number,
+                start,
+                end,
+                seg_idx,
+                byte_in_line,
+                rel_x_px,
+            )
+        }
+    }
+}
+
+/// Resolves a hit-test inside a soft-wrapped visual segment (`seg_idx >= 0`).
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Direct field unpacking avoids allocating an intermediate hit struct on pointer moves"
+)]
+fn resolve_wrapped_doc_byte(
+    controller: &crate::workbench_app::controller::KodeWorkbench,
+    line_number: u64,
+    start: u64,
+    end: u64,
+    cols: usize,
+    tab_width: usize,
+    seg_idx: u16,
+    byte_in_line: Option<usize>,
+    rel_x_px: Option<f64>,
+) -> u64 {
+    let line_text = controller
+        .line_text_for_view(line_number)
+        .unwrap_or_default();
+    let breaks = kode_editor::view::word_wrap::compute_word_wrap_breaks(
+        &line_text,
+        cols.max(1),
+        tab_width,
+    );
+    let seg_range = breaks.range_of_seg(usize::from(seg_idx), line_text.len());
+    let rel_in_line = match byte_in_line {
+        Some(usize::MAX) => seg_range.end,
+        Some(rel) => kode_editor::view::word_wrap::visual_to_doc_byte(
+            &line_text,
+            &breaks,
+            usize::from(seg_idx),
+            rel,
+        ),
+        None => {
+            if let Some(rel_x) = rel_x_px {
+                let metrics = controller.editor_row_metrics(Some(cols));
+                let cell_w = metrics.cell_width_px.max(1.0);
+                let target_col = (rel_x.max(0.0) / cell_w).round() as usize;
+                kode_editor::view::word_wrap::visual_col_to_doc_byte(
+                    &line_text,
+                    &breaks,
+                    usize::from(seg_idx),
+                    target_col,
+                    tab_width,
+                )
+            } else {
+                seg_range.start
+            }
+        }
+    };
+    start.saturating_add(rel_in_line as u64).min(end)
+}
+
+/// Resolves a hit-test inside an unwrapped horizontally scrolled line.
+fn resolve_unwrapped_doc_byte(
+    controller: &crate::workbench_app::controller::KodeWorkbench,
+    line_number: u64,
+    start: u64,
+    end: u64,
+    seg_idx: u16,
+    byte_in_line: Option<usize>,
+    rel_x_px: Option<f64>,
+) -> Option<u64> {
+    let scroll_base = controller.line_scroll_byte_offset(line_number).unwrap_or(0);
+    match byte_in_line {
+        Some(usize::MAX) => Some(end),
+        Some(rel) => {
+            let src_rel =
+                unmap_selected_dot_offset(controller, line_number, start, end, scroll_base, rel);
+            Some(
+                start
+                    .saturating_add(scroll_base as u64)
+                    .saturating_add(src_rel as u64)
+                    .min(end),
+            )
+        }
+        None => {
+            if let Some(rel_x) = rel_x_px {
+                let metrics = controller.editor_row_metrics(None);
+                if let Some(rel) =
+                    controller.row_byte_at_x(line_number, usize::from(seg_idx), rel_x, metrics)
+                {
+                    return Some(start.saturating_add(rel as u64).min(end));
                 }
             }
+            Some(start)
         }
     }
 }
@@ -235,4 +335,70 @@ fn unmap_selected_dot_offset(
         disp_rel,
         &[(local_s, local_e)],
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::fs;
+    use std::rc::Rc;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use kpui::prelude::WindowId;
+
+    use crate::workbench_app::controller::KodeWorkbench;
+    use crate::workbench_app::messages::WorkbenchState;
+
+    #[test]
+    fn dd06_word_wrap_resolve_doc_byte_handles_seg_idx_gt_0_and_segment_end() {
+        let long = format!("{} {} {}", "alpha".repeat(12), "beta".repeat(12), "gamma".repeat(12));
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("kode-dd06-hit-{nanos}"));
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        fs::write(dir.join("doc.txt"), &long).unwrap_or_else(|e| panic!("write: {e}"));
+        let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+        wb.open_file("doc.txt").unwrap_or_else(|e| panic!("open: {e}"));
+        let win = WindowId::new(1, std::num::NonZeroU32::new(1).unwrap_or_else(|| panic!("nz")));
+        let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), win);
+        state.shell.settings.word_wrap = true;
+        state.shell.viewport_width = 640.0;
+
+        let cols = crate::workbench_app::emit::editor_columns_for(
+            state.shell.viewport_width,
+            crate::workbench_app::shell_state::SideDockVisibility {
+                left: state.shell.left.open,
+                right: state.shell.right.open,
+            },
+        );
+        let breaks = kode_editor::view::word_wrap::compute_word_wrap_breaks(&long, cols, 4);
+        assert!(breaks.rows() >= 2);
+        let seg0 = breaks.range_of_seg(0, long.len());
+        let seg1 = breaks.range_of_seg(1, long.len());
+
+        let hit_seg1 = resolve_doc_byte(
+            &state,
+            EditorPointerTarget::CodeLine {
+                line_number: 1,
+                byte_in_line: Some(2),
+                rel_x_px: Some(16.0),
+                seg_idx: 1,
+            },
+        );
+        assert_eq!(hit_seg1, Some((seg1.start + 2) as u64));
+
+        let hit_seg0_end = resolve_doc_byte(
+            &state,
+            EditorPointerTarget::CodeLine {
+                line_number: 1,
+                byte_in_line: Some(usize::MAX),
+                rel_x_px: Some(900.0),
+                seg_idx: 0,
+            },
+        );
+        assert_eq!(hit_seg0_end, Some(seg0.end as u64));
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

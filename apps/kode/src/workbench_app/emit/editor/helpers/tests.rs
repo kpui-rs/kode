@@ -96,7 +96,7 @@ fn wrap_line_window_wraps_long_unicode_lines_and_remaps_spans() {
     assert!(wrapped.len() >= 3);
     let joined: String = wrapped.iter().map(|(s, _)| *s).collect();
     assert_eq!(joined, text);
-    assert_eq!(wrapped[0].0, "fn 你");
+    assert_eq!(wrapped[0].0, "fn ");
     assert_eq!(
         wrapped[0].1,
         vec![SyntaxSpanView {
@@ -105,6 +105,8 @@ fn wrap_line_window_wraps_long_unicode_lines_and_remaps_spans() {
             kind: SyntaxKind::Keyword
         }]
     );
+    // Display-cell width ensures wide CJK characters never overflow max_cols by 2x.
+    assert_eq!(wrapped[1].0, "你好");
     let styles = dummy_styles();
     for (seg, seg_spans) in &wrapped {
         assert!(paint_spans(seg, seg_spans, &styles).is_some());

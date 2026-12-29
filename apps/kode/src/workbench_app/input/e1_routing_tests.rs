@@ -258,7 +258,7 @@ fn idea_editor_and_search_shortcuts_audit() {
     assert!(state.shell.w6.quick_open.open);
     assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
 
-    // Ctrl+D duplicates, Ctrl+Y deletes, Ctrl+Z undo, Ctrl+Shift+Z redo.
+    // Ctrl+D selects word (whole_word) and adds next occurrence; Ctrl+Shift+D duplicates line.
     if let Ok(mut c) = state.controller.try_borrow_mut() {
         c.jump_to_line_col(0, 0);
     }
@@ -266,6 +266,22 @@ fn idea_editor_and_search_shortcuts_audit() {
     assert!(handle_platform_event(
         &mut state,
         &key_down(VK_D, MOD_CONTROL)
+    ));
+    let selected = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|c| c.active_selected_text());
+    assert_eq!(selected.as_deref(), Some("alpha"));
+    assert!(handle_platform_event(
+        &mut state,
+        &key_down(VK_D, MOD_CONTROL)
+    ));
+    assert_eq!(state.shell.w6.multi_cursor_count, 2);
+    assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
+    assert!(handle_platform_event(
+        &mut state,
+        &key_down(VK_D, MOD_CONTROL | MOD_SHIFT)
     ));
     let after_dup = buffer_text(&state);
     assert_ne!(after_dup, before);

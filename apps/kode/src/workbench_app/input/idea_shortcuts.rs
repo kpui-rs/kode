@@ -3,7 +3,7 @@
 
 //! Canonical `IntelliJ` IDEA default Windows workbench shortcuts (`kode/10` section 4.4).
 
-use super::{MOD_ALT, MOD_CONTROL, MOD_META, MOD_SHIFT, VK_ESCAPE, with_notice};
+use super::{MOD_ALT, MOD_CONTROL, MOD_META, MOD_SHIFT, VK_ESCAPE};
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::{ActiveInput, PanelId};
 
@@ -78,16 +78,23 @@ fn handle_alt_tool_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> Opt
         VK_7 => Some(toggle_right_panel(state, PanelId::Outline)),
         VK_F12 => Some(toggle_bottom_panel(state, PanelId::Terminal)),
         VK_J if super::filter::editor_owns_input(state) => {
-            let mut added = false;
-            let _ = with_notice(state, |c| {
-                if c.select_next_occurrence()?.is_some() {
-                    added = true;
+            let extra_c = state.shell.w6.editor_extra_carets.clone();
+            let extra_s = state.shell.w6.editor_extra_selections.clone();
+            let res = state
+                .controller
+                .try_borrow_mut()
+                .map_err(|_| "editor busy".to_string())
+                .and_then(|mut c| {
+                    c.ensure_active_selection_set(&extra_c, &extra_s);
+                    c.add_next_occurrence_mc_tuple()
+                });
+            match res {
+                Ok((_, proj)) => {
+                    super::editor::edit_entry::sync_mc_projection(state, proj);
                 }
-                Ok(())
-            });
-            if added {
-                state.shell.w6.multi_cursor_count =
-                    state.shell.w6.multi_cursor_count.max(1).saturating_add(1);
+                Err(error) => {
+                    state.shell.notice = Some(error);
+                }
             }
             Some(true)
         }

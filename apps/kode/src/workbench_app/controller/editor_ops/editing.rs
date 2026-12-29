@@ -3,11 +3,13 @@
 
 //! Daily editing helpers: auto-indent, bracket pairs/skip-over, line comments, `Ctrl+D`, brackets.
 
-use kode_buffer::{ByteOffset, SearchDirection};
+#[cfg(test)]
+use kode_buffer::SearchDirection;
+use kode_buffer::ByteOffset;
 use kode_editor::Language;
 use kode_editor::editing_helpers::{
-    auto_indent_after_newline, closing_pair_for, comment_prefix_for, find_matching_bracket,
-    toggle_line_comments,
+    AutoPairDecision, auto_indent_after_newline, comment_prefix_for, find_matching_bracket,
+    inside_empty_pair, newline_between_brackets, plan_pair_insert, toggle_line_comments,
 };
 
 use super::super::super::util::floor_utf8_boundary;
@@ -30,13 +32,15 @@ pub(crate) enum CharInsertOutcome {
 }
 
 impl KodeWorkbench {
-    /// Inserts a newline inheriting and extending indentation via `auto_indent_after_newline`.
+    /// Inserts a newline inheriting and extending indentation, and splits `{|}`, `(|)`, and `[|]`
+    /// into 3 indented lines while preserving the active buffer's `LineEnding` (`LF` / `CRLF`).
     pub(crate) fn insert_newline_auto_indent(&mut self, tab_width: usize) -> Result<(), String> {
-        let (start, end, replacement) = {
+        let (start, end, replacement, caret_override) = {
             let tab = self
                 .active_tab()
                 .ok_or_else(|| "no active document accepts text input".to_string())?;
             let buffer = tab.buffer();
+            let line_ending = buffer.metadata().line_ending();
             let state = self.active_view_state();
             let (start, end) = state
                 .selection_range()
@@ -48,102 +52,219 @@ impl KodeWorkbench {
                 .line_to_offset(pos.line)
                 .map_err(|error| format!("line start lookup failed: {error}"))?
                 .0;
-            let bytes = buffer
+            let line_end = line_end_offset(buffer, pos.line, line_start);
+            let before_bytes = buffer
                 .read_range(ByteOffset(line_start), ByteOffset(start))
                 .map_err(|error| format!("line prefix read failed: {error}"))?;
-            let prefix = String::from_utf8(bytes).unwrap_or_default();
+            let prefix = String::from_utf8(before_bytes).unwrap_or_default();
+            let use_tabs = super::detect_buffer_uses_tabs(&prefix);
+            if start == end {
+                let after_end = line_end.min(end.saturating_add(4096));
+                let after_bytes = buffer
+                    .read_range(ByteOffset(end), ByteOffset(after_end))
+                    .unwrap_or_default();
+                let suffix = String::from_utf8(after_bytes).unwrap_or_default();
+                if let Some((split, caret_rel)) =
+                    newline_between_brackets(&prefix, &suffix, tab_width.max(1), use_tabs, line_ending)
+                {
+                    let caret = start.saturating_add(caret_rel as u64);
+                    return self.apply_tracked_edit_with_cursor(
+                        ByteOffset(start),
+                        ByteOffset(end),
+                        &split,
+                        true,
+                        Some(caret),
+                    );
+                }
+            }
             let indent = auto_indent_after_newline(&prefix, tab_width);
-            let mut replacement = String::with_capacity(1 + indent.len());
-            replacement.push('\n');
+            let eol = line_ending.as_str();
+            let mut replacement = String::with_capacity(eol.len() + indent.len());
+            replacement.push_str(eol);
             replacement.push_str(&indent);
-            (ByteOffset(start), ByteOffset(end), replacement)
+            (ByteOffset(start), ByteOffset(end), replacement, None)
         };
-        self.apply_tracked_edit_with_cursor(start, end, &replacement, true, None)
+        self.apply_tracked_edit_with_cursor(start, end, &replacement, true, caret_override)
     }
 
-    /// Inserts one character with bracket auto-close and skip-over.
-    ///
-    /// Strictly disables both auto-closing and skip-over while `ime_composing` is true so
-    /// preedit text and IME commits are never duplicated or swallowed.
-    pub(crate) fn insert_char_with_pairs(
+    /// Inserts committed text from IME as its own non-coalescing Undo step (no auto-pairs).
+    pub(crate) fn replace_selection_or_insert_from_ime(
         &mut self,
-        ch: char,
-        ime_composing: bool,
-    ) -> Result<CharInsertOutcome, String> {
+        text: &str,
+    ) -> Result<(), String> {
         if self.active_tab().is_none() {
             return Err("no active document accepts text input".to_string());
         }
-        if ime_composing {
+        let state = self.active_view_state();
+        let (start, end) = match state.selection_range() {
+            Some((sel_start, sel_end)) => (ByteOffset(sel_start), ByteOffset(sel_end)),
+            None => (ByteOffset(state.offset), ByteOffset(state.offset)),
+        };
+        self.apply_tracked_edit_non_coalescing(start, end, text, None)
+    }
+
+    /// Detects whether the caret sits immediately inside an empty matched pair that Backspace
+    /// should double-delete (honoring Rust single-quote and quote-boundary guards).
+    pub(crate) fn empty_pair_range_at_caret(&self) -> Option<(u64, u64)> {
+        let tab = self.active_tab()?;
+        let buffer = tab.buffer();
+        let state = self.active_view_state();
+        if state.selection_range().is_some() {
+            return None;
+        }
+        let doc_len = buffer.len();
+        let caret = floor_utf8_boundary(buffer, state.offset.min(doc_len))?;
+        if caret == 0 || caret >= doc_len {
+            return None;
+        }
+        let pos = buffer.offset_to_line_col(ByteOffset(caret)).ok()?;
+        let line_start = buffer.line_to_offset(pos.line).ok()?.0;
+        let line_end = line_end_offset(buffer, pos.line, line_start);
+        let win_start = floor_utf8_boundary(buffer, caret.saturating_sub(64).max(line_start))
+            .unwrap_or(line_start);
+        let win_end = floor_utf8_boundary(buffer, caret.saturating_add(64).min(line_end))
+            .unwrap_or(line_end);
+        let bytes = buffer
+            .read_range(ByteOffset(win_start), ByteOffset(win_end))
+            .ok()?;
+        let slice = std::str::from_utf8(&bytes).ok()?;
+        let local_caret = usize::try_from(caret.saturating_sub(win_start)).ok()?;
+        let lang = Language::from_path(tab.display_path());
+        if !inside_empty_pair(lang, slice, local_caret) {
+            return None;
+        }
+        let open = slice[..local_caret].chars().next_back()?;
+        let close = slice[local_caret..].chars().next()?;
+        Some((
+            caret.saturating_sub(open.len_utf8() as u64),
+            caret.saturating_add(close.len_utf8() as u64),
+        ))
+    }
+
+    /// Indents or outdents the active line or selection using explicit `MultiCursorEditOptions`.
+    #[cfg(test)]
+    pub(crate) fn indent_or_outdent_active_lines(
+        &mut self,
+        outdent: bool,
+        opts: &kode_editor::multicursor::MultiCursorEditOptions,
+    ) -> Result<bool, String> {
+        let cmd = if outdent {
+            kode_editor::multicursor::MultiCursorCommand::OutdentTab
+        } else {
+            kode_editor::multicursor::MultiCursorCommand::IndentTab
+        };
+        let _ = self.apply_multicursor_command(&cmd, opts, true)?;
+        Ok(true)
+    }
+
+    /// Reads `(language, prev_char, next_char)` around the active caret for smart-pair checks.
+    fn pair_context_at_caret(&self) -> Option<(Option<Language>, Option<char>, Option<char>)> {
+        let tab = self.active_tab()?;
+        let buffer = tab.buffer();
+        let doc_len = buffer.len();
+        let state = self.active_view_state();
+        let caret = floor_utf8_boundary(buffer, state.offset.min(doc_len)).unwrap_or(0);
+        let prev = if caret > 0 {
+            let p_start = floor_utf8_boundary(buffer, caret.saturating_sub(4)).unwrap_or(0);
+            buffer
+                .read_range(ByteOffset(p_start), ByteOffset(caret))
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok())
+                .and_then(|s| s.chars().next_back())
+        } else {
+            None
+        };
+        let next = if caret < doc_len {
+            let n_end = caret.saturating_add(4).min(doc_len);
+            buffer
+                .read_range(ByteOffset(caret), ByteOffset(n_end))
+                .ok()
+                .and_then(|b| String::from_utf8(b).ok())
+                .and_then(|s| s.chars().next())
+        } else {
+            None
+        };
+        Some((Language::from_path(tab.display_path()), prev, next))
+    }
+
+    /// Inserts one character using `kode_editor::editing_helpers::plan_pair_insert`.
+    ///
+    /// Strictly disables both auto-closing and skip-over while `from_ime` is true and commits
+    /// IME input via `commit_atomic_non_coalescing` so consecutive IME commits never coalesce.
+    pub(crate) fn insert_char_with_pairs(
+        &mut self,
+        ch: char,
+        from_ime: bool,
+    ) -> Result<CharInsertOutcome, String> {
+        let Some((language, prev_char, next_char)) = self.pair_context_at_caret() else {
+            return Err("no active document accepts text input".to_string());
+        };
+        if from_ime {
             let mut buf = [0_u8; 4];
             let s = ch.encode_utf8(&mut buf);
-            self.replace_selection_or_insert(s)?;
+            self.replace_selection_or_insert_from_ime(s)?;
             return Ok(CharInsertOutcome::Inserted);
         }
         let state = self.active_view_state();
         let selection = state.selection_range();
+        let decision = plan_pair_insert(language, ch, selection.is_some(), prev_char, next_char);
 
-        // Skip over an existing matching closing delimiter when caret is collapsed.
-        if selection.is_none() && is_closing_delimiter(ch) {
-            let next_char = self.active_tab().and_then(|tab| {
-                let buffer = tab.buffer();
-                let doc_len = buffer.len();
-                if state.offset >= doc_len {
-                    return None;
-                }
-                let end = state.offset.saturating_add(4).min(doc_len);
-                let bytes = buffer
-                    .read_range(ByteOffset(state.offset), ByteOffset(end))
-                    .ok()?;
-                let text = std::str::from_utf8(&bytes).ok()?;
-                text.chars().next()
-            });
-            if next_char == Some(ch) {
+        match decision {
+            AutoPairDecision::SkipClosing => {
                 self.set_active_cursor_offset(state.offset.saturating_add(ch.len_utf8() as u64));
-                return Ok(CharInsertOutcome::SkippedClosing { ch });
+                Ok(CharInsertOutcome::SkippedClosing { ch })
+            }
+            AutoPairDecision::InsertPair { open, close } => {
+                self.apply_pair_wrap_or_insert(open, close, state.offset, selection)
+            }
+            AutoPairDecision::InsertLiteral => {
+                let mut buf = [0_u8; 4];
+                let s = ch.encode_utf8(&mut buf);
+                self.replace_selection_or_insert(s)?;
+                Ok(CharInsertOutcome::Inserted)
             }
         }
+    }
 
-        if let Some(close) = closing_pair_for(ch) {
-            let (start, end) = selection.unwrap_or((state.offset, state.offset));
-            if let Some((sel_start, sel_end)) = selection {
-                let inner = self.active_selected_text().unwrap_or_default();
-                let mut wrapped =
-                    String::with_capacity(inner.len() + ch.len_utf8() + close.len_utf8());
-                wrapped.push(ch);
-                wrapped.push_str(&inner);
-                wrapped.push(close);
-                let cursor_after =
-                    sel_start.saturating_add(ch.len_utf8() as u64 + inner.len() as u64);
-                self.apply_tracked_edit_with_cursor(
-                    ByteOffset(sel_start),
-                    ByteOffset(sel_end),
-                    &wrapped,
-                    true,
-                    Some(cursor_after),
-                )?;
-                // Preserve inner selection so chained surround (`foo` -> `(` -> `"`) works.
-                let inner_start = sel_start.saturating_add(ch.len_utf8() as u64);
-                self.select_byte_range(inner_start, cursor_after);
-                return Ok(CharInsertOutcome::AutoClosedPair { open: ch, close });
-            }
-            let mut pair = String::with_capacity(ch.len_utf8() + close.len_utf8());
-            pair.push(ch);
-            pair.push(close);
-            let cursor_between = start.saturating_add(ch.len_utf8() as u64);
+    fn apply_pair_wrap_or_insert(
+        &mut self,
+        open: char,
+        close: char,
+        caret: u64,
+        selection: Option<(u64, u64)>,
+    ) -> Result<CharInsertOutcome, String> {
+        if let Some((sel_start, sel_end)) = selection {
+            let inner = self.active_selected_text().unwrap_or_default();
+            let mut wrapped =
+                String::with_capacity(inner.len() + open.len_utf8() + close.len_utf8());
+            wrapped.push(open);
+            wrapped.push_str(&inner);
+            wrapped.push(close);
+            let cursor_after =
+                sel_start.saturating_add(open.len_utf8() as u64 + inner.len() as u64);
             self.apply_tracked_edit_with_cursor(
-                ByteOffset(start),
-                ByteOffset(end),
+                ByteOffset(sel_start),
+                ByteOffset(sel_end),
+                &wrapped,
+                true,
+                Some(cursor_after),
+            )?;
+            let inner_start = sel_start.saturating_add(open.len_utf8() as u64);
+            self.select_byte_range(inner_start, cursor_after);
+        } else {
+            let mut pair = String::with_capacity(open.len_utf8() + close.len_utf8());
+            pair.push(open);
+            pair.push(close);
+            let cursor_between = caret.saturating_add(open.len_utf8() as u64);
+            self.apply_tracked_edit_with_cursor(
+                ByteOffset(caret),
+                ByteOffset(caret),
                 &pair,
                 true,
                 Some(cursor_between),
             )?;
-            return Ok(CharInsertOutcome::AutoClosedPair { open: ch, close });
         }
-
-        let mut buf = [0_u8; 4];
-        let s = ch.encode_utf8(&mut buf);
-        self.replace_selection_or_insert(s)?;
-        Ok(CharInsertOutcome::Inserted)
+        Ok(CharInsertOutcome::AutoClosedPair { open, close })
     }
 
     /// Toggles line comments across the active line or selected line range as one undo step.
@@ -222,6 +343,7 @@ impl KodeWorkbench {
     }
 
     /// `Alt+J`: selects the word at the caret, or jumps selection to the next occurrence.
+    #[cfg(test)]
     pub(crate) fn select_next_occurrence(&mut self) -> Result<Option<(u64, u64)>, String> {
         let state = self.active_view_state();
         let Some((sel_start, sel_end)) = state.selection_range() else {
@@ -244,37 +366,33 @@ impl KodeWorkbench {
         Ok(None)
     }
 
-    /// `Ctrl+D` (`IntelliJ` IDEA default): duplicates the active line as one atomic Undo edit.
+    /// Duplicates the active line or selected line range preserving the buffer's `LineEnding`.
     pub(crate) fn duplicate_active_line(&mut self) -> Result<bool, String> {
         let (insert_at, payload) = {
             let tab = self
                 .active_tab()
                 .ok_or_else(|| "no active document".to_owned())?;
             let buffer = tab.buffer();
+            let eol = buffer.metadata().line_ending().as_str();
             let view = self.active_view_state();
-            let doc_len = buffer.len();
-            let pos = buffer
-                .offset_to_line_col(ByteOffset(view.offset.min(doc_len)))
-                .map_err(|e| format!("cursor position lookup failed: {e}"))?;
-            let line_start = buffer
-                .line_to_offset(pos.line)
+            let (start_line, end_line) = active_line_range(buffer, view);
+            let block_start = buffer
+                .line_to_offset(start_line)
                 .map_err(|e| format!("line start lookup failed: {e}"))?
                 .0;
-            let raw_end = line_end_offset(buffer, pos.line, line_start);
+            let end_line_start = buffer
+                .line_to_offset(end_line)
+                .map_err(|e| format!("end line start lookup failed: {e}"))?
+                .0;
+            let raw_end = line_end_offset(buffer, end_line, end_line_start);
             let bytes = buffer
-                .read_range(ByteOffset(line_start), ByteOffset(raw_end))
+                .read_range(ByteOffset(block_start), ByteOffset(raw_end))
                 .map_err(|e| format!("line read failed: {e}"))?;
             let text = String::from_utf8(bytes).unwrap_or_default();
-            let line_clean = text.strip_suffix('\n').unwrap_or(&text);
-            let mut dup = String::with_capacity(line_clean.len() + 1);
-            dup.push('\n');
-            dup.push_str(line_clean);
-            let end_without_nl = if text.ends_with('\n') {
-                raw_end.saturating_sub(1)
-            } else {
-                raw_end
-            };
-            (end_without_nl, dup)
+            let mut dup = String::with_capacity(eol.len() + text.len());
+            dup.push_str(eol);
+            dup.push_str(&text);
+            (raw_end, dup)
         };
         self.apply_tracked_edit_with_cursor(
             ByteOffset(insert_at),
@@ -284,28 +402,6 @@ impl KodeWorkbench {
             Some(insert_at.saturating_add(payload.len() as u64)),
         )?;
         Ok(true)
-    }
-
-    /// Returns the active document UTF-8 text (bounded by `MAX_LINE_MOVE_BYTES`) for Ex `:s`.
-    pub(crate) fn active_buffer_text(&self) -> Result<String, String> {
-        let tab = self
-            .active_tab()
-            .ok_or_else(|| "no active document".to_owned())?;
-        if tab.buffer().len() > super::MAX_LINE_MOVE_BYTES {
-            return Err("file exceeds 1 MiB Ex substitute limit".to_owned());
-        }
-        tab.buffer()
-            .read_text()
-            .map_err(|error| format!("failed to read active buffer: {error}"))
-    }
-
-    /// Returns the 1-based cursor line index used by Ex commands (`:s`, `:<line>`).
-    pub(crate) const fn cursor_line_1based(&self) -> usize {
-        if self.cursor_line == 0 {
-            1
-        } else {
-            self.cursor_line as usize
-        }
     }
 
     /// Deletes the active line (or selected lines) as one atomic Undo transaction (`dd`).
@@ -385,9 +481,4 @@ impl KodeWorkbench {
             win_start.saturating_add(close_local as u64),
         ))
     }
-}
-
-/// Returns whether `ch` is a closing delimiter eligible for skip-over typing.
-const fn is_closing_delimiter(ch: char) -> bool {
-    matches!(ch, ')' | ']' | '}' | '"' | '\'')
 }
