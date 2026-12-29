@@ -2,11 +2,14 @@
 #![deny(unsafe_code)]
 
 //! Visible editor row loop extracted from `emit/editor.rs` to keep both modules under 500 lines.
+//!
+//! Uses `FoldingMap::is_line_hidden` (`O(log R)`) and `FoldingMap::regions_in_line_range`
+//! (`O(log R + K)`) directly so hot frames allocate zero `Vec<FoldRange>` and perform zero
+//! full-document linear scans.
 
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::super::common::RenderContext;
-use super::row_chrome::collect_fold_ranges;
 use super::{
     EditorHighlightStyles, EditorOverlayInput, HighlightBudget, editor_row_budget, emit_line,
     folding_minimap,
@@ -23,35 +26,33 @@ pub(crate) fn emit_visible_lines(
     cell_w: f32,
 ) {
     let row_budget = editor_row_budget(context);
-    let ranges = collect_fold_ranges(context);
-    let is_hidden = |doc_line: usize| {
-        ranges.iter().any(|range| {
-            range.collapsed && doc_line > range.start_line && doc_line <= range.end_line
-        })
-    };
-    let vis_texts: Vec<&str> = context
-        .view
-        .editor_lines
-        .iter()
-        .filter(|line| !is_hidden(line.number as usize))
-        .map(|line| line.text.as_str())
-        .collect();
-    let cursor_vis_idx = context
-        .view
-        .editor_lines
-        .iter()
-        .filter(|line| !is_hidden(line.number as usize))
-        .position(|line| line.number == context.view.cursor_line)
-        .unwrap_or(0);
+    let folding = &context.view.folding;
+    let lines = &context.view.editor_lines;
+    let mut vis_texts: Vec<&str> = Vec::with_capacity(lines.len());
+    let mut cursor_vis_idx = 0_usize;
+    for line in lines.iter() {
+        let phys = line.number.saturating_sub(1);
+        if folding.is_line_hidden(phys) {
+            continue;
+        }
+        if line.number == context.view.cursor_line {
+            cursor_vis_idx = vis_texts.len();
+        }
+        vis_texts.push(line.text.as_str());
+    }
     let guides = folding_minimap::compute_indent_guides(
         &vis_texts,
         cursor_vis_idx,
         usize::from(context.tab_spaces.max(1)),
     );
+    let first_phys = lines.first().map_or(0, |l| l.number.saturating_sub(1));
+    let last_phys = lines.last().map_or(first_phys, |l| l.number.saturating_sub(1));
+    let visible_regions = folding.regions_in_line_range(first_phys..last_phys.saturating_add(1));
+    let mut region_cursor = 0_usize;
     let (mut emitted_rows, mut vis_idx) = (0_usize, 0_usize);
-    for line in &context.view.editor_lines {
-        let doc_line = line.number as usize;
-        if is_hidden(doc_line) {
+    for line in lines.iter() {
+        let phys = line.number.saturating_sub(1);
+        if folding.is_line_hidden(phys) {
             continue;
         }
         if row_budget > 0 && emitted_rows >= row_budget {
@@ -62,10 +63,16 @@ pub(crate) fn emit_visible_lines(
         } else {
             usize::MAX
         };
-        let chevron = ranges
-            .iter()
-            .find(|range| range.start_line == doc_line)
-            .map(|range| (range.collapsed, range.end_line));
+        while visible_regions
+            .get(region_cursor)
+            .is_some_and(|r| r.start_line() < phys)
+        {
+            region_cursor += 1;
+        }
+        let chevron = visible_regions
+            .get(region_cursor)
+            .filter(|r| r.start_line() == phys)
+            .map(|r| (r.is_collapsed(), r.end_line().saturating_add(1) as usize));
         let row_guides = guides.get(vis_idx).map_or(&[][..], Vec::as_slice);
         let emitted = emit_line(
             writer, context, line, lines_node, remaining, overlay, hl_styles, hl_budget, chevron,

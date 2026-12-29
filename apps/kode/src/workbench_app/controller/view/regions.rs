@@ -6,6 +6,7 @@
 //! Each builder reads only the data required for its visible/active region without polling
 //! services, writing layout sizes, reading disk, running Git, or calling LSP.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -203,7 +204,7 @@ impl KodeWorkbench {
             sticky_headers: Arc::from(sticky_headers),
             editor_total_lines: active.map_or(0, |tab| tab.buffer().line_count()),
             editor_display_rows: self.active_display_row_count(),
-            folding: Arc::new(self.editor.folding().clone()),
+            folding: cached_folding_arc(self, active),
             editor_error,
             editor_scroll_line: clamped_scroll_line,
             editor_scroll_col: view_state.scroll_col,
@@ -307,6 +308,91 @@ impl KodeWorkbench {
     }
 }
 
+/// O(1) cache fingerprint proving whether a `FoldingMap` snapshot can share its `Arc`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct FoldingArcKey {
+    view_id: u64,
+    doc_id: u64,
+    doc_gen: u64,
+    doc_rev: u64,
+    grammar_gen: u64,
+    fold_rev: u64,
+    phys_lines: u64,
+    display_rows: u64,
+    region_count: usize,
+    edge_hash: u64,
+}
+
+#[derive(Clone, Debug)]
+struct CachedFoldingArc {
+    key: FoldingArcKey,
+    arc: Arc<kode_editor::FoldingMap>,
+}
+
+thread_local! {
+    static FOLDING_ARC_CACHE: RefCell<Vec<CachedFoldingArc>> = const { RefCell::new(Vec::new()) };
+}
+
+fn folding_edge_hash(map: &kode_editor::FoldingMap) -> u64 {
+    let regions = map.regions();
+    let mix = |h: u64, r: &kode_editor::FoldRegion| -> u64 {
+        let mut v = h ^ r.start_line();
+        v = v.wrapping_mul(0x0100_0000_01B3_u64);
+        v ^= r.end_line();
+        v = v.wrapping_mul(0x0100_0000_01B3_u64);
+        v ^= u64::from(r.is_collapsed());
+        v.wrapping_mul(0x0100_0000_01B3_u64)
+    };
+    let mut h = 0xCBF2_9CE4_8422_2325_u64;
+    if let Some(first) = regions.first() {
+        h = mix(h, first);
+    }
+    if let Some(last) = regions.last() {
+        h = mix(h, last);
+    }
+    h
+}
+
+/// Shares `Arc<FoldingMap>` across frames with zero deep clone unless fold state changed.
+fn cached_folding_arc(
+    controller: &KodeWorkbench,
+    active: Option<&crate::workbench_app::editor::DocumentTab>,
+) -> Arc<kode_editor::FoldingMap> {
+    let map = controller.editor.folding();
+    let key = FoldingArcKey {
+        view_id: controller.registry.active_view().map_or(0, kode_core::services::ViewId::raw),
+        doc_id: active.map_or(0, |tab| tab.document_id().raw()),
+        doc_gen: active.map_or(0, |tab| tab.buffer().source_generation().raw()),
+        doc_rev: active.map_or(0, |tab| tab.buffer().revision().raw()),
+        grammar_gen: controller.editor.grammar_generation(),
+        fold_rev: map.revision(),
+        phys_lines: map.physical_line_count(),
+        display_rows: map.display_row_count(),
+        region_count: map.regions().len(),
+        edge_hash: folding_edge_hash(map),
+    };
+    if let Some(hit) = FOLDING_ARC_CACHE.with(|cell| {
+        cell.borrow()
+            .iter()
+            .find(|entry| entry.key == key)
+            .map(|entry| Arc::clone(&entry.arc))
+    }) {
+        return hit;
+    }
+    let arc = Arc::new(map.clone());
+    FOLDING_ARC_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.len() >= 4 {
+            cache.remove(0);
+        }
+        cache.push(CachedFoldingArc {
+            key,
+            arc: Arc::clone(&arc),
+        });
+    });
+    arc
+}
+
 /// Computes bounded visible Find match byte ranges for highlight projection.
 fn find_matches_for_lines(
     controller: &KodeWorkbench,
@@ -333,4 +419,47 @@ fn find_matches_for_lines(
             512,
         )
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_area_view_reuses_folding_arc_without_deep_clone() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "kode-dd05-fold-arc-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let mut src = String::new();
+        for i in 0..200 {
+            src.push_str(&format!("fn f_{i}() {{\n    let x = {i};\n}}\n"));
+        }
+        let _ = std::fs::write(dir.join("big.rs"), src);
+        let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+        let _ = wb.open_file("big.rs").unwrap_or_else(|e| panic!("open: {e}"));
+        let shell = ShellState::default();
+        let params = RegionFrameParams {
+            viewport: Size::new(Px(1280.0), Px(720.0)),
+            docks: SideDockVisibility { left: true, right: false },
+            drawer: DrawerMode::Split,
+            diff_toolbar: false,
+            term_rows: 10,
+            overlay_needs_folding: false,
+            shell: &shell,
+        };
+        let first = wb.build_editor_area_view(&params);
+        let second = wb.build_editor_area_view(&params);
+        assert!(
+            Arc::ptr_eq(&first.folding, &second.folding),
+            "consecutive frames must share Arc<FoldingMap> without deep cloning"
+        );
+        drop(wb);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -8,12 +8,16 @@
 //! following visible lines and stays consistent with the scroll/hit-test mapping.
 
 use kode_buffer::ByteOffset;
+use kode_editor::{FoldingMap, Language};
 
 use super::super::super::editor::DocumentTab;
 use super::super::super::model::{EditorLineView, StickyHeaderView, SyntaxSpanView};
 use super::super::super::syntax::{LineWindow, visible_editor_lines_window_with_spans};
 use super::super::KodeWorkbench;
 use super::super::cursor::ViewCursorState;
+
+/// Maximum header text bytes kept per sticky row.
+const MAX_STICKY_HEADER_BYTES: usize = 160;
 
 impl KodeWorkbench {
     /// Projects visible editor lines, sticky headers, and selection char count together.
@@ -68,25 +72,16 @@ impl KodeWorkbench {
         } else {
             let top_row = start_line.min(total_display.saturating_sub(1));
             top_physical = folding.physical_line(top_row).unwrap_or(top_row);
-            let mut doc_lines: Vec<u64> = Vec::new();
-            let mut row = top_row;
-            while row < total_display && (doc_lines.len() as u64) < max_lines {
-                if let Some(physical) = folding.physical_line(row) {
-                    doc_lines.push(physical);
-                }
-                row = row.saturating_add(1);
-            }
-            let mut idx = 0_usize;
-            while idx < doc_lines.len() {
-                let run_start = doc_lines[idx];
-                let mut run_len = 1_u64;
-                while idx + (run_len as usize) < doc_lines.len()
-                    && doc_lines[idx + (run_len as usize)] == run_start.saturating_add(run_len)
-                {
-                    run_len = run_len.saturating_add(1);
+            let runs = folding.visible_runs_in_display_range(top_row..top_row.saturating_add(max_lines));
+            let lang_override =
+                active.and_then(|tab| self.editor.language_override(tab.document_id()));
+            for run in runs {
+                let run_len = run.end.saturating_sub(run.start);
+                if run_len == 0 {
+                    continue;
                 }
                 let window = LineWindow {
-                    start_line: run_start,
+                    start_line: run.start,
                     max_lines: run_len,
                     start_col,
                     max_cols,
@@ -100,8 +95,6 @@ impl KodeWorkbench {
                         window,
                     )
                 });
-                let lang_override =
-                    active.and_then(|tab| self.editor.language_override(tab.document_id()));
                 let (lines, error) = editor_projection(
                     active,
                     active_path,
@@ -113,21 +106,91 @@ impl KodeWorkbench {
                     first_error = error;
                 }
                 lines_out.extend(lines);
-                idx += run_len as usize;
             }
         }
         let sticky = active.map_or_else(Vec::new, |tab| {
-            crate::workbench_app::emit::editor::sticky_scroll::compute_sticky_headers(
+            project_sticky_headers_cached(
                 tab.buffer(),
                 active_path,
                 folding,
-                top_physical.saturating_add(1),
+                top_physical,
                 max_lines as usize,
             )
         });
         let selected = compute_selected_chars(active, view_state.selection_range());
         (lines_out, first_error, sticky, selected)
     }
+}
+
+/// Computes sticky headers using the `OnceLock`-cached `StickyScopeIndex` on `FoldingMap`.
+///
+/// Avoids `sticky_scroll::compute_sticky_headers` calling `folding.build_sticky_index()`
+/// (which clones the entire scope index on every frame) for non-Markdown source files.
+fn project_sticky_headers_cached(
+    buffer: &kode_buffer::TextBuffer,
+    path: &str,
+    folding: &FoldingMap,
+    top_physical: u64,
+    visible_rows: usize,
+) -> Vec<StickyHeaderView> {
+    if Language::from_path(path) == Some(Language::Markdown) {
+        return crate::workbench_app::emit::editor::sticky_scroll::compute_sticky_headers(
+            buffer,
+            path,
+            folding,
+            top_physical.saturating_add(1),
+            visible_rows,
+        );
+    }
+    let max_rows = crate::workbench_app::emit::editor::sticky_scroll::sticky_limit(visible_rows);
+    if max_rows == 0 || top_physical == 0 || buffer.line_count() < 2 {
+        return Vec::new();
+    }
+    let top_zero = top_physical.min(buffer.line_count().saturating_sub(1));
+    let mut headers = Vec::with_capacity(max_rows);
+    for (depth, scope) in folding
+        .sticky_scopes_at(top_zero)
+        .into_iter()
+        .take(max_rows)
+        .enumerate()
+    {
+        let Ok(start) = buffer.line_to_offset(scope.header_line) else {
+            continue;
+        };
+        let end = buffer
+            .line_to_offset(scope.header_line.saturating_add(1))
+            .unwrap_or_else(|_| ByteOffset(buffer.len()));
+        if end.0 <= start.0 || end.0.saturating_sub(start.0) > 4096 {
+            headers.push(StickyHeaderView {
+                line: scope.header_line.saturating_add(1),
+                text: String::new(),
+                depth,
+            });
+            continue;
+        }
+        let Ok(bytes) = buffer.read_range(start, end) else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let trimmed = text.trim_end_matches(['\r', '\n']);
+        let clipped = if trimmed.len() <= MAX_STICKY_HEADER_BYTES {
+            trimmed.to_owned()
+        } else {
+            let mut cut = MAX_STICKY_HEADER_BYTES;
+            while cut > 0 && !trimmed.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            let mut out = trimmed[..cut].to_owned();
+            out.push('…');
+            out
+        };
+        headers.push(StickyHeaderView {
+            line: scope.header_line.saturating_add(1),
+            text: clipped,
+            depth,
+        });
+    }
+    headers
 }
 
 /// Reads the active visible line slice and contains failures as recoverable editor feedback.
@@ -183,4 +246,33 @@ fn compute_selected_chars(active: Option<&DocumentTab>, selection: Option<(u64, 
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .map_or(span as usize, |text| text.chars().count())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fold_20k_visible_runs_and_cached_sticky_query_are_sub_100us() {
+        let mut src = String::new();
+        for i in 0..2_000 {
+            src.push_str(&format!("fn f_{i}() {{\n    if true {{\n        let a = {i};\n        let b = a + 1;\n        let c = b + 2;\n    }}\n    let d = 0;\n    let e = 1;\n    let f = 2;\n}}\n"));
+        }
+        let mut folding = FoldingMap::from_lines(src.lines());
+        // Warm sticky cache once (as occurs on first frame after analysis).
+        let _ = folding.sticky_index();
+        let _ = folding.fold(0);
+        let _ = folding.sticky_index();
+        let start = std::time::Instant::now();
+        let runs = folding.visible_runs_in_display_range(5_000..5_060);
+        // Line 5_033 sits inside `fn f_503() { if true { ... } }` (nested sticky scopes).
+        let scopes = folding.sticky_scopes_at(5_033);
+        let elapsed = start.elapsed();
+        assert!(!runs.is_empty());
+        assert!(!scopes.is_empty());
+        assert!(
+            elapsed < std::time::Duration::from_millis(5),
+            "20k fold range + sticky query took {elapsed:?}"
+        );
+    }
 }

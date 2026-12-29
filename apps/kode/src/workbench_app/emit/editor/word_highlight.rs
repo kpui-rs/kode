@@ -6,6 +6,8 @@
 //! Mirrors Winc's `is_word_char` boundary rules (`ref/winc/crates/winc-app/src/view.rs:1445-1495`)
 //! while scanning only visible line slices so huge or minified files never stall frame planning.
 
+use std::cell::RefCell;
+
 use crate::workbench_app::model::EditorLineView;
 
 /// Maximum byte length of an identifier tracked for automatic word occurrence highlighting.
@@ -76,11 +78,101 @@ pub(crate) fn active_word_under_caret(
     word_under_caret_in_line(&line.text, cursor).map(str::to_owned)
 }
 
+/// Cached resolution for one emitted frame so `emit_line` avoids `O(visible_lines^2)` rescans.
+struct CachedCaretWord {
+    lines_ptr: usize,
+    lines_len: usize,
+    active_path_hash: u64,
+    cursor_line: u64,
+    cursor_col: u64,
+    cursor_line_hash: u64,
+    first_line_num: u64,
+    last_line_num: u64,
+    selection: Option<(u64, u64)>,
+    find_open: bool,
+    find_query_hash: u64,
+    resolved: Option<String>,
+}
+
+thread_local! {
+    static CARET_WORD_CACHE: RefCell<Option<CachedCaretWord>> = const { RefCell::new(None) };
+}
+
+fn fnv1a_str(text: &str) -> u64 {
+    let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01B3_u64);
+    }
+    hash
+}
+
 /// Resolves the caret word (or single-word selection) for one editor row emission.
 ///
-/// Mirrors Winc's `p7-winc-p0-dblclick-cjk.png`: double-clicking or selecting a single
-/// identifier highlights all other visible occurrences while suppressing duplicate Find hits.
+/// Caches the resolved word per frame snapshot `(lines identity, active path, cursor line/col,
+/// active line text hash, viewport bounds, selection, find query)` so per-line callers in
+/// `emit/editor.rs` execute only one scan per frame instead of `O(visible_lines^2)`.
 pub(crate) fn resolve_caret_word_for_emission(
+    context: &crate::workbench_app::emit::common::RenderContext<'_>,
+    selection: Option<(u64, u64)>,
+) -> Option<String> {
+    let lines = &context.view.editor_lines;
+    let lines_ptr = lines.as_ptr() as usize;
+    let lines_len = lines.len();
+    let active_path_hash = fnv1a_str(&context.view.active_path);
+    let cursor_line = context.view.cursor_line;
+    let cursor_col = context.view.cursor_column;
+    let first_line_num = lines.first().map_or(0, |l| l.number);
+    let last_line_num = lines.last().map_or(0, |l| l.number);
+    let cursor_line_hash = lines
+        .binary_search_by_key(&cursor_line, |l| l.number)
+        .ok()
+        .map_or(0, |idx| fnv1a_str(&lines[idx].text));
+    let find_open = context.shell.w6.find_replace.open;
+    let find_query_hash = if find_open {
+        fnv1a_str(&context.shell.w6.find_replace.query)
+    } else {
+        0
+    };
+    if let Some(hit) = CARET_WORD_CACHE.with(|cell| {
+        let borrow = cell.borrow();
+        let entry = borrow.as_ref()?;
+        (entry.lines_ptr == lines_ptr
+            && entry.lines_len == lines_len
+            && entry.active_path_hash == active_path_hash
+            && entry.cursor_line == cursor_line
+            && entry.cursor_col == cursor_col
+            && entry.cursor_line_hash == cursor_line_hash
+            && entry.first_line_num == first_line_num
+            && entry.last_line_num == last_line_num
+            && entry.selection == selection
+            && entry.find_open == find_open
+            && entry.find_query_hash == find_query_hash)
+            .then(|| entry.resolved.clone())
+    }) {
+        return hit;
+    }
+    let resolved = resolve_caret_word_uncached(context, selection);
+    CARET_WORD_CACHE.with(|cell| {
+        *cell.borrow_mut() = Some(CachedCaretWord {
+            lines_ptr,
+            lines_len,
+            active_path_hash,
+            cursor_line,
+            cursor_col,
+            cursor_line_hash,
+            first_line_num,
+            last_line_num,
+            selection,
+            find_open,
+            find_query_hash,
+            resolved: resolved.clone(),
+        });
+    });
+    resolved
+}
+
+fn resolve_caret_word_uncached(
     context: &crate::workbench_app::emit::common::RenderContext<'_>,
     selection: Option<(u64, u64)>,
 ) -> Option<String> {

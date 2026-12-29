@@ -15,6 +15,7 @@ pub(crate) use self::indent_guides::{IndentGuide, compute_indent_guides};
 ///
 /// `collapsed` reflects the live per-view collapse flag so emission can render the chevron and
 /// hidden-region state without a second fold source.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FoldRange {
     pub(crate) start_line: usize,

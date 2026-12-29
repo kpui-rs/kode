@@ -7,6 +7,7 @@
 //! [`crate::workbench_app::typography`] family the editor renders with, so the monospace cell
 //! width can never drift from the glyphs on screen (`no measure-with-one-font, paint-with-another`).
 
+use std::cell::RefCell;
 use std::sync::{Mutex, OnceLock};
 
 use kpui::kit::font_advance::FontAdvanceCache;
@@ -84,35 +85,92 @@ fn measure_ui_glyph_native(_sample: &str, _em_size_px: f32) -> Option<f32> {
     None
 }
 
-/// Returns the real DirectWrite shaped monospace cell width for `font_size_px` at `scale`.
-///
-/// Results are cached per `(font_size_q4, scale_q4)` in `kpui::kit::font_advance::FontAdvanceCache`
-/// so hot editor/terminal frames perform zero shaping overhead while staying exact across DPI and
-/// font-size changes.
-#[must_use]
-pub(crate) fn mono_cell_width_px_at_scale(font_size_px: f32, scale: f64) -> f32 {
-    let size = if font_size_px.is_finite() && font_size_px > 0.0 {
-        font_size_px
+/// Thread-local fast cache eliminating per-call `String` allocations and double `Mutex` locks.
+#[derive(Default)]
+struct ThreadAdvanceCache {
+    mono_cells: Vec<(u32, u32, f32)>,
+    ui_ascii: Option<(u32, f32)>,
+    ui_cjk: Option<(u32, f32)>,
+}
+
+thread_local! {
+    static THREAD_ADVANCE_CACHE: RefCell<ThreadAdvanceCache> = RefCell::new(ThreadAdvanceCache::default());
+}
+
+#[inline]
+fn quantize_q4(value: f32, fallback: f32, min: f32, max: f32) -> (f32, u32) {
+    let safe = if value.is_finite() && value > 0.0 {
+        value.clamp(min, max)
     } else {
-        crate::workbench_app::chrome::tokens::CODE_FONT
+        fallback
     };
+    (safe, (safe * 4.0).round() as u32)
+}
+
+/// Clears both thread-local and shared font-advance caches after a font-family switch.
+#[cfg(test)]
+pub(crate) fn clear_mono_cell_cache() {
+    THREAD_ADVANCE_CACHE.with(|cell| {
+        let mut local = cell.borrow_mut();
+        local.mono_cells.clear();
+        local.ui_ascii = None;
+        local.ui_cjk = None;
+    });
+    if let Ok(mut guard) = cache().lock() {
+        guard.clear();
+    }
+}
+
+/// Fast frame-local monospace cell width lookup with zero `Mutex` locks or `String` allocations.
+#[must_use]
+pub(crate) fn cell_width_px_at_scale(font_size_px: f32, scale: f64) -> f32 {
+    let default_font = crate::workbench_app::chrome::tokens::CODE_FONT;
+    let (size, size_key) = quantize_q4(font_size_px, default_font, 1.0, 256.0);
     let clamped_scale = if scale.is_finite() && scale > 0.0 {
         scale.clamp(0.5, 4.0)
     } else {
         1.0
     };
+    let (_, scale_key) = quantize_q4(clamped_scale as f32, 1.0, 0.5, 4.0);
+    if let Some(hit) = THREAD_ADVANCE_CACHE.with(|cell| {
+        cell.borrow()
+            .mono_cells
+            .iter()
+            .find(|&&(s, sc, _)| s == size_key && sc == scale_key)
+            .map(|&(_, _, w)| w)
+    }) {
+        return hit;
+    }
     let family = crate::workbench_app::typography::resolved_code_font_family();
     let measure = |s: f32, sc: f32| {
         measure_mono_native(&family, s, f64::from(sc))
             .or_else(|| Some((s * CASCADIA_MONO_ADVANCE_RATIO).max(4.0)))
     };
-    cache().lock().map_or_else(
+    let width = cache().lock().map_or_else(
         |_| {
             measure_mono_native(&family, size, clamped_scale)
                 .unwrap_or_else(|| (size * CASCADIA_MONO_ADVANCE_RATIO).max(4.0))
         },
         |mut guard| guard.get_or_measure_mono(size, clamped_scale as f32, measure),
-    )
+    );
+    THREAD_ADVANCE_CACHE.with(|cell| {
+        let mut local = cell.borrow_mut();
+        if local.mono_cells.len() >= 16 {
+            local.mono_cells.clear();
+        }
+        local.mono_cells.push((size_key, scale_key, width));
+    });
+    width
+}
+
+/// Returns the real DirectWrite shaped monospace cell width for `font_size_px` at `scale`.
+///
+/// Results are cached per `(font_size_q4, scale_q4)` in both a thread-local fast slot and
+/// `kpui::kit::font_advance::FontAdvanceCache` so hot editor/terminal frames perform zero
+/// shaping overhead, zero `String` allocations, and zero lock contention.
+#[must_use]
+pub(crate) fn mono_cell_width_px_at_scale(font_size_px: f32, scale: f64) -> f32 {
+    cell_width_px_at_scale(font_size_px, scale)
 }
 
 /// Returns the real shaped monospace cell width at the standard 1x logical reference scale.
@@ -134,11 +192,19 @@ pub(crate) fn mono_cell_width_for_family(family: &str, font_size_px: f32) -> Opt
 /// Returns the DirectWrite-measured average UI character width for pill/toolbar budgeting.
 #[must_use]
 pub(crate) fn ui_char_width_px(font_size_px: f32, is_ascii: bool) -> f32 {
-    let size = if font_size_px.is_finite() && font_size_px > 0.0 {
-        font_size_px
-    } else {
-        crate::workbench_app::chrome::tokens::UI_FONT
-    };
+    let default_font = crate::workbench_app::chrome::tokens::UI_FONT;
+    let (size, size_key) = quantize_q4(font_size_px, default_font, 1.0, 256.0);
+    if let Some(hit) = THREAD_ADVANCE_CACHE.with(|cell| {
+        let local = cell.borrow();
+        let slot = if is_ascii {
+            local.ui_ascii
+        } else {
+            local.ui_cjk
+        };
+        slot.filter(|&(k, _)| k == size_key).map(|(_, w)| w)
+    }) {
+        return hit;
+    }
     let measure = |s: f32| {
         if is_ascii {
             measure_ui_glyph_native("abcdefghij", s).or(Some(s * UI_ASCII_ADVANCE_RATIO))
@@ -151,7 +217,7 @@ pub(crate) fn ui_char_width_px(font_size_px: f32, is_ascii: bool) -> f32 {
             measure_ui_glyph_native(&sample, s).or(Some(s * UI_CJK_ADVANCE_RATIO))
         }
     };
-    cache().lock().map_or_else(
+    let width = cache().lock().map_or_else(
         |_| {
             measure(size).unwrap_or(
                 size * if is_ascii {
@@ -162,7 +228,16 @@ pub(crate) fn ui_char_width_px(font_size_px: f32, is_ascii: bool) -> f32 {
             )
         },
         |mut guard| guard.get_or_measure_ui(size, is_ascii, measure),
-    )
+    );
+    THREAD_ADVANCE_CACHE.with(|cell| {
+        let mut local = cell.borrow_mut();
+        if is_ascii {
+            local.ui_ascii = Some((size_key, width));
+        } else {
+            local.ui_cjk = Some((size_key, width));
+        }
+    });
+    width
 }
 
 /// Measures a UI string with the cached per-script advances for width budgeting.
@@ -208,6 +283,19 @@ pub(crate) fn truncate_prefix_with_ellipsis(text: &str, max_px: f32, font_px: f3
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cell_width_px_at_scale_matches_mono_cache_across_dpi_tiers() {
+        clear_mono_cell_cache();
+        for scale in [1.0_f64, 1.25, 1.5, 2.0] {
+            let cold = cell_width_px_at_scale(14.0, scale);
+            let warm = cell_width_px_at_scale(14.0, scale);
+            let via_mono = mono_cell_width_px_at_scale(14.0, scale);
+            assert!((cold - warm).abs() < f32::EPSILON);
+            assert!((warm - via_mono).abs() < f32::EPSILON);
+            assert!(warm > 5.0 && warm < 20.0);
+        }
+    }
 
     #[test]
     fn measured_mono_and_ui_advances_scale_linearly() {

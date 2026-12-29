@@ -4,15 +4,18 @@
 //! Code-folding state projection, SVG chevron helper, caret grapheme snapping, and editor strips.
 
 use crate::icons::KodeIcon;
+#[cfg(test)]
 use kode_editor::FoldingMap;
 use kpui::prelude::{NodeKey, Route, SemanticRole, SlotWriter, StyleId};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
+#[cfg(test)]
 use super::folding_minimap::FoldRange;
 use super::helpers::emit_scrollbar;
 use crate::workbench_app::emit::common::RenderContext;
 
 /// Projects 1-based emission ranges from a full-document `FoldingMap` (single fold source).
+#[cfg(test)]
 #[must_use]
 pub(crate) fn fold_ranges_from_map(map: &FoldingMap) -> Vec<FoldRange> {
     map.regions()
@@ -23,12 +26,6 @@ pub(crate) fn fold_ranges_from_map(map: &FoldingMap) -> Vec<FoldRange> {
             collapsed: region.is_collapsed(),
         })
         .collect()
-}
-
-/// Projects emission fold ranges from the active view's `FoldingMap`; it never scans source text.
-#[must_use]
-pub(super) fn collect_fold_ranges(context: &RenderContext<'_>) -> Vec<FoldRange> {
-    fold_ranges_from_map(&context.view.folding)
 }
 
 /// Input descriptor for emitting a `16px`-slot SVG fold chevron button.

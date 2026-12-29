@@ -130,12 +130,35 @@ impl KodeWorkbench {
         }
     }
 
+    /// Computes an outline version decoupled from per-keystroke buffer edits.
+    ///
+    /// Changes on document switch, grammar generation bumps, or when the published outline
+    /// declaration list changes after background analysis completes.
+    fn outline_version(&self) -> u64 {
+        let active_doc_id = self.active_tab().map_or(0, |tab| tab.document_id().raw());
+        let (decl_count, first_len, last_len) =
+            self.editor.symbols().map_or((0_u64, 0_u64, 0_u64), |symbols| {
+                let decls = symbols.declarations();
+                let first = decls.first().map_or(0, |d| d.name().len() as u64);
+                let last = decls.last().map_or(0, |d| d.name().len() as u64);
+                (decls.len() as u64, first, last)
+            });
+        let mut h = 0xCBF2_9CE4_8422_2325_u64;
+        for part in [
+            self.editor.grammar_generation(),
+            active_doc_id,
+            decl_count,
+            first_len.rotate_left(17) ^ last_len,
+        ] {
+            h ^= part;
+            h = h.wrapping_mul(0x0100_0000_01B3_u64);
+        }
+        h
+    }
+
     /// Computes the monotonic version stamp for `LeftPanelView`.
     pub(crate) fn left_panel_version(&self, shell: &ShellState, visible: bool) -> LeftPanelVersion {
-        let active_doc_gen = self
-            .active_tab()
-            .map_or(0, |tab| tab.buffer().source_generation().raw());
-        let outline_gen = self.editor.grammar_generation() ^ active_doc_gen.rotate_left(1);
+        let outline_gen = self.outline_version();
         LeftPanelVersion {
             workspace_gen: self.workspace_gen(),
             visible,
@@ -181,10 +204,7 @@ impl KodeWorkbench {
         shell: &ShellState,
         drawer: DrawerMode,
     ) -> BottomPanelVersion {
-        let active_doc_gen = self
-            .active_tab()
-            .map_or(0, |tab| tab.buffer().source_generation().raw());
-        let outline_gen = self.editor.grammar_generation() ^ active_doc_gen.rotate_left(1);
+        let outline_gen = self.outline_version();
         BottomPanelVersion {
             workspace_gen: self.workspace_gen(),
             drawer,
@@ -205,10 +225,7 @@ impl KodeWorkbench {
         shell: &ShellState,
         visible: bool,
     ) -> RightPanelVersion {
-        let active_doc_gen = self
-            .active_tab()
-            .map_or(0, |tab| tab.buffer().source_generation().raw());
-        let outline_gen = self.editor.grammar_generation() ^ active_doc_gen.rotate_left(1);
+        let outline_gen = self.outline_version();
         RightPanelVersion {
             workspace_gen: self.workspace_gen(),
             visible,
@@ -281,5 +298,48 @@ impl KodeWorkbench {
             status: self.status_version(),
             overlay: self.overlay_version(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outline_gen_stays_unchanged_across_keystrokes() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "kode-dd05-outline-gen-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let _ = std::fs::write(dir.join("a.rs"), "fn alpha() {\n    let x = 1;\n}\n");
+        let _ = std::fs::write(dir.join("b.rs"), "fn beta() {}\n");
+
+        let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+        let _ = wb.open_file("a.rs").unwrap_or_else(|e| panic!("open a: {e}"));
+        let shell = ShellState::default();
+        let docks = SideDockVisibility {
+            left: true,
+            right: true,
+        };
+        let before = wb.region_versions(&shell, docks, DrawerMode::Split);
+        let _ = wb.insert_text_at_cursor("z");
+        let after_key = wb.region_versions(&shell, docks, DrawerMode::Split);
+        assert_ne!(after_key.editor, before.editor);
+        assert_ne!(after_key.status, before.status);
+        assert_eq!(after_key.left.outline_gen, before.left.outline_gen);
+        assert_eq!(after_key.bottom.outline_gen, before.bottom.outline_gen);
+        assert_eq!(after_key.right.outline_gen, before.right.outline_gen);
+
+        let _ = wb.open_file("b.rs").unwrap_or_else(|e| panic!("open b: {e}"));
+        let after_switch = wb.region_versions(&shell, docks, DrawerMode::Split);
+        assert_ne!(after_switch.left.outline_gen, after_key.left.outline_gen);
+
+        drop(wb);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

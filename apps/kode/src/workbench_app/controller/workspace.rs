@@ -85,23 +85,31 @@ impl KodeWorkbench {
             .map_err(|error| format!("workspace changes could not be applied: {error}"))
     }
 
-    /// Starts the symlink-safe background `WorkspaceWatcher` bound to the active workspace root.
+    /// Starts the background `WorkspaceWatcher` bound to the active workspace root.
+    ///
+    /// Uses event-driven Win32 `ReadDirectoryChangesW` (`kpui::platform_windows::DirWatcher`)
+    /// on Windows to eliminate 20 Hz polling and 500 ms full-tree scans; non-Windows keeps
+    /// `PollingFsWatchBackend`.
     pub(crate) fn start_workspace_watcher(&mut self) {
         self.stop_workspace_watcher();
-        let backend = kode_core::workspace::PollingFsWatchBackend::new(self.root.clone());
         let wake = self.wake.clone();
-        match kode_core::workspace::WorkspaceWatcher::spawn(backend, move || {
+        let on_ready = move || {
             if let Some(handle) = wake.as_ref() {
                 handle.notify();
             }
-        }) {
+        };
+        #[cfg(windows)]
+        let spawned = Win32DirWatchBackend::new(&self.root).and_then(|backend| {
+            kode_core::workspace::WorkspaceWatcher::spawn(backend, on_ready)
+        });
+        #[cfg(not(windows))]
+        let spawned = kode_core::workspace::WorkspaceWatcher::spawn(
+            kode_core::workspace::PollingFsWatchBackend::new(self.root.clone()),
+            on_ready,
+        );
+        match spawned {
             Ok(watcher) => self.workspace_watcher = Some(watcher),
-            Err(error) => {
-                if self.service_errors.len() >= 16 {
-                    self.service_errors.pop_front();
-                }
-                self.service_errors.push_back(error);
-            }
+            Err(error) => self.push_service_error(error),
         }
     }
 
@@ -109,6 +117,7 @@ impl KodeWorkbench {
     pub(crate) fn stop_workspace_watcher(&mut self) {
         // A8: cancel every in-flight Git read so finishing workers cannot publish old-project data.
         self.cancel_in_flight_git();
+        self.cancel_all_async_opens();
         if let Some(mut watcher) = self.workspace_watcher.take() {
             watcher.stop();
         }
@@ -282,6 +291,74 @@ impl KodeWorkbench {
     }
 }
 
+#[cfg(windows)]
+struct Win32DirWatchBackend {
+    watcher: kpui::platform_windows::DirWatcher,
+    pending_rename_from: Option<String>,
+}
+
+#[cfg(windows)]
+impl Win32DirWatchBackend {
+    fn new(root: &std::path::Path) -> Result<Self, String> {
+        let watcher = kpui::platform_windows::DirWatcher::watch(root, true)
+            .map_err(|error| format!("Win32 directory watcher failed: {error}"))?;
+        Ok(Self { watcher, pending_rename_from: None })
+    }
+
+    fn normalize_and_filter(rel: &std::path::Path) -> Option<String> {
+        let norm = rel.to_string_lossy().replace('\\', "/");
+        let clean = norm.trim_start_matches("./").trim_start_matches('/');
+        if clean.is_empty()
+            || clean == ".git/logs"
+            || clean.starts_with(".git/logs/")
+            || kode_core::workspace::should_ignore_watch_path(clean)
+        {
+            return None;
+        }
+        Some(clean.to_owned())
+    }
+}
+
+#[cfg(windows)]
+impl kode_core::workspace::FsWatchBackend for Win32DirWatchBackend {
+    fn poll_events(&mut self, timeout: std::time::Duration) -> Result<kode_core::workspace::WatchPoll, String> {
+        use kode_core::workspace::{FsChangeEvent, WatchPoll};
+        use kpui::platform::WatchEventKind;
+        let Some(batch) = self.watcher.recv_timeout(timeout) else {
+            return Ok(WatchPoll::Idle);
+        };
+        if batch.overflow {
+            self.pending_rename_from = None;
+            return Ok(WatchPoll::Overflow);
+        }
+        let mut events = Vec::with_capacity(batch.events.len());
+        for ev in batch.events {
+            let Some(path) = Self::normalize_and_filter(&ev.relative_path) else {
+                continue;
+            };
+            match ev.kind {
+                WatchEventKind::Created => events.push(FsChangeEvent::Created(path)),
+                WatchEventKind::Modified => events.push(FsChangeEvent::Modified(path)),
+                WatchEventKind::Removed => events.push(FsChangeEvent::Removed(path)),
+                WatchEventKind::RenamedFrom => {
+                    if let Some(old) = self.pending_rename_from.replace(path) {
+                        events.push(FsChangeEvent::Removed(old));
+                    }
+                }
+                WatchEventKind::RenamedTo => match self.pending_rename_from.take() {
+                    Some(from) => events.push(FsChangeEvent::Renamed { from, to: path }),
+                    None => events.push(FsChangeEvent::Created(path)),
+                },
+                _ => {}
+            }
+        }
+        if let Some(old) = self.pending_rename_from.take() {
+            events.push(FsChangeEvent::Removed(old));
+        }
+        Ok(if events.is_empty() { WatchPoll::Idle } else { WatchPoll::Events(events) })
+    }
+}
+
 #[cfg(test)]
 mod watcher_wire_tests {
     use super::*;
@@ -339,10 +416,39 @@ mod watcher_wire_tests {
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(
-            found,
-            "external.rs must appear in Explorer rows via live WorkspaceWatcher"
-        );
+        assert!(found, "external.rs must appear in Explorer rows via live WorkspaceWatcher");
+        wb.stop_workspace_watcher();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn win32_dir_watcher_detects_create_and_filters_noise() {
+        let tmp = Scratch::new("win32-dw");
+        let _ = fs::create_dir_all(tmp.0.join(".git/logs"));
+        let _ = fs::create_dir_all(tmp.0.join(".git/objects"));
+        let _ = fs::create_dir_all(tmp.0.join("target"));
+        let _ = fs::create_dir_all(tmp.0.join("node_modules"));
+        assert!(Win32DirWatchBackend::normalize_and_filter(std::path::Path::new(".git/logs/HEAD")).is_none());
+        assert!(Win32DirWatchBackend::normalize_and_filter(std::path::Path::new(".git/objects/ab/cd")).is_none());
+        assert!(Win32DirWatchBackend::normalize_and_filter(std::path::Path::new("target/debug/a.exe")).is_none());
+        assert!(Win32DirWatchBackend::normalize_and_filter(std::path::Path::new("node_modules/p/i.js")).is_none());
+        assert_eq!(Win32DirWatchBackend::normalize_and_filter(std::path::Path::new("src\\main.rs")).as_deref(), Some("src/main.rs"));
+
+        let mut wb = KodeWorkbench::new(&tmp.0).unwrap_or_else(|e| panic!("{e}"));
+        wb.start_workspace_watcher();
+        let _ = fs::write(tmp.0.join("live_dw.rs"), "pub fn live() {}\n");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut seen = false;
+        while Instant::now() < deadline {
+            if wb.poll_workspace_watcher() > 0
+                && wb.explorer.snapshot().rows.iter().any(|r| r.path == "live_dw.rs")
+            {
+                seen = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(seen, "DirWatcher must deliver live_dw.rs incrementally");
         wb.stop_workspace_watcher();
     }
 

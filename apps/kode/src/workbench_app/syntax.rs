@@ -6,6 +6,7 @@ use kode_buffer::{ByteOffset, TextBuffer};
 use kode_editor::{FastLexer, Language, LanguageResolution, LexerState};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
+mod fast_checkpoint;
 pub(crate) mod highlight;
 mod language;
 mod roles;
@@ -26,10 +27,6 @@ use super::model::{EditorLineView, SyntaxKind, SyntaxSpanView};
 
 /// Hard ceiling on bytes read per visible physical line so huge single-line files stay bounded.
 pub(crate) const MAX_LINE_SLICE_BYTES: usize = 8 * 1024;
-/// Maximum lines scanned ahead of the viewport to recover multiline lexer state (block comments).
-const MAX_STATE_LOOKBACK_LINES: u64 = 512;
-/// Maximum bytes scanned ahead of the viewport to recover multiline lexer state.
-const MAX_STATE_LOOKBACK_BYTES: usize = 128 * 1024;
 
 /// Visible editor line slice request used by viewport-bounded projection.
 #[derive(Clone, Copy, Debug)]
@@ -94,10 +91,23 @@ pub(crate) fn visible_editor_lines_window_with_spans(
         })
         .collect();
     let all_cached = !slices.is_empty() && cached_spans.iter().all(Option::is_some);
+    let cursor_in_window = window.cursor_offset.is_some_and(|off| {
+        slices.first().zip(slices.last()).is_some_and(|((_, first), (_, last))| {
+            off >= first.slice_start_byte
+                && off <= last.slice_start_byte.saturating_add(last.text.len() as u64)
+        })
+    });
     let fallback = if all_cached {
         Vec::new()
     } else {
-        compute_fallback_spans(buffer, path, language_override, window.start_line, &slices)?
+        compute_fallback_spans(
+            buffer,
+            path,
+            language_override,
+            window.start_line,
+            &slices,
+            cursor_in_window,
+        )?
     };
     let mut lines = Vec::with_capacity(slices.len());
     for (pos, (index, slice)) in slices.into_iter().enumerate() {
@@ -158,12 +168,13 @@ pub(crate) fn visible_editor_lines(
     visible_editor_lines_from(buffer, path, 0, max_lines)
 }
 
-/// Recovers multiline lexer state via bounded 64-line checkpoint steps (never scanning past budget).
+/// Recovers multiline lexer state using the 128-line checkpoint cache (zero 512-line lookback).
 fn recover_lexer_state(
     buffer: &TextBuffer,
     path: &str,
     language_override: Option<LanguageResolution>,
     start_line: u64,
+    cursor_in_window: bool,
 ) -> LexerState {
     if start_line == 0 {
         return LexerState::INITIAL;
@@ -171,23 +182,7 @@ fn recover_lexer_state(
     let Some(language) = resolve_language(path, language_override) else {
         return LexerState::INITIAL;
     };
-    let lexer = FastLexer::new(language);
-    let mut state = LexerState::INITIAL;
-    let first = start_line.saturating_sub(MAX_STATE_LOOKBACK_LINES);
-    let mut consumed = 0_usize;
-    let mut sink = Vec::new();
-    for index in first..start_line {
-        let Ok(slice) = read_line_slice(buffer, index, 0, MAX_LINE_SLICE_BYTES, None) else {
-            break;
-        };
-        consumed = consumed.saturating_add(slice.text.len());
-        if consumed > MAX_STATE_LOOKBACK_BYTES || slice.slice_applied {
-            break;
-        }
-        sink.clear();
-        state = lexer.tokenize_line_capped(&slice.text, state, &mut sink);
-    }
-    state
+    fast_checkpoint::recover_lexer_state_cached(buffer, language, start_line, cursor_in_window)
 }
 
 /// Bounded line slice paired with its exact starting byte offset and grapheme column.
@@ -311,8 +306,10 @@ fn compute_fallback_spans(
     language_override: Option<LanguageResolution>,
     start_line: u64,
     slices: &[(u64, LineSlice)],
+    cursor_in_window: bool,
 ) -> Result<Vec<Vec<SyntaxSpanView>>, String> {
-    let mut state = recover_lexer_state(buffer, path, language_override, start_line);
+    let mut state =
+        recover_lexer_state(buffer, path, language_override, start_line, cursor_in_window);
     let mut spans = Vec::with_capacity(slices.len());
     for (_, slice) in slices {
         if slice.slice_applied {
@@ -395,6 +392,9 @@ pub(in crate::workbench_app::syntax) fn normalize_clusters(
         }]);
     }
     semantic.sort_by_key(|span| (span.start, span.priority));
+    if fast_checkpoint::is_ascii_grapheme_fast(text) {
+        return fast_checkpoint::normalize_ascii_spans(text, semantic);
+    }
     let boundaries = compute_grapheme_boundaries(text);
     let mut spans: Vec<SyntaxSpanView> = Vec::new();
     let mut cursor = 0_usize;
