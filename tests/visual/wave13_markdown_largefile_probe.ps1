@@ -418,11 +418,31 @@ try {
     Send-Wheel -Hwnd $hwnd -ScreenX ($wr.Left + 700 * $scale) -ScreenY ($wr.Top + 420 * $scale) -Delta -480 -Steps 6
     Send-Wheel -Hwnd $hwnd -ScreenX ($wr.Left + 700 * $scale) -ScreenY ($wr.Top + 420 * $scale) -Delta 240 -Steps 3
     $postScrollPing = Ping-Window -Hwnd $hwnd -Label 'large-50mb-post-scroll' -BudgetMs 200
-    [void](Save-Shot -Hwnd $hwnd -FileName 'w13-large-50mb.png' -WaitMs 300)
+    $largeShotPath = Save-Shot -Hwnd $hwnd -FileName 'w13-large-50mb.png' -WaitMs 300
     $elsErrCheck = @(Get-UiaElements -Hwnd $hwnd)
     $sparseErr = $elsErrCheck | Where-Object { $_.Name -match 'pending sparse indexing|offset failed' } | Select-Object -First 1
+    # Verify multiple rendered lines (not only line 1) appear immediately in the editor viewport.
+    $rowsWithInk = 0
+    $bmpLg = [System.Drawing.Bitmap]::FromFile($largeShotPath)
+    try {
+        $bg = $bmpLg.GetPixel([int]($bmpLg.Width * 0.85), [int]($bmpLg.Height * 0.72))
+        foreach ($rowIdx in @(0, 3, 8, 15, 22)) {
+            $y = [int]([Math]::Round((90 + $rowIdx * 22) * $scale))
+            if ($y -ge $bmpLg.Height - 40) { continue }
+            $ink = 0
+            for ($x = [int](380 * $scale); $x -lt [int](960 * $scale); $x += 8) {
+                $px = $bmpLg.GetPixel($x, $y)
+                if ([Math]::Abs($px.R - $bg.R) + [Math]::Abs($px.G - $bg.G) + [Math]::Abs($px.B - $bg.B) -gt 45) { $ink++ }
+            }
+            if ($ink -ge 4) { $rowsWithInk++ }
+        }
+    } finally {
+        $bmpLg.Dispose()
+    }
     Add-Check -Name 'w13-large-50mb-open-nonblocking' -Passed ($openOk -and $maxOpenPing -lt 200 -and $postScrollPing -lt 200 -and $null -eq $sparseErr) `
         -Detail "openOk=$openOk maxOpenPingMs=$maxOpenPing postScrollPingMs=$postScrollPing sparseErr=$($null -ne $sparseErr)"
+    Add-Check -Name 'w13-large-50mb-multiline' -Passed ($rowsWithInk -ge 4) `
+        -Detail "sampledRowsWithInk=$rowsWithInk/5"
 
     # Close 50 MB tab cleanly via middle click
     $elsLg = @(Get-UiaElements -Hwnd $hwnd)

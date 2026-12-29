@@ -470,6 +470,8 @@ try {
                     }
                     $branchReturned = ($cur2 -eq 'main')
                 }
+                # Always dismiss Branch Popup cleanly before clicking Commit rail button
+                Send-Key -Hwnd $hwnd -Vk 0x1B -SettleMs 220
                 if (-not $branchReturned) { Send-Key -Hwnd $hwnd -Vk 0x1B -SettleMs 180 }
             }
         }
