@@ -108,20 +108,17 @@ pub(crate) fn emit_recordable_shortcut_row(
     on_record: BoundAction,
     on_clear: Option<BoundAction>,
 ) {
-    writer.container(node, context.styles.shell.settings.quota_row, |w| {
-        w.text_styled(node.child(1), context.styles.text.muted, label);
+    writer.container(node, context.styles.shell.settings.keymap_row, |w| {
+        w.text_styled(node.child(1), context.styles.text.body, label);
         w.container(
             node.child(2),
             context.styles.shell.settings.header_group,
             |w| {
-                w.text_styled(node.child(3), context.styles.text.body, chord);
+                w.text_styled(node.child(3), context.styles.text.muted, chord);
                 if let Some(clear) = on_clear {
                     let clear_btn = node.child(5);
                     let clear_lbl = crate::workbench_app::i18n::tr("common-output-clear");
-                    w.begin_container(
-                        clear_btn,
-                        context.styles.shell.controls.button_for(&clear_lbl, false),
-                    );
+                    w.begin_container(clear_btn, context.styles.shell.settings.action_btn);
                     w.on_click(clear);
                     w.a11y(kpui::prelude::SemanticRole::Button, &clear_lbl);
                     w.text_styled(clear_btn.child(1), context.styles.text.muted, &clear_lbl);
@@ -133,10 +130,7 @@ pub(crate) fn emit_recordable_shortcut_row(
                     "settings-keymap-record-a11y",
                     &[("id", kode_core::i18n::ArgValue::Str(cmd_id))],
                 );
-                w.begin_container(
-                    btn,
-                    context.styles.shell.controls.button_for(&btn_lbl, false),
-                );
+                w.begin_container(btn, context.styles.shell.settings.action_btn);
                 w.on_click(on_record);
                 w.a11y(kpui::prelude::SemanticRole::Button, &a11y_lbl);
                 w.text_styled(btn.child(1), context.styles.text.accent, &btn_lbl);
@@ -144,6 +138,108 @@ pub(crate) fn emit_recordable_shortcut_row(
             },
         );
     });
+}
+
+/// Emits one scrollable preset shortcut row displaying the command label, context, and chord.
+pub(crate) fn emit_preset_shortcut_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    chord: &str,
+    when_hint: Option<&str>,
+) {
+    writer.container(node, context.styles.shell.settings.keymap_row, |w| {
+        w.container(
+            node.child(1),
+            context.styles.shell.settings.title_badge_group,
+            |w| {
+                w.text_styled(node.child(1).child(1), context.styles.text.body, label);
+                if let Some(when) = when_hint {
+                    w.container(
+                        node.child(1).child(2),
+                        context.styles.shell.settings.provenance_badge,
+                        |w| {
+                            w.text_styled(
+                                node.child(1).child(2).child(1),
+                                context.styles.text.dim,
+                                when,
+                            );
+                        },
+                    );
+                }
+            },
+        );
+        w.text_styled(node.child(2), context.styles.text.muted, chord);
+    });
+}
+
+/// Collects preset bindings beyond the 7 canonical recordable rows matching `query`.
+pub(crate) fn extra_preset_bindings(
+    preset: KeymapPreset,
+    overrides: &[crate::workbench_app::picker::key_recorder::RecordedBinding],
+    query: &str,
+    show_all: bool,
+) -> Vec<(String, String, Option<String>)> {
+    let core_ids: [&str; 7] = [
+        "workbench.searchEverywhere",
+        "workbench.commandPalette",
+        "workbench.quickOpen",
+        "settings.open",
+        "view.closeTab",
+        "view.toggleProject",
+        "view.toggleGitLog",
+    ];
+    effective_bindings_for_preset(preset, overrides)
+        .into_iter()
+        .filter(|b| !core_ids.contains(&b.action.as_str()))
+        .filter_map(|binding| {
+            let label = humanize_action_id(&binding.action);
+            let chord = kode_core::keymap::format_chord(&binding.chord);
+            let when = binding
+                .when
+                .as_ref()
+                .map(kode_core::commands::WhenExpr::format_canonical);
+            let matches = label.to_lowercase().contains(query)
+                || chord.to_lowercase().contains(query)
+                || binding.action.contains(query);
+            if query.is_empty() || show_all || matches {
+                Some((label, chord, when))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Converts dotted command IDs (`editor.gotoLine`) into readable titles (`Editor: Goto Line`).
+fn humanize_action_id(id: &str) -> String {
+    let mut parts = id.splitn(2, '.');
+    let scope = parts.next().unwrap_or(id);
+    let name = parts.next().unwrap_or("");
+    let title_word = |w: &str| {
+        let mut out = String::new();
+        for (i, ch) in w.chars().enumerate() {
+            if i == 0 {
+                for up in ch.to_uppercase() {
+                    out.push(up);
+                }
+            } else if ch.is_uppercase() {
+                out.push(' ');
+                out.push(ch);
+            } else if ch == '_' {
+                out.push(' ');
+            } else {
+                out.push(ch);
+            }
+        }
+        out
+    };
+    if name.is_empty() {
+        title_word(scope)
+    } else {
+        format!("{}: {}", title_word(scope), title_word(name))
+    }
 }
 
 /// Optional route hooks for the `Keys` settings page preset switcher and importers.
@@ -207,7 +303,7 @@ pub(crate) fn emit_preset_summary(
         }
         if let Some(reset) = routes.reset_overrides {
             let btn = node.child(14);
-            w.begin_container(btn, styles.log_chip);
+            w.begin_container(btn, context.styles.shell.settings.action_btn);
             w.on_click(reset);
             let a11y_lbl = crate::workbench_app::i18n::tr("common-keymap-reset-a11y");
             let lbl = crate::workbench_app::i18n::tr("common-keymap-reset");

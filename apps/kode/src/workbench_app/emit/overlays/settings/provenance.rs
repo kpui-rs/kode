@@ -154,16 +154,28 @@ pub(super) fn setting_row_with_meta(
             |writer| {
                 writer.container(
                     node.child(2),
-                    context.styles.shell.settings.header_group,
+                    context.styles.shell.settings.title_badge_group,
                     |writer| {
                         writer.text_styled(node.child(3), context.styles.text.body, title);
                         let badge_label = tier_label(tier);
-                        let badge_style = if tier == ConfigTier5::Default {
-                            context.styles.text.dim
+                        let (pill_style, badge_text_style) = if tier == ConfigTier5::Default {
+                            (
+                                context.styles.shell.settings.provenance_badge,
+                                context.styles.text.dim,
+                            )
                         } else {
-                            context.styles.text.accent
+                            (
+                                context.styles.shell.settings.provenance_badge_override,
+                                context.styles.text.accent,
+                            )
                         };
-                        writer.text_styled(node.child(6), badge_style, &badge_label);
+                        writer.container(node.child(6), pill_style, |writer| {
+                            writer.text_styled(
+                                node.child(6).child(1),
+                                badge_text_style,
+                                &badge_label,
+                            );
+                        });
                         if overridden && let Some(code) = resettable_key_code(jsonc_key) {
                             let reset_lbl = tr("settings-reset-key");
                             let a11y_lbl = tr_args(

@@ -81,7 +81,7 @@ fn emit_tab_chip(
         context.styles.shell.dock.tool_tab
     };
     let fg = if tab.active {
-        context.styles.text.white
+        context.styles.text.body
     } else {
         context.styles.text.muted
     };
@@ -105,7 +105,7 @@ fn emit_tab_chip(
             let rename_fg = if tab.rename_select_all {
                 context.styles.text.accent
             } else {
-                context.styles.text.white
+                context.styles.text.body
             };
             writer.begin_container(
                 chip_node.child(1),

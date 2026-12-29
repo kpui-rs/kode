@@ -31,6 +31,10 @@ pub(super) struct ButtonStyles {
     pub(super) footer_primary: StyleId,
     pub(super) footer_secondary: StyleId,
     pub(super) footer_secondary_disabled: StyleId,
+    pub(super) keymap_row: StyleId,
+    pub(super) provenance_badge: StyleId,
+    pub(super) provenance_badge_override: StyleId,
+    pub(super) title_badge_group: StyleId,
 }
 
 /// Complete visual description of one intrinsic-width Settings pill button.
@@ -153,7 +157,115 @@ pub(super) fn register_for_metrics(
         footer_primary: pill(setup, footer_primary, font_px)?,
         footer_secondary: pill(setup, footer_secondary, font_px)?,
         footer_secondary_disabled: pill(setup, footer_secondary_disabled, font_px)?,
+        keymap_row: register_keymap_row(setup, colors, metrics)?,
+        provenance_badge: register_badge(setup, colors, false, font_px)?,
+        provenance_badge_override: register_badge(setup, colors, true, font_px)?,
+        title_badge_group: register_title_badge_group(setup, colors, font_px)?,
     })
+}
+
+/// Registers a comfortable Keymap row tall enough for full rounded `Record` button borders.
+fn register_keymap_row(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    metrics: super::super::super::tokens::UiScaleMetrics,
+) -> Result<StyleId, RegisterError> {
+    let sp = super::super::super::tokens::spacing();
+    let row_h = (metrics.settings_button_height_px + 8.0).max(34.0);
+    let font_px = if metrics.ui_font_px == 13 {
+        super::super::super::tokens::font_scale().sm()
+    } else {
+        Px(f32::from(metrics.ui_font_px))
+    };
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                row(
+                    Sizing::Grow {
+                        weight: 1.0,
+                        min: Some(Px(0.0)),
+                        max: None,
+                    },
+                    Sizing::Fixed(Px(row_h)),
+                    Edges::new(Px(2.0), Px(0.0), Px(2.0), Px(0.0)),
+                    AlignItems::Center,
+                )
+                .with_justify_content(JustifyContent::SpaceBetween)
+                .with_gap(sp.s8())
+                .with_overflow(OverflowAxes::all(Overflow::Clip)),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(Color::TRANSPARENT))
+                    .with_foreground(ColorVal::literal(colors.text_muted))
+                    .with_font_size(font_px),
+            ),
+    )
+}
+
+/// Registers a subtle provenance pill separating `Default`/`Global` badges from titles.
+fn register_badge(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    overridden: bool,
+    font_px: Px,
+) -> Result<StyleId, RegisterError> {
+    let (bg, fg, border) = if overridden {
+        (colors.accent_soft, colors.accent, colors.accent)
+    } else {
+        (colors.dock, colors.text_dim, colors.divider)
+    };
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                row(
+                    Sizing::FitContent,
+                    Sizing::FitContent,
+                    Edges::new(Px(1.0), Px(6.0), Px(1.0), Px(6.0)),
+                    AlignItems::Center,
+                )
+                .with_justify_content(JustifyContent::Center)
+                .with_overflow(OverflowAxes::all(Overflow::Clip)),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(bg))
+                    .with_foreground(ColorVal::literal(fg))
+                    .with_border_color(ColorVal::literal(border))
+                    .with_border_widths(Edges::all(Px(1.0)))
+                    .with_corner_radii(Corners::all(Px(4.0)))
+                    .with_font_size(Px((font_px.0 - 1.5).max(10.0))),
+            ),
+    )
+}
+
+/// Registers the title+badge header row with crisp horizontal separation (`8px` gap).
+fn register_title_badge_group(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    font_px: Px,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                row(
+                    Sizing::FitContent,
+                    Sizing::FitContent,
+                    Edges::all(Px(0.0)),
+                    AlignItems::Center,
+                )
+                .with_gap(super::super::super::tokens::spacing().s8()),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(Color::TRANSPARENT))
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_font_size(font_px),
+            ),
+    )
 }
 
 /// Builds one `FitContent` pill whose intrinsic label width can never clip a localized string.

@@ -225,6 +225,29 @@ mod tests {
         }
     }
 
+    /// Enforces WCAG AA (>= 4.5:1) readability on dock/terminal tabs and core surfaces
+    /// across all 8 built-in themes so light active terminal tabs never vanish.
+    #[test]
+    fn all_builtin_themes_meet_wcag_aa_contrast_on_tabs_and_surfaces() {
+        for preset in KodeThemeId::ALL {
+            let c = theme_colors_for_preset(preset);
+            let pairs = [
+                ("active_tab_vs_dock", c.text_body, c.dock),
+                ("inactive_tab_vs_dock", c.text_muted, c.dock),
+                ("body_vs_card", c.text_body, c.card),
+                ("body_vs_popup", c.text_body, c.popup),
+                ("muted_vs_card", c.text_muted, c.card),
+            ];
+            for (name, fg, bg) in pairs {
+                let ratio = contrast_ratio(fg, bg);
+                assert!(
+                    ratio >= 4.5,
+                    "{preset:?} {name} contrast {ratio:.2}:1 is below WCAG AA 4.5:1"
+                );
+            }
+        }
+    }
+
     /// Computes WCAG contrast from opaque sRGB foreground and background colors.
     fn contrast_ratio(foreground: Color, background: Color) -> f32 {
         let fg = relative_luminance(foreground);

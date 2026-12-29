@@ -295,6 +295,36 @@ pub(crate) fn register_settings_ui_tiers(
     tiers.try_into().map_err(|_| RegisterError::RegistryFull)
 }
 
+/// Pre-registers five adaptive dock style sets (`12..=16 px`) for one theme preset.
+pub(crate) fn register_dock_ui_tiers(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<[super::layout::DockStyles; 5], RegisterError> {
+    let mut tiers = Vec::with_capacity(5);
+    for ui_px in crate::workbench_app::shell_state::UI_FONT_SIZE_PRESETS {
+        tiers.push(super::layout::docks::register_for_ui_font(
+            setup, colors, ui_px,
+        )?);
+    }
+    tiers.try_into().map_err(|_| RegisterError::RegistryFull)
+}
+
+/// Pre-registers five adaptive statusbar style sets (`12..=16 px`) for one theme preset.
+pub(crate) fn register_statusbar_ui_tiers(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<[crate::workbench_app::emit::statusbar::styles::StatusbarStyles; 5], RegisterError> {
+    let mut tiers = Vec::with_capacity(5);
+    for ui_px in crate::workbench_app::shell_state::UI_FONT_SIZE_PRESETS {
+        tiers.push(
+            crate::workbench_app::emit::statusbar::styles::StatusbarStyles::register_for_ui_font(
+                setup, colors, ui_px,
+            )?,
+        );
+    }
+    tiers.try_into().map_err(|_| RegisterError::RegistryFull)
+}
+
 /// Pre-registers syntax and gutter tiers for every built-in `MONO_FONT_PRESETS` family.
 pub(crate) fn register_family_font_tiers(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
