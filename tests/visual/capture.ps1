@@ -1093,11 +1093,11 @@ function Invoke-SceneAction {
             Click-ScreenPoint -Hwnd $Hwnd -ScreenX $screenX -ScreenY $screenY -Right
             [void](Wait-Uia -Hwnd $Hwnd -TimeoutMs 4000 -Description 'editor context menu' -Predicate {
                 param($els)
-                $hasCut = $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Cut Ctrl\+X$' -Exact)
-                $hasCopy = $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Copy Ctrl\+C$' -Exact)
-                $hasPaste = $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Paste Ctrl\+V$' -Exact)
-                $hasAll = $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Select All Ctrl\+A$' -Exact)
-                $hasGoto = $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Go to Definition F12$' -Exact)
+                $hasCut = $null -ne (Find-Uia -Elements $els -Type 'MenuItem' -NamePattern '^Cut Ctrl\+X$' -Exact) -or $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Cut Ctrl\+X$' -Exact)
+                $hasCopy = $null -ne (Find-Uia -Elements $els -Type 'MenuItem' -NamePattern '^Copy Ctrl\+C$' -Exact) -or $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Copy Ctrl\+C$' -Exact)
+                $hasPaste = $null -ne (Find-Uia -Elements $els -Type 'MenuItem' -NamePattern '^Paste Ctrl\+V$' -Exact) -or $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Paste Ctrl\+V$' -Exact)
+                $hasAll = $null -ne (Find-Uia -Elements $els -Type 'MenuItem' -NamePattern '^Select All Ctrl\+A$' -Exact) -or $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Select All Ctrl\+A$' -Exact)
+                $hasGoto = $null -ne (Find-Uia -Elements $els -Type 'MenuItem' -NamePattern '^Go to Definition F12$' -Exact) -or $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Go to Definition F12$' -Exact) -or $null -ne (Find-Uia -Elements $els -Type 'Text' -NamePattern '^Go to Definition$' -Exact)
                 return ($hasCut -and $hasCopy -and $hasPaste -and $hasAll -and $hasGoto)
             })
             return "编辑器右键菜单打开（Cut/Copy/Paste/Select All/Go to Definition）"

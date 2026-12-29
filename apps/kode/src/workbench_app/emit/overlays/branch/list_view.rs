@@ -179,55 +179,8 @@ pub(super) fn emit_branch_list(
         context.view.branches.remote(),
         query,
     );
-    let total = rows.len();
-    if total > 0 {
-        let visible_rows =
-            branch_visible_rows(context.viewport.height.0, context.shell.new_branch_open);
-        let offset =
-            clamp_branch_popup_scroll(total, visible_rows, context.shell.w6.branch_popup_scroll);
-        let window = branch_virtual_slice(total, offset, visible_rows);
-        let overflow = total > visible_rows;
-        let gutter = if overflow {
-            ScrollbarGutter::Visible
-        } else {
-            ScrollbarGutter::Hidden
-        };
-        let list_node = node.child(10);
-        writer.begin_container(list_node, context.styles.shell.controls.project_text);
-        apply_list_bounds(
-            writer,
-            BRANCH_LIST_WIDTH_PX,
-            overflow.then(|| branch_list_height(visible_rows)),
-        );
-        for absolute_index in window {
-            let row_key = list_node.child(100 + absolute_index as u64);
-            match &rows[absolute_index] {
-                BranchRow::Header {
-                    label_key,
-                    remote_state,
-                } => {
-                    emit_section_header(
-                        writer,
-                        context,
-                        row_key,
-                        &tr(label_key),
-                        gutter,
-                        *remote_state,
-                    );
-                }
-                BranchRow::Entry { branch, is_local } => {
-                    emit_branch_row(writer, context, row_key, branch, *is_local, gutter);
-                }
-            }
-        }
-        if overflow {
-            let track_height = branch_list_height(visible_rows);
-            if let Some(thumb) = scrollbar::compute_thumb(offset, visible_rows, total, track_height)
-            {
-                emit_branch_scrollbar(writer, context, list_node, thumb, track_height);
-            }
-        }
-        writer.end();
+    if !rows.is_empty() {
+        emit_virtual_branch_rows(writer, context, node.child(10), &rows);
     }
     if let Some(fallback) = fallback {
         let fb_node = node.child(50_000);
@@ -244,6 +197,60 @@ pub(super) fn emit_branch_list(
         let empty = tr("git-branch-empty");
         writer.text_styled(node.child(60_000), context.styles.text.dim, &empty);
     }
+}
+
+/// Emits the bounded virtualized branch row window and optional overlay scrollbar.
+fn emit_virtual_branch_rows(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    list_node: NodeKey,
+    rows: &[BranchRow<'_>],
+) {
+    let total = rows.len();
+    let visible_rows = branch_visible_rows(context.viewport.height.0, context.shell.new_branch_open);
+    let offset =
+        clamp_branch_popup_scroll(total, visible_rows, context.shell.w6.branch_popup_scroll);
+    let window = branch_virtual_slice(total, offset, visible_rows);
+    let overflow = total > visible_rows;
+    let gutter = if overflow {
+        ScrollbarGutter::Visible
+    } else {
+        ScrollbarGutter::Hidden
+    };
+    writer.begin_container(list_node, context.styles.shell.controls.project_text);
+    apply_list_bounds(
+        writer,
+        BRANCH_LIST_WIDTH_PX,
+        overflow.then(|| branch_list_height(visible_rows)),
+    );
+    for absolute_index in window {
+        let row_key = list_node.child(100 + absolute_index as u64);
+        match &rows[absolute_index] {
+            BranchRow::Header {
+                label_key,
+                remote_state,
+            } => {
+                emit_section_header(
+                    writer,
+                    context,
+                    row_key,
+                    &tr(label_key),
+                    gutter,
+                    *remote_state,
+                );
+            }
+            BranchRow::Entry { branch, is_local } => {
+                emit_branch_row(writer, context, row_key, branch, *is_local, gutter);
+            }
+        }
+    }
+    if overflow {
+        let track_height = branch_list_height(visible_rows);
+        if let Some(thumb) = scrollbar::compute_thumb(offset, visible_rows, total, track_height) {
+            emit_branch_scrollbar(writer, context, list_node, thumb, track_height);
+        }
+    }
+    writer.end();
 }
 
 /// Emits the slim proportional overlay scrollbar anchored to the branch list right edge.
