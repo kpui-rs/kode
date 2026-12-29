@@ -3,11 +3,12 @@
 //! Explorer row label fitting (compact-chain middle ellipsis) and faint indent guides.
 //!
 //! Single-child directory chains are shown on one row as `a / b / c`. When the joined text is
-//! wider than the available space the middle segments fold into `...`, always keeping the head
-//! and tail segments so a name is never hard-clipped mid-word. The untouched full path is returned
+//! wider than the available space the middle segments fold into `…` (`\u{2026}`), always keeping
+//! the head and tail segments so a name is never hard-clipped mid-word. Non-leaf segments and `/`
+//! separators dim subtly to match Winc's `chain.rs` hierarchy. The untouched full path is returned
 //! for the row's accessibility/tooltip name.
 
-use kpui::prelude::{NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SlotWriter, StyleId, TextPaintSpan};
 use kpui::types::{LayoutOverride, LayoutOverrideFlags};
 
 use crate::theme::metrics::{TREE_INDENT, TREE_ROW as ROW_HEIGHT_PX};
@@ -19,6 +20,12 @@ use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::emit::scrollbar;
 use crate::workbench_app::font_metrics::ui_char_width_px;
 
+/// Unicode ellipsis used to collapse middle segments in compact folder chains (Winc `CHAIN_FOLD`).
+const CHAIN_FOLD: &str = "\u{2026}";
+/// Joined separator around compact folder chain segments.
+const CHAIN_SEP: &str = " / ";
+/// Horizontal pill inset on each side of an Explorer row (matches Winc `x+8, w-16`).
+pub(super) const ROW_PILL_INSET_X_PX: f32 = 8.0;
 /// Maximum indentation levels rendered before the guide rail clamps to keep rows compact.
 const MAX_INDENT_DEPTH: u16 = 12;
 
@@ -47,7 +54,7 @@ pub(crate) fn fit_chain_label(
     if segments.is_empty() {
         return (String::new(), String::new());
     }
-    let full = segments.join(" / ");
+    let full = segments.join(CHAIN_SEP);
     if segments.len() == 1 {
         let name = segments[0];
         if measure(name) <= budget_px {
@@ -63,7 +70,7 @@ pub(crate) fn fit_chain_label(
     for segment in segments[1..].iter().rev() {
         let mut candidate_tail: Vec<&str> = vec![segment];
         candidate_tail.extend(tail.iter().copied());
-        let candidate = format!("{head} / ... / {}", candidate_tail.join(" / "));
+        let candidate = format!("{head}{CHAIN_SEP}{CHAIN_FOLD}{CHAIN_SEP}{}", candidate_tail.join(CHAIN_SEP));
         if measure(&candidate) <= budget_px {
             tail = candidate_tail;
         } else {
@@ -74,8 +81,66 @@ pub(crate) fn fit_chain_label(
     if tail.is_empty() {
         tail.push(last);
     }
-    let display = format!("{head} / ... / {}", tail.join(" / "));
+    let display = format!("{head}{CHAIN_SEP}{CHAIN_FOLD}{CHAIN_SEP}{}", tail.join(CHAIN_SEP));
     (display, full)
+}
+
+/// Builds contiguous UTF-8 paint spans for compact folder chains: dimmed `/` separators,
+/// dimmed non-leaf segments, and full-strength leaf segment (matching Winc `chain.rs`).
+pub(super) fn build_chain_text_spans(
+    text: &str,
+    leaf_style: StyleId,
+    segment_style: StyleId,
+    sep_style: StyleId,
+) -> Vec<TextPaintSpan> {
+    if !text.contains(CHAIN_SEP) {
+        return Vec::new();
+    }
+    let parts: Vec<&str> = text.split(CHAIN_SEP).collect();
+    let mut spans = Vec::with_capacity(parts.len() * 2);
+    let mut cursor = 0_u32;
+    let sep_len = CHAIN_SEP.len() as u32;
+    for (idx, part) in parts.iter().enumerate() {
+        let len = part.len() as u32;
+        if len > 0 {
+            let is_leaf = idx + 1 == parts.len();
+            let style = if *part == CHAIN_FOLD {
+                sep_style
+            } else if is_leaf {
+                leaf_style
+            } else {
+                segment_style
+            };
+            spans.push(TextPaintSpan::new(cursor, cursor + len, style));
+            cursor += len;
+        }
+        if idx + 1 < parts.len() {
+            spans.push(TextPaintSpan::new(cursor, cursor + sep_len, sep_style));
+            cursor += sep_len;
+        }
+    }
+    spans
+}
+
+/// Emits an Explorer row label, dimming separators and non-leaf segments on compact folder chains.
+pub(super) fn emit_row_label(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    text: &str,
+    leaf_style: StyleId,
+) {
+    let spans = build_chain_text_spans(
+        text,
+        leaf_style,
+        context.styles.text.muted,
+        context.styles.text.dim,
+    );
+    if spans.is_empty() {
+        writer.text_styled(node, leaf_style, text);
+    } else {
+        writer.text_spans(node, text, &spans, leaf_style);
+    }
 }
 
 /// Right-truncates a single oversized filename token so it fits `budget_px` with a `…` suffix.
@@ -180,7 +245,8 @@ fn row_label_budget_for_width(dock_width_px: f32, row: &crate::explorer::Explore
     } else {
         0.0
     };
-    let fixed = sp.s6().0 * 2.0
+    let fixed = ROW_PILL_INSET_X_PX * 2.0
+        + sp.s6().0 * 2.0
         + indent
         + chevron_w
         + FILE_ICON_GRID_PX
@@ -191,11 +257,10 @@ fn row_label_budget_for_width(dock_width_px: f32, row: &crate::explorer::Explore
     (dock_width_px - fixed).max(24.0)
 }
 
-/// Emits per-level structural indent plus an optional faint active-depth guide.
+/// Emits always-visible subtle 1px indent-guide rails at every depth (matching Winc).
 ///
-/// The 1px rail keeps a stable width at every depth so selecting a row never shifts layout. The
-/// rail stays transparent unless `active`, where it uses the dedicated `editor.indent_guide` color.
-/// It never reuses the scrollbar thumb style that previously made guides too loud.
+/// Unselected levels use the faint low-alpha `editor.indent_guide` hairline; the active selected
+/// row elevates slightly to `editor.indent_guide_active` for clear visual anchoring.
 pub(super) fn emit_indent_guides(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -213,9 +278,9 @@ pub(super) fn emit_indent_guides(
     let spacer_override =
         LayoutOverride::new_checked(INDENT_SPACER_WIDTH_PX, ROW_HEIGHT_PX, 0.0, 0.0, flags).ok();
     let rail_style = if active {
-        context.styles.shell.editor.indent_guide
+        context.styles.shell.editor.indent_guide_active
     } else {
-        context.styles.shell.dock.body
+        context.styles.shell.editor.indent_guide
     };
 
     for level in 0..clamped {
@@ -251,8 +316,8 @@ mod tests {
         let (display, full) = fit_chain_label(label, 26.0, char_measure);
         assert_eq!(full, "main / src / java / agent / observability");
         assert!(
-            display.contains(" / ... / "),
-            "expected middle fold: {display}"
+            display.contains(" / \u{2026} / "),
+            "expected Unicode middle fold: {display}"
         );
         assert!(display.starts_with("main"), "head must survive: {display}");
         assert!(
@@ -263,6 +328,22 @@ mod tests {
             char_measure(&display) <= 26.0,
             "display must fit: {display}"
         );
+    }
+
+    #[test]
+    fn build_chain_text_spans_dims_separators_and_non_leaf_segments() {
+        let leaf = StyleId(1);
+        let seg = StyleId(2);
+        let sep = StyleId(3);
+        let text = "main / \u{2026} / domain";
+        let spans = build_chain_text_spans(text, leaf, seg, sep);
+        assert_eq!(spans.len(), 5);
+        assert_eq!(spans[0].style(), seg);
+        assert_eq!(spans[1].style(), sep);
+        assert_eq!(spans[2].style(), sep);
+        assert_eq!(spans[3].style(), sep);
+        assert_eq!(spans[4].style(), leaf);
+        assert_eq!(spans[4].end_byte() as usize, text.len());
     }
 
     #[test]

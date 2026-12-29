@@ -90,8 +90,8 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
     );
     writer.a11y(SemanticRole::Toolbar, &toolbar_a11y);
     {
-        // Keep the Project header compact so all 7 action icons fit inside the default 268px
-        // sidebar without clipping; the workspace name already appears in the topbar and tree root.
+        // Match Winc's exact 5 action icons plus horizontal overflow menu (`⋯`) without
+        // crowding the header with an extra filter magnifying glass.
         writer.text_styled(node.child(1), context.styles.text.title, title);
         writer.container(
             node.child(2),
@@ -100,18 +100,26 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
                 if panel == PanelId::Project {
                     emit_explorer_header_buttons(writer, context, node);
                 }
-                let (more_label_key, more_action) = if panel == PanelId::Project {
-                    ("common-dock-more-files", command_action(context, Command::ToggleExplorerMenu))
+                let (more_icon, more_label_key, more_action) = if panel == PanelId::Project {
+                    (
+                        KodeIcon::MoreHorizontal,
+                        "common-dock-more-files",
+                        command_action(context, Command::ToggleExplorerMenu),
+                    )
                 } else {
                     let zone = context.shell.placement(panel).zone;
-                    ("common-dock-more-panels", context.routes.toggle_overflow.bind(zone_raw(zone)))
+                    (
+                        KodeIcon::MoreVertical,
+                        "common-dock-more-panels",
+                        context.routes.toggle_overflow.bind(zone_raw(zone)),
+                    )
                 };
                 let more_label = crate::workbench_app::i18n::tr(more_label_key);
                 icon_button_a11y(
                     writer,
                     node.child(30),
                     context.styles.shell.controls.header_icon_button,
-                    KodeIcon::MoreVertical,
+                    more_icon,
                     context.styles.text.muted,
                     more_action,
                     (SemanticRole::Button, &more_label),
@@ -122,29 +130,12 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
     writer.end();
 }
 
-/// Emits the Project header actions including inline Filter Files (`FT-09`) and Locate (`FT-10`).
+/// Emits Winc's exact five Project header actions: New File, New Folder, Refresh, Collapse All, Locate.
 fn emit_explorer_header_buttons(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: kpui::prelude::NodeKey,
 ) {
-    let filter_label = crate::workbench_app::i18n::tr("explorer-header-filter");
-    let filter_fg = if context.shell.w6.explorer_filter_open {
-        context.styles.text.accent
-    } else {
-        context.styles.text.muted
-    };
-    icon_button_a11y(
-        writer,
-        node.child(9),
-        context.styles.shell.controls.header_icon_button,
-        KodeIcon::Search,
-        filter_fg,
-        context.routes.explorer_drag.bind(
-            crate::workbench_app::messages::explorer_drag::encode_filter_toggle(),
-        ),
-        (SemanticRole::Button, &filter_label),
-    );
     for (index, (icon, label_key, command)) in [
         (KodeIcon::NewFile, "explorer-header-new-file", Command::NewFile),
         (KodeIcon::NewFolder, "explorer-header-new-folder", Command::NewFolder),

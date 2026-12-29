@@ -4,13 +4,89 @@
 //! Display-path cleanup, Git dirty-dot propagation, and filename dimming helpers for Explorer rows.
 
 use kode_core::workspace::GitFileStatus;
-use kpui::prelude::{NodeKey, SlotWriter, StyleId};
+use kpui::prelude::{NodeKey, Point, Px, SlotWriter, StyleId};
+use kpui::types::{Color, LayoutOverride, LayoutOverrideFlags, VectorCommand};
 
 use crate::explorer::is_dirty_status;
-use crate::theme::metrics::TREE_INDENT;
-use crate::workbench_app::chrome::tokens::{CONTROL_GAP, FILE_ICON_GRID_PX, font_scale, spacing};
+use crate::theme::metrics::{TREE_INDENT, TREE_ROW as ROW_HEIGHT_PX};
+use crate::workbench_app::chrome::tokens::{
+    CONTROL_GAP, FILE_ICON_GRID_PX, RADIUS_ROW, font_scale, spacing,
+};
 use crate::workbench_app::emit::common::{RenderContext, git_style};
 use crate::workbench_app::font_metrics::{text_width_px, truncate_prefix_with_ellipsis};
+
+/// Diameter of Winc's centered filled directory Git dirty dot (logical pixels).
+pub(super) const GIT_DOT_PX: f32 = 6.0;
+/// Slot width housing the centered directory Git dirty dot (logical pixels).
+const GIT_DOT_SLOT_PX: f32 = 12.0;
+
+/// Returns whether an Explorer row matches the active editor tab path (separator-normalized).
+pub(super) fn is_active_editor_file(active_path: &str, row_path: &str, directory: bool) -> bool {
+    if directory || active_path.is_empty() || row_path.is_empty() {
+        return false;
+    }
+    let norm = |p: &str| p.replace('\\', "/");
+    norm(active_path) == norm(row_path)
+}
+
+/// Builds a smooth rounded-rectangle polygon for subtle pill backdrops and error rings.
+pub(super) fn rounded_rect_points(w: f32, h: f32, radius: f32) -> Vec<Point<Px>> {
+    let r = radius.max(0.0).min(w.min(h) * 0.5);
+    if r <= 0.01 {
+        return vec![
+            Point::new(Px(0.0), Px(0.0)),
+            Point::new(Px(w), Px(0.0)),
+            Point::new(Px(w), Px(h)),
+            Point::new(Px(0.0), Px(h)),
+        ];
+    }
+    let corners = [
+        (w - r, r, -std::f32::consts::FRAC_PI_2, 0.0),
+        (w - r, h - r, 0.0, std::f32::consts::FRAC_PI_2),
+        (r, h - r, std::f32::consts::FRAC_PI_2, std::f32::consts::PI),
+        (r, r, std::f32::consts::PI, std::f32::consts::PI * 1.5),
+    ];
+    let mut pts = Vec::with_capacity(16);
+    for (cx, cy, start, end) in corners {
+        for step in 0..=3 {
+            let t = step as f32 / 3.0;
+            let angle = start + (end - start) * t;
+            pts.push(Point::new(Px(cx + r * angle.cos()), Px(cy + r * angle.sin())));
+        }
+    }
+    pts
+}
+
+/// Emits Winc's subtle `current_file` rounded-pill tint behind an unselected active editor row.
+pub(super) fn emit_current_file_backdrop(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    pill_w: f32,
+    pill_h: f32,
+) {
+    let dark = context.shell.theme == crate::workbench_app::theme::UiTheme::Dark;
+    let ink = if dark { Color::WHITE } else { Color::BLACK };
+    let tint = kpui::kit::with_alpha(ink, if dark { 0.08 } else { 0.07 });
+    let points = rounded_rect_points(pill_w, pill_h, RADIUS_ROW);
+    writer.canvas(
+        node,
+        context.styles.shell.dock.body,
+        vec![VectorCommand::FillPolygon {
+            points,
+            color: tint,
+        }],
+    );
+    if let Ok(ov) = LayoutOverride::new_checked(
+        pill_w,
+        pill_h,
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H | LayoutOverrideFlags::LOCAL_OFFSET,
+    ) {
+        writer.set_layout_override(ov);
+    }
+}
 
 /// Returns the cleaned, dimmed workspace path rendered beside a depth-0 root folder row.
 pub(super) fn root_row_display_path(
@@ -78,7 +154,7 @@ fn strip_ascii_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
         .flatten()
 }
 
-/// Emits a file badge or upward-propagated parent directory dirty blue dot `•`.
+/// Emits a file Git badge or Winc's centered `6x6` filled circle for dirty directories.
 pub(super) fn emit_row_git_indicator(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -92,7 +168,26 @@ pub(super) fn emit_row_git_indicator(
             || is_dirty_status(row.status)
             || has_dirty_git_descendant(context, &row.path))
     {
-        writer.text_static(parent.child(5), context.styles.text.accent, "•");
+        let dot_color = context.shell.theme.colors().accent;
+        let slot_h = ROW_HEIGHT_PX - 2.0;
+        writer.canvas(
+            parent.child(5),
+            context.styles.shell.dock.body,
+            vec![VectorCommand::FillCircle {
+                center: Point::new(Px(GIT_DOT_SLOT_PX * 0.5), Px(slot_h * 0.5)),
+                radius: Px(GIT_DOT_PX * 0.5),
+                color: dot_color,
+            }],
+        );
+        if let Ok(ov) = LayoutOverride::new_checked(
+            GIT_DOT_SLOT_PX,
+            slot_h,
+            0.0,
+            0.0,
+            LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
+        ) {
+            writer.set_layout_override(ov);
+        }
     }
 }
 

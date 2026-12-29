@@ -8,6 +8,7 @@ use kpui::types::{LayoutOverride, LayoutOverrideFlags};
 
 use super::super::common::{RenderContext, key};
 use crate::theme::metrics::{LEFT_DOCK, TREE_INDENT, TREE_ROW as ROW_HEIGHT_PX};
+use crate::workbench_app::chrome::tokens::{FILE_ICON_GRID_PX, UI_FONT};
 
 mod inline_widgets;
 mod label;
@@ -24,14 +25,33 @@ use self::inline_widgets::{
 };
 
 pub(crate) use self::label::explorer_row_tooltip_for_width;
-use self::label::{emit_indent_guides, fitted_row_label};
+use self::label::{ROW_PILL_INSET_X_PX, emit_indent_guides, emit_row_label, fitted_row_label};
 #[cfg(test)]
 pub(crate) use self::row_helpers::dir_has_dirty_git_entry;
-use self::row_helpers::{emit_row_git_indicator, file_label_style, root_row_display_path};
+use self::row_helpers::{
+    emit_current_file_backdrop, emit_row_git_indicator, file_label_style, is_active_editor_file,
+    root_row_display_path,
+};
 #[cfg(test)]
 use self::row_helpers::{
     is_dimmed_filename, root_row_display_path_parts, strip_windows_verbatim_prefix,
 };
+
+/// Returns the uniform square pixel box for every Explorer folder and file icon.
+///
+/// Scales cleanly with `ui_font_size` (`12..=16px`) and resolves to `16.0px` at the default
+/// `13px` UI font so folder and file icons never drift in size based on foreground style fonts.
+fn explorer_entry_icon_px(ui_font_size: u8) -> f32 {
+    let clamped = f32::from(ui_font_size.clamp(12, 16));
+    (FILE_ICON_GRID_PX * clamped / UI_FONT).round().max(14.0)
+}
+
+/// Computes Winc's inset pill geometry `(x, y, w, h)` for one visible Explorer row.
+fn explorer_row_pill_geometry(dock_width_px: f32, row_top_y: f32) -> (f32, f32, f32, f32) {
+    let w = (dock_width_px - ROW_PILL_INSET_X_PX * 2.0).max(24.0);
+    let h = (ROW_HEIGHT_PX - 2.0).max(16.0);
+    (ROW_PILL_INSET_X_PX, row_top_y + 1.0, w, h)
+}
 
 /// Emits the viewport-bounded Explorer slice without secondary-click context routing.
 #[allow(
@@ -80,7 +100,9 @@ pub(crate) fn emit_with_context_menu(
         if filter_open {
             emit_inline_filter_bar(writer, context, node.child(20), filter_query, context.view.explorer_total_rows);
         }
-        if let Some((ref q, idx, total)) = snapshot_speed_search_badge() {
+        let speed_badge = snapshot_speed_search_badge();
+        let badge_h = if speed_badge.is_some() { 22.0 } else { 0.0 };
+        if let Some((ref q, idx, total)) = speed_badge {
             emit_speed_search_badge(writer, context, node.child(21), q, idx, total);
         }
         if rows.is_empty() {
@@ -92,13 +114,13 @@ pub(crate) fn emit_with_context_menu(
             let empty = crate::workbench_app::i18n::tr(empty_key);
             writer.text_styled(node.child(1), context.styles.text.dim, &empty);
         }
+        let dock_w = left_dock_width_px(context);
+        let filter_h = crate::explorer::viewport::filter_height_px(filter_open);
+        let intra = context.view.explorer_intra_row_offset_px;
         for (index, row) in rows.iter().enumerate() {
-            let intra = context.view.explorer_intra_row_offset_px;
-            let overlay_y = (intra > 0.0).then(|| {
-                crate::explorer::viewport::filter_height_px(filter_open)
-                    + index as f32 * ROW_HEIGHT_PX - intra
-            });
-            emit_row(writer, context, row, secondary_route, overlay_y);
+            let row_top_y = filter_h + badge_h + index as f32 * ROW_HEIGHT_PX - intra;
+            let pill = explorer_row_pill_geometry(dock_w, row_top_y);
+            emit_row(writer, context, row, secondary_route, pill);
         }
         if let Some(thumb) = overlay_thumb {
             let live_left_w = left_dock_width_px(context);
@@ -177,8 +199,9 @@ fn emit_row(
     context: &RenderContext<'_>,
     row: &crate::explorer::ExplorerRow,
     secondary_route: Option<Route<u64>>,
-    overlay_y: Option<f32>,
+    pill: (f32, f32, f32, f32),
 ) {
+    let (pill_x, pill_y, pill_w, pill_h) = pill;
     let row_node = kpui::prelude::NodeKey::from_row(row.key);
     let directory = row.has_children;
     let path_id = context.intern(&row.path);
@@ -188,7 +211,10 @@ fn emit_row(
     let secondary = secondary_route.map(|route| route.bind(path_id));
     let is_drop_hover = directory
         && context.shell.w6.explorer_drag_hover.as_deref() == Some(row.path.as_str());
-    let style = if row.selected || is_drop_hover {
+    let is_selected = row.selected || is_drop_hover;
+    let is_current = !is_selected
+        && is_active_editor_file(&context.view.active_path, &row.path, directory);
+    let style = if is_selected {
         context.styles.shell.dock.tree_row_selected
     } else {
         context.styles.shell.dock.tree_row
@@ -207,6 +233,7 @@ fn emit_row(
         &row.label,
         entry_kind,
     );
+    let icon_px = explorer_entry_icon_px(context.shell.settings.v5.ui_font_size);
     let expand_state = if !directory {
         SemanticExpandState::Leaf
     } else if row.expanded {
@@ -221,11 +248,15 @@ fn emit_row(
         label_full.as_str()
     };
     writer.row(row.key, style, |writer| {
-        if let Some(y) = overlay_y
-            && let Ok(geometry) = LayoutOverride::new_checked(
-                0.0, 0.0, 0.0, y, LayoutOverrideFlags::LOCAL_OFFSET,
-            )
-        {
+        if let Ok(geometry) = LayoutOverride::new_checked(
+            pill_w,
+            pill_h,
+            pill_x,
+            pill_y,
+            LayoutOverrideFlags::FIXED_W
+                | LayoutOverrideFlags::FIXED_H
+                | LayoutOverrideFlags::LOCAL_OFFSET,
+        ) {
             writer.set_layout_override(geometry);
         }
         writer.on_click(action);
@@ -233,6 +264,9 @@ fn emit_row(
         bind_row_secondary_click(writer, secondary);
         writer.a11y(SemanticRole::TreeItem, a11y_name);
         writer.a11y_expand_state(expand_state);
+        if is_current {
+            emit_current_file_backdrop(writer, context, row_node.child(9), pill_w, pill_h);
+        }
         emit_indent_guides(writer, context, row_node, row.depth, row.selected);
         if directory {
             let chevron = if row.expanded {
@@ -245,15 +279,34 @@ fn emit_row(
             // clicking chevron, icon, label, or trailing padding toggles cleanly without split targets.
             writer.begin_container(node, context.styles.shell.controls.header_icon_button);
             if let Ok(geometry) = LayoutOverride::new_checked(
-                TREE_INDENT, ROW_HEIGHT_PX, 0.0, 0.0,
+                TREE_INDENT, pill_h, 0.0, 0.0,
                 LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
             ) {
                 writer.set_layout_override(geometry);
             }
             writer.icon_source(node.child(1), chevron.source(), context.styles.text.dim);
+            if let Ok(ov) = LayoutOverride::new_checked(
+                12.0,
+                12.0,
+                0.0,
+                0.0,
+                LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
+            ) {
+                writer.set_layout_override(ov);
+            }
             writer.end();
         }
         writer.icon_source(row_node.child(3), entry_icon_src, entry_icon_style);
+        // Force uniform pixel bounds across folders and files regardless of icon style font size.
+        if let Ok(ov) = LayoutOverride::new_checked(
+            icon_px,
+            icon_px,
+            0.0,
+            0.0,
+            LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
+        ) {
+            writer.set_layout_override(ov);
+        }
         let inline_active = context.shell.w6.explorer_rename_prompt.is_some()
             || context.shell.new_entry_prompt.is_some();
         if inline_active
@@ -291,7 +344,7 @@ fn emit_row(
             } else {
                 label_style
             };
-            writer.text_styled(row_node.child(4), row_label_style, &label_text);
+            emit_row_label(writer, context, row_node.child(4), &label_text, row_label_style);
         }
         if let Some(path) = root_row_display_path(context, row) {
             writer.text_styled(row_node.child(7), context.styles.text.dim, &path);
@@ -334,103 +387,4 @@ pub(crate) fn bind_row_secondary_click(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn classifies_explorer_file_extensions_consistently() {
-        use crate::icons::file_icons::{EntryKind, FileIconKind, classify_entry_icon};
-        assert_eq!(classify_entry_icon("main.rs", EntryKind::File), FileIconKind::Rust);
-        assert_eq!(classify_entry_icon("Cargo.toml", EntryKind::File), FileIconKind::Cargo);
-        assert_eq!(classify_entry_icon("settings.json", EntryKind::File), FileIconKind::Json);
-        assert_eq!(classify_entry_icon("ci.yaml", EntryKind::File), FileIconKind::Yaml);
-        assert_eq!(classify_entry_icon("README.md", EntryKind::File), FileIconKind::Markdown);
-        assert_eq!(classify_entry_icon("app.tsx", EntryKind::File), FileIconKind::TypeScriptReact);
-        assert_eq!(classify_entry_icon("index.js", EntryKind::File), FileIconKind::JavaScript);
-        assert_eq!(classify_entry_icon("App.java", EntryKind::File), FileIconKind::Jvm);
-        assert_eq!(classify_entry_icon("Main.kt", EntryKind::File), FileIconKind::Jvm);
-        assert_eq!(classify_entry_icon("pom.xml", EntryKind::File), FileIconKind::Html);
-        assert_eq!(classify_entry_icon(".gitignore", EntryKind::File), FileIconKind::Git);
-        assert_eq!(classify_entry_icon("LICENSE", EntryKind::File), FileIconKind::License);
-    }
-
-    #[test]
-    fn explorer_root_rows_show_cleaned_workspace_path_only_at_depth_zero() {
-        assert_eq!(
-            root_row_display_path_parts(0, "", r"\\?\C:\kong\kode"),
-            Some(r"C:\kong\kode".to_owned())
-        );
-        assert_eq!(
-            root_row_display_path_parts(0, "//?/C:/kong/kode", r"C:\primary"),
-            Some("C:/kong/kode".to_owned())
-        );
-        assert_eq!(root_row_display_path_parts(1, "src", r"C:\kong\kode"), None);
-        assert!(!strip_windows_verbatim_prefix(r"\\?\C:\kong\kode").contains(r"\\?\"));
-    }
-
-    #[test]
-    fn explorer_rows_use_idea_24px_metrics() {
-        assert!((ROW_HEIGHT_PX - 24.0).abs() < f32::EPSILON);
-        assert!((TREE_INDENT - 16.0).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn marks_gitignore_as_dimmed_filename() {
-        assert!(is_dimmed_filename(".gitignore"));
-        assert!(is_dimmed_filename(".GITIGNORE"));
-        assert!(!is_dimmed_filename("main.rs"));
-    }
-
-    #[test]
-    fn indent_guide_override_dimensions_are_valid() {
-        let flags = LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H;
-        let rail = LayoutOverride::new_checked(
-            crate::workbench_app::chrome::tokens::INDENT_RAIL_WIDTH_PX,
-            ROW_HEIGHT_PX,
-            0.0,
-            0.0,
-            flags,
-        )
-        .unwrap_or_else(|e| panic!("rail override invalid: {e}"));
-        assert!((rail.width_px() - 1.0).abs() < f32::EPSILON);
-        assert!((rail.height_px() - ROW_HEIGHT_PX).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn overlay_scrollbar_anchors_to_right_edge_of_explorer_viewport() {
-        let track_w = crate::workbench_app::emit::scrollbar::SCROLLBAR_TRACK_WIDTH_PX;
-        let thumb_w = crate::workbench_app::emit::scrollbar::SCROLLBAR_THUMB_WIDTH_PX;
-        assert!((track_w - 12.0).abs() < f32::EPSILON);
-        assert!((thumb_w - 6.0).abs() < f32::EPSILON);
-        let track_x = LEFT_DOCK - track_w;
-        assert!((track_x + track_w - LEFT_DOCK).abs() < f32::EPSILON);
-        let thumb = crate::workbench_app::emit::scrollbar::compute_thumb(0, 20, 200, 520.0)
-            .unwrap_or_else(|| panic!("expected overflow thumb"));
-        assert!(thumb.height_px >= 24.0);
-    }
-
-    #[test]
-    fn explorer_indent_guides_use_dedicated_guide_style_only() {
-        let source = include_str!("explorer/label.rs");
-        let thumb = concat!("scrollbar", "_thumb");
-        let track = concat!("scrollbar", "_track");
-        assert!(
-            !source.contains(thumb),
-            "indent guides must never reuse the scrollbar thumb style"
-        );
-        assert!(
-            !source.contains(track),
-            "indent guides must never reuse the scrollbar track style"
-        );
-        assert!(
-            source.contains("editor.indent_guide"),
-            "indent guides must use the dedicated editor indent-guide color"
-        );
-    }
-
-    #[test]
-    fn explorer_rows_select_with_rectangular_not_rounded_backgrounds() {
-        // B1/B5: list rows are sharp full-width rectangles, never rounded pills.
-        assert!((crate::workbench_app::chrome::tokens::RADIUS_LIST_ROW).abs() < f32::EPSILON);
-    }
-}
+mod tests;

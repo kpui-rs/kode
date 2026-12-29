@@ -131,28 +131,44 @@ fn build_layers(
     layers
 }
 
-/// Closed folder: crisp `ExpUI` stroke-only rounded folder silhouette (`1.3px` stroke).
+/// Closed folder: Winc slanted-tab silhouette (`13.75x10.75` outer box centered at `(8, 8)`).
 ///
-/// Normalized to a `13.0x11.0` optical bounding box centered at `(8.0, 8.0)` and shared with
-/// [`open_folder_layers`] so expanding or collapsing a directory never shifts glyphs.
+/// Uses a `1.35px` stroke over a subtle cool-slate body fill (`folder_body`) whose tab polygon
+/// covers the top-left body stroke to leave a continuous outer contour with zero inner seam.
+/// Shares exact outer bounds with [`open_folder_layers`] so expanding never shifts rows.
 fn closed_folder_layers(palette: &IconPalette) -> Vec<IconLayer> {
+    let outline = palette.folder_tab;
+    let fill = palette.folder_body;
     vec![
-        srect(2.15, 3.15, 4.9, 2.8, 1.0, 1.3, palette.folder_tab),
-        srect(2.15, 4.65, 11.7, 8.2, 1.6, 1.3, palette.folder_tab),
-        // Reinforce the inner lip so the top-left tab merges cleanly into the folder shoulder.
-        seg(2.8, 5.25, 6.75, 5.25, 1.25, palette.folder_hi),
+        srect(1.80, 5.10, 12.40, 7.60, 1.55, 1.35, outline),
+        frect(2.35, 5.65, 11.30, 6.50, 1.0, fill),
+        // Extend tab fill slightly into the body to mask the horizontal seam under the tab.
+        poly(
+            &[
+                [1.80, 6.70],
+                [1.80, 4.60],
+                [3.05, 3.30],
+                [6.10, 3.30],
+                [7.60, 5.10],
+                [7.60, 6.70],
+            ],
+            fill,
+        ),
+        seg(1.80, 4.60, 1.80, 6.95, 1.35, outline),
+        seg(1.80, 4.60, 3.05, 3.30, 1.35, outline),
+        seg(3.05, 3.30, 6.10, 3.30, 1.35, outline),
+        seg(6.10, 3.30, 7.60, 5.10, 1.35, outline),
     ]
 }
 
-/// Open folder: matching stroke-only folder silhouette with an angled open front lid flap.
+/// Open folder: matching Winc slanted-tab silhouette with a crisp inner front flap lip.
+///
+/// Keeps layer count at 8 so special folders adding up to 4 badge layers stay within
+/// `MAX_LAYERED_ICON_LAYERS (12)`.
 fn open_folder_layers(palette: &IconPalette) -> Vec<IconLayer> {
-    vec![
-        srect(2.15, 3.15, 4.9, 2.8, 1.0, 1.3, palette.folder_tab),
-        srect(2.15, 4.65, 11.7, 8.2, 1.6, 1.3, palette.folder_tab),
-        seg(2.8, 6.95, 13.1, 6.95, 1.25, palette.folder_hi),
-        seg(2.8, 6.95, 2.4, 12.2, 1.15, palette.folder_hi),
-        seg(13.1, 6.95, 12.7, 12.2, 1.15, palette.folder_hi),
-    ]
+    let mut layers = closed_folder_layers(palette);
+    layers.push(seg(2.55, 7.20, 13.45, 7.20, 1.25, palette.folder_hi));
+    layers
 }
 
 /// Draws the compact inner glyph for one folder micro-badge (at most three layers).
