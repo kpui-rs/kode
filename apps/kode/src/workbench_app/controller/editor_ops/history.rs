@@ -3,15 +3,25 @@
 
 //! Lockstep undo/redo cursor and sibling-view selection snapshot helpers.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kode_buffer::history::{DEFAULT_MERGE_WINDOW, GroupedHistory, MAX_UNDO_BYTES};
 use kode_buffer::{ByteOffset, Edit as HistoryEdit, UndoTree};
 use kode_core::services::{DocumentId, ViewId};
+use kode_editor::multicursor::CursorSnapshot;
 
 use super::super::KodeWorkbench;
 use super::super::cursor::ViewCursorState;
+use super::multicursor_ops::ViewMultiCursor;
 use crate::workbench_app::editor::EditDelta;
+
+/// Undo coalescing policy applied to a single tracked edit transaction.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum CoalescePolicy {
+    Coalesce,
+    Break,
+    NonCoalescing,
+}
 
 /// One lockstep undo/redo snapshot covering the active caret, edit delta, and all sibling views.
 #[derive(Clone, Debug)]
@@ -24,6 +34,8 @@ pub(super) struct CursorHistoryEntry {
     pub(super) deltas: Vec<EditDelta>,
     pub(super) before_views: Vec<(ViewId, ViewCursorState)>,
     pub(super) after_views: Vec<(ViewId, ViewCursorState)>,
+    pub(super) before_mc: Option<(ViewId, CursorSnapshot)>,
+    pub(super) after_mc: Option<(ViewId, CursorSnapshot)>,
 }
 
 /// Returned history step payload used to restore/transform all owning views on undo or redo.
@@ -34,16 +46,18 @@ pub(super) struct HistoryStepRestore {
     pub(super) edit_to_end: u64,
     pub(super) forward_deltas: Vec<EditDelta>,
     pub(super) views: Vec<(ViewId, ViewCursorState)>,
+    pub(super) mc: Option<(ViewId, CursorSnapshot)>,
 }
 
-/// Per-document undo tree paired with lockstep before/after cursor snapshots and a
-/// `GroupedHistory` (`1000ms` merge window, `64 MiB` cap) tracking clean/saved versions.
+/// Per-document undo tree paired with lockstep before/after cursor snapshots, per-view
+/// `SelectionSet` + `CursorMemory`, and a `GroupedHistory` (`1000ms` merge window, `64 MiB` cap).
 #[derive(Debug)]
 pub(crate) struct DocumentUndoState {
     pub(super) tree: UndoTree,
     grouped: GroupedHistory,
     undo_cursors: Vec<CursorHistoryEntry>,
     redo_cursors: Vec<CursorHistoryEntry>,
+    pub(super) multicursor: BTreeMap<ViewId, ViewMultiCursor>,
 }
 
 impl Default for DocumentUndoState {
@@ -54,11 +68,50 @@ impl Default for DocumentUndoState {
             grouped: GroupedHistory::new(DEFAULT_MERGE_WINDOW, MAX_UNDO_BYTES),
             undo_cursors: Vec::new(),
             redo_cursors: Vec::new(),
+            multicursor: BTreeMap::new(),
         }
     }
 }
 
 impl DocumentUndoState {
+    /// Executes one tracked single-edit transaction with explicit undo coalescing policy.
+    pub(super) fn apply_single_to_buffer(
+        &mut self,
+        buffer: &mut kode_buffer::TextBuffer,
+        start: ByteOffset,
+        end: ByteOffset,
+        replacement: &str,
+        policy: CoalescePolicy,
+    ) -> Result<bool, String> {
+        if policy != CoalescePolicy::Coalesce {
+            self.tree.break_coalescing();
+            self.seal_merge();
+        }
+        let tx = kode_buffer::EditTransaction::single(buffer.revision(), start, end, replacement);
+        let res = if policy == CoalescePolicy::NonCoalescing {
+            self.tree.commit_atomic_non_coalescing(buffer, tx)
+        } else {
+            self.tree.apply(buffer, tx)
+        };
+        match res {
+            Ok(()) => Ok(false),
+            Err(kode_buffer::BufferError::StaleHistory) => {
+                let mut fresh = UndoTree::new();
+                let retry_tx =
+                    kode_buffer::EditTransaction::single(buffer.revision(), start, end, replacement);
+                let retry_res = if policy == CoalescePolicy::NonCoalescing {
+                    fresh.commit_atomic_non_coalescing(buffer, retry_tx)
+                } else {
+                    fresh.apply(buffer, retry_tx)
+                };
+                retry_res.map_err(|error| format!("document edit was rejected: {error}"))?;
+                self.tree = fresh;
+                Ok(true)
+            }
+            Err(error) => Err(format!("document edit was rejected: {error}")),
+        }
+    }
+
     /// Applies one non-coalescing transaction and clears stale cursor snapshots.
     pub(crate) fn apply_external_transaction(
         &mut self,
@@ -104,6 +157,7 @@ impl DocumentUndoState {
         } else if let Some(last) = self.undo_cursors.last_mut() {
             last.after_cursor = step.after_cursor;
             last.after_views = step.after_views;
+            last.after_mc = step.after_mc;
             last.edit_new_end = step.edit_new_end;
             last.deltas.extend(step.deltas);
         }
@@ -163,6 +217,7 @@ impl DocumentUndoState {
                 edit_to_end: pair.edit_old_end,
                 forward_deltas: pair.deltas.clone(),
                 views: pair.before_views.clone(),
+                mc: pair.before_mc.clone(),
             };
             self.redo_cursors.push(pair);
             Some(result)
@@ -175,6 +230,7 @@ impl DocumentUndoState {
                 edit_to_end: pair.edit_new_end,
                 forward_deltas: pair.deltas.clone(),
                 views: pair.after_views.clone(),
+                mc: pair.after_mc.clone(),
             };
             self.undo_cursors.push(pair);
             Some(result)
@@ -216,6 +272,17 @@ impl KodeWorkbench {
             if valid_views.contains(&view_id) {
                 self.view_states.insert(view_id, state);
                 restored_ids.insert(view_id);
+            }
+        }
+        if let Some((mc_view, snapshot)) = &restore.mc
+            && let Some(entry) = self.undo_history.get_mut(&document_id)
+        {
+            let slot = entry.multicursor.entry(*mc_view).or_default();
+            slot.set.restore(snapshot.clone());
+            let primary = slot.set.primary();
+            if let Some(vs) = self.view_states.get_mut(mc_view) {
+                vs.offset = primary.head as u64;
+                vs.selection_anchor = (!primary.is_empty()).then_some(primary.anchor as u64);
             }
         }
         // Surviving split views opened after the edit are absent from the snapshot: transform them.
@@ -270,6 +337,29 @@ pub(super) fn minimal_byte_diff<'a>(old: &str, new: &'a str) -> (u64, u64, &'a s
     let old_end = old_b.len() - suffix;
     let new_end = new_b.len() - suffix;
     (prefix as u64, old_end as u64, &new[prefix..new_end])
+}
+
+/// Computes the 0-based inclusive line range targeted by a line-move or comment command.
+pub(super) fn active_line_range(
+    buffer: &kode_buffer::TextBuffer,
+    state: ViewCursorState,
+) -> (u64, u64) {
+    let Some((sel_start, sel_end)) = state.selection_range() else {
+        let line = buffer
+            .offset_to_line_col(ByteOffset(state.offset))
+            .map_or(0, |pos| pos.line);
+        return (line, line);
+    };
+    let start_line = buffer
+        .offset_to_line_col(ByteOffset(sel_start))
+        .map_or(0, |pos| pos.line);
+    let end_pos = buffer.offset_to_line_col(ByteOffset(sel_end)).ok();
+    let end_line = match end_pos {
+        Some(pos) if pos.line > start_line && pos.byte_column == 0 => pos.line - 1,
+        Some(pos) => pos.line,
+        None => start_line,
+    };
+    (start_line, end_line)
 }
 
 /// Maps one byte offset across a replacement `[start, from_end)` -> `[start, to_end)`.

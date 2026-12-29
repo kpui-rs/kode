@@ -82,6 +82,22 @@ impl KodeWorkbench {
         metrics: RowMetrics,
     ) -> Option<usize> {
         let text = self.line_text_for_view(line_number_1based)?;
+        if let Some(wrap_cols) = metrics.wrap_columns {
+            let breaks = kode_editor::view::word_wrap::compute_word_wrap_breaks(
+                &text,
+                wrap_cols.max(1),
+                metrics.tab_width.max(1),
+            );
+            let cell_w = metrics.cell_width_px.max(1.0);
+            let target_col = (rel_x_px.max(0.0) / cell_w).round() as usize;
+            return Some(kode_editor::view::word_wrap::visual_col_to_doc_byte(
+                &text,
+                &breaks,
+                seg_idx,
+                target_col,
+                metrics.tab_width.max(1),
+            ));
+        }
         let scroll_base = self
             .line_scroll_byte_offset(line_number_1based)
             .unwrap_or(0)
@@ -89,6 +105,35 @@ impl KodeWorkbench {
         let slice = text.get(scroll_base..)?;
         let layout = RowXLayout::build(slice, metrics);
         Some(scroll_base.saturating_add(layout.byte_at_x(seg_idx, rel_x_px.max(0.0))))
+    }
+
+    /// Builds `f64` `ScrollMetrics` for the active document using visual wrapped row counts when
+    /// `wrap_columns` is `Some`.
+    #[must_use]
+    pub(crate) fn editor_scroll_metrics_for_wrap(
+        &self,
+        visible_lines: u64,
+        viewport_width_px: f64,
+        wrap_columns: Option<usize>,
+        tab_width: usize,
+    ) -> ScrollMetrics {
+        let total_rows = self
+            .active_visual_row_count(wrap_columns, tab_width)
+            .max(1);
+        let lh = f64::from(self.editor_row_height_px());
+        let vh = (visible_lines.max(1) as f64) * lh;
+        ScrollMetrics {
+            total_rows,
+            line_height_px: lh,
+            viewport_height_px: vh,
+            max_line_width_px: if wrap_columns.is_some() {
+                0.0
+            } else {
+                viewport_width_px.max(0.0)
+            },
+            viewport_width_px: viewport_width_px.max(0.0),
+            overscroll_fraction: 0.0,
+        }
     }
 
     /// Builds `f64` `ScrollMetrics` for the active document without `f32` precision loss on
@@ -99,17 +144,7 @@ impl KodeWorkbench {
         visible_lines: u64,
         viewport_width_px: f64,
     ) -> ScrollMetrics {
-        let total_rows = self.active_display_row_count().max(1);
-        let lh = f64::from(self.editor_row_height_px());
-        let vh = (visible_lines.max(1) as f64) * lh;
-        ScrollMetrics {
-            total_rows,
-            line_height_px: lh,
-            viewport_height_px: vh,
-            max_line_width_px: viewport_width_px.max(0.0),
-            viewport_width_px: viewport_width_px.max(0.0),
-            overscroll_fraction: 0.0,
-        }
+        self.editor_scroll_metrics_for_wrap(visible_lines, viewport_width_px, None, 4)
     }
 
     /// Constructs a `ScrollController` synchronized to the active view's unified scroll value.
@@ -147,6 +182,43 @@ impl KodeWorkbench {
         state.scroll_line = anchor.anchor_line.min(max_scroll_line);
         let next_sub = anchor.sub_line_offset_px.max(0.0);
         state.scroll_sub_line_px = next_sub;
+        let changed = state.scroll_line != prev_line || (next_sub - prev_sub).abs() > 0.01;
+        self.view_states.insert(view_id, state);
+        (changed, next_sub)
+    }
+
+    /// Smoothly scrolls the active view by an `f64` pixel delta using visual row counts when
+    /// `wrap_columns` is `Some` (locking `scroll_col = 0`).
+    ///
+    /// Wired from `input/editor/pointer/session.rs` at Gate 2 after DD-07 lands.
+    #[cfg(test)]
+    pub(crate) fn scroll_active_by_px_for_wrap(
+        &mut self,
+        dy_px: f64,
+        visible_lines: u64,
+        wrap_columns: Option<usize>,
+        tab_width: usize,
+    ) -> (bool, f64) {
+        let Some(view_id) = self.registry.active_view() else {
+            return (false, 0.0);
+        };
+        let metrics = self.editor_scroll_metrics_for_wrap(visible_lines, 0.0, wrap_columns, tab_width);
+        let mut state = self.active_view_state();
+        let prev_line = state.scroll_line;
+        let prev_sub = state.scroll_sub_line_px;
+        let top_px = (state.scroll_line as f64) * metrics.line_height_px
+            + state.scroll_sub_line_px.max(0.0);
+        let mut ctrl = ScrollController::new(metrics);
+        ctrl.scroll_to_top_px(top_px);
+        ctrl.scroll_by(0.0, dy_px);
+        let anchor = ctrl.anchor();
+        let max_scroll_line = metrics.total_rows.saturating_sub(1);
+        state.scroll_line = anchor.anchor_line.min(max_scroll_line);
+        let next_sub = anchor.sub_line_offset_px.max(0.0);
+        state.scroll_sub_line_px = next_sub;
+        if wrap_columns.is_some() {
+            state.scroll_col = 0;
+        }
         let changed = state.scroll_line != prev_line || (next_sub - prev_sub).abs() > 0.01;
         self.view_states.insert(view_id, state);
         (changed, next_sub)

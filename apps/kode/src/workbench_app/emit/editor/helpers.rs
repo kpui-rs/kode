@@ -52,7 +52,8 @@ pub(crate) fn wrap_line_window<'a>(
         .map(|segment| (segment.text, segment.spans))
         .collect()
 }
-/// Wraps one line into grapheme-safe segments while retaining source-relative byte bounds.
+/// Wraps one line using `kode_editor::view::word_wrap` (`WrapMode::Word`) with CJK kinsoku
+/// rules, wide-character cell widths, and exact source-relative byte bounds.
 pub(crate) fn wrap_line_window_with_bounds<'a>(
     text: &'a str,
     spans: &[SyntaxSpanView],
@@ -67,9 +68,9 @@ pub(crate) fn wrap_line_window_with_bounds<'a>(
         }];
     }
     let cols = max_cols.max(1);
-    let bounds = compute_grapheme_boundaries(text);
-    let cluster_count = bounds.len().saturating_sub(1);
-    if cluster_count <= cols {
+    let breaks = kode_editor::view::word_wrap::compute_word_wrap_breaks(text, cols, 4);
+    let row_count = breaks.rows();
+    if row_count <= 1 {
         return vec![WrappedSegment {
             text,
             spans: remap_spans(spans, 0, text.len()),
@@ -77,19 +78,17 @@ pub(crate) fn wrap_line_window_with_bounds<'a>(
             byte_end: text.len(),
         }];
     }
-    let mut segments = Vec::with_capacity(cluster_count.div_ceil(cols));
-    let mut start_cluster = 0_usize;
-    while start_cluster < cluster_count {
-        let end_cluster = start_cluster.saturating_add(cols).min(cluster_count);
-        let byte_start = bounds[start_cluster];
-        let byte_end = bounds[end_cluster];
+    let mut segments = Vec::with_capacity(row_count);
+    for seg_idx in 0..row_count {
+        let range = breaks.range_of_seg(seg_idx, text.len());
+        let byte_start = range.start;
+        let byte_end = range.end;
         segments.push(WrappedSegment {
             text: &text[byte_start..byte_end],
             spans: remap_spans(spans, byte_start, byte_end),
             byte_start,
             byte_end,
         });
-        start_cluster = end_cluster;
     }
     segments
 }

@@ -373,6 +373,8 @@ impl KodeWorkbench {
                     deltas,
                     before_views,
                     after_views,
+                    before_mc: None,
+                    after_mc: None,
                 },
             );
         }

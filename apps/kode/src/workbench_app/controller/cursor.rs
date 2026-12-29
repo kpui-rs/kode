@@ -4,12 +4,17 @@
 //! Per-view authoritative byte-offset cursor, viewport scroll, and editor text mutations.
 
 mod state;
+mod wrap_nav;
 
 use kode_buffer::{ByteOffset, TextBuffer};
 use kode_core::services::{DocumentId, ViewId};
 
 pub(crate) use self::state::ViewCursorState;
 use self::state::{LineEdge, SelectionMode};
+pub(crate) use self::wrap_nav::smart_home_rel_byte;
+#[cfg(test)]
+pub(crate) use self::wrap_nav::visual_row_count_for_text;
+use self::wrap_nav::{scroll_into_view, shift_offset_for_edit};
 use super::super::grapheme::{
     grapheme_column_on_range, next_editing_boundary, offset_at_grapheme_col, prev_editing_boundary,
 };
@@ -314,6 +319,7 @@ impl KodeWorkbench {
     }
 
     /// Extends the active selection to the start (`Shift+Home`) or end (`Shift+End`) of its line.
+    #[cfg(test)]
     pub(crate) fn extend_cursor_column_edge(&mut self, to_end: bool) {
         let edge = if to_end {
             LineEdge::End
@@ -324,7 +330,13 @@ impl KodeWorkbench {
     }
 
     /// Shared line-edge navigation preserving selection anchor when `selection == Extend`.
-    fn set_cursor_column_edge_inner(&mut self, edge: LineEdge, selection: SelectionMode) {
+    ///
+    /// Uses Smart Home on `LineEdge::Start` (toggling between first non-whitespace and column 0).
+    pub(in crate::workbench_app::controller::cursor) fn set_cursor_column_edge_inner(
+        &mut self,
+        edge: LineEdge,
+        selection: SelectionMode,
+    ) {
         let Some(view_id) = self.registry.active_view() else {
             return;
         };
@@ -344,9 +356,21 @@ impl KodeWorkbench {
                 .offset_to_line_col(ByteOffset(current))
                 .map_or(0, |pos| pos.line);
             let start = buffer.line_to_offset(cur_line).unwrap_or(ByteOffset::ZERO);
+            let end = line_end_offset(buffer, cur_line, start.0);
             match edge {
-                LineEdge::Start => start.0,
-                LineEdge::End => line_end_offset(buffer, cur_line, start.0),
+                LineEdge::Start => {
+                    let read_end = end.min(start.0.saturating_add(4096));
+                    let line_prefix = buffer
+                        .read_range(start, ByteOffset(read_end))
+                        .ok()
+                        .and_then(|bytes| String::from_utf8(bytes).ok())
+                        .unwrap_or_default();
+                    let rel = usize::try_from(current.saturating_sub(start.0))
+                        .unwrap_or(0)
+                        .min(line_prefix.len());
+                    start.0.saturating_add(smart_home_rel_byte(&line_prefix, rel) as u64)
+                }
+                LineEdge::End => end,
             }
         };
         self.set_active_cursor_offset_inner(next_offset, None);
@@ -357,7 +381,7 @@ impl KodeWorkbench {
         self.replace_selection_or_insert(text)
     }
 
-    /// Deletes the active selection or the single CRLF/grapheme cluster before the caret.
+    /// Deletes the active selection, an empty bracket/quote pair, or the single CRLF/grapheme cluster before the caret.
     pub(crate) fn backspace_at_cursor(&mut self) -> Result<bool, String> {
         let (start, end) = {
             let Some(tab) = self.active_tab() else {
@@ -371,8 +395,12 @@ impl KodeWorkbench {
                 if current == 0 {
                     return Ok(false);
                 }
-                let prev = prev_editing_boundary(tab.buffer(), current);
-                (ByteOffset(prev), ByteOffset(current))
+                if let Some((pair_s, pair_e)) = self.empty_pair_range_at_caret() {
+                    (ByteOffset(pair_s), ByteOffset(pair_e))
+                } else {
+                    let prev = prev_editing_boundary(tab.buffer(), current);
+                    (ByteOffset(prev), ByteOffset(current))
+                }
             }
         };
         self.apply_tracked_edit(start, end, "", true)?;
@@ -381,6 +409,7 @@ impl KodeWorkbench {
     }
 
     /// Inserts tab indentation spaces at the active cursor.
+    #[cfg(test)]
     pub(crate) fn insert_tab_at_cursor(&mut self, tab_spaces: u8) -> Result<(), String> {
         let spaces = " ".repeat(usize::from(tab_spaces.max(1)));
         self.insert_text_at_cursor(&spaces)
@@ -399,30 +428,6 @@ impl KodeWorkbench {
         self.cursor_line = 1;
         self.cursor_column = 1;
     }
-}
-
-/// Adjusts one inactive-view byte offset across an accepted replacement edit.
-fn shift_offset_for_edit(
-    offset: u64,
-    edit_start: u64,
-    edit_end: u64,
-    replacement_len: u64,
-    edit_new_end: u64,
-    old_span: u64,
-    new_len: u64,
-) -> u64 {
-    if offset <= edit_start {
-        offset
-    } else if offset >= edit_end {
-        if replacement_len >= old_span {
-            offset.saturating_add(replacement_len - old_span)
-        } else {
-            offset.saturating_sub(old_span - replacement_len)
-        }
-    } else {
-        edit_new_end
-    }
-    .min(new_len)
 }
 
 /// Computes the exact end-of-line byte offset before `\r`/`\n` in O(1) without scan caps.
@@ -450,41 +455,4 @@ pub(super) fn line_end_offset(buffer: &TextBuffer, line: u64, line_start: u64) -
 fn grapheme_column_on_line(buffer: &TextBuffer, line: u64, offset: u64) -> usize {
     let start = buffer.line_to_offset(line).unwrap_or(ByteOffset::ZERO).0;
     grapheme_column_on_range(buffer, start, offset)
-}
-
-/// Adjusts vertical and horizontal viewport offsets using measured editor dimensions.
-///
-/// `caret_display_row` is the caret's 0-based display row and `total_display_rows` counts the
-/// visible rows after collapsed folds, keeping scroll clamping consistent with the projection.
-fn scroll_into_view(
-    state: &mut ViewCursorState,
-    caret_display_row: u64,
-    grapheme_col_zero: usize,
-    total_display_rows: u64,
-    visible_lines: u64,
-    visible_cols: usize,
-) {
-    let lines = visible_lines.max(1);
-    let cols = visible_cols.max(8);
-    let line_zero = caret_display_row;
-    let mut moved = false;
-    if line_zero < state.scroll_line {
-        state.scroll_line = line_zero;
-        moved = true;
-    } else if line_zero >= state.scroll_line.saturating_add(lines) {
-        state.scroll_line = line_zero
-            .saturating_add(1)
-            .saturating_sub(lines)
-            .min(total_display_rows.saturating_sub(1));
-        moved = true;
-    }
-    if moved {
-        // Line-aligned reveal uses the same unified scroll value and clears any sub-line residue.
-        state.scroll_sub_line_px = 0.0;
-    }
-    if grapheme_col_zero < state.scroll_col {
-        state.scroll_col = grapheme_col_zero;
-    } else if grapheme_col_zero >= state.scroll_col.saturating_add(cols) {
-        state.scroll_col = grapheme_col_zero.saturating_add(1).saturating_sub(cols);
-    }
 }

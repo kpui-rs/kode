@@ -6,15 +6,17 @@
 
 use kpui::platform::PlatformEvent;
 
+mod escape;
 mod overlay;
 mod pointer;
 mod text;
+pub(crate) use self::escape::handle_escape;
 pub(crate) use pointer::focus_find_bar_from_pointer;
 #[cfg(test)]
 pub(crate) use pointer::focus_inline_replace;
 
 use super::focus;
-use super::overlay_dispatch::{TopmostOverlay, dismiss_overlay, resolve_topmost};
+use super::overlay_dispatch::{TopmostOverlay, resolve_topmost};
 use super::{
     MOD_ALT, MOD_CONTROL, MOD_META, MOD_SHIFT, VK_BACK, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME,
     VK_LEFT, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_TAB, VK_UP,
@@ -299,18 +301,18 @@ fn route_editor_key(
         return handled;
     }
     if super::filter::editor_owns_input(state) && virtual_key == VK_BACK {
-        return super::handle_backspace(state);
+        return super::editor::handle_editor_backspace(state);
     }
     if super::filter::editor_owns_input(state) && virtual_key == VK_RETURN {
-        return super::handle_enter(state);
+        return super::editor::handle_editor_enter(state);
     }
     if super::filter::editor_owns_input(state)
         && virtual_key == VK_TAB
         && (exact & (MOD_CONTROL | MOD_ALT | MOD_META)) == 0
     {
-        // Plain / Shift+Tab inserts indentation; Ctrl+Tab must fall through to the tab MRU
-        // switcher and Ctrl+Alt/Meta+Tab stay with their global owners.
-        return super::handle_tab(state);
+        // Tab indents (or inserts aligned indent); Shift+Tab always outdents covered lines.
+        // Ctrl+Tab falls through to the tab MRU switcher.
+        return super::handle_tab(state, (exact & MOD_SHIFT) != 0);
     }
     if super::filter::editor_owns_input(state)
         && exact == 0
@@ -321,19 +323,24 @@ fn route_editor_key(
     route_global_key(state, virtual_key, exact, modifiers)
 }
 
-/// Routes unmodified cursor navigation and page keys for the active editor.
+/// Routes unmodified cursor navigation and page keys honoring multi-cursor and word wrap.
 fn route_editor_navigation_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {
-    use super::cursor_nav::{move_cursor, move_cursor_edge};
     const PAGE_STEP_LINES: i64 = 24;
     match virtual_key {
-        VK_UP => Some(move_cursor(state, -1, 0)),
-        VK_DOWN => Some(move_cursor(state, 1, 0)),
-        VK_LEFT => Some(move_cursor(state, 0, -1)),
-        VK_RIGHT => Some(move_cursor(state, 0, 1)),
-        VK_PRIOR => Some(move_cursor(state, -PAGE_STEP_LINES, 0)),
-        VK_NEXT => Some(move_cursor(state, PAGE_STEP_LINES, 0)),
-        VK_HOME => Some(move_cursor_edge(state, false)),
-        VK_END => Some(move_cursor_edge(state, true)),
+        VK_UP => Some(super::editor::handle_editor_nav(state, -1, 0, false)),
+        VK_DOWN => Some(super::editor::handle_editor_nav(state, 1, 0, false)),
+        VK_LEFT => Some(super::editor::handle_editor_nav(state, 0, -1, false)),
+        VK_RIGHT => Some(super::editor::handle_editor_nav(state, 0, 1, false)),
+        VK_PRIOR => Some(super::editor::handle_editor_nav(state, -PAGE_STEP_LINES, 0, false)),
+        VK_NEXT => Some(super::editor::handle_editor_nav(state, PAGE_STEP_LINES, 0, false)),
+        VK_HOME => Some(super::editor::handle_editor_line_edge(
+            state,
+            super::editor::LineEdgeMove::Home,
+        )),
+        VK_END => Some(super::editor::handle_editor_line_edge(
+            state,
+            super::editor::LineEdgeMove::End,
+        )),
         _ => None,
     }
 }
@@ -397,87 +404,6 @@ pub(crate) fn route_global_key(
     false
 }
 
-/// Handles Esc unwinding one layer at a time without ever stealing terminal Esc.
-pub(crate) fn handle_escape(state: &mut WorkbenchState) -> bool {
-    if state.ime_composing {
-        return false;
-    }
-    if state.shell.active_input == ActiveInput::Terminal && super::terminal_owns_input(state) {
-        return route_terminal_key(state, VK_ESCAPE, 0);
-    }
-    // Completion unwinds before ordinary popups, while LSP pickers stacked above completion dismiss first.
-    let top = resolve_topmost(state);
-    if state.lsp_bridge.completion().is_open()
-        && !matches!(
-            top,
-            Some(
-                TopmostOverlay::LspWorkspaceSymbols
-                    | TopmostOverlay::LspCodeActions
-                    | TopmostOverlay::LspPeek
-            )
-        )
-    {
-        state.lsp_bridge.request_completion(Vec::new());
-        return true;
-    }
-    if let Some(overlay) = top {
-        return dismiss_overlay(state, overlay);
-    }
-    // Notifications drawer sits above the base workspace but below modals; dismiss it last.
-    if super::notification_pointer::close_drawer(state) {
-        return true;
-    }
-    // Transient find/search selection bar closes before editor selection/multi-cursor.
-    if state.shell.w6.find_replace.open || state.shell.w6.find_open {
-        state.shell.w6.find_replace.close();
-        state.shell.w6.close_find();
-        state.shell.active_input = ActiveInput::Editor;
-        return true;
-    }
-    if state.shell.w6.find_in_files_open {
-        state.shell.w6.find_in_files_open = false;
-        return true;
-    }
-    if state.shell.w6.multi_cursor_count > 1 {
-        state.shell.w6.multi_cursor_count = 1;
-        state.shell.w6.editor_extra_carets.clear();
-        if let Ok(mut c) = state.controller.try_borrow_mut() {
-            let offset = c.active_view_state().offset;
-            c.select_byte_range(offset, offset);
-        }
-        return true;
-    }
-    if state.shell.w6.explorer_filter_focused || state.shell.w6.explorer_filter_open {
-        state.shell.w6.close_explorer_filter();
-        return true;
-    }
-    if state.shell.active_input != ActiveInput::Editor
-        || state.shell.w6.explorer_tree_focused
-        || state.shell.panel_focus.is_some()
-    {
-        state.shell.w6.explorer_tree_focused = false;
-        state.shell.panel_focus = None;
-        state.shell.active_input = ActiveInput::Editor;
-        return true;
-    }
-    if state.shell.w6.git_log_refs_filter_focused {
-        state.shell.w6.close_git_log_refs_filter();
-        return true;
-    }
-    if super::filter::editor_owns_input(state)
-        && let Some(handled) = super::vim::try_handle_vim_key(state, VK_ESCAPE, 0)
-    {
-        return handled;
-    }
-    if super::dialog_events::dismiss_overlays(state) {
-        return true;
-    }
-    if super::esc_double_shift::dispatch_esc_priority(state) {
-        return true;
-    }
-    false
-}
-
 /// Routes committed text input through the same priority-resolved target tree.
 fn route_git_refs_filter_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
     match virtual_key {
@@ -491,7 +417,7 @@ fn route_git_refs_filter_key(state: &mut WorkbenchState, virtual_key: u32) -> bo
 }
 
 /// Routes Esc/keys into terminal or closes terminal find through the terminal chord handler.
-fn route_terminal_key(state: &mut WorkbenchState, virtual_key: u32, exact: u16) -> bool {
+pub(super) fn route_terminal_key(state: &mut WorkbenchState, virtual_key: u32, exact: u16) -> bool {
     if let Some(handled) = super::pointer_terminal::handle_terminal_chord(state, virtual_key, exact)
     {
         return handled;
