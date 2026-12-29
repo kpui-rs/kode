@@ -24,16 +24,16 @@ pub(super) fn repo_descriptor(
 fn scm_repo_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<IconLayer>> {
     let layers = match kind {
         FileIconKind::Git => vec![
-            // Classic rotated Git diamond with crisp branch graph nodes.
+            // Rotated Git diamond scaled slightly wider so its visual area matches square glyphs.
             poly(
-                &[[8.0, 1.9], [14.1, 8.0], [8.0, 14.1], [1.9, 8.0]],
+                &[[8.0, 1.7], [14.3, 8.0], [8.0, 14.3], [1.7, 8.0]],
                 palette.git,
             ),
-            seg(6.8, 4.9, 6.8, 11.0, 1.15, palette.glyph_dark),
-            seg(6.8, 7.6, 10.2, 6.5, 1.15, palette.glyph_dark),
-            fcircle(6.8, 5.0, 1.0, palette.glyph_dark),
-            fcircle(6.8, 11.0, 1.0, palette.glyph_dark),
-            fcircle(10.2, 6.5, 1.0, palette.glyph_dark),
+            seg(6.8, 4.7, 6.8, 11.3, 1.2, palette.glyph_dark),
+            seg(6.8, 7.6, 10.5, 6.4, 1.2, palette.glyph_dark),
+            fcircle(6.8, 4.8, 1.05, palette.glyph_dark),
+            fcircle(6.8, 11.2, 1.05, palette.glyph_dark),
+            fcircle(10.5, 6.4, 1.05, palette.glyph_dark),
         ],
         FileIconKind::Cargo => vec![
             // Compact crate silhouette in warm Rust copper.
@@ -66,11 +66,11 @@ fn scm_repo_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<Icon
             seg(7.2, 10.0, 10.8, 6.1, 1.35, palette.glyph_dark),
         ],
         FileIconKind::Env => vec![
-            // Clean violet key glyph.
-            scircle(5.2, 8.0, 2.8, 1.45, palette.env),
-            seg(8.0, 8.0, 13.9, 8.0, 1.5, palette.env),
-            seg(11.3, 8.0, 11.3, 11.0, 1.4, palette.env),
-            seg(13.4, 8.0, 13.4, 10.2, 1.4, palette.env),
+            // Clean balanced violet key glyph centered inside the 16x16 grid.
+            scircle(5.3, 6.2, 3.1, 1.45, palette.env),
+            seg(7.6, 8.4, 13.0, 13.2, 1.5, palette.env),
+            seg(10.0, 10.6, 12.2, 8.4, 1.35, palette.env),
+            seg(11.9, 12.3, 13.9, 10.3, 1.35, palette.env),
         ],
         FileIconKind::Docker => vec![
             // Clean whale hull + stacked container blocks.
@@ -98,17 +98,14 @@ fn misc_repo_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<Ico
             fcircle(6.8, 11.8, 1.5, palette.glyph_light),
         ],
         FileIconKind::Image => vec![
-            // Stroke frame with mountain ridge and warm sun dot.
-            srect(2.0, 2.8, 12.0, 10.4, 1.8, 1.3, palette.image),
-            fcircle(10.6, 5.8, 1.25, palette.archive),
+            // Square rounded photo frame with warm sun (top-left) and layered mountain peaks.
+            srect(2.1, 2.1, 11.8, 11.8, 2.0, 1.3, palette.image),
+            fcircle(5.6, 5.4, 1.35, palette.javascript),
             poly(
-                &[[3.0, 11.8], [6.2, 7.2], [9.2, 11.8]],
-                palette.license,
-            ),
-            poly(
-                &[[7.2, 11.8], [9.8, 8.6], [12.8, 11.8]],
+                &[[6.6, 12.6], [10.3, 7.2], [13.2, 12.6]],
                 palette.components,
             ),
+            poly(&[[2.8, 12.6], [6.3, 8.2], [9.8, 12.6]], palette.license),
         ],
         FileIconKind::Archive => vec![
             // Boxed archive with central zipper ticks.
@@ -119,17 +116,17 @@ fn misc_repo_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<Ico
             seg(6.2, 10.6, 9.8, 10.6, 1.1, palette.javascript),
         ],
         FileIconKind::Binary => vec![
-            // Crisp `01` monospace emblem.
-            scircle(5.2, 8.0, 2.8, 1.35, palette.binary),
-            seg(10.8, 4.8, 10.8, 11.2, 1.4, palette.binary),
-            seg(9.2, 6.2, 10.8, 4.8, 1.3, palette.binary),
-            seg(9.2, 11.2, 12.4, 11.2, 1.3, palette.binary),
+            // Crisp `01` monospace emblem balanced to match sibling file icon heights.
+            srect(2.3, 3.3, 5.4, 9.4, 2.7, 1.35, palette.binary),
+            seg(11.4, 3.4, 11.4, 12.6, 1.45, palette.binary),
+            seg(9.4, 5.1, 11.4, 3.4, 1.35, palette.binary),
+            seg(9.4, 12.6, 13.4, 12.6, 1.35, palette.binary),
         ],
         FileIconKind::GenericFile => vec![
             // Clean stroke-only folded-corner file outline (ExpUI standard).
-            srect(3.0, 1.8, 10.0, 12.4, 1.6, 1.25, palette.generic),
-            seg(9.2, 1.9, 9.2, 5.4, 1.15, palette.generic),
-            seg(9.2, 5.4, 12.9, 5.4, 1.15, palette.generic),
+            srect(2.8, 2.0, 10.4, 12.0, 1.6, 1.3, palette.generic),
+            seg(9.2, 2.1, 9.2, 5.6, 1.15, palette.generic),
+            seg(9.2, 5.6, 13.1, 5.6, 1.15, palette.generic),
             seg(5.0, 8.2, 10.8, 8.2, 1.1, palette.text),
             seg(5.0, 10.8, 8.8, 10.8, 1.1, palette.text),
         ],

@@ -64,6 +64,24 @@ impl WorkspaceTree {
         Ok(next)
     }
 
+    /// Returns the sole direct child path when a loaded directory holds exactly one subdirectory.
+    ///
+    /// Returns `None` if the directory is unloaded, empty, contains any file, or has multiple
+    /// entries. `WorkspaceFs::read_dir` skips symlinks, so returned folders cannot form link loops.
+    #[must_use]
+    pub fn sole_child_dir(&self, directory: &str) -> Option<&str> {
+        let directory = normalize_relative_path(directory).ok()?;
+        if !self.loaded_dirs.contains(&directory) {
+            return None;
+        }
+        let children = self.children.get(&directory)?;
+        let [only] = children.as_slice() else {
+            return None;
+        };
+        let entry = self.entry(only)?;
+        entry.is_dir().then_some(only.as_str())
+    }
+
     /// Returns the current virtual-tree projection revision.
     ///
     /// Batched directory loads advance this once per directory, not once per file, so

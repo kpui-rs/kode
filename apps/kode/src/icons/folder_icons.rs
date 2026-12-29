@@ -133,25 +133,25 @@ fn build_layers(
 
 /// Closed folder: crisp `ExpUI` stroke-only rounded folder silhouette (`1.3px` stroke).
 ///
-/// Shares the exact outer bounding box (`[1.9, 2.55]..[14.1, 13.45]`) with
+/// Normalized to a `13.0x11.0` optical bounding box centered at `(8.0, 8.0)` and shared with
 /// [`open_folder_layers`] so expanding or collapsing a directory never shifts glyphs.
 fn closed_folder_layers(palette: &IconPalette) -> Vec<IconLayer> {
     vec![
-        srect(1.9, 2.55, 5.4, 3.0, 1.0, 1.3, palette.folder_tab),
-        srect(1.9, 4.35, 12.2, 8.45, 1.6, 1.3, palette.folder_tab),
+        srect(2.15, 3.15, 4.9, 2.8, 1.0, 1.3, palette.folder_tab),
+        srect(2.15, 4.65, 11.7, 8.2, 1.6, 1.3, palette.folder_tab),
         // Reinforce the inner lip so the top-left tab merges cleanly into the folder shoulder.
-        seg(2.55, 4.95, 6.9, 4.95, 1.25, palette.folder_hi),
+        seg(2.8, 5.25, 6.75, 5.25, 1.25, palette.folder_hi),
     ]
 }
 
 /// Open folder: matching stroke-only folder silhouette with an angled open front lid flap.
 fn open_folder_layers(palette: &IconPalette) -> Vec<IconLayer> {
     vec![
-        srect(1.9, 2.55, 5.4, 3.0, 1.0, 1.3, palette.folder_tab),
-        srect(1.9, 4.35, 12.2, 8.45, 1.6, 1.3, palette.folder_tab),
-        seg(2.55, 6.75, 13.35, 6.75, 1.25, palette.folder_hi),
-        seg(2.55, 6.75, 2.15, 12.2, 1.15, palette.folder_hi),
-        seg(13.35, 6.75, 12.95, 12.2, 1.15, palette.folder_hi),
+        srect(2.15, 3.15, 4.9, 2.8, 1.0, 1.3, palette.folder_tab),
+        srect(2.15, 4.65, 11.7, 8.2, 1.6, 1.3, palette.folder_tab),
+        seg(2.8, 6.95, 13.1, 6.95, 1.25, palette.folder_hi),
+        seg(2.8, 6.95, 2.4, 12.2, 1.15, palette.folder_hi),
+        seg(13.1, 6.95, 12.7, 12.2, 1.15, palette.folder_hi),
     ]
 }
 

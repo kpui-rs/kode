@@ -3,19 +3,24 @@
 //! Real Explorer tree rows with compact dirs, 1px indent guides, file-type tints, and Git status.
 
 use crate::icons::KodeIcon;
-use kode_core::workspace::GitFileStatus;
-use kpui::prelude::{BoundAction, Route, SemanticExpandState, SemanticRole, SlotWriter, StyleId};
+use kpui::prelude::{BoundAction, Route, SemanticExpandState, SemanticRole, SlotWriter};
 use kpui::types::{LayoutOverride, LayoutOverrideFlags};
 
-use super::super::common::{RenderContext, git_style, key};
-use crate::explorer::is_dirty_status;
-
+use super::super::common::{RenderContext, key};
 use crate::theme::metrics::{LEFT_DOCK, TREE_INDENT, TREE_ROW as ROW_HEIGHT_PX};
-use crate::workbench_app::chrome::tokens::{CONTROL_GAP, FILE_ICON_GRID_PX, font_scale, spacing};
-use crate::workbench_app::font_metrics::{text_width_px, truncate_prefix_with_ellipsis};
 
 mod label;
-use label::{emit_indent_guides, fitted_row_label};
+mod row_helpers;
+
+pub(crate) use self::label::explorer_row_tooltip_for_width;
+use self::label::{emit_indent_guides, fitted_row_label};
+#[cfg(test)]
+pub(crate) use self::row_helpers::dir_has_dirty_git_entry;
+use self::row_helpers::{emit_row_git_indicator, file_label_style, root_row_display_path};
+#[cfg(test)]
+use self::row_helpers::{
+    is_dimmed_filename, root_row_display_path_parts, strip_windows_verbatim_prefix,
+};
 
 /// Emits the viewport-bounded Explorer slice without secondary-click context routing.
 #[allow(
@@ -100,7 +105,7 @@ pub(crate) fn emit_with_context_menu(
 }
 
 /// Mirrors the live left-dock width used by Explorer rows and overlay scrollbars.
-fn left_dock_width_px(context: &RenderContext<'_>) -> f32 {
+pub(crate) fn left_dock_width_px(context: &RenderContext<'_>) -> f32 {
     context.w10.map_or(LEFT_DOCK, |w10| {
         let vis = crate::workbench_app::shell_state::SideDockVisibility {
             left: context.left_visible,
@@ -222,6 +227,10 @@ fn emit_row(
                 KodeIcon::ChevronRight
             };
             let node = row_node.child(2);
+            // Visual chevron slot only: Winc binds folder expand/collapse to the whole row so
+            // clicking chevron, icon, label, or trailing padding toggles cleanly without split targets.
+            // Keep `toggle_dir` acknowledged until Integration Owner removes it from `messages.rs`.
+            let _ = context.routes.toggle_dir;
             writer.begin_container(node, context.styles.shell.controls.header_icon_button);
             if let Ok(geometry) = LayoutOverride::new_checked(
                 TREE_INDENT, ROW_HEIGHT_PX, 0.0, 0.0,
@@ -229,8 +238,6 @@ fn emit_row(
             ) {
                 writer.set_layout_override(geometry);
             }
-            writer.on_click(context.routes.toggle_dir.bind(path_id));
-            writer.a11y(SemanticRole::Button, &row.label);
             writer.icon_source(node.child(1), chevron.source(), context.styles.text.dim);
             writer.end();
         }
@@ -270,128 +277,6 @@ pub(crate) fn bind_row_secondary_click(
 ) {
     if let Some(action) = secondary_action {
         writer.on_secondary_click(action);
-    }
-}
-
-/// Returns the cleaned, dimmed workspace path rendered beside a depth-0 root folder row.
-fn root_row_display_path(context: &RenderContext<'_>, row: &crate::explorer::ExplorerRow) -> Option<String> {
-    let path = root_row_display_path_parts(row.depth, &row.path, context.workspace_root)?;
-    let budget = root_path_budget_px(context, &row.label);
-    Some(truncate_prefix_with_ellipsis(
-        &path,
-        budget,
-        font_scale().sm().0,
-    ))
-}
-
-/// Reserves chevron, icon, label, row padding, and trailing indicator widths before the path.
-fn root_path_budget_px(context: &RenderContext<'_>, label: &str) -> f32 {
-    let sp = spacing();
-    let label_w = text_width_px(label, font_scale().base().0);
-    let fixed = sp.s6().0 * 2.0
-        + TREE_INDENT
-        + FILE_ICON_GRID_PX
-        + CONTROL_GAP.0 * 3.0
-        + 16.0
-        + 4.0;
-    (left_dock_width_px(context) - fixed - label_w).max(0.0)
-}
-
-/// Resolves a root-row display path without exposing Windows verbatim prefixes to the UI.
-fn root_row_display_path_parts(depth: u16, row_path: &str, workspace_root: &str) -> Option<String> {
-    if depth != 0 {
-        return None;
-    }
-    let raw = if row_path.is_empty() { workspace_root } else { row_path };
-    let cleaned = strip_windows_verbatim_prefix(raw);
-    (!cleaned.is_empty()).then_some(cleaned)
-}
-
-/// Removes `\\?\` / `//?/` verbatim prefixes from a display-only workspace path.
-fn strip_windows_verbatim_prefix(path: &str) -> String {
-    if let Some(rest) = strip_ascii_prefix(path, r"\\?\UNC\") {
-        return format!(r"\\{rest}");
-    }
-    if let Some(rest) = strip_ascii_prefix(path, "//?/UNC/") {
-        return format!("//{rest}");
-    }
-    if let Some(rest) = path.strip_prefix(r"\\?\") {
-        return rest.to_owned();
-    }
-    if let Some(rest) = path.strip_prefix("//?/") {
-        return rest.to_owned();
-    }
-    path.to_owned()
-}
-
-/// Matches an ASCII path prefix without treating UNC casing as significant.
-fn strip_ascii_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
-    let head = path.get(..prefix.len())?;
-    head.eq_ignore_ascii_case(prefix)
-        .then(|| path.get(prefix.len()..))
-        .flatten()
-}
-
-/// Emits a file badge or upward-propagated parent directory dirty blue dot `•`.
-fn emit_row_git_indicator(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    parent: kpui::prelude::NodeKey,
-    row: &crate::explorer::ExplorerRow,
-) {
-    if let Some(text) = row.badge {
-        writer.text_static(parent.child(5), git_style(context, row.status), text);
-    } else if row.has_children
-        && (row.dirty_descendant
-            || is_dirty_status(row.status)
-            || has_dirty_git_descendant(context, &row.path))
-    {
-        writer.text_static(parent.child(5), context.styles.text.accent, "•");
-    }
-}
-
-/// Checks live Git status entries so collapsed parent folders (e.g. `src`) show a dirty dot.
-fn has_dirty_git_descendant(context: &RenderContext<'_>, dir_path: &str) -> bool {
-    dir_has_dirty_git_entry(
-        &context.view.commit_folders,
-        &context.view.commit_entries,
-        dir_path,
-    )
-}
-
-/// Pure helper checking whether any uncommitted Git change sits under `dir_path`.
-pub(crate) fn dir_has_dirty_git_entry(
-    commit_folders: &std::collections::BTreeMap<String, kode_git::FolderStateSummary>,
-    commit_entries: &[kode_git::ChangeTreeEntry],
-    dir_path: &str,
-) -> bool {
-    let normalized = dir_path.replace('\\', "/");
-    let trimmed = normalized.trim_end_matches('/');
-    if trimmed.is_empty() {
-        return !commit_entries.is_empty();
-    }
-    if commit_folders.contains_key(trimmed) {
-        return true;
-    }
-    commit_entries.iter().any(|entry| {
-        let p = entry.path().replace('\\', "/");
-        p.starts_with(trimmed) && p.as_bytes().get(trimmed.len()) == Some(&b'/')
-    })
-}
-
-/// Returns whether a filename should render dimmed regardless of Git status.
-fn is_dimmed_filename(label: &str) -> bool {
-    label.eq_ignore_ascii_case(".gitignore")
-}
-
-/// Applies dimmed styling for `.gitignore` / ignored files and Git status tints for changes.
-fn file_label_style(context: &RenderContext<'_>, label: &str, status: GitFileStatus) -> StyleId {
-    if is_dimmed_filename(label) || status == GitFileStatus::Ignored {
-        return context.styles.text.dim;
-    }
-    match status {
-        GitFileStatus::Clean => context.styles.text.body,
-        _ => git_style(context, status),
     }
 }
 

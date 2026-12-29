@@ -92,20 +92,19 @@ pub(super) fn try_reduce_w8(
             Ok(None)
         }
         WorkbenchMsg::OpenExplorerMenu(path_id) => {
-            let path = state
-                .paths
-                .try_borrow()
-                .ok()
-                .and_then(|p| p.get(path_id).map(str::to_owned));
+            let path = state.paths.try_borrow().ok().and_then(|p| p.get(path_id).map(str::to_owned));
+            let anchor = state.shell.w6.last_pointer_pos.map(|p| (p.x.0, p.y.0));
             state.shell.close_popup();
             state.shell.overflow_zone = None;
             state.shell.w6.tab_menu.close();
+            crate::workbench_app::emit::overlays::explorer_menu::set_menu_anchor(path.as_deref(), anchor);
             state.shell.w6.explorer_menu_target = path;
             Ok(None)
         }
         WorkbenchMsg::OpenTabMenu(view_id) => {
             state.shell.close_popup();
             state.shell.overflow_zone = None;
+            crate::workbench_app::emit::overlays::explorer_menu::clear_menu_anchor();
             state.shell.w6.explorer_menu_target = None;
             let (path, group) = state
                 .controller
@@ -147,6 +146,7 @@ pub(super) fn try_reduce_w8(
             state.shell.w6.tab_menu.close();
             state.shell.w6.tabs_ui.cancel_mru_overlay();
             state.shell.w6.tabs_ui.rename = None;
+            crate::workbench_app::emit::overlays::explorer_menu::clear_menu_anchor();
             state.shell.w6.explorer_menu_target = None;
             state.shell.w6.explorer_rename_prompt = None;
             state.shell.w6.explorer_trash_confirm = None;

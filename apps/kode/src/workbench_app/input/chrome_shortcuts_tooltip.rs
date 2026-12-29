@@ -148,6 +148,11 @@ fn hit_test_panel_tooltips_ctx(
         if let Some(hit) = find_hit_in_table(ctx, pos, &explorer_targets) {
             return Some(hit);
         }
+        if let Some(hit) = crate::workbench_app::input::explorer_view::hit_test_explorer_row_tooltip(
+            state, ctx, pos,
+        ) {
+            return Some(hit);
+        }
     }
     if state.shell.bottom.open && state.shell.bottom.active == PanelId::Terminal {
         let terminal_targets = [

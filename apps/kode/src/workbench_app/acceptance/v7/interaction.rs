@@ -176,8 +176,14 @@ fn explorer_directory_body_and_chevron_have_distinct_committed_actions() {
         drop(controller);
         std::thread::yield_now();
     }
-    // The chevron toggle path is still committed as its own action and toggles back.
-    assert!(activate_key(&mut session, node.child(2)).unwrap_or_else(|error| panic!("{error}")));
+    // Winc-style whole-row toggle: chevron slot is purely visual with no separate click target.
+    assert!(
+        !activate_key(&mut session, node.child(2)).unwrap_or_else(|error| panic!("{error}")),
+        "folder chevron must not own a standalone click action"
+    );
+    // Clicking the row body again after the double-click window toggles back cleanly.
+    std::thread::sleep(std::time::Duration::from_millis(420));
+    assert!(activate_key(&mut session, node).unwrap_or_else(|error| panic!("{error}")));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
     loop {
         let mut controller = session.controller.borrow_mut();

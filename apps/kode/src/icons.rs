@@ -15,6 +15,8 @@ pub(crate) mod theme;
 mod ui_icons;
 
 #[cfg(test)]
+mod bounds_tests;
+#[cfg(test)]
 mod semantics_tests;
 #[cfg(test)]
 mod tests;
@@ -92,11 +94,17 @@ pub(crate) enum KodeIcon {
     Sliders = 58,
     Breakpoint = 59,
     MergeConflict = 60,
+    // Dedicated context-menu & editing action symbols.
+    Cut = 61,
+    Copy = 62,
+    Paste = 63,
+    Rename = 64,
+    CopyPath = 65,
 }
 
 impl KodeIcon {
     /// Complete list of all `KodeIcon` variants for coverage testing.
-    pub(crate) const ALL: [Self; 60] = [
+    pub(crate) const ALL: [Self; 65] = [
         Self::ChevronUp,
         Self::ChevronDown,
         Self::ChevronLeft,
@@ -157,6 +165,11 @@ impl KodeIcon {
         Self::Sliders,
         Self::Breakpoint,
         Self::MergeConflict,
+        Self::Cut,
+        Self::Copy,
+        Self::Paste,
+        Self::Rename,
+        Self::CopyPath,
     ];
 
     /// Encodes this icon into a stable namespaced 128-bit `AssetKey` for `kpui_render`.

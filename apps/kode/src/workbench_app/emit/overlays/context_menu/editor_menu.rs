@@ -102,19 +102,19 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
     let goto_lbl = crate::workbench_app::i18n::tr("cmd-lsp-goto-definition");
     let edit_items = [
         ContextMenuItem::new(
-            KodeIcon::Minus,
+            KodeIcon::Cut,
             &cut_lbl,
             "Ctrl+X",
             route.bind(EditorContextAction::Cut as u64),
         ),
         ContextMenuItem::new(
-            KodeIcon::NewFile,
+            KodeIcon::Copy,
             &copy_lbl,
             "Ctrl+C",
             route.bind(EditorContextAction::Copy as u64),
         ),
         ContextMenuItem::new(
-            KodeIcon::File,
+            KodeIcon::Paste,
             &paste_lbl,
             "Ctrl+V",
             route.bind(EditorContextAction::Paste as u64),

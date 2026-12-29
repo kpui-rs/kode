@@ -167,5 +167,61 @@ pub(crate) fn reconcile(state: &mut WorkbenchState) -> bool {
     next != scroll
 }
 
+/// Hit-tests visible compacted or truncated Explorer rows for full-path hover tooltips.
+pub(crate) fn hit_test_explorer_row_tooltip(
+    state: &WorkbenchState,
+    ctx: &kpui::prelude::EventCtx<'_>,
+    pos: kpui::prelude::Point<kpui::prelude::Px>,
+) -> Option<(
+    crate::workbench_app::emit::overlays::tooltip::TooltipTargetId,
+    kpui::prelude::Rect<kpui::prelude::Px>,
+)> {
+    use crate::workbench_app::emit::overlays::tooltip::TooltipTargetId;
+    use crate::workbench_app::emit::project::explorer::explorer_row_tooltip_for_width;
+    use crate::workbench_app::shell_state::{PanelId, SideDockVisibility};
+    if !state.shell.left.open || state.shell.left.active != PanelId::Project {
+        return None;
+    }
+    let controller = state.controller.try_borrow().ok()?;
+    let diff = controller.is_diff_toolbar_active();
+    let drawer = state
+        .shell
+        .drawer_mode_with_diff(state.shell.viewport_height, diff);
+    let visible = crate::explorer::viewport::visible_rows(
+        controller.pane_heights(),
+        state.shell.viewport_height,
+        drawer,
+        diff,
+        state.shell.w6.explorer_filter_open,
+    );
+    let vis = SideDockVisibility {
+        left: state.shell.left.open,
+        right: state.shell.right.open,
+    };
+    let dock_width_px = state
+        .w10
+        .layout_prefs
+        .effective_left_width(state.shell.viewport_width, vis);
+    let offset = state.shell.w6.scroll.explorer;
+    controller.with_explorer_projected_rows(state.shell.w6.active_explorer_filter(), |rows| {
+        let end = offset.saturating_add(visible).min(rows.len());
+        let slice = rows.get(offset..end)?;
+        for row in slice {
+            let Some(rect) = ctx.node_bounds(kpui::prelude::LocalNodeKey::row(row.key)) else {
+                continue;
+            };
+            let inside = pos.x.0 >= rect.origin.x.0
+                && pos.x.0 < rect.origin.x.0 + rect.size.width.0
+                && pos.y.0 >= rect.origin.y.0
+                && pos.y.0 < rect.origin.y.0 + rect.size.height.0;
+            if inside {
+                return explorer_row_tooltip_for_width(dock_width_px, row)
+                    .map(|_| (TooltipTargetId::ExplorerRow(row.key.get().get()), rect));
+            }
+        }
+        None
+    })
+}
+
 #[cfg(test)]
 mod tests;

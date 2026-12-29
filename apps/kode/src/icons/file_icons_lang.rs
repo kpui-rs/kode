@@ -77,10 +77,10 @@ fn systems_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<IconL
             seg(4.4, 6.9, 9.2, 6.9, 0.85, palette.rust_hi),
         ],
         FileIconKind::Shell => vec![
-            // Crisp teal `>_` terminal prompt with no surrounding document slab.
-            seg(2.8, 4.0, 7.4, 8.0, 1.65, palette.shell),
-            seg(7.4, 8.0, 2.8, 12.0, 1.65, palette.shell),
-            seg(8.4, 12.0, 13.2, 12.0, 1.65, palette.shell),
+            // Crisp teal `>_` terminal prompt with balanced optical height.
+            seg(2.7, 3.3, 7.6, 8.0, 1.65, palette.shell),
+            seg(7.6, 8.0, 2.7, 12.7, 1.65, palette.shell),
+            seg(8.5, 12.7, 13.4, 12.7, 1.65, palette.shell),
         ],
         FileIconKind::Sql => vec![
             // Clean stacked database cylinder rings.
@@ -134,14 +134,14 @@ fn data_doc_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<Icon
             seg(8.2, 12.0, 11.4, 12.0, 1.45, palette.yaml),
         ],
         FileIconKind::Markdown => vec![
-            // Crisp blue/slate `M↓` glyph with zero clunky border box.
-            seg(2.2, 11.8, 2.2, 4.4, 1.45, palette.markdown),
-            seg(2.2, 4.4, 5.1, 8.1, 1.35, palette.markdown),
-            seg(5.1, 8.1, 8.0, 4.4, 1.35, palette.markdown),
-            seg(8.0, 4.4, 8.0, 11.8, 1.45, palette.markdown),
-            seg(12.1, 4.2, 12.1, 11.6, 1.45, palette.docs),
-            seg(10.1, 9.6, 12.1, 11.8, 1.4, palette.docs),
-            seg(12.1, 11.8, 14.1, 9.6, 1.4, palette.docs),
+            // Crisp blue/slate `M↓` glyph balanced vertically with sibling icons.
+            seg(2.2, 12.6, 2.2, 3.4, 1.45, palette.markdown),
+            seg(2.2, 3.4, 5.1, 7.9, 1.35, palette.markdown),
+            seg(5.1, 7.9, 8.0, 3.4, 1.35, palette.markdown),
+            seg(8.0, 3.4, 8.0, 12.6, 1.45, palette.markdown),
+            seg(12.1, 3.4, 12.1, 12.4, 1.45, palette.docs),
+            seg(10.1, 10.1, 12.1, 12.6, 1.4, palette.docs),
+            seg(12.1, 12.6, 14.1, 10.1, 1.4, palette.docs),
         ],
         _ => return None,
     };
@@ -233,9 +233,9 @@ fn markup_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<IconLa
         ],
         FileIconKind::Text => vec![
             // Clean stroke-only document lines without a filled box.
-            seg(2.8, 4.2, 13.2, 4.2, 1.4, palette.text),
+            seg(2.8, 3.5, 13.2, 3.5, 1.4, palette.text),
             seg(2.8, 8.0, 13.2, 8.0, 1.4, palette.text),
-            seg(2.8, 11.8, 9.6, 11.8, 1.4, palette.text),
+            seg(2.8, 12.5, 9.6, 12.5, 1.4, palette.text),
         ],
         FileIconKind::Proto => vec![
             // Structured teal message block with field ticks.

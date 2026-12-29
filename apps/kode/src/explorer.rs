@@ -7,6 +7,7 @@
 
 //! Asynchronous explorer controller and immutable row snapshots for the Kode workbench.
 
+mod chain;
 mod compact;
 mod error;
 pub(crate) mod filter;
@@ -37,7 +38,7 @@ pub use self::error::ExplorerError;
 )]
 pub use self::navigation::{ExplorerKey, ExplorerKeyOutcome, handle_explorer_key};
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -93,6 +94,7 @@ pub struct ExplorerController {
     quick_open: QuickOpenIndex,
     pending: Vec<PendingExpansion>,
     pending_refresh: VecDeque<String>,
+    pending_chains: HashSet<String>,
     selected: Option<String>,
     pending_locate: Option<String>,
     wake: Option<AsyncWakeHandle>,
@@ -123,6 +125,7 @@ impl ExplorerController {
             quick_open,
             pending: Vec::new(),
             pending_refresh: VecDeque::new(),
+            pending_chains: HashSet::new(),
             selected: None,
             pending_locate: None,
             wake: None,
@@ -209,13 +212,19 @@ impl ExplorerController {
         let mut outcomes = Vec::with_capacity(batch.prepared.len());
         for result in batch.prepared {
             outcomes.push(result.and_then(|prepared| {
+                let prepared_dir = prepared.directory().to_owned();
                 if self.workspace.apply_prepared_if_current(prepared)? {
                     self.index_gen = self.index_gen.saturating_add(1);
+                    if self.pending_chains.remove(&prepared_dir)
+                        && let Some(next) = chain::expand_chain(
+                            &mut self.workspace, &mut self.pending_chains, &prepared_dir,
+                        )?
+                    {
+                        self.request_expand(next)?;
+                    }
                     self.refresh_quick_open()?;
                     self.advance_pending_locate()
-                } else {
-                    Ok(())
-                }
+                } else { Ok(()) }
             }));
         }
         if (batch.advance_refresh || !self.pending_refresh.is_empty())
@@ -262,44 +271,32 @@ impl ExplorerController {
         ExplorerSnapshot { rows }
     }
 
-    /// Toggles one directory, driving the virtual tree and starting lazy I/O on first open.
+    /// Toggles one directory with Winc-style sole-folder chain expansion and chain collapse.
     pub fn toggle_directory(&mut self, directory: &str) -> Result<bool, ExplorerError> {
-        if !self
-            .workspace
-            .entry(directory)
-            .is_some_and(|entry| entry.is_dir())
-        {
+        if !self.workspace.entry(directory).is_some_and(|entry| entry.is_dir()) {
             return Err(WorkspaceError::InvalidRelativePath(directory.to_string()).into());
         }
         if self.workspace.is_expanded(directory) {
-            self.workspace.collapse_dir(directory)?;
+            self.pending_chains.retain(|p| p != directory && !is_ancestor_or_self(directory, p));
+            chain::collapse_chain_ancestors(&mut self.workspace, directory)?;
             self.index_gen = self.index_gen.saturating_add(1);
             return Ok(false);
         }
-        self.workspace.set_expanded(directory, true)?;
+        let unloaded = chain::expand_chain(&mut self.workspace, &mut self.pending_chains, directory)?;
         self.index_gen = self.index_gen.saturating_add(1);
-        if !self.workspace.is_loaded(directory) {
-            self.request_expand(directory)?;
+        if let Some(target) = unloaded {
+            self.request_expand(target)?;
         }
         Ok(true)
     }
 
     /// Collapses every projected directory while retaining stable identities for restoration.
     pub fn collapse_all(&mut self) {
-        let directories: Vec<String> = self
-            .workspace
-            .known_paths()
-            .into_iter()
-            .filter(|path| {
-                !path.is_empty()
-                    && self
-                        .workspace
-                        .entry(path)
-                        .is_some_and(|entry| entry.is_dir())
-            })
-            .collect();
-        for directory in directories {
-            let _ = self.workspace.collapse_dir(&directory);
+        let ws = &mut self.workspace;
+        let dirs: Vec<String> = ws.known_paths().into_iter()
+            .filter(|p| !p.is_empty() && ws.entry(p).is_some_and(|e| e.is_dir())).collect();
+        for dir in dirs {
+            let _ = ws.collapse_dir(&dir);
         }
         self.index_gen = self.index_gen.saturating_add(1);
     }
@@ -311,9 +308,12 @@ impl ExplorerController {
             self.pending_locate = None;
             self.selected = Some(normalized.clone());
             self.index_gen = self.index_gen.saturating_add(1);
-            return self.uncollapse_and_load_ancestors(&normalized);
+            for dir in chain::load_ancestors(&mut self.workspace, &normalized)? {
+                self.request_expand(dir)?;
+            }
+            return Ok(());
         }
-        self.pending_locate = Some(normalized.clone());
+        self.pending_locate = Some(normalized);
         self.advance_pending_locate()
     }
 
@@ -381,39 +381,16 @@ impl ExplorerController {
         if self.workspace.entry(&target).is_some() {
             self.pending_locate = None;
             self.selected = Some(target.clone());
-            return self.uncollapse_and_load_ancestors(&target);
-        }
-        let parent = target.rsplit_once('/').map_or("", |(p, _)| p);
-        let chain: Vec<_> = std::iter::once("")
-            .chain(parent.match_indices('/').map(|(i, _)| &parent[..i]))
-            .chain(std::iter::once(parent).filter(|p| !p.is_empty()))
-            .collect();
-        for dir in chain {
-            if self.workspace.is_loaded(dir) {
-                self.workspace.set_expanded(dir, true)?;
-            } else {
-                return self.request_expand(dir);
+            for dir in chain::load_ancestors(&mut self.workspace, &target)? {
+                self.request_expand(dir)?;
             }
+            return Ok(());
+        }
+        if let Some(dir) = chain::next_unloaded_ancestor(&mut self.workspace, &target)? {
+            return self.request_expand(dir);
         }
         self.pending_locate = None;
         Err(WorkspaceError::InvalidRelativePath(target).into())
-    }
-
-    /// Expands and queues loads for every ancestor of a known path.
-    fn uncollapse_and_load_ancestors(&mut self, path: &str) -> Result<(), ExplorerError> {
-        let parents: Vec<_> = path
-            .match_indices('/')
-            .rev()
-            .map(|(i, _)| &path[..i])
-            .collect();
-        for dir in parents.into_iter().chain(std::iter::once("")) {
-            if self.workspace.is_loaded(dir) {
-                self.workspace.set_expanded(dir, true)?;
-            } else {
-                self.request_expand(dir)?;
-            }
-        }
-        Ok(())
     }
 
     /// Re-reads only directories already loaded by the current Explorer projection.
@@ -475,6 +452,7 @@ impl ExplorerController {
             .drain(..)
             .for_each(|p| p.cancel.store(true, Ordering::Release));
         self.pending_refresh.clear();
+        self.pending_chains.clear();
         self.quick_open = QuickOpenIndex::default();
         (self.selected, self.pending_locate) = (None, None);
     }

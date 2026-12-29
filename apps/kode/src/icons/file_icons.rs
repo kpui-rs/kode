@@ -160,6 +160,34 @@ impl FileIconKind {
 
     /// Returns whether this variant represents a directory icon.
     pub(crate) const fn is_folder(self) -> bool {
-        (self as u16) >= (Self::Folder as u16)
+        matches!(
+            self,
+            Self::Folder
+                | Self::FolderOpen
+                | Self::FolderSrc
+                | Self::FolderSrcOpen
+                | Self::FolderTests
+                | Self::FolderTestsOpen
+                | Self::FolderGitHub
+                | Self::FolderGitHubOpen
+                | Self::FolderDocs
+                | Self::FolderDocsOpen
+                | Self::FolderCrates
+                | Self::FolderCratesOpen
+                | Self::FolderApps
+                | Self::FolderAppsOpen
+                | Self::FolderScripts
+                | Self::FolderScriptsOpen
+                | Self::FolderConfig
+                | Self::FolderConfigOpen
+                | Self::FolderAssets
+                | Self::FolderAssetsOpen
+                | Self::FolderComponents
+                | Self::FolderComponentsOpen
+                | Self::FolderBuild
+                | Self::FolderBuildOpen
+                | Self::FolderDeps
+                | Self::FolderDepsOpen
+        )
     }
 }

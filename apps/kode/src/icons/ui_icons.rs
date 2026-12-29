@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Refined monochrome `16x16` UI chrome vector paths for all 60 `KodeIcon` variants.
+//! Refined monochrome `16x16` UI chrome vector paths for all 65 `KodeIcon` variants.
 //!
 //! Chrome icons stay monochrome so `SlotWriter::icon_source` can tint them with the
 //! active idle/hover/active/focus foreground token while sharing one uniform stroke weight.
@@ -98,7 +98,7 @@ const fn editor_path(icon: KodeIcon) -> &'static str {
     }
 }
 
-/// Tool-window, palette, and workbench utility symbol paths (`41..=60`).
+/// Tool-window, palette, editing action, and workbench utility symbol paths (`41..=65`).
 const fn tool_path(icon: KodeIcon) -> &'static str {
     match icon {
         KodeIcon::IgnoreWhitespace => "M2 4H10M2 8H8M2 12H6 M11 8L14 12M14 8L11 12",
@@ -133,6 +133,15 @@ const fn tool_path(icon: KodeIcon) -> &'static str {
         KodeIcon::Sliders => "M2 4H14M2 8H14M2 12H14 M6 2V6M10 6V10M4 10V14",
         KodeIcon::Breakpoint => "M8 11A3 3 0 1 0 8 5A3 3 0 0 0 8 11Z",
         KodeIcon::MergeConflict => "M4 2V14 M12 2V14 M4 8C6 8 8 5 12 5 M4 8C6 8 8 11 12 11",
+        KodeIcon::Cut => {
+            "M6 12A2 2 0 1 0 2 12A2 2 0 1 0 6 12Z M14 12A2 2 0 1 0 10 12A2 2 0 1 0 14 12Z M5.4 10.6L12 2 M10.6 10.6L4 2"
+        }
+        KodeIcon::Copy => "M4 10H2V2H10V4 M6 6H14V14H6Z",
+        KodeIcon::Paste => "M4 4H12V14H4Z M6 2H10V4H6Z M6 8H10M6 10H10",
+        KodeIcon::Rename => "M3 13L4 9L11 2L14 5L7 12Z M9.5 3.5L12.5 6.5 M2 14H14",
+        KodeIcon::CopyPath => {
+            "M7 9L9 7 M6.5 5.5L8 4C9.1 2.9 10.9 2.9 12 4C13.1 5.1 13.1 6.9 12 8L10.5 9.5 M9.5 10.5L8 12C6.9 13.1 5.1 13.1 4 12C2.9 10.9 2.9 9.1 4 8L5.5 6.5"
+        }
         _ => "",
     }
 }
@@ -320,7 +329,7 @@ mod tests {
         (segments, numbers)
     }
 
-    /// Ensures all 60 UI icons begin with `M` and use only supported path commands.
+    /// Ensures all 65 UI icons begin with `M` and use only supported path commands.
     #[test]
     fn all_ui_icon_paths_are_non_empty_and_well_formed() {
         for icon in KodeIcon::ALL {
@@ -368,9 +377,19 @@ mod tests {
     #[test]
     fn settings_icon_is_a_closed_cogwheel_not_sun_rays() {
         let settings = path_data(KodeIcon::Settings);
-        assert!(settings.contains('Z'), "Settings outer cogwheel must be closed");
-        assert!(settings.contains('A'), "Settings inner bore must be circular");
-        assert_eq!(settings.matches('M').count(), 2, "only outer gear + inner hole");
+        assert!(
+            settings.contains('Z'),
+            "Settings outer cogwheel must be closed"
+        );
+        assert!(
+            settings.contains('A'),
+            "Settings inner bore must be circular"
+        );
+        assert_eq!(
+            settings.matches('M').count(),
+            2,
+            "only outer gear + inner hole"
+        );
         assert!(settings.contains("H9.2") && settings.contains("V9.2"));
     }
 

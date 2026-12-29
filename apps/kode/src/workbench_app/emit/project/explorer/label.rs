@@ -37,7 +37,7 @@ pub(super) fn chain_segments(label: &str) -> Vec<&str> {
 /// are always preserved. A plain filename that overflows is right-truncated with an ellipsis. The
 /// second return value is the full unelided path used by the hover tooltip and accessibility name.
 #[must_use]
-pub(super) fn fit_chain_label(
+pub(crate) fn fit_chain_label(
     label: &str,
     budget_px: f32,
     measure: impl Fn(&str) -> f32,
@@ -100,7 +100,7 @@ fn truncate_token(token: &str, budget_px: f32, measure: &impl Fn(&str) -> f32) -
 ///
 /// Root rows keep their short folder name untouched; deeper rows fold single-child chains and
 /// elide long middles so the text always fits the available width.
-pub(super) fn fitted_row_label(
+pub(crate) fn fitted_row_label(
     context: &RenderContext<'_>,
     row: &crate::explorer::ExplorerRow,
 ) -> (String, String) {
@@ -112,8 +112,32 @@ pub(super) fn fitted_row_label(
     fit_chain_label(&row.label, budget, |text| text_width_px(text, font_px))
 }
 
+/// Returns the full uncollapsed tooltip string for compacted `...` chains or truncated rows.
+///
+/// Pure width-driven helper shared by hover hit-testing and floating tooltip rendering so the
+/// two never disagree about whether a row needs a tooltip or what text to display.
+#[must_use]
+pub(crate) fn explorer_row_tooltip_for_width(
+    dock_width_px: f32,
+    row: &crate::explorer::ExplorerRow,
+) -> Option<String> {
+    if row.depth == 0 {
+        return None;
+    }
+    let budget = row_label_budget_for_width(dock_width_px, row);
+    let font_px = font_scale().base().0;
+    let (display, full) = fit_chain_label(&row.label, budget, |text| text_width_px(text, font_px));
+    let is_compacted = row.label.contains('/');
+    (is_compacted || display != full).then_some(full)
+}
+
 /// Reserves indent, chevron, icon, status badge, and paddings before the label text budget.
 fn row_label_budget_px(context: &RenderContext<'_>, row: &crate::explorer::ExplorerRow) -> f32 {
+    row_label_budget_for_width(super::left_dock_width_px(context), row)
+}
+
+/// Computes label pixel budget given the resolved left-dock width in logical pixels.
+fn row_label_budget_for_width(dock_width_px: f32, row: &crate::explorer::ExplorerRow) -> f32 {
     let sp = spacing();
     let indent = f32::from(row.depth.min(MAX_INDENT_DEPTH))
         * (INDENT_RAIL_WIDTH_PX + INDENT_SPACER_WIDTH_PX);
@@ -129,7 +153,7 @@ fn row_label_budget_px(context: &RenderContext<'_>, row: &crate::explorer::Explo
         + CONTROL_GAP.0 * 3.0
         + badge_w
         + 8.0;
-    (super::left_dock_width_px(context) - fixed).max(24.0)
+    (dock_width_px - fixed).max(24.0)
 }
 
 /// Emits per-level structural indent plus an optional faint active-depth guide.

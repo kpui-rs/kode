@@ -429,14 +429,29 @@ fn randomized_operations_match_from_scratch_projection() {
                 }
             }
             2 => {
-                let dir = dirs[rng.below(dirs.len())].clone();
-                let opened = controller
-                    .toggle_directory(&dir)
-                    .unwrap_or_else(|error| panic!("toggle: {error}"));
+                let mut cur = dirs[rng.below(dirs.len())].clone();
+                let opened = controller.toggle_directory(&cur).unwrap_or_else(|e| panic!("toggle: {e}"));
+                let tree = fs.snapshot();
                 if opened {
-                    expanded.insert(dir);
+                    loop {
+                        expanded.insert(cur.clone());
+                        let sole = tree.get(&cur).filter(|m| m.len() == 1)
+                            .and_then(|m| m.iter().next().filter(|&(_, &is_dir)| is_dir));
+                        match sole {
+                            Some((name, _)) => cur = join(&cur, name),
+                            None => break,
+                        }
+                    }
                 } else {
-                    expanded.remove(&dir);
+                    while !cur.is_empty() {
+                        expanded.remove(&cur);
+                        let parent = cur.rsplit_once('/').map_or("", |(p, _)| p);
+                        let sole = tree.get(parent).is_some_and(|m| m.len() == 1 && m.values().next() == Some(&true));
+                        if parent.is_empty() || !sole {
+                            break;
+                        }
+                        cur = parent.to_owned();
+                    }
                 }
             }
             3 => {

@@ -6,7 +6,7 @@ mod branch;
 pub(crate) mod branch_actions;
 mod close;
 pub(crate) mod context_menu;
-mod explorer_menu;
+pub(crate) mod explorer_menu;
 pub(crate) mod find_in_files_dialog;
 pub(crate) mod floating_picker;
 pub(crate) mod interactive_rebase;
