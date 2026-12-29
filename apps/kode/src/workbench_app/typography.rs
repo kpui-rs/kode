@@ -14,17 +14,28 @@ use kode_core::workbench::{
     DEFAULT_CODE_FAMILY, EditorFontConfig, EditorTypography, MONO_FONT_PRESETS, ResolvedFontFamily,
 };
 
+#[cfg(not(test))]
 /// Returns the process-wide typography slot, defaulting to the bundled family at 14px/22px.
 fn slot() -> &'static Mutex<EditorTypography> {
     static SLOT: OnceLock<Mutex<EditorTypography>> = OnceLock::new();
     SLOT.get_or_init(|| Mutex::new(EditorTypography::default()))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Isolates active typography per test thread so parallel `fixture.rs` setups cannot race.
+    static TEST_SLOT: std::cell::RefCell<EditorTypography> =
+        std::cell::RefCell::new(EditorTypography::default());
+}
+
 /// Installs the active typography and bumps generation when family or size changes.
 pub(crate) fn install(typography: EditorTypography) {
+    #[cfg(not(test))]
     if let Ok(mut guard) = slot().lock() {
         *guard = typography;
     }
+    #[cfg(test)]
+    TEST_SLOT.with(|cell| *cell.borrow_mut() = typography);
 }
 
 /// Installs typography reconstructed from a persisted or live-previewed font config.
@@ -38,15 +49,28 @@ pub(crate) fn install_family(family: &str) {
     if trimmed.is_empty() {
         return;
     }
+    #[cfg(not(test))]
     if let Ok(mut guard) = slot().lock() {
         let next = guard.clone().with_family(trimmed);
         *guard = next;
     }
+    #[cfg(test)]
+    TEST_SLOT.with(|cell| {
+        let next = cell.borrow().clone().with_family(trimmed);
+        *cell.borrow_mut() = next;
+    });
 }
 
 /// Returns a clone of the currently active typography snapshot.
 pub(crate) fn current() -> EditorTypography {
-    slot().lock().map(|guard| guard.clone()).unwrap_or_default()
+    #[cfg(not(test))]
+    {
+        slot().lock().map(|guard| guard.clone()).unwrap_or_default()
+    }
+    #[cfg(test)]
+    {
+        TEST_SLOT.with(|cell| cell.borrow().clone())
+    }
 }
 
 /// Returns the resolved family details (configured vs actual rendered/fallback family).
