@@ -182,7 +182,7 @@ impl KodeWorkbench {
     ) -> OverlayView {
         let close = self
             .pending_close_report()
-            .map(|report| CloseView::from_report(report, self.has_unsavable_dirty_documents()));
+            .map(|report| CloseView::from_report(report, self.has_unsavable_dirty_for_close()));
         let search = params.shell.w6.find_in_files_open.then(|| {
             #[cfg(test)]
             self.region_build_counters.bump_search();

@@ -8,6 +8,7 @@ use kpui::prelude::{NodeKey, Size, SlotWriter};
 use crate::icons::KodeIcon;
 
 use super::super::common::{RenderContext, command_action, key, text_button};
+use super::super::statusbar::actions::StatusbarMsg;
 use super::context_menu::{
     AnchorSlot, ContextMenuItem, emit_anchored_popup, emit_menu_items, solve_anchor_point,
 };
@@ -55,6 +56,15 @@ const MENU_GROUPS: &[&[ExplorerMenuAction]] = &[
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     if let Some((original, draft)) = context.shell.w6.explorer_rename_prompt.as_ref() {
         emit_rename_modal(writer, context, original, draft);
+        return;
+    }
+    if let Some(pending) = context
+        .shell
+        .statusbar_picker
+        .permanent_delete_confirm
+        .as_ref()
+    {
+        emit_permanent_delete_modal(writer, context, pending);
         return;
     }
     if let Some((path, is_dir)) = context.shell.w6.explorer_trash_confirm.as_ref() {
@@ -232,6 +242,69 @@ fn emit_trash_confirm_modal(
             );
         },
     );
+    writer.end();
+    writer.end();
+}
+
+/// Emits the E0-009 second-stage permanent delete confirmation modal when Recycle Bin is unavailable.
+///
+/// Default focus is strictly placed on Cancel so accidental Enter never causes irreversible loss.
+fn emit_permanent_delete_modal(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    pending: &super::super::statusbar::pickers::PermanentDeleteConfirmState,
+) {
+    let path = pending.path.as_str();
+    let is_dir = pending.is_dir;
+    let focused_cancel = pending.focused_cancel;
+    let sb = &context.routes.statusbar;
+    let scrim = key("kode/explorer_permanent_delete/scrim");
+    let card = key("kode/explorer_permanent_delete/card");
+    writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    writer.on_click(sb.bind(StatusbarMsg::PermanentDeleteCancel.encode()));
+    writer.begin_container(card, context.styles.shell.controls.dialog);
+    writer.on_click(sb.bind(StatusbarMsg::Noop.encode()));
+    let kind = if is_dir { "folder" } else { "file" };
+    let title = format!("Permanently delete {kind} \"{path}\"?");
+    let warning = "Recycle Bin is unavailable on this volume. Deleting permanently cannot be undone.";
+    writer.text_styled(card.child(1), context.styles.text.title, &title);
+    writer.text_styled(card.child(2), context.styles.text.dim, warning);
+    writer.container(card.child(3), context.styles.shell.frame.fit_row, |writer| {
+        let cancel_lbl = crate::workbench_app::i18n::tr("common-cancel");
+        let delete_lbl = "Permanently Delete";
+        text_button(
+            writer,
+            card.child(4),
+            context
+                .styles
+                .shell
+                .controls
+                .button_for(&cancel_lbl, focused_cancel),
+            &cancel_lbl,
+            if focused_cancel {
+                context.styles.text.white
+            } else {
+                context.styles.text.muted
+            },
+            sb.bind(StatusbarMsg::PermanentDeleteCancel.encode()),
+        );
+        text_button(
+            writer,
+            card.child(5),
+            context
+                .styles
+                .shell
+                .controls
+                .button_for(delete_lbl, !focused_cancel),
+            delete_lbl,
+            if focused_cancel {
+                context.styles.text.body
+            } else {
+                context.styles.text.white
+            },
+            sb.bind(StatusbarMsg::PermanentDeleteConfirm.encode()),
+        );
+    });
     writer.end();
     writer.end();
 }

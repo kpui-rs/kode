@@ -5,14 +5,13 @@
 //! documents: atomic save (`temp + sync_all + rename`), BOM/UTF-8/UTF-16/CRLF/LF round-trip
 //! codecs, `AppendedTail` external reload fast-path, and dirty-buffer conflict protection.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::Read;
 use std::path::Path;
-use std::time::UNIX_EPOCH;
 
 use kode_buffer::save_reload::{
     DiskStamp, EncodingSpec, ExternalReloadKind, SaveJobResult, check_external_change, save_atomic,
-    stamp_file_bytes,
+    stamp_file_streaming,
 };
 use kode_buffer::{ByteOffset, EditTransaction, TextEncoding};
 use kode_core::services::DocumentId;
@@ -20,8 +19,21 @@ use kode_core::services::DocumentId;
 use super::super::KodeWorkbench;
 
 #[cfg(test)]
+mod auto_save;
+#[cfg(test)]
+mod dd08_tests;
+#[cfg(test)]
+mod dd08_trash_tests;
+#[cfg(test)]
 mod e4_tests;
+mod encoding_ops;
 mod external_conflict;
+mod permanent_delete;
+
+#[cfg(test)]
+pub(crate) use self::auto_save::{AutoSaveMode, AutoSaveScheduler};
+#[cfg(test)]
+pub(crate) use self::permanent_delete::TrashAttemptOutcome;
 
 impl KodeWorkbench {
     /// Records the authoritative on-disk `DiskStamp` for `doc_id` inside this workbench.
@@ -290,65 +302,103 @@ impl KodeWorkbench {
         Ok(())
     }
 
-    /// Saves dirty file-backed documents silently, refreshing or invalidating LSP on publish only.
+    /// Saves dirty file-backed documents silently through the full atomic/encoded save path,
+    /// refreshing `disk_stamps` and `undo_history` so auto-save never causes false conflicts.
     pub(crate) fn auto_save_dirty_file_backed(&mut self) -> Result<usize, String> {
-        use kode_buffer::SaveOutcome;
         let _ = self.flush_deferred_analysis();
         let active_doc_id = self.registry.active_document_id();
         let targets: Vec<(DocumentId, kode_core::services::ResourceId)> = self
             .registry
             .documents()
-            .filter(|entry| entry.buffer().is_dirty() && entry.buffer().metadata().path().is_some())
+            .filter(|entry| {
+                entry.buffer().is_dirty()
+                    && entry.buffer().metadata().path().is_some()
+                    && !self.w8.external_conflicts.contains_key(&entry.document_id())
+            })
             .map(|entry| (entry.document_id(), entry.resource_id()))
             .collect();
         let mut saved = 0_usize;
         for (doc_id, resource_id) in targets {
-            let (before_gen, outcome, after_gen) = {
-                let tab = self
-                    .registry
-                    .document_mut(doc_id)
-                    .ok_or_else(|| "dirty document state is unavailable".to_string())?;
-                let before_gen = tab.buffer().source_generation();
-                let outcome = tab
-                    .buffer_mut()
-                    .save()
-                    .map_err(|error| format!("auto-save failed: {error}"))?;
-                let after_gen = tab.buffer().source_generation();
-                (before_gen, outcome, after_gen)
-            };
-            let published = matches!(
-                outcome,
-                SaveOutcome::Committed { .. }
-                    | SaveOutcome::CommittedRemapPending { .. }
-                    | SaveOutcome::CommittedDurabilityUncertain { .. }
-            );
-            self.record_save_outcome(doc_id, resource_id, &outcome);
-            // Invalidate/refresh LSP whenever source_generation actually advanced (including
-            // RecoveryRequired after digest adoption), independent of committed-save count.
-            if (published || after_gen != before_gen)
-                && let Some(tab) = self.registry.document(doc_id)
-            {
-                if active_doc_id == Some(doc_id) {
-                    let buffer = tab.buffer();
-                    self.editor.note_document_identity(
-                        doc_id,
-                        buffer.revision().raw(),
-                        buffer.source_generation().raw(),
-                        buffer.line_count(),
-                    );
-                    let grammar_generation = self.editor.grammar_generation();
-                    let _ = self.lsp.refresh_stamp(buffer, grammar_generation);
-                    self.request_analysis(doc_id);
-                } else {
-                    self.lsp
-                        .invalidate_document_diagnostics(tab.buffer().id().raw());
-                }
-            }
-            if published {
+            if self.save_single_document_for_auto_save(doc_id, resource_id, active_doc_id)? {
                 saved = saved.saturating_add(1);
             }
         }
         Ok(saved)
+    }
+
+    /// Saves one file-backed document with encoding/BOM fidelity, disk-stamp refresh, and LSP sync.
+    pub(super) fn save_single_document_for_auto_save(
+        &mut self,
+        doc_id: DocumentId,
+        resource_id: kode_core::services::ResourceId,
+        active_doc_id: Option<DocumentId>,
+    ) -> Result<bool, String> {
+        use kode_buffer::SaveOutcome;
+        if let Some(_atomic) = self.save_document_atomic_if_encoded(doc_id)? {
+            self.sync_lsp_after_auto_save(doc_id, active_doc_id);
+            return Ok(true);
+        }
+        let (before_gen, outcome, after_gen, path) = {
+            let tab = self
+                .registry
+                .document_mut(doc_id)
+                .ok_or_else(|| "dirty document state is unavailable".to_string())?;
+            let before_gen = tab.buffer().source_generation();
+            let path = tab.buffer().metadata().path().map(Path::to_path_buf);
+            let outcome = tab
+                .buffer_mut()
+                .save()
+                .map_err(|error| format!("auto-save failed: {error}"))?;
+            let after_gen = tab.buffer().source_generation();
+            (before_gen, outcome, after_gen, path)
+        };
+        let published = matches!(
+            outcome,
+            SaveOutcome::Committed { .. }
+                | SaveOutcome::CommittedRemapPending { .. }
+                | SaveOutcome::CommittedDurabilityUncertain { .. }
+        );
+        self.record_save_outcome(doc_id, resource_id, &outcome);
+        if published {
+            if let Some(path) = path.as_deref() {
+                self.record_document_disk_stamp(doc_id, path);
+            }
+            if let Some(entry) = self.undo_history.get_mut(&doc_id) {
+                entry.mark_saved();
+            }
+        }
+        // Invalidate/refresh LSP whenever source_generation actually advanced (including
+        // RecoveryRequired after digest adoption), independent of committed-save count.
+        if published || after_gen != before_gen {
+            self.sync_lsp_after_auto_save(doc_id, active_doc_id);
+        }
+        Ok(published)
+    }
+
+    /// Updates editor identity and LSP diagnostics state after a published auto-save.
+    fn sync_lsp_after_auto_save(
+        &mut self,
+        doc_id: DocumentId,
+        active_doc_id: Option<DocumentId>,
+    ) {
+        let Some(tab) = self.registry.document(doc_id) else {
+            return;
+        };
+        if active_doc_id == Some(doc_id) {
+            let buffer = tab.buffer();
+            self.editor.note_document_identity(
+                doc_id,
+                buffer.revision().raw(),
+                buffer.source_generation().raw(),
+                buffer.line_count(),
+            );
+            let grammar_generation = self.editor.grammar_generation();
+            let _ = self.lsp.refresh_stamp(buffer, grammar_generation);
+            self.request_analysis(doc_id);
+        } else {
+            self.lsp
+                .invalidate_document_diagnostics(tab.buffer().id().raw());
+        }
     }
 
     /// Reads the raw on-disk encoding label for the active document (exposing BOM/UTF-16/CJK).
@@ -376,13 +426,7 @@ fn read_has_bom(path: &Path) -> bool {
         || prefix.starts_with(&[0x00, 0x00, 0xFE, 0xFF])
 }
 
-/// Reads bytes + mtime for `path` into a `DiskStamp`.
+/// Streams `path` in fixed 64 KiB chunks into a `DiskStamp` without full-file allocation.
 fn read_disk_stamp(path: &Path) -> Option<DiskStamp> {
-    let bytes = fs::read(path).ok()?;
-    let modified_ns = fs::metadata(path)
-        .ok()
-        .and_then(|m| m.modified().ok())
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos());
-    Some(stamp_file_bytes(&bytes, modified_ns))
+    stamp_file_streaming(path).ok()
 }

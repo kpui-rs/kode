@@ -5,12 +5,15 @@
 use kpui::prelude::SlotWriter;
 
 use super::super::common::{RenderContext, command_action, key, text_button};
+use super::super::statusbar::actions::StatusbarMsg;
 use crate::workbench_app::i18n::{self, tr};
 use crate::workbench_app::messages::Command;
 use kode_core::i18n::ArgValue;
 
-/// Emits the retained close report without destroying buffers or terminal sessions.
+/// Emits the active external-conflict banner (E0-003) and retained close report without
+/// destroying buffers or terminal sessions.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    emit_external_conflict_banner(writer, context);
     let Some(close) = &context.view.close else {
         return;
     };
@@ -115,4 +118,76 @@ fn emit_actions(
             );
         },
     );
+}
+
+/// Emits the high-visibility E0-003 external modification conflict banner with all 4 actions:
+/// Compare (Disk vs Local diff), Reload from Disk, Keep Mine (overwrite), and Save As.
+fn emit_external_conflict_banner(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let Some(banner) = context.shell.statusbar_picker.conflict_banner.as_ref() else {
+        return;
+    };
+    let card = key("kode/external_conflict/banner");
+    let sb = &context.routes.statusbar;
+    let delta_text = if banner.byte_delta > 0 {
+        format!("+{} B", banner.byte_delta)
+    } else if banner.byte_delta < 0 {
+        format!("{} B", banner.byte_delta)
+    } else {
+        "0 B".to_string()
+    };
+    let title = format!("External Change Conflict: {}", banner.display_name);
+    let detail = format!(
+        "File changed on disk ({} B on disk vs {} B local, delta {delta_text}). Choose an action:",
+        banner.disk_bytes, banner.local_bytes
+    );
+    let x = ((context.viewport.width.0 - 540.0) * 0.5).max(12.0);
+    let y = 44.0_f32;
+    writer.begin_container(card, context.styles.shell.controls.dialog);
+    kpui::kit::Anchored::apply_offset(writer, x, y);
+    writer.on_click(sb.bind(StatusbarMsg::Noop.encode()));
+    writer.text_styled(card.child(1), context.styles.text.title, &title);
+    writer.text_styled(card.child(2), context.styles.text.muted, &detail);
+    writer.container(card.child(3), context.styles.shell.frame.fit_row, |writer| {
+        text_button(
+            writer,
+            card.child(10),
+            context.styles.shell.controls.button_for("Compare", true),
+            "Compare",
+            context.styles.text.white,
+            sb.bind(StatusbarMsg::ConflictCompare.encode()),
+        );
+        text_button(
+            writer,
+            card.child(11),
+            context.styles.shell.controls.button_for("Reload from Disk", false),
+            "Reload from Disk",
+            context.styles.text.body,
+            sb.bind(StatusbarMsg::ConflictReloadDisk.encode()),
+        );
+        text_button(
+            writer,
+            card.child(12),
+            context.styles.shell.controls.button_for("Keep Mine", false),
+            "Keep Mine",
+            context.styles.text.body,
+            sb.bind(StatusbarMsg::ConflictKeepMine.encode()),
+        );
+        text_button(
+            writer,
+            card.child(13),
+            context.styles.shell.controls.button_for("Save As", false),
+            "Save As",
+            context.styles.text.body,
+            sb.bind(StatusbarMsg::ConflictSaveAs.encode()),
+        );
+        text_button(
+            writer,
+            card.child(14),
+            context.styles.shell.controls.button,
+            "Later",
+            context.styles.text.muted,
+            sb.bind(StatusbarMsg::ConflictDismiss.encode()),
+        );
+    });
+    writer.end();
 }

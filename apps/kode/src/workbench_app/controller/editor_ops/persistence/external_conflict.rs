@@ -1,9 +1,5 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-#![allow(
-    dead_code,
-    reason = "External-conflict resolution entry points are wired by the UI and unit tests."
-)]
 
 //! E0-003: explicit external-modification conflict capture and resolution.
 //!
@@ -15,11 +11,21 @@ use std::path::Path;
 use std::time::UNIX_EPOCH;
 
 use kode_buffer::save_reload::{EncodingSpec, decode_bytes, save_atomic, stamp_file_bytes};
-use kode_buffer::{ByteOffset, EditTransaction};
+use kode_buffer::{ByteOffset, DocumentRevision, EditTransaction};
 use kode_core::services::DocumentId;
+use kode_git::{DiffCompareMode, DiffDocument, RepositoryRevision};
 
 use super::super::super::KodeWorkbench;
 use super::read_has_bom;
+
+/// UI-ready summary of an active external disk modification conflict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExternalConflictBannerView {
+    pub(crate) display_name: String,
+    pub(crate) disk_bytes: usize,
+    pub(crate) local_bytes: usize,
+    pub(crate) byte_delta: i64,
+}
 
 impl KodeWorkbench {
     /// Records the external disk conflict for `doc_id` so the user can resolve it explicitly.
@@ -51,7 +57,30 @@ impl KodeWorkbench {
         );
     }
 
+    /// Returns a compact banner summary for the active document's conflict, if one exists.
+    pub(crate) fn active_external_conflict_banner(&self) -> Option<ExternalConflictBannerView> {
+        let doc_id = self.registry.active_document_id()?;
+        let conflict = self.w8.external_conflicts.get(&doc_id)?;
+        let tab = self.registry.document(doc_id)?;
+        let local_bytes = tab.buffer().len() as usize;
+        let disk_bytes = conflict.disk_text.len();
+        let raw_path = tab.display_path();
+        let display_name = raw_path
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|part| !part.is_empty())
+            .unwrap_or(raw_path)
+            .to_owned();
+        Some(ExternalConflictBannerView {
+            display_name,
+            disk_bytes,
+            local_bytes,
+            byte_delta: local_bytes as i64 - disk_bytes as i64,
+        })
+    }
+
     /// Returns the recorded external conflict for the active document, if any.
+    #[cfg(test)]
     pub(crate) fn active_external_conflict(
         &self,
     ) -> Option<(
@@ -63,6 +92,7 @@ impl KodeWorkbench {
     }
 
     /// Returns the recorded external conflict for one document, if any.
+    #[cfg(test)]
     pub(crate) fn external_conflict(
         &self,
         doc_id: DocumentId,
@@ -71,10 +101,104 @@ impl KodeWorkbench {
     }
 
     /// Returns `(mine, disk)` text for an explicit side-by-side comparison request.
+    #[cfg(test)]
     pub(crate) fn external_conflict_compare(&self, doc_id: DocumentId) -> Option<(String, String)> {
         let conflict = self.w8.external_conflicts.get(&doc_id)?;
         let mine = self.registry.document(doc_id)?.buffer().read_text().ok()?;
         Some((mine, conflict.disk_text.clone()))
+    }
+
+    /// Opens a read-only Disk vs Local diff inside the workbench's side-by-side Diff viewer.
+    pub(crate) fn open_external_conflict_diff(&mut self, doc_id: DocumentId) -> Result<(), String> {
+        let conflict = self
+            .w8
+            .external_conflicts
+            .get(&doc_id)
+            .ok_or_else(|| "no external conflict to compare".to_string())?;
+        let tab = self
+            .registry
+            .document(doc_id)
+            .ok_or_else(|| "conflict document is unavailable".to_string())?;
+        let local_text = tab
+            .buffer()
+            .read_text()
+            .map_err(|e| format!("failed to read local buffer for diff: {e}"))?;
+        let raw_name = tab.display_path();
+        let name = raw_name
+            .rsplit(['/', '\\'])
+            .next()
+            .filter(|part| !part.is_empty())
+            .unwrap_or(raw_name);
+        let left_label = format!("{name} (Disk)");
+        let right_label = format!("{name} (Local)");
+        let label = format!("{left_label} ↔ {right_label}");
+        let doc = DiffDocument::compute(
+            1,
+            label,
+            DiffCompareMode::HeadVsWorktree,
+            &conflict.disk_text,
+            &local_text,
+            RepositoryRevision::new(1),
+            DocumentRevision::new(1),
+        )
+        .map_err(|e| format!("failed to compute conflict diff: {e}"))?;
+        self.git_log
+            .set_standalone_diff_doc_with_sides(doc, left_label, right_label);
+        self.sync_diff_active();
+        Ok(())
+    }
+
+    /// Resolves the active document's conflict by opening the Disk vs Local diff.
+    pub(crate) fn open_active_external_conflict_diff(&mut self) -> Result<(), String> {
+        let doc_id = self
+            .registry
+            .active_document_id()
+            .ok_or_else(|| "no active document with conflict".to_string())?;
+        self.open_external_conflict_diff(doc_id)
+    }
+
+    /// Resolves the active document's conflict by reloading from disk.
+    pub(crate) fn resolve_active_external_conflict_reload_disk(&mut self) -> Result<(), String> {
+        let doc_id = self
+            .registry
+            .active_document_id()
+            .ok_or_else(|| "no active document with conflict".to_string())?;
+        self.resolve_external_conflict_reload_disk(doc_id)
+    }
+
+    /// Resolves the active document's conflict by overwriting disk with the local buffer.
+    pub(crate) fn resolve_active_external_conflict_keep_mine(&mut self) -> Result<(), String> {
+        let doc_id = self
+            .registry
+            .active_document_id()
+            .ok_or_else(|| "no active document with conflict".to_string())?;
+        self.resolve_external_conflict_keep_mine(doc_id)
+    }
+
+    /// Resolves the active document's conflict by saving a sibling copy (`stem.mine.ext`).
+    pub(crate) fn resolve_active_external_conflict_save_as_copy(
+        &mut self,
+    ) -> Result<String, String> {
+        let doc_id = self
+            .registry
+            .active_document_id()
+            .ok_or_else(|| "no active document with conflict".to_string())?;
+        self.resolve_external_conflict_save_as_copy(doc_id)
+    }
+
+    /// Saves the local buffer to a unique sibling copy (`stem.mine.ext`) and clears the conflict.
+    pub(crate) fn resolve_external_conflict_save_as_copy(
+        &mut self,
+        doc_id: DocumentId,
+    ) -> Result<String, String> {
+        let rel = self
+            .registry
+            .document(doc_id)
+            .map(|tab| tab.display_path().to_owned())
+            .ok_or_else(|| "conflict document is unavailable".to_string())?;
+        let target_rel = unique_conflict_copy_relative(&self.root, &rel);
+        self.resolve_external_conflict_save_as(doc_id, &target_rel)?;
+        Ok(target_rel)
     }
 
     /// Resolves an external conflict by overwriting the disk file with the in-memory buffer.
@@ -219,5 +343,37 @@ impl KodeWorkbench {
         self.w8.external_conflicts.remove(&doc_id);
         self.git_refresh_dirty = true;
         Ok(())
+    }
+}
+
+/// Computes a non-existing sibling copy path such as `src/app.mine.rs` or `src/app.mine-2.rs`.
+fn unique_conflict_copy_relative(root: &Path, relative_path: &str) -> String {
+    let normalized = relative_path.replace('\\', "/");
+    let (dir, filename) = match normalized.rsplit_once('/') {
+        Some((d, f)) => (Some(d), f),
+        None => (None, normalized.as_str()),
+    };
+    let (stem, ext) = match filename.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s, Some(e)),
+        _ => (filename, None),
+    };
+    for idx in 1..=999_u32 {
+        let candidate_name = match (idx, ext) {
+            (1, Some(e)) => format!("{stem}.mine.{e}"),
+            (1, None) => format!("{stem}.mine"),
+            (n, Some(e)) => format!("{stem}.mine-{n}.{e}"),
+            (n, None) => format!("{stem}.mine-{n}"),
+        };
+        let candidate_rel = match dir {
+            Some(d) => format!("{d}/{candidate_name}"),
+            None => candidate_name,
+        };
+        if !root.join(&candidate_rel).exists() {
+            return candidate_rel;
+        }
+    }
+    match dir {
+        Some(d) => format!("{d}/{stem}.mine-copy"),
+        None => format!("{stem}.mine-copy"),
     }
 }
