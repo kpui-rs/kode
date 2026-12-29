@@ -9,7 +9,7 @@
 
 use kode_core::services::ViewId;
 use kpui::kit::Anchored;
-use kpui::prelude::{BoundAction, NodeKey, Point, Px, Rect, Size, SlotWriter};
+use kpui::prelude::{BoundAction, NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
 use kpui::render::IconSource;
 
 use crate::icons::KodeIcon;
@@ -25,6 +25,8 @@ pub(crate) use crate::workbench_app::chrome::tokens::{TAB_MENU_HEIGHT_PX, TAB_ME
 /// Stable semantic node keys for click-outside dismissal and the floating context menu card.
 pub(crate) const TAB_MENU_SCRIM_KEY: NodeKey = NodeKey::from_str("kode/editor/tab-menu/scrim");
 pub(crate) const TAB_MENU_CARD_KEY: NodeKey = NodeKey::from_str("kode/editor/tab-menu/card");
+/// Sentinel `ViewId` raw value routed through `open_tab_menu` when right-clicking a Diff tab.
+pub(crate) const DIFF_TAB_MENU_VIEW_RAW: u64 = u64::MAX - 1;
 
 /// All supported actions inside the editor tab right-click context menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -138,8 +140,27 @@ impl TabContextMenuAction {
         }
     }
 
-    /// Returns whether this entry requires a filesystem path (disabled on Untitled tabs).
+    /// Returns whether this entry requires a filesystem path (disabled on Untitled tabs)
+    /// or is unavailable on transient Diff tabs.
     pub(crate) fn is_enabled(self, state: &TabContextMenuState) -> bool {
+        if state.is_diff {
+            return match self {
+                Self::CopyPath | Self::CopyRelativePath | Self::RevealInExplorer => {
+                    !state.target_path.trim().is_empty()
+                }
+                Self::Close
+                | Self::CloseOthers
+                | Self::CloseAll
+                | Self::OpenInSecondarySplit
+                | Self::SplitDown => state.target_view.is_some(),
+                Self::CloseToRight
+                | Self::CloseToLeft
+                | Self::CloseSaved
+                | Self::TogglePin
+                | Self::Rename
+                | Self::MoveToNewWindow => false,
+            };
+        }
         match self {
             Self::CopyPath | Self::CopyRelativePath | Self::RevealInExplorer | Self::Rename => {
                 !state.target_path.trim().is_empty()
@@ -161,6 +182,7 @@ impl TabContextMenuAction {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TabContextMenuState {
     pub(crate) open: bool,
+    pub(crate) is_diff: bool,
     pub(crate) target_view: Option<ViewId>,
     pub(crate) target_group: EditorGroupId,
     pub(crate) target_path: String,
@@ -172,6 +194,7 @@ impl TabContextMenuState {
     pub(crate) const fn closed() -> Self {
         Self {
             open: false,
+            is_diff: false,
             target_view: None,
             target_group: EditorGroupId::Primary,
             target_path: String::new(),
@@ -188,8 +211,23 @@ impl TabContextMenuState {
         anchor_pos: Option<(f32, f32)>,
     ) {
         self.open = true;
+        self.is_diff = false;
         self.target_view = Some(view_id);
         self.target_group = group;
+        self.target_path = target_path.into();
+        self.anchor_pos = anchor_pos;
+    }
+
+    /// Opens the menu bound to the active transient Diff tab and its repository-relative path.
+    pub(crate) fn open_diff_at(
+        &mut self,
+        target_path: impl Into<String>,
+        anchor_pos: Option<(f32, f32)>,
+    ) {
+        self.open = true;
+        self.is_diff = true;
+        self.target_view = Some(ViewId::new(DIFF_TAB_MENU_VIEW_RAW));
+        self.target_group = EditorGroupId::Primary;
         self.target_path = target_path.into();
         self.anchor_pos = anchor_pos;
     }
@@ -197,6 +235,7 @@ impl TabContextMenuState {
     /// Closes the menu and clears all captured target metadata.
     pub(crate) fn close(&mut self) {
         self.open = false;
+        self.is_diff = false;
         self.target_view = None;
         self.target_path.clear();
         self.anchor_pos = None;
@@ -339,13 +378,14 @@ fn emit_menu_row(
         context.styles.text.dim
     };
     writer.begin_container(row, context.styles.shell.controls.menu_item);
+    let label = action.label();
+    writer.a11y(SemanticRole::MenuItem, &label);
     if enabled && let Some(bound) = bindings.action_for(action) {
         writer.on_click(bound);
     } else {
         writer.on_click(command_action(context, Command::Noop));
     }
     writer.icon_source(row.child(1), action.icon_source(), icon_fg);
-    let label = action.label();
     writer.text_styled(row.child(2), fg, &label);
     spacer(writer, context, row.child(3));
     if !action.shortcut().is_empty() {
@@ -399,3 +439,7 @@ mod tests {
         assert!(edge.y.0 + TAB_MENU_HEIGHT_PX <= vp.height.0 + 0.5);
     }
 }
+
+#[cfg(test)]
+#[path = "tab_menu/w9_tests.rs"]
+mod w9_tests;

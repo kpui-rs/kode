@@ -21,6 +21,8 @@ mod tests_w6_commit_idea;
 mod tests_wp_e2;
 #[cfg(test)]
 mod tests_wp_e2_ops;
+#[cfg(test)]
+mod tests_w9_interactive;
 
 use self::actions::CommitE2Msg;
 use self::menus::CommitMenuKind;

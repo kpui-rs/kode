@@ -170,7 +170,7 @@ pub(crate) fn format_blocker_hint(blocker: &CommitBlocker) -> String {
             &[("count", ArgValue::Int(*count as i64))],
         ),
         CommitBlocker::NothingStaged => tr("git-commit-no-changes"),
-        CommitBlocker::EmptyMessage => tr("git-commit-placeholder"),
+        CommitBlocker::EmptyMessage => String::new(),
         CommitBlocker::DirtyStagedFiles { first_path } => tr_args(
             "git-commit-dirty-title",
             &[("path", ArgValue::Str(first_path))],
@@ -291,13 +291,19 @@ pub(super) fn emit_commit_hints(
         writer.text_styled(node.child(1), context.styles.text.warn, &warn_text);
     }
     if let Some(reason) = blocker {
+        // The input box already renders its placeholder; suppress duplicate footer text.
+        if matches!(reason, CommitBlocker::EmptyMessage) {
+            return;
+        }
         let style = match reason {
             CommitBlocker::UnresolvedConflicts { .. } => context.styles.text.error,
             CommitBlocker::DirtyStagedFiles { .. } => context.styles.text.warn,
             CommitBlocker::NothingStaged | CommitBlocker::EmptyMessage => context.styles.text.dim,
         };
         let hint = format_blocker_hint(reason);
-        writer.text_styled(node.child(2), style, &hint);
+        if !hint.is_empty() {
+            writer.text_styled(node.child(2), style, &hint);
+        }
     }
 }
 

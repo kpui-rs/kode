@@ -432,8 +432,16 @@ fn reduce_w6_menu_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<()
         CommitE2Msg::OpenSelectedDiff => open_selected_file_diff(state),
         CommitE2Msg::ToggleChangesRoot => { state.shell.commit_drawers.changes_root_collapsed = !state.shell.commit_drawers.changes_root_collapsed; Ok(()) }
         CommitE2Msg::ToggleUnversionedRoot => { state.shell.commit_drawers.unversioned_root_collapsed = !state.shell.commit_drawers.unversioned_root_collapsed; Ok(()) }
-        CommitE2Msg::ToggleStageChangesRoot => toggle_stage_bucket(state, false),
-        CommitE2Msg::ToggleStageUnversionedRoot => toggle_stage_bucket(state, true),
+        CommitE2Msg::ToggleStageChangesRoot => {
+            let res = toggle_stage_bucket(state, false);
+            let _ = crate::workbench_app::controller::git_multi_repo::sync_git_multi_ui(state);
+            res
+        }
+        CommitE2Msg::ToggleStageUnversionedRoot => {
+            let res = toggle_stage_bucket(state, true);
+            let _ = crate::workbench_app::controller::git_multi_repo::sync_git_multi_ui(state);
+            res
+        }
         other => reduce_merge_msg(state, other),
     }
 }

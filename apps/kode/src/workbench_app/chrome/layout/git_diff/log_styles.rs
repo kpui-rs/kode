@@ -78,7 +78,8 @@ pub(super) fn register_log_styles(
         grow_min_zero(),
         no_padding(),
         AlignItems::Stretch,
-    );
+    )
+    .with_overflow(OverflowAxes::all(Overflow::Clip));
     let details = column(
         fixed(WINC_DETAILS_W),
         grow_min_zero(),
@@ -97,7 +98,8 @@ pub(super) fn register_log_styles(
     .with_overflow(OverflowAxes::all(Overflow::Clip));
     let details_footer = pad_row(grow(), 23.0, 8.0, 8.0, 4.0)
         .with_overflow(OverflowAxes::all(Overflow::Clip));
-    let filter = pad_row(grow(), WINC_HEADER_H, 8.0, 10.0, 6.0);
+    let filter = pad_row(grow_min_zero(), WINC_HEADER_H, 8.0, 10.0, 6.0)
+        .with_overflow(OverflowAxes::all(Overflow::Clip));
     let options = pad_col(grow(), Sizing::FitContent, 8.0, 10.0, 4.0, false);
     let meta = pad_col(
         grow_min_zero(),

@@ -16,8 +16,8 @@ pub(crate) fn reduce_git_commit_message(
     message: WorkbenchMsg,
 ) -> Result<(), String> {
     match message {
-        WorkbenchMsg::ToggleStageFile(id) => handle_toggle_stage_file(state, id),
-        WorkbenchMsg::ToggleStageFolder(id) => handle_toggle_stage_folder(state, id),
+        WorkbenchMsg::ToggleStageFile(id) => { let r = handle_toggle_stage_file(state, id); sync_multi_after(state, r) }
+        WorkbenchMsg::ToggleStageFolder(id) => { let r = handle_toggle_stage_folder(state, id); sync_multi_after(state, r) }
         WorkbenchMsg::ToggleCommitFolder(id) => handle_toggle_commit_folder(state, id),
         WorkbenchMsg::CheckoutBranch(id) => super::branch_ops::reduce_checkout_branch(state, id),
         WorkbenchMsg::CommitSelected => run_commit(state, CommitPushMode::CommitOnly),
@@ -35,66 +35,40 @@ pub(crate) fn reduce_git_commit_message(
                 run_retry_push(state)
             }
         }
-        WorkbenchMsg::ToggleAmend => {
-            super::quick_ops::toggle_amend(state);
-            Ok(())
-        }
-        WorkbenchMsg::CommitExpandAll => {
-            state.shell.commit_collapsed_folders.clear();
-            Ok(())
-        }
+        WorkbenchMsg::ToggleAmend => { super::quick_ops::toggle_amend(state); Ok(()) }
+        WorkbenchMsg::CommitExpandAll => { state.shell.commit_collapsed_folders.clear(); Ok(()) }
         WorkbenchMsg::CommitCollapseAll => {
-            let folders: Vec<String> = state
-                .controller
-                .try_borrow()
-                .map_err(|_| "workbench controller is already borrowed".to_owned())?
-                .git
-                .folder_summaries()
-                .keys()
-                .filter(|key| !key.is_empty())
-                .cloned()
-                .collect();
+            let folders: Vec<String> = state.controller.try_borrow().map_err(|_| "workbench controller is already borrowed".to_owned())?.git.folder_summaries().keys().filter(|k| !k.is_empty()).cloned().collect();
             state.shell.commit_collapsed_folders.extend(folders);
             Ok(())
         }
         WorkbenchMsg::CommitRefresh => {
-            state
-                .controller
-                .try_borrow_mut()
-                .map_err(|_| "workbench controller is already borrowed".to_owned())?
-                .refresh_git_state();
+            let res = state.controller.try_borrow_mut().map_err(|_| "workbench controller is already borrowed".to_owned()).map(|mut c| c.refresh_git_state());
+            let synced = sync_multi_after(state, res);
             crate::workbench_app::emit::project::commit::actions::refresh_undo_snapshot(state);
-            Ok(())
+            synced
         }
         WorkbenchMsg::PromptStageRemaining => apply_commit_prompt(state, PromptOp::StageRemaining),
         WorkbenchMsg::PromptUnstageAll => apply_commit_prompt(state, PromptOp::UnstageAll),
         WorkbenchMsg::PromptViewHunk => apply_commit_prompt(state, PromptOp::ViewHunk),
         WorkbenchMsg::PromptSaveAndStage => apply_commit_prompt(state, PromptOp::SaveAndStage),
         WorkbenchMsg::PromptStageDiskOnly => {
-            if super::branch_ops::consume_stash_switch_choice(state)? {
-                Ok(())
-            } else {
-                apply_commit_prompt(state, PromptOp::StageDiskOnly)
-            }
+            if super::branch_ops::consume_stash_switch_choice(state)? { Ok(()) } else { apply_commit_prompt(state, PromptOp::StageDiskOnly) }
         }
         WorkbenchMsg::DismissCommitPrompt => {
-            if super::branch_ops::dismiss_branch_error(state) {
-                Ok(())
-            } else {
-                state.shell.commit_prompt = None;
-                Ok(())
-            }
-        }
-        WorkbenchMsg::DismissPushBanner => {
-            state.shell.pending_push_retry = None;
+            if !super::branch_ops::dismiss_branch_error(state) { state.shell.commit_prompt = None; }
             Ok(())
         }
-        WorkbenchMsg::DismissUpdatePrompt => {
-            state.shell.update_prompt = None;
-            Ok(())
-        }
+        WorkbenchMsg::DismissPushBanner => { state.shell.pending_push_retry = None; Ok(()) }
+        WorkbenchMsg::DismissUpdatePrompt => { state.shell.update_prompt = None; Ok(()) }
         other => reduce_branch_message(state, other),
     }
+}
+
+/// Immediately mirrors active-repo staging state into `git_multi` so checkboxes stay live.
+fn sync_multi_after(state: &mut WorkbenchState, result: Result<(), String>) -> Result<(), String> {
+    let _ = crate::workbench_app::controller::git_multi_repo::sync_git_multi_ui(state);
+    result
 }
 
 /// Applies branch popup, update, and push commands cleanly outside the commit match.
