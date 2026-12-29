@@ -201,6 +201,7 @@ pub(crate) fn resolve_doc_byte(
                     rel_x_px,
                 ));
             }
+            let hints = state.lsp_bridge.intel().inlay_hints_for_line(line_number);
             resolve_unwrapped_doc_byte(
                 &controller,
                 line_number,
@@ -209,6 +210,7 @@ pub(crate) fn resolve_doc_byte(
                 seg_idx,
                 byte_in_line,
                 rel_x_px,
+                &hints,
             )
         }
     }
@@ -268,6 +270,7 @@ fn resolve_wrapped_doc_byte(
 }
 
 /// Resolves a hit-test inside an unwrapped horizontally scrolled line.
+#[allow(clippy::too_many_arguments, reason = "Direct unpacked coordinates avoid intermediate wrapper allocations")]
 fn resolve_unwrapped_doc_byte(
     controller: &crate::workbench_app::controller::KodeWorkbench,
     line_number: u64,
@@ -276,6 +279,7 @@ fn resolve_unwrapped_doc_byte(
     seg_idx: u16,
     byte_in_line: Option<usize>,
     rel_x_px: Option<f64>,
+    inlay_hints: &[&kode_lsp::InlayHintItem],
 ) -> Option<u64> {
     let scroll_base = controller.line_scroll_byte_offset(line_number).unwrap_or(0);
     match byte_in_line {
@@ -293,6 +297,19 @@ fn resolve_unwrapped_doc_byte(
         None => {
             if let Some(rel_x) = rel_x_px {
                 let metrics = controller.editor_row_metrics(None);
+                if !inlay_hints.is_empty()
+                    && let Some(full_text) = controller.line_text_for_view(line_number)
+                {
+                    let clamped_scroll = scroll_base.min(full_text.len());
+                    let slice = &full_text[clamped_scroll..];
+                    let rel = crate::workbench_app::emit::editor::inlay_hints::visual_x_to_source_byte(
+                        slice,
+                        rel_x,
+                        inlay_hints,
+                        metrics,
+                    );
+                    return Some(start.saturating_add(clamped_scroll.saturating_add(rel) as u64).min(end));
+                }
                 if let Some(rel) =
                     controller.row_byte_at_x(line_number, usize::from(seg_idx), rel_x, metrics)
                 {

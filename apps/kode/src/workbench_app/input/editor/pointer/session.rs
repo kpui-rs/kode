@@ -414,7 +414,7 @@ pub(crate) fn poll_edge_scroll(
             .map(|line| line.saturating_add(1))
             .collect()
     };
-    let old_target = super::resolve_pointer_target(ctx, pt, &visible);
+    let old_target = super::resolve_pointer_target_with_state(state, ctx, pt, &visible);
     let old_state = {
         let Ok(controller) = state.controller.try_borrow() else {
             return false;

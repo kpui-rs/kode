@@ -5,10 +5,11 @@
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, Edges, LayoutStyle, PaintStyle, Px, Sizing, StyleEntry, StyleId,
-    ValueState,
+    AppSetup, ColorVal, DisplayMode, Edges, LayoutStyle, PaintStyle, Px, Sizing, StyleEntry,
+    StyleId, ValueState,
 };
-use kpui::types::Color;
+use kpui::style::AlignItems;
+use kpui::types::{Color, Corners};
 
 use crate::workbench_app::chrome::ChromeStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -29,6 +30,10 @@ pub(crate) struct EditorHighlightStyles {
     pub(crate) git_added_bar: StyleId,
     pub(crate) git_modified_bar: StyleId,
     pub(crate) git_deleted_bar: StyleId,
+    pub(crate) inlay_hint_row: StyleId,
+    pub(crate) inlay_hint_pill: StyleId,
+    pub(crate) inlay_hint_text: StyleId,
+    pub(crate) inlay_hint_gap: StyleId,
 }
 
 /// Computes high-visibility `(selection, selection_inactive, word_occurrence)` fills for a theme.
@@ -82,6 +87,10 @@ impl EditorHighlightStyles {
             git_added_bar: intern_gutter_bar(setup, colors.git_a)?,
             git_modified_bar: intern_gutter_bar(setup, colors.git_m)?,
             git_deleted_bar: intern_gutter_bar(setup, colors.git_d)?,
+            inlay_hint_row: intern_inlay_row(setup)?,
+            inlay_hint_pill: intern_inlay_pill(setup, colors, is_dark)?,
+            inlay_hint_text: intern_inlay_text(setup, colors)?,
+            inlay_hint_gap: intern_inlay_gap(setup)?,
         })
     }
 
@@ -103,6 +112,10 @@ impl EditorHighlightStyles {
             git_added_bar: styles.text.git_a,
             git_modified_bar: styles.text.git_m,
             git_deleted_bar: styles.text.git_d,
+            inlay_hint_row: styles.shell.frame.fit_row,
+            inlay_hint_pill: styles.shell.editor.row_active,
+            inlay_hint_text: styles.text.dim,
+            inlay_hint_gap: styles.shell.frame.fit_row,
         }
     }
 }
@@ -172,6 +185,86 @@ fn intern_gutter_bar(
                         .with_background(ColorVal::literal(color))
                         .with_foreground(ColorVal::literal(color)),
                 ),
+        )
+        .map_err(|_| RegisterError::RegistryFull)
+}
+
+/// Registers a zero-padding horizontal container wrapping interleaved inline inlay hints.
+fn intern_inlay_row(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+) -> Result<StyleId, RegisterError> {
+    setup
+        .intern_style(
+            StyleEntry::new().with_layout(
+                LayoutStyle::new()
+                    .with_display(DisplayMode::FlexRow)
+                    .with_width(Sizing::FitContent)
+                    .with_height(Sizing::FitContent)
+                    .with_align_items(AlignItems::Center),
+            ),
+        )
+        .map_err(|_| RegisterError::RegistryFull)
+}
+
+/// Registers a subtle theme-matched pill background for one inline LSP inlay hint.
+fn intern_inlay_pill(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    is_dark: bool,
+) -> Result<StyleId, RegisterError> {
+    let bg = kpui::kit::with_alpha(colors.text_muted, if is_dark { 0.14 } else { 0.11 });
+    let border = kpui::kit::with_alpha(colors.text_muted, if is_dark { 0.18 } else { 0.14 });
+    setup
+        .intern_style(
+            StyleEntry::new()
+                .with_layout(
+                    LayoutStyle::new()
+                        .with_display(DisplayMode::FlexRow)
+                        .with_width(Sizing::FitContent)
+                        .with_height(Sizing::FitContent)
+                        .with_padding(Edges::new(Px(1.0), Px(4.0), Px(1.0), Px(4.0)))
+                        .with_align_items(AlignItems::Center),
+                )
+                .with_paint(
+                    PaintStyle::new()
+                        .with_background(ColorVal::literal(bg))
+                        .with_border_color(ColorVal::literal(border))
+                        .with_border_widths(Edges::all(Px(1.0)))
+                        .with_corner_radii(Corners::all(Px(3.0))),
+                ),
+        )
+        .map_err(|_| RegisterError::RegistryFull)
+}
+
+/// Registers crisp muted monospace typography matching the active code font inside hint pills.
+fn intern_inlay_text(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    let size = (crate::workbench_app::chrome::tokens::CODE_FONT - 1.0).max(10.0);
+    setup
+        .intern_style(
+            StyleEntry::new().with_paint(
+                PaintStyle::new()
+                    .with_foreground(ColorVal::literal(colors.text_muted))
+                    .with_font_size(Px(size))
+                    .with_font_family(crate::workbench_app::typography::code_font_family_spec()),
+            ),
+        )
+        .map_err(|_| RegisterError::RegistryFull)
+}
+
+/// Registers a tiny fixed spacer for LSP `paddingLeft` / `paddingRight` inlay hint gaps.
+fn intern_inlay_gap(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+) -> Result<StyleId, RegisterError> {
+    setup
+        .intern_style(
+            StyleEntry::new().with_layout(
+                LayoutStyle::new()
+                    .with_width(Sizing::Fixed(Px(3.0)))
+                    .with_height(Sizing::Fixed(Px(1.0))),
+            ),
         )
         .map_err(|_| RegisterError::RegistryFull)
 }

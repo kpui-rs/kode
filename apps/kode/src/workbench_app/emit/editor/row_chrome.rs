@@ -276,28 +276,6 @@ pub(super) fn emit_gutter_diagnostic_dot(
     writer.text_styled(node, style, "●");
 }
 
-/// Emits inline inlay hints as trailing ghost text so buffer offsets and caret math never shift.
-pub(super) fn emit_inline_inlay_hints(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    line_number: u64,
-) {
-    let Some(bridge) = context.lsp_bridge else {
-        return;
-    };
-    let hints = bridge.intel().inlay_hints_for_line(line_number);
-    if hints.is_empty() {
-        return;
-    }
-    let mut ghost = String::new();
-    for hint in hints.into_iter().take(6) {
-        ghost.push_str("  ");
-        ghost.push_str(&hint.label);
-    }
-    writer.text_styled(node, context.styles.text.dim, &ghost);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

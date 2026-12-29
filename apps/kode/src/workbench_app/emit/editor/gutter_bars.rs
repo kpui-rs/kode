@@ -334,6 +334,10 @@ mod tests {
             git_added_bar: StyleId(7),
             git_modified_bar: StyleId(8),
             git_deleted_bar: StyleId(9),
+            inlay_hint_row: StyleId(21),
+            inlay_hint_pill: StyleId(22),
+            inlay_hint_text: StyleId(23),
+            inlay_hint_gap: StyleId(24),
         }
     }
 

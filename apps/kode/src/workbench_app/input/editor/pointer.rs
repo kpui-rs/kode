@@ -42,6 +42,7 @@ pub(crate) enum EditorPointerTarget {
 #[cfg(test)]
 mod e2_tests;
 mod hit;
+mod inlay_hit;
 pub(crate) mod mouse_modes;
 pub(crate) mod p7_gesture;
 pub(crate) mod scrollbar;
@@ -52,6 +53,7 @@ pub(crate) mod wheel_inertia;
 pub(crate) mod pane_hit;
 pub(crate) use self::hit::resolve_doc_byte;
 pub(crate) use self::hit::{compute_ime_cursor_area, resolve_pointer_target};
+pub(crate) use self::inlay_hit::resolve_pointer_target_with_state;
 
 /// Backwards-compatible pointer-down handler forwarding `shift` with `alt: false`.
 #[cfg(test)]

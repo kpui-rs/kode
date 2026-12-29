@@ -5,7 +5,7 @@
 //! through the live `AppRuntime<WorkbenchApp, _>` and real `PlatformEvent` pipeline.
 
 #[path = "f1_single_editor_harness.rs"]
-mod harness;
+pub(crate) mod harness;
 #[path = "f1_single_editor_pointer.rs"]
 mod pointer;
 

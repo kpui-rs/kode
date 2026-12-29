@@ -17,6 +17,7 @@ mod helpers;
 mod highlight_styles;
 mod highlights;
 pub(crate) mod ime_preedit;
+pub(crate) mod inlay_hints;
 mod overview_markers;
 mod row_chrome;
 pub(crate) mod split;
@@ -332,10 +333,10 @@ fn emit_line(
             let local_cursor = active_caret_offset(line, segment.byte_start, segment.byte_end);
             let seg_highlights = compute_slice_highlights(line, segment.text, segment.byte_start, line_overlays, hl_styles, hl_budget.remaining());
             hl_budget.consume(seg_highlights.len());
-            let row_node = kode_editor::visual_row_node_key(parent, line.number, seg_idx.min(u16::MAX as usize) as u16);
             emit_visual_row(writer, context, RowEmission {
-                node: row_node, line_number: line.number, active, show_number: seg_idx == 0,
-                text: segment.text, slice_start_doc: line.slice_start_byte.saturating_add(segment.byte_start as u64),
+                node: kode_editor::visual_row_node_key(parent, line.number, seg_idx.min(u16::MAX as usize) as u16), line_number: line.number, active, show_number: seg_idx == 0,
+                text: segment.text, full_line_text: &line.text, slice_byte_start: segment.byte_start,
+                slice_start_doc: line.slice_start_byte.saturating_add(segment.byte_start as u64),
                 spans: &segment.spans, highlights: &seg_highlights, local_cursor,
                 git_status: (seg_idx == 0).then_some(git_status).flatten(), hl_styles,
                 fold_chevron: (seg_idx == 0).then_some(fold_chevron).flatten(),
@@ -352,7 +353,8 @@ fn emit_line(
     hl_budget.consume(row_highlights.len());
     emit_visual_row(writer, context, RowEmission {
         node: kode_editor::visual_row_node_key(parent, line.number, 0), line_number: line.number, active,
-        show_number: true, text: visible_text, slice_start_doc: line.slice_start_byte.saturating_add(byte_start as u64),
+        show_number: true, text: visible_text, full_line_text: &line.text, slice_byte_start: byte_start,
+        slice_start_doc: line.slice_start_byte.saturating_add(byte_start as u64),
         spans: &visible_spans, highlights: &row_highlights, local_cursor, git_status, hl_styles, fold_chevron,
         indent_guides, scroll_col, cell_w, conflict_row_style, diag_dot,
     });
@@ -366,6 +368,8 @@ struct RowEmission<'a> {
     active: bool,
     show_number: bool,
     text: &'a str,
+    full_line_text: &'a str,
+    slice_byte_start: usize,
     slice_start_doc: u64,
     spans: &'a [crate::workbench_app::model::SyntaxSpanView],
     highlights: &'a [TextHighlight],
@@ -461,11 +465,15 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
             sel_owned = sel_ranges.iter().map(|&(s, e)| (rm(s as u32) as usize, rm(e as u32) as usize)).collect::<Vec<_>>();
             (&disp_owned, &spans_owned, &hl_owned, &sel_owned)
         } else { (row.text, row.spans, row.highlights, &sel_ranges) };
-        let syntax = context
-            .editor_font_tier
-            .syntax
-            .with_italic_comments(context.shell.settings.v5.italic_comments);
-        if disp_text.is_empty() {
+        let syntax = context.editor_font_tier.syntax.with_italic_comments(context.shell.settings.v5.italic_comments);
+        let emitted_inlay = inlay_hints::try_emit_row_for_context(writer, context, inlay_hints::InlineInlayRow {
+            row_node: row.node, line_number: row.line_number, full_line_text: row.full_line_text,
+            slice_byte_start: row.slice_byte_start, raw_slice_text: row.text, display_text: disp_text,
+            display_spans: disp_spans, base_highlights: base_hl, carets: &carets, selection_ranges: disp_sel,
+            syntax: &syntax, hl_styles: row.hl_styles, ws_ranges: has_ws.then_some(ws_ranges),
+        });
+        if emitted_inlay {
+        } else if disp_text.is_empty() {
             writer.text_static(row.node.child(4), syntax.body, "");
             if !carets.is_empty() { writer.text_highlights(&carets); }
         } else if !carets.is_empty() {
@@ -475,9 +483,7 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
                 for c in &carets {
                     let s = decorations::remap_byte_for_whitespace_dots(row.text, c.start_byte() as usize, ws_ranges) as u32;
                     let e = decorations::remap_byte_for_whitespace_dots(row.text, c.end_byte() as usize, ws_ranges) as u32;
-                    if let Ok(hl) = TextHighlight::new_checked(s, e, c.style(), c.kind()) {
-                        combined.push(hl);
-                    }
+                    if let Ok(hl) = TextHighlight::new_checked(s, e, c.style(), c.kind()) { combined.push(hl); }
                 }
             } else { combined.extend_from_slice(&carets); }
             emit_styled_text_with_selection(writer, row.node.child(4), disp_text, disp_spans, &syntax, &combined, disp_sel);
@@ -486,11 +492,7 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
         }
     }
     if let Some((true, end_line)) = row.fold_chevron {
-        row_chrome::emit_collapsed_pill(
-            writer, row.node.child(5), row.line_number, end_line,
-            context.styles.shell.editor.selection_bg, context.styles.text.dim, context.routes.w10.toggle_editor_fold,
-        );
+        row_chrome::emit_collapsed_pill(writer, row.node.child(5), row.line_number, end_line, context.styles.shell.editor.selection_bg, context.styles.text.dim, context.routes.w10.toggle_editor_fold);
     }
-    row_chrome::emit_inline_inlay_hints(writer, context, row.node.child(6), row.line_number);
     blame_ui::emit_active_line_eol_blame(writer, context, row.node.child(9), row.line_number, row.active);
 }

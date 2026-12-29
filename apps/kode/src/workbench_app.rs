@@ -49,7 +49,7 @@ mod acceptance;
 #[cfg(test)]
 mod d6_mount_regions_tests;
 #[cfg(test)]
-mod f1_single_editor_tests;
+pub(crate) mod f1_single_editor_tests;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
