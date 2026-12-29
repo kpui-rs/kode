@@ -7,7 +7,8 @@
 use std::path::Path;
 
 use kode_lsp::LspInstallState;
-use kpui::prelude::{NodeKey, SemanticRole, SlotWriter, StyleId};
+use kpui::kit::{StatusBadge, StatusBadgeTone};
+use kpui::prelude::{NodeKey, SlotWriter, StyleId};
 
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::tr;
@@ -100,7 +101,10 @@ pub(crate) fn apply_fixed_width(writer: &mut SlotWriter, width_px: f32) {
     }
 }
 
-/// Emits a fixed-width aligned status badge with semantic name/value metadata.
+/// Emits a fixed-width aligned status badge backed by `kpui::kit::StatusBadge`.
+///
+/// Preserves the existing `provenance_badge` visual style and `104px` column wrapper while
+/// upgrading accessibility metadata to `SemanticRole::StatusBar` with explicit tone and value.
 pub(crate) fn emit_status_badge(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -108,15 +112,16 @@ pub(crate) fn emit_status_badge(
     a11y_label: &str,
     status_text: &str,
     status_fg: StyleId,
+    tone: StatusBadgeTone,
 ) {
     let s = &context.styles.shell.settings;
     writer.begin_container(node, context.styles.shell.frame.fit_row);
     apply_fixed_width(writer, STATUS_COL_WIDTH_PX);
-    writer.begin_container(node.child(1), s.provenance_badge);
-    writer.a11y(SemanticRole::Custom, a11y_label);
-    writer.a11y_value(status_text);
-    writer.text_styled(node.child(2), status_fg, status_text);
-    writer.end();
+    StatusBadge::new(status_text)
+        .with_tone(tone)
+        .with_a11y_name(a11y_label)
+        .with_a11y_value(status_text)
+        .emit(writer, node.child(1), s.provenance_badge, status_fg);
     writer.end();
 }
 

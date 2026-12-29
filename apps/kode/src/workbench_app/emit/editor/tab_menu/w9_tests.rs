@@ -177,6 +177,16 @@ fn assert_regular_tab_menu(session: &mut crate::fixture::WorkbenchSession<TabTes
     session.dispatch_message(WorkbenchMsg::OpenTabMenu(kode_core::services::ViewId::new(view_a))).unwrap_or_else(|e| panic!("{e}"));
     session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
     let overlay_slots = session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[]);
+    let (card_idx, _) = overlay_slots
+        .iter()
+        .enumerate()
+        .find(|(_, slot)| slot.key == TAB_MENU_CARD_KEY)
+        .unwrap_or_else(|| panic!("missing tab menu card slot"));
+    assert_eq!(
+        session.runtime.kernel().committed_a11y(session.scopes.overlay, card_idx as u32),
+        Some((SemanticRole::Menu, "Tab Context Menu")),
+        "tab menu card must expose SemanticRole::Menu"
+    );
     let roles: Vec<String> = overlay_slots
         .iter()
         .enumerate()
@@ -203,6 +213,18 @@ fn assert_diff_tab_menu(session: &mut crate::fixture::WorkbenchSession<TabTestHo
     assert_secondary_binding(session, NodeKey::from_str("kode/editor/tabbar").child(1).child(998_000), "Diff tab");
     session.dispatch_message(WorkbenchMsg::OpenTabMenu(kode_core::services::ViewId::new(DIFF_TAB_MENU_VIEW_RAW))).unwrap_or_else(|e| panic!("{e}"));
     assert!(session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.w6.tab_menu.is_diff);
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+    let diff_overlay = session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[]);
+    assert!(
+        diff_overlay.iter().enumerate().any(|(idx, slot)| {
+            slot.flags & kpui::kernel::SlotFlags::DISABLED != 0
+                && matches!(
+                    session.runtime.kernel().committed_a11y_meta(session.scopes.overlay, idx as u32),
+                    Some((SemanticRole::MenuItem, _, Some("disabled"), _))
+                )
+        }),
+        "disabled Diff tab menu rows must expose SlotFlags::DISABLED and a11y_value=disabled"
+    );
     let tabs_before_diff_close = session.controller.borrow().live_tab_view_ids().len();
     session.dispatch_message(WorkbenchMsg::TabContextAction(TabContextMenuAction::Close.raw())).unwrap_or_else(|e| panic!("{e}"));
     assert!(!session.controller.borrow().git_log().is_diff_active());

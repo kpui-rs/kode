@@ -8,6 +8,7 @@
 //! `emit/overlays/settings.rs` without editing any rendering code.
 
 use kode_lsp::{FormatterCatalogEntry, FormatterStatus};
+use kpui::kit::{SettingsRow, SettingsRowStyles, StatusBadgeTone};
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
 use super::catalog_display::{
@@ -167,34 +168,29 @@ fn emit_format_on_save_row(
     callbacks: &FormattingPageCallbacks,
 ) {
     let s = &context.styles.shell.settings;
-    writer.container(node, s.setting_row, |writer| {
-        writer.container(node.child(1), s.setting_text_col, |writer| {
-            writer.text_styled(
-                node.child(2),
-                context.styles.text.body,
-                &tr("fmt-mgr-on-save-title"),
-            );
-            writer.text_styled(
-                node.child(3),
-                s.setting_desc,
-                &tr("fmt-mgr-on-save-desc"),
-            );
+    let row_styles = SettingsRowStyles::uniform(s.setting_row)
+        .with_label_column(s.setting_text_col)
+        .with_title(context.styles.text.body)
+        .with_description(s.setting_desc)
+        .with_control_slot(context.styles.shell.frame.fit_row);
+    SettingsRow::new(tr("fmt-mgr-on-save-title"))
+        .with_description(tr("fmt-mgr-on-save-desc"))
+        .emit(writer, node, row_styles, |writer| {
+            let track_style = if view.snapshot.format_on_save {
+                s.switch_track_on
+            } else {
+                s.switch_track_off
+            };
+            writer.begin_container(node.child(10), track_style);
+            if let Some(action) = callbacks.toggle_format_on_save {
+                writer.on_click(action);
+            }
+            writer.a11y(SemanticRole::ToggleButton, &tr("fmt-mgr-on-save-title"));
+            writer.a11y_value(if view.snapshot.format_on_save { "ON" } else { "OFF" });
+            writer.begin_container(node.child(10).child(1), s.switch_knob);
+            writer.end();
+            writer.end();
         });
-        let track_style = if view.snapshot.format_on_save {
-            s.switch_track_on
-        } else {
-            s.switch_track_off
-        };
-        writer.begin_container(node.child(10), track_style);
-        if let Some(action) = callbacks.toggle_format_on_save {
-            writer.on_click(action);
-        }
-        writer.a11y(SemanticRole::ToggleButton, &tr("fmt-mgr-on-save-title"));
-        writer.a11y_value(if view.snapshot.format_on_save { "ON" } else { "OFF" });
-        writer.begin_container(node.child(10).child(1), s.switch_knob);
-        writer.end();
-        writer.end();
-    });
 }
 
 fn emit_format_document_row(
@@ -228,9 +224,9 @@ fn emit_formatter_row(
     callbacks: &FormattingPageCallbacks,
 ) {
     let s = &context.styles.shell.settings;
-    let (status_key, status_fg) = match &entry.status {
-        FormatterStatus::Installed(_) => ("fmt-mgr-status-installed", context.styles.text.accent),
-        FormatterStatus::NotInstalled => ("fmt-mgr-status-not-installed", context.styles.text.warn),
+    let (status_key, status_fg, status_tone) = match &entry.status {
+        FormatterStatus::Installed(_) => ("fmt-mgr-status-installed", context.styles.text.accent, StatusBadgeTone::Success),
+        FormatterStatus::NotInstalled => ("fmt-mgr-status-not-installed", context.styles.text.warn, StatusBadgeTone::Warning),
     };
     let status_text = tr(status_key);
     let status_a11y = format!("{} status", entry.display_label);
@@ -240,13 +236,15 @@ fn emit_formatter_row(
         }
         FormatterStatus::NotInstalled => entry.install_hint.to_owned(),
     };
-    writer.container(node, s.setting_row, |writer| {
-        writer.container(node.child(1), s.setting_text_col, |writer| {
-            writer.text_styled(node.child(2), context.styles.text.body, entry.display_label);
-            writer.text_styled(node.child(3), s.setting_desc, &subtitle);
-        });
-        writer.container(node.child(4), s.header_group, |writer| {
-            emit_status_badge(writer, context, node.child(5), &status_a11y, &status_text, status_fg);
+    let row_styles = SettingsRowStyles::uniform(s.setting_row)
+        .with_label_column(s.setting_text_col)
+        .with_title(context.styles.text.body)
+        .with_description(s.setting_desc)
+        .with_control_slot(s.header_group);
+    SettingsRow::new(entry.display_label)
+        .with_description(subtitle)
+        .emit(writer, node, row_styles, |writer| {
+            emit_status_badge(writer, context, node.child(5), &status_a11y, &status_text, status_fg, status_tone);
             // Always reserve the Action column so Installed badges align with Not Installed badges.
             writer.begin_container(node.child(7), context.styles.shell.frame.fit_row);
             apply_fixed_width(writer, ACTION_COL_WIDTH_PX);
@@ -283,5 +281,4 @@ fn emit_formatter_row(
             }
             writer.end();
         });
-    });
 }

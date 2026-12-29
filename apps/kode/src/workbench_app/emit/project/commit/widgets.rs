@@ -6,6 +6,8 @@
 use std::f32::consts::FRAC_PI_2;
 
 use kode_git::{ChangeTreeEntry, StageCheckState};
+use kpui::base::CheckboxState;
+use kpui::kit::checkbox_state_a11y_value;
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter, StyleId};
 use kpui::types::{Color, LayoutOverride, LayoutOverrideFlags, Point, Px, VectorCommand};
 
@@ -224,10 +226,20 @@ pub(crate) fn emit_checkbox(
     a11y_label: &str,
 ) {
     let colors = context.shell.theme.colors();
-    let role = if matches!(state, StageCheckState::Conflict) {
-        SemanticRole::Button
-    } else {
-        SemanticRole::ToggleButton
+    let (role, a11y_value) = match state {
+        StageCheckState::Conflict => (SemanticRole::Button, "conflict"),
+        StageCheckState::FullyStaged => (
+            SemanticRole::ToggleButton,
+            checkbox_state_a11y_value(CheckboxState::Checked),
+        ),
+        StageCheckState::PartiallyStaged => (
+            SemanticRole::ToggleButton,
+            checkbox_state_a11y_value(CheckboxState::Mixed),
+        ),
+        _ => (
+            SemanticRole::ToggleButton,
+            checkbox_state_a11y_value(CheckboxState::Unchecked),
+        ),
     };
     writer.begin_container(node, context.styles.shell.frame.topbar_group);
     apply_fixed_size(writer, CHECKBOX_HIT_PX, CHECKBOX_HIT_PX);
@@ -235,6 +247,7 @@ pub(crate) fn emit_checkbox(
         writer.on_click(bound);
     }
     writer.a11y(role, a11y_label);
+    writer.a11y_value(a11y_value);
     writer.canvas(
         node.child(1),
         context.styles.shell.frame.topbar_group,

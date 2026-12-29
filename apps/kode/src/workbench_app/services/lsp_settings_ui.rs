@@ -147,12 +147,27 @@ mod tests {
         let lsp_chunk = lsp_writer.finish().unwrap_or_else(|e| panic!("lsp chunk: {e:?}"));
         let lsp_a11y = collect_a11y_entries(&lsp_chunk);
         assert!(
-            lsp_a11y.iter().any(|(_, name, val)| name == "LSP master status" && val == "1 running"),
-            "expected live master LSP status a11y entry, got {lsp_a11y:?}"
+            lsp_a11y.iter().any(|(role, name, val)| {
+                *role == kpui::prelude::SemanticRole::StatusBar
+                    && name == "LSP master status"
+                    && val == "1 running"
+            }),
+            "expected live master LSP status StatusBar a11y entry, got {lsp_a11y:?}"
         );
         assert!(
-            lsp_a11y.iter().any(|(_, name, val)| name.contains("status") && val == "Running"),
-            "expected Running status badge a11y entry, got {lsp_a11y:?}"
+            lsp_a11y.iter().any(|(role, name, val)| {
+                *role == kpui::prelude::SemanticRole::StatusBar
+                    && name.contains("status")
+                    && val == "Running"
+            }),
+            "expected Running StatusBadge a11y entry, got {lsp_a11y:?}"
+        );
+        assert!(
+            lsp_a11y.iter().any(|(role, name, _)| {
+                *role == kpui::prelude::SemanticRole::Region
+                    && name.contains("Language")
+            }),
+            "expected SettingsRow Region a11y entry on LSP page, got {lsp_a11y:?}"
         );
 
         let mut fmt_writer = SlotWriter::new();
@@ -170,8 +185,12 @@ mod tests {
         let fmt_chunk = fmt_writer.finish().unwrap_or_else(|e| panic!("fmt chunk: {e:?}"));
         let fmt_a11y = collect_a11y_entries(&fmt_chunk);
         assert!(
-            fmt_a11y.iter().any(|(_, name, val)| name.contains("status") && val == "Installed"),
-            "expected Installed formatter badge a11y entry, got {fmt_a11y:?}"
+            fmt_a11y.iter().any(|(role, name, val)| {
+                *role == kpui::prelude::SemanticRole::StatusBar
+                    && name.contains("status")
+                    && val == "Installed"
+            }),
+            "expected Installed formatter StatusBadge a11y entry, got {fmt_a11y:?}"
         );
         assert_find_modal_textbox_a11y(ctx);
         (extract_chunk_text(&lsp_chunk), extract_chunk_text(&fmt_chunk))

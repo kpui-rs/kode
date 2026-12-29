@@ -8,14 +8,13 @@
 //! Tab right-click context menu with IDEA Windows shortcuts (`Ctrl+F4`, `Shift+F6`).
 
 use kode_core::services::ViewId;
-use kpui::kit::Anchored;
+use kpui::kit::{Anchored, ContextMenuPopup, DropdownAnchor, MenuEntry};
 use kpui::prelude::{BoundAction, NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
 use kpui::render::IconSource;
 
 use crate::icons::KodeIcon;
 
 use super::super::common::{RenderContext, command_action, key, spacer};
-use super::super::overlays::context_menu::solve_anchor_point;
 use crate::workbench_app::controller::split_groups::EditorGroupId;
 use crate::workbench_app::messages::Command;
 
@@ -289,22 +288,51 @@ impl TabContextMenuBindings {
     }
 }
 
-/// Computes a DPI-aware, viewport-clamped logical origin for the tab context menu card.
+/// Builds the declarative `kpui::kit::ContextMenuPopup` model for the current tab target.
+pub(crate) fn build_tab_menu_popup(state: &TabContextMenuState) -> ContextMenuPopup {
+    let mut entries = Vec::with_capacity(TabContextMenuAction::ALL.len() + 3);
+    for action in TabContextMenuAction::ALL {
+        if action.has_separator_before() {
+            entries.push(MenuEntry::separator());
+        }
+        let mut entry = MenuEntry::item(action.raw(), action.label())
+            .with_enabled(action.is_enabled(state));
+        if !action.shortcut().is_empty() {
+            entry = entry.with_shortcut(action.shortcut());
+        }
+        entries.push(entry);
+    }
+    ContextMenuPopup::new(entries).with_a11y_name("Tab Context Menu")
+}
+
+/// Computes a viewport-clamped logical origin via `kpui::kit::DropdownAnchor::solve`.
+///
+/// Uses the exact `TAB_MENU_WIDTH_PX` x `TAB_MENU_HEIGHT_PX` card reservation (slightly taller
+/// than `ContextMenuPopup::estimate_height_px`) so scaled menu borders never clip at the bottom.
 pub(crate) fn clamp_menu_origin(
     anchor_pos: Option<(f32, f32)>,
     viewport: Size<Px>,
     scale_factor: f64,
 ) -> Point<Px> {
+    let _ = scale_factor;
     let (raw_x, raw_y) = match anchor_pos {
         Some((x, y)) if x.is_finite() && y.is_finite() => (x, y),
         _ => (0.0, 32.0),
     };
-    let anchor = Rect {
-        origin: Point::new(Px(raw_x), Px(raw_y)),
-        size: Size::new(Px(0.0), Px(0.0)),
-    };
-    let size = Size::new(Px(TAB_MENU_WIDTH_PX), Px(TAB_MENU_HEIGHT_PX));
-    solve_anchor_point(anchor, size, viewport, scale_factor)
+    let vp_rect = Rect::from_xywh(
+        0.0,
+        0.0,
+        viewport.width.0.max(0.0),
+        viewport.height.0.max(0.0),
+    );
+    DropdownAnchor::solve(
+        Rect::from_xywh(raw_x, raw_y, 0.0, 0.0),
+        Size::new(Px(TAB_MENU_WIDTH_PX), Px(TAB_MENU_HEIGHT_PX)),
+        vp_rect,
+        Px(0.0),
+        Px(8.0),
+    )
+    .origin
 }
 
 /// Applies the clamped menu origin through `kpui::kit::Anchored`.
@@ -318,7 +346,10 @@ fn apply_menu_origin(
     Anchored::apply_offset(writer, origin.x.0, origin.y.0);
 }
 
-/// Emits the tab right-click context menu overlay positioned cleanly inside viewport bounds.
+/// Emits the tab right-click context menu overlay backed by `kpui::kit::ContextMenuPopup`.
+///
+/// Preserves per-row `KodeIcon` artwork, right-aligned shortcut spacing, and `Command::Noop`
+/// click absorption on disabled entries while exposing `SemanticRole::Menu`/`MenuItem` metadata.
 pub(crate) fn emit_tab_context_menu(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -328,6 +359,7 @@ pub(crate) fn emit_tab_context_menu(
     if !state.is_open() {
         return;
     }
+    let popup = build_tab_menu_popup(state);
     let dismiss = bindings
         .dismiss
         .unwrap_or_else(|| command_action(context, Command::CloseOverlays));
@@ -337,6 +369,7 @@ pub(crate) fn emit_tab_context_menu(
     );
     writer.on_click(dismiss);
     writer.begin_container(TAB_MENU_CARD_KEY, context.styles.shell.controls.menu);
+    writer.a11y(SemanticRole::Menu, popup.a11y_name());
     apply_menu_origin(
         writer,
         state.anchor_pos,
@@ -344,52 +377,73 @@ pub(crate) fn emit_tab_context_menu(
         context.shell.scale_factor,
     );
     writer.on_click(command_action(context, Command::Noop));
-    for (idx, action) in TabContextMenuAction::ALL.iter().copied().enumerate() {
-        if action.has_separator_before() {
-            let sep_key = key("kode/editor/tab-menu/sep").child(idx as u64);
-            writer.begin_container(sep_key, context.styles.shell.editor.tab_accent_idle);
-            writer.end();
+    for (idx, entry) in popup.entries().iter().enumerate() {
+        match entry {
+            MenuEntry::Separator => {
+                let sep_key = key("kode/editor/tab-menu/sep").child(idx as u64);
+                writer.begin_container(sep_key, context.styles.shell.editor.tab_accent_idle);
+                writer.end();
+            }
+            MenuEntry::Item { .. } => {
+                emit_menu_row(writer, context, bindings, idx as u64, entry);
+            }
+            _ => {}
         }
-        emit_menu_row(writer, context, state, bindings, idx as u64, action);
     }
     writer.end();
     writer.end();
 }
 
-/// Emits a single row inside the tab context menu, dimming entries unavailable for the target.
+/// Emits one accessible menu row with icon, spacer-aligned shortcut, and disabled state flags.
 fn emit_menu_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    state: &TabContextMenuState,
     bindings: TabContextMenuBindings,
     slot_index: u64,
-    action: TabContextMenuAction,
+    entry: &MenuEntry,
 ) {
+    let MenuEntry::Item {
+        id,
+        label,
+        shortcut,
+        enabled,
+        danger,
+    } = entry
+    else {
+        return;
+    };
+    let action = TabContextMenuAction::from_raw(*id);
+    let enabled = *enabled;
+    let danger = *danger;
     let row = TAB_MENU_CARD_KEY.child(10 + slot_index);
-    let enabled = action.is_enabled(state);
-    let fg = if enabled {
+    let fg = if !enabled {
+        context.styles.text.dim
+    } else if danger {
+        context.styles.text.error
+    } else {
         context.styles.text.body
-    } else {
-        context.styles.text.dim
     };
-    let icon_fg = if enabled {
-        context.styles.text.muted
-    } else {
-        context.styles.text.dim
-    };
+    let icon_fg = if enabled { context.styles.text.muted } else { context.styles.text.dim };
     writer.begin_container(row, context.styles.shell.controls.menu_item);
-    let label = action.label();
-    writer.a11y(SemanticRole::MenuItem, &label);
-    if enabled && let Some(bound) = bindings.action_for(action) {
+    writer.a11y(SemanticRole::MenuItem, label);
+    if !enabled {
+        writer.a11y_value("disabled");
+        writer.set_disabled(true);
+    } else if danger {
+        writer.a11y_value("danger");
+    }
+    if enabled && let Some(act) = action && let Some(bound) = bindings.action_for(act) {
         writer.on_click(bound);
     } else {
         writer.on_click(command_action(context, Command::Noop));
     }
-    writer.icon_source(row.child(1), action.icon_source(), icon_fg);
-    writer.text_styled(row.child(2), fg, &label);
+    if let Some(act) = action {
+        writer.icon_source(row.child(1), act.icon_source(), icon_fg);
+    }
+    writer.text_styled(row.child(2), fg, label);
     spacer(writer, context, row.child(3));
-    if !action.shortcut().is_empty() {
-        writer.text_styled(row.child(4), context.styles.text.dim, action.shortcut());
+    if let Some(hint) = shortcut.as_deref() {
+        writer.text_styled(row.child(4), context.styles.text.dim, hint);
     }
     writer.end();
 }

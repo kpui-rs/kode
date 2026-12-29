@@ -8,6 +8,7 @@
 
 use kode_core::i18n::ArgValue;
 use kode_lsp::{LspCatalogEntry, LspInstallState};
+use kpui::kit::{SettingsRow, SettingsRowStyles, StatusBadge, StatusBadgeTone};
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
 use super::catalog_display::{
@@ -234,34 +235,25 @@ fn emit_master_row(
     callbacks: &LspPageCallbacks,
 ) {
     let s = &context.styles.shell.settings;
-    writer.container(node, s.setting_row, |writer| {
-        writer.container(node.child(1), s.setting_text_col, |writer| {
-            writer.text_styled(
-                node.child(2),
-                context.styles.text.body,
-                &tr("lsp-mgr-enable-title"),
-            );
-            writer.text_styled(
-                node.child(3),
-                s.setting_desc,
-                &tr("lsp-mgr-enable-desc"),
-            );
+    let row_styles = SettingsRowStyles::uniform(s.setting_row)
+        .with_label_column(s.setting_text_col)
+        .with_title(context.styles.text.body)
+        .with_description(s.setting_desc)
+        .with_control_slot(context.styles.shell.frame.fit_row);
+    SettingsRow::new(tr("lsp-mgr-enable-title"))
+        .with_description(tr("lsp-mgr-enable-desc"))
+        .emit(writer, node, row_styles, |writer| {
+            let track_style = if view.master_enabled { s.switch_track_on } else { s.switch_track_off };
+            writer.begin_container(node.child(10), track_style);
+            if let Some(action) = callbacks.toggle_master {
+                writer.on_click(action);
+            }
+            writer.a11y(SemanticRole::ToggleButton, &tr("lsp-mgr-enable-title"));
+            writer.a11y_value(if view.master_enabled { "ON" } else { "OFF" });
+            writer.begin_container(node.child(10).child(1), s.switch_knob);
+            writer.end();
+            writer.end();
         });
-        let track_style = if view.master_enabled {
-            s.switch_track_on
-        } else {
-            s.switch_track_off
-        };
-        writer.begin_container(node.child(10), track_style);
-        if let Some(action) = callbacks.toggle_master {
-            writer.on_click(action);
-        }
-        writer.a11y(SemanticRole::ToggleButton, &tr("lsp-mgr-enable-title"));
-        writer.a11y_value(if view.master_enabled { "ON" } else { "OFF" });
-        writer.begin_container(node.child(10).child(1), s.switch_knob);
-        writer.end();
-        writer.end();
-    });
 }
 
 fn emit_status_summary_row(
@@ -277,12 +269,18 @@ fn emit_status_summary_row(
         view.status_label,
         view.snapshot,
     );
+    let tone = master_status_tone(view.master_enabled, view.snapshot);
     writer.container(node, s.quota_row, |writer| {
-        writer.begin_container(node.child(1), context.styles.shell.frame.fit_row);
-        writer.a11y(SemanticRole::Custom, "LSP master status");
-        writer.a11y_value(&live_status);
-        writer.text_styled(node.child(1).child(1), context.styles.text.muted, &live_status);
-        writer.end();
+        StatusBadge::new(&live_status)
+            .with_tone(tone)
+            .with_a11y_name("LSP master status")
+            .with_a11y_value(&live_status)
+            .emit(
+                writer,
+                node.child(1),
+                context.styles.shell.frame.fit_row,
+                context.styles.text.muted,
+            );
         if let Some(action) = callbacks.refresh {
             text_button(
                 writer,
@@ -294,6 +292,19 @@ fn emit_status_summary_row(
             );
         }
     });
+}
+
+fn master_status_tone(master_enabled: bool, snapshot: &LspManagerSnapshot) -> StatusBadgeTone {
+    if !master_enabled {
+        return StatusBadgeTone::Neutral;
+    }
+    if snapshot.entries.iter().any(|e| matches!(e.state, LspInstallState::Running(_) | LspInstallState::Installed(_))) {
+        StatusBadgeTone::Success
+    } else if snapshot.probing || snapshot.entries.iter().any(|e| matches!(e.state, LspInstallState::Checking)) {
+        StatusBadgeTone::Accent
+    } else {
+        StatusBadgeTone::Neutral
+    }
 }
 
 fn emit_install_banner(
@@ -377,28 +388,26 @@ fn emit_server_row(
     callbacks: &LspPageCallbacks,
 ) {
     let s = &context.styles.shell.settings;
-    let (status_key, status_fg) = status_presentation(&entry.state, context);
+    let (status_key, status_fg, status_tone) = status_presentation(&entry.state, context);
     let status_text = tr(status_key);
     let status_a11y = format!("{} status", entry.display_label);
-    writer.container(node, s.setting_row, |writer| {
-        writer.container(node.child(1), s.setting_text_col, |writer| {
-            writer.text_styled(node.child(2), context.styles.text.body, entry.display_label);
-            let detail = match &entry.state {
-                LspInstallState::Installed(path) | LspInstallState::Running(path) => {
-                    format!("{} ({})", entry.server_name, format_display_path(path))
-                }
-                LspInstallState::Error(err) => format!("{} — {err}", entry.server_name),
-                _ => entry.server_name.to_owned(),
-            };
-            writer.text_styled(node.child(3), s.setting_desc, &detail);
-        });
-        writer.container(node.child(4), s.header_group, |writer| {
-            emit_status_badge(writer, context, node.child(5), &status_a11y, &status_text, status_fg);
-            let track_style = if master_enabled && entry.enabled {
-                s.switch_track_on
-            } else {
-                s.switch_track_off
-            };
+    let detail = match &entry.state {
+        LspInstallState::Installed(path) | LspInstallState::Running(path) => {
+            format!("{} ({})", entry.server_name, format_display_path(path))
+        }
+        LspInstallState::Error(err) => format!("{} — {err}", entry.server_name),
+        _ => entry.server_name.to_owned(),
+    };
+    let row_styles = SettingsRowStyles::uniform(s.setting_row)
+        .with_label_column(s.setting_text_col)
+        .with_title(context.styles.text.body)
+        .with_description(s.setting_desc)
+        .with_control_slot(s.header_group);
+    SettingsRow::new(entry.display_label)
+        .with_description(detail)
+        .emit(writer, node, row_styles, |writer| {
+            emit_status_badge(writer, context, node.child(5), &status_a11y, &status_text, status_fg, status_tone);
+            let track_style = if master_enabled && entry.enabled { s.switch_track_on } else { s.switch_track_off };
             let a11y_label = kode_core::i18n::t_args(
                 "lsp-mgr-toggle-language",
                 &[("label", ArgValue::Str(entry.display_label))],
@@ -417,7 +426,6 @@ fn emit_server_row(
             emit_row_action_button(writer, context, node.child(8).child(1), entry, callbacks);
             writer.end();
         });
-    });
 }
 
 fn emit_row_action_button(
@@ -478,14 +486,14 @@ fn emit_row_action_button(
 fn status_presentation(
     state: &LspInstallState,
     context: &RenderContext<'_>,
-) -> (&'static str, kpui::prelude::StyleId) {
+) -> (&'static str, kpui::prelude::StyleId, StatusBadgeTone) {
     match state {
-        LspInstallState::Disabled => ("lsp-mgr-status-disabled", context.styles.text.dim),
-        LspInstallState::Checking => ("lsp-mgr-status-checking", context.styles.text.muted),
-        LspInstallState::NotInstalled => ("lsp-mgr-status-not-installed", context.styles.text.warn),
-        LspInstallState::Installed(_) => ("lsp-mgr-status-installed", context.styles.text.body),
-        LspInstallState::Running(_) => ("lsp-mgr-status-running", context.styles.text.accent),
-        LspInstallState::Installing => ("lsp-mgr-status-installing", context.styles.text.accent),
-        LspInstallState::Error(_) => ("lsp-mgr-status-error", context.styles.text.error),
+        LspInstallState::Disabled => ("lsp-mgr-status-disabled", context.styles.text.dim, StatusBadgeTone::Neutral),
+        LspInstallState::Checking => ("lsp-mgr-status-checking", context.styles.text.muted, StatusBadgeTone::Accent),
+        LspInstallState::NotInstalled => ("lsp-mgr-status-not-installed", context.styles.text.warn, StatusBadgeTone::Warning),
+        LspInstallState::Installed(_) => ("lsp-mgr-status-installed", context.styles.text.body, StatusBadgeTone::Success),
+        LspInstallState::Running(_) => ("lsp-mgr-status-running", context.styles.text.accent, StatusBadgeTone::Success),
+        LspInstallState::Installing => ("lsp-mgr-status-installing", context.styles.text.accent, StatusBadgeTone::Accent),
+        LspInstallState::Error(_) => ("lsp-mgr-status-error", context.styles.text.error, StatusBadgeTone::Danger),
     }
 }
