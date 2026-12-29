@@ -225,7 +225,12 @@ pub(crate) fn emit(
         context.viewport.width.0,
         context.viewport.height.0,
     );
-    let overhead = if state.replace_mode { 210.0 } else { 174.0 }
+    let show_filters = state.view_state.modal.show_filters
+        || !state.view_state.filters.include_spec.is_empty()
+        || !state.view_state.filters.exclude_spec.is_empty();
+    let overhead = 122.0
+        + if show_filters { 32.0 } else { 0.0 }
+        + if state.replace_mode { 34.0 } else { 0.0 }
         + if state.regex_error.is_some() { 22.0 } else { 0.0 };
     let body_h = (geom.height - overhead).max(160.0);
     let results_h = (body_h * RESULTS_SPLIT_RATIO).floor();
