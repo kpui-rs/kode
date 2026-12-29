@@ -324,8 +324,10 @@ fn scroll_active_for_mode(state: &WorkbenchState, dy_px: f64, visible: u64) -> (
     });
     let tab_width = usize::from(state.shell.settings.tab_size.max(1));
     let Ok(mut c) = state.controller.try_borrow_mut() else { return (false, 0.0); };
-    if wrap_cols.is_some() { c.scroll_active_by_px_for_wrap(dy_px, visible, wrap_cols, tab_width) }
-    else { c.scroll_active_by_px(dy_px, visible) }
+    let res = if wrap_cols.is_some() { c.scroll_active_by_px_for_wrap(dy_px, visible, wrap_cols, tab_width) }
+    else { c.scroll_active_by_px(dy_px, visible) };
+    if res.0 && !state.shell.preview_active { let _ = c.sync_preview_from_source(); }
+    res
 }
 
 /// Advances inertial editor wheel scrolling on `IdleTimeout` ticks, stopping cleanly at EOF/BOF.

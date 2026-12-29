@@ -72,6 +72,7 @@ impl ListViewport {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScrollRegion {
     Editor,
+    Preview,
     Diff,
     LeftDock(super::PanelId),
     RightDock(super::PanelId),

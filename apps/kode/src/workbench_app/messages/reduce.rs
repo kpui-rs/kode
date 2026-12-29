@@ -65,6 +65,7 @@ pub(crate) fn reduce_workbench(
         WorkbenchMsg::TabRailAction(raw) => super::reduce_tools::handle_tab_rail_action(&mut state.0, raw),
         WorkbenchMsg::EditorContextAction(raw) => super::reduce_tools::handle_editor_context_action(&mut state.0, raw),
         WorkbenchMsg::WelcomeAction(raw) => crate::workbench_app::startup_view::reduce_welcome_action(&mut state.0, raw),
+        WorkbenchMsg::PreviewAction(raw) => super::preview_actions::handle_preview_action(&mut state.0, raw),
         WorkbenchMsg::TopMenuAction(raw) => super::menu_bar::reduce_menu_bar_action(&mut state.0, raw),
         WorkbenchMsg::SaveAndApproveClose => save_and_approve_close(&state.0, transaction),
         WorkbenchMsg::DiscardAndApproveClose => discard_and_approve_close(&state.0, transaction),

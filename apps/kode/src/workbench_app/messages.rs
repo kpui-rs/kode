@@ -14,6 +14,7 @@ pub(crate) mod git_log_lsp;
 pub(crate) mod impact;
 mod menu_bar;
 pub(crate) mod palette_edit_ops;
+pub(crate) mod preview_actions;
 mod reduce;
 mod reduce_p1;
 pub(crate) mod reduce_tools;
@@ -130,6 +131,7 @@ pub(crate) enum WorkbenchMsg {
     FocusNextPane,
     FocusPrevPane,
     TogglePreview,
+    PreviewAction(u64),
     CommitStub,
     GroupByStatus,
     GroupByDir,
@@ -358,6 +360,7 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) settings_h3: Route<u64>,
     pub(crate) welcome_action: Route<u64>,
     pub(crate) statusbar: Route<u64>,
+    pub(crate) preview_action: Route<u64>,
     pub(crate) commit_e2: Route<u64>,
     pub(crate) feedback: Route<u64>,
 }
@@ -417,6 +420,7 @@ impl WorkbenchRoutes {
             settings_h3: settings_h3::register_settings_h3_route(setup)?,
             welcome_action: setup.route(WorkbenchMsg::WelcomeAction)?,
             statusbar: super::emit::statusbar::actions::register_statusbar_route(setup)?,
+            preview_action: setup.route(WorkbenchMsg::PreviewAction)?,
             commit_e2: super::emit::project::commit::actions::register_commit_e2_route(setup)?,
             feedback: feedback::register_feedback_route(setup)?,
         })

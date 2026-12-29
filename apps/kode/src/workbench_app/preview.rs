@@ -3,6 +3,7 @@
 
 //! Streaming multimodal preview router: rich GFM Markdown, real Image/SVG, virtual CSV, and LRU Hex.
 
+mod actions;
 mod helpers;
 mod local_assets;
 pub(crate) mod state;

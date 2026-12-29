@@ -42,6 +42,7 @@ pub(super) fn static_message_mask(
         | M::FocusNextPane
         | M::FocusPrevPane
         | M::TogglePreview
+        | M::PreviewAction(_)
         | M::ClosePreview
         | M::TabHistoryBack
         | M::TabHistoryForward

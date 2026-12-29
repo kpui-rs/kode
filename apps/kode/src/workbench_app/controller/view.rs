@@ -109,6 +109,66 @@ impl KodeWorkbench {
         self.preview.scroll_vertical(delta)
     }
 
+    /// Syncs the Markdown preview scroll offset from the active editor's top line.
+    pub(crate) fn sync_preview_from_source(&mut self) -> bool {
+        let top_line = self.active_view_state().scroll_line.saturating_add(1);
+        self.preview.sync_preview_from_source(top_line)
+    }
+
+    /// Syncs the active editor's top line from the Markdown preview scroll offset.
+    pub(crate) fn sync_source_from_preview(&mut self) -> Option<u64> {
+        let line = self.preview.sync_source_from_preview()?;
+        let target_scroll = line.saturating_sub(1);
+        if let Some(vid) = self.registry.active_view() {
+            let entry = self.view_states.entry(vid).or_default();
+            entry.scroll_line = target_scroll;
+        }
+        Some(line)
+    }
+
+    /// Toggles the Markdown preview TOC rail.
+    pub(crate) fn toggle_preview_toc(&mut self) {
+        self.preview.toggle_toc();
+    }
+
+    /// Pins or unpins the Markdown preview TOC rail.
+    pub(crate) fn toggle_preview_toc_pin(&mut self) {
+        self.preview.toggle_toc_pin();
+    }
+
+    /// Returns the raw fenced code block text and marks the `Copied` badge active.
+    pub(crate) fn copy_preview_code_block(&mut self, block_index: usize) -> Option<String> {
+        let text = self.preview.code_block_text(block_index)?;
+        self.preview.set_copy_feedback(true);
+        Some(text)
+    }
+
+    /// Toggles a Markdown task checkbox line (`- [ ]` <-> `- [x]`) as one undoable edit
+    /// and refreshes the live preview without jumping scroll to the top.
+    pub(crate) fn toggle_preview_task_checkbox(&mut self, source_line_1based: u64) -> Result<(), String> {
+        let line_idx = source_line_1based.saturating_sub(1) as usize;
+        let (start, end, updated) = {
+            let tab = self.active_tab().ok_or_else(|| "no active markdown tab".to_string())?;
+            let (s, e) = self.line_byte_range_for_view(source_line_1based)
+                .ok_or_else(|| "task checkbox line is out of range".to_string())?;
+            let raw = tab.buffer().read_range(kode_buffer::ByteOffset(s), kode_buffer::ByteOffset(e))
+                .map_err(|err| format!("read task line failed: {err}"))?;
+            let line_text = String::from_utf8_lossy(&raw).into_owned();
+            let full_dummy = format!("{line_text}\n");
+            let next = kode_preview::toggle_task_checkbox_line(&full_dummy, 0)
+                .ok_or_else(|| format!("line {} is not a task checkbox", line_idx + 1))?;
+            let trimmed = next.strip_suffix('\n').unwrap_or(&next).to_owned();
+            (s, e, trimmed)
+        };
+        self.edit_active_with_caret(
+            kode_buffer::ByteOffset(start),
+            kode_buffer::ByteOffset(end),
+            &updated,
+            start,
+        )?;
+        self.preview_active_markdown()
+    }
+
     /// Drains pending `ImageUpdate` commands syncing raster preview sprites with KPUI.
     pub(crate) fn drain_preview_image_updates(&mut self) -> Vec<kpui::prelude::ImageUpdate> {
         self.preview.drain_image_updates()

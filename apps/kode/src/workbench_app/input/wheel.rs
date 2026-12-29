@@ -232,6 +232,9 @@ pub(super) fn resolve_scroll_region_from_ctx(
     if contains_key(ctx, DOCK_RIGHT_KEY, pointer) {
         return ScrollRegion::RightDock(shell.right.active);
     }
+    if contains_key(ctx, PREVIEW_SURFACE_KEY, pointer) {
+        return ScrollRegion::Preview;
+    }
     if contains_key(ctx, DIFF_ROOT_KEY, pointer) || diff_active {
         ScrollRegion::Diff
     } else {
@@ -261,7 +264,9 @@ fn visible_rows_for_region(region: ScrollRegion, ctx: &EventCtx<'_>) -> usize {
         ScrollRegion::BottomGitConsole => GIT_CONSOLE_ROOT_KEY,
         ScrollRegion::BottomTerminal => TERMINAL_ROOT_KEY,
         ScrollRegion::BottomOther(_) => BOTTOM_KEY.child(1),
-        ScrollRegion::Editor | ScrollRegion::Diff => return FALLBACK_PANEL_ROWS,
+        ScrollRegion::Editor | ScrollRegion::Preview | ScrollRegion::Diff => {
+            return FALLBACK_PANEL_ROWS;
+        }
     };
     ctx.committed_viewport_height(LocalNodeKey::semantic(key))
         .map_or(FALLBACK_PANEL_ROWS, |h| {
@@ -297,6 +302,13 @@ fn dispatch_wheel(
             controller.git_log_mut().scroll_diff(delta_i);
             controller.git_log().diff_projection().map(|d| d.scroll_row) != before
         }
+        ScrollRegion::Preview => {
+            let changed = controller.scroll_active_preview_vertical(ctx.delta);
+            if changed && !ctx.preview_active && let Some(line) = controller.sync_source_from_preview() {
+                shell.editor_scroll_line = line.saturating_sub(1);
+            }
+            changed
+        }
         ScrollRegion::Editor => {
             if ctx.preview_active {
                 controller.scroll_active_preview_vertical(ctx.delta)
@@ -305,6 +317,7 @@ fn dispatch_wheel(
                 let (changed, sub) = controller.scroll_active_by_lines(ctx.delta as f64, visible);
                 shell.editor_scroll_line = controller.active_view_state().scroll_line;
                 shell.w6.editor_scroll_sub_line_px = sub;
+                if changed { let _ = controller.sync_preview_from_source(); }
                 changed
             }
         }

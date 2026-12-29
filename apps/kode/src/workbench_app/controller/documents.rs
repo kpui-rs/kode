@@ -227,7 +227,7 @@ impl KodeWorkbench {
 
     /// Opens the active Markdown buffer through the existing preview router.
     pub(crate) fn preview_active_markdown(&mut self) -> Result<(), String> {
-        let source = {
+        let (source, source_path) = {
             let tab = self
                 .active_tab()
                 .ok_or_else(|| "there is no active Markdown document".to_string())?;
@@ -237,14 +237,18 @@ impl KodeWorkbench {
             if tab.buffer().len() > MAX_PREVIEW_BYTES {
                 return Err("Markdown preview is limited to 1 MiB in this shell".to_string());
             }
-            tab.buffer().read_text().map_err(|error| {
+            let text = tab.buffer().read_text().map_err(|error| {
                 let msg = error.to_string();
                 crate::workbench_app::i18n::tr_args(
                     "editor-err-md-preview-src",
                     &[("err", kode_core::i18n::ArgValue::Str(&msg))],
                 )
-            })?
+            })?;
+            (text, tab.buffer().metadata().path().map(std::path::Path::to_path_buf))
         };
+        if let Some(path) = source_path {
+            self.preview.set_source_path(path);
+        }
         self.preview.open_markdown(&source)
     }
 

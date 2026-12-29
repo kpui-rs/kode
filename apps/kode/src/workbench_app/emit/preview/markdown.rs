@@ -55,6 +55,16 @@ pub(crate) fn emit_markdown(
     writer.container(node, ps.surface, |writer| {
         writer.container(node.child(1), ps.summary_bar, |writer| {
             writer.text_styled(node.child(1).child(1), context.styles.text.dim, &summary);
+            writer.begin_container(node.child(1).child(2), context.styles.shell.git_diff.log_chip);
+            writer.a11y(SemanticRole::Button, "TOC");
+            writer.on_click(context.routes.preview_action.bind(crate::workbench_app::messages::preview_actions::encode_toggle_toc()));
+            writer.text_styled(node.child(1).child(2).child(1), context.styles.text.inherit_sm, "TOC");
+            writer.end();
+            writer.begin_container(node.child(1).child(3), context.styles.shell.git_diff.log_chip);
+            writer.a11y(SemanticRole::Button, "Pin TOC");
+            writer.on_click(context.routes.preview_action.bind(crate::workbench_app::messages::preview_actions::encode_pin_toc()));
+            writer.text_styled(node.child(1).child(3).child(1), context.styles.text.inherit_sm, "Pin");
+            writer.end();
         });
         let body_row = node.child(4);
         writer.container(body_row, ps.body_row, |writer| {
@@ -78,6 +88,7 @@ pub(crate) fn emit_markdown(
                         writer,
                         context,
                         col.child(10 + idx as u64),
+                        idx,
                         block,
                         props,
                     );
@@ -124,6 +135,7 @@ fn emit_block(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
+    block_idx: usize,
     block: &RichMarkdownBlock,
     props: &MarkdownEmitProps<'_>,
 ) {
@@ -188,7 +200,7 @@ fn emit_block(
             });
         }
         RichMarkdownBlock::CodeBlock { language, code, .. } => {
-            emit_code_block_card(writer, context, node, language, code, props.copy_feedback_active);
+            emit_code_block_card(writer, context, node, block_idx, language, code, props.copy_feedback_active);
         }
         RichMarkdownBlock::Mermaid { raw, diagram, .. } => {
             emit_mermaid_card(writer, context, node, raw, diagram);
@@ -211,6 +223,7 @@ fn emit_code_block_card(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
+    block_idx: usize,
     language: &str,
     code: &str,
     copy_active: bool,
@@ -225,7 +238,7 @@ fn emit_code_block_card(
                 language
             };
             writer.text_styled(header.child(1), context.styles.text.dim, lang_label);
-            emit_code_copy_chip(writer, context, header.child(2), copy_active);
+            emit_code_copy_chip(writer, context, header.child(2), block_idx, copy_active);
         });
         writer.container(node.child(2), preview_styles.code_body, |writer| {
             emit_highlighted_code_block(
@@ -263,10 +276,9 @@ fn emit_list_item(
     };
     writer.container(node, ps.list_row, |writer| {
         if task.is_some() {
-            // Jump-to-line locates the task item immediately until Gate 3 binds checkbox toggle.
             writer.begin_container(node.child(1), context.styles.shell.editor.tab_close);
             writer.a11y(SemanticRole::CheckBox, &marker);
-            writer.on_click(context.routes.jump_to_line.bind(source_line));
+            writer.on_click(context.routes.preview_action.bind(crate::workbench_app::messages::preview_actions::encode_toggle_task(source_line)));
             writer.text_styled(node.child(1).child(1), marker_style, &marker);
             writer.end();
         } else {

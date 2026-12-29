@@ -258,16 +258,18 @@ pub(super) fn emit_highlighted_code_block(
     }
 }
 
-/// Emits a non-noop code Copy badge carrying semantic button metadata for Gate 3 wiring.
+/// Emits a working code Copy badge bound to `PreviewAction` clipboard copy.
 pub(super) fn emit_code_copy_chip(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
+    block_idx: usize,
     copy_active: bool,
 ) {
     let label = if copy_active { "Copied" } else { "Copy" };
     writer.begin_container(node, context.styles.shell.git_diff.log_chip);
     writer.a11y(SemanticRole::Button, label);
+    writer.on_click(context.routes.preview_action.bind(crate::workbench_app::messages::preview_actions::encode_copy_code(block_idx)));
     writer.text_styled(node.child(1), context.styles.text.inherit_sm, label);
     writer.end();
 }
