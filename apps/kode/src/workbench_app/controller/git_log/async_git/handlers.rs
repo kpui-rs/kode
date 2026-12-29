@@ -183,7 +183,11 @@ impl GitLogController {
             self.async_git.diff_extras_in_flight = None;
         }
         if key.snapshot_seq == self.diff_snapshot_seq {
+            let is_conflict = key.is_conflict;
             self.async_git.diff_extras_cache = Some((key, extras));
+            if is_conflict {
+                self.sync_active_merge_session();
+            }
             AsyncGitPollResult {
                 changed: true,
                 refresh_panel: false,

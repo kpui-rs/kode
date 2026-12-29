@@ -201,6 +201,21 @@ fn emit_side_by_side(
     }
 }
 
+fn sbs_select_lines(diff: &DiffViewData, content: &DiffRow) -> (Option<kode_git::StageLine>, Option<kode_git::StageLine>) {
+    if !(diff.can_stage_lines || diff.can_unstage_lines || diff.can_revert_lines) {
+        return (None, None);
+    }
+    match content {
+        DiffRow::Removed(l) => (Some(kode_git::StageLine::Old(l.line_number().saturating_sub(1) as usize)), None),
+        DiffRow::Added(l) => (None, Some(kode_git::StageLine::New(l.line_number().saturating_sub(1) as usize))),
+        DiffRow::Modified { old, new, .. } => (
+            Some(kode_git::StageLine::Old(old.line_number().saturating_sub(1) as usize)),
+            Some(kode_git::StageLine::New(new.line_number().saturating_sub(1) as usize)),
+        ),
+        DiffRow::Equal(_) | DiffRow::Gap => (None, None),
+    }
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "Passes aligned row data and remaining viewport budget without heap allocation"
@@ -221,6 +236,9 @@ fn emit_sbs_content_row(
     let styles = &context.styles.shell.git_diff;
     let (left, right, left_bg, right_bg) = split_row_panes(styles, content, whitespace_ignored);
     let (left_hl, right_hl) = row_intraline_highlights(styles, content, whitespace_ignored);
+    let (left_sel_line, right_sel_line) = sbs_select_lines(diff, content);
+    let left_selected = left_sel_line.is_some_and(|l| diff.selected_lines.contains(&l));
+    let right_selected = right_sel_line.is_some_and(|l| diff.selected_lines.contains(&l));
     let divider_style = connector_style_for_row(styles, &diff.connectors, local_idx);
     if !stream.word_wrap {
         let (ld, ls) =
@@ -240,6 +258,8 @@ fn emit_sbs_content_row(
                 bg_style: left_bg,
                 highlights: &left_hl,
                 show_number: true,
+                select_line: left_sel_line,
+                selected: left_selected,
             },
             PaneEmit {
                 cell: right,
@@ -248,6 +268,8 @@ fn emit_sbs_content_row(
                 bg_style: right_bg,
                 highlights: &right_hl,
                 show_number: true,
+                select_line: right_sel_line,
+                selected: right_selected,
             },
         );
         return 1;
@@ -273,6 +295,8 @@ fn emit_sbs_content_row(
                 bg_style: left_bg,
                 highlights: &left_hl,
                 show_number: seg_idx == 0,
+                select_line: left_sel_line,
+                selected: left_selected,
             },
             PaneEmit {
                 cell: right,
@@ -281,6 +305,8 @@ fn emit_sbs_content_row(
                 bg_style: right_bg,
                 highlights: &right_hl,
                 show_number: seg_idx == 0,
+                select_line: right_sel_line,
+                selected: right_selected,
             },
         );
     }

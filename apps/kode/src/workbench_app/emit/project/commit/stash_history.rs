@@ -30,6 +30,7 @@ pub(super) fn refresh_stash_entries(state: &mut WorkbenchState) {
         .ok()
         .and_then(|repo| list_stashes(&repo).ok())
         .unwrap_or_default();
+    state.shell.commit_drawers.stash_items = entries.iter().take(20).cloned().collect();
     state.shell.commit_drawers.stash_entries = entries
         .into_iter()
         .take(20)

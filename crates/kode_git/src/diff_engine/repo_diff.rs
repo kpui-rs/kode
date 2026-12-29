@@ -85,6 +85,10 @@ pub fn compute_repo_diff_document_with_request(
             read_optional_git_text(repo, &format!("HEAD:{normalized}"))?,
             read_optional_worktree_text(repo, &normalized)?,
         ),
+        DiffCompareMode::Conflict => (
+            read_optional_git_text(repo, &format!(":2:{normalized}"))?,
+            read_optional_git_text(repo, &format!(":3:{normalized}"))?,
+        ),
         DiffCompareMode::CommitVsParent { commit, parent } => {
             let parent_path = normalized_old.as_deref().unwrap_or(normalized.as_str());
             (

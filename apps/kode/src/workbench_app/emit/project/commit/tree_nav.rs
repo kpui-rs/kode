@@ -3,7 +3,9 @@
 
 //! Keyboard navigation and refresh-stable selection state for the Commit changes tree.
 
-use kode_git::{ChangeTreeEntry, StageCheckState};
+#[cfg(test)]
+use kode_git::ChangeTreeEntry;
+use kode_git::StageCheckState;
 
 /// Refresh-stable selection cursor for the Commit changes tree.
 ///
@@ -17,9 +19,15 @@ pub(crate) struct CommitTreeNav {
 
 impl CommitTreeNav {
     /// Selects `entry` explicitly (for example on single-click preview or keyboard move).
+    #[cfg(test)]
     pub(crate) fn select_entry(&mut self, entry: &ChangeTreeEntry) {
         self.selected_path = Some(entry.path().to_owned());
         self.selected_state = Some(entry.stage_state());
+    }
+
+    /// Selects a repository-relative path directly (used by click handlers).
+    pub(crate) fn select_path(&mut self, path: &str) {
+        self.selected_path = Some(path.to_owned());
     }
 
     /// Returns the currently selected repository-relative file path, if still present.
@@ -32,6 +40,7 @@ impl CommitTreeNav {
     ///
     /// Keeps an exact `(path, stage_state)` match first; if the same path changed stage state
     /// (for example after Space or an external `git add`), keeps the path and updates its state.
+    #[cfg(test)]
     pub(crate) fn reconcile(&mut self, entries: &[ChangeTreeEntry]) {
         let Some(path) = self.selected_path.as_deref() else {
             return;
@@ -54,6 +63,7 @@ impl CommitTreeNav {
     /// Moves selection by `delta` rows across `ordered_paths` (Arrow Up / Down).
     ///
     /// Returns the newly selected path, or `None` when the list is empty.
+    #[cfg(test)]
     pub(crate) fn step_rows(
         &mut self,
         entries: &[ChangeTreeEntry],
@@ -79,6 +89,102 @@ impl CommitTreeNav {
         let target = &entries[next];
         self.select_entry(target);
         Some(target.path().to_owned())
+    }
+}
+
+/// Keyboard commands supported by the focused Commit changes tree.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CommitTreeKey {
+    Up,
+    Down,
+    ToggleStage,
+    OpenDiff,
+    RequestDiscard,
+}
+
+/// Dispatches keyboard navigation and actions against the live Commit changes tree.
+///
+/// `Up/Down` step through entries, `Space` toggles stage/unstage, `Enter` opens Diff, and
+/// `Delete` opens the confirmation banner without immediately overwriting workspace files.
+#[cfg(test)]
+pub(crate) fn handle_commit_tree_key(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+    key: CommitTreeKey,
+) -> Result<bool, String> {
+    let root = state
+        .controller
+        .try_borrow()
+        .map_err(|_| "workbench controller is already borrowed".to_owned())?
+        .workspace_root_str();
+    let entries = kode_git::GitCliRepo::open(std::path::Path::new(&root))
+        .ok()
+        .and_then(|repo| repo.status().ok())
+        .map(|snap| kode_git::build_change_entries(snap.entries()))
+        .unwrap_or_default();
+    state.shell.commit_drawers.tree_nav.reconcile(&entries);
+    match key {
+        CommitTreeKey::Up => {
+            let _ = state.shell.commit_drawers.tree_nav.step_rows(&entries, -1);
+            Ok(true)
+        }
+        CommitTreeKey::Down => {
+            let _ = state.shell.commit_drawers.tree_nav.step_rows(&entries, 1);
+            Ok(true)
+        }
+        CommitTreeKey::ToggleStage => {
+            let Some(path) = state
+                .shell
+                .commit_drawers
+                .tree_nav
+                .selected_path()
+                .map(str::to_owned)
+            else {
+                return Ok(false);
+            };
+            let mut c = state
+                .controller
+                .try_borrow_mut()
+                .map_err(|_| "workbench controller is already borrowed".to_owned())?;
+            if c.stage_state_for(&path) == Some(StageCheckState::FullyStaged) {
+                c.unstage_file(&path)?;
+            } else {
+                c.stage_file_disk(&path)?;
+            }
+            Ok(true)
+        }
+        CommitTreeKey::OpenDiff => {
+            let Some(path) = state
+                .shell
+                .commit_drawers
+                .tree_nav
+                .selected_path()
+                .map(str::to_owned)
+            else {
+                return Ok(false);
+            };
+            let mut c = state
+                .controller
+                .try_borrow_mut()
+                .map_err(|_| "workbench controller is already borrowed".to_owned())?;
+            c.git_log_mut()
+                .open_diff_path(&path, kode_git::DiffCompareMode::IndexVsWorktree)?;
+            c.sync_diff_active();
+            Ok(true)
+        }
+        CommitTreeKey::RequestDiscard => {
+            let Some(path) = state
+                .shell
+                .commit_drawers
+                .tree_nav
+                .selected_path()
+                .map(str::to_owned)
+            else {
+                return Ok(false);
+            };
+            state.shell.commit_drawers.pending_discard_path = Some(path);
+            Ok(true)
+        }
     }
 }
 

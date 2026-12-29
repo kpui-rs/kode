@@ -24,6 +24,8 @@ pub enum DiffCompareMode {
     HeadVsIndex,
     /// `HEAD` commit compared directly against working tree (strictly forbids `Stage Hunk`).
     HeadVsWorktree,
+    /// Unmerged 3-way merge conflict (stages `:2:` vs `:3:`); edits go through `Apply & Mark Resolved`.
+    Conflict,
     /// Immutable historical commit compared against a chosen parent (read-only).
     CommitVsParent {
         /// Target commit object identifier.
@@ -75,6 +77,7 @@ impl DiffCompareMode {
             Self::IndexVsWorktree => "Index ↔ Worktree",
             Self::HeadVsIndex => "HEAD ↔ Index",
             Self::HeadVsWorktree => "HEAD ↔ Worktree",
+            Self::Conflict => "CONFLICT",
             Self::CommitVsParent { .. } => "Commit ↔ Parent",
         }
     }
@@ -86,6 +89,7 @@ impl DiffCompareMode {
             Self::IndexVsWorktree => ("Index", "Worktree"),
             Self::HeadVsIndex => ("HEAD", "Index"),
             Self::HeadVsWorktree => ("HEAD", "Worktree"),
+            Self::Conflict => ("CONFLICT", "CONFLICT"),
             Self::CommitVsParent { .. } => ("Parent", "Commit"),
         }
     }

@@ -407,17 +407,19 @@ fn apply_lsp_completion(state: &mut WorkbenchState, row_index: usize) -> Result<
     Ok(())
 }
 
+/// Dispatches a Branch Rebase request routed from `CommitE2Msg::BranchRebase`.
+pub(crate) fn dispatch_branch_rebase(state: &mut WorkbenchState, ref_id: u64) -> Result<(), String> {
+    git_branch::reduce_branch_rebase(state, ref_id)
+}
+
 fn reduce_commit_discard_file(state: &mut WorkbenchState, path_id: u64) -> Result<(), String> {
     let Some(path) = lookup_interned(state, path_id) else {
         return Ok(());
     };
-    let record = super::reduce::controller_mut(state)?.discard_file_with_backup(&path)?;
-    state.shell.notice = Some(if record.backup_path.is_dir() {
-        tr_args("git-discard-restored-deleted", &[("path", ArgValue::Str(&record.path))])
-    } else {
-        let backup = record.backup_path.display().to_string();
-        tr_args("git-discard-restored-backup", &[("path", ArgValue::Str(&record.path)), ("backup", ArgValue::Str(&backup))])
-    });
+    state.shell.commit_drawers.pending_discard_path = Some(path.clone());
+    state.shell.notice = Some(format!(
+        "Confirm discarding '{path}' in the Commit panel (backup will be kept)" // I18N-ALLOW: pending Gate 4 shared FTL key
+    ));
     Ok(())
 }
 
