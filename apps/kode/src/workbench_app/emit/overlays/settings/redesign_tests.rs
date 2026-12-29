@@ -180,7 +180,7 @@ fn zh_and_en_search_cover_visible_settings_and_about_metadata() {
     assert!(SettingsPageId::AppearanceGeneral.matches("主题"));
     assert!(SettingsPageId::AppearanceGeneral.matches("status bar"));
     assert!(SettingsPageId::EditorFontTabs.matches("字体"));
-    assert!(SettingsPageId::EditorFontTabs.matches("tab arrows"));
+    assert!(SettingsPageId::EditorGeneral.matches("tab arrows"));
     assert!(SettingsPageId::VersionControlGit.matches("忽略规则"));
     assert!(SettingsPageId::LanguagesLsp.matches("语言服务器"));
     assert!(SettingsPageId::ToolsPluginsAbout.matches("许可证"));

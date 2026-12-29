@@ -49,7 +49,9 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
     let active_preset =
         crate::theme::KodeThemeId::from_id(&shell.settings.v5.selected_theme_id)
             .unwrap_or_else(|| shell.theme.preset());
-    let styles = inputs.style_sets.get_preset(active_preset);
+    let styles = inputs
+        .style_sets
+        .get_preset_with_ui_font(active_preset, shell.settings.v5.ui_font_size);
     let editor_font_tier =
         inputs
             .style_sets
@@ -57,7 +59,7 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
     let empty_workspaces: &[kode_core::RecentWorkspaceEntry] = &[];
     let base_notice = inputs.backend_notice.or(shell.notice.as_deref());
     let base_ctx = RenderContext {
-        styles,
+        styles: &styles,
         editor_font_tier,
         routes: inputs.routes,
         view: &WorkbenchView::empty_adapter(),

@@ -8,6 +8,13 @@ use kode_core::workbench::{
     FONT_SIZE_MIN_PX, JsonValue, ModuleFlags, SettingsCategory16, UiDensity,
 };
 
+/// Discrete UI zoom percentages offered in Settings -> Appearance.
+pub(crate) const UI_ZOOM_PRESETS: [u8; 6] = [75, 90, 100, 110, 125, 150];
+/// Discrete UI font sizes (px) offered in Settings -> Appearance.
+pub(crate) const UI_FONT_SIZE_PRESETS: [u8; 5] = [12, 13, 14, 15, 16];
+/// Default workbench UI font size (px), matching `FontScale::default().base()`.
+pub(crate) const DEFAULT_UI_FONT_SIZE_PX: u8 = 13;
+
 /// Extended 16-category Settings Center state attached to [`super::SettingsState`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SettingsV5State {
@@ -23,6 +30,7 @@ pub(crate) struct SettingsV5State {
     pub(crate) cursor_style: String,
     pub(crate) ui_density: UiDensity,
     pub(crate) ui_scale_pct: u8,
+    pub(crate) ui_font_size: u8,
     pub(crate) modules: ModuleFlags,
     pub(crate) active_category: SettingsCategory16,
     pub(crate) disk_conflict: Option<DiskConflictStatus>,
@@ -44,6 +52,7 @@ impl Default for SettingsV5State {
             cursor_style: "line".to_owned(),
             ui_density: UiDensity::Default,
             ui_scale_pct: 100,
+            ui_font_size: DEFAULT_UI_FONT_SIZE_PX,
             modules: ModuleFlags::default(),
             active_category: SettingsCategory16::General,
             disk_conflict: None,
@@ -72,6 +81,7 @@ impl SettingsV5State {
             || self.cursor_style != "line"
             || self.ui_density != UiDensity::Default
             || self.ui_scale_pct != 100
+            || self.ui_font_size != DEFAULT_UI_FONT_SIZE_PX
             || self.modules != ModuleFlags::default()
     }
 }
@@ -184,6 +194,9 @@ pub(crate) fn hydrate_v5(v5: &mut SettingsV5State, root: &JsonValue) {
     }
     if let Some(scale) = root.get("workbench.uiScale").and_then(JsonValue::as_u64) {
         v5.ui_scale_pct = scale.clamp(75, 200) as u8;
+    }
+    if let Some(ui_font) = root.get("workbench.uiFontSize").and_then(JsonValue::as_u64) {
+        v5.ui_font_size = ui_font.clamp(12, 16) as u8;
     }
     if let Some(v) = root.get("modules.git").and_then(JsonValue::as_bool) {
         v5.modules.git = v;

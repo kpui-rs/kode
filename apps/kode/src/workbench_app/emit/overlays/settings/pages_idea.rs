@@ -5,6 +5,7 @@
 
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
+use super::dropdown::{SettingsDropdownId, emit_trigger};
 use super::schema::SettingsPageId;
 use super::widgets::{
     self, SwitchState, info_row, pill_switch, section_card, segmented_selector, setting_row,
@@ -75,34 +76,53 @@ fn appearance(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKe
                     segmented_selector(writer, context, node.child(13), &options);
                 },
             );
-            setting_row(
+            dropdown_row(
                 writer,
                 context,
-                node.child(14),
-                &tr("settings-ui-language-title"),
-                &tr("settings-ui-language-desc"),
-                |writer| {
-                    let locale = draft_locale(settings);
-                    let chinese = tr("settings-ui-language-chinese");
-                    let english = tr("settings-ui-language-english");
-                    let options = [
-                        (
-                            chinese.as_str(),
-                            locale == "zh-CN",
-                            h3(context, SettingsH3Action::SetLocale(0)),
-                        ),
-                        (
-                            english.as_str(),
-                            locale == "en-US",
-                            h3(context, SettingsH3Action::SetLocale(1)),
-                        ),
-                    ];
-                    segmented_selector(writer, context, node.child(15), &options);
-                },
+                (node.child(18), node.child(19)),
+                ("settings-ui-zoom-title", "settings-ui-zoom-desc"),
+                SettingsDropdownId::UiZoom,
+                &format!("{}%", settings.v5.ui_scale_pct),
+            );
+            dropdown_row(
+                writer,
+                context,
+                (node.child(20), node.child(21)),
+                ("settings-ui-font-size-title", "settings-ui-font-size-desc"),
+                SettingsDropdownId::UiFontSize,
+                &format!("{} px", settings.v5.ui_font_size),
+            );
+            let locale = draft_locale(settings);
+            let lang_label = tr(if locale == "zh-CN" {
+                "settings-ui-language-chinese"
+            } else {
+                "settings-ui-language-english"
+            });
+            dropdown_row(
+                writer,
+                context,
+                (node.child(14), node.child(15)),
+                ("settings-ui-language-title", "settings-ui-language-desc"),
+                SettingsDropdownId::UiLanguage,
+                &lang_label,
             );
             statusbar_row(writer, context, node, settings);
         },
     );
+}
+
+fn dropdown_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    nodes: (NodeKey, NodeKey),
+    labels: (&str, &str),
+    id: SettingsDropdownId,
+    current: &str,
+) {
+    let title = tr(labels.0);
+    setting_row(writer, context, nodes.0, &title, &tr(labels.1), |writer| {
+        emit_trigger(writer, context, nodes.1, id, current, &title);
+    });
 }
 
 /// Exposes only the optional status items that the existing status bar can actually hide.
@@ -134,7 +154,7 @@ fn statusbar_row(
 }
 
 /// Resolves the pending locale separately from the process-wide applied locale.
-fn draft_locale(settings: &crate::workbench_app::shell_state::SettingsState) -> String {
+pub(super) fn draft_locale(settings: &crate::workbench_app::shell_state::SettingsState) -> String {
     kode_core::workbench::JsoncParser
         .parse(&settings.jsonc_source)
         .ok()

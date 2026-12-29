@@ -5,11 +5,15 @@
 
 mod buttons;
 mod content;
+mod dropdown;
 mod frame;
 mod scroll;
 mod switches;
 
 pub(crate) use self::content::ThemeSwatchStyles;
+pub(crate) use self::dropdown::{
+    DROPDOWN_HEIGHT_PX, DROPDOWN_OPTION_H_PX, DROPDOWN_WIDTH_PX, DropdownStyles,
+};
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
@@ -89,6 +93,7 @@ pub(crate) struct SettingsStyles {
     pub(crate) switch_knob: StyleId,
     pub(crate) segmented_group: StyleId,
     pub(crate) quota_row: StyleId,
+    pub(crate) dropdown: DropdownStyles,
 }
 
 struct SidebarStyles {
@@ -116,6 +121,7 @@ pub(crate) fn register(
     let buttons = buttons::register(setup, colors)?;
     let (switch_track_off, switch_track_on, switch_knob, segmented_group) =
         register_controls(setup, colors)?;
+    let dropdown = dropdown::register(setup, colors)?;
     Ok(SettingsStyles {
         dialog: shell.dialog,
         right_pane: shell.right_pane,
@@ -169,6 +175,7 @@ pub(crate) fn register(
         switch_knob,
         segmented_group,
         quota_row: body.quota_row,
+        dropdown,
     })
 }
 

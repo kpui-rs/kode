@@ -98,24 +98,67 @@ pub(crate) fn register(
     colors: ThemeColors,
     font_size: Px,
 ) -> Result<TextStyles, RegisterError> {
+    register_for_ui_size(setup, colors, font_size, 13)
+}
+
+/// Pre-registers five UI text tiers (`12..=16 px`) so `workbench.uiFontSize` applies live.
+pub(crate) fn register_ui_tiers(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    font_size: Px,
+) -> Result<[TextStyles; 5], RegisterError> {
+    let mut tiers = Vec::with_capacity(5);
+    for ui_px in crate::workbench_app::shell_state::UI_FONT_SIZE_PRESETS {
+        tiers.push(register_for_ui_size(setup, colors, font_size, ui_px)?);
+    }
+    tiers.try_into().map_err(|_| RegisterError::RegistryFull)
+}
+
+/// Registers UI text styles scaled around `ui_font_px` while leaving code fonts independent.
+///
+/// At the default `13px`, every slot matches `FontScale::default()` bit-for-bit.
+fn register_for_ui_size(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    font_size: Px,
+    ui_font_px: u8,
+) -> Result<TextStyles, RegisterError> {
     let fs = tokens::font_scale();
+    let base = Px(f32::from(ui_font_px));
+    let sm = if ui_font_px == 13 {
+        fs.sm()
+    } else {
+        Px((f32::from(ui_font_px) - 1.0).max(10.0))
+    };
+    let xs = if ui_font_px == 13 {
+        fs.xs()
+    } else {
+        Px((f32::from(ui_font_px) - 2.0).max(10.0))
+    };
+    let xl = if ui_font_px == 13 {
+        fs.xl()
+    } else {
+        Px(f32::from(ui_font_px) + 3.0)
+    };
+    let title = if ui_font_px == 13 { FONT_TITLE } else { base };
+    let status = if ui_font_px == 13 { FONT_STATUS } else { sm };
     Ok(TextStyles {
-        body: text(setup, colors.text_body, fs.base())?,
-        muted: text(setup, colors.text_muted, fs.base())?,
-        dim: text(setup, colors.text_dim, fs.sm())?,
-        accent: text(setup, colors.accent, fs.base())?,
-        white: text(setup, Color::WHITE, fs.base())?,
-        heading: text_bold(setup, colors.text_body, fs.xl())?,
-        title: text(setup, colors.text_body, FONT_TITLE)?,
-        status: text(setup, colors.text_muted, FONT_STATUS)?,
+        body: text(setup, colors.text_body, base)?,
+        muted: text(setup, colors.text_muted, base)?,
+        dim: text(setup, colors.text_dim, sm)?,
+        accent: text(setup, colors.accent, base)?,
+        white: text(setup, Color::WHITE, base)?,
+        heading: text_bold(setup, colors.text_body, xl)?,
+        title: text(setup, colors.text_body, title)?,
+        status: text(setup, colors.text_muted, status)?,
         gutter_dim: mono_text(setup, colors.gutter_dim, font_size)?,
-        error: text(setup, colors.err, fs.sm())?,
-        warn: text(setup, colors.warn, fs.sm())?,
-        git_a: text(setup, colors.git_a, fs.xs())?,
-        git_m: text(setup, colors.git_m, fs.xs())?,
-        git_d: text(setup, colors.git_d, fs.xs())?,
-        inherit: inherit_text(setup, fs.base())?,
-        inherit_sm: inherit_text(setup, fs.sm())?,
+        error: text(setup, colors.err, sm)?,
+        warn: text(setup, colors.warn, sm)?,
+        git_a: text(setup, colors.git_a, xs)?,
+        git_m: text(setup, colors.git_m, xs)?,
+        git_d: text(setup, colors.git_d, xs)?,
+        inherit: inherit_text(setup, base)?,
+        inherit_sm: inherit_text(setup, sm)?,
     })
 }
 

@@ -3,8 +3,6 @@
 
 //! Anchored Explorer right-click menu plus inline Rename (`F2`) and Trash confirmation modals.
 
-use std::cell::RefCell;
-
 use kpui::prelude::{NodeKey, Size, SlotWriter};
 
 use crate::icons::KodeIcon;
@@ -23,35 +21,12 @@ const FALLBACK_MENU_ANCHOR: (f32, f32) = (220.0, 74.0);
 /// Estimated Explorer menu card height (12 rows + 4 separators + padding) for viewport flip.
 const EXPLORER_MENU_EST_HEIGHT_PX: f32 = 340.0;
 
-thread_local! {
-    /// Frozen cursor coordinates captured when `OpenExplorerMenu` runs so hovering menu rows
-    /// never makes the popup drift. Follow-up: promote onto `Wave6ShellState` in `overlays.rs`.
-    static EXPLORER_MENU_ANCHOR: RefCell<Option<(String, (f32, f32))>> = const { RefCell::new(None) };
-}
-
-/// Captures the right-click pointer origin for the newly opened Explorer context menu target.
-pub(crate) fn set_menu_anchor(target: Option<&str>, anchor: Option<(f32, f32)>) {
-    EXPLORER_MENU_ANCHOR.with(|cell| {
-        *cell.borrow_mut() = target.zip(anchor).map(|(path, pos)| (path.to_owned(), pos));
-    });
-}
-
-/// Clears any frozen Explorer context menu anchor when overlays close or switch.
-pub(crate) fn clear_menu_anchor() {
-    EXPLORER_MENU_ANCHOR.with(|cell| {
-        *cell.borrow_mut() = None;
-    });
-}
-
 /// Resolves the logical origin for the currently open Explorer menu target.
-fn resolve_menu_anchor(context: &RenderContext<'_>, target: &str) -> (f32, f32) {
-    let recorded = EXPLORER_MENU_ANCHOR.with(|cell| {
-        cell.borrow()
-            .as_ref()
-            .filter(|(path, _)| path == target)
-            .map(|(_, pos)| *pos)
-    });
-    recorded
+fn resolve_menu_anchor(context: &RenderContext<'_>) -> (f32, f32) {
+    context
+        .shell
+        .w6
+        .explorer_menu_anchor
         .or_else(|| context.shell.w6.last_pointer_pos.map(|p| (p.x.0, p.y.0)))
         .unwrap_or(FALLBACK_MENU_ANCHOR)
 }
@@ -86,10 +61,10 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         emit_trash_confirm_modal(writer, context, path, *is_dir);
         return;
     }
-    let Some(target) = context.shell.w6.explorer_menu_target.as_deref() else {
+    let Some(_target) = context.shell.w6.explorer_menu_target.as_deref() else {
         return;
     };
-    let (x, y) = resolve_menu_anchor(context, target);
+    let (x, y) = resolve_menu_anchor(context);
     let anchor_rect = kpui::prelude::Rect {
         origin: kpui::prelude::Point::new(kpui::prelude::Px(x), kpui::prelude::Px(y)),
         size: Size::new(kpui::prelude::Px(0.0), kpui::prelude::Px(0.0)),
@@ -299,15 +274,8 @@ mod tests {
     }
 
     #[test]
-    fn explorer_menu_anchor_updates_and_clears_cleanly() {
-        set_menu_anchor(Some("src/main.rs"), Some((140.0, 260.0)));
-        let stored = EXPLORER_MENU_ANCHOR.with(|cell| cell.borrow().clone());
-        assert_eq!(stored, Some(("src/main.rs".to_owned(), (140.0, 260.0))));
-        set_menu_anchor(Some("src/lib.rs"), Some((180.0, 320.0)));
-        let updated = EXPLORER_MENU_ANCHOR.with(|cell| cell.borrow().clone());
-        assert_eq!(updated, Some(("src/lib.rs".to_owned(), (180.0, 320.0))));
-        clear_menu_anchor();
-        let cleared = EXPLORER_MENU_ANCHOR.with(|cell| cell.borrow().clone());
-        assert_eq!(cleared, None);
+    fn explorer_menu_anchor_defaults_without_recorded_pointer() {
+        let state = crate::workbench_app::shell_state::Wave6ShellState::default();
+        assert_eq!(state.explorer_menu_anchor, None);
     }
 }

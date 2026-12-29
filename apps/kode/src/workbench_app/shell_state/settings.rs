@@ -7,6 +7,9 @@ mod jsonc_reset;
 #[path = "settings_draft.rs"]
 pub(crate) mod settings_draft;
 mod settings_v5;
+pub(crate) use self::settings_v5::{
+    DEFAULT_UI_FONT_SIZE_PX, UI_FONT_SIZE_PRESETS, UI_ZOOM_PRESETS,
+};
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -111,6 +114,7 @@ pub(crate) struct SettingsState {
     pub(crate) last_updated_key: Option<String>,
     pub(crate) last_error: Option<String>,
     pub(crate) draft_session: Option<Box<settings_draft::SettingsDraftSession>>,
+    pub(crate) open_dropdown: Option<crate::workbench_app::emit::overlays::settings::dropdown::SettingsDropdownId>,
     pub(crate) v5: settings_v5::SettingsV5State,
 }
 
@@ -149,6 +153,7 @@ impl Default for SettingsState {
             last_updated_key: None,
             last_error: None,
             draft_session: None,
+            open_dropdown: None,
             v5: settings_v5::SettingsV5State::default(),
         }
     }

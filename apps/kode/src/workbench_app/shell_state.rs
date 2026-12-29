@@ -14,7 +14,10 @@ pub(super) mod viewport;
 pub(crate) use self::overlays::Wave6ShellState;
 pub(crate) use self::viewport::{ListViewport, PaneScrollOffsets, ScrollRegion};
 
-pub(crate) use self::settings::{ConfirmCloseChoice, SettingsState, TerminalShellChoice};
+pub(crate) use self::settings::{
+    ConfirmCloseChoice, DEFAULT_UI_FONT_SIZE_PX, SettingsState, TerminalShellChoice,
+    UI_FONT_SIZE_PRESETS, UI_ZOOM_PRESETS,
+};
 pub(crate) use self::statusbar_prefs::{
     MAX_CODE_FONT_SIZE_PX, MIN_CODE_FONT_SIZE_PX, StatusItemId, StatusbarVisibility,
     code_font_line_height_px, next_code_font_quick_cycle,

@@ -371,6 +371,8 @@ fn same_preferences(a: &SettingsState, b: &SettingsState) -> bool {
         && a.v5.font_config.ligatures == b.v5.font_config.ligatures
         && a.v5.render_whitespace == b.v5.render_whitespace
         && a.v5.cursor_style == b.v5.cursor_style
+        && a.v5.ui_scale_pct == b.v5.ui_scale_pct
+        && a.v5.ui_font_size == b.v5.ui_font_size
         && locale_value(a) == locale_value(b)
 }
 

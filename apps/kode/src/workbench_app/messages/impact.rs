@@ -31,6 +31,8 @@ pub(crate) struct ImpactSnapshot {
     pub(crate) selected_theme_id_hash: u64,
     pub(crate) locale_rev: u64,
     pub(crate) font_size: u8,
+    pub(crate) ui_scale_pct: u8,
+    pub(crate) ui_font_size: u8,
     pub(crate) scale_bits: u32,
     pub(crate) tab_size: u8,
     pub(crate) word_wrap: bool,
@@ -129,6 +131,8 @@ impl ImpactSnapshot {
             selected_theme_id_hash: hash_bytes(shell.settings.v5.selected_theme_id.as_bytes()),
             locale_rev: app_locale_revision(),
             font_size: shell.settings.font_size,
+            ui_scale_pct: shell.settings.v5.ui_scale_pct,
+            ui_font_size: shell.settings.v5.ui_font_size,
             scale_bits: (shell.scale_factor * 100.0).round().max(0.0) as u32,
             tab_size: shell.settings.tab_size,
             word_wrap: shell.settings.word_wrap,
@@ -255,6 +259,8 @@ pub(crate) fn diff_impact_snapshots(before: &ImpactSnapshot, after: &ImpactSnaps
         || before.selected_theme_id_hash != after.selected_theme_id_hash
         || before.locale_rev != after.locale_rev
         || before.font_size != after.font_size
+        || before.ui_scale_pct != after.ui_scale_pct
+        || before.ui_font_size != after.ui_font_size
         || before.scale_bits != after.scale_bits
         || before.versions.topbar.workspace_gen != after.versions.topbar.workspace_gen
     {
@@ -443,6 +449,7 @@ fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
     h ^= u64::from(s.notifications.drawer_open) << 29;
     h ^= u64::from(s.statusbar_picker != crate::workbench_app::emit::statusbar::pickers::StatusbarPickerState::default()) << 30;
     h ^= u64::from(state.w10.tooltip.active().is_some()) << 31;
+    h ^= s.settings.open_dropdown.map_or(0, |id| 1 + id as u64) << 32;
     let (toasts, _) = s.notifications.visible_toasts();
     h = h.rotate_left(7) ^ (toasts.len() as u64);
     if let Some(top) = toasts.first() {

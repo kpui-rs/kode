@@ -3,6 +3,7 @@
 
 //! Editor settings pages share the same in-memory draft.
 
+use super::dropdown::{SettingsDropdownId, emit_trigger};
 use super::pages_idea::toggle;
 use super::widgets::{section_card, segmented_selector, setting_row};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
@@ -49,8 +50,46 @@ pub(super) fn editor_general(writer: &mut SlotWriter, context: &RenderContext<'_
                 s.line_numbers,
                 command_action(context, Command::SettingsToggleLineNumbers),
             );
+            dropdown_row(
+                writer,
+                context,
+                (node.child(14), node.child(15)),
+                ("settings-whitespace-title", "settings-whitespace-desc"),
+                SettingsDropdownId::RenderWhitespace,
+                &tr(match s.v5.render_whitespace.as_str() {
+                    "none" => "settings-whitespace-none",
+                    "all" => "settings-whitespace-all",
+                    _ => "settings-whitespace-selection",
+                }),
+            );
+            dropdown_row(
+                writer,
+                context,
+                (node.child(16), node.child(17)),
+                ("settings-cursor-style-title", "settings-cursor-style-desc"),
+                SettingsDropdownId::CursorStyle,
+                &tr(match s.v5.cursor_style.as_str() {
+                    "block" => "settings-cursor-style-block",
+                    "underline" => "settings-cursor-style-underline",
+                    _ => "settings-cursor-style-line",
+                }),
+            );
         },
     );
+}
+
+fn dropdown_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    nodes: (NodeKey, NodeKey),
+    labels: (&str, &str),
+    id: SettingsDropdownId,
+    current: &str,
+) {
+    let title = tr(labels.0);
+    setting_row(writer, context, nodes.0, &title, &tr(labels.1), |writer| {
+        emit_trigger(writer, context, nodes.1, id, current, &title);
+    });
 }
 
 /// Places the numeric font control and tab size selector on consistently aligned rows.

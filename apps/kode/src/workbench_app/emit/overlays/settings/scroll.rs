@@ -143,14 +143,16 @@ pub(super) fn right_pane_width(viewport: Size<Px>) -> f32 {
 /// Deterministic height estimate used only for proportional scrollbar and offset clamping.
 pub(super) fn page_height(page: SettingsPageId) -> f32 {
     let blocks: &[f32] = match page {
-        SettingsPageId::AppearanceGeneral => &[section(&[THEME_GRID_H, ROW_H, ROW_H, ROW_H])],
+        SettingsPageId::AppearanceGeneral => {
+            &[section(&[THEME_GRID_H, ROW_H, ROW_H, ROW_H, ROW_H, ROW_H])]
+        }
         SettingsPageId::KeymapOverview => &[
             PRESET_H,
             PRESET_H,
             section(&[INFO_H, INFO_H, INFO_H, INFO_H, INFO_H, INFO_H, ROW_H]),
         ],
-        SettingsPageId::EditorGeneral => &[section(&[ROW_H, ROW_H, ROW_H, ROW_H])],
-        SettingsPageId::EditorFontTabs => &[section(&[ROW_H, ROW_H])],
+        SettingsPageId::EditorGeneral => &[section(&[ROW_H, ROW_H, ROW_H, ROW_H, ROW_H])],
+        SettingsPageId::EditorFontTabs => &[section(&[ROW_H, ROW_H, ROW_H])],
         SettingsPageId::VersionControlGit => &[section(&[ROW_H, ROW_H, ROW_H])],
         SettingsPageId::LanguagesLsp => &[section(&[ROW_H, INFO_H, TEXT_H])],
         SettingsPageId::ToolsTerminal => &[section(&[ROW_H, ROW_H])],

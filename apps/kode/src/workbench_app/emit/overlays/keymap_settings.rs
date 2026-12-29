@@ -155,7 +155,7 @@ pub(crate) struct KeymapSettingsRoutes {
     pub(crate) reset_overrides: Option<BoundAction>,
 }
 
-/// Emits the active keymap preset bar (`IntelliJ IDEA (default) | VS Code | Eclipse`) + importers.
+/// Emits the active keymap preset dropdown plus override summary and reset/import actions.
 pub(crate) fn emit_preset_summary(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -166,31 +166,19 @@ pub(crate) fn emit_preset_summary(
 ) {
     let styles = &context.styles.shell.git_diff;
     writer.container(node, context.styles.shell.frame.fit_row, |w| {
-        for (idx, preset) in KeymapPreset::ALL.into_iter().enumerate() {
-            let active = preset == active_preset;
-            let pill = node.child(idx as u64 + 1);
-            w.begin_container(
-                pill,
-                if active {
-                    styles.log_chip_active
-                } else {
-                    styles.log_chip
-                },
-            );
-            if let Some(route) = routes.select_preset {
-                w.on_click(route.bind(idx as u64));
-            }
-            let preset_label = preset.label();
-            w.text_styled(
-                pill.child(1),
-                if active {
-                    context.styles.text.accent
-                } else {
-                    context.styles.text.muted
-                },
+        let preset_label = active_preset.label();
+        let a11y_label = crate::workbench_app::i18n::tr("settings-keymap-preset-title");
+        if routes.select_preset.is_some() {
+            super::settings::dropdown::emit_trigger(
+                w,
+                context,
+                node.child(1),
+                super::settings::dropdown::SettingsDropdownId::KeymapPreset,
                 &preset_label,
+                &a11y_label,
             );
-            w.end();
+        } else {
+            w.text_styled(node.child(1), context.styles.text.accent, &preset_label);
         }
         spacer(w, context, node.child(10));
         let count_label = crate::workbench_app::i18n::tr_args(

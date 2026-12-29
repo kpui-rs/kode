@@ -4,6 +4,7 @@
 //! IDEA-style Settings tree, history header, scrollable pages, and fixed action footer.
 
 mod chrome;
+pub(crate) mod dropdown;
 mod font_family;
 pub(crate) mod keymap_recorder_modal;
 pub(crate) mod keymap_reserved;
@@ -18,6 +19,8 @@ pub(crate) mod schema;
 mod scroll;
 #[cfg(test)]
 mod tests_idea;
+#[cfg(test)]
+mod tests_k3;
 #[cfg(test)]
 mod tests_phase9_w3;
 #[cfg(test)]
@@ -78,6 +81,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     );
     chrome::footer(writer, context, card.child(3));
     writer.end();
+    dropdown::emit_active_popup(writer, context, current_page(context));
     writer.end();
 }
 
@@ -182,9 +186,12 @@ fn tree_category(
         route(context, actions::SELECT_PAGE | page as u64)
     });
     writer.a11y(SemanticRole::ListItem, &label);
-    if !is_leaf {
-        let chevron = node.child(1);
-        writer.begin_container(chevron, context.styles.shell.settings.header_group);
+    let chevron = node.child(1);
+    if is_leaf {
+        writer.begin_container(chevron, context.styles.shell.settings.dropdown.chevron_spacer);
+        writer.end();
+    } else {
+        writer.begin_container(chevron, context.styles.shell.settings.dropdown.chevron_slot);
         writer.on_click(route(context, actions::TOGGLE_CATEGORY | category as u64));
         writer.a11y(
             SemanticRole::Button,
@@ -194,10 +201,14 @@ fn tree_category(
                 "settings-category-expand"
             }),
         );
-        writer.text_styled(
+        writer.icon_source(
             chevron.child(1),
+            if expanded {
+                KodeIcon::ChevronDown.source()
+            } else {
+                KodeIcon::ChevronRight.source()
+            },
             context.styles.text.muted,
-            if expanded { "⌄" } else { "›" },
         );
         writer.end();
     }
@@ -221,7 +232,11 @@ fn tree_page(
     writer.begin_container(node, style);
     writer.on_click(route(context, actions::SELECT_PAGE | page as u64));
     writer.a11y(SemanticRole::ListItem, &tr(page.label_key()));
-    writer.text_styled(node.child(1), context.styles.text.dim, "  ");
+    writer.begin_container(
+        node.child(1),
+        context.styles.shell.settings.dropdown.child_indent,
+    );
+    writer.end();
     writer.text_styled(
         node.child(2),
         context.styles.text.body,

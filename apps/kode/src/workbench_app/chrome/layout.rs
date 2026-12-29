@@ -8,7 +8,7 @@ mod editor;
 mod frame;
 mod frame_mounts;
 mod git_diff;
-mod settings_styles;
+pub(crate) mod settings_styles;
 
 pub(crate) use self::editor::register_row_tier;
 pub(crate) use self::frame::TOPBAR_MENU_BUTTON_WIDTH_PX;

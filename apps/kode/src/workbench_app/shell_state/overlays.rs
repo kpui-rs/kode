@@ -75,6 +75,7 @@ pub(crate) struct Wave6ShellState {
     pub(crate) tabs_ui: crate::workbench_app::tabs_state::TabShellState,
     pub(crate) search_view: crate::search_panel::view_state::SearchPanelViewState,
     pub(crate) explorer_menu_target: Option<String>,
+    pub(crate) explorer_menu_anchor: Option<(f32, f32)>,
     pub(crate) editor_context_menu: Option<(f32, f32)>,
     pub(crate) explorer_drag_hover: Option<String>,
     pub(crate) explorer_tree_focused: bool,

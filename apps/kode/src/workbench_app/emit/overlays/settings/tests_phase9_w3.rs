@@ -182,7 +182,6 @@ fn en_and_zh_settings_labels_fit_without_fixed_width_clipping() {
             .dispatch_message(WorkbenchMsg::ToggleSettings)
             .unwrap_or_else(|e| panic!("open: {e}"));
         let body = card.child(2).child(2).child(3);
-        let content = body.child(SCROLL_CONTENT_STEP);
         let slots = session
             .runtime
             .kernel()
@@ -247,41 +246,21 @@ fn en_and_zh_settings_labels_fit_without_fixed_width_clipping() {
             kpui::types::Color::WHITE,
             "footer primary OK button must use crisp white ink"
         );
-        let language_segment = content.child(10).child(11).child(12).child(15);
-        assert_fit_content(&session, language_segment.child(1));
-        assert_fit_content(&session, language_segment.child(2));
-        let language_labels = [
-            tr("settings-ui-language-chinese"),
-            tr("settings-ui-language-english"),
-        ];
-        let all_labels: Vec<String> = slots
-            .iter()
-            .filter_map(|slot| {
-                session
-                    .runtime
-                    .kernel()
-                    .committed_text(session.scopes.overlay, slot)
-                    .map(str::to_owned)
-            })
-            .collect();
-        for label in &language_labels {
-            assert!(
-                all_labels.iter().any(|text| text == label),
-                "UI language segmented option {label} must be emitted intact"
-            );
-        }
-        assert_fit_content(
-            &session,
-            content.child(10).child(11).child(12).child(13).child(1),
+        let language_dropdown = body.child(15);
+        assert!(
+            slots.iter().any(|slot| slot.key == language_dropdown && slot.binding != Slot::NONE_INDEX),
+            "UI language dropdown trigger must be emitted and bound"
         );
-        assert_fit_content(
-            &session,
-            content.child(10).child(11).child(12).child(22).child(1),
+        let expected_locale_label = if locale == LocaleId::ZhCn {
+            tr("settings-ui-language-chinese")
+        } else {
+            tr("settings-ui-language-english")
+        };
+        assert!(
+            slots_text_contains(&session, language_dropdown, &expected_locale_label),
+            "UI language dropdown trigger must show {expected_locale_label}"
         );
-        assert_fit_content(
-            &session,
-            content.child(10).child(11).child(12).child(20).child(1),
-        );
+        assert_fit_content(&session, body.child(13).child(1));
 
         let zh = tr("settings-ui-language-chinese");
         let en = tr("settings-ui-language-english");

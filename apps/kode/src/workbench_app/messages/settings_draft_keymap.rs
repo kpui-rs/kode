@@ -53,6 +53,7 @@ pub(crate) fn reduce(state: &mut WorkbenchState, message: W10Msg) -> bool {
     }
     match message {
         W10Msg::SelectKeymapPreset(index) => {
+            state.shell.settings.open_dropdown = None;
             if let Some(preset) = KeymapPreset::ALL.get(index as usize).copied() {
                 let mut next = current(state);
                 next.preset = preset;

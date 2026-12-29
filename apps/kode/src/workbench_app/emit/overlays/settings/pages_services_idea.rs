@@ -3,12 +3,13 @@
 
 //! Git, language server, terminal, and plugin Settings pages.
 
+use super::dropdown::{SettingsDropdownId, emit_trigger};
 use super::pages_idea::toggle;
-use super::widgets::{info_row, section_card, segmented_selector, setting_row};
+use super::widgets::{info_row, section_card, setting_row};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
-use crate::workbench_app::shell_state::{ConfirmCloseChoice, TerminalShellChoice};
+use crate::workbench_app::shell_state;
 use kpui::prelude::{NodeKey, SlotWriter};
 
 /// Exposes Git integration settings including the live repository-hook opt-in.
@@ -98,24 +99,14 @@ pub(super) fn terminal(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
                 &tr("common-settings-term-shell-title"),
                 &tr("common-settings-term-shell-desc"),
                 |writer| {
-                    let options = [
-                        (
-                            TerminalShellChoice::Pwsh.label(),
-                            s.terminal_shell == TerminalShellChoice::Pwsh,
-                            command_action(context, Command::SettingsShellPwsh),
-                        ),
-                        (
-                            TerminalShellChoice::Cmd.label(),
-                            s.terminal_shell == TerminalShellChoice::Cmd,
-                            command_action(context, Command::SettingsShellCmd),
-                        ),
-                        (
-                            TerminalShellChoice::Sh.label(),
-                            s.terminal_shell == TerminalShellChoice::Sh,
-                            command_action(context, Command::SettingsShellSh),
-                        ),
-                    ];
-                    segmented_selector(writer, context, node.child(12), &options);
+                    emit_trigger(
+                        writer,
+                        context,
+                        node.child(12),
+                        SettingsDropdownId::TerminalShell,
+                        s.terminal_shell.label(),
+                        &tr("common-settings-term-shell-title"),
+                    );
                 },
             );
             setting_row(
@@ -125,27 +116,16 @@ pub(super) fn terminal(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
                 &tr("common-settings-term-close-title"),
                 &tr("common-settings-term-close-desc"),
                 |writer| {
-                    let running = ConfirmCloseChoice::Running.label();
-                    let always = ConfirmCloseChoice::Always.label();
-                    let never = ConfirmCloseChoice::Never.label();
-                    let options = [
-                        (
-                            running.as_str(),
-                            s.confirm_close == ConfirmCloseChoice::Running,
-                            command_action(context, Command::SettingsConfirmRunning),
-                        ),
-                        (
-                            always.as_str(),
-                            s.confirm_close == ConfirmCloseChoice::Always,
-                            command_action(context, Command::SettingsConfirmAlways),
-                        ),
-                        (
-                            never.as_str(),
-                            s.confirm_close == ConfirmCloseChoice::Never,
-                            command_action(context, Command::SettingsConfirmNever),
-                        ),
-                    ];
-                    segmented_selector(writer, context, node.child(14), &options);
+                    let current = s.confirm_close.label();
+                    let _ = shell_state::ConfirmCloseChoice::Running;
+                    emit_trigger(
+                        writer,
+                        context,
+                        node.child(14),
+                        SettingsDropdownId::TerminalCloseConfirm,
+                        &current,
+                        &tr("common-settings-term-close-title"),
+                    );
                 },
             );
         },

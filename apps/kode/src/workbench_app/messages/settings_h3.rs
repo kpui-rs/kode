@@ -39,6 +39,8 @@ pub(crate) enum SettingsH3Action {
     SetWindowBackdrop(u8),
     SetRenderWhitespace(u8),
     SetCursorStyle(u8),
+    SetUiZoom(u8),
+    SetUiFontSize(u8),
 }
 
 impl SettingsH3Action {
@@ -66,6 +68,8 @@ impl SettingsH3Action {
             Self::SetWindowBackdrop(idx) => 0x1400 | (idx as u64),
             Self::SetRenderWhitespace(idx) => 0x1500 | (idx as u64),
             Self::SetCursorStyle(idx) => 0x1510 | (idx as u64),
+            Self::SetUiZoom(idx) => 0x1600 | (idx as u64),
+            Self::SetUiFontSize(idx) => 0x1610 | (idx as u64),
         }
     }
 
@@ -95,6 +99,8 @@ impl SettingsH3Action {
             0x1400 if val < 4 => Some(Self::SetWindowBackdrop(val)),
             0x1500 if val < 3 => Some(Self::SetRenderWhitespace(val)),
             0x1500 if val >= 0x10 && val <= 0x12 => Some(Self::SetCursorStyle(val - 0x10)),
+            0x1600 if val < 6 => Some(Self::SetUiZoom(val)),
+            0x1600 if val >= 0x10 && val < 0x15 => Some(Self::SetUiFontSize(val - 0x10)),
             _ => None,
         }
     }
@@ -135,6 +141,8 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         SettingsH3Action::SetWindowBackdrop(idx) => crate::workbench_app::window_domain::apply_window_backdrop(state, idx),
         SettingsH3Action::SetRenderWhitespace(idx) => super::settings_h3_editor::apply_render_whitespace(state, idx),
         SettingsH3Action::SetCursorStyle(idx) => super::settings_h3_editor::apply_cursor_style(state, idx),
+        SettingsH3Action::SetUiZoom(idx) => super::settings_h3_editor::apply_ui_zoom(state, idx),
+        SettingsH3Action::SetUiFontSize(idx) => super::settings_h3_editor::apply_ui_font_size(state, idx),
         SettingsH3Action::SetLocale(idx) => {
             let locale = if idx == 1 {
                 kode_core::i18n::LocaleId::EnUs

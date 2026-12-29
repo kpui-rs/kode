@@ -31,6 +31,8 @@ pub(crate) const FOCUS_SEARCH: u64 = 0x2310;
 pub(crate) const CLEAR_SEARCH: u64 = 0x2320;
 pub(crate) const CLEAR_KEYMAP_BINDING: u64 = 0x2400;
 pub(crate) const CLEAR_RECORDER_BINDING: u64 = 0x2500;
+pub(crate) const TOGGLE_DROPDOWN: u64 = 0x2600;
+pub(crate) const CLOSE_DROPDOWN: u64 = 0x26FF;
 
 /// Opens the dialog from one authoritative baseline for menu and keyboard entry points.
 pub(crate) fn open(state: &mut WorkbenchState) {
@@ -45,6 +47,7 @@ pub(crate) fn open(state: &mut WorkbenchState) {
     state.shell.settings.font_size_editing = false;
     state.shell.settings.font_size_saved_query.clear();
     state.shell.settings.font_size_show_range = false;
+    state.shell.settings.open_dropdown = None;
     if let Ok(controller) = state.controller.try_borrow() {
         state.shell.settings.lsp_status_label = controller.lsp_status_label();
     }
@@ -71,6 +74,7 @@ pub(crate) fn cancel(state: &mut WorkbenchState) {
     state.shell.settings.font_size_editing = false;
     state.shell.settings.font_size_saved_query.clear();
     state.shell.settings.font_size_show_range = false;
+    state.shell.settings.open_dropdown = None;
     state.shell.settings_open = false;
 }
 
@@ -103,13 +107,18 @@ pub(crate) fn try_reduce_action(
         return Some(Ok(()));
     }
     blur_font_size_field(state);
+    if reduce_dropdown_action(state, raw) {
+        return Some(Ok(()));
+    }
     if reduce_dialog_action(state, raw) || reduce_navigation_action(state, raw) {
+        state.shell.settings.open_dropdown = None;
         return Some(Ok(()));
     }
     let action = SettingsH3Action::decode(raw)?;
     if matches!(action, SettingsH3Action::AbsorbCardClick) {
         return None;
     }
+    state.shell.settings.open_dropdown = None;
     if matches!(
         action,
         SettingsH3Action::OpenJson | SettingsH3Action::OpenInTab
@@ -119,6 +128,26 @@ pub(crate) fn try_reduce_action(
     }
     edit_h3(state, action);
     Some(Ok(()))
+}
+
+/// Opens, toggles, or dismisses the single active Settings dropdown menu.
+fn reduce_dropdown_action(state: &mut WorkbenchState, raw: u64) -> bool {
+    use crate::workbench_app::emit::overlays::settings::dropdown::SettingsDropdownId;
+    if raw == CLOSE_DROPDOWN {
+        state.shell.settings.open_dropdown = None;
+        return true;
+    }
+    if raw & 0xff00 == TOGGLE_DROPDOWN {
+        if let Some(id) = SettingsDropdownId::from_raw((raw & 0xff) as u8) {
+            state.shell.settings.open_dropdown = if state.shell.settings.open_dropdown == Some(id) {
+                None
+            } else {
+                Some(id)
+            };
+        }
+        return true;
+    }
+    false
 }
 
 /// Routes the shared text-input slot between Settings search and the numeric font-size field.

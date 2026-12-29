@@ -80,6 +80,7 @@ fn create_workbench_runtime_with_controller<H: HitTestHostExt>(
     let host = WorkbenchHost::new(host, window_id)
         .with_backend_preference(loaded_settings.v5.render_backend_preference());
     let backend_bridge = host.backend_bridge();
+    let startup_zoom_pct = loaded_settings.v5.ui_scale_pct;
     {
         let mut wb = controller
             .try_borrow_mut()
@@ -97,6 +98,7 @@ fn create_workbench_runtime_with_controller<H: HitTestHostExt>(
         .with_regions(Rc::clone(&scopes_cell), Arc::clone(&emit_counters));
     let mut runtime = AppRuntime::new(app, host)
         .map_err(|error| format!("workbench app registration failed: {error}"))?;
+    runtime.set_user_zoom(f64::from(startup_zoom_pct) / 100.0);
     runtime_recovery::attach(&mut runtime, backend_bridge);
     runtime.register_asset_source(Arc::new(crate::icons::KodeAssetSource));
     let scopes = create_and_subscribe_region_scopes(&mut runtime)?;

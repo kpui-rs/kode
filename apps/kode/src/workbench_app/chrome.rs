@@ -43,6 +43,7 @@ pub(crate) struct EditorFontTier {
 pub(crate) struct ThemeStyleSets {
     presets: Box<[ChromeStyles; 8]>,
     preset_tiers: Box<[[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 8]>,
+    ui_text_tiers: Box<[[text::TextStyles; 5]; 8]>,
 }
 
 impl ThemeStyleSets {
@@ -61,8 +62,22 @@ impl ThemeStyleSets {
     }
 
     /// Selects the active literal token set for any of the 8 built-in Kode presets.
+    #[allow(dead_code, reason = "Retained for callers using default 13px UI typography")]
     pub(crate) fn get_preset(&self, preset: crate::theme::KodeThemeId) -> &ChromeStyles {
         &self.presets[Self::preset_index(preset)]
+    }
+
+    /// Selects the theme preset with UI text scaled to `ui_font_size` (`12..=16 px`).
+    pub(crate) fn get_preset_with_ui_font(
+        &self,
+        preset: crate::theme::KodeThemeId,
+        ui_font_size: u8,
+    ) -> ChromeStyles {
+        let idx = Self::preset_index(preset);
+        let tier = ui_font_size.clamp(12, 16).saturating_sub(12) as usize;
+        let mut styles = self.presets[idx];
+        styles.text = self.ui_text_tiers[idx][tier];
+        styles
     }
 
     /// Selects the pre-registered syntax and gutter tier matching live preset and `editor.fontSize`.
@@ -103,9 +118,12 @@ pub(crate) fn register_styles(
 ) -> Result<ThemeStyleSets, RegisterError> {
     let mut presets = Vec::with_capacity(8);
     let mut preset_tiers = Vec::with_capacity(8);
+    let mut ui_text_tiers = Vec::with_capacity(8);
     for preset in crate::theme::KodeThemeId::ALL {
+        let colors = super::theme::theme_colors_for_preset(preset);
         presets.push(register_theme(setup, preset, font_size)?);
         preset_tiers.push(register_font_tiers(setup, preset)?);
+        ui_text_tiers.push(text::register_ui_tiers(setup, colors, font_size)?);
     }
     let presets: [ChromeStyles; 8] = presets
         .try_into()
@@ -113,9 +131,13 @@ pub(crate) fn register_styles(
     let preset_tiers: [[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 8] = preset_tiers
         .try_into()
         .map_err(|_| RegisterError::RegistryFull)?;
+    let ui_text_tiers: [[text::TextStyles; 5]; 8] = ui_text_tiers
+        .try_into()
+        .map_err(|_| RegisterError::RegistryFull)?;
     Ok(ThemeStyleSets {
         presets: Box::new(presets),
         preset_tiers: Box::new(preset_tiers),
+        ui_text_tiers: Box::new(ui_text_tiers),
     })
 }
 

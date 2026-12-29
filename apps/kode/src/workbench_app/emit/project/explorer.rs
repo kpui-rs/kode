@@ -229,8 +229,6 @@ fn emit_row(
             let node = row_node.child(2);
             // Visual chevron slot only: Winc binds folder expand/collapse to the whole row so
             // clicking chevron, icon, label, or trailing padding toggles cleanly without split targets.
-            // Keep `toggle_dir` acknowledged until Integration Owner removes it from `messages.rs`.
-            let _ = context.routes.toggle_dir;
             writer.begin_container(node, context.styles.shell.controls.header_icon_button);
             if let Ok(geometry) = LayoutOverride::new_checked(
                 TREE_INDENT, ROW_HEIGHT_PX, 0.0, 0.0,

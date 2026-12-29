@@ -97,14 +97,14 @@ pub(super) fn try_reduce_w8(
             state.shell.close_popup();
             state.shell.overflow_zone = None;
             state.shell.w6.tab_menu.close();
-            crate::workbench_app::emit::overlays::explorer_menu::set_menu_anchor(path.as_deref(), anchor);
+            state.shell.w6.explorer_menu_anchor = path.as_ref().and(anchor);
             state.shell.w6.explorer_menu_target = path;
             Ok(None)
         }
         WorkbenchMsg::OpenTabMenu(view_id) => {
             state.shell.close_popup();
             state.shell.overflow_zone = None;
-            crate::workbench_app::emit::overlays::explorer_menu::clear_menu_anchor();
+            state.shell.w6.explorer_menu_anchor = None;
             state.shell.w6.explorer_menu_target = None;
             let (path, group) = state
                 .controller
@@ -146,7 +146,7 @@ pub(super) fn try_reduce_w8(
             state.shell.w6.tab_menu.close();
             state.shell.w6.tabs_ui.cancel_mru_overlay();
             state.shell.w6.tabs_ui.rename = None;
-            crate::workbench_app::emit::overlays::explorer_menu::clear_menu_anchor();
+            state.shell.w6.explorer_menu_anchor = None;
             state.shell.w6.explorer_menu_target = None;
             state.shell.w6.explorer_rename_prompt = None;
             state.shell.w6.explorer_trash_confirm = None;

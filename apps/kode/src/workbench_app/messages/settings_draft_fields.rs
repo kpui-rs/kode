@@ -109,18 +109,41 @@ pub(crate) fn reduce_field(state: &mut WorkbenchState, message: WorkbenchMsg) {
         _ => None,
     };
     if let Some((key, value)) = pair {
+        state.shell.settings.open_dropdown = None;
         edit(&mut state.shell.settings, key, &value);
     }
 }
 
 /// Defers extended settings actions while allowing a reversible theme preview.
 pub(super) fn edit_h3(state: &mut WorkbenchState, action: SettingsH3Action) {
-    let current = state.shell.settings.settings_view().clone_without_session();
-    let pair = match action {
-        SettingsH3Action::SetThemePreset(index) => {
+    if matches!(action, SettingsH3Action::SetThemePreset(_)) {
+        if let SettingsH3Action::SetThemePreset(index) = action {
             preview_theme(state, index);
-            return;
         }
+        return;
+    }
+    if let SettingsH3Action::SetLocale(index) = action {
+        let locale = if index == 1 {
+            kode_core::i18n::LocaleId::EnUs
+        } else {
+            kode_core::i18n::LocaleId::ZhCn
+        };
+        crate::workbench_app::i18n::set_app_locale(locale);
+        state.shell.commit_composer.refresh_placeholder();
+    }
+    let current = state.shell.settings.settings_view().clone_without_session();
+    if let Some((key, value)) = h3_jsonc_pair(&current, action) {
+        state.shell.settings.open_dropdown = None;
+        edit(&mut state.shell.settings, key, &value);
+    }
+}
+
+/// Maps non-theme `SettingsH3Action` variants to `(jsonc_key, json_literal)` pairs.
+fn h3_jsonc_pair(current: &SettingsState, action: SettingsH3Action) -> Option<(&'static str, String)> {
+    let pick = |choices: &[&str], idx: u8, fallback: &str| {
+        format!("\"{}\"", choices.get(idx as usize).unwrap_or(&fallback))
+    };
+    match action {
         SettingsH3Action::ToggleFollowSystemTheme => Some((
             "workbench.followSystemTheme",
             (!current.v5.follow_system_theme).to_string(),
@@ -137,59 +160,26 @@ pub(super) fn edit_h3(state: &mut WorkbenchState, action: SettingsH3Action) {
                 .unwrap_or("Custom Mono");
             Some(("editor.fontFamily", format!("\"{family}\"")))
         }
-        SettingsH3Action::SetRenderBackend(index) => Some((
-            "render.backend",
-            format!(
-                "\"{}\"",
-                ["auto", "gpu", "cpu"]
-                    .get(index as usize)
-                    .unwrap_or(&"auto")
-            ),
-        )),
-        SettingsH3Action::SetLocale(index) => {
-            let locale = if index == 1 {
-                kode_core::i18n::LocaleId::EnUs
-            } else {
-                kode_core::i18n::LocaleId::ZhCn
-            };
-            crate::workbench_app::i18n::set_app_locale(locale);
-            state.shell.commit_composer.refresh_placeholder();
-            Some((
-                "workbench.locale",
-                if index == 1 { "\"en-US\"" } else { "\"zh-CN\"" }.to_owned(),
-            ))
+        SettingsH3Action::SetRenderBackend(i) => Some(("render.backend", pick(&["auto", "gpu", "cpu"], i, "auto"))),
+        SettingsH3Action::SetLocale(i) => Some(("workbench.locale", if i == 1 { "\"en-US\"" } else { "\"zh-CN\"" }.to_owned())),
+        SettingsH3Action::SetIconTheme(i) => Some(("workbench.iconTheme", pick(&["seti", "minimal", "lucide"], i, "seti"))),
+        SettingsH3Action::SetRenderWhitespace(i) => Some(("editor.renderWhitespace", pick(&["none", "selection", "all"], i, "selection"))),
+        SettingsH3Action::SetCursorStyle(i) => Some(("editor.cursorStyle", pick(&["line", "block", "underline"], i, "line"))),
+        SettingsH3Action::SetUiZoom(index) => {
+            let pct = crate::workbench_app::shell_state::UI_ZOOM_PRESETS
+                .get(index as usize)
+                .copied()
+                .unwrap_or(100);
+            Some(("workbench.uiScale", pct.to_string()))
         }
-        SettingsH3Action::SetIconTheme(index) => Some((
-            "workbench.iconTheme",
-            format!(
-                "\"{}\"",
-                ["seti", "minimal", "lucide"]
-                    .get(index as usize)
-                    .unwrap_or(&"seti")
-            ),
-        )),
-        SettingsH3Action::SetRenderWhitespace(index) => Some((
-            "editor.renderWhitespace",
-            format!(
-                "\"{}\"",
-                ["none", "selection", "all"]
-                    .get(index as usize)
-                    .unwrap_or(&"selection")
-            ),
-        )),
-        SettingsH3Action::SetCursorStyle(index) => Some((
-            "editor.cursorStyle",
-            format!(
-                "\"{}\"",
-                ["line", "block", "underline"]
-                    .get(index as usize)
-                    .unwrap_or(&"line")
-            ),
-        )),
+        SettingsH3Action::SetUiFontSize(index) => {
+            let px = crate::workbench_app::shell_state::UI_FONT_SIZE_PRESETS
+                .get(index as usize)
+                .copied()
+                .unwrap_or(crate::workbench_app::shell_state::DEFAULT_UI_FONT_SIZE_PX);
+            Some(("workbench.uiFontSize", px.to_string()))
+        }
         _ => None,
-    };
-    if let Some((key, value)) = pair {
-        edit(&mut state.shell.settings, key, &value);
     }
 }
 

@@ -94,6 +94,7 @@ pub(crate) enum WorkbenchMsg {
     ToggleBottomPanel(PanelId),
     OpenFile(u64),
     OpenLocation(u64),
+    #[cfg_attr(not(test), allow(dead_code, reason = "Message variant exercised by D6/Explorer tests; route removed in K3"))]
     ToggleDir(u64),
     ActivateTab(ViewId),
     CloseTab(ViewId),
@@ -308,7 +309,6 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) open_file: Route<u64>,
     pub(crate) open_location: Route<u64>,
     pub(crate) switch_terminal_session: Route<u64>,
-    pub(crate) toggle_dir: Route<u64>,
     pub(crate) activate_tab: Route<u64>,
     pub(crate) close_tab: Route<u64>,
     pub(crate) tab_rail_action: Route<u64>,
@@ -368,7 +368,6 @@ impl WorkbenchRoutes {
             open_file: setup.route(WorkbenchMsg::OpenFile)?,
             open_location: setup.route(WorkbenchMsg::OpenLocation)?,
             switch_terminal_session: setup.route(WorkbenchMsg::SwitchTerminalSession)?,
-            toggle_dir: setup.route(WorkbenchMsg::ToggleDir)?,
             activate_tab: setup.route(|raw| WorkbenchMsg::ActivateTab(ViewId::new(raw)))?,
             close_tab: setup.route(|raw| WorkbenchMsg::CloseTab(ViewId::new(raw)))?,
             tab_rail_action: setup.route(WorkbenchMsg::TabRailAction)?,

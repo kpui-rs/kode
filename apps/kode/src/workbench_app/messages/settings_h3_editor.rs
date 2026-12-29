@@ -37,6 +37,36 @@ pub(super) fn apply_cursor_style(state: &mut WorkbenchState, idx: u8) -> Result<
     Ok(())
 }
 
+/// Applies `workbench.uiScale` from a `UI_ZOOM_PRESETS` index and persists JSONC.
+pub(super) fn apply_ui_zoom(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
+    let pct = crate::workbench_app::shell_state::UI_ZOOM_PRESETS
+        .get(idx as usize)
+        .copied()
+        .unwrap_or(100);
+    let lit = pct.to_string();
+    state
+        .shell
+        .settings
+        .apply_jsonc_update("workbench.uiScale", &lit)?;
+    state.shell.settings.v5.ui_scale_pct = pct;
+    Ok(())
+}
+
+/// Applies `workbench.uiFontSize` from a `UI_FONT_SIZE_PRESETS` index and persists JSONC.
+pub(super) fn apply_ui_font_size(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
+    let px = crate::workbench_app::shell_state::UI_FONT_SIZE_PRESETS
+        .get(idx as usize)
+        .copied()
+        .unwrap_or(crate::workbench_app::shell_state::DEFAULT_UI_FONT_SIZE_PX);
+    let lit = px.to_string();
+    state
+        .shell
+        .settings
+        .apply_jsonc_update("workbench.uiFontSize", &lit)?;
+    state.shell.settings.v5.ui_font_size = px;
+    Ok(())
+}
+
 /// Writes the active JSONC configuration snapshot to `settings.export.jsonc` beside the config file.
 pub(super) fn export_settings_snapshot(state: &mut WorkbenchState) -> Result<(), String> {
     let bytes = state.shell.settings.jsonc_source.as_bytes();

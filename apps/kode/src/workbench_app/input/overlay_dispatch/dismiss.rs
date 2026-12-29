@@ -84,9 +84,13 @@ fn dismiss_blocking_overlay(state: &mut WorkbenchState, overlay: TopmostOverlay)
 }
 
 /// Dismisses one transient popup, picker, menu, or passive LSP layer.
+#[allow(clippy::too_many_lines, reason = "Exhaustive transient overlay dismiss match")]
 fn dismiss_transient_overlay(state: &mut WorkbenchState, overlay: TopmostOverlay) -> bool {
     match overlay {
         TopmostOverlay::Settings => {
+            if state.shell.settings.open_dropdown.take().is_some() {
+                return true;
+            }
             crate::workbench_app::messages::settings_h3::settings_draft::cancel(state);
             true
         }

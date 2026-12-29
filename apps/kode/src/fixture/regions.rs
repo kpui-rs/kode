@@ -64,10 +64,11 @@ impl<H: HitTestHostExt> WorkbenchSession<H> {
             .map_err(|error| format!("workbench first frame failed: {error}"))
     }
 
-    /// Applies the active theme palette and rebuilds only when the palette actually changed.
+    /// Applies the active theme palette and user zoom, rebuilding only when changed.
     pub(crate) fn sync_palette(&mut self) -> Result<(), String> {
+        let zoom_changed = self.sync_user_zoom()?;
         let palette = self.current_palette()?;
-        if self.last_palette.as_ref() == Some(&palette) {
+        if !zoom_changed && self.last_palette.as_ref() == Some(&palette) {
             return Ok(());
         }
         self.runtime.set_palette(palette.clone());
@@ -76,6 +77,22 @@ impl<H: HitTestHostExt> WorkbenchSession<H> {
             .rebuild_frame()
             .map_err(|error| format!("workbench palette frame failed: {error}"))?;
         Ok(())
+    }
+
+    /// Synchronizes `workbench.uiScale` with `kpui::AppRuntime::set_user_zoom`.
+    pub(crate) fn sync_user_zoom(&mut self) -> Result<bool, String> {
+        let target = {
+            let st = self
+                .runtime
+                .state()
+                .map_err(|error| format!("workbench state read failed: {error}"))?;
+            f64::from(st.0.shell.settings.v5.ui_scale_pct) / 100.0
+        };
+        if (self.runtime.user_zoom() - target).abs() < 1e-6 {
+            return Ok(false);
+        }
+        self.runtime.set_user_zoom(target);
+        Ok(true)
     }
 
     fn current_palette(&self) -> Result<Palette, String> {
