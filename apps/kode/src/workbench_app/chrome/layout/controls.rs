@@ -284,7 +284,8 @@ fn register_overlays(
                 padding(18.0),
                 AlignItems::Stretch,
             )
-            .with_gap(sp.s12()),
+            .with_gap(sp.s12())
+            .with_overflow(kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip)),
             colors.popup,
             colors.text_body,
             fs.base(),
@@ -434,7 +435,8 @@ fn anchored_menu_card(
             AlignItems::Stretch,
         )
         .with_gap(TIGHT_GAP)
-        .with_margin(Edges::new(Px(top_px), Px(0.0), Px(0.0), Px(left_px))),
+        .with_margin(Edges::new(Px(top_px), Px(0.0), Px(0.0), Px(left_px)))
+        .with_overflow(kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip)),
         colors.popup,
         colors.text_body,
         fs.sm(),

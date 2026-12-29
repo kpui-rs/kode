@@ -385,7 +385,6 @@ fn hydrate_from_json(settings: &mut SettingsState, root: &kode_core::workbench::
     if let Some(v) = root.get("editor.lineNumbers").and_then(|v| v.as_bool()) {
         settings.line_numbers = v;
     }
-    // Legacy "editor.minimap" keys in existing user configs are silently ignored.
     if let Some(v) = root.get("files.autoSave").and_then(|v| v.as_bool()) {
         settings.auto_save = v;
     }

@@ -10,10 +10,10 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::{Color, Corners, StateMask, WindowControlArea};
 
-use super::super::tokens::{self, CONTROL_GAP, FONT_STATUS, FONT_TITLE, PANEL_INSET};
+use super::super::tokens::{self, CONTROL_GAP, FONT_TITLE};
 use super::super::{column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use super::FrameStyles;
-use crate::workbench_app::geometry::{RADIUS_ROW, STATUS_HEIGHT, STRIPE_BTN, STRIPE_W, TOP_BAR};
+use crate::workbench_app::geometry::{RADIUS_ROW, STRIPE_BTN, STRIPE_W, TOP_BAR};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
@@ -36,7 +36,7 @@ pub(crate) fn register(
 ) -> Result<FrameStyles, RegisterError> {
     let (root_stack, root, workbench, topbar, topbar_group, fit_row, body) =
         register_core(setup, colors)?;
-    let (stripe, stripe_zone, stripe_button, stripe_button_active, stripe_icon, statusbar, spacer) =
+    let (stripe, stripe_zone, stripe_button, stripe_button_active, stripe_icon, spacer) =
         register_stripes(setup, colors)?;
     let topbar_pill = register_topbar_pill(setup, colors)?;
     let (topbar_leading, topbar_menu_bar, topbar_menu, topbar_menu_active) =
@@ -57,7 +57,7 @@ pub(crate) fn register(
         root_stack, root, workbench, topbar, topbar_leading, topbar_menu_bar, topbar_menu,
         topbar_menu_active, topbar_drag_space, topbar_group, topbar_caption_group, topbar_divider,
         topbar_pill, fit_row, body, stripe, stripe_zone, stripe_button, stripe_button_active,
-        stripe_icon, statusbar, spacer, mounts,
+        stripe_icon, spacer, mounts,
     })
 }
 
@@ -320,12 +320,11 @@ fn register_core(
     ))
 }
 
-/// Registers both 40px stripes, 30px hit targets, and the 24px statusbar.
+/// Registers both 40px stripes and 30px hit targets.
 fn register_stripes(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<StyleTuple7, RegisterError> {
-    let sp = tokens::spacing();
+) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
     let fs = tokens::font_scale();
     // One inheriting ink style keeps active/inactive icons sized to `STRIPE_ICON_PX` and inherits the
     // button's theme-correct foreground, fixing the Wave 2 light-on-light active icon.
@@ -355,21 +354,6 @@ fn register_stripes(
         stripe_button_style(setup, colors, false)?,
         stripe_button_style(setup, colors, true)?,
         stripe_icon,
-        surface_with_border(
-            setup,
-            row(
-                grow(),
-                fixed(STATUS_HEIGHT),
-                Edges::new(Px(0.0), PANEL_INSET, Px(0.0), PANEL_INSET),
-                AlignItems::Center,
-            )
-            .with_gap(sp.s6()),
-            colors.frame,
-            colors.text_muted,
-            FONT_STATUS,
-            Edges::new(tokens::DIVIDER_PX, Px(0.0), Px(0.0), Px(0.0)),
-            colors.divider,
-        )?,
         intern(
             setup,
             StyleEntry::new().with_layout(LayoutStyle::new().with_width(grow_min_zero())),

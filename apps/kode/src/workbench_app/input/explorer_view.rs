@@ -6,7 +6,6 @@
 use crate::explorer::scroll_anchor::ExplorerScrollAnchor;
 use crate::theme::metrics::TREE_ROW;
 use crate::workbench_app::messages::WorkbenchState;
-use crate::workbench_app::shell_state::DrawerMode;
 
 /// Routes Explorer keys through the full projection while the tree owns keyboard focus.
 pub(crate) fn handle_key(state: &mut WorkbenchState, vk: u32, modifiers: u16) -> Option<bool> {
@@ -128,9 +127,6 @@ pub(crate) fn reconcile(state: &mut WorkbenchState) -> bool {
     let drawer = state
         .shell
         .drawer_mode_with_diff(state.shell.viewport_height, diff);
-    if drawer == DrawerMode::FullBody {
-        return false;
-    }
     let visible = crate::explorer::viewport::visible_rows(
         controller.pane_heights(),
         state.shell.viewport_height,

@@ -64,11 +64,6 @@ pub(crate) struct FrameStyles {
     pub(crate) stripe_button_active: StyleId,
     /// Inheriting ink style sized to `STRIPE_ICON_PX` so active/inactive stripe icons stay crisp and high-contrast.
     pub(crate) stripe_icon: StyleId,
-    #[allow(
-        dead_code,
-        reason = "Legacy frame statusbar style slot kept in FrameStyles alongside StatusbarStyles."
-    )]
-    pub(crate) statusbar: StyleId,
     pub(crate) spacer: StyleId,
     pub(crate) mounts: MountStyles,
 }

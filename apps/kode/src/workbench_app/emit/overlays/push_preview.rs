@@ -10,9 +10,23 @@ use kpui::prelude::SlotWriter;
 use crate::workbench_app::emit::common::{RenderContext, command_action, key, text_button};
 use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
 use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::input::splitters::layout_override_fixed_w;
 use crate::workbench_app::messages::Command;
 
 const MAX_VISIBLE_COMMITS: usize = 12;
+const PUSH_PREVIEW_WIDTH_PX: f32 = 520.0;
+const MAX_MAPPING_CHARS: usize = 56;
+const MAX_COMMIT_LINE_CHARS: usize = 64;
+
+/// Truncates a single display line cleanly on Unicode scalar boundaries.
+fn truncate_line(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars || max_chars == 0 {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
 
 /// Emits the Multi-Repo Push Preview dialog when `shell.push_preview_open` is active.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -22,6 +36,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let root = key("kode/overlay/push-preview");
     let previews = context.shell.outgoing_push_previews.as_slice();
     let summary = summarize_push_previews(previews);
+    let width = PUSH_PREVIEW_WIDTH_PX.min((context.viewport.width.0 - 32.0).max(300.0));
     writer.begin_container(root, context.styles.shell.controls.popup_scrim);
     writer.on_click(
         context
@@ -30,15 +45,18 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             .bind(CommitE2Msg::ClosePushPreview.encode()),
     );
     let card = root.child(1);
-    writer.container(card, context.styles.shell.dock.commit_footer, |writer| {
-        // Absorb clicks on the card body so they never fall through to the dismiss scrim.
-        writer.on_click(command_action(context, Command::Noop));
-        let title = tr("common-push-preview-title");
-        writer.text_styled(card.child(1), context.styles.text.title, &title);
-        emit_repo_list(writer, context, card.child(10), previews);
-        emit_error_block(writer, context, card.child(40));
-        emit_footer(writer, context, card.child(90), summary.total_commits);
-    });
+    writer.begin_container(card, context.styles.shell.dock.commit_footer);
+    if let Some(ov) = layout_override_fixed_w(width) {
+        writer.set_layout_override(ov);
+    }
+    // Absorb clicks on the card body so they never fall through to the dismiss scrim.
+    writer.on_click(command_action(context, Command::Noop));
+    let title = tr("common-push-preview-title");
+    writer.text_styled(card.child(1), context.styles.text.title, &title);
+    emit_repo_list(writer, context, card.child(10), previews);
+    emit_error_block(writer, context, card.child(40));
+    emit_footer(writer, context, card.child(90), summary.total_commits);
+    writer.end();
     writer.end();
 }
 
@@ -56,17 +74,20 @@ fn emit_repo_list(
     }
     for (idx, repo) in previews.iter().enumerate() {
         let row = list_node.child(10 + idx as u64);
-        let mapping = if repo.needs_set_upstream {
-            format!(
-                "{} -> {}/{} ({})",
-                repo.local_branch, repo.remote, repo.remote_branch, "-u"
-            )
-        } else {
-            format!(
-                "{} -> {}/{}",
-                repo.local_branch, repo.remote, repo.remote_branch
-            )
-        };
+        let mapping = truncate_line(
+            &if repo.needs_set_upstream {
+                format!(
+                    "{} -> {}/{} ({})",
+                    repo.local_branch, repo.remote, repo.remote_branch, "-u"
+                )
+            } else {
+                format!(
+                    "{} -> {}/{}",
+                    repo.local_branch, repo.remote, repo.remote_branch
+                )
+            },
+            MAX_MAPPING_CHARS,
+        );
         writer.container(row, context.styles.shell.dock.tree_row, |writer| {
             writer.text_styled(row.child(1), context.styles.text.body, &mapping);
             if repo.needs_set_upstream {
@@ -85,7 +106,10 @@ fn emit_repo_list(
         }
         let visible = repo.commits.iter().take(MAX_VISIBLE_COMMITS).enumerate();
         for (commit_idx, commit) in visible {
-            let line = format!("{} {}", commit.short_oid, commit.subject);
+            let line = truncate_line(
+                &format!("{} {}", commit.short_oid, commit.subject),
+                MAX_COMMIT_LINE_CHARS,
+            );
             writer.text_styled(
                 row.child(10 + commit_idx as u64),
                 context.styles.text.body,
@@ -120,7 +144,7 @@ fn emit_error_block(
                     text_button(
                         writer,
                         node.child(3),
-                        context.styles.shell.controls.button_for(retry_label, true),
+                        context.styles.shell.settings.footer_primary,
                         retry_label,
                         context.styles.text.white,
                         command_action(context, Command::RetryPendingPush),
@@ -130,11 +154,7 @@ fn emit_error_block(
                 text_button(
                     writer,
                     node.child(4),
-                    context
-                        .styles
-                        .shell
-                        .controls
-                        .button_for(&terminal_label, false),
+                    context.styles.shell.settings.footer_secondary,
                     &terminal_label,
                     context.styles.text.body,
                     command_action(context, Command::FocusTerminal),
@@ -158,7 +178,7 @@ fn emit_footer(
         text_button(
             writer,
             node.child(1),
-            context.styles.shell.controls.button_for(&cancel_lbl, false),
+            context.styles.shell.settings.footer_secondary,
             &cancel_lbl,
             context.styles.text.body,
             context
@@ -174,7 +194,7 @@ fn emit_footer(
             text_button(
                 writer,
                 node.child(2),
-                context.styles.shell.controls.button_for(&push_label, true),
+                context.styles.shell.settings.footer_primary,
                 &push_label,
                 context.styles.text.white,
                 command_action(context, Command::CommitAndPush),

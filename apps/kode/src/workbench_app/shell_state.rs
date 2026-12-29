@@ -376,19 +376,15 @@ impl ShellState {
         );
         let drawer = self.drawer_mode_with_diff(self.viewport_height, diff_toolbar);
         match placement.zone.dock_area() {
-            DockArea::Left => {
-                docks.left && self.left.active == panel && drawer != DrawerMode::FullBody
-            }
-            DockArea::Right => {
-                docks.right && self.right.active == panel && drawer != DrawerMode::FullBody
-            }
+            DockArea::Left => docks.left && self.left.active == panel,
+            DockArea::Right => docks.right && self.right.active == panel,
             DockArea::Bottom => drawer != DrawerMode::Hidden && self.bottom.active == panel,
         }
     }
 
-    /// Returns whether the center editor surface is currently visible (not hidden by `FullBody`).
-    pub(crate) fn is_editor_effectively_visible(&self, diff_toolbar: bool) -> bool {
-        self.drawer_mode_with_diff(self.viewport_height, diff_toolbar) != DrawerMode::FullBody
+    /// Returns whether the center editor surface is currently visible.
+    pub(crate) const fn is_editor_effectively_visible(&self, _diff_toolbar: bool) -> bool {
+        true
     }
 
     /// Derives the authoritative center surface matching `emit/editor.rs` paint precedence.

@@ -156,7 +156,7 @@ pub(crate) fn emit_modal_dialog(
         text_button(
             writer,
             footer.child(1),
-            context.styles.shell.controls.button_for(cancel, false),
+            context.styles.shell.settings.footer_secondary,
             cancel,
             context.styles.text.body,
             on_cancel,
@@ -164,7 +164,7 @@ pub(crate) fn emit_modal_dialog(
         text_button(
             writer,
             footer.child(2),
-            context.styles.shell.controls.button_for(confirm, true),
+            context.styles.shell.settings.footer_primary,
             confirm,
             context.styles.text.white,
             on_confirm,

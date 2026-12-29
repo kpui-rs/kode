@@ -42,31 +42,20 @@ pub(crate) fn emit_root_shell(
         left: context.left_visible,
         right: context.right_visible,
     };
-    let full_bottom = context.drawer == DrawerMode::FullBody;
     writer.container(key("kode/root-stack"), styles.frame.root_stack, |writer| {
         writer.container(key("kode/root"), styles.frame.root, |writer| {
             writer.sub_scope_styled(key("kode/mount/topbar"), mounts.topbar, scopes.topbar);
             writer.container(key("kode/body"), styles.frame.body, |writer| {
                 stripes::emit_left(writer, &context);
                 writer.container(key("kode/workbench"), styles.frame.workbench, |writer| {
-                    let upper_style = if full_bottom {
-                        mounts.hidden
-                    } else {
-                        styles.editor.area
-                    };
-                    writer.container(key("kode/upper-row"), upper_style, |writer| {
-                        emit_left_mount(writer, &context, scopes, vis, full_bottom);
-                        let editor_style = if full_bottom {
-                            mounts.hidden
-                        } else {
-                            mounts.editor
-                        };
+                    writer.container(key("kode/upper-row"), styles.editor.area, |writer| {
+                        emit_left_mount(writer, &context, scopes, vis);
                         writer.sub_scope_styled(
                             key("kode/mount/editor"),
-                            editor_style,
+                            mounts.editor,
                             scopes.editor,
                         );
-                        emit_right_mount(writer, &context, scopes, vis, full_bottom);
+                        emit_right_mount(writer, &context, scopes, vis);
                     });
                     emit_bottom_mount(writer, &context, scopes);
                 });
@@ -84,10 +73,9 @@ fn emit_left_mount(
     context: &RenderContext<'_>,
     scopes: RegionScopes,
     vis: SideDockVisibility,
-    full_bottom: bool,
 ) {
     let mounts = &context.styles.shell.frame.mounts;
-    if context.left_visible && !full_bottom {
+    if context.left_visible {
         let eff_w = context.w10.map_or(
             crate::workbench_app::geometry::LEFT_DOCK,
             |w10| w10.layout_prefs.effective_left_width(context.viewport.width.0, vis),
@@ -112,10 +100,9 @@ fn emit_right_mount(
     context: &RenderContext<'_>,
     scopes: RegionScopes,
     vis: SideDockVisibility,
-    full_bottom: bool,
 ) {
     let mounts = &context.styles.shell.frame.mounts;
-    if context.right_visible && !full_bottom {
+    if context.right_visible {
         project::emit_vertical_splitter(
             writer,
             context,
@@ -134,7 +121,7 @@ fn emit_right_mount(
     }
 }
 
-/// Mounts `REGION_BOTTOM` in `Split`, `FullBody`, or collapsed `Hidden` mode.
+/// Mounts `REGION_BOTTOM` in `Split` or collapsed `Hidden` mode.
 fn emit_bottom_mount(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -165,9 +152,6 @@ fn emit_bottom_mount(
             {
                 writer.set_layout_override(ov);
             }
-        }
-        DrawerMode::FullBody => {
-            writer.sub_scope_styled(key("kode/mount/bottom"), mounts.bottom_full, scopes.bottom);
         }
     }
 }

@@ -237,7 +237,7 @@ impl KodeWorkbench {
         filter: Option<&str>,
         anchor: Option<&crate::explorer::scroll_anchor::ExplorerScrollAnchor>,
     ) -> (Vec<crate::explorer::ExplorerRow>, usize, usize, f32) {
-        if !self.explorer.is_mounted() || drawer == DrawerMode::FullBody {
+        if !self.explorer.is_mounted() {
             return (Vec::new(), 0, 0, 0.0);
         }
         let visible_rows = crate::explorer::viewport::visible_rows(

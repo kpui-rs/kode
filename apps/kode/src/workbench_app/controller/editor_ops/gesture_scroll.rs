@@ -114,11 +114,7 @@ impl KodeWorkbench {
 
     /// Constructs a `ScrollController` synchronized to the active view's unified scroll value.
     #[must_use]
-    pub(crate) fn active_scroll_controller(
-        &self,
-        _legacy_sub_line_px: f64,
-        visible_lines: u64,
-    ) -> ScrollController {
+    pub(crate) fn active_scroll_controller(&self, visible_lines: u64) -> ScrollController {
         let metrics = self.editor_scroll_metrics(visible_lines, 0.0);
         let view = self.active_view_state();
         let top_px =
@@ -160,7 +156,7 @@ impl KodeWorkbench {
 
     /// Smoothly scrolls the active view by an `f64` pixel delta (wheel / precision touchpad).
     pub(crate) fn scroll_active_by_px(&mut self, dy_px: f64, visible_lines: u64) -> (bool, f64) {
-        let mut ctrl = self.active_scroll_controller(0.0, visible_lines);
+        let mut ctrl = self.active_scroll_controller(visible_lines);
         ctrl.scroll_by(0.0, dy_px);
         self.scroll_active_to_top_px(ctrl.scroll_top_px(), visible_lines, 0.0)
     }
@@ -176,7 +172,7 @@ impl KodeWorkbench {
             return (false, self.active_view_state().scroll_sub_line_px);
         }
         let row_h = f64::from(self.editor_row_height_px());
-        let mut ctrl = self.active_scroll_controller(0.0, visible_lines);
+        let mut ctrl = self.active_scroll_controller(visible_lines);
         ctrl.scroll_by(0.0, delta_lines * row_h);
         self.scroll_active_to_top_px(ctrl.scroll_top_px(), visible_lines, 0.0)
     }

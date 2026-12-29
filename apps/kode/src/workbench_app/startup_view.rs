@@ -29,7 +29,8 @@ pub(crate) enum StartupViewMode {
 }
 
 impl StartupViewMode {
-    /// Ordered modes rendered by the Welcome Quick Setup selector.
+    /// Ordered startup view modes exercised by unit tests.
+    #[cfg(test)]
     pub(crate) const ALL: [Self; 3] = [Self::StartPage, Self::NewFile, Self::Terminal];
 
     /// Parses a JSONC string value, safely falling back to [`Self::StartPage`].

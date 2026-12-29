@@ -68,7 +68,6 @@ cmd-editor-toggle-preview = 切换预览视图
 cmd-editor-close-preview = 关闭预览视图
 cmd-view-word-wrap = 切换自动换行
 cmd-view-line-numbers = 切换行号显示
-cmd-view-minimap = 切换缩略图
 cmd-view-auto-save = 切换自动保存
 cmd-view-font-inc = 增大编辑器字号
 cmd-view-font-dec = 减小编辑器字号
