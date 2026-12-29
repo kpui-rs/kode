@@ -161,11 +161,7 @@ impl TerminalSlot {
                     },
                     |(_, l, _)| l,
                 );
-            self.pending_close = Some(PendingCloseConfirm {
-                session_id: id,
-                label,
-                has_foreground_child: has_child,
-            });
+            self.pending_close = Some(PendingCloseConfirm::new(id, label, has_child));
             return false;
         }
         self.close_session(id)
@@ -192,9 +188,22 @@ impl TerminalSlot {
         self.pending_close.take().is_some()
     }
 
+    /// Toggles default keyboard focus between `Cancel` (safe default) and `Close`.
+    pub(crate) fn toggle_pending_close_focus(&mut self) -> Option<bool> {
+        let pending = self.pending_close.as_mut()?;
+        pending.focus_cancel = !pending.focus_cancel;
+        Some(pending.focus_cancel)
+    }
+
     /// Returns the currently pending per-tab close confirmation, if any.
     pub(crate) const fn pending_close(&self) -> Option<&PendingCloseConfirm> {
         self.pending_close.as_ref()
+    }
+
+    /// Returns whether `id` is still alive in the terminal manager.
+    #[cfg(test)]
+    pub(crate) fn has_session(&self, id: TerminalSessionId) -> bool {
+        self.manager.summary(id).is_some()
     }
 
     /// Returns a cloned snapshot of any pending multiline paste confirmation modal.

@@ -223,7 +223,9 @@ pub(crate) fn emit_sticky_headers(
     writer.container(root, context.editor_font_tier.sticky_root, |writer| {
         for (idx, header) in headers.iter().enumerate() {
             let row_node = root.child(idx as u64 + 1);
-            writer.begin_container(row_node, context.editor_font_tier.row_active);
+            // Use the transparent row style so `sticky_root`'s elevated surface shows cleanly
+            // without mimicking the active caret line highlight.
+            writer.begin_container(row_node, context.editor_font_tier.row);
             writer.on_click(context.routes.jump_to_line.bind(header.line));
             writer.begin_container(row_node.child(1), context.editor_font_tier.gutter);
             if let Some(over) = layout_override_fixed_w(gutter_w) {
@@ -256,6 +258,9 @@ pub(crate) fn emit_sticky_headers(
             );
             writer.end();
         }
+        // Crisp 1px separator beneath pinned scope rows so they never blend into scrolled lines.
+        writer.begin_container(root.child(99), context.styles.splitters.horizontal_line);
+        writer.end();
     });
 }
 

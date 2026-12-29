@@ -8,7 +8,7 @@
 
 use std::cell::RefCell;
 
-use crate::workbench_app::model::EditorLineView;
+use crate::workbench_app::model::{EditorLineView, SyntaxKind, SyntaxSpanView};
 
 /// Maximum byte length of an identifier tracked for automatic word occurrence highlighting.
 pub(crate) const MAX_WORD_HIGHLIGHT_BYTES: usize = 128;
@@ -23,11 +23,38 @@ pub(crate) fn is_word_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
 
-/// Extracts the identifier word touching `byte_offset` inside `line_text`, if any.
-///
-/// Rejects single-byte ASCII letters/digits to avoid noisy highlights while typing short tokens,
-/// while allowing 1+ char non-ASCII (CJK) identifiers and 2+ byte ASCII words.
-pub(crate) fn word_under_caret_in_line(line_text: &str, byte_offset: usize) -> Option<&str> {
+/// Returns `true` for syntax categories excluded from automatic identifier occurrence highlights.
+#[inline]
+pub(crate) const fn is_excluded_highlight_span(kind: SyntaxKind) -> bool {
+    matches!(
+        kind,
+        SyntaxKind::Keyword
+            | SyntaxKind::Comment
+            | SyntaxKind::String
+            | SyntaxKind::Number
+            | SyntaxKind::MarkdownCode
+    )
+}
+
+/// Returns `true` when `[start_byte, end_byte)` does not overlap a keyword, comment, or literal.
+#[inline]
+pub(crate) fn range_is_identifier_in_spans(
+    spans: &[SyntaxSpanView],
+    start_byte: usize,
+    end_byte: usize,
+) -> bool {
+    let s = start_byte as u32;
+    let e = end_byte as u32;
+    !spans.iter().any(|span| {
+        is_excluded_highlight_span(span.kind) && span.start_byte < e && span.end_byte > s
+    })
+}
+
+/// Returns the active identifier word byte range `(word, start, end)` touching `byte_offset`.
+fn word_range_under_caret_in_line(
+    line_text: &str,
+    byte_offset: usize,
+) -> Option<(&str, usize, usize)> {
     if line_text.is_empty() || line_text.len() > MAX_LINE_SCAN_BYTES {
         return None;
     }
@@ -65,17 +92,33 @@ pub(crate) fn word_under_caret_in_line(line_text: &str, byte_offset: usize) -> O
     let word = line_text.get(start..end)?;
     let byte_len = word.len();
     let eligible = if word.is_ascii() { byte_len >= 2 } else { !word.is_empty() };
-    (eligible && byte_len <= MAX_WORD_HIGHLIGHT_BYTES).then_some(word)
+    (eligible && byte_len <= MAX_WORD_HIGHLIGHT_BYTES).then_some((word, start, end))
+}
+
+/// Extracts the identifier word touching `byte_offset` inside `line_text`, if any.
+///
+/// Rejects single-byte ASCII letters/digits to avoid noisy highlights while typing short tokens,
+/// while allowing 1+ char non-ASCII (CJK) identifiers and 2+ byte ASCII words.
+#[cfg(test)]
+pub(crate) fn word_under_caret_in_line(line_text: &str, byte_offset: usize) -> Option<&str> {
+    word_range_under_caret_in_line(line_text, byte_offset).map(|(w, _, _)| w)
 }
 
 /// Returns the active identifier word under the primary caret on `cursor_line`, if any.
+///
+/// Excludes language keywords, comments, string/number literals, and Markdown code spans so
+/// placing the caret on e.g. `package` never lights up keywords or Javadoc prose.
 pub(crate) fn active_word_under_caret(
     lines: &[EditorLineView],
     cursor_line: u64,
 ) -> Option<String> {
     let line = lines.iter().find(|l| l.number == cursor_line)?;
     let cursor = line.cursor_in_slice?;
-    word_under_caret_in_line(&line.text, cursor).map(str::to_owned)
+    let (word, start, end) = word_range_under_caret_in_line(&line.text, cursor)?;
+    if !range_is_identifier_in_spans(&line.spans, start, end) {
+        return None;
+    }
+    Some(word.to_owned())
 }
 
 /// Cached resolution for one emitted frame so `emit_line` avoids `O(visible_lines^2)` rescans.
@@ -86,6 +129,7 @@ struct CachedCaretWord {
     cursor_line: u64,
     cursor_col: u64,
     cursor_line_hash: u64,
+    cursor_spans_hash: u64,
     first_line_num: u64,
     last_line_num: u64,
     selection: Option<(u64, u64)>,
@@ -128,6 +172,18 @@ pub(crate) fn resolve_caret_word_for_emission(
         .binary_search_by_key(&cursor_line, |l| l.number)
         .ok()
         .map_or(0, |idx| fnv1a_str(&lines[idx].text));
+    // Include syntax-span state so async lexing immediately clears cached keyword highlights.
+    let cursor_spans_hash = lines
+        .binary_search_by_key(&cursor_line, |l| l.number)
+        .ok()
+        .map_or(0, |idx| {
+            lines[idx].spans.iter().fold(0_u64, |acc, s| {
+                acc.wrapping_mul(0x0100_0000_01B3)
+                    ^ u64::from(s.start_byte)
+                    ^ (u64::from(s.end_byte) << 16)
+                    ^ (s.kind as u64)
+            })
+        });
     let find_open = context.shell.w6.find_replace.open;
     let find_query_hash = if find_open {
         fnv1a_str(&context.shell.w6.find_replace.query)
@@ -143,6 +199,7 @@ pub(crate) fn resolve_caret_word_for_emission(
             && entry.cursor_line == cursor_line
             && entry.cursor_col == cursor_col
             && entry.cursor_line_hash == cursor_line_hash
+            && entry.cursor_spans_hash == cursor_spans_hash
             && entry.first_line_num == first_line_num
             && entry.last_line_num == last_line_num
             && entry.selection == selection
@@ -161,6 +218,7 @@ pub(crate) fn resolve_caret_word_for_emission(
             cursor_line,
             cursor_col,
             cursor_line_hash,
+            cursor_spans_hash,
             first_line_num,
             last_line_num,
             selection,
@@ -197,6 +255,9 @@ fn resolve_caret_word_uncached(
         if selected.is_ascii() && selected.len() < 2 {
             return None;
         }
+        if !range_is_identifier_in_spans(&line.spans, local_s, local_e) {
+            return None;
+        }
         selected.to_owned()
     } else {
         active_word_under_caret(&context.view.editor_lines, context.view.cursor_line)?
@@ -220,12 +281,40 @@ pub(crate) fn has_multiple_visible_occurrences(
 ) -> bool {
     let mut total = 0_usize;
     for line in lines {
-        total += find_visible_word_occurrences(&line.text, target, 2 - total).len();
+        total += find_visible_identifier_occurrences_in_slice(
+            &line.text,
+            &line.spans,
+            0,
+            target,
+            2 - total,
+        )
+        .len();
         if total >= 2 {
             return true;
         }
     }
     false
+}
+
+/// Finds whole-word identifier occurrences inside a clipped line slice, excluding keywords,
+/// comments, string literals, number literals, and Markdown code spans.
+pub(crate) fn find_visible_identifier_occurrences_in_slice(
+    slice_text: &str,
+    line_spans: &[SyntaxSpanView],
+    local_byte_start: usize,
+    target: &str,
+    max_matches: usize,
+) -> Vec<(usize, usize)> {
+    find_visible_word_occurrences(slice_text, target, max_matches)
+        .into_iter()
+        .filter(|&(s, e)| {
+            range_is_identifier_in_spans(
+                line_spans,
+                local_byte_start.saturating_add(s),
+                local_byte_start.saturating_add(e),
+            )
+        })
+        .collect()
 }
 
 /// Finds whole-word byte ranges equal to `target` inside one visible line slice.
@@ -316,5 +405,59 @@ mod tests {
         let repeated = vec![mk(1, "let alpha = 1;"), mk(2, "let beta = alpha + 2;")];
         assert!(has_multiple_visible_occurrences(&repeated, "alpha"));
         assert!(!has_multiple_visible_occurrences(&repeated, "beta"));
+    }
+
+    #[test]
+    fn excludes_keywords_comments_and_strings_from_word_highlight() {
+        let pkg_line = EditorLineView {
+            number: 1,
+            text: "package com.example.visual;".to_owned(),
+            spans: vec![SyntaxSpanView {
+                start_byte: 0,
+                end_byte: 7,
+                kind: SyntaxKind::Keyword,
+            }],
+            cursor_in_slice: Some(2),
+            slice_start_byte: 0,
+            slice_start_col: 0,
+            slice_applied: false,
+        };
+        let doc_line = EditorLineView {
+            number: 14,
+            text: " * typical DTO: package, imports, Javadoc".to_owned(),
+            spans: vec![SyntaxSpanView {
+                start_byte: 0,
+                end_byte: 41,
+                kind: SyntaxKind::Comment,
+            }],
+            cursor_in_slice: None,
+            slice_start_byte: 0,
+            slice_start_col: 0,
+            slice_applied: false,
+        };
+        let lines = vec![pkg_line, doc_line.clone()];
+        assert_eq!(active_word_under_caret(&lines, 1), None);
+        assert!(!has_multiple_visible_occurrences(&lines, "package"));
+        assert!(
+            find_visible_identifier_occurrences_in_slice(
+                &doc_line.text,
+                &doc_line.spans,
+                0,
+                "package",
+                16,
+            )
+            .is_empty()
+        );
+
+        let mixed = "let alpha = \"alpha\"; // alpha";
+        let str_s = mixed.find("\"alpha\"").unwrap_or(0);
+        let cmt_s = mixed.find("// alpha").unwrap_or(0);
+        let spans = vec![
+            SyntaxSpanView { start_byte: 0, end_byte: 3, kind: SyntaxKind::Keyword },
+            SyntaxSpanView { start_byte: str_s as u32, end_byte: (str_s + 7) as u32, kind: SyntaxKind::String },
+            SyntaxSpanView { start_byte: cmt_s as u32, end_byte: mixed.len() as u32, kind: SyntaxKind::Comment },
+        ];
+        let hits = find_visible_identifier_occurrences_in_slice(mixed, &spans, 0, "alpha", 16);
+        assert_eq!(hits, vec![(4, 9)]);
     }
 }

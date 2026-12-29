@@ -14,8 +14,9 @@
 pub(crate) const DEFAULT_RULER_COLUMN: usize = 80;
 /// Base gutter width fallback when `cell_width_px` is invalid or non-positive.
 pub(crate) const GUTTER_BASE_WIDTH_PX: f32 = 61.0;
-/// Fixed horizontal space reserved for fold chevron (`16px`), Git bar (`7px`), and inset (`12px`).
-pub(crate) const GUTTER_CHROME_WIDTH_PX: f32 = 16.0 + 7.0 + 12.0;
+/// Fixed horizontal space reserved for fold chevron (`16px`), Git bar (`7px`), two `6px` gaps,
+/// and right inset (`12px`) so line numbers never touch or crowd fold chevrons.
+pub(crate) const GUTTER_CHROME_WIDTH_PX: f32 = 16.0 + 7.0 + 24.0;
 
 /// Returns the line-number gutter width for `total_lines` and the measured cell width.
 ///

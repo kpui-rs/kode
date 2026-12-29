@@ -241,6 +241,7 @@ pub(crate) fn register_row_tier(
             Edges::new(Px(0.0), sp.s4(), Px(0.0), Px(0.0)),
             AlignItems::Center,
         )
+        .with_gap(sp.s6())
         .with_justify_content(JustifyContent::End),
         Color::TRANSPARENT,
         colors.gutter_dim,
@@ -281,6 +282,13 @@ pub(crate) fn register_row_tier(
         colors.accent,
         font_px,
     )?;
+    // Ensure sticky headers stay visually distinct from editor body rows in both Dark and Light
+    // themes (where `card_elevated` may equal `card`), with a crisp 1px bottom border separator.
+    let sticky_bg = if colors.card_elevated == colors.card {
+        kpui::kit::mix(colors.card, colors.divider, 0.45)
+    } else {
+        colors.card_elevated
+    };
     let sticky_root = intern(
         setup,
         StyleEntry::new()
@@ -288,15 +296,15 @@ pub(crate) fn register_row_tier(
                 column(
                     grow_min_zero(),
                     Sizing::FitContent,
-                    no_padding(),
+                    Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0)),
                     AlignItems::Stretch,
                 )
                 .with_overflow(clip),
             )
             .with_paint(
                 PaintStyle::new()
-                    .with_background(ColorVal::literal(colors.card))
-                    .with_border_color(ColorVal::literal(colors.divider))
+                    .with_background(ColorVal::literal(sticky_bg))
+                    .with_border_color(ColorVal::literal(colors.popup_border))
                     .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0))),
             ),
     )?;

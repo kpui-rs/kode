@@ -146,6 +146,7 @@ pub(crate) struct EditorOverlayInput<'a> {
     pub(crate) highlight_styles: Option<&'a EditorHighlightStyles>,
     pub(crate) find_bar: Option<&'a FindBarProps<'a>>,
     pub(crate) split_width_px: Option<f32>,
+    pub(crate) exact_squiggles: &'a [crate::workbench_app::lsp::sync::DiagnosticSquiggle],
 }
 
 /// Emits code surface constrained to `split_width_px` when rendered inside Markdown Split.
@@ -194,6 +195,7 @@ fn emit_code_with_width(
         highlight_styles: Some(&context.styles.editor_highlights),
         find_bar: find_props.as_ref(),
         split_width_px,
+        exact_squiggles: context.diagnostics_fanout.map_or(&[], |f| f.editor_squiggles.as_slice()),
         ..EditorOverlayInput::default()
     };
     emit_code_with_overlays(writer, context, &overlay);
@@ -299,6 +301,7 @@ fn emit_line(
     parent: kpui::prelude::NodeKey, max_rows: usize, overlay: &EditorOverlayInput<'_>,
     hl_styles: &EditorHighlightStyles, hl_budget: &mut HighlightBudget,
     fold_chevron: Option<(bool, usize)>, indent_guides: &[folding_minimap::IndentGuide], cell_w: f32,
+    conflict_row_style: Option<kpui::prelude::StyleId>,
 ) -> usize {
     let active = line.number == context.view.cursor_line;
     let max_cols = overlay.split_width_px.map_or_else(|| visible_editor_columns(context), helpers::visible_editor_columns_for_surface_width);
@@ -313,8 +316,10 @@ fn emit_line(
         active_find: overlay.active_find,
         bracket_pair: overlay.bracket_pair, hover_link: context.lsp_bridge.and_then(|b| b.pointer_hover()).map(|h| (h.start, h.end)),
         diagnostics: &context.view.problems_current,
+        exact_squiggles: overlay.exact_squiggles,
         active_path: &context.view.active_path,
     };
+    let diag_dot = context.diagnostics_fanout.and_then(|f| highlights::diagnostics::gutter_dot_for_line(f, line.number));
     if context.shell.settings.word_wrap {
         let segments = wrap_line_window_with_bounds(
             &line.text,
@@ -335,6 +340,7 @@ fn emit_line(
                 git_status: (seg_idx == 0).then_some(git_status).flatten(), hl_styles,
                 fold_chevron: (seg_idx == 0).then_some(fold_chevron).flatten(),
                 indent_guides: if seg_idx == 0 { indent_guides } else { &[] }, scroll_col: 0, cell_w,
+                conflict_row_style, diag_dot: (seg_idx == 0).then_some(diag_dot).flatten(),
             });
         }
         return count;
@@ -348,7 +354,7 @@ fn emit_line(
         node: kode_editor::visual_row_node_key(parent, line.number, 0), line_number: line.number, active,
         show_number: true, text: visible_text, slice_start_doc: line.slice_start_byte.saturating_add(byte_start as u64),
         spans: &visible_spans, highlights: &row_highlights, local_cursor, git_status, hl_styles, fold_chevron,
-        indent_guides, scroll_col, cell_w,
+        indent_guides, scroll_col, cell_w, conflict_row_style, diag_dot,
     });
     1
 }
@@ -370,6 +376,8 @@ struct RowEmission<'a> {
     indent_guides: &'a [folding_minimap::IndentGuide],
     scroll_col: usize,
     cell_w: f32,
+    conflict_row_style: Option<kpui::prelude::StyleId>,
+    diag_dot: Option<crate::workbench_app::lsp::sync::DiagnosticSeverityKind>,
 }
 
 /// Resolves the caret byte offset relative to `[byte_start, byte_end]` when inside that window.
@@ -380,18 +388,10 @@ fn active_caret_offset(line: &EditorLineView, byte_start: usize, byte_end: usize
 
 /// Emits a single 22px editor row with gutter, Git bar, syntax spans, highlights, and caret bar.
 fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: RowEmission<'_>) {
-    let row_style = if row.active {
-        context.editor_font_tier.row_active
-    } else {
-        context.editor_font_tier.row
-    };
-    writer.begin_container(row.node, row_style);
-    // Gutter slot order: line number (right-aligned) -> fold chevron (16px) -> Git bar (7px).
-    writer.begin_container(row.node.child(1), context.editor_font_tier.gutter);
-    let gutter_w = guides::gutter_width_px(context.view.editor_total_lines, row.cell_w);
-    if let Some(over) = layout_override_fixed_w(gutter_w) {
-        writer.set_layout_override(over);
-    }
+    writer.begin_container(row.node, row.conflict_row_style.unwrap_or(if row.active { context.editor_font_tier.row_active } else { context.editor_font_tier.row }));
+    writer.begin_container(row.node.child(1), context.editor_font_tier.gutter); // dot -> num -> fold -> git
+    if let Some(over) = layout_override_fixed_w(guides::gutter_width_px(context.view.editor_total_lines, row.cell_w)) { writer.set_layout_override(over); }
+    if let Some(sev) = row.diag_dot { row_chrome::emit_gutter_diagnostic_dot(writer, context, row.node.child(10), sev); }
     if row.show_number && context.shell.settings.line_numbers {
         let number = row.line_number.to_string();
         let style = if row.active {

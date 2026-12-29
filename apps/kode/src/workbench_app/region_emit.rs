@@ -84,6 +84,7 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
         lsp_bridge: Some(&inputs.state.lsp_bridge),
         w10: Some(&inputs.state.w10),
         ime_composition: inputs.state.ime_composition.as_ref(),
+        diagnostics_fanout: None,
     };
     let with_view = |view, has_commit_changes, notice| RenderContext {
         view,
@@ -145,6 +146,7 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
         }
         REGION_EDITOR => {
             let editor = inputs.controller.build_editor_area_view(&params);
+            let fanout = inputs.controller.diagnostics_fanout();
             let problems_current = inputs.controller.problems_projection(false);
             let view = WorkbenchView::for_editor(&editor, problems_current);
             let mut ctx = with_view(&view, false, base_notice);
@@ -155,6 +157,7 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
             ctx.recent_workspaces = &editor.recent_workspaces;
             ctx.workspace_root = &editor.workspace_root;
             ctx.split_secondary = editor.split_secondary.as_ref();
+            ctx.diagnostics_fanout = Some(&fanout);
             emit::editor::emit(writer, &ctx);
         }
         REGION_BOTTOM => {

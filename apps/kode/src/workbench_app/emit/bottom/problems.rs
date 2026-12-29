@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{NodeKey, Route, SemanticRole, SlotWriter};
 
 use crate::workbench_app::emit::common::{RenderContext, key};
 use crate::workbench_app::i18n::tr;
@@ -105,7 +105,7 @@ pub(crate) fn emit_problems_panel(
     context: &RenderContext<'_>,
     state: &ProblemsPanelState,
     items: &[ProblemItemView],
-    quick_fix_action: Option<BoundAction>,
+    quick_fix_route: Option<Route<u64>>,
 ) {
     let root = key("kode/bottom/problems");
     let grouped = state.group_items(items);
@@ -136,7 +136,7 @@ pub(crate) fn emit_problems_panel(
                 context,
                 root.child(100 + row_idx),
                 item,
-                quick_fix_action,
+                quick_fix_route,
             );
             row_idx += 1;
         }
@@ -148,7 +148,7 @@ fn emit_problem_row(
     context: &RenderContext<'_>,
     node: NodeKey,
     item: &ProblemItemView,
-    quick_fix_action: Option<BoundAction>,
+    quick_fix_route: Option<Route<u64>>,
 ) {
     let sev_style = if item.is_error {
         context.styles.text.error
@@ -158,11 +158,8 @@ fn emit_problem_row(
     let single_line = collapse_diagnostic_message(&item.message);
     let line_text = format!(":{}:{}  {single_line}", item.line, item.column);
     // Keep the full relative/normalized path for navigation so subdirectory files jump accurately.
-    let jump_action = context.routes.open_location.bind(context.intern_location(
-        &item.path,
-        item.line,
-        item.column,
-    ));
+    let loc_id = context.intern_location(&item.path, item.line, item.column);
+    let jump_action = context.routes.open_location.bind(loc_id);
     writer.begin_container(node, context.styles.shell.dock.tree_row);
     writer.on_click(jump_action);
     writer.a11y(SemanticRole::ListItem, &line_text);
@@ -172,9 +169,9 @@ fn emit_problem_row(
         if item.is_error { "⊘" } else { "△" },
     );
     writer.text_styled(node.child(2), context.styles.text.body, &line_text);
-    if let Some(action) = quick_fix_action {
+    if let Some(route) = quick_fix_route {
         writer.begin_container(node.child(3), context.styles.shell.git_diff.log_chip);
-        writer.on_click(action);
+        writer.on_click(route.bind(loc_id));
         let quick_fix = tr("statusbar-problems-quick-fix");
         writer.text_styled(
             node.child(3).child(1),

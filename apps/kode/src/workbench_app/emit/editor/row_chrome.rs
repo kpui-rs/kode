@@ -259,6 +259,23 @@ pub(super) fn collect_row_caret_highlights_styled(
     out
 }
 
+/// Emits a compact gutter diagnostic dot (`●`) from `DiagnosticsFanoutSnapshot::gutter_dots`.
+pub(super) fn emit_gutter_diagnostic_dot(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    severity: crate::workbench_app::lsp::sync::DiagnosticSeverityKind,
+) {
+    use crate::workbench_app::lsp::sync::DiagnosticSeverityKind;
+    let style = match severity {
+        DiagnosticSeverityKind::Error => context.styles.text.error,
+        DiagnosticSeverityKind::Warning => context.styles.text.warn,
+        DiagnosticSeverityKind::Info => context.styles.text.accent,
+        DiagnosticSeverityKind::Hint => context.styles.text.dim,
+    };
+    writer.text_styled(node, style, "●");
+}
+
 /// Emits inline inlay hints as trailing ghost text so buffer offsets and caret math never shift.
 pub(super) fn emit_inline_inlay_hints(
     writer: &mut SlotWriter,

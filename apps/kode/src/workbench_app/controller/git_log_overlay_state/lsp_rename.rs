@@ -191,10 +191,10 @@ pub(super) fn apply_pending_rename_safe(
         return Ok(0);
     }
 
-    // Phase 2a: Apply all open-buffer edits atomically through `DocumentRegistry` + `UndoTree`.
+    // Phase 2a: Apply all open-buffer edits inside provisional undo scopes for zero-residue rollback.
     let mut applied_open: Vec<&PreparedOpenEdit> = Vec::new();
     for target in &open_targets {
-        if let Err(err) = apply_open_buffer_tx(workbench, target.doc_id, &target.edits) {
+        if let Err(err) = apply_open_buffer_provisional(workbench, target.doc_id, &target.edits) {
             rollback_open_buffers(workbench, &applied_open);
             return Err(format!("rename aborted on {}: {err}", target.label));
         }
@@ -212,6 +212,11 @@ pub(super) fn apply_pending_rename_safe(
         written_backups.push((target.path.clone(), target.original_bytes.clone()));
     }
 
+    for target in &applied_open {
+        if let Some(undo_state) = workbench.undo_history.get_mut(&target.doc_id) {
+            undo_state.commit_provisional();
+        }
+    }
     let _ = workbench.refresh_active_document();
     Ok(open_targets.len().saturating_add(disk_targets.len()))
 }
@@ -314,8 +319,8 @@ fn build_inverse_edits(original: &str, descending_edits: &[Edit]) -> Vec<Edit> {
     inverse
 }
 
-/// Applies one open-buffer multi-edit batch through `DocumentRegistry` + `UndoTree`.
-fn apply_open_buffer_tx(
+/// Applies one open-buffer multi-edit batch inside a provisional undo scope.
+fn apply_open_buffer_provisional(
     workbench: &mut KodeWorkbench,
     doc_id: DocumentId,
     edits: &[Edit],
@@ -326,13 +331,31 @@ fn apply_open_buffer_tx(
         .ok_or_else(|| "open document unavailable".to_owned())?;
     let buffer = entry.buffer_mut();
     let undo_state: &mut DocumentUndoState = workbench.undo_history.entry(doc_id).or_default();
+    undo_state.begin_provisional();
     let tx = EditTransaction::new(buffer.revision(), edits.to_vec(), None, None);
-    undo_state.apply_external_transaction(buffer, tx)
+    let res = undo_state.apply_external_transaction(buffer, tx);
+    if res.is_err() {
+        let _ = undo_state.rollback_provisional(buffer);
+    }
+    res
 }
 
 fn rollback_open_buffers(workbench: &mut KodeWorkbench, applied: &[&PreparedOpenEdit]) {
     for target in applied.iter().rev() {
-        let _ = apply_open_buffer_tx(workbench, target.doc_id, &target.inverse_edits);
+        let rolled = workbench
+            .registry
+            .document_mut(target.doc_id)
+            .zip(workbench.undo_history.get_mut(&target.doc_id))
+            .and_then(|(entry, undo_state)| {
+                undo_state.rollback_provisional(entry.buffer_mut()).ok()
+            })
+            .unwrap_or(false);
+        if !rolled {
+            let _ = apply_open_buffer_provisional(workbench, target.doc_id, &target.inverse_edits);
+            if let Some(undo_state) = workbench.undo_history.get_mut(&target.doc_id) {
+                undo_state.commit_provisional();
+            }
+        }
     }
 }
 
