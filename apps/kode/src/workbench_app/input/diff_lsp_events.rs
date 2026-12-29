@@ -353,16 +353,11 @@ fn handle_diff_horizontal_wheel(
 /// Shows live LSP hover documentation anchored explicitly at the caret (`Ctrl+Q`).
 pub(crate) fn handle_show_hover(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some('q');
-    if let Some((doc, _line, _col)) = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| super::lsp_local::build_local_hover_doc(&c))
-    {
-        // Anchor explicitly at the caret so lines >= 100 never misinterpret coords as pixels.
-        state.lsp_bridge.trigger_quick_doc(doc, 0, 0);
+    // Clear any stale card before dispatching so the new request captures the bumped generation.
+    let _ = state.lsp_bridge.clear_pointer_hover_keep_navigation();
+    if async_aux::begin(state, AuxRequest::QuickHover).is_err() {
+        let _ = async_aux::show_local_hover_fallback(state);
     }
-    let _ = async_aux::begin(state, AuxRequest::QuickHover);
     true
 }
 

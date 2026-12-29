@@ -88,7 +88,7 @@ pub(crate) enum AuxValue {
         index: usize,
         documentation: Option<kode_lsp::HoverContent>,
     },
-    QuickHover(Option<String>),
+    QuickHover(Option<kode_lsp::HoverCardModel>),
     Signature(SignatureHelpResult),
     Rename {
         symbol: String,
@@ -344,7 +344,7 @@ fn query_code_actions(
     Ok(AuxValue::CodeActionsWithCommands { items, commands })
 }
 
-/// Decodes documentation on the worker before presenting a quick documentation card.
+/// Decodes structured documentation on the worker before presenting a quick documentation card.
 fn query_quick_hover(
     client: &LspFeatureClient,
     doc: &LspDocumentSnapshot,
@@ -353,14 +353,10 @@ fn query_quick_hover(
 ) -> Result<AuxValue, QueryFailure> {
     let req = client.hover(doc, pos, cancel).map_err(query_failure)?;
     let hover = receive(req, doc)?;
-    let body = hover
-        .contents()
-        .iter()
-        .map(|b| b.value().trim())
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    Ok(AuxValue::QuickHover((!body.is_empty()).then_some(body)))
+    let card = kode_lsp::format_hover_card(Some(&hover), &[])
+        .map(crate::workbench_app::lsp_bridge::intelligence::sanitize_hover_card)
+        .filter(|model| !model.blocks.is_empty());
+    Ok(AuxValue::QuickHover(card))
 }
 
 /// Executes one auxiliary feature without holding the UI controller or workbench state.

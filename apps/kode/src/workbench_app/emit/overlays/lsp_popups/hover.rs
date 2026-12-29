@@ -4,6 +4,8 @@
 //! Explicit-anchor hover card with diagnostics stacking, `FastLexer` syntax highlighting,
 //! smooth line scrolling, and optional Quick Fix / Copy actions.
 
+use std::borrow::Cow;
+
 use kode_editor::{
     FastLexer, HighlightSpan, Language, LexerState, TOKEN_ATTRIBUTE, TOKEN_COMMENT,
     TOKEN_FUNCTION, TOKEN_KEYWORD, TOKEN_MARKDOWN_CODE, TOKEN_NUMBER, TOKEN_STRING, TOKEN_TAG,
@@ -12,7 +14,7 @@ use kode_editor::{
 use kode_lsp::HoverBlock;
 use kpui::kit::Anchored;
 use kpui::prelude::{
-    BoundAction, NodeKey, Point, Px, Rect, Size, SlotWriter, StyleId, TextPaintSpan,
+    BoundAction, NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter, StyleId, TextPaintSpan,
     validate_text_paint_spans,
 };
 use kpui::types::text_span::compute_grapheme_boundaries;
@@ -28,6 +30,10 @@ use crate::workbench_app::messages::Command;
 
 /// Maximum lines rendered inside one hover card viewport before scrolling.
 pub(crate) const HOVER_VISIBLE_LINES: usize = 14;
+/// Approximate prose wrap budget (in ASCII cell units) matching `LSP_HOVER_MAX_W` (`420px`).
+const HOVER_PROSE_MAX_UNITS: usize = 56;
+/// Upper bound on flattened accessible text emitted for one hover card.
+const HOVER_A11Y_MAX_CHARS: usize = 2048;
 
 /// Resolves hover anchor explicitly from [`HoverAnchor`] (fixes `Ctrl+Q` on `line >= 100`).
 #[must_use]
@@ -57,7 +63,7 @@ enum HoverRow<'a> {
         line: &'a str,
         state_in: LexerState,
     },
-    Prose(&'a str),
+    Prose(Cow<'a, str>),
 }
 
 /// Emits an edge-clamped hover card with diagnostic banners, syntax-highlighted code blocks,
@@ -110,6 +116,11 @@ pub(crate) fn emit_hover_card_with_actions(
     }
     let card = key("kode/lsp/hover/card");
     writer.begin_container(card, styles.card);
+    let a11y_text = format_hover_a11y_text(blocks);
+    if !a11y_text.is_empty() {
+        writer.a11y(SemanticRole::Tooltip, &a11y_text);
+        writer.a11y_value(&a11y_text);
+    }
     writer.on_click(command_action(context, Command::Noop));
     Anchored::apply_offset(writer, clamped.x.0, clamped.y.0);
 
@@ -279,12 +290,108 @@ fn flatten_hover_rows<'a>(blocks: &'a [HoverBlock]) -> Vec<HoverRow<'a>> {
                 }
             }
             HoverBlock::TextLine(text) => {
-                rows.push(HoverRow::Prose(text));
+                for wrapped in wrap_prose_line(text, HOVER_PROSE_MAX_UNITS) {
+                    rows.push(HoverRow::Prose(wrapped));
+                }
             }
             _ => {}
         }
     }
     rows
+}
+
+/// Joins logical hover blocks (without markdown fences) into readable accessible text.
+#[must_use]
+pub(crate) fn format_hover_a11y_text(blocks: &[HoverBlock]) -> String {
+    let mut parts = Vec::new();
+    for block in blocks {
+        match block {
+            HoverBlock::DiagnosticBanner { code, message, .. } => {
+                let text = match code {
+                    Some(code) => format!("[{code}] {message}"),
+                    None => message.clone(),
+                };
+                if !text.trim().is_empty() {
+                    parts.push(text);
+                }
+            }
+            HoverBlock::CodeBlock { code, .. } => {
+                let trimmed = code.trim();
+                if !trimmed.is_empty() {
+                    parts.push(trimmed.to_owned());
+                }
+            }
+            HoverBlock::TextLine(line) => {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    parts.push(trimmed.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    let joined = parts.join("\n");
+    if joined.chars().count() <= HOVER_A11Y_MAX_CHARS {
+        joined
+    } else {
+        joined.chars().take(HOVER_A11Y_MAX_CHARS).collect()
+    }
+}
+
+/// Estimates display width in ASCII cell units so CJK characters wrap inside the hover card.
+fn prose_char_units(ch: char) -> usize {
+    if ch.is_ascii() { 1 } else { 2 }
+}
+
+/// Word-wraps one prose line within `max_units`, splitting only tokens wider than the card.
+fn wrap_prose_line(text: &str, max_units: usize) -> Vec<Cow<'_, str>> {
+    let total_units: usize = text.chars().map(prose_char_units).sum();
+    if total_units <= max_units {
+        return vec![Cow::Borrowed(text)];
+    }
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    let mut current_units = 0_usize;
+    for word in text.split_whitespace() {
+        let word_units: usize = word.chars().map(prose_char_units).sum();
+        if current_units == 0 {
+            push_word_wrapped(&mut lines, &mut current, &mut current_units, word, max_units);
+        } else if current_units + 1 + word_units <= max_units {
+            current.push(' ');
+            current.push_str(word);
+            current_units += 1 + word_units;
+        } else {
+            lines.push(Cow::Owned(std::mem::take(&mut current)));
+            current_units = 0;
+            push_word_wrapped(&mut lines, &mut current, &mut current_units, word, max_units);
+        }
+    }
+    if !current.is_empty() {
+        lines.push(Cow::Owned(current));
+    }
+    if lines.is_empty() {
+        lines.push(Cow::Borrowed(text));
+    }
+    lines
+}
+
+/// Appends one word to the current line, hard-breaking only when the word itself exceeds `max_units`.
+fn push_word_wrapped<'a>(
+    lines: &mut Vec<Cow<'a, str>>,
+    current: &mut String,
+    current_units: &mut usize,
+    word: &str,
+    max_units: usize,
+) {
+    for ch in word.chars() {
+        let w = prose_char_units(ch);
+        if *current_units > 0 && *current_units + w > max_units {
+            lines.push(Cow::Owned(std::mem::take(current)));
+            *current_units = 0;
+        }
+        current.push(ch);
+        *current_units += w;
+    }
 }
 
 /// Highlights one fenced code line using `kode_editor::FastLexer` when a language is known.
