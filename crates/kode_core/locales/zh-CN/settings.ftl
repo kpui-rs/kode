@@ -2,6 +2,7 @@
 settings-title = 设置
 settings-window-title = 设置
 settings-search-placeholder = 搜索设置…
+settings-keymap-filter-placeholder = 筛选操作或快捷键…
 settings-clear-search = 清空搜索
 settings-open-json = 打开 JSON
 settings-open-tab = 标签打开

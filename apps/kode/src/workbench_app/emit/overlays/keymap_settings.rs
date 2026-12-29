@@ -108,8 +108,48 @@ pub(crate) fn emit_recordable_shortcut_row(
     on_record: BoundAction,
     on_clear: Option<BoundAction>,
 ) {
+    emit_recordable_shortcut_row_with_when(
+        writer, context, node, label, chord, cmd_id, None, on_record, on_clear,
+    );
+}
+
+/// Emits one keybinding row with an optional context (`when`) pill and clickable `Record` button.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Row key, copy, context pill, and action bindings share one stable render call"
+)]
+pub(crate) fn emit_recordable_shortcut_row_with_when(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    chord: &str,
+    cmd_id: &str,
+    when_hint: Option<&str>,
+    on_record: BoundAction,
+    on_clear: Option<BoundAction>,
+) {
     writer.container(node, context.styles.shell.settings.keymap_row, |w| {
-        w.text_styled(node.child(1), context.styles.text.body, label);
+        w.container(
+            node.child(1),
+            context.styles.shell.settings.title_badge_group,
+            |w| {
+                w.text_styled(node.child(1).child(1), context.styles.text.body, label);
+                if let Some(when) = when_hint {
+                    w.container(
+                        node.child(1).child(2),
+                        context.styles.shell.settings.provenance_badge,
+                        |w| {
+                            w.text_styled(
+                                node.child(1).child(2).child(1),
+                                context.styles.text.dim,
+                                when,
+                            );
+                        },
+                    );
+                }
+            },
+        );
         w.container(
             node.child(2),
             context.styles.shell.settings.header_group,
@@ -140,38 +180,41 @@ pub(crate) fn emit_recordable_shortcut_row(
     });
 }
 
-/// Emits one scrollable preset shortcut row displaying the command label, context, and chord.
-pub(crate) fn emit_preset_shortcut_row(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    label: &str,
-    chord: &str,
-    when_hint: Option<&str>,
-) {
-    writer.container(node, context.styles.shell.settings.keymap_row, |w| {
-        w.container(
-            node.child(1),
-            context.styles.shell.settings.title_badge_group,
-            |w| {
-                w.text_styled(node.child(1).child(1), context.styles.text.body, label);
-                if let Some(when) = when_hint {
-                    w.container(
-                        node.child(1).child(2),
-                        context.styles.shell.settings.provenance_badge,
-                        |w| {
-                            w.text_styled(
-                                node.child(1).child(2).child(1),
-                                context.styles.text.dim,
-                                when,
-                            );
-                        },
-                    );
-                }
-            },
-        );
-        w.text_styled(node.child(2), context.styles.text.muted, chord);
-    });
+/// One preset shortcut row beyond the 7 canonical rows, keeping its unfiltered recorder index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExtraPresetBinding {
+    pub(crate) stable_idx: usize,
+    pub(crate) action_id: String,
+    pub(crate) label: String,
+    pub(crate) chord: String,
+    pub(crate) when_hint: Option<String>,
+}
+
+const CORE_PRESET_ACTION_IDS: [&str; 7] = [
+    "workbench.searchEverywhere",
+    "workbench.commandPalette",
+    "workbench.quickOpen",
+    "settings.open",
+    "view.closeTab",
+    "view.toggleProject",
+    "view.toggleGitLog",
+];
+
+/// Resolves the stable action ID for any Keymap row recorder index (`0..7` core, `7..` preset).
+#[must_use]
+pub(crate) fn recordable_action_id(
+    preset: KeymapPreset,
+    overrides: &[crate::workbench_app::picker::key_recorder::RecordedBinding],
+    index: usize,
+) -> Option<String> {
+    if let Some(&id) = RECORDABLE_SHORTCUT_IDS.get(index) {
+        return Some(id.to_owned());
+    }
+    let extra_idx = index.checked_sub(RECORDABLE_SHORTCUT_IDS.len())?;
+    extra_preset_bindings(preset, overrides, "", true)
+        .into_iter()
+        .find(|row| row.stable_idx == extra_idx)
+        .map(|row| row.action_id)
 }
 
 /// Collects preset bindings beyond the 7 canonical recordable rows matching `query`.
@@ -180,23 +223,15 @@ pub(crate) fn extra_preset_bindings(
     overrides: &[crate::workbench_app::picker::key_recorder::RecordedBinding],
     query: &str,
     show_all: bool,
-) -> Vec<(String, String, Option<String>)> {
-    let core_ids: [&str; 7] = [
-        "workbench.searchEverywhere",
-        "workbench.commandPalette",
-        "workbench.quickOpen",
-        "settings.open",
-        "view.closeTab",
-        "view.toggleProject",
-        "view.toggleGitLog",
-    ];
+) -> Vec<ExtraPresetBinding> {
     effective_bindings_for_preset(preset, overrides)
         .into_iter()
-        .filter(|b| !core_ids.contains(&b.action.as_str()))
-        .filter_map(|binding| {
+        .filter(|b| !CORE_PRESET_ACTION_IDS.contains(&b.action.as_str()))
+        .enumerate()
+        .filter_map(|(stable_idx, binding)| {
             let label = humanize_action_id(&binding.action);
             let chord = kode_core::keymap::format_chord(&binding.chord);
-            let when = binding
+            let when_hint = binding
                 .when
                 .as_ref()
                 .map(kode_core::commands::WhenExpr::format_canonical);
@@ -204,7 +239,13 @@ pub(crate) fn extra_preset_bindings(
                 || chord.to_lowercase().contains(query)
                 || binding.action.contains(query);
             if query.is_empty() || show_all || matches {
-                Some((label, chord, when))
+                Some(ExtraPresetBinding {
+                    stable_idx,
+                    action_id: binding.action,
+                    label,
+                    chord,
+                    when_hint,
+                })
             } else {
                 None
             }
@@ -429,5 +470,22 @@ mod tests {
         let prefix = crate::workbench_app::i18n::tr("common-keymap-conflict-prefix");
         assert!(lines[0].contains(&dup) && lines[0].contains("file.save"));
         assert!(lines[1].contains(&prefix) && lines[1].contains("ctrl+k ctrl+c"));
+    }
+
+    #[test]
+    fn recordable_action_id_covers_core_and_extra_preset_rows() {
+        for (idx, &expected) in RECORDABLE_SHORTCUT_IDS.iter().enumerate() {
+            assert_eq!(
+                recordable_action_id(KeymapPreset::default(), &[], idx).as_deref(),
+                Some(expected)
+            );
+        }
+        let extra = extra_preset_bindings(KeymapPreset::default(), &[], "", true);
+        assert!(!extra.is_empty(), "preset must expose extra rows beyond the 7 core bindings");
+        assert_eq!(
+            recordable_action_id(KeymapPreset::default(), &[], RECORDABLE_SHORTCUT_IDS.len())
+                .as_deref(),
+            Some(extra[0].action_id.as_str())
+        );
     }
 }

@@ -37,6 +37,7 @@ pub(super) struct ContentStyles {
     pub(super) setting_row: StyleId,
     pub(super) setting_row_highlighted: StyleId,
     pub(super) setting_text_col: StyleId,
+    pub(super) setting_desc: StyleId,
     pub(super) grid_col: StyleId,
     pub(super) grid_row: StyleId,
     pub(super) theme_card: StyleId,
@@ -87,6 +88,16 @@ pub(super) fn register_content_for_metrics(
     )?;
     let (setting_row, setting_text_col, grid_col, grid_row, quota_row) =
         register_row_containers(setup, colors, metrics)?;
+    let desc_px = if metrics.ui_font_px == 13 { fs.sm() } else { Px((f32::from(metrics.ui_font_px) - 1.0).max(10.0)) };
+    let setting_desc = intern(
+        setup,
+        StyleEntry::new().with_paint(
+            PaintStyle::new()
+                .with_foreground(ColorVal::literal(colors.text_dim))
+                .with_font_size(desc_px)
+                .with_white_space(kpui::types::WhiteSpace::Normal),
+        ),
+    )?;
     let setting_row_highlighted = highlighted_row_style(setup, colors)?;
     let theme_card = theme_card_style(setup, colors, false, metrics.settings_theme_card_height_px, label_px)?;
     let theme_card_active = theme_card_style(setup, colors, true, metrics.settings_theme_card_height_px, label_px)?;
@@ -100,6 +111,7 @@ pub(super) fn register_content_for_metrics(
         setting_row,
         setting_row_highlighted,
         setting_text_col,
+        setting_desc,
         grid_col,
         grid_row,
         theme_card,

@@ -2,6 +2,7 @@
 settings-title = Settings
 settings-window-title = Settings
 settings-search-placeholder = Search settings...
+settings-keymap-filter-placeholder = Filter actions or shortcuts...
 settings-clear-search = Clear Search
 settings-open-json = Open JSON
 settings-open-tab = Open in Tab

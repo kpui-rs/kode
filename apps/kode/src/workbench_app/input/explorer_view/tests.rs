@@ -146,8 +146,11 @@ fn keyboard_f2_rename_and_delete_drive_ops_for_the_selected_file() {
         "file10.rs"
     );
 
-    // F2 starts an inline rename seeded with the full file name.
+    // F2 starts an inline rename seeded with the full file name and invalidates the LEFT dock.
+    let pre = crate::workbench_app::messages::impact::ImpactSnapshot::capture(&state.0);
     assert_eq!(handle_key(&mut state.0, 0x71, 0), Some(true));
+    let post = crate::workbench_app::messages::impact::ImpactSnapshot::capture(&state.0);
+    assert!(crate::workbench_app::messages::impact::diff_impact_snapshots(&pre, &post).contains(crate::workbench_app::regions::RegionMask::LEFT));
     let rename = state.0.shell.w6.explorer_rename_prompt.clone();
     let (target, draft) = rename.unwrap_or_else(|| panic!("expected F2 rename prompt"));
     assert_eq!(target, "file10.rs");

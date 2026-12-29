@@ -156,37 +156,39 @@ pub(super) fn emit_inline_name_input(
     after: &str,
     error: Option<&str>,
 ) {
-    writer.container(node, context.styles.shell.editor.rename_input, |writer| {
-        if !before.is_empty() {
-            writer.text_styled(node.child(1), context.styles.text.body, before);
-        }
-        if !selected.is_empty() {
-            writer.container(
-                node.child(2),
-                context.styles.shell.dock.tree_row_selected,
-                |writer| {
-                    writer.text_styled(node.child(3), context.styles.text.white, selected);
-                },
-            );
-        }
-        // Thin 1.5px caret bar anchored at the end of the selection/cursor.
-        writer.begin_container(node.child(4), context.styles.text.accent);
-        if let Ok(ov) = LayoutOverride::new_checked(
-            1.5,
-            (ROW_HEIGHT_PX - 8.0).max(10.0),
-            0.0,
-            0.0,
-            LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
-        ) {
-            writer.set_layout_override(ov);
-        }
-        writer.end();
-        if !after.is_empty() {
-            writer.text_styled(node.child(5), context.styles.text.body, after);
-        }
-        if let Some(err) = error {
-            super::super::super::common::spacer(writer, context, node.child(6));
-            writer.text_styled(node.child(7), context.styles.text.error, err);
-        }
-    });
+    let full_name = format!("{before}{selected}{after}");
+    writer.begin_container(node, context.styles.shell.editor.rename_input);
+    writer.a11y(kpui::prelude::SemanticRole::TextBox, &full_name);
+    if !before.is_empty() {
+        writer.text_styled(node.child(1), context.styles.text.body, before);
+    }
+    if !selected.is_empty() {
+        writer.container(
+            node.child(2),
+            context.styles.shell.dock.tree_row_selected,
+            |writer| {
+                writer.text_styled(node.child(3), context.styles.text.white, selected);
+            },
+        );
+    }
+    // Thin 1.5px caret bar anchored at the end of the selection/cursor.
+    writer.begin_container(node.child(4), context.styles.text.accent);
+    if let Ok(ov) = LayoutOverride::new_checked(
+        1.5,
+        (ROW_HEIGHT_PX - 8.0).max(10.0),
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    writer.end();
+    if !after.is_empty() {
+        writer.text_styled(node.child(5), context.styles.text.body, after);
+    }
+    if let Some(err) = error {
+        super::super::super::common::spacer(writer, context, node.child(6));
+        writer.text_styled(node.child(7), context.styles.text.error, err);
+    }
+    writer.end();
 }

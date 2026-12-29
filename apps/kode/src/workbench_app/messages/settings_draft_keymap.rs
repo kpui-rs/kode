@@ -107,11 +107,15 @@ pub(crate) fn confirm(state: &mut WorkbenchState) -> bool {
 
 /// Removes the draft override for one visible shortcut row, restoring its preset chord.
 pub(super) fn clear_index(state: &mut WorkbenchState, index: usize) {
-    use crate::workbench_app::emit::overlays::keymap_settings::RECORDABLE_SHORTCUT_IDS;
-    let Some(&command) = RECORDABLE_SHORTCUT_IDS.get(index) else {
+    let keymap = current(state);
+    let Some(command) = crate::workbench_app::emit::overlays::keymap_settings::recordable_action_id(
+        keymap.preset,
+        &keymap.overrides,
+        index,
+    ) else {
         return;
     };
-    clear_action(state, command);
+    clear_action(state, &command);
 }
 
 /// Removes the draft override for `action_id` without changing any other binding.
@@ -127,15 +131,19 @@ pub(super) fn clear_action(state: &mut WorkbenchState, action_id: &str) {
 
 /// Starts a fresh capture; the existing chord remains visible on the underlying row.
 fn open_recorder(state: &mut WorkbenchState, index: u64) {
-    use crate::workbench_app::emit::overlays::keymap_settings::RECORDABLE_SHORTCUT_IDS;
-    let Some(&command) = RECORDABLE_SHORTCUT_IDS.get(index as usize) else {
+    let keymap = current(state);
+    let Some(command) = crate::workbench_app::emit::overlays::keymap_settings::recordable_action_id(
+        keymap.preset,
+        &keymap.overrides,
+        index as usize,
+    ) else {
         return;
     };
     state
         .shell
         .w6
         .floating_picker
-        .open_inline_recorder(command.to_owned(), String::new());
+        .open_inline_recorder(command, String::new());
 }
 
 /// Keeps a failed JSONC edit inside the dialog and leaves the previous draft intact.

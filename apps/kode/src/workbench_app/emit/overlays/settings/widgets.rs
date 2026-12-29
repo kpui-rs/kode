@@ -77,7 +77,11 @@ pub(super) fn setting_row(
                         writer.text_styled(node.child(3), context.styles.text.body, title);
                     },
                 );
-                writer.text_styled(node.child(5), context.styles.text.dim, description);
+                writer.text_styled(
+                    node.child(5),
+                    context.styles.shell.settings.setting_desc,
+                    description,
+                );
             },
         );
         control(writer);

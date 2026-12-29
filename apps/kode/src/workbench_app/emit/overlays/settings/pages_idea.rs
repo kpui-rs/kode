@@ -271,7 +271,7 @@ fn emit_keymap_rows(
     filter: (&str, bool, usize),
 ) {
     use super::super::keymap_settings::{
-        emit_preset_shortcut_row, emit_recordable_shortcut_row, extra_preset_bindings,
+        emit_recordable_shortcut_row, emit_recordable_shortcut_row_with_when, extra_preset_bindings,
     };
     let (query, show_all, skip) = filter;
     let extras = extra_preset_bindings(km.preset, &km.overrides, query, show_all);
@@ -294,9 +294,18 @@ fn emit_keymap_rows(
                 visible_idx += 1;
             }
         }
-        for (extra_idx, (label, chord, when_hint)) in extras.into_iter().enumerate() {
+        for row in extras {
             if visible_idx >= skip {
-                emit_preset_shortcut_row(writer, context, node.child(40 + extra_idx as u64), &label, &chord, when_hint.as_deref());
+                let rec_idx = KEYMAP_ROWS.len() + row.stable_idx;
+                let overridden = km.overrides.iter().any(|b| b.action_id == row.action_id);
+                let clear = overridden.then(|| {
+                    context.routes.settings_h3.bind(draft_actions::CLEAR_KEYMAP_BINDING | rec_idx as u64)
+                });
+                emit_recordable_shortcut_row_with_when(
+                    writer, context, node.child(40 + row.stable_idx as u64),
+                    &row.label, &row.chord, &row.action_id, row.when_hint.as_deref(),
+                    context.routes.w10.open_key_recorder.bind(rec_idx as u64), clear,
+                );
             }
             visible_idx += 1;
         }
@@ -323,7 +332,7 @@ fn emit_keymap_filter_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, 
         KodeIcon::Search.source(),
         context.styles.text.dim,
     );
-    let placeholder = tr("settings-search-placeholder");
+    let placeholder = tr("settings-keymap-filter-placeholder");
     let visible = if settings.font_size_editing {
         ""
     } else {

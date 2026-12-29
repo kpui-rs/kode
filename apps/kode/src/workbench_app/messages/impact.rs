@@ -72,6 +72,7 @@ pub(crate) struct ImpactSnapshot {
     pub(crate) problems_project: bool,
     pub(crate) preview_active: bool,
     pub(crate) explorer_filter_sig: u64,
+    pub(crate) explorer_rename_sig: u64,
     pub(crate) commit_ui_sig: u64,
     pub(crate) search_ui_sig: u64,
     pub(crate) tab_ui_sig: u64,
@@ -183,6 +184,11 @@ impl ImpactSnapshot {
                 ^ u64::from(shell.w6.explorer_filter_open)
                 ^ (u64::from(shell.w6.explorer_filter_focused) << 1)
                 ^ (u64::from(shell.show_ignored_files) << 2),
+            explorer_rename_sig: shell.w6.explorer_rename_prompt.as_ref().map_or(0, |(t, d)| {
+                1 ^ hash_bytes(t.as_bytes()).rotate_left(7) ^ hash_bytes(d.as_bytes()).rotate_left(19)
+            }) ^ shell.new_entry_prompt.as_ref().map_or(0, |p| {
+                (1_u64 << 32) ^ hash_bytes(p.input.as_bytes()).rotate_left(37)
+            }),
             commit_ui_sig: hash_bytes(shell.commit_message.as_bytes())
                 ^ u64::from(shell.commit_amend)
                 ^ (shell.commit_collapsed_folders.len() as u64).rotate_left(17)
@@ -332,6 +338,7 @@ pub(crate) fn diff_impact_snapshots(before: &ImpactSnapshot, after: &ImpactSnaps
     if before.versions.left.explorer_gen != after.versions.left.explorer_gen
         || before.versions.left.scroll_offset != after.versions.left.scroll_offset
         || before.explorer_filter_sig != after.explorer_filter_sig
+        || before.explorer_rename_sig != after.explorer_rename_sig
     {
         mask = mask.union(after.visible_dock_for(PanelId::Project));
     }

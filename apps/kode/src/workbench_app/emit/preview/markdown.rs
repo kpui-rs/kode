@@ -34,9 +34,9 @@ const DOCKED_TOC_MIN_PANE_W: f32 = 560.0;
 /// Width of the docked or wide floating TOC rail.
 const TOC_RAIL_WIDTH_PX: f32 = 200.0;
 /// Upper overscan buffer (px) retained above the viewport so scrolling stays seamless.
-const VIEWPORT_OVERSCAN_TOP_PX: f32 = 240.0;
-/// Lower overscan buffer (px) retained below the viewport.
-const VIEWPORT_OVERSCAN_BOTTOM_PX: f32 = 480.0;
+const VIEWPORT_OVERSCAN_TOP_PX: f32 = 48.0;
+/// Lower overscan buffer (px) retained below the viewport without exhausting the 768 KiB text cache.
+const VIEWPORT_OVERSCAN_BOTTOM_PX: f32 = 96.0;
 
 /// Input bundle for emitting the rich GFM Markdown preview pane.
 pub(crate) struct MarkdownEmitProps<'a> {
