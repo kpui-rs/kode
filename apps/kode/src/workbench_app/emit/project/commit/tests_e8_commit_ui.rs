@@ -262,12 +262,13 @@ fn thousand_file_commit_tree_viewport_scroll_stays_bounded() {
 
     let flat_count = commit_tree_row_count(&entries, CommitGroup::Flat, &BTreeSet::new());
     let dir_count = commit_tree_row_count(&entries, CommitGroup::Directory, &BTreeSet::new());
-    assert_eq!(flat_count, 1_000);
-    assert_eq!(dir_count, 1_040);
+    // Includes the single `Unversioned Files (1000)` root bucket header row.
+    assert_eq!(flat_count, 1_001);
+    assert_eq!(dir_count, 1_041);
 
     let vp_mid = ListViewport::new(500, 24, 2, dir_count);
     // Middle window includes trailing overscan (24 visible rows + 2 overscan).
     assert_eq!(vp_mid.visible_range().len(), 26);
-    let vp_end = ListViewport::new(1_040, 24, 2, dir_count);
-    assert_eq!(vp_end.visible_range().end, 1_040);
+    let vp_end = ListViewport::new(1_041, 24, 2, dir_count);
+    assert_eq!(vp_end.visible_range().end, 1_041);
 }

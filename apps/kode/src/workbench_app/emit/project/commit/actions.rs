@@ -13,8 +13,10 @@ use kpui::prelude::{AppSetup, Route, ValueState};
 pub(crate) use super::actions_ops::refresh_undo_snapshot;
 use super::actions_ops::{
     append_to_gitignore, commit_staged_only, confirm_push_preview, confirm_undo_root_commit,
-    open_commit_file_diff, run_diverged_git_action, run_force_with_lease_push, undo_last_commit,
+    open_commit_file_diff, open_selected_file_diff, request_discard_path, rollback_selected_file,
+    run_diverged_git_action, run_force_with_lease_push, toggle_stage_bucket, undo_last_commit,
 };
+use super::menus::CommitMenuKind;
 use self::dd14_actions::{
     DiffLineOp, apply_diff_selected_lines, apply_stash_at, confirm_discard_file,
     confirm_drop_stash_at, decode_stage_line, merge_apply_resolved, merge_resolve_id,
@@ -75,6 +77,19 @@ pub(crate) enum CommitE2Msg {
     DiffClearLineSelection,
     CommitTreeSelect(u64),
     BranchRebase(u64),
+    ToggleGroupMenu,
+    ToggleMoreMenu,
+    CloseMenu,
+    SetGroupBy(u64),
+    OpenRowContextMenu(u64),
+    OpenStashContextMenu(u64),
+    RequestDiscardPath(u64),
+    RollbackSelected,
+    OpenSelectedDiff,
+    ToggleChangesRoot,
+    ToggleUnversionedRoot,
+    ToggleStageChangesRoot,
+    ToggleStageUnversionedRoot,
     Noop,
 }
 
@@ -131,6 +146,19 @@ impl CommitE2Msg {
             Self::DiffClearLineSelection => 47,
             Self::CommitTreeSelect(id) => 48 | (id << 8),
             Self::BranchRebase(id) => 49 | (id << 8),
+            Self::ToggleGroupMenu => 50,
+            Self::ToggleMoreMenu => 51,
+            Self::CloseMenu => 52,
+            Self::SetGroupBy(mode) => 53 | (mode << 8),
+            Self::OpenRowContextMenu(id) => 54 | (id << 8),
+            Self::OpenStashContextMenu(idx) => 55 | (idx << 8),
+            Self::RequestDiscardPath(id) => 56 | (id << 8),
+            Self::RollbackSelected => 57,
+            Self::OpenSelectedDiff => 58,
+            Self::ToggleChangesRoot => 59,
+            Self::ToggleUnversionedRoot => 60,
+            Self::ToggleStageChangesRoot => 61,
+            Self::ToggleStageUnversionedRoot => 62,
             Self::Noop => 0,
         }
     }
@@ -189,6 +217,19 @@ impl CommitE2Msg {
             47 => Self::DiffClearLineSelection,
             48 => Self::CommitTreeSelect(arg),
             49 => Self::BranchRebase(arg),
+            50 => Self::ToggleGroupMenu,
+            51 => Self::ToggleMoreMenu,
+            52 => Self::CloseMenu,
+            53 => Self::SetGroupBy(arg),
+            54 => Self::OpenRowContextMenu(arg),
+            55 => Self::OpenStashContextMenu(arg),
+            56 => Self::RequestDiscardPath(arg),
+            57 => Self::RollbackSelected,
+            58 => Self::OpenSelectedDiff,
+            59 => Self::ToggleChangesRoot,
+            60 => Self::ToggleUnversionedRoot,
+            61 => Self::ToggleStageChangesRoot,
+            62 => Self::ToggleStageUnversionedRoot,
             _ => Self::Noop,
         }
     }
@@ -207,8 +248,12 @@ pub(crate) fn reduce_commit_e2(
     msg: CommitE2Msg,
 ) -> Result<(), String> {
     match msg {
-        CommitE2Msg::OpenDiff(path_id) => open_commit_file_diff(state, path_id),
+        CommitE2Msg::OpenDiff(path_id) => {
+            state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            open_commit_file_diff(state, path_id)
+        }
         CommitE2Msg::ToggleMode => {
+            state.shell.commit_drawers.active_menu = CommitMenuKind::None;
             state.shell.commit_composer.mode = match state.shell.commit_composer.mode {
                 CommitPanelMode::Changelist => CommitPanelMode::Staging,
                 CommitPanelMode::Staging => CommitPanelMode::Changelist,
@@ -232,10 +277,17 @@ pub(crate) fn reduce_commit_e2(
         }
         CommitE2Msg::UndoLastCommit => undo_last_commit(state),
         CommitE2Msg::ConfirmUndoRootCommit => confirm_undo_root_commit(state),
-        CommitE2Msg::OpenPushPreview => { state.shell.push_preview_open = true; Ok(()) }
+        CommitE2Msg::OpenPushPreview => {
+            state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            state.shell.push_preview_open = true;
+            Ok(())
+        }
         CommitE2Msg::ClosePushPreview => { state.shell.push_preview_open = false; Ok(()) }
         CommitE2Msg::ConfirmPushPreview => confirm_push_preview(state),
-        CommitE2Msg::AddToGitignore(path_id) => append_to_gitignore(state, path_id),
+        CommitE2Msg::AddToGitignore(path_id) => {
+            state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            append_to_gitignore(state, path_id)
+        }
         CommitE2Msg::ToggleStashesDrawer => {
             state.shell.commit_drawers.stashes_open = !state.shell.commit_drawers.stashes_open;
             if state.shell.commit_drawers.stashes_open { super::stash_history::refresh_stash_entries(state); }
@@ -249,10 +301,17 @@ pub(crate) fn reduce_commit_e2(
             }
             Ok(())
         }
-        CommitE2Msg::StashSave => super::stash_history::save_current_stash(state),
-        CommitE2Msg::StashPop => super::stash_history::pop_latest_stash(state),
+        CommitE2Msg::StashSave => {
+            state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            super::stash_history::save_current_stash(state)
+        }
+        CommitE2Msg::StashPop => {
+            state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            super::stash_history::pop_latest_stash(state)
+        }
         CommitE2Msg::FileHistory => super::stash_history::load_active_file_history(state),
         CommitE2Msg::ToggleBlame => {
+            state.shell.commit_drawers.active_menu = CommitMenuKind::None;
             state.shell.w6.blame_visible = !state.shell.w6.blame_visible;
             if state.shell.w6.blame_visible {
                 crate::workbench_app::emit::editor::gutter_diff::request_blame_async(state, None);
@@ -270,12 +329,25 @@ fn reduce_dd14_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<(), S
     match msg {
         CommitE2Msg::DiscardConfirm(path_id) => confirm_discard_file(state, path_id),
         CommitE2Msg::DiscardCancel => { state.shell.commit_drawers.pending_discard_path = None; Ok(()) }
-        CommitE2Msg::StashApply(i) => apply_stash_at(state, i as usize),
-        CommitE2Msg::StashPopAt(i) => pop_stash_at(state, i as usize),
-        CommitE2Msg::StashDropPrompt(i) => { state.shell.commit_drawers.pending_drop_stash = Some(i as usize); Ok(()) }
+        CommitE2Msg::StashApply(i) => {
+            state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            apply_stash_at(state, i as usize)
+        }
+        CommitE2Msg::StashPopAt(i) => {
+            state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            pop_stash_at(state, i as usize)
+        }
+        CommitE2Msg::StashDropPrompt(i) => {
+            state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            state.shell.commit_drawers.pending_drop_stash = Some(i as usize);
+            Ok(())
+        }
         CommitE2Msg::StashDropConfirm(i) => confirm_drop_stash_at(state, i as usize),
         CommitE2Msg::StashDropCancel => { state.shell.commit_drawers.pending_drop_stash = None; Ok(()) }
-        CommitE2Msg::StashDiff(i) => view_stash_diff_at(state, i as usize),
+        CommitE2Msg::StashDiff(i) => {
+            state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            view_stash_diff_at(state, i as usize)
+        }
         CommitE2Msg::DiffToggleLine(raw) => {
             let (line, shift) = decode_stage_line(raw);
             if let Ok(mut c) = state.controller.try_borrow_mut() { c.git_log_mut().toggle_diff_line(line, shift); c.sync_diff_active(); }
@@ -295,6 +367,85 @@ fn reduce_dd14_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<(), S
             Ok(())
         }
         CommitE2Msg::BranchRebase(ref_id) => crate::workbench_app::messages::git_log_lsp::dispatch_branch_rebase(state, ref_id),
+        other => reduce_w6_menu_msg(state, other),
+    }
+}
+
+/// Dispatches Wave 6 menu, rollback, selected-diff, and dual-root bucket actions.
+fn reduce_w6_menu_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<(), String> {
+    match msg {
+        CommitE2Msg::ToggleGroupMenu => {
+            let next = if state.shell.commit_drawers.active_menu == CommitMenuKind::GroupBy {
+                CommitMenuKind::None
+            } else {
+                CommitMenuKind::GroupBy
+            };
+            state.shell.commit_drawers.active_menu = next;
+            Ok(())
+        }
+        CommitE2Msg::ToggleMoreMenu => {
+            let next = if state.shell.commit_drawers.active_menu == CommitMenuKind::More {
+                CommitMenuKind::None
+            } else {
+                CommitMenuKind::More
+            };
+            state.shell.commit_drawers.active_menu = next;
+            Ok(())
+        }
+        CommitE2Msg::CloseMenu => {
+            state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            Ok(())
+        }
+        CommitE2Msg::SetGroupBy(raw) => {
+            use crate::workbench_app::messages::Command;
+            use crate::workbench_app::shell_state::CommitGroup;
+            let cmd = match raw {
+                0 => Command::GroupByStatus,
+                2 => Command::GroupByFlat,
+                _ => Command::GroupByDir,
+            };
+            state.shell.commit_group = match cmd {
+                Command::GroupByStatus => CommitGroup::Status,
+                Command::GroupByFlat => CommitGroup::Flat,
+                _ => CommitGroup::Directory,
+            };
+            state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            Ok(())
+        }
+        CommitE2Msg::OpenRowContextMenu(path_id) => {
+            if let Some(path) = state.paths.try_borrow().ok().and_then(|p| p.get(path_id).map(str::to_owned)) {
+                state.shell.commit_drawers.tree_nav.select_path(&path);
+                let target = CommitMenuKind::Row { path };
+                state.shell.commit_drawers.active_menu = if state.shell.commit_drawers.active_menu == target {
+                    CommitMenuKind::None
+                } else {
+                    target
+                };
+            }
+            Ok(())
+        }
+        CommitE2Msg::OpenStashContextMenu(idx) => {
+            let target = CommitMenuKind::StashRow { index: idx as usize };
+            state.shell.commit_drawers.active_menu = if state.shell.commit_drawers.active_menu == target {
+                CommitMenuKind::None
+            } else {
+                target
+            };
+            Ok(())
+        }
+        CommitE2Msg::RequestDiscardPath(path_id) => request_discard_path(state, path_id),
+        CommitE2Msg::RollbackSelected => rollback_selected_file(state),
+        CommitE2Msg::OpenSelectedDiff => open_selected_file_diff(state),
+        CommitE2Msg::ToggleChangesRoot => {
+            state.shell.commit_drawers.changes_root_collapsed = !state.shell.commit_drawers.changes_root_collapsed;
+            Ok(())
+        }
+        CommitE2Msg::ToggleUnversionedRoot => {
+            state.shell.commit_drawers.unversioned_root_collapsed = !state.shell.commit_drawers.unversioned_root_collapsed;
+            Ok(())
+        }
+        CommitE2Msg::ToggleStageChangesRoot => toggle_stage_bucket(state, false),
+        CommitE2Msg::ToggleStageUnversionedRoot => toggle_stage_bucket(state, true),
         other => reduce_merge_msg(state, other),
     }
 }

@@ -35,6 +35,7 @@ pub(super) fn open_commit_file_diff(
     let Some(rel_path) = path else {
         return Ok(());
     };
+    state.shell.commit_drawers.tree_nav.select_path(&rel_path);
     let mut controller = state
         .controller
         .try_borrow_mut()
@@ -324,6 +325,135 @@ pub(super) fn append_to_gitignore(
     } else {
         tr_args("git-gitignore-exists", &[("path", ArgValue::Str(&normalized))])
     });
+    Ok(())
+}
+
+/// Opens the discard/rollback confirmation banner for a specific interned file path.
+pub(super) fn request_discard_path(
+    state: &mut WorkbenchState,
+    path_id: u64,
+) -> Result<(), String> {
+    state.shell.commit_drawers.active_menu = super::menus::CommitMenuKind::None;
+    let path = state
+        .paths
+        .try_borrow()
+        .ok()
+        .and_then(|p| p.get(path_id).map(str::to_owned));
+    if let Some(rel_path) = path {
+        state.shell.commit_drawers.tree_nav.select_path(&rel_path);
+        state.shell.commit_drawers.pending_discard_path = Some(rel_path);
+    }
+    Ok(())
+}
+
+/// Loads live Git status entries for the active workspace without exposing private fields.
+fn load_live_commit_entries(state: &WorkbenchState) -> Vec<kode_git::ChangeTreeEntry> {
+    let Ok(controller) = state.controller.try_borrow() else {
+        return Vec::new();
+    };
+    let root = controller.workspace_root_str();
+    drop(controller);
+    kode_git::GitCliRepo::open(std::path::Path::new(&root))
+        .ok()
+        .and_then(|repo| repo.status().ok())
+        .map(|snap| kode_git::build_change_entries(snap.entries()))
+        .unwrap_or_default()
+}
+
+/// Opens the discard/rollback confirmation banner for the selected (or first non-conflict) file.
+pub(super) fn rollback_selected_file(state: &mut WorkbenchState) -> Result<(), String> {
+    state.shell.commit_drawers.active_menu = super::menus::CommitMenuKind::None;
+    let selected = state
+        .shell
+        .commit_drawers
+        .tree_nav
+        .selected_path()
+        .map(str::to_owned);
+    let entries = load_live_commit_entries(state);
+    let target = selected
+        .filter(|path| {
+            entries
+                .iter()
+                .any(|e| e.path() == path && e.stage_state() != kode_git::StageCheckState::Conflict)
+        })
+        .or_else(|| {
+            entries
+                .iter()
+                .find(|e| e.stage_state() != kode_git::StageCheckState::Conflict)
+                .map(|e| e.path().to_owned())
+        });
+    if let Some(path) = target {
+        state.shell.commit_drawers.tree_nav.select_path(&path);
+        state.shell.commit_drawers.pending_discard_path = Some(path);
+    }
+    Ok(())
+}
+
+/// Opens the Diff viewer for the currently selected file (or the first changed entry).
+pub(super) fn open_selected_file_diff(state: &mut WorkbenchState) -> Result<(), String> {
+    state.shell.commit_drawers.active_menu = super::menus::CommitMenuKind::None;
+    let selected = state
+        .shell
+        .commit_drawers
+        .tree_nav
+        .selected_path()
+        .map(str::to_owned);
+    let entries = load_live_commit_entries(state);
+    let target = selected
+        .filter(|path| entries.iter().any(|e| e.path() == path))
+        .or_else(|| entries.first().map(|e| e.path().to_owned()));
+    if let Some(rel_path) = target {
+        let mut controller = state
+            .controller
+            .try_borrow_mut()
+            .map_err(|_| "workbench controller is already borrowed".to_owned())?;
+        controller
+            .git_log_mut()
+            .open_diff_path(&rel_path, kode_git::DiffCompareMode::IndexVsWorktree)?;
+        controller.sync_diff_active();
+        drop(controller);
+        state.shell.commit_drawers.tree_nav.select_path(&rel_path);
+    }
+    Ok(())
+}
+
+/// Independently toggles staging for either `Changes` (`unversioned = false`) or `Unversioned Files`.
+///
+/// Partially staged and conflicted files are preserved untouched so bulk bucket clicks never
+/// clobber fine-grained hunk staging.
+pub(super) fn toggle_stage_bucket(
+    state: &mut WorkbenchState,
+    unversioned: bool,
+) -> Result<(), String> {
+    let entries = load_live_commit_entries(state);
+    let bucket: Vec<(String, kode_git::StageCheckState)> = entries
+        .iter()
+        .filter(|entry| entry.is_untracked() == unversioned)
+        .map(|entry| (entry.path().to_owned(), entry.stage_state()))
+        .collect();
+    if bucket.is_empty() {
+        return Ok(());
+    }
+    let has_unstaged = bucket
+        .iter()
+        .any(|(_, s)| *s == kode_git::StageCheckState::Unstaged);
+    let mut controller = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| "workbench controller is already borrowed".to_owned())?;
+    if has_unstaged {
+        for (path, st) in bucket {
+            if st == kode_git::StageCheckState::Unstaged {
+                controller.stage_file_disk(&path)?;
+            }
+        }
+    } else {
+        for (path, st) in bucket {
+            if st == kode_git::StageCheckState::FullyStaged {
+                controller.unstage_file(&path)?;
+            }
+        }
+    }
     Ok(())
 }
 

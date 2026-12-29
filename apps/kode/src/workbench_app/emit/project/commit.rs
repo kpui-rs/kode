@@ -1,43 +1,52 @@
 // @author kongweiguang
 
-//! Live Git Commit panel with icon-only grouping bar, tri-state tree, prompts, and push retry.
+//! Live IDEA-style Git Commit panel with clean toolbar, dual-root tri-state tree, and composer.
 
 pub(crate) mod actions;
 pub(crate) mod actions_ops;
 pub(crate) mod composer;
 pub(crate) mod drawers;
+pub(crate) mod menus;
 pub(crate) mod stash_history;
 pub(crate) mod tree;
+mod tree_rows;
+pub(crate) mod widgets;
 
 #[cfg(test)]
 mod tests_b9;
+#[cfg(test)]
+mod tests_w6_commit_idea;
 #[cfg(test)]
 mod tests_wp_e2;
 #[cfg(test)]
 mod tests_wp_e2_ops;
 
 use self::actions::CommitE2Msg;
+use self::menus::CommitMenuKind;
+use self::widgets::{emit_group_by_button, emit_rollback_button};
 
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use super::super::common::{
-    RenderContext, command_action, icon_button_a11y, icon_source_button_a11y, key, text_button,
+    RenderContext, command_action, icon_button_a11y, key, spacer, text_button,
 };
 use crate::icons::KodeIcon;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
-use crate::workbench_app::shell_state::{CommitActionPrompt, CommitGroup};
+use crate::workbench_app::shell_state::CommitActionPrompt;
 use kode_core::i18n::ArgValue;
 
-/// Emits the icon-only grouping bar, tri-state change tree, prompts, banners, and commit footer.
+/// Emits the IDEA Commit toolbar, menus, dual-root change tree, drawers, and commit composer.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/commit");
     writer.container(node, context.styles.shell.dock.body, |writer| {
         emit_toolbar(writer, context, node.child(1));
+        menus::emit_toolbar_menu(writer, context, node.child(3));
         emit_banners(writer, context, node.child(5));
         writer.container(node.child(10), context.styles.shell.dock.body, |writer| {
             tree::emit_tree(writer, context, node.child(10));
         });
+        menus::emit_context_menu(writer, context, node.child(12));
         emit_prompt(writer, context, node.child(15));
         drawers::emit_drawers(writer, context, node.child(18));
         let staged_count = staged_commit_count(&context.view.commit_entries);
@@ -56,145 +65,32 @@ pub(crate) fn staged_commit_count(entries: &[kode_git::ChangeTreeEntry]) -> usiz
         .count()
 }
 
-/// Emits icon-only grouping (`Status`/`Dir`/`Flat`), expand/collapse, and refresh actions.
-#[allow(clippy::too_many_lines, reason = "Single flat toolbar layout table")]
+/// Emits the compact 7-control IDEA Commit toolbar:
+/// `[Refresh] [Rollback] [Show Diff] [Group By v] [Expand All] [Collapse All] [⋮]`.
+///
+/// Pull, Push, and Fetch stay in the Branch popup / Git menu (and in `[⋮]` overflow alongside
+/// Stash and Inline Blame) so the 268px sidebar stays focused and uncluttered.
 fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let active_group = context.shell.commit_group;
+    let e2 = &context.routes.commit_e2;
+    let active_menu = &context.shell.commit_drawers.active_menu;
+    let more_open = *active_menu == CommitMenuKind::More;
+    let group_open = *active_menu == CommitMenuKind::GroupBy;
+    let has_rollback = !context.view.commit_entries.is_empty();
+    let btn_style = context.styles.shell.controls.icon_button;
+    let muted = context.styles.text.muted;
     writer.container(node, context.styles.shell.dock.commit_bar, |writer| {
-        writer.container(
-            node.child(1),
-            context.styles.shell.frame.topbar_group,
-            |writer| {
-                let items = [
-                    (
-                        KodeIcon::GroupByStatus.source(),
-                        Command::GroupByStatus,
-                        active_group == CommitGroup::Status,
-                        tr("git-commit-group-by-status"),
-                    ),
-                    (
-                        KodeIcon::GroupByDir.source(),
-                        Command::GroupByDir,
-                        active_group == CommitGroup::Directory,
-                        tr("git-commit-group-by-dir"),
-                    ),
-                    (
-                        KodeIcon::ListFlat.source(),
-                        Command::GroupByFlat,
-                        active_group == CommitGroup::Flat,
-                        tr("git-commit-group-by-flat"),
-                    ),
-                ];
-                for (index, (icon, command, active, label)) in items.into_iter().enumerate() {
-                    let style = if active {
-                        context.styles.text.accent
-                    } else {
-                        context.styles.text.muted
-                    };
-                    icon_source_button_a11y(
-                        writer,
-                        node.child(2 + index as u64),
-                        context.styles.shell.controls.icon_button,
-                        icon,
-                        style,
-                        command_action(context, command),
-                        (SemanticRole::ToggleButton, &label),
-                    );
-                }
-            },
-        );
-        writer.container(
-            node.child(10),
-            context.styles.shell.frame.topbar_group,
-            |writer| {
-                for (index, (icon, command, label)) in [
-                    (
-                        KodeIcon::ExpandAll,
-                        Command::CommitExpandAll,
-                        tr("git-commit-expand-all"),
-                    ),
-                    (
-                        KodeIcon::CollapseAll,
-                        Command::CommitCollapseAll,
-                        tr("git-commit-collapse-all"),
-                    ),
-                    (
-                        KodeIcon::Refresh,
-                        Command::CommitRefresh,
-                        tr("git-commit-refresh"),
-                    ),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    icon_button_a11y(
-                        writer,
-                        node.child(11 + index as u64),
-                        context.styles.shell.controls.icon_button,
-                        icon,
-                        context.styles.text.muted,
-                        command_action(context, command),
-                        (SemanticRole::Button, &label),
-                    );
-                }
-                emit_toolbar_git_ops(writer, context, node);
-            },
-        );
+        writer.container(node.child(1), context.styles.shell.frame.topbar_group, |writer| {
+            icon_button_a11y(writer, node.child(2), btn_style, KodeIcon::Refresh, muted, command_action(context, Command::CommitRefresh), (SemanticRole::Button, &tr("git-commit-refresh")));
+            emit_rollback_button(writer, context, node.child(3), has_rollback, e2.bind(CommitE2Msg::RollbackSelected.encode()), &tr("git-tree-discard"));
+            icon_button_a11y(writer, node.child(4), btn_style, KodeIcon::DiffSideBySide, muted, e2.bind(CommitE2Msg::OpenSelectedDiff.encode()), (SemanticRole::Button, &tr("git-diff-title")));
+            emit_group_by_button(writer, context, node.child(5), context.shell.commit_group, group_open, e2.bind(CommitE2Msg::ToggleGroupMenu.encode()), &tr("git-commit-group-by-status"));
+            icon_button_a11y(writer, node.child(6), btn_style, KodeIcon::ExpandAll, muted, command_action(context, Command::CommitExpandAll), (SemanticRole::Button, &tr("git-commit-expand-all")));
+            icon_button_a11y(writer, node.child(7), btn_style, KodeIcon::CollapseAll, muted, command_action(context, Command::CommitCollapseAll), (SemanticRole::Button, &tr("git-commit-collapse-all")));
+        });
+        spacer(writer, context, node.child(8));
+        let more_fg = if more_open { context.styles.text.accent } else { muted };
+        icon_button_a11y(writer, node.child(9), btn_style, KodeIcon::MoreVertical, more_fg, e2.bind(CommitE2Msg::ToggleMoreMenu.encode()), (SemanticRole::ToggleButton, &tr("git-log-rail-options")));
     });
-}
-
-/// Emits Pull, Push, Fetch, and Inline Blame icon buttons inside the Commit toolbar.
-fn emit_toolbar_git_ops(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let blame_fg = if context.shell.w6.blame_visible {
-        context.styles.text.accent
-    } else {
-        context.styles.text.muted
-    };
-    icon_button_a11y(
-        writer,
-        node.child(15),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::ArrowDown,
-        context.styles.text.muted,
-        command_action(context, Command::UpdateProject),
-        (SemanticRole::Button, &tr("git-branch-pull")),
-    );
-    icon_button_a11y(
-        writer,
-        node.child(16),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::ArrowUp,
-        context.styles.text.muted,
-        context
-            .routes
-            .commit_e2
-            .bind(CommitE2Msg::OpenPushPreview.encode()),
-        (SemanticRole::Button, &tr("git-branch-push")),
-    );
-    icon_button_a11y(
-        writer,
-        node.child(17),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::ArrowRight,
-        context.styles.text.muted,
-        super::super::common::g3_action(
-            context,
-            crate::workbench_app::messages::G3Command::GitLogFetch,
-        ),
-        (SemanticRole::Button, &tr("git-branch-fetch")),
-    );
-    icon_button_a11y(
-        writer,
-        node.child(18),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::Info,
-        blame_fg,
-        context
-            .routes
-            .commit_e2
-            .bind(CommitE2Msg::ToggleBlame.encode()),
-        (SemanticRole::ToggleButton, &tr("git-toolbar-blame")),
-    );
 }
 
 /// Emits active push-retry, hook-modified warning, or diverged-update guidance banners.

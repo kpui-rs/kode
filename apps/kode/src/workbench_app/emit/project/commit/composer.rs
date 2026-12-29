@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kode_core::i18n::ArgValue;
-use kode_git::{CommitPanelMode, UndoLastCommitPlan, plan_undo_last_commit};
+use kode_git::{CommitPanelMode, StageCheckState, UndoLastCommitPlan, plan_undo_last_commit};
 use kpui::kernel::FocusSpec;
 use kpui::kit::MultilineTextInput;
 use kpui::prelude::{NodeKey, SlotWriter};
@@ -19,7 +19,8 @@ pub(crate) mod hints;
 
 use self::hints::{RepoDraftStore, emit_commit_hints_for_context};
 use super::actions::CommitE2Msg;
-use crate::workbench_app::emit::common::{RenderContext, command_action, text_button};
+use super::widgets::emit_checkbox;
+use crate::workbench_app::emit::common::{RenderContext, command_action, spacer, text_button};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 
@@ -255,26 +256,34 @@ impl CommitComposerState {
     }
 }
 
-/// Emits the micro toolbar containing the Amend checkbox and subject soft-ruler counter.
+/// Emits the micro toolbar containing the vector Amend checkbox, spacer, and right-aligned counter.
 fn emit_composer_toolbar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     composer: &CommitComposerState,
 ) {
+    let check_state = if composer.amend {
+        StageCheckState::FullyStaged
+    } else {
+        StageCheckState::Unstaged
+    };
+    let amend_label = tr("git-amend-label");
     writer.container(node, context.styles.shell.frame.fit_row, |writer| {
         writer.begin_container(node.child(1), context.styles.shell.frame.fit_row);
         writer.on_click(command_action(context, Command::ToggleAmend));
-        let glyph = if composer.amend { "☑" } else { "☐" };
-        let style = if composer.amend {
-            context.styles.text.accent
-        } else {
-            context.styles.text.muted
-        };
-        writer.text_static(node.child(2), style, glyph);
-        let amend_label = format!(" {}", tr("git-amend-label"));
+        emit_checkbox(
+            writer,
+            context,
+            node.child(2),
+            check_state,
+            Some(command_action(context, Command::ToggleAmend)),
+            &amend_label,
+        );
         writer.text_styled(node.child(3), context.styles.text.body, &amend_label);
         writer.end();
+
+        spacer(writer, context, node.child(5));
 
         let (len, warns, over) = composer.subject_ruler();
         let ruler_style = if over {
@@ -379,7 +388,7 @@ fn emit_undo_last_commit_bar(writer: &mut SlotWriter, context: &RenderContext<'_
         .view
         .commit_entries
         .iter()
-        .any(|entry| entry.stage_state() == kode_git::StageCheckState::PartiallyStaged);
+        .any(|entry| entry.stage_state() == StageCheckState::PartiallyStaged);
     let (is_unborn, has_parent) = context
         .shell
         .commit_composer

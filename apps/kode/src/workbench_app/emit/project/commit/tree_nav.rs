@@ -95,6 +95,7 @@ pub(crate) enum CommitTreeKey {
     Down,
     ToggleStage,
     OpenDiff,
+    OpenFile,
     RequestDiscard,
 }
 
@@ -166,6 +167,7 @@ pub(crate) fn handle_commit_tree_key(
             c.sync_diff_active();
             Ok(true)
         }
+        CommitTreeKey::OpenFile => open_selected_file(state),
         CommitTreeKey::RequestDiscard => {
             let Some(path) = state
                 .shell
@@ -182,6 +184,26 @@ pub(crate) fn handle_commit_tree_key(
     }
 }
 
+fn open_selected_file(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+) -> Result<bool, String> {
+    let Some(path) = state
+        .shell
+        .commit_drawers
+        .tree_nav
+        .selected_path()
+        .map(str::to_owned)
+    else {
+        return Ok(false);
+    };
+    let mut c = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| "workbench controller is already borrowed".to_owned())?;
+    c.open_file(&path)?;
+    Ok(true)
+}
+
 /// Maps Win32 virtual keys on the focused Commit panel into `CommitTreeKey` actions.
 pub(crate) fn try_handle_commit_panel_vk(
     state: &mut crate::workbench_app::messages::WorkbenchState,
@@ -191,11 +213,19 @@ pub(crate) fn try_handle_commit_panel_vk(
     if exact != 0 {
         return None;
     }
+    if virtual_key == 0x1B {
+        if state.shell.commit_drawers.active_menu != super::super::menus::CommitMenuKind::None {
+            state.shell.commit_drawers.active_menu = super::super::menus::CommitMenuKind::None;
+            return Some(true);
+        }
+        return None;
+    }
     let key = match virtual_key {
         0x26 => CommitTreeKey::Up,
         0x28 => CommitTreeKey::Down,
         0x20 => CommitTreeKey::ToggleStage,
         0x0D => CommitTreeKey::OpenDiff,
+        0x73 => CommitTreeKey::OpenFile,
         0x2E => CommitTreeKey::RequestDiscard,
         _ => return None,
     };
