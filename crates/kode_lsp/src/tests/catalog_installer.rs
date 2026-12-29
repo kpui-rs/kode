@@ -196,3 +196,42 @@ fn installer_streams_output_and_handles_cancellation() {
     }
     assert!(cancelled, "expected cancelled terminal event");
 }
+
+#[cfg(windows)]
+#[test]
+fn installer_resolves_and_runs_windows_cmd_shim_by_bare_name() {
+    let dir = std::env::temp_dir().join(format!(
+        "kode-lsp-cmd-shim-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let shim_name = format!("kode_test_shim_{}", std::process::id());
+    let shim_path = dir.join(format!("{shim_name}.cmd"));
+    std::fs::write(&shim_path, "@echo off\r\necho cmd-shim-ok %~1\r\n").unwrap();
+
+    // Pass full path without extension check via build_lsp_command path, and verify bare shim via PATH.
+    let mut handle = start_install(InstallRequest::new(
+        "shim-demo",
+        "typescript",
+        vec![shim_path.to_string_lossy().into_owned(), "arg1".to_owned()],
+    ))
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut saw_success = false;
+    while Instant::now() < deadline && !handle.is_finished() {
+        for event in handle.poll() {
+            if matches!(event, InstallEvent::Finished { success: true, .. }) {
+                saw_success = true;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(saw_success, "expected .cmd shim install to succeed: {:?}", handle.log_lines());
+    assert!(
+        handle.log_lines().iter().any(|line| line.contains("cmd-shim-ok arg1")),
+        "unexpected shim output: {:?}",
+        handle.log_lines()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

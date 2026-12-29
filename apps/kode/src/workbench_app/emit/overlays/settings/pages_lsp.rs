@@ -57,19 +57,27 @@ pub(crate) struct LspPageView<'a> {
 }
 
 /// Drop-in wrapper matching `(writer, context, node)` for Gate 7 wiring in `settings.rs`.
+///
+/// Gate 7 should prefer passing the cached non-blocking `LspProbeService::snapshot()` and
+/// interactive callbacks into [`emit_lsp_page`] so the UI thread never probes `PATH` per frame.
 pub(crate) fn emit_lsp_page_default(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
 ) {
     let settings = context.shell.settings.settings_view();
-    let entries = kode_lsp::probe_primary_catalog(
-        None,
-        None,
+    let lang_cfg =
+        crate::workbench_app::shell_state::lsp_config::LspLanguageConfig::hydrate_from_jsonc(
+            &settings.jsonc_source,
+        );
+    let entries = kode_lsp::probe_catalog_live(
         settings.lsp_enabled,
         &[],
-        &std::collections::BTreeSet::new(),
-    );
+        &lang_cfg.disabled_languages,
+    )
+    .into_iter()
+    .filter(|entry| kode_lsp::PRIMARY_LSP_SERVERS.contains(&entry.server_name))
+    .collect();
     let snapshot = LspManagerSnapshot {
         entries,
         probing: false,

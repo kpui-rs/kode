@@ -39,6 +39,9 @@ pub(crate) struct FormattingPageView<'a> {
 }
 
 /// Drop-in wrapper matching `(writer, context, node)` for Gate 7 wiring in `settings.rs`.
+///
+/// Gate 7 should prefer passing the cached non-blocking `FormatterProbeService::snapshot()` and
+/// interactive callbacks into [`emit_formatting_page`] so the UI thread never probes `PATH`.
 pub(crate) fn emit_formatting_page_default(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -47,7 +50,7 @@ pub(crate) fn emit_formatting_page_default(
     let settings = context.shell.settings.settings_view();
     let cfg = FormatterConfig::hydrate_from_jsonc(&settings.jsonc_source);
     let snapshot = FormatServiceSnapshot {
-        entries: kode_lsp::probe_formatters(None, None),
+        entries: kode_lsp::probe_formatters_live(),
         probing: false,
         format_on_save: cfg.format_on_save,
         installing_id: None,

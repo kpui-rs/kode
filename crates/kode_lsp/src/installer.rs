@@ -239,9 +239,30 @@ fn run_install_worker(
         return;
     };
     let display_cmd = request.argv.join(" ");
-    let mut cmd = Command::new(program);
-    cmd.args(args)
-        .stdin(Stdio::null())
+    let resolved = resolve_executable(
+        program,
+        std::env::var_os("PATH").as_deref(),
+        std::env::var_os("PATHEXT").as_deref(),
+    );
+    let mut cmd = if let Some(ref resolved_path) = resolved {
+        match crate::transport::build_lsp_command(resolved_path, args, None) {
+            Ok(built) => built,
+            Err(err) => {
+                let _ = sender.send(InstallEvent::Finished {
+                    target,
+                    success: false,
+                    exit_code: None,
+                    error: Some(format!("failed to prepare '{program}': {err:?}")),
+                });
+                return;
+            }
+        }
+    } else {
+        let mut direct = Command::new(program);
+        direct.args(args);
+        direct
+    };
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     #[cfg(windows)]

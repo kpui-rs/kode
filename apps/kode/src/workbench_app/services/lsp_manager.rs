@@ -41,6 +41,7 @@ pub(crate) struct LspManagerSnapshot {
 pub(crate) struct LspProbeService {
     snapshot: LspManagerSnapshot,
     pending_probe: Option<Receiver<Vec<LspCatalogEntry>>>,
+    probe_dirty: bool,
     active_installer: Option<InstallHandle>,
     last_master_enabled: bool,
     last_running_servers: Vec<String>,
@@ -74,6 +75,7 @@ impl LspProbeService {
         self.last_running_servers = running_servers.clone();
         self.last_disabled_languages = disabled_languages.clone();
         if self.pending_probe.is_some() {
+            self.probe_dirty = true;
             return;
         }
         let (tx, rx) = mpsc::channel();
@@ -206,21 +208,60 @@ impl LspProbeService {
             Ok(mut entries) => {
                 self.pending_probe = None;
                 self.snapshot.probing = false;
-                if let Some(active) = self.active_installer.as_ref().filter(|h| !h.is_finished()) {
-                    for entry in &mut entries {
-                        if entry.server_name == active.target() {
-                            entry.state = LspInstallState::Installing;
-                        }
-                    }
-                }
+                self.apply_latest_flags(&mut entries);
                 self.snapshot.entries = entries;
+                if self.probe_dirty {
+                    self.probe_dirty = false;
+                    let master = self.last_master_enabled;
+                    let running = self.last_running_servers.clone();
+                    let disabled = self.last_disabled_languages.clone();
+                    self.request_probe(master, running, disabled);
+                }
                 true
             }
             Err(TryRecvError::Empty) => false,
             Err(TryRecvError::Disconnected) => {
                 self.pending_probe = None;
                 self.snapshot.probing = false;
+                if self.probe_dirty {
+                    self.probe_dirty = false;
+                    let master = self.last_master_enabled;
+                    let running = self.last_running_servers.clone();
+                    let disabled = self.last_disabled_languages.clone();
+                    self.request_probe(master, running, disabled);
+                }
                 true
+            }
+        }
+    }
+
+    fn apply_latest_flags(&self, entries: &mut [LspCatalogEntry]) {
+        let installing_target = self
+            .active_installer
+            .as_ref()
+            .filter(|h| !h.is_finished())
+            .map(InstallHandle::target);
+        for entry in entries {
+            let lang_enabled = !entry
+                .languages
+                .iter()
+                .all(|lang| self.last_disabled_languages.contains(*lang));
+            entry.enabled = lang_enabled;
+            let is_running = self
+                .last_running_servers
+                .iter()
+                .any(|running| running == entry.server_name);
+            if installing_target == Some(entry.server_name) {
+                entry.state = LspInstallState::Installing;
+            } else if !self.last_master_enabled || !lang_enabled {
+                entry.state = LspInstallState::Disabled;
+            } else if is_running && !entry.state.is_running() {
+                let path = entry
+                    .state
+                    .resolved_path()
+                    .cloned()
+                    .unwrap_or_else(|| entry.server_name.into());
+                entry.state = LspInstallState::Running(path);
             }
         }
     }
@@ -342,5 +383,25 @@ mod tests {
         let mut service = LspProbeService::new();
         assert!(service.start_server_install("does-not-exist").is_err());
         service.cancel_install();
+    }
+
+    #[test]
+    fn overlapping_probe_reapplies_latest_flags_and_requeues() {
+        let mut service = LspProbeService::new();
+        service.request_probe(true, Vec::new(), BTreeSet::new());
+        let mut disabled = BTreeSet::new();
+        disabled.insert("rust".to_owned());
+        service.request_probe(true, vec!["gopls".to_owned()], disabled);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && (service.snapshot().probing || service.probe_dirty) {
+            let _ = service.poll();
+            thread::sleep(Duration::from_millis(10));
+        }
+        let entries = &service.snapshot().entries;
+        let rust = entries.iter().find(|e| e.server_name == "rust-analyzer").unwrap();
+        assert!(!rust.enabled);
+        assert_eq!(rust.state, LspInstallState::Disabled);
+        let go = entries.iter().find(|e| e.server_name == "gopls").unwrap();
+        assert!(go.state.is_running());
     }
 }
