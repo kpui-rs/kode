@@ -346,17 +346,29 @@ fn assert_connector_divider_styled(session: &WorkbenchSession<HeadlessHost>) {
         })
         .map(kode_git::DiffViewRow::id)
         .unwrap_or_else(|| panic!("missing equal row"));
-    let changed_style = slots
+    let kernel = session.runtime.kernel();
+    let changed_canvas = slots
         .iter()
-        .find(|s| s.key == body_node.child(first_changed_id.raw()).child(2))
-        .map(|s| s.style);
-    let equal_style = slots
+        .find(|s| s.key == body_node.child(first_changed_id.raw()).child(2).child(1));
+    let equal_canvas = slots
         .iter()
-        .find(|s| s.key == body_node.child(first_equal_id.raw()).child(2))
-        .map(|s| s.style);
+        .find(|s| s.key == body_node.child(first_equal_id.raw()).child(2).child(1));
+    let changed_cmds = changed_canvas
+        .and_then(|s| kernel.committed_canvas_commands(session.scopes.editor, s))
+        .unwrap_or(&[]);
+    let equal_cmds = equal_canvas
+        .and_then(|s| kernel.committed_canvas_commands(session.scopes.editor, s))
+        .unwrap_or(&[]);
+    let changed_has_ribbon = changed_cmds
+        .iter()
+        .any(|cmd| matches!(cmd, kpui::types::VectorCommand::FillPolygon { .. }));
+    let equal_has_only_hairline = !equal_cmds.is_empty()
+        && equal_cmds
+            .iter()
+            .all(|cmd| matches!(cmd, kpui::types::VectorCommand::Line { .. }));
     assert!(
-        changed_style.is_some() && equal_style.is_some() && changed_style != equal_style,
-        "changed row center divider must render a distinct connector band style"
+        changed_has_ribbon && equal_has_only_hairline,
+        "changed row center gutter must emit a Bezier FillPolygon ribbon while equal rows emit only a hairline"
     );
 }
 
