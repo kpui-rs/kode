@@ -48,7 +48,7 @@ pub enum CompletionSuppressed {
 }
 
 /// Full completion item preserving both the primary edit and any `additionalTextEdits`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct CompletionEditItem {
     /// Short label rendered in the completion popup list.
     pub label: String,

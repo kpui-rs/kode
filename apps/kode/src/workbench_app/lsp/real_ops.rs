@@ -213,10 +213,20 @@ pub(super) fn adapt_completion_item(item: CompletionItem) -> CompletionEditItem 
         label: item.label().to_owned(),
         kind: item.kind(),
         detail: item.detail().map(str::to_owned),
+        documentation: item.documentation().cloned(),
+        sort_text: item.sort_text().map(str::to_owned),
+        filter_text: item.filter_text().map(str::to_owned),
+        preselect: item.preselect(),
+        deprecated: item.deprecated(),
+        tags: item.tags().to_vec(),
         primary_edit,
         insert_replace,
-        additional_edits: Vec::new(),
+        additional_edits: item.additional_text_edits().to_vec(),
         insert_text: item.insert_text().map(str::to_owned),
+        insert_text_format: item.insert_text_format(),
+        command: item.command().cloned(),
+        raw_item: item.raw_item().clone(),
+        fallback_range: None,
     }
 }
 

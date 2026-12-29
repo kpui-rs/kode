@@ -66,12 +66,8 @@ pub(super) fn build_local_completions(controller: &KodeWorkbench) -> Vec<Complet
         if seen.insert(sym.name.clone()) {
             items.push(CompletionEditItem {
                 label: sym.name,
-                kind: None,
                 detail: Some(format!("line {}", sym.line)),
-                primary_edit: None,
-                insert_replace: None,
-                additional_edits: Vec::new(),
-                insert_text: None,
+                ..CompletionEditItem::default()
             });
         }
     }
@@ -89,12 +85,8 @@ pub(super) fn build_local_completions(controller: &KodeWorkbench) -> Vec<Complet
         if seen.insert(token.to_owned()) {
             items.push(CompletionEditItem {
                 label: token.to_owned(),
-                kind: None,
                 detail: Some(path.clone()),
-                primary_edit: None,
-                insert_replace: None,
-                additional_edits: Vec::new(),
-                insert_text: None,
+                ..CompletionEditItem::default()
             });
         }
     }

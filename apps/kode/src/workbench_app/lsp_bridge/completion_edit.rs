@@ -55,6 +55,8 @@ pub(crate) fn merge_transaction_edits(
         document_version: tx.document_version,
         edits,
         result_text: tx.result_text,
+        snippet_caret_offset: tx.snippet_caret_offset,
+        snippet_tabstops: tx.snippet_tabstops,
     }
 }
 
