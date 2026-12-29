@@ -155,6 +155,7 @@ fn handle_w8_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
             0x41 => Some('a'),
             0x47 => Some('g'),
             0x45 => Some('e'),
+            0x50 => Some('p'),
             _ => None,
         };
         open_quick_open(state, mode);

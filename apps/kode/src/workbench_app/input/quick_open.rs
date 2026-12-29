@@ -14,6 +14,7 @@ const VK_E: u32 = 0x45;
 const VK_G: u32 = 0x47;
 const VK_N: u32 = 0x4E;
 const VK_O: u32 = 0x4F;
+const VK_P: u32 = 0x50;
 const VK_F12: u32 = 0x7B;
 
 /// Outcome returned after routing a key or text event through Quick Open.
@@ -29,8 +30,8 @@ pub(crate) enum QuickOpenInputOutcome {
     Accepted(QuickOpenAccept),
 }
 
-/// Maps canonical `IntelliJ` IDEA Windows shortcuts (`Ctrl+Shift+N`, `Ctrl+Shift+A`,
-/// `Ctrl+F12`, `Ctrl+G`, `Ctrl+E`).
+/// Maps canonical global Quick Open shortcuts (`Ctrl+Shift+N`, `Ctrl+Shift+A`, `Ctrl+Shift+P`,
+/// `Ctrl+F12`, `Ctrl+Shift+O`, `Ctrl+G`, `Ctrl+E`).
 #[must_use]
 pub(crate) const fn match_quick_open_shortcut(
     virtual_key: u32,
@@ -42,6 +43,7 @@ pub(crate) const fn match_quick_open_shortcut(
         (MOD_CONTROL, VK_E) => Some(QuickOpenMode::RecentFiles),
         (MOD_CONTROL, VK_G) => Some(QuickOpenMode::GoToLine),
         (m, VK_A) if m == (MOD_CONTROL | MOD_SHIFT) => Some(QuickOpenMode::Commands),
+        (m, VK_P) if m == (MOD_CONTROL | MOD_SHIFT) => Some(QuickOpenMode::Commands),
         (MOD_CONTROL, VK_F12) => Some(QuickOpenMode::Symbols),
         (m, VK_O) if m == (MOD_CONTROL | MOD_SHIFT) => Some(QuickOpenMode::Symbols),
         _ => None,
@@ -168,6 +170,15 @@ mod tests {
         assert_eq!(
             match_quick_open_shortcut(VK_A, MOD_CONTROL | MOD_SHIFT),
             Some(QuickOpenMode::Commands)
+        );
+        assert_eq!(
+            match_quick_open_shortcut(VK_P, MOD_CONTROL | MOD_SHIFT),
+            Some(QuickOpenMode::Commands)
+        );
+        assert_eq!(match_quick_open_shortcut(VK_P, MOD_CONTROL), None);
+        assert_eq!(
+            match_quick_open_shortcut(VK_P, MOD_CONTROL | MOD_SHIFT | MOD_ALT),
+            None
         );
         assert_eq!(
             match_quick_open_shortcut(VK_F12, MOD_CONTROL),
