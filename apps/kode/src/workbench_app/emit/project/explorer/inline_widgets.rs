@@ -109,7 +109,41 @@ pub(super) fn split_inline_rename_preview(draft: &str, is_dir: bool) -> (&str, &
     )
 }
 
-/// Emits the lightweight IDEA-style Speed Search floating pill when active.
+/// Formats the Speed Search pill label truncated to fit cleanly inside `pill_width_px`.
+pub(super) fn format_speed_search_label(
+    query: &str,
+    current_idx: usize,
+    total_matches: usize,
+    pill_width_px: f32,
+) -> String {
+    let count_suffix = if total_matches == 0 {
+        " (0)".to_owned()
+    } else {
+        format!(" ({}/{total_matches})", current_idx + 1)
+    };
+    let reserved_px = 52.0; // padding + gap + "Esc" hint + safety margin
+    let avail_chars = ((pill_width_px - reserved_px).max(48.0) / 7.2).floor() as usize;
+    let prefix = "Search: ";
+    let fixed_len = prefix.chars().count() + count_suffix.chars().count();
+    let max_query_chars = avail_chars.saturating_sub(fixed_len).max(3);
+    let truncated = truncate_speed_search_query(query, max_query_chars);
+    format!("{prefix}{truncated}{count_suffix}")
+}
+
+/// Truncates `query` to at most `max_chars` Unicode scalar values with a trailing ellipsis.
+fn truncate_speed_search_query(query: &str, max_chars: usize) -> String {
+    if query.chars().count() <= max_chars {
+        return query.to_owned();
+    }
+    if max_chars <= 1 {
+        return "\u{2026}".to_owned();
+    }
+    let mut out: String = query.chars().take(max_chars - 1).collect();
+    out.push('\u{2026}');
+    out
+}
+
+/// Emits the lightweight IDEA-style Speed Search floating pill clipped to the Explorer width.
 pub(super) fn emit_speed_search_badge(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -118,21 +152,27 @@ pub(super) fn emit_speed_search_badge(
     current_idx: usize,
     total_matches: usize,
 ) {
-    let badge_text = if total_matches == 0 {
-        format!("Search: {query}  (0)")
+    let pill_w = (super::left_dock_width_px(context) - 16.0).clamp(128.0, 260.0);
+    let badge_text = format_speed_search_label(query, current_idx, total_matches, pill_w);
+    writer.begin_container(node, context.styles.shell.editor.rename_input);
+    if let Ok(ov) = LayoutOverride::new_checked(
+        pill_w,
+        22.0,
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    let style = if total_matches == 0 {
+        context.styles.text.error
     } else {
-        format!("Search: {query}  ({}/{total_matches})", current_idx + 1)
+        context.styles.text.body
     };
-    writer.container(node, context.styles.shell.editor.rename_input, |writer| {
-        let style = if total_matches == 0 {
-            context.styles.text.error
-        } else {
-            context.styles.text.body
-        };
-        writer.text_styled(node.child(1), style, &badge_text);
-        super::super::super::common::spacer(writer, context, node.child(2));
-        writer.text_static(node.child(3), context.styles.text.dim, "Esc");
-    });
+    writer.text_styled(node.child(1), style, &badge_text);
+    super::super::super::common::spacer(writer, context, node.child(2));
+    writer.text_static(node.child(3), context.styles.text.dim, "Esc");
+    writer.end();
 }
 
 /// Emits the `+ Copy` badge shown beside a hovered drop folder when `Ctrl`/`Alt` is held.
@@ -191,4 +231,21 @@ pub(super) fn emit_inline_name_input(
         writer.text_styled(node.child(7), context.styles.text.error, err);
     }
     writer.end();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_speed_search_label;
+
+    #[test]
+    fn speed_search_pill_truncates_long_query_and_keeps_count_suffix() {
+        let short = format_speed_search_label("main", 0, 3, 240.0);
+        assert_eq!(short, "Search: main (1/3)");
+
+        let long = format_speed_search_label("fDIRTY_NEEDLE_DD17_VERY_LONG_QUERY", 0, 0, 224.0);
+        assert!(long.starts_with("Search: "), "unexpected prefix: {long}");
+        assert!(long.ends_with(" (0)"), "count suffix missing: {long}");
+        assert!(long.contains('\u{2026}'), "expected ellipsis truncation: {long}");
+        assert!(long.chars().count() <= 24, "label too wide for 224px pill: {long}");
+    }
 }

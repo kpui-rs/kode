@@ -152,7 +152,10 @@ fn paste_explorer_clipboard(state: &mut WorkbenchState, dest_dir: &str) -> Resul
 pub(crate) fn try_handle_speed_search_text(state: &mut WorkbenchState, text: &str) -> Option<bool> {
     if !state.shell.is_active(PanelId::Project) { return None; }
     if let Some(handled) = handle_inline_name_text(state, text) { return Some(handled); }
-    if !state.shell.w6.explorer_tree_focused || state.shell.w6.explorer_filter_open
+    let held_chord = (state.shell.held_mods & (super::MOD_CONTROL | super::MOD_ALT | super::MOD_META)) != 0;
+    if held_chord
+        || !state.shell.w6.explorer_tree_focused
+        || state.shell.w6.explorer_filter_open
         || !crate::explorer::speed_search::should_trigger_speed_search(text)
     {
         return None;

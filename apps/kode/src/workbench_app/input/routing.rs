@@ -122,20 +122,17 @@ pub(crate) fn handle_platform_input(state: &mut WorkbenchState, event: &Platform
 
 /// Handles key-up for double-shift detection, MRU commit, and Alt branch state.
 fn handle_key_up(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -> bool {
-    let ds = super::esc_double_shift::handle_shift_key_event(
-        state,
-        virtual_key,
-        false,
-        super::esc_double_shift::event_now_ms(),
-    );
-    let alt_changed =
-        super::branch::sync_branch_alt_state(state, virtual_key, false, modifiers, MOD_ALT);
+    text::update_held_mods(state, virtual_key, false);
+    let ds = super::esc_double_shift::handle_shift_key_event(state, virtual_key, false, super::esc_double_shift::event_now_ms());
+    let alt_changed = super::branch::sync_branch_alt_state(state, virtual_key, false, modifiers, MOD_ALT);
     ds || super::tabs::handle_tab_key_up(state, virtual_key).unwrap_or(false) || alt_changed
 }
 
 /// Handles one key-down event through exactly one priority-resolved handler.
 fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -> bool {
     state.shell.suppress_ctrl_char = None;
+    text::update_held_mods(state, virtual_key, true);
+    let modifiers = modifiers | state.shell.held_mods;
     let exact = modifiers & (MOD_SHIFT | MOD_CONTROL | MOD_ALT | MOD_META);
     let _ = super::esc_double_shift::handle_shift_key_event(
         state,

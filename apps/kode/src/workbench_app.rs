@@ -222,12 +222,21 @@ impl Application for WorkbenchApp {
             .backend_bridge
             .as_ref()
             .and_then(crate::fixture::host::BackendBridge::active_notice);
+        let viewport = if state.0.shell.viewport_width > 0.0 && state.0.shell.viewport_height > 0.0
+        {
+            Size::new(
+                Px(state.0.shell.viewport_width),
+                Px(state.0.shell.viewport_height),
+            )
+        } else {
+            self.viewport.get()
+        };
         let inputs = region_emit::EmitInputs {
             controller: &controller,
             state: &state.0,
             routes,
             style_sets,
-            viewport: self.viewport.get(),
+            viewport,
             backend_notice: backend_notice.as_deref(),
             scopes: self.region_scopes.get(),
         };

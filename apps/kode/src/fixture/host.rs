@@ -177,11 +177,9 @@ impl<H: HitTestHostExt> RuntimeHost for WorkbenchHost<H> {
         self.inner.window_id()
     }
 
-    /// Returns and publishes the latest logical viewport before layout.
+    /// Returns the raw OS-logical viewport without clobbering the zoomed app viewport cell.
     fn viewport(&self) -> Size<Px> {
-        let viewport = self.inner.viewport();
-        self.viewport.set(viewport);
-        viewport
+        self.inner.viewport()
     }
 
     fn scale_factor(&self) -> ScaleFactor {

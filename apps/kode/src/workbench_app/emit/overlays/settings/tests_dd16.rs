@@ -417,3 +417,49 @@ fn docks_and_statusbar_scale_without_clipping_at_13px_and_16px() {
     assert!(m16.dropdown_trigger_height_px >= 16.0 + 16.0);
     assert!(m16.settings_theme_card_height_px >= 80.0);
 }
+
+#[test]
+fn settings_modal_fits_effective_viewport_at_125_150_and_200_zoom() {
+    let dir = TempDir::new("settings-zoom-bounds");
+    let (_, mut session) = session_with(&dir, "{\"workbench.uiScale\": 1.25}\n");
+    session.dispatch_message(WorkbenchMsg::ToggleSettings).unwrap_or_else(|e| panic!("open: {e}"));
+    for (zoom_idx, zoom, expected_w, expected_h) in [
+        (4_u8, 1.25_f64, 1024.0_f32, 656.0_f32),
+        (5_u8, 1.50_f64, 1280.0 / 1.5, 820.0 / 1.5),
+        (7_u8, 2.00_f64, 640.0_f32, 410.0_f32),
+    ] {
+        // Apply zoom through the real Settings draft + Apply flow so `desired_user_zoom` updates live.
+        session.dispatch_message(WorkbenchMsg::SettingsH3(SettingsH3Action::SetUiZoom(zoom_idx).encode()))
+            .unwrap_or_else(|e| panic!("set zoom {zoom}: {e}"));
+        session.dispatch_message(WorkbenchMsg::SettingsH3(actions::APPLY))
+            .unwrap_or_else(|e| panic!("apply zoom {zoom}: {e}"));
+        session.dispatch_message(WorkbenchMsg::Noop).unwrap_or_else(|e| panic!("redraw {zoom}: {e}"));
+        let vp = session.runtime.state()
+            .map(|st| (st.0.shell.viewport_width, st.0.shell.viewport_height))
+            .unwrap_or_else(|e| panic!("state: {e}"));
+        assert!(
+            (vp.0 - expected_w).abs() < 1.0 && (vp.1 - expected_h).abs() < 1.0,
+            "zoom={zoom} expected effective viewport ({expected_w}, {expected_h}), got {vp:?}"
+        );
+        let scrim_ov = session.runtime.kernel().committed_layout_override(
+            session.scopes.overlay,
+            kpui::prelude::LocalNodeKey::semantic(NodeKey::from_str("kode/settings/scrim")),
+        ).unwrap_or_else(|| panic!("zoom={zoom} settings scrim override missing"));
+        assert!(
+            (scrim_ov.width_px() - expected_w).abs() < 1.0 && (scrim_ov.height_px() - expected_h).abs() < 1.0,
+            "zoom={zoom} scrim size {:?} != ({expected_w}x{expected_h})",
+            (scrim_ov.width_px(), scrim_ov.height_px())
+        );
+        let avail_h = (expected_h - scroll::SCRIM_PAD * 2.0).clamp(0.0, scroll::DIALOG_MAX_H);
+        assert!(scroll::content_viewport_height(Size::new(Px(vp.0), Px(vp.1))) <= avail_h);
+        let footer_slots = session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[]);
+        assert!(footer_slots.iter().any(|s| s.key == NodeKey::from_str("kode/settings/card").child(3)));
+        if zoom >= 2.0 {
+            let sidebar_ov = session.runtime.kernel().committed_layout_override(
+                session.scopes.overlay,
+                kpui::prelude::LocalNodeKey::semantic(NodeKey::from_str("kode/settings/card").child(2).child(1)),
+            ).unwrap_or_else(|| panic!("200% zoom should clamp sidebar width"));
+            assert!(sidebar_ov.width_px() < scroll::SIDEBAR_W, "sidebar={}", sidebar_ov.width_px());
+        }
+    }
+}

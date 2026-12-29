@@ -8,7 +8,7 @@ use kpui::prelude::{
     AppSetup, ColorVal, CursorIcon, Edges, PaintOverride, PaintStyle, Px, Sizing, StyleEntry,
     StyleId, ValueState, VariantSet,
 };
-use kpui::style::{AlignItems, JustifyContent};
+use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::{Color, Corners, StateMask};
 
 use super::super::super::super::tokens::{self, FONT_TITLE, TIGHT_GAP, PANEL_INSET};
@@ -106,12 +106,16 @@ pub(super) fn register_controls_and_mru(
     let rename_input = intern(
         setup,
         StyleEntry::new()
-            .with_layout(row(
-                fixed(128.0),
-                fixed(22.0),
-                Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s6()),
-                AlignItems::Center,
-            ))
+            .with_layout(
+                row(
+                    fixed(128.0),
+                    fixed(22.0),
+                    Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s6()),
+                    AlignItems::Center,
+                )
+                .with_gap(sp.s6())
+                .with_overflow(OverflowAxes::all(Overflow::Clip)),
+            )
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(colors.input_bg))

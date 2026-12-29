@@ -133,9 +133,10 @@ fn sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) 
         }
         category_rows.push((category, pages, expanded));
     }
-    writer.container(node, context.styles.shell.settings.sidebar, |writer| {
-        search_box(writer, context, node.child(100));
-        scroll::emit_sidebar_tree(writer, context, node, visible_rows, |writer, skip_rows| {
+    writer.begin_container(node, context.styles.shell.settings.sidebar);
+    apply_sidebar_width_override(writer, context.viewport.width.0);
+    search_box(writer, context, node.child(100));
+    scroll::emit_sidebar_tree(writer, context, node, visible_rows, |writer, skip_rows| {
             if category_rows.is_empty() {
                 writer.text_styled(
                     node.child(101),
@@ -174,7 +175,24 @@ fn sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) 
                 }
             }
         });
-    });
+    writer.end();
+}
+
+/// Clamps the Settings sidebar width proportionally on narrow zoomed viewports.
+fn apply_sidebar_width_override(writer: &mut SlotWriter, viewport_w: f32) {
+    let dialog_w = (viewport_w - scroll::SCRIM_PAD * 2.0).clamp(0.0, scroll::DIALOG_MAX_W);
+    let sidebar_w = (dialog_w * 0.28).clamp(148.0, scroll::SIDEBAR_W);
+    if sidebar_w < scroll::SIDEBAR_W - 0.5
+        && let Ok(ov) = kpui::types::LayoutOverride::new_checked(
+            sidebar_w,
+            0.0,
+            0.0,
+            0.0,
+            kpui::types::LayoutOverrideFlags::FIXED_W,
+        )
+    {
+        writer.set_layout_override(ov);
+    }
 }
 
 /// Distinguishes single-page leaf categories from expandable multi-page branches.

@@ -134,8 +134,8 @@ pub(crate) fn emit_overlay_scrim(writer: &mut SlotWriter, context: &RenderContex
         context.viewport.width.0,
         context.viewport.height.0,
     );
-    let card_w = geom.width.min(800.0);
-    let card_h = geom.height.min(560.0);
+    let card_w = geom.width.min(800.0).min((context.viewport.width.0 - SCRIM_PAD_PX * 2.0).max(320.0));
+    let card_h = geom.height.min(560.0).min((context.viewport.height.0 - SCRIM_PAD_PX * 2.0).max(240.0));
     let x = ((context.viewport.width.0 - card_w) * 0.5 - SCRIM_PAD_PX).max(0.0);
     let y = ((context.viewport.height.0 - card_h) * 0.5 - SCRIM_PAD_PX).max(0.0);
     let dismiss = command_action(context, Command::CloseOverlays);

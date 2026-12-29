@@ -32,7 +32,9 @@ pub(crate) fn emit_floating_picker(
         return;
     }
     let width = picker_width_for(context.viewport.width.0);
-    let x = ((context.viewport.width.0 - width) * 0.5).max(8.0);
+    let x = ((context.viewport.width.0 - width) * 0.5
+        - crate::workbench_app::chrome::tokens::SCRIM_PAD_PX)
+        .max(0.0);
     let scrim = key("kode/floating_picker/scrim");
     let card = key("kode/floating_picker/card");
     let dismiss = actions

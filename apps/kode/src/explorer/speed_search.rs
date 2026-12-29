@@ -340,8 +340,9 @@ impl super::ExplorerController {
         if let Some(path) = first.as_deref() {
             let _ = self.reveal_matching_paths(&[path.to_owned()]);
             self.selection.select_single(Some(path.to_owned()));
-            self.index_gen = self.index_gen.saturating_add(1);
         }
+        // Always bump `index_gen` so `REGION_LEFT` repaints even for zero-match queries.
+        self.index_gen = self.index_gen.saturating_add(1);
         first
     }
 }

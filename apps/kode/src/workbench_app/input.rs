@@ -134,6 +134,7 @@ pub(super) fn handle_platform_event_without_w9(
         }
         PlatformEvent::Focused { focused: false, .. } => {
             state.shell.window_focused = false;
+            state.shell.held_mods = 0;
             state.shell.w6.branch_alt_held = false;
             esc_double_shift::note_non_shift_activity(state);
             ime::clear_ime_state(state, None);
