@@ -6,7 +6,7 @@ mod worker;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
 
 use kode_git::CancelToken;
 
@@ -17,6 +17,9 @@ use crate::workbench_app::controller::git_commit::branch_ops::types::{
 };
 use crate::workbench_app::controller::git_log::GitLogController;
 use crate::workbench_app::i18n::tr;
+
+const HEAD_FINGERPRINT_POLL_INTERVAL: Duration = Duration::from_millis(500);
+type HeadFingerprint = (Vec<u8>, Option<(u64, Option<SystemTime>)>);
 
 /// Active worker-backed branch operation with its cancellation token.
 #[derive(Debug)]
@@ -51,18 +54,17 @@ pub(crate) struct BranchOpState {
     commit_succeeded: bool,
     observed_branch: Option<String>,
     pending_branch_label: Option<String>,
-    last_external_poll: Option<Instant>,
+    last_fingerprint_check: Option<Instant>,
     external_refresh_in_flight: bool,
+    head_fingerprint: Option<HeadFingerprint>,
 }
 
 impl BranchOpState {
-    /// Allocates one monotonically increasing operation identifier.
     fn allocate_id(&mut self) -> u64 {
         self.next_id = self.next_id.saturating_add(1).max(1);
         self.next_id
     }
 
-    /// Reports whether a worker-backed branch operation is active for idle draining.
     #[cfg(test)]
     pub(crate) const fn has_active_operation(&self) -> bool {
         self.active.is_some()
@@ -78,8 +80,9 @@ impl BranchOpState {
         self.last = None;
         self.observed_branch = None;
         self.pending_branch_label = None;
-        self.last_external_poll = None;
+        self.last_fingerprint_check = None;
         self.external_refresh_in_flight = false;
+        self.head_fingerprint = None;
     }
 }
 
@@ -142,7 +145,6 @@ impl GitLogController {
         Ok(op_id)
     }
 
-    /// Tracks a passive branch-list refresh without blocking mutation operations.
     pub(crate) fn begin_branch_list_refresh(&mut self, repo_root: PathBuf) -> u64 {
         let op_id = self.async_git.branch.allocate_id();
         self.async_git.branch.list_active = Some(ListOpRecord {
@@ -154,7 +156,6 @@ impl GitLogController {
         op_id
     }
 
-    /// Completes the passive list refresh once the Git snapshot worker is idle.
     pub(crate) fn complete_branch_list_refresh_if_idle(
         &mut self,
         git_updating: bool,
@@ -181,12 +182,10 @@ impl GitLogController {
         true
     }
 
-    /// Returns whether a tracked list refresh is still pending.
     pub(crate) const fn is_branch_list_refreshing(&self) -> bool {
         self.async_git.branch.list_active.is_some()
     }
 
-    /// Returns an owned snapshot of the active mutation/network operation.
     pub(crate) fn active_branch_op_snapshot(&self) -> Option<BranchOpSnapshot> {
         let active = self.async_git.branch.active.as_ref()?;
         Some(BranchOpSnapshot {
@@ -200,12 +199,10 @@ impl GitLogController {
         })
     }
 
-    /// Drains completed branch operation results in completion order.
     pub(crate) fn take_branch_op_results(&mut self) -> Vec<BranchOpResultRecord> {
         self.async_git.branch.results.drain(..).collect()
     }
 
-    /// Requests cooperative cancellation when the active stage is safe to cancel.
     pub(crate) fn cancel_active_branch_op(&mut self) -> bool {
         let Some(active) = self.async_git.branch.active.as_ref() else {
             return false;
@@ -217,7 +214,6 @@ impl GitLogController {
         true
     }
 
-    /// Describes the active branch operation for close-negotiation blockers.
     pub(crate) fn active_branch_op_summary(&self) -> Option<String> {
         let active = self.async_git.branch.active.as_ref()?;
         Some(format!(
@@ -293,7 +289,6 @@ impl GitLogController {
         }
     }
 
-    /// Replaces refs, graph page, and selection from a completed branch log reload.
     pub(super) fn finish_branch_log_reload(
         &mut self,
         payload: InitialLoadPayload,
@@ -326,12 +321,10 @@ impl GitLogController {
         }
     }
 
-    /// Records the most recent background commit success for commit-first checkout chaining.
     pub(crate) fn note_commit_outcome(&mut self, succeeded: bool) {
         self.async_git.branch.commit_succeeded = succeeded;
     }
 
-    /// Consumes the most recent background commit success flag.
     pub(crate) fn take_commit_succeeded(&mut self) -> bool {
         std::mem::take(&mut self.async_git.branch.commit_succeeded)
     }
@@ -341,10 +334,7 @@ impl GitLogController {
         self.async_git.branch.pending_branch_label = Some(label.to_owned());
     }
 
-    /// Detects external branch drift and schedules periodic background snapshot refreshes.
-    ///
-    /// Returns `(request_snapshot_refresh, branch_label_changed)`. The periodic refresh is
-    /// coalesced by `GitPanel`'s single-flight status worker so the UI thread never reads disk.
+    /// Detects external branch drift via a cheap `.git/HEAD` fingerprint; refresh only on change.
     #[allow(
         clippy::fn_params_excessive_bools,
         reason = "Repo availability and snapshot state are independent runtime facts"
@@ -358,6 +348,7 @@ impl GitLogController {
         if !repo_available {
             self.async_git.branch.observed_branch = None;
             self.async_git.branch.external_refresh_in_flight = false;
+            self.async_git.branch.head_fingerprint = None;
             return (false, false);
         }
         let label = current_branch.unwrap_or_default();
@@ -383,19 +374,53 @@ impl GitLogController {
             self.async_git.branch.external_refresh_in_flight = true;
             return (false, branch_changed);
         }
-        if self.async_git.branch.external_refresh_in_flight {
-            self.async_git.branch.external_refresh_in_flight = false;
-            self.async_git.branch.last_external_poll = Some(now);
+        self.async_git.branch.external_refresh_in_flight = false;
+        let last_check = self.async_git.branch.last_fingerprint_check;
+        let check_due = last_check
+            .is_none_or(|last| now.duration_since(last) >= HEAD_FINGERPRINT_POLL_INTERVAL);
+        if !check_due {
+            return (false, branch_changed);
         }
-        let poll_due =
-            self.async_git.branch.last_external_poll.is_none_or(|last| {
-                now.duration_since(last) >= std::time::Duration::from_millis(500)
-            });
-        if poll_due {
-            self.async_git.branch.last_external_poll = Some(now);
+        self.async_git.branch.last_fingerprint_check = Some(now);
+        let Some(fingerprint) = self.read_head_fingerprint() else {
+            return (false, branch_changed);
+        };
+        let changed = match &self.async_git.branch.head_fingerprint {
+            Some(previous) => previous != &fingerprint,
+            // First observation: a switch may have landed before the first poll; reconcile it.
+            None => Self::head_ref_short(&fingerprint.0)
+                .is_some_and(|name| Some(name) != self.async_git.branch.observed_branch.as_deref()),
+        };
+        self.async_git.branch.head_fingerprint = Some(fingerprint);
+        if changed {
             self.async_git.branch.external_refresh_in_flight = true;
         }
-        (poll_due, branch_changed)
+        (changed, branch_changed)
+    }
+
+    /// Reads a cheap `.git/HEAD` + resolved ref fingerprint (no subprocess) for idle drift.
+    fn read_head_fingerprint(&self) -> Option<HeadFingerprint> {
+        let repo = self.repo.as_ref()?;
+        let head = std::fs::read(repo.git_dir().join("HEAD")).ok()?;
+        let name = std::str::from_utf8(&head).ok()?.strip_prefix("ref:");
+        let name = name.map(|rest| rest.trim().to_owned());
+        let ref_stat = name.and_then(|name| {
+            let loose = repo.common_dir().join(&name);
+            let packed = repo.common_dir().join("packed-refs");
+            let meta = std::fs::metadata(&loose)
+                .or_else(|_| std::fs::metadata(&packed))
+                .ok()?;
+            Some((meta.len(), meta.modified().ok()))
+        });
+        Some((head, ref_stat))
+    }
+
+    /// Returns the short branch name from raw `HEAD` bytes when it points at `refs/heads/*`.
+    fn head_ref_short(head: &[u8]) -> Option<&str> {
+        std::str::from_utf8(head)
+            .ok()?
+            .trim()
+            .strip_prefix("ref: refs/heads/")
     }
 
     /// Spawns a non-blocking `git fetch --prune` tracked branch worker job.

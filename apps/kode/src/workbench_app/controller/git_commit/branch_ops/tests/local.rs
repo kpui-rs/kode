@@ -468,3 +468,28 @@ fn fetch_route_is_tracked_and_refreshes_remote_refs() {
     );
     assert!(notice(&state).to_lowercase().contains("fetch"));
 }
+
+#[test]
+fn idle_branch_drift_poll_only_refreshes_when_head_changes() {
+    let repo = TempApp::seeded("idle-drift");
+    let (controller, _state) = open_state(&repo.root);
+    let poll = || {
+        controller
+            .borrow_mut()
+            .git_log_mut()
+            .poll_external_branch_drift(Some("main".to_owned()), true, false)
+            .0
+    };
+    assert!(
+        !poll(),
+        "first poll must only seed the baseline fingerprint"
+    );
+    for _ in 0..4 {
+        assert!(!poll(), "unchanged idle HEAD must never request a refresh");
+    }
+    std::thread::sleep(Duration::from_millis(600));
+    std::fs::write(repo.root.join(".git/HEAD"), "ref: refs/heads/other\n")
+        .unwrap_or_else(|error| panic!("write HEAD: {error}"));
+    assert!(poll(), "changed HEAD must request exactly one refresh");
+    assert!(!poll(), "the following idle poll must not request again");
+}
