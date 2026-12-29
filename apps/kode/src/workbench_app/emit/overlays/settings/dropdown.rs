@@ -41,6 +41,7 @@ pub(crate) enum SettingsDropdownId {
     TerminalShell = 6,
     TerminalCloseConfirm = 7,
     KeymapPreset = 8,
+    Theme = 9,
 }
 
 impl SettingsDropdownId {
@@ -56,6 +57,7 @@ impl SettingsDropdownId {
             6 => Some(Self::TerminalShell),
             7 => Some(Self::TerminalCloseConfirm),
             8 => Some(Self::KeymapPreset),
+            9 => Some(Self::Theme),
             _ => None,
         }
     }
@@ -63,7 +65,9 @@ impl SettingsDropdownId {
     /// Returns the page that owns this dropdown so page navigation cannot show stale popups.
     pub(crate) const fn page(self) -> SettingsPageId {
         match self {
-            Self::UiZoom | Self::UiFontSize | Self::UiLanguage => SettingsPageId::AppearanceGeneral,
+            Self::UiZoom | Self::UiFontSize | Self::UiLanguage | Self::Theme => {
+                SettingsPageId::AppearanceGeneral
+            }
             Self::RenderWhitespace | Self::CursorStyle => SettingsPageId::EditorGeneral,
             Self::EditorFontFamily => SettingsPageId::EditorFontTabs,
             Self::TerminalShell | Self::TerminalCloseConfirm => SettingsPageId::ToolsTerminal,
@@ -83,6 +87,7 @@ impl SettingsDropdownId {
             Self::UiZoom => body.child(19),
             Self::UiFontSize => body.child(21),
             Self::UiLanguage => body.child(15),
+            Self::Theme => body.child(24),
             Self::RenderWhitespace => body.child(15),
             Self::CursorStyle => body.child(17),
             Self::EditorFontFamily => body.child(15).child(10).child(1),
@@ -93,9 +98,9 @@ impl SettingsDropdownId {
     }
 }
 
-fn committed_rects_slot() -> &'static Mutex<[Option<Rect<Px>>; 9]> {
-    static SLOTS: OnceLock<Mutex<[Option<Rect<Px>>; 9]>> = OnceLock::new();
-    SLOTS.get_or_init(|| Mutex::new([None; 9]))
+fn committed_rects_slot() -> &'static Mutex<[Option<Rect<Px>>; 10]> {
+    static SLOTS: OnceLock<Mutex<[Option<Rect<Px>>; 10]>> = OnceLock::new();
+    SLOTS.get_or_init(|| Mutex::new([None; 10]))
 }
 
 /// Records the exact committed KPUI layout rectangle reported by `EventCtx::node_bounds`.
@@ -110,7 +115,7 @@ pub(crate) fn record_committed_trigger_rect(id: SettingsDropdownId, rect: Rect<P
 #[allow(dead_code, reason = "Called by scroll/close paths and dropdown tests")]
 pub(crate) fn clear_committed_trigger_rects() {
     if let Ok(mut guard) = committed_rects_slot().lock() {
-        *guard = [None; 9];
+        *guard = [None; 10];
     }
 }
 
@@ -272,19 +277,13 @@ pub(super) fn trigger_rect(
         dialog_y + 1.0 + scroll::TITLEBAR_H + scroll::BREADCRUMB_H - clamped_scroll_px;
     let row_step = m.settings_row_height_px + scroll::GAP;
     let first_row = scroll::section_first_row_offset_y();
-    let theme_grid_h = scroll::theme_grid_height_for_ui(ui_px);
 
     let trigger_top_in_content = match id {
-        // Appearance rows: [0] theme grid, [1] backend, [2] UiZoom, [3] UiFontSize, [4] UiLanguage.
-        SettingsDropdownId::UiZoom => {
-            first_row + theme_grid_h + scroll::GAP + row_step + row_center_pad(m)
-        }
-        SettingsDropdownId::UiFontSize => {
-            first_row + theme_grid_h + scroll::GAP + row_step * 2.0 + row_center_pad(m)
-        }
-        SettingsDropdownId::UiLanguage => {
-            first_row + theme_grid_h + scroll::GAP + row_step * 3.0 + row_center_pad(m)
-        }
+        // Appearance rows: [0] Mode, [1] Theme, [2] Backend, [3] UiZoom, [4] UiFontSize, [5] UiLanguage.
+        SettingsDropdownId::Theme => first_row + row_step + row_center_pad(m),
+        SettingsDropdownId::UiZoom => first_row + row_step * 3.0 + row_center_pad(m),
+        SettingsDropdownId::UiFontSize => first_row + row_step * 4.0 + row_center_pad(m),
+        SettingsDropdownId::UiLanguage => first_row + row_step * 5.0 + row_center_pad(m),
         // Editor General rows: [0] wrap, [1] autosave, [2] line numbers, [3] whitespace, [4] cursor.
         SettingsDropdownId::RenderWhitespace => first_row + row_step * 3.0 + row_center_pad(m),
         SettingsDropdownId::CursorStyle => first_row + row_step * 4.0 + row_center_pad(m),
@@ -315,6 +314,24 @@ fn build_options(context: &RenderContext<'_>, id: SettingsDropdownId) -> Vec<Dro
     let settings = context.shell.settings.settings_view();
     let h3 = |act: SettingsH3Action| super::widgets::h3_action(context, act);
     match id {
+        SettingsDropdownId::Theme => {
+            let dark = settings.theme == crate::workbench_app::theme::UiTheme::Dark;
+            let active_id = settings.v5.selected_theme_id.as_str();
+            crate::theme::KodeThemeId::for_polarity(dark)
+                .into_iter()
+                .map(|preset| {
+                    let idx = crate::theme::KodeThemeId::ALL
+                        .iter()
+                        .position(|p| *p == preset)
+                        .unwrap_or(0) as u8;
+                    DropdownOption {
+                        label: preset.display_name().to_owned(),
+                        active: active_id == preset.id(),
+                        action: h3(SettingsH3Action::SetThemePreset(idx)),
+                    }
+                })
+                .collect()
+        }
         SettingsDropdownId::UiZoom => EXTENDED_UI_ZOOM_PRESETS
             .into_iter()
             .enumerate()

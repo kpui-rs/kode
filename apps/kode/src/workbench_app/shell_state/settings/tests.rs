@@ -77,7 +77,8 @@ fn category_search_filters_live() {
     assert!(Page::AppearanceGeneral.matches("theme"));
     assert!(!Page::AppearanceGeneral.matches("lsp"));
     assert!(Page::LanguagesLsp.matches("lsp"));
-    assert!(Page::ToolsPluginsAbout.matches("插件"));
+    assert!(Page::Plugins.matches("插件"));
+    assert!(Page::ToolsPluginsAbout.matches("版本"));
 }
 
 #[test]

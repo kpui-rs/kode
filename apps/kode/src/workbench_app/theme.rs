@@ -4,6 +4,7 @@
 //! Compatibility bridge projecting `crate::theme::KodeThemeId` into `kpui::kit::ThemeColor`.
 
 pub(crate) mod json_import;
+pub(crate) mod system_theme;
 
 use kpui::kit::ThemeColor;
 use kpui::prelude::{Color, Palette};
@@ -271,17 +272,18 @@ mod tests {
 
     #[test]
     fn dark_and_light_tokens_match_canonical_kode_v5_ssot() {
-        assert_eq!(DARK.frame, rgb(0x32, 0x33, 0x33));
-        assert_eq!(DARK.dock, rgb(0x32, 0x33, 0x33));
-        assert_eq!(DARK.card, rgb(0x29, 0x2A, 0x30));
-        assert_eq!(DARK.active_row, rgb(0x55, 0x56, 0x57));
-        assert_eq!(DARK.list_selected_unfocused, rgb(0x45, 0x46, 0x48));
-        assert_eq!(DARK.list_hover, rgb(0x3C, 0x3D, 0x3F));
+        assert_eq!(DARK.frame, rgb(0x2B, 0x2D, 0x30));
+        assert_eq!(DARK.dock, rgb(0x2B, 0x2D, 0x30));
+        assert_eq!(DARK.card, rgb(0x1E, 0x1F, 0x22));
+        assert_eq!(DARK.active_row, rgb(0x3E, 0x41, 0x47));
+        assert_eq!(DARK.list_selected_unfocused, rgb(0x34, 0x36, 0x3C));
+        assert_eq!(DARK.list_hover, rgb(0x30, 0x32, 0x38));
+        assert_eq!(DARK.selection_bg, rgb(0x2E, 0x43, 0x6E));
         assert_eq!(DARK.close_hover, rgb(0xFC, 0x47, 0x41));
-        assert_eq!(LIGHT.frame, rgb(0xEC, 0xED, 0xEF));
-        assert_eq!(LIGHT.dock, rgb(0xEC, 0xED, 0xEF));
+        assert_eq!(LIGHT.frame, rgb(0xEB, 0xEC, 0xF0));
+        assert_eq!(LIGHT.dock, rgb(0xF7, 0xF8, 0xFA));
         assert_eq!(LIGHT.card, rgb(0xFF, 0xFF, 0xFF));
-        assert_eq!(LIGHT.active_row, rgb(0xD2, 0xD5, 0xDA));
+        assert_eq!(LIGHT.active_row, rgb(0xD4, 0xE2, 0xFF));
         assert_ne!(DARK.active_row, DARK.selection_bg);
         assert_ne!(LIGHT.active_row, LIGHT.selection_bg);
         assert_ne!(DARK, LIGHT);

@@ -3,14 +3,15 @@
 
 //! Git, language server, terminal, and plugin Settings pages.
 
-use super::dropdown::{SettingsDropdownId, emit_trigger};
 use super::pages_idea::toggle;
-use super::widgets::{SwitchState, info_row, pill_switch, section_card, setting_row};
+use super::widgets::{
+    SwitchState, info_row, pill_switch, section_card, segmented_selector, setting_row,
+};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::messages::settings_h3::settings_draft as draft_actions;
-use crate::workbench_app::shell_state;
+use crate::workbench_app::shell_state::{ConfirmCloseChoice, TerminalShellChoice};
 use kpui::prelude::{NodeKey, SlotWriter};
 
 /// Exposes Git integration settings including the live repository-hook opt-in.
@@ -121,14 +122,24 @@ pub(super) fn terminal(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
                 &tr("common-settings-term-shell-title"),
                 &tr("common-settings-term-shell-desc"),
                 |writer| {
-                    emit_trigger(
-                        writer,
-                        context,
-                        node.child(12),
-                        SettingsDropdownId::TerminalShell,
-                        s.terminal_shell.label(),
-                        &tr("common-settings-term-shell-title"),
-                    );
+                    let options = [
+                        (
+                            TerminalShellChoice::Pwsh.label(),
+                            s.terminal_shell == TerminalShellChoice::Pwsh,
+                            command_action(context, Command::SettingsShellPwsh),
+                        ),
+                        (
+                            TerminalShellChoice::Cmd.label(),
+                            s.terminal_shell == TerminalShellChoice::Cmd,
+                            command_action(context, Command::SettingsShellCmd),
+                        ),
+                        (
+                            TerminalShellChoice::Sh.label(),
+                            s.terminal_shell == TerminalShellChoice::Sh,
+                            command_action(context, Command::SettingsShellSh),
+                        ),
+                    ];
+                    segmented_selector(writer, context, node.child(12), &options);
                 },
             );
             setting_row(
@@ -138,17 +149,85 @@ pub(super) fn terminal(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
                 &tr("common-settings-term-close-title"),
                 &tr("common-settings-term-close-desc"),
                 |writer| {
-                    let current = s.confirm_close.label();
-                    let _ = shell_state::ConfirmCloseChoice::Running;
-                    emit_trigger(
-                        writer,
-                        context,
-                        node.child(14),
-                        SettingsDropdownId::TerminalCloseConfirm,
-                        &current,
-                        &tr("common-settings-term-close-title"),
-                    );
+                    let running = ConfirmCloseChoice::Running.label();
+                    let always = ConfirmCloseChoice::Always.label();
+                    let never = ConfirmCloseChoice::Never.label();
+                    let options = [
+                        (
+                            running.as_str(),
+                            s.confirm_close == ConfirmCloseChoice::Running,
+                            command_action(context, Command::SettingsConfirmRunning),
+                        ),
+                        (
+                            always.as_str(),
+                            s.confirm_close == ConfirmCloseChoice::Always,
+                            command_action(context, Command::SettingsConfirmAlways),
+                        ),
+                        (
+                            never.as_str(),
+                            s.confirm_close == ConfirmCloseChoice::Never,
+                            command_action(context, Command::SettingsConfirmNever),
+                        ),
+                    ];
+                    segmented_selector(writer, context, node.child(14), &options);
                 },
+            );
+        },
+    );
+}
+
+/// Gate-7 integration hook for `Editor > Formatting` (`pages_formatting::emit_formatting_page`).
+pub(super) fn formatting(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    section_card(
+        writer,
+        context,
+        node.child(10),
+        &tr("settings-formatting-card"),
+        |writer| {
+            writer.text_styled(
+                node.child(11),
+                context.styles.text.body,
+                &tr("settings-formatting-desc"),
+            );
+            writer.text_styled(
+                node.child(12),
+                context.styles.text.dim,
+                &tr("settings-formatting-hook-note"),
+            );
+        },
+    );
+}
+
+/// Displays honest built-in capabilities with zero fake marketplace plugin toggles.
+pub(super) fn plugins(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let badge = tr("settings-plugins-status-builtin");
+    section_card(
+        writer,
+        context,
+        node.child(10),
+        &tr("settings-plugins-builtin-card"),
+        |writer| {
+            for (idx, key) in [
+                "settings-plugins-cap-syntax",
+                "settings-plugins-cap-git",
+                "settings-plugins-cap-markdown",
+                "settings-plugins-cap-terminal",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                info_row(
+                    writer,
+                    context,
+                    node.child(11 + idx as u64),
+                    &tr(key),
+                    &badge,
+                );
+            }
+            writer.text_styled(
+                node.child(16),
+                context.styles.text.dim,
+                &tr("settings-plugins-ext-note"),
             );
         },
     );

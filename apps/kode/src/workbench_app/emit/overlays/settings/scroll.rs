@@ -259,12 +259,6 @@ pub(super) fn tree_height_for_ui(row_count: usize, ui_font_size: u8) -> f32 {
     row_count as f32 * (row_h + 1.0)
 }
 
-/// Height of the 2x4 theme swatch grid for a given UI font size tier.
-pub(super) fn theme_grid_height_for_ui(ui_font_size: u8) -> f32 {
-    let card_h = ui_scale_metrics(ui_font_size).settings_theme_card_height_px;
-    card_h * 2.0 + 6.0
-}
-
 /// Deterministic height estimate at the default `13 px` UI font size.
 #[cfg(test)]
 pub(super) fn page_height(page: SettingsPageId) -> f32 {
@@ -277,10 +271,9 @@ pub(super) fn page_height_for_ui(page: SettingsPageId, ui_font_size: u8) -> f32 
     let row_h = m.settings_row_height_px;
     let info_h = m.settings_quota_row_height_px;
     let text_h = (f32::from(m.ui_font_px) + 5.0).max(18.0);
-    let theme_grid_h = theme_grid_height_for_ui(ui_font_size);
     let blocks: &[f32] = match page {
         SettingsPageId::AppearanceGeneral => {
-            &[section(&[theme_grid_h, row_h, row_h, row_h, row_h, row_h])]
+            &[section(&[row_h, row_h, row_h, row_h, row_h, row_h, row_h])]
         }
         SettingsPageId::KeymapOverview => &[
             PRESET_H,
@@ -289,13 +282,14 @@ pub(super) fn page_height_for_ui(page: SettingsPageId, ui_font_size: u8) -> f32 
         ],
         SettingsPageId::EditorGeneral => &[section(&[row_h, row_h, row_h, row_h, row_h])],
         SettingsPageId::EditorFontTabs => &[section(&[row_h, row_h, row_h + 28.0])],
+        SettingsPageId::EditorFormatting => &[section(&[text_h, text_h])],
+        SettingsPageId::Plugins => &[section(&[info_h, info_h, info_h, info_h, text_h])],
         SettingsPageId::VersionControlGit => &[section(&[row_h, row_h, row_h])],
         SettingsPageId::LanguagesLsp => &[section(&[row_h, info_h, text_h])],
         SettingsPageId::ToolsTerminal => &[section(&[row_h, row_h])],
-        SettingsPageId::ToolsPluginsAbout => &[
-            section(&[row_h]),
-            section(&[info_h, info_h, info_h, info_h, info_h]),
-        ],
+        SettingsPageId::ToolsPluginsAbout => {
+            &[section(&[info_h, info_h, info_h, info_h, info_h])]
+        }
     };
     CONTENT_PAD_Y * 2.0 + stack(blocks)
 }

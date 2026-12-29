@@ -28,14 +28,6 @@ fn make_temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-fn rects_overlap(a: [f32; 4], b: [f32; 4]) -> bool {
-    let eps = 0.5;
-    a[0] + a[2] > b[0] + eps
-        && b[0] + b[2] > a[0] + eps
-        && a[1] + a[3] > b[1] + eps
-        && b[1] + b[3] > a[1] + eps
-}
-
 #[test]
 fn wp_h3_all_8_kode_themes_have_distinct_card_and_frame_colors() {
     let mut pairs = BTreeSet::new();
@@ -89,27 +81,39 @@ fn settings_modal_binds_eight_swatches_and_seven_tree_categories() {
         .dispatch_message(WorkbenchMsg::ToggleSettings)
         .unwrap_or_else(|e| panic!("{e}"));
 
-    // The theme swatches and the seven real category rows are independently bound.
+    // Appearance uses 2-level controls: segmented mode (System/Light/Dark) + Theme dropdown.
     let slots = session
         .runtime
         .kernel()
         .committed_scope_slots(session.scopes.overlay)
         .unwrap_or(&[]);
     let card_key = NodeKey::from_str("kode/settings/card");
-    let grid_root = card_key.child(2).child(2).child(3).child(11);
-    for r in 1..=2_u64 {
-        for c in 1..=4_u64 {
-            let k = grid_root.child(r).child(c);
-            assert!(
-                slots
-                    .iter()
-                    .any(|s| s.key == k && s.binding != Slot::NONE_INDEX),
-                "theme card ({r},{c}) missing or unbound"
-            );
-        }
+    let body_key = card_key.child(2).child(2).child(3);
+    let mode_group = body_key.child(22);
+    for idx in 1..=3_u64 {
+        let seg = mode_group.child(idx);
+        assert!(
+            slots
+                .iter()
+                .any(|s| s.key == seg && s.binding != Slot::NONE_INDEX),
+            "appearance mode segment {idx} missing or unbound"
+        );
     }
+    let theme_trigger = body_key.child(24);
+    assert!(
+        slots
+            .iter()
+            .any(|s| s.key == theme_trigger && s.binding != Slot::NONE_INDEX),
+        "Theme dropdown trigger missing or unbound"
+    );
+    // Old 2x4 swatch grid must be gone.
+    assert!(
+        !slots.iter().any(|s| s.key == body_key.child(11).child(2).child(4)),
+        "old 8-card theme swatch grid must be removed from Appearance"
+    );
+
     let sidebar_key = card_key.child(2).child(1);
-    for idx in 0..7_u64 {
+    for idx in 0..8_u64 {
         let k = sidebar_key.child(200 + idx);
         assert!(
             slots
@@ -119,57 +123,15 @@ fn settings_modal_binds_eight_swatches_and_seven_tree_categories() {
         );
     }
 
-    // The 960x640 modal contains eight non-overlapping swatches.
-    assert_swatches_no_overlap(session.runtime.frame_plan().quads());
+    // Verify modal dialog frame fits inside <= 960x640.
+    let has_dialog = session.runtime.frame_plan().quads().iter().any(|q| {
+        q.bounds[2] >= 900.0
+            && q.bounds[2] <= 960.5
+            && q.bounds[3] >= 600.0
+            && q.bounds[3] <= 640.5
+    });
+    assert!(has_dialog, "expected clamped <= 960x640 settings modal quad");
     let _ = fs::remove_dir_all(&dir);
-}
-
-fn assert_swatches_no_overlap(quads: &[kpui::scene::QuadInstance]) {
-    let card_quad = quads
-        .iter()
-        .find(|q| {
-            q.bounds[2] >= 900.0
-                && q.bounds[2] <= 960.5
-                && q.bounds[3] >= 600.0
-                && q.bounds[3] <= 640.5
-        })
-        .unwrap_or_else(|| panic!("expected clamped <= 960x640 settings modal quad"));
-    let cb = card_quad.bounds;
-
-    let mut matched_indices = BTreeSet::new();
-    let mut swatches = Vec::new();
-    for preset in KodeThemeId::ALL {
-        let colors = theme_colors_for_preset(preset);
-        let (idx, sq) = quads
-            .iter()
-            .enumerate()
-            .find(|(idx, q)| {
-                !matched_indices.contains(idx)
-                    && q.bounds[2] >= 60.0
-                    && (q.bounds[3] - 28.0).abs() <= 1.0
-                    && q.bg_color_a == colors.frame.0
-                    && q.border_color == colors.popup_border.0
-                    && q.bounds[0] >= cb[0] - 0.5
-                    && q.bounds[0] + q.bounds[2] <= cb[0] + cb[2] + 0.5
-                    && q.bounds[1] >= cb[1] - 0.5
-                    && q.bounds[1] + q.bounds[3] <= cb[1] + cb[3] + 0.5
-            })
-            .unwrap_or_else(|| {
-                panic!("swatch quad for {preset:?} missing or outside modal {cb:?}")
-            });
-        matched_indices.insert(idx);
-        swatches.push(sq.bounds);
-    }
-    for i in 0..swatches.len() {
-        for j in (i + 1)..swatches.len() {
-            assert!(
-                !rects_overlap(swatches[i], swatches[j]),
-                "theme swatches {i} and {j} overlap: {:?} vs {:?}",
-                swatches[i],
-                swatches[j]
-            );
-        }
-    }
 }
 
 #[test]
@@ -237,6 +199,113 @@ fn wp_h3_all_settings_controls_mutate_real_state() {
     assert!(!st.0.shell.settings.v5.modules.git);
     assert!(!st.0.shell.settings.git_auto_refresh);
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn appearance_mode_switches_polarity_and_theme_dropdown_filters_to_active_polarity() {
+    use super::dropdown::SettingsDropdownId;
+    use crate::workbench_app::messages::settings_h3::settings_draft as actions;
+    use crate::workbench_app::theme::UiTheme;
+
+    let dir = make_temp_dir("appearance-2level");
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    session
+        .dispatch_message(WorkbenchMsg::ToggleSettings)
+        .unwrap_or_else(|e| panic!("open: {e}"));
+
+    // Switch Appearance Mode to Light (index 1).
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(
+            SettingsH3Action::SetAppearanceMode(1).encode(),
+        ))
+        .unwrap_or_else(|e| panic!("mode light: {e}"));
+    {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(st.0.shell.theme, UiTheme::Light);
+        assert!(!st.0.shell.settings.v5.follow_system_theme);
+        assert_eq!(st.0.shell.settings.v5.selected_theme_id, "kode-light");
+    }
+
+    // Open Theme dropdown and verify popup renders 4 Light themes.
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(
+            actions::TOGGLE_DROPDOWN | SettingsDropdownId::Theme as u64,
+        ))
+        .unwrap_or_else(|e| panic!("open theme dropdown: {e}"));
+    let menu_key = NodeKey::from_str("kode/settings/dropdown_menu");
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or(&[]);
+    for row in 1..=4_u64 {
+        assert!(slots.iter().any(|s| s.key == menu_key.child(row)));
+    }
+    assert!(!slots.iter().any(|s| s.key == menu_key.child(5)));
+
+    // Switch Appearance Mode to System (index 0) and confirm follow_system_theme is set.
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(
+            SettingsH3Action::SetAppearanceMode(0).encode(),
+        ))
+        .unwrap_or_else(|e| panic!("mode system: {e}"));
+    assert!(
+        session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .0
+            .shell
+            .settings
+            .v5
+            .follow_system_theme
+    );
+
+    // Cancel restores baseline Dark polarity and clears follow_system_theme.
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(actions::CANCEL))
+        .unwrap_or_else(|e| panic!("cancel: {e}"));
+    {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(st.0.shell.theme, UiTheme::Dark);
+        assert!(!st.0.shell.settings.v5.follow_system_theme);
+    }
+
+    assert_plugins_and_formatting_pages(&mut session);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn assert_plugins_and_formatting_pages(
+    session: &mut crate::fixture::WorkbenchSession<HeadlessHost>,
+) {
+    use super::schema::SettingsPageId;
+    use crate::workbench_app::messages::settings_h3::settings_draft as actions;
+
+    session
+        .dispatch_message(WorkbenchMsg::ToggleSettings)
+        .unwrap_or_else(|e| panic!("reopen: {e}"));
+    for page in [SettingsPageId::Plugins, SettingsPageId::EditorFormatting] {
+        session
+            .dispatch_message(WorkbenchMsg::SettingsH3(actions::SELECT_PAGE | page as u64))
+            .unwrap_or_else(|e| panic!("select {page:?}: {e}"));
+        let body = NodeKey::from_str("kode/settings/card")
+            .child(2)
+            .child(2)
+            .child(3)
+            .child(10);
+        let p_slots = session
+            .runtime
+            .kernel()
+            .committed_scope_slots(session.scopes.overlay)
+            .unwrap_or(&[]);
+        assert!(p_slots.iter().any(|s| s.key == body), "{page:?} card missing");
+    }
 }
 
 /// Saved custom font settings must survive reload untouched, and a missing custom family must

@@ -5,14 +5,10 @@
 
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
-use super::dropdown::{SettingsDropdownId, emit_trigger};
 use super::schema::SettingsPageId;
-use super::widgets::{
-    self, SwitchState, pill_switch, section_card, segmented_selector, setting_row,
-};
+use super::widgets::{SwitchState, pill_switch, section_card, setting_row};
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::tr;
-use crate::workbench_app::messages::settings_h3::SettingsH3Action;
 use crate::workbench_app::messages::settings_h3::settings_draft as draft_actions;
 
 /// Keeps page routing exhaustive so navigation and the form canvas cannot diverge.
@@ -24,10 +20,16 @@ pub(super) fn emit_with_scroll(
     scroll_row: usize,
 ) {
     match page {
-        SettingsPageId::AppearanceGeneral => appearance(writer, context, node, scroll_row),
+        SettingsPageId::AppearanceGeneral => {
+            super::pages_appearance::appearance(writer, context, node, scroll_row);
+        }
         SettingsPageId::KeymapOverview => keymap(writer, context, node, scroll_row),
         SettingsPageId::EditorGeneral => super::pages_editor::editor_general(writer, context, node),
         SettingsPageId::EditorFontTabs => super::pages_editor::editor_font(writer, context, node),
+        SettingsPageId::EditorFormatting => {
+            super::pages_services_idea::formatting(writer, context, node);
+        }
+        SettingsPageId::Plugins => super::pages_services_idea::plugins(writer, context, node),
         SettingsPageId::VersionControlGit => super::pages_services_idea::git(writer, context, node),
         SettingsPageId::LanguagesLsp => super::pages_services_idea::lsp(writer, context, node),
         SettingsPageId::ToolsTerminal => {
@@ -39,111 +41,8 @@ pub(super) fn emit_with_scroll(
     }
 }
 
-/// Displays live theme swatches and deferred renderer, language, and status bar preferences.
-fn appearance(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    scroll_row: usize,
-) {
-    let settings = context.shell.settings.settings_view();
-    let skip = scroll_row.min(5);
-    section_card(
-        writer,
-        context,
-        node.child(10),
-        &tr("common-settings-appearance-card"),
-        |writer| {
-            if skip == 0 {
-                widgets::theme_thumbnail_grid_8(writer, context, node.child(11));
-            }
-            if skip <= 1 {
-                setting_row(
-                    writer,
-                    context,
-                    node.child(12),
-                    &tr("common-settings-backend-title"),
-                    &tr("common-settings-backend-desc"),
-                    |writer| {
-                        let auto = tr("common-settings-backend-auto");
-                        let options = [
-                            (
-                                auto.as_str(),
-                                settings.v5.render_backend == "auto",
-                                h3(context, SettingsH3Action::SetRenderBackend(0)),
-                            ),
-                            (
-                                "GPU",
-                                settings.v5.render_backend == "gpu",
-                                h3(context, SettingsH3Action::SetRenderBackend(1)),
-                            ),
-                            (
-                                "CPU",
-                                settings.v5.render_backend == "cpu",
-                                h3(context, SettingsH3Action::SetRenderBackend(2)),
-                            ),
-                        ];
-                        segmented_selector(writer, context, node.child(13), &options);
-                    },
-                );
-            }
-            if skip <= 2 {
-                dropdown_row(
-                    writer,
-                    context,
-                    (node.child(18), node.child(19)),
-                    ("settings-ui-zoom-title", "settings-ui-zoom-desc"),
-                    SettingsDropdownId::UiZoom,
-                    &format!("{}%", settings.v5.ui_scale_pct),
-                );
-            }
-            if skip <= 3 {
-                dropdown_row(
-                    writer,
-                    context,
-                    (node.child(20), node.child(21)),
-                    ("settings-ui-font-size-title", "settings-ui-font-size-desc"),
-                    SettingsDropdownId::UiFontSize,
-                    &format!("{} px", settings.v5.ui_font_size),
-                );
-            }
-            if skip <= 4 {
-                let locale = draft_locale(settings);
-                let lang_label = tr(if locale == "zh-CN" {
-                    "settings-ui-language-chinese"
-                } else {
-                    "settings-ui-language-english"
-                });
-                dropdown_row(
-                    writer,
-                    context,
-                    (node.child(14), node.child(15)),
-                    ("settings-ui-language-title", "settings-ui-language-desc"),
-                    SettingsDropdownId::UiLanguage,
-                    &lang_label,
-                );
-            }
-            statusbar_row(writer, context, node, settings);
-        },
-    );
-}
-
-fn dropdown_row(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    nodes: (NodeKey, NodeKey),
-    labels: (&str, &str),
-    id: SettingsDropdownId,
-    current: &str,
-) {
-    let title = tr(labels.0);
-    setting_row(writer, context, nodes.0, &title, &tr(labels.1), |writer| {
-        emit_trigger(writer, context, nodes.1, id, current, &title);
-    });
-}
-
 /// Exposes only the optional status items that the existing status bar can actually hide.
-fn statusbar_row(
+pub(super) fn statusbar_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
@@ -447,9 +346,4 @@ pub(super) fn toggle(
             );
         },
     );
-}
-
-/// Binds an existing typed setting action to the common route.
-fn h3(context: &RenderContext<'_>, action: SettingsH3Action) -> BoundAction {
-    widgets::h3_action(context, action)
 }

@@ -1,26 +1,13 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Reusable rounded cards, pill toggle switches, 2×4 theme swatch grid, and compact bars.
+//! Reusable rounded cards, pill toggle switches, segmented bars, and info rows.
 
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 use super::super::super::common::{RenderContext, text_button};
 use super::schema::setting_row_matches;
-use crate::theme::KodeThemeId;
 use crate::workbench_app::messages::settings_h3::SettingsH3Action;
-
-/// Concise non-overlapping display labels for the 2×4 theme swatch grid.
-const THEME_CARD_LABELS: [(&str, KodeThemeId); 8] = [
-    ("settings-theme-dark", KodeThemeId::Dark),
-    ("settings-theme-midnight", KodeThemeId::Midnight),
-    ("settings-theme-slate", KodeThemeId::Slate),
-    ("settings-theme-hc-dark", KodeThemeId::ContrastDark),
-    ("settings-theme-light", KodeThemeId::Light),
-    ("settings-theme-paper", KodeThemeId::Paper),
-    ("settings-theme-mist", KodeThemeId::Mist),
-    ("settings-theme-hc-light", KodeThemeId::ContrastLight),
-];
 
 /// Binds one WP-H3 Settings action onto the dedicated `settings_h3` route.
 pub(super) fn h3_action(context: &RenderContext<'_>, action: SettingsH3Action) -> BoundAction {
@@ -169,58 +156,5 @@ pub(super) fn info_row(
     writer.container(node, context.styles.shell.settings.quota_row, |writer| {
         writer.text_styled(node.child(1), context.styles.text.muted, label);
         writer.text_styled(node.child(2), context.styles.text.body, value);
-    });
-}
-
-/// Emits the 8 pure-Kode theme swatch cards in a clipped **2-row × 4-column** grid.
-pub(super) fn theme_thumbnail_grid_8(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-) {
-    let selected = context
-        .shell
-        .settings
-        .settings_view()
-        .v5
-        .selected_theme_id
-        .as_str();
-    let s = &context.styles.shell.settings;
-    writer.container(node, s.grid_col, |writer| {
-        for (row_idx, chunk) in THEME_CARD_LABELS.chunks(4).enumerate() {
-            let row_node = node.child(1 + row_idx as u64);
-            writer.container(row_node, s.grid_row, |writer| {
-                for (col_idx, (label, theme_id)) in chunk.iter().enumerate() {
-                    let preset_idx = row_idx * 4 + col_idx;
-                    let active = selected == theme_id.id();
-                    let style = if active {
-                        s.theme_card_active
-                    } else {
-                        s.theme_card
-                    };
-                    let sw = s.theme_swatches[preset_idx];
-                    let card_node = row_node.child(1 + col_idx as u64);
-                    writer.begin_container(card_node, style);
-                    writer.on_click(h3_action(
-                        context,
-                        SettingsH3Action::SetThemePreset(preset_idx as u8),
-                    ));
-                    let sw_node = card_node.child(1);
-                    writer.container(sw_node, sw.frame, |writer| {
-                        writer.container(sw_node.child(1), sw.rail_left, |_| {});
-                        writer.container(sw_node.child(2), sw.pane, |writer| {
-                            writer.container(sw_node.child(3), sw.accent, |_| {});
-                        });
-                        writer.container(sw_node.child(4), sw.rail_right, |_| {});
-                    });
-                    writer.text_styled(
-                        card_node.child(2),
-                        context.styles.text.body,
-                        &crate::workbench_app::i18n::tr(label),
-                    );
-                    writer.end();
-                }
-            });
-        }
     });
 }

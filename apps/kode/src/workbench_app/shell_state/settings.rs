@@ -425,13 +425,11 @@ fn hydrate_from_json(settings: &mut SettingsState, root: &kode_core::workbench::
         settings.plugins_auto_activate = v;
     }
     settings_v5::hydrate_v5(&mut settings.v5, root);
-    if let Some(preset) = crate::theme::KodeThemeId::from_id(&settings.v5.selected_theme_id) {
-        settings.theme = if preset.is_dark() {
-            UiTheme::Dark
-        } else {
-            UiTheme::Light
-        };
-    }
+    crate::workbench_app::theme::system_theme::resolve_hydrated_theme(
+        settings.v5.follow_system_theme,
+        &mut settings.v5.selected_theme_id,
+        &mut settings.theme,
+    );
 }
 
 /// OS-managed exclusive sibling lockfile guard that serializes cross-window settings writes.

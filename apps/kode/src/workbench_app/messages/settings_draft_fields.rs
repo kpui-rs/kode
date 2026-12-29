@@ -176,10 +176,12 @@ pub(crate) fn reduce_field(state: &mut WorkbenchState, message: WorkbenchMsg) {
 
 /// Defers extended settings actions while allowing a reversible theme preview.
 pub(super) fn edit_h3(state: &mut WorkbenchState, action: SettingsH3Action) {
-    if matches!(action, SettingsH3Action::SetThemePreset(_)) {
-        if let SettingsH3Action::SetThemePreset(index) = action {
-            preview_theme(state, index);
-        }
+    if let SettingsH3Action::SetThemePreset(index) = action {
+        preview_theme(state, index);
+        return;
+    }
+    if let SettingsH3Action::SetAppearanceMode(index) = action {
+        preview_appearance_mode(state, index);
         return;
     }
     if let SettingsH3Action::SetLocale(index) = action {
@@ -241,6 +243,56 @@ fn h3_jsonc_pair(current: &SettingsState, action: SettingsH3Action) -> Option<(&
             Some(("workbench.uiFontSize", px.to_string()))
         }
         _ => None,
+    }
+}
+
+/// Applies `System | Light | Dark` as a reversible draft edit + live palette preview.
+fn preview_appearance_mode(state: &mut WorkbenchState, index: u8) {
+    let mode = crate::workbench_app::theme::system_theme::AppearanceMode::from_index(index);
+    let follow = matches!(mode, crate::workbench_app::theme::system_theme::AppearanceMode::System);
+    let target_dark = match mode {
+        crate::workbench_app::theme::system_theme::AppearanceMode::System => {
+            crate::workbench_app::theme::system_theme::detect_system_prefers_dark()
+        }
+        crate::workbench_app::theme::system_theme::AppearanceMode::Light => false,
+        crate::workbench_app::theme::system_theme::AppearanceMode::Dark => true,
+    };
+    let current = crate::theme::KodeThemeId::from_id(
+        &state.shell.settings.settings_view().v5.selected_theme_id,
+    );
+    let preset = current
+        .filter(|p| p.is_dark() == target_dark)
+        .unwrap_or(if target_dark {
+            crate::theme::KodeThemeId::Dark
+        } else {
+            crate::theme::KodeThemeId::Light
+        });
+    let id = format!("\"{}\"", preset.id());
+    edit(
+        &mut state.shell.settings,
+        "workbench.followSystemTheme",
+        if follow { "true" } else { "false" },
+    );
+    edit(&mut state.shell.settings, "workbench.colorTheme", &id);
+    edit(&mut state.shell.settings, "workbench.themeId", &id);
+    edit(
+        &mut state.shell.settings,
+        "workbench.theme",
+        if target_dark { "\"dark\"" } else { "\"light\"" },
+    );
+    if let Some(session) = state.shell.settings.draft_session.as_mut() {
+        session.preview_theme();
+        if let Some(preview) = &session.live_preview_override {
+            state.shell.theme = preview.theme;
+            state.shell.settings.theme = preview.theme;
+            state
+                .shell
+                .settings
+                .v5
+                .selected_theme_id
+                .clone_from(&preview.preset);
+            state.shell.settings.v5.follow_system_theme = follow;
+        }
     }
 }
 

@@ -44,11 +44,14 @@ pub(crate) fn load_builtin_theme_from_jsonc(id: KodeThemeId) -> Result<KodePalet
         .map(|parsed| preserve_builtin_stripe_tokens(id, parsed.palette))
 }
 
-/// Reapplies preset-owned stripe colors that legacy JSONC themes do not encode.
+/// Reapplies preset-owned chrome and neutral list tokens that JSONC themes do not encode.
 fn preserve_builtin_stripe_tokens(id: KodeThemeId, mut palette: KodePalette) -> KodePalette {
     let tokens = id.tokens();
     palette.raw.stripe_active_bg = tokens.stripe_active_bg;
     palette.raw.stripe_active_hover = tokens.stripe_active_hover;
+    palette.raw.list_selected_focused = tokens.list_selected_focused;
+    palette.raw.list_selected_unfocused = tokens.list_selected_unfocused;
+    palette.raw.list_hover = tokens.list_hover;
     KodePalette::build(palette.raw)
 }
 

@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Rounded card, pill toggle switch, 2×4 theme grid, compact sidebar, and badge styles for Settings.
+//! Rounded card, pill toggle switch, compact sidebar, and badge styles for Settings.
 
 mod buttons;
 mod content;
@@ -10,7 +10,6 @@ mod frame;
 mod scroll;
 mod switches;
 
-pub(crate) use self::content::ThemeSwatchStyles;
 pub(crate) use self::dropdown::DropdownStyles;
 
 use kpui::kernel::RegisterError;
@@ -88,9 +87,6 @@ pub(crate) struct SettingsStyles {
     pub(crate) setting_desc: StyleId,
     pub(crate) grid_col: StyleId,
     pub(crate) grid_row: StyleId,
-    pub(crate) theme_card: StyleId,
-    pub(crate) theme_card_active: StyleId,
-    pub(crate) theme_swatches: [ThemeSwatchStyles; 8],
     pub(crate) compact_btn: StyleId,
     pub(crate) compact_btn_active: StyleId,
     pub(crate) switch_track_off: StyleId,
@@ -187,9 +183,6 @@ pub(crate) fn register_for_ui_font(
         setting_desc: body.setting_desc,
         grid_col: body.grid_col,
         grid_row: body.grid_row,
-        theme_card: body.theme_card,
-        theme_card_active: body.theme_card_active,
-        theme_swatches: body.theme_swatches,
         compact_btn: body.compact_btn,
         compact_btn_active: body.compact_btn_active,
         switch_track_off,

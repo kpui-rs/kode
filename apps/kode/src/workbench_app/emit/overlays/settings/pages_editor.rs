@@ -3,13 +3,14 @@
 
 //! Editor settings pages share the same in-memory draft.
 
-use super::dropdown::{SettingsDropdownId, emit_trigger};
+use kpui::prelude::{NodeKey, SlotWriter};
+
 use super::pages_idea::toggle;
-use super::widgets::{section_card, segmented_selector, setting_row};
+use super::widgets::{self, section_card, segmented_selector, setting_row};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
-use kpui::prelude::{NodeKey, SlotWriter};
+use crate::workbench_app::messages::settings_h3::SettingsH3Action;
 
 /// Groups everyday editor switches without changing the running editor before Apply.
 pub(super) fn editor_general(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
@@ -50,46 +51,86 @@ pub(super) fn editor_general(writer: &mut SlotWriter, context: &RenderContext<'_
                 s.line_numbers,
                 command_action(context, Command::SettingsToggleLineNumbers),
             );
-            dropdown_row(
-                writer,
-                context,
-                (node.child(14), node.child(15)),
-                ("settings-whitespace-title", "settings-whitespace-desc"),
-                SettingsDropdownId::RenderWhitespace,
-                &tr(match s.v5.render_whitespace.as_str() {
-                    "none" => "settings-whitespace-none",
-                    "all" => "settings-whitespace-all",
-                    _ => "settings-whitespace-selection",
-                }),
-            );
-            dropdown_row(
-                writer,
-                context,
-                (node.child(16), node.child(17)),
-                ("settings-cursor-style-title", "settings-cursor-style-desc"),
-                SettingsDropdownId::CursorStyle,
-                &tr(match s.v5.cursor_style.as_str() {
-                    "block" => "settings-cursor-style-block",
-                    "underline" => "settings-cursor-style-underline",
-                    _ => "settings-cursor-style-line",
-                }),
-            );
+            whitespace_row(writer, context, node, &s.v5.render_whitespace);
+            cursor_style_row(writer, context, node, &s.v5.cursor_style);
         },
     );
 }
 
-fn dropdown_row(
+fn whitespace_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    nodes: (NodeKey, NodeKey),
-    labels: (&str, &str),
-    id: SettingsDropdownId,
-    current: &str,
+    node: NodeKey,
+    render_whitespace: &str,
 ) {
-    let title = tr(labels.0);
-    setting_row(writer, context, nodes.0, &title, &tr(labels.1), |writer| {
-        emit_trigger(writer, context, nodes.1, id, current, &title);
-    });
+    setting_row(
+        writer,
+        context,
+        node.child(14),
+        &tr("settings-whitespace-title"),
+        &tr("settings-whitespace-desc"),
+        |writer| {
+            let none_lbl = tr("settings-whitespace-none");
+            let sel_lbl = tr("settings-whitespace-selection");
+            let all_lbl = tr("settings-whitespace-all");
+            let options = [
+                (
+                    none_lbl.as_str(),
+                    render_whitespace == "none",
+                    widgets::h3_action(context, SettingsH3Action::SetRenderWhitespace(0)),
+                ),
+                (
+                    sel_lbl.as_str(),
+                    render_whitespace == "selection",
+                    widgets::h3_action(context, SettingsH3Action::SetRenderWhitespace(1)),
+                ),
+                (
+                    all_lbl.as_str(),
+                    render_whitespace == "all",
+                    widgets::h3_action(context, SettingsH3Action::SetRenderWhitespace(2)),
+                ),
+            ];
+            segmented_selector(writer, context, node.child(15), &options);
+        },
+    );
+}
+
+fn cursor_style_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    cursor_style: &str,
+) {
+    setting_row(
+        writer,
+        context,
+        node.child(16),
+        &tr("settings-cursor-style-title"),
+        &tr("settings-cursor-style-desc"),
+        |writer| {
+            let line_lbl = tr("settings-cursor-style-line");
+            let block_lbl = tr("settings-cursor-style-block");
+            let under_lbl = tr("settings-cursor-style-underline");
+            let options = [
+                (
+                    line_lbl.as_str(),
+                    cursor_style == "line",
+                    widgets::h3_action(context, SettingsH3Action::SetCursorStyle(0)),
+                ),
+                (
+                    block_lbl.as_str(),
+                    cursor_style == "block",
+                    widgets::h3_action(context, SettingsH3Action::SetCursorStyle(1)),
+                ),
+                (
+                    under_lbl.as_str(),
+                    cursor_style == "underline",
+                    widgets::h3_action(context, SettingsH3Action::SetCursorStyle(2)),
+                ),
+            ];
+            segmented_selector(writer, context, node.child(17), &options);
+        },
+    );
 }
 
 /// Places the numeric font control and tab size selector on consistently aligned rows.

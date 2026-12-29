@@ -75,20 +75,43 @@ impl KodeThemeId {
     /// Human-readable theme name shown in settings pickers.
     pub(crate) const fn display_name(self) -> &'static str {
         match self {
-            Self::Dark => "Kode Dark",
-            Self::Midnight => "Kode Midnight",
-            Self::Slate => "Kode Slate",
-            Self::ContrastDark => "Kode High Contrast Dark",
-            Self::Light => "Kode Light",
-            Self::Paper => "Kode Paper",
-            Self::Mist => "Kode Mist",
-            Self::ContrastLight => "Kode High Contrast Light",
+            Self::Dark => "IDEA Dark",
+            Self::Midnight => "Claude Dark",
+            Self::Slate => "Zed Dark",
+            Self::ContrastDark => "Obsidian Dark",
+            Self::Light => "IDEA Light",
+            Self::Paper => "Claude Light",
+            Self::Mist => "Zed Light",
+            Self::ContrastLight => "Obsidian Light",
         }
     }
 
-    /// Parses a persisted theme slug back into a built-in identifier.
+    /// Parses a persisted theme slug (or curated alias) back into a built-in identifier.
     pub(crate) fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|theme| theme.id() == id)
+        let lower = id.trim().to_ascii_lowercase();
+        if let Some(found) = Self::ALL.into_iter().find(|theme| theme.id() == lower) {
+            return Some(found);
+        }
+        match lower.as_str() {
+            "idea-dark" | "dark" => Some(Self::Dark),
+            "claude-dark" => Some(Self::Midnight),
+            "zed-dark" => Some(Self::Slate),
+            "obsidian-dark" => Some(Self::ContrastDark),
+            "idea-light" | "light" => Some(Self::Light),
+            "claude-light" => Some(Self::Paper),
+            "zed-light" => Some(Self::Mist),
+            "obsidian-light" => Some(Self::ContrastLight),
+            _ => None,
+        }
+    }
+
+    /// Returns the curated theme list matching the requested appearance polarity.
+    pub(crate) const fn for_polarity(dark: bool) -> [Self; 4] {
+        if dark {
+            [Self::Dark, Self::Midnight, Self::Slate, Self::ContrastDark]
+        } else {
+            [Self::Light, Self::Paper, Self::Mist, Self::ContrastLight]
+        }
     }
 
     /// Returns whether this theme has dark polarity.

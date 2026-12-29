@@ -10,11 +10,10 @@ use crate::icons::palette::{IconPalette, IconVariant};
 
 /// Returns the icon variant matching one built-in Kode theme preset.
 pub(crate) const fn variant_for_preset(preset: KodeThemeId) -> IconVariant {
-    match preset {
-        KodeThemeId::Dark | KodeThemeId::Midnight | KodeThemeId::Slate => IconVariant::Dark,
-        KodeThemeId::ContrastDark => IconVariant::HighContrastDark,
-        KodeThemeId::Light | KodeThemeId::Paper | KodeThemeId::Mist => IconVariant::Light,
-        KodeThemeId::ContrastLight => IconVariant::HighContrastLight,
+    if preset.is_dark() {
+        IconVariant::Dark
+    } else {
+        IconVariant::Light
     }
 }
 
@@ -52,20 +51,15 @@ pub(crate) fn is_high_contrast(raw: &KodeThemeTokens) -> bool {
 mod tests {
     use super::*;
 
-    /// Verifies all 8 presets map to the expected polarity/contrast icon palette.
+    /// Verifies all 8 presets map to the expected polarity icon palette.
     #[test]
     fn all_presets_cover_dark_light_and_high_contrast_palettes() {
         assert_eq!(variant_for_preset(KodeThemeId::Dark), IconVariant::Dark);
         assert_eq!(variant_for_preset(KodeThemeId::Slate), IconVariant::Dark);
+        assert_eq!(variant_for_preset(KodeThemeId::ContrastDark), IconVariant::Dark);
+        assert_eq!(variant_for_preset(KodeThemeId::Light), IconVariant::Light);
         assert_eq!(variant_for_preset(KodeThemeId::Paper), IconVariant::Light);
-        assert_eq!(
-            variant_for_preset(KodeThemeId::ContrastDark),
-            IconVariant::HighContrastDark
-        );
-        assert_eq!(
-            variant_for_preset(KodeThemeId::ContrastLight),
-            IconVariant::HighContrastLight
-        );
+        assert_eq!(variant_for_preset(KodeThemeId::ContrastLight), IconVariant::Light);
         for preset in KodeThemeId::ALL {
             let tokens = preset.tokens();
             assert_eq!(variant_for_tokens(&tokens), variant_for_preset(preset));
