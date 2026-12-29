@@ -9,6 +9,7 @@ use kode_git::{DiffLine, DiffRow, DiffViewLayout, DiffViewRow};
 use kpui::prelude::{NodeKey, SlotWriter, StyleId, TextHighlight};
 
 use super::super::common::RenderContext;
+use super::gutter_widgets::emit_checkbox_slot;
 use super::highlight;
 use super::panes::{row_intraline_highlights, wrapped_row_key};
 use super::rows::{MAX_SINGLE_PANE_CHARS, emit_fold_bar};
@@ -126,7 +127,7 @@ pub(super) fn emit_unified(
         emitted += emit_unified_row(
             writer,
             context,
-            &diff.path,
+            diff,
             allow_line_select,
             row,
             parent.child(row.id().raw()),
@@ -146,7 +147,7 @@ pub(super) fn emit_unified(
 fn emit_unified_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    path: &str,
+    diff: &crate::workbench_app::controller::DiffViewData,
     allow_line_select: bool,
     row: &DiffViewRow,
     node: NodeKey,
@@ -156,6 +157,7 @@ fn emit_unified_row(
     vp: UnifiedViewport,
 ) -> usize {
     let styles = &context.styles.shell.git_diff;
+    let path = &diff.path;
     match row {
         DiffViewRow::UnchangedFold {
             fold_id,
@@ -181,6 +183,7 @@ fn emit_unified_row(
                 UnifiedModifiedCtx {
                     path,
                     allow_line_select,
+                    selected_lines: &diff.selected_lines,
                     whitespace_ignored: *whitespace_ignored,
                     row_start: cursor,
                     win_end,
@@ -204,6 +207,7 @@ fn emit_unified_row(
                 allow_line_select,
                 whitespace_ignored: *whitespace_ignored,
             },
+            &diff.selected_lines,
             content,
             vp,
             remaining,
@@ -214,6 +218,7 @@ fn emit_unified_row(
 struct UnifiedModifiedCtx<'a> {
     path: &'a str,
     allow_line_select: bool,
+    selected_lines: &'a std::collections::BTreeSet<kode_git::StageLine>,
     whitespace_ignored: bool,
     row_start: usize,
     win_end: usize,
@@ -232,49 +237,23 @@ fn emit_unified_modified(
     ctx: UnifiedModifiedCtx<'_>,
 ) -> usize {
     let styles = &context.styles.shell.git_diff;
-    let pick = |active: StyleId| {
-        if ctx.whitespace_ignored {
-            styles.diff_row
-        } else {
-            active
-        }
-    };
+    let pick = |active: StyleId| if ctx.whitespace_ignored { styles.diff_row } else { active };
     let mut emitted = 0_usize;
     if ctx.row_start >= ctx.vp.start && ctx.row_start < ctx.win_end && emitted < ctx.remaining {
+        let sel = ctx.selected_lines.contains(&kode_git::StageLine::Old(old.line_number().saturating_sub(1) as usize));
         emitted += emit_unified_line_entry(
             writer,
             context,
-            UnifiedLine {
-                node: node.child(1),
-                path: ctx.path,
-                allow_line_select: ctx.allow_line_select,
-                marker: "-",
-                line_number: old.line_number(),
-                line: old,
-                bg_style: pick(styles.diff_row_del),
-                highlights: ctx.old_highlights,
-                vp: ctx.vp,
-                remaining: ctx.remaining.saturating_sub(emitted),
-            },
+            UnifiedLine { node: node.child(1), path: ctx.path, allow_line_select: ctx.allow_line_select, selected: sel, marker: "-", line_number: old.line_number(), line: old, bg_style: pick(styles.diff_row_del), highlights: ctx.old_highlights, vp: ctx.vp, remaining: ctx.remaining.saturating_sub(emitted) },
         );
     }
     let second = ctx.row_start.saturating_add(1);
     if second >= ctx.vp.start && second < ctx.win_end && emitted < ctx.remaining {
+        let sel = ctx.selected_lines.contains(&kode_git::StageLine::New(new.line_number().saturating_sub(1) as usize));
         emitted += emit_unified_line_entry(
             writer,
             context,
-            UnifiedLine {
-                node: node.child(2),
-                path: ctx.path,
-                allow_line_select: ctx.allow_line_select,
-                marker: "+",
-                line_number: new.line_number(),
-                line: new,
-                bg_style: pick(styles.diff_row_add),
-                highlights: ctx.new_highlights,
-                vp: ctx.vp,
-                remaining: ctx.remaining.saturating_sub(emitted),
-            },
+            UnifiedLine { node: node.child(2), path: ctx.path, allow_line_select: ctx.allow_line_select, selected: sel, marker: "+", line_number: new.line_number(), line: new, bg_style: pick(styles.diff_row_add), highlights: ctx.new_highlights, vp: ctx.vp, remaining: ctx.remaining.saturating_sub(emitted) },
         );
     }
     emitted
@@ -284,58 +263,21 @@ fn emit_unified_modified(
 struct UnifiedRowFlags { allow_line_select: bool, whitespace_ignored: bool }
 
 #[allow(clippy::too_many_arguments, reason = "Passes unified viewport config without extra allocations")]
-fn emit_unified_content(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey, path: &str, flags: UnifiedRowFlags, content: &DiffRow, vp: UnifiedViewport, remaining: usize) -> usize {
+fn emit_unified_content(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey, path: &str, flags: UnifiedRowFlags, selected_lines: &std::collections::BTreeSet<kode_git::StageLine>, content: &DiffRow, vp: UnifiedViewport, remaining: usize) -> usize {
     let styles = &context.styles.shell.git_diff;
     let pick = |active: StyleId| if flags.whitespace_ignored { styles.diff_row } else { active };
     match content {
         DiffRow::Equal(line) => emit_unified_line_entry(
-            writer,
-            context,
-            UnifiedLine {
-                node,
-                path,
-                allow_line_select: false,
-                marker: " ",
-                line_number: line.new_line_number(),
-                line,
-                bg_style: styles.diff_row,
-                highlights: &[],
-                vp,
-                remaining,
-            },
+            writer, context, UnifiedLine { node, path, allow_line_select: false, selected: false, marker: " ", line_number: line.new_line_number(), line, bg_style: styles.diff_row, highlights: &[], vp, remaining },
         ),
-        DiffRow::Added(line) => emit_unified_line_entry(
-            writer,
-            context,
-            UnifiedLine {
-                node,
-                path,
-                allow_line_select: flags.allow_line_select,
-                marker: "+",
-                line_number: line.line_number(),
-                line,
-                bg_style: pick(styles.diff_row_add),
-                highlights: &[],
-                vp,
-                remaining,
-            },
-        ),
-        DiffRow::Removed(line) => emit_unified_line_entry(
-            writer,
-            context,
-            UnifiedLine {
-                node,
-                path,
-                allow_line_select: flags.allow_line_select,
-                marker: "-",
-                line_number: line.line_number(),
-                line,
-                bg_style: pick(styles.diff_row_del),
-                highlights: &[],
-                vp,
-                remaining,
-            },
-        ),
+        DiffRow::Added(line) => {
+            let sel = selected_lines.contains(&kode_git::StageLine::New(line.line_number().saturating_sub(1) as usize));
+            emit_unified_line_entry(writer, context, UnifiedLine { node, path, allow_line_select: flags.allow_line_select, selected: sel, marker: "+", line_number: line.line_number(), line, bg_style: pick(styles.diff_row_add), highlights: &[], vp, remaining })
+        }
+        DiffRow::Removed(line) => {
+            let sel = selected_lines.contains(&kode_git::StageLine::Old(line.line_number().saturating_sub(1) as usize));
+            emit_unified_line_entry(writer, context, UnifiedLine { node, path, allow_line_select: flags.allow_line_select, selected: sel, marker: "-", line_number: line.line_number(), line, bg_style: pick(styles.diff_row_del), highlights: &[], vp, remaining })
+        }
         DiffRow::Modified { .. } | DiffRow::Gap => 0,
     }
 }
@@ -344,6 +286,7 @@ struct UnifiedLine<'a> {
     node: NodeKey,
     path: &'a str,
     allow_line_select: bool,
+    selected: bool,
     marker: &'a str,
     line_number: u64,
     line: &'a DiffLine,
@@ -407,28 +350,25 @@ fn emit_unified_segment(
     let styles = &context.styles.shell.git_diff;
     let clipped_hl = clip_highlights_to_slice(&slice, item.highlights);
     writer.container(node, item.bg_style, |writer| {
-        writer.begin_container(node.child(1), styles.diff_gutter);
-        let selectable = if first_segment && item.allow_line_select {
-            match item.marker {
-                "+" => Some(kode_git::StageLine::New(item.line_number.saturating_sub(1) as usize)),
-                "-" => Some(kode_git::StageLine::Old(item.line_number.saturating_sub(1) as usize)),
-                _ => None,
-            }
-        } else {
-            None
-        };
-        if let Some(line) = selectable {
-            use crate::workbench_app::emit::project::commit::actions::{
-                CommitE2Msg, dd14_actions::encode_stage_line,
-            };
-            let raw = encode_stage_line(line, false);
-            writer.on_click(context.routes.commit_e2.bind(CommitE2Msg::DiffToggleLine(raw).encode()));
+        if item.allow_line_select {
+            let toggle_action = first_segment
+                .then(|| match item.marker {
+                    "+" => Some(kode_git::StageLine::New(item.line_number.saturating_sub(1) as usize)),
+                    "-" => Some(kode_git::StageLine::Old(item.line_number.saturating_sub(1) as usize)),
+                    _ => None,
+                })
+                .flatten()
+                .map(|line| {
+                    use crate::workbench_app::emit::project::commit::actions::{
+                        CommitE2Msg, dd14_actions::encode_stage_line,
+                    };
+                    context.routes.commit_e2.bind(CommitE2Msg::DiffToggleLine(encode_stage_line(line, false)).encode())
+                });
+            let label = format!("line {}", item.line_number);
+            emit_checkbox_slot(writer, context, node.child(4), item.selected, toggle_action, &label);
         }
-        let num = if first_segment {
-            item.line_number.to_string()
-        } else {
-            String::new()
-        };
+        writer.begin_container(node.child(1), styles.diff_gutter);
+        let num = if first_segment { item.line_number.to_string() } else { String::new() };
         writer.text_styled(node.child(1).child(1), context.styles.text.gutter_dim, &num);
         writer.end();
         let marker_style = match item.marker {

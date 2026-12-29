@@ -179,7 +179,8 @@ fn emit_single_content_row(
         DiffPaneSide::Left => (left, left_bg, left_hl),
         DiffPaneSide::Right => (right, right_bg, right_hl),
     };
-    let select_line = if diff.can_stage_lines || diff.can_unstage_lines || diff.can_revert_lines {
+    let show_checkbox_col = diff.can_stage_lines || diff.can_unstage_lines || diff.can_revert_lines;
+    let select_line = if show_checkbox_col {
         match (side, content) {
             (DiffPaneSide::Left, DiffRow::Removed(l)) => Some(kode_git::StageLine::Old(l.line_number().saturating_sub(1) as usize)),
             (DiffPaneSide::Left, DiffRow::Modified { old, .. }) => Some(kode_git::StageLine::Old(old.line_number().saturating_sub(1) as usize)),
@@ -206,6 +207,7 @@ fn emit_single_content_row(
                 bg_style,
                 highlights: &highlights,
                 show_number: true,
+                show_checkbox_col,
                 select_line,
                 selected,
             },
@@ -233,6 +235,7 @@ fn emit_single_content_row(
                 bg_style,
                 highlights: &highlights,
                 show_number: seg_idx == 0,
+                show_checkbox_col,
                 select_line,
                 selected,
             },

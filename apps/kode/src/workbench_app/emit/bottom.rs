@@ -148,7 +148,7 @@ fn emit_header_tools(
     );
 }
 
-/// Emits UIA-labeled lifecycle, split, find, and shell-profile controls in the terminal header.
+/// Emits UIA-labeled lifecycle, profile, split, and find controls in the terminal header.
 fn emit_terminal_header_tools(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -168,9 +168,18 @@ fn emit_terminal_header_tools(
     );
     icon_button_a11y(
         writer,
+        parent.child(13),
+        context.styles.shell.controls.icon_button,
+        KodeIcon::ChevronDown,
+        context.styles.text.muted,
+        context.routes.terminal_g1.bind(RAW_TOGGLE_PROFILE_MENU),
+        (SemanticRole::Button, &tr("terminal-profile-picker")),
+    );
+    icon_button_a11y(
+        writer,
         parent.child(10),
         context.styles.shell.controls.icon_button,
-        KodeIcon::ArrowRight,
+        KodeIcon::DiffSideBySide,
         context.styles.text.muted,
         context.routes.terminal_g1.bind(RAW_SPLIT_VERTICAL),
         (SemanticRole::Button, &tr("terminal-split-right")),
@@ -179,7 +188,7 @@ fn emit_terminal_header_tools(
         writer,
         parent.child(11),
         context.styles.shell.controls.icon_button,
-        KodeIcon::ArrowDown,
+        KodeIcon::DiffTopBottom,
         context.styles.text.muted,
         context.routes.terminal_g1.bind(RAW_SPLIT_HORIZONTAL),
         (SemanticRole::Button, &tr("terminal-split-down")),
@@ -192,24 +201,6 @@ fn emit_terminal_header_tools(
         context.styles.text.muted,
         context.routes.terminal_g1.bind(RAW_FIND_OPEN),
         (SemanticRole::Button, &tr("terminal-find-button")),
-    );
-    icon_button_a11y(
-        writer,
-        parent.child(13),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::ChevronDown,
-        context.styles.text.muted,
-        context.routes.terminal_g1.bind(RAW_TOGGLE_PROFILE_MENU),
-        (SemanticRole::Button, &tr("terminal-profile-picker")),
-    );
-    icon_button_a11y(
-        writer,
-        parent.child(8),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::Trash,
-        context.styles.text.muted,
-        command_action(context, Command::CloseTerminal),
-        (SemanticRole::Button, &tr("terminal-close-tab")),
     );
 }
 

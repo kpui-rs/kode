@@ -302,9 +302,9 @@ fn register_cards(
     let rad = tokens::radii();
     let clip = OverflowAxes::all(Overflow::Clip);
     let all_border = Edges::all(tokens::DIVIDER_PX);
-    let h1_layout = column(grow_min_zero(), Sizing::FitContent, Edges::new(Px(2.0), Px(0.0), Px(2.0), tokens::PANEL_INSET), AlignItems::Stretch).with_overflow(clip);
-    let h1_border = Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(3.0));
-    let heading1_row = bordered_box(setup, h1_layout, Color::TRANSPARENT, colors.text_body, colors.accent, h1_border, Corners::all(Px(0.0)), fs.xl())?;
+    let h1_layout = column(grow_min_zero(), Sizing::FitContent, Edges::new(Px(4.0), Px(0.0), Px(6.0), Px(0.0)), AlignItems::Stretch).with_overflow(clip);
+    let h1_border = Edges::new(Px(0.0), Px(0.0), tokens::DIVIDER_PX, Px(0.0));
+    let heading1_row = bordered_box(setup, h1_layout, Color::TRANSPARENT, colors.text_body, colors.divider, h1_border, Corners::all(Px(0.0)), fs.xl())?;
     let bq_layout = column(grow_min_zero(), Sizing::FitContent, Edges::new(sp.s6(), sp.s12(), sp.s6(), sp.s12()), AlignItems::Stretch).with_overflow(clip);
     let bq_border = Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(3.0));
     let blockquote_box = bordered_box(setup, bq_layout, colors.active_line, colors.text_muted, colors.accent, bq_border, Corners::all(Px(0.0)), fs.base())?;

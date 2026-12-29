@@ -6,7 +6,7 @@ use kpui::prelude::{Px, Sizing};
 
 use super::{
     connector_v_layout, divider_v_layout, fold_bar_layout, half_header_layout, half_pane_layout,
-    header_row_layout,
+    header_row_layout, sbs_center_gutter_layout,
 };
 use crate::workbench_app::controller::GitLogController;
 
@@ -31,7 +31,8 @@ fn side_by_side_half_panes_use_grow_min_zero_and_shared_row_height() {
     assert_eq!(header_row_layout().height(), expected_header_h);
     assert_eq!(fold_bar_layout().height(), expected_row_h);
 
-    // Center dividers and changed-row connectors must share identical 1px width.
+    // Toolbar dividers stay 1px while the IDEA Side-by-Side center gutter is 24px.
     assert_eq!(divider_v_layout().width(), Sizing::Fixed(Px(1.0)));
     assert_eq!(connector_v_layout().width(), Sizing::Fixed(Px(1.0)));
+    assert_eq!(sbs_center_gutter_layout().width(), Sizing::Fixed(Px(24.0)));
 }

@@ -148,14 +148,192 @@ fn side_by_side_1280px_toolbar_budgets_never_overflow_or_drop_filename() {
 }
 
 #[test]
-fn diff_connector_ribbon_matches_1px_divider_width() {
-    use super::ribbons::{CONNECTOR_WIDTH_PX, connector_ribbon_override};
-    use crate::workbench_app::chrome::tokens::SPLITTER_LINE_PX;
+fn diff_connector_ribbon_is_wide_bezier_column_with_curved_hunk_spans() {
+    use super::ribbons::{
+        CONNECTOR_WIDTH_PX, build_hunk_ribbon_commands, connector_ribbon_override,
+        hunk_bezier_ribbon,
+    };
+    use kode_git::ConnectorKind;
+    use kpui::types::{Color, VectorCommand};
 
-    assert_eq!(CONNECTOR_WIDTH_PX, SPLITTER_LINE_PX);
-    assert_eq!(SPLITTER_LINE_PX, 1.0);
+    const { assert!(CONNECTOR_WIDTH_PX >= 20.0 && CONNECTOR_WIDTH_PX <= 24.0) };
     let ov = connector_ribbon_override(22.0)
-        .unwrap_or_else(|| panic!("expected valid 1px connector layout override"));
-    assert_eq!(ov.width_px(), 1.0);
+        .unwrap_or_else(|| panic!("expected valid 24px connector layout override"));
+    assert_eq!(ov.width_px(), CONNECTOR_WIDTH_PX);
     assert_eq!(ov.height_px(), 22.0);
+
+    // Added hunk pinches on the left edge and fans smoothly out to full height on the right.
+    let add_ribbon = hunk_bezier_ribbon(ConnectorKind::Added, 3, 22.0);
+    assert!(add_ribbon.left_bottom - add_ribbon.left_top <= 4.0);
+    assert_eq!(add_ribbon.right_bottom - add_ribbon.right_top, 66.0);
+    // Removed hunk mirrors the funnel from full left height to a pinched right tick.
+    let del_ribbon = hunk_bezier_ribbon(ConnectorKind::Removed, 2, 22.0);
+    assert_eq!(del_ribbon.left_bottom - del_ribbon.left_top, 44.0);
+    assert!(del_ribbon.right_bottom - del_ribbon.right_top <= 4.0);
+
+    let cmds = build_hunk_ribbon_commands(ConnectorKind::Added, 0, 1, 22.0, Color::WHITE);
+    assert!(
+        cmds.iter().any(|c| matches!(c, VectorCommand::FillPolygon { points, .. } if points.len() >= 6)),
+        "expected smooth filled Bezier polygon for Added hunk"
+    );
+    assert!(
+        cmds.iter().any(|c| matches!(c, VectorCommand::StrokePolyline { .. })),
+        "expected crisp border stroke along Bezier curve"
+    );
+}
+
+#[test]
+fn diff_vector_widgets_and_ruler_bucketing_avoid_truncation_and_unicode_checkboxes() {
+    use super::gutter_widgets::{
+        build_checkbox_commands, build_double_chevron_commands, build_fold_arrow_commands,
+        build_word_wrap_commands, strip_fold_unicode_prefix,
+    };
+    use super::ribbons::{bucket_ruler_rects, layout_diff_ruler_marks};
+    use kpui::types::{Color, VectorCommand};
+
+    // Vector checkbox emits filled rect + checkmark when checked, outline polyline when unchecked.
+    let checked = build_checkbox_commands(true, Color::WHITE, Color::WHITE, Color::WHITE);
+    assert!(checked.iter().any(|c| matches!(c, VectorCommand::FillRect { .. })));
+    assert!(checked.iter().any(|c| matches!(c, VectorCommand::StrokePolyline { .. })));
+    let unchecked = build_checkbox_commands(false, Color::WHITE, Color::WHITE, Color::WHITE);
+    assert_eq!(unchecked.len(), 1);
+    assert!(matches!(unchecked[0], VectorCommand::StrokePolyline { .. }));
+
+    // Interactive >> / << arrows, word-wrap glyph, and fold double-arrow all produce vector cmds.
+    assert_eq!(build_double_chevron_commands(true, 11.0, 18.0, Color::WHITE).len(), 2);
+    assert_eq!(build_double_chevron_commands(false, 11.0, 18.0, Color::WHITE).len(), 2);
+    assert!(build_word_wrap_commands(Color::WHITE).len() >= 3);
+    assert_eq!(build_fold_arrow_commands(Color::WHITE).len(), 3);
+    assert_eq!(strip_fold_unicode_prefix("↕ 42 unchanged lines"), "42 unchanged lines");
+    assert_eq!(strip_fold_unicode_prefix("42 unchanged lines"), "42 unchanged lines");
+
+    // Ensure no raw Unicode checkbox glyphs remain in the diff row emitters.
+    let panes_src = include_str!("panes.rs");
+    let unified_src = include_str!("unified.rs");
+    assert!(!panes_src.contains('☑') && !panes_src.contains('☐'));
+    assert!(!unified_src.contains('☑') && !unified_src.contains('☐'));
+
+    // Overview ruler bucketing preserves changes near the end of a 10,000-row diff (no .take(64)).
+    let marks: Vec<(usize, DiffRulerKind)> = (0..300)
+        .map(|i| (i * 33, if i % 2 == 0 { DiffRulerKind::Added } else { DiffRulerKind::Deleted }))
+        .collect();
+    let rects = layout_diff_ruler_marks(&marks, 10_000, 600.0);
+    let bucketed = bucket_ruler_rects(&rects, 64);
+    assert!(bucketed.len() <= 128);
+    let max_bottom = bucketed
+        .iter()
+        .map(|r| r.y_px + r.h_px)
+        .fold(0.0_f32, f32::max);
+    assert!(
+        max_bottom > 560.0,
+        "expected tail ruler marks near bottom of 600px track, got max_bottom={max_bottom}"
+    );
+}
+
+#[test]
+fn single_toolbar_consolidation_removes_row2_header_for_commit_diff() {
+    let diff_src = include_str!("../diff.rs");
+    assert!(
+        !diff_src.contains("emit_row2_header"),
+        "commit diff must consolidate into one IDEA toolbar without emit_row2_header"
+    );
+    assert!(
+        diff_src.contains("emit_word_wrap_button"),
+        "word wrap toggle must use the vector icon button instead of a text chip"
+    );
+}
+
+#[test]
+fn hunk_arrows_use_local_offset_and_target_only_active_hunk_row() {
+    use super::panes::active_hunk_first_row;
+    use kode_buffer::DocumentRevision;
+    use kode_git::{DiffCompareMode, DiffDocument, DiffSnapshot, DiffWhitespacePolicy, RepositoryRevision};
+
+    let widgets_src = include_str!("gutter_widgets.rs");
+    assert!(
+        widgets_src.contains("LocalOffset::apply_box"),
+        "hunk arrow buttons must use LocalOffset::apply_box to stay parent-relative and clipped"
+    );
+    assert!(
+        !widgets_src.contains("Anchored::apply_box"),
+        "hunk arrow buttons must never use OVERLAY_OFFSET (Anchored::apply_box)"
+    );
+
+    let old = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\n";
+    let new = "A\nb\nc\nd\ne\nf\ng\nh\ni\nj\nK\n";
+    let snap = DiffSnapshot::compute(old, new, RepositoryRevision::new(1), DocumentRevision::new(1))
+        .unwrap_or_else(|e| panic!("diff failed: {e}"));
+    let doc = DiffDocument::from_snapshot(
+        1,
+        "hunks.rs".to_owned(),
+        DiffCompareMode::IndexVsWorktree,
+        snap,
+        DiffWhitespacePolicy::Exact,
+    );
+    let rows = doc.visible_rows();
+    let expected = doc.hunk_row_positions();
+    assert_eq!(expected.len(), 2, "fixture should contain two distinct hunks");
+    assert_eq!(active_hunk_first_row(&rows, 0), Some(expected[0].1));
+    assert_eq!(active_hunk_first_row(&rows, 1), Some(expected[1].1));
+    assert_eq!(active_hunk_first_row(&rows, 2), None);
+}
+
+#[test]
+fn runtime_diff_hunk_arrows_commit_local_offset_only_on_active_hunk() {
+    use kode_git::{DiffCompareMode, DiffViewLayout};
+    use kpui::prelude::{HeadlessHost, LocalNodeKey, NodeKey, Px, Size, WindowId};
+    use std::num::NonZeroU32;
+
+    let dir = std::env::temp_dir().join(format!("kode_diff_arrows_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").arg("-C").arg(&dir).args(args).output()
+            .unwrap_or_else(|e| panic!("git {args:?} failed: {e}"));
+        assert!(out.status.success(), "git {args:?} stderr: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "-b", "main"]);
+    git(&["config", "user.email", "t@t.local"]);
+    git(&["config", "user.name", "t"]);
+    std::fs::write(dir.join("a.rs"), "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\n").unwrap_or_else(|e| panic!("{e}"));
+    git(&["add", "a.rs"]);
+    git(&["commit", "-m", "init"]);
+    std::fs::write(dir.join("a.rs"), "A\nb\nc\nd\ne\nf\ng\nh\ni\nj\nK\n").unwrap_or_else(|e| panic!("{e}"));
+
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let window = WindowId::new(1, NonZeroU32::new(1).unwrap_or(NonZeroU32::MIN));
+    let mut session = crate::fixture::create_workbench_runtime(&kode_core::WorkbenchSettings::new(), host, &dir, window)
+        .unwrap_or_else(|e| panic!("session init failed: {e}"));
+    let (hunk0_row_id, hunk1_row_id) = {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        let mut c = st.0.controller.borrow_mut();
+        c.git_log_mut().open_diff_path("a.rs", DiffCompareMode::IndexVsWorktree)
+            .unwrap_or_else(|e| panic!("open diff failed: {e}"));
+        c.git_log_mut().set_diff_layout(DiffViewLayout::SideBySide);
+        c.sync_diff_active();
+        let proj = c.git_log().diff_projection().unwrap_or_else(|| panic!("missing diff projection"));
+        let r0 = super::panes::active_hunk_first_row(&proj.rows, 0).unwrap_or_else(|| panic!("missing hunk 0"));
+        let r1 = super::panes::active_hunk_first_row(&proj.rows, 1).unwrap_or_else(|| panic!("missing hunk 1"));
+        (proj.rows[r0].id().raw(), proj.rows[r1].id().raw())
+    };
+    let _ = session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+
+    let body = NodeKey::from_str("kode/diff/root").child(4).child(20);
+    let active_gutter = body.child(hunk0_row_id).child(2);
+    let inactive_gutter = body.child(hunk1_row_id).child(2);
+    let kernel = session.runtime.kernel();
+    let slots = kernel.committed_scope_slots(session.scopes.editor).unwrap_or_default();
+
+    let revert_btn = active_gutter.child(2);
+    let stage_btn = active_gutter.child(3);
+    for btn in [revert_btn, stage_btn] {
+        let ov = kernel.committed_layout_override(session.scopes.editor, LocalNodeKey::semantic(btn))
+            .unwrap_or_else(|| panic!("expected LocalOffset on arrow button {btn:?}"));
+        assert!(ov.has_local_offset() && !ov.is_overlay(), "arrow button must use LOCAL_OFFSET, not OVERLAY_OFFSET");
+        assert!((0.0..=24.0).contains(&ov.offset_x_px()));
+        assert!((0.0..=22.0).contains(&ov.offset_y_px()));
+    }
+    assert!(!slots.iter().any(|s| s.key == inactive_gutter.child(2)), "non-active hunk must not emit revert arrow");
+    assert!(!slots.iter().any(|s| s.key == inactive_gutter.child(3)), "non-active hunk must not emit stage arrow");
+    let _ = std::fs::remove_dir_all(&dir);
 }
