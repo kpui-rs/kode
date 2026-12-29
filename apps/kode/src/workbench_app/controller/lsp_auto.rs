@@ -3,6 +3,7 @@
 
 //! Concurrent multi-language background discovery and pooled startup for active documents.
 
+mod control;
 mod discovery;
 
 use std::collections::BTreeSet;
@@ -35,11 +36,14 @@ struct LaunchIdentity {
 #[derive(Debug)]
 pub(super) struct AutoLspState {
     enabled: bool,
+    disabled_languages: BTreeSet<String>,
     user_settings: String,
     pool: LspHubPool,
     attempted_failed: BTreeSet<LspPoolKey>,
     attempted_missing: BTreeSet<(PathBuf, String)>,
     pending: Option<PendingLaunch>,
+    pub(super) manager: crate::workbench_app::services::lsp_manager::LspProbeService,
+    pub(super) formatter: crate::workbench_app::services::format_service::FormatterProbeService,
     crash_attempts: usize,
     retry_at: Option<Instant>,
     #[cfg(test)]
@@ -62,15 +66,18 @@ struct LaunchResult {
 }
 
 impl Default for AutoLspState {
-    /// Enables language services by default while leaving test instances inert until requested.
+    /// Launches with LSP disabled by default for instant zero-overhead viewing.
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
+            disabled_languages: BTreeSet::new(),
             user_settings: String::new(),
             pool: LspHubPool::new(),
             attempted_failed: BTreeSet::new(),
             attempted_missing: BTreeSet::new(),
             pending: None,
+            manager: crate::workbench_app::services::lsp_manager::LspProbeService::new(),
+            formatter: crate::workbench_app::services::format_service::FormatterProbeService::new(),
             crash_attempts: 0,
             retry_at: None,
             #[cfg(test)]
@@ -96,6 +103,7 @@ impl KodeWorkbench {
             pending.cancelled.store(true, Ordering::Release);
         }
         self.lsp_auto.enabled = enabled;
+        self.sync_lsp_catalog_for_settings(enabled, &source);
         self.lsp_auto.user_settings = source;
         self.lsp_auto.attempted_failed.clear();
         self.lsp_auto.attempted_missing.clear();
@@ -110,6 +118,7 @@ impl KodeWorkbench {
         self.lsp_auto.attempted_missing.clear();
         self.lsp_auto.crash_attempts = 0;
         self.lsp_auto.retry_at = None;
+        self.refresh_lsp_catalog_probes(enabled);
         if !enabled {
             if let Some(pending) = &self.lsp_auto.pending {
                 pending.cancelled.store(true, Ordering::Release);
@@ -192,6 +201,13 @@ impl KodeWorkbench {
         let Some(identity) = identity else {
             return;
         };
+        if self
+            .lsp_auto
+            .disabled_languages
+            .contains(&identity.language.to_ascii_lowercase())
+        {
+            return;
+        }
         if self
             .lsp_auto
             .attempted_missing
@@ -297,7 +313,8 @@ impl KodeWorkbench {
 
     /// Maintains active and parked pooled servers and publishes completed launches.
     pub(super) fn poll_lsp_auto_start(&mut self) -> bool {
-        let mut changed = self.lsp_auto.pool.poll_parked_diagnostics() > 0;
+        let mut changed = self.lsp_auto.manager.poll() | self.lsp_auto.formatter.poll();
+        changed |= self.lsp_auto.pool.poll_parked_diagnostics() > 0;
         let removed = self.lsp_auto.pool.maintain_parked(Instant::now());
         changed |= !removed.is_empty();
         if self.lsp.poll_idle_shutdown(Instant::now()) {

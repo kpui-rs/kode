@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 const MAX_FORMATTER_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
 
 /// Resolves an optional configured external CLI formatter or safe language preset command.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn resolve_external_formatter(
     jsonc_source: &str,
@@ -151,14 +152,21 @@ fn execute_formatter_process(
     if cancel.load(Ordering::Acquire) {
         return Err("formatter cancelled".to_owned());
     }
-    let mut cmd = Command::new(program);
-    cmd.args(args)
-        .stdin(Stdio::piped())
+    let resolved = kode_lsp::resolve_lsp_executable(program);
+    let mut cmd = if let Some(ref resolved_path) = resolved {
+        kode_lsp::build_lsp_command(resolved_path, args, cwd)
+            .map_err(|err| format!("failed to prepare formatter '{program}': {err:?}"))?
+    } else {
+        let mut direct = Command::new(program);
+        direct.args(args);
+        if let Some(dir) = cwd {
+            direct.current_dir(dir);
+        }
+        direct
+    };
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Some(dir) = cwd {
-        cmd.current_dir(dir);
-    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

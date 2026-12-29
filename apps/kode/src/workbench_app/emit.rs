@@ -3,7 +3,7 @@
 //! Native v7 workbench composition with independent docks and stacked native overlays.
 
 pub(crate) mod bottom;
-mod common;
+pub(crate) mod common;
 pub(crate) mod diff;
 pub(crate) mod editor;
 pub(crate) mod overlays;

@@ -266,7 +266,7 @@ impl Default for ModuleFlags {
         Self {
             git: true,
             terminal: true,
-            lsp: true,
+            lsp: false,
             plugins: false,
             debug: false,
             remote: false,

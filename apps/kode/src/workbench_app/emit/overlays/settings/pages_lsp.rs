@@ -1,0 +1,389 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! IDEA-style Language Servers settings page with master toggle, status pills, and installer.
+//!
+//! Uses absolute `crate::` paths so Gate 7 can mount this module directly under
+//! `emit/overlays/settings.rs` without changing any rendering logic.
+
+use kode_core::i18n::ArgValue;
+use kode_lsp::{LspCatalogEntry, LspInstallState};
+use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
+
+use crate::workbench_app::emit::common::{RenderContext, command_action, text_button};
+use crate::workbench_app::i18n::tr;
+use crate::workbench_app::messages::Command;
+use crate::workbench_app::services::lsp_manager::LspManagerSnapshot;
+
+/// Optional bound actions wired by the host dialog when interactive controls are enabled.
+#[derive(Clone, Default)]
+pub(crate) struct LspPageCallbacks {
+    pub(crate) toggle_master: Option<BoundAction>,
+    pub(crate) refresh: Option<BoundAction>,
+    pub(crate) cancel_install: Option<BoundAction>,
+    pub(crate) language_toggles: Vec<(&'static str, BoundAction)>,
+    pub(crate) server_installs: Vec<(&'static str, BoundAction)>,
+    pub(crate) server_restarts: Vec<(&'static str, BoundAction)>,
+}
+
+impl LspPageCallbacks {
+    fn toggle_for(&self, language_id: &str) -> Option<BoundAction> {
+        self.language_toggles
+            .iter()
+            .find(|(lang, _)| *lang == language_id)
+            .map(|(_, action)| *action)
+    }
+
+    fn install_for(&self, server_name: &str) -> Option<BoundAction> {
+        self.server_installs
+            .iter()
+            .find(|(name, _)| *name == server_name)
+            .map(|(_, action)| *action)
+    }
+
+    fn restart_for(&self, server_name: &str) -> Option<BoundAction> {
+        self.server_restarts
+            .iter()
+            .find(|(name, _)| *name == server_name)
+            .map(|(_, action)| *action)
+    }
+}
+
+/// Read-only view data consumed by [`emit_lsp_page`].
+pub(crate) struct LspPageView<'a> {
+    pub(crate) master_enabled: bool,
+    pub(crate) status_label: &'a str,
+    pub(crate) snapshot: &'a LspManagerSnapshot,
+}
+
+/// Drop-in wrapper matching `(writer, context, node)` for Gate 7 wiring in `settings.rs`.
+///
+/// Gate 7 should prefer passing the cached non-blocking `LspProbeService::snapshot()` and
+/// interactive callbacks into [`emit_lsp_page`] so the UI thread never probes `PATH` per frame.
+pub(crate) fn emit_lsp_page_default(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+) {
+    let settings = context.shell.settings.settings_view();
+    let lang_cfg =
+        crate::workbench_app::shell_state::lsp_config::LspLanguageConfig::hydrate_from_jsonc(
+            &settings.jsonc_source,
+        );
+    let entries = kode_lsp::probe_catalog_live(
+        settings.lsp_enabled,
+        &[],
+        &lang_cfg.disabled_languages,
+    )
+    .into_iter()
+    .filter(|entry| kode_lsp::PRIMARY_LSP_SERVERS.contains(&entry.server_name))
+    .collect();
+    let snapshot = LspManagerSnapshot {
+        entries,
+        probing: false,
+        active_install: None,
+        last_message: None,
+    };
+    let view = LspPageView {
+        master_enabled: settings.lsp_enabled,
+        status_label: &context.shell.settings.lsp_status_label,
+        snapshot: &snapshot,
+    };
+    let callbacks = LspPageCallbacks {
+        toggle_master: Some(command_action(context, Command::SettingsToggleLspEnabled)),
+        ..LspPageCallbacks::default()
+    };
+    emit_lsp_page(writer, context, node, &view, &callbacks);
+}
+
+/// Emits the complete IDEA-style Language Servers page with master toggle and server table.
+pub(crate) fn emit_lsp_page(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    view: &LspPageView<'_>,
+    callbacks: &LspPageCallbacks,
+) {
+    let s = &context.styles.shell.settings;
+    writer.container(node.child(10), s.section_card, |writer| {
+        writer.text_styled(node.child(10).child(1), context.styles.text.title, &tr("lsp-mgr-title"));
+        writer.container(
+            node.child(10).child(2),
+            context.styles.shell.controls.menu_separator,
+            |_| {},
+        );
+        emit_master_row(writer, context, node.child(11), view, callbacks);
+        emit_status_summary_row(writer, context, node.child(12), view, callbacks);
+        if !view.master_enabled {
+            writer.text_styled(
+                node.child(13),
+                context.styles.text.dim,
+                &tr("lsp-mgr-lightweight-note"),
+            );
+        }
+    });
+
+    if let Some(active) = &view.snapshot.active_install {
+        emit_install_banner(writer, context, node.child(15), active, callbacks);
+    }
+
+    writer.container(node.child(20), s.section_card, |writer| {
+        emit_table_header(writer, context, node.child(21));
+        writer.container(
+            node.child(22),
+            context.styles.shell.controls.menu_separator,
+            |_| {},
+        );
+        for (idx, entry) in view.snapshot.entries.iter().enumerate() {
+            emit_server_row(
+                writer,
+                context,
+                node.child(100 + idx as u64),
+                entry,
+                view.master_enabled,
+                callbacks,
+            );
+        }
+    });
+}
+
+fn emit_master_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    view: &LspPageView<'_>,
+    callbacks: &LspPageCallbacks,
+) {
+    let s = &context.styles.shell.settings;
+    writer.container(node, s.setting_row, |writer| {
+        writer.container(node.child(1), s.setting_text_col, |writer| {
+            writer.text_styled(
+                node.child(2),
+                context.styles.text.body,
+                &tr("lsp-mgr-enable-title"),
+            );
+            writer.text_styled(
+                node.child(3),
+                s.setting_desc,
+                &tr("lsp-mgr-enable-desc"),
+            );
+        });
+        let track_style = if view.master_enabled {
+            s.switch_track_on
+        } else {
+            s.switch_track_off
+        };
+        writer.begin_container(node.child(10), track_style);
+        if let Some(action) = callbacks.toggle_master {
+            writer.on_click(action);
+        }
+        writer.a11y(SemanticRole::Button, &tr("lsp-mgr-enable-title"));
+        writer.begin_container(node.child(10).child(1), s.switch_knob);
+        writer.end();
+        writer.end();
+    });
+}
+
+fn emit_status_summary_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    view: &LspPageView<'_>,
+    callbacks: &LspPageCallbacks,
+) {
+    let s = &context.styles.shell.settings;
+    writer.container(node, s.quota_row, |writer| {
+        writer.text_styled(node.child(1), context.styles.text.muted, view.status_label);
+        if let Some(action) = callbacks.refresh {
+            text_button(
+                writer,
+                node.child(2),
+                s.action_btn,
+                &tr("lsp-mgr-refresh"),
+                context.styles.text.body,
+                action,
+            );
+        }
+    });
+}
+
+fn emit_install_banner(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    active: &crate::workbench_app::services::lsp_manager::ActiveInstallSnapshot,
+    callbacks: &LspPageCallbacks,
+) {
+    let s = &context.styles.shell.settings;
+    writer.container(node, s.section_card, |writer| {
+        let heading = if active.running {
+            kode_core::i18n::t_args(
+                "lsp-mgr-install-active",
+                &[("target", ArgValue::Str(&active.target))],
+            )
+        } else if let Some(err) = &active.error {
+            kode_core::i18n::t_args(
+                "lsp-mgr-install-failed",
+                &[
+                    ("target", ArgValue::Str(&active.target)),
+                    ("detail", ArgValue::Str(err)),
+                ],
+            )
+        } else {
+            kode_core::i18n::t_args(
+                "lsp-mgr-install-ok",
+                &[("target", ArgValue::Str(&active.target))],
+            )
+        };
+        writer.container(node.child(1), s.quota_row, |writer| {
+            writer.text_styled(node.child(2), context.styles.text.body, &heading);
+            if active.running
+                && let Some(cancel) = callbacks.cancel_install
+            {
+                text_button(
+                    writer,
+                    node.child(3),
+                    s.action_btn,
+                    &tr("lsp-mgr-action-cancel"),
+                    context.styles.text.body,
+                    cancel,
+                );
+            }
+        });
+        if !active.recent_lines.is_empty() {
+            writer.text_styled(
+                node.child(4),
+                context.styles.text.dim,
+                &active.recent_lines.join("\n"),
+            );
+        }
+    });
+}
+
+fn emit_table_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let s = &context.styles.shell.settings;
+    writer.container(node, s.quota_row, |writer| {
+        writer.text_styled(node.child(1), context.styles.text.muted, &tr("lsp-mgr-col-language"));
+        writer.text_styled(node.child(2), context.styles.text.muted, &tr("lsp-mgr-col-server"));
+        writer.text_styled(node.child(3), context.styles.text.muted, &tr("lsp-mgr-col-status"));
+        writer.text_styled(node.child(4), context.styles.text.muted, &tr("lsp-mgr-col-action"));
+    });
+}
+
+fn emit_server_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    entry: &LspCatalogEntry,
+    master_enabled: bool,
+    callbacks: &LspPageCallbacks,
+) {
+    let s = &context.styles.shell.settings;
+    let (status_key, status_fg) = status_presentation(&entry.state, context);
+    writer.container(node, s.setting_row, |writer| {
+        writer.container(node.child(1), s.setting_text_col, |writer| {
+            writer.text_styled(node.child(2), context.styles.text.body, entry.display_label);
+            let detail = match &entry.state {
+                LspInstallState::Installed(path) | LspInstallState::Running(path) => {
+                    format!("{} ({})", entry.server_name, path.display())
+                }
+                LspInstallState::Error(err) => format!("{} — {err}", entry.server_name),
+                _ => entry.server_name.to_owned(),
+            };
+            writer.text_styled(node.child(3), s.setting_desc, &detail);
+        });
+        writer.container(node.child(4), s.header_group, |writer| {
+            writer.container(node.child(5), s.provenance_badge, |writer| {
+                writer.text_styled(node.child(6), status_fg, &tr(status_key));
+            });
+            let track_style = if master_enabled && entry.enabled {
+                s.switch_track_on
+            } else {
+                s.switch_track_off
+            };
+            let a11y_label = kode_core::i18n::t_args(
+                "lsp-mgr-toggle-language",
+                &[("label", ArgValue::Str(entry.display_label))],
+            );
+            writer.begin_container(node.child(7), track_style);
+            if let Some(action) = callbacks.toggle_for(entry.primary_language) {
+                writer.on_click(action);
+            }
+            writer.a11y(SemanticRole::Button, &a11y_label);
+            writer.begin_container(node.child(7).child(1), s.switch_knob);
+            writer.end();
+            writer.end();
+            emit_row_action_button(writer, context, node.child(8), entry, callbacks);
+        });
+    });
+}
+
+fn emit_row_action_button(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    entry: &LspCatalogEntry,
+    callbacks: &LspPageCallbacks,
+) {
+    let s = &context.styles.shell.settings;
+    match &entry.state {
+        LspInstallState::Installing => {
+            if let Some(cancel) = callbacks.cancel_install {
+                text_button(
+                    writer,
+                    node,
+                    s.action_btn,
+                    &tr("lsp-mgr-action-cancel"),
+                    context.styles.text.body,
+                    cancel,
+                );
+            }
+        }
+        LspInstallState::Running(_) | LspInstallState::Installed(_) => {
+            if let Some(restart) = callbacks.restart_for(entry.server_name) {
+                text_button(
+                    writer,
+                    node,
+                    s.action_btn,
+                    &tr("lsp-mgr-action-restart"),
+                    context.styles.text.body,
+                    restart,
+                );
+            }
+        }
+        LspInstallState::NotInstalled | LspInstallState::Error(_) => {
+            if entry.can_auto_install() {
+                if let Some(install) = callbacks.install_for(entry.server_name) {
+                    text_button(
+                        writer,
+                        node,
+                        s.action_btn_primary,
+                        &tr("lsp-mgr-action-install"),
+                        context.styles.text.white,
+                        install,
+                    );
+                } else {
+                    writer.text_styled(node, context.styles.text.dim, entry.install_hint);
+                }
+            } else {
+                writer.text_styled(node, context.styles.text.dim, &tr("lsp-mgr-action-manual"));
+            }
+        }
+        LspInstallState::Disabled | LspInstallState::Checking => {}
+    }
+}
+
+fn status_presentation(
+    state: &LspInstallState,
+    context: &RenderContext<'_>,
+) -> (&'static str, kpui::prelude::StyleId) {
+    match state {
+        LspInstallState::Disabled => ("lsp-mgr-status-disabled", context.styles.text.dim),
+        LspInstallState::Checking => ("lsp-mgr-status-checking", context.styles.text.muted),
+        LspInstallState::NotInstalled => ("lsp-mgr-status-not-installed", context.styles.text.warn),
+        LspInstallState::Installed(_) => ("lsp-mgr-status-installed", context.styles.text.body),
+        LspInstallState::Running(_) => ("lsp-mgr-status-running", context.styles.text.accent),
+        LspInstallState::Installing => ("lsp-mgr-status-installing", context.styles.text.accent),
+        LspInstallState::Error(_) => ("lsp-mgr-status-error", context.styles.text.error),
+    }
+}

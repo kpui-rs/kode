@@ -4,6 +4,7 @@
 //! LSP protocol transport, framed JSON-RPC messaging, and stamped session gating.
 
 mod builtin_servers;
+mod catalog;
 mod client;
 mod codec;
 mod completion_rank;
@@ -20,6 +21,7 @@ mod framing;
 mod hover_nav;
 mod hub;
 mod inlay_hints;
+mod installer;
 mod mock_server;
 mod position;
 mod protocol;
@@ -34,6 +36,16 @@ mod workspace_sync;
 pub use builtin_servers::{
     BUILTIN_SERVERS, BuiltinServerSpec, MissingServerHint, builtin_server_configs,
     missing_server_hint, root_markers_for_language, servers_for_language,
+};
+pub use catalog::{
+    BUILTIN_FORMATTERS, FormatterCatalogEntry, FormatterSpec, FormatterStatus, FormatterStdinMode,
+    LspCatalogEntry, LspInstallState, PRIMARY_LSP_SERVERS, formatter_for_language,
+    formatters_for_language, probe_catalog, probe_catalog_live, probe_formatters,
+    probe_formatters_live, probe_primary_catalog,
+};
+pub use installer::{
+    DEFAULT_INSTALL_TIMEOUT, InstallEvent, InstallHandle, InstallRequest, MAX_INSTALL_LOG_LINES,
+    resolve_python_installer, start_install,
 };
 pub use client::JsonRpcClient;
 pub use codec::{LspCodec, canonicalize_file_uri, path_to_canonical_uri};

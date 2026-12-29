@@ -14,12 +14,13 @@ use super::ast::{FtlParseError, ParsedCatalog};
 use super::parser::parse_ftl;
 
 /// Ordered list of domain `.ftl` files bundled for every built-in locale.
-pub const DOMAINS: [&str; 11] = [
+pub const DOMAINS: [&str; 12] = [
     "common",
     "commands",
     "explorer",
     "editor",
     "git",
+    "lsp",
     "terminal",
     "search",
     "settings",
@@ -54,6 +55,7 @@ pub const fn domain_source(locale: LocaleId, domain: &str) -> Option<&'static st
             b"explorer" => Some(include_str!("../../locales/en-US/explorer.ftl")),
             b"editor" => Some(include_str!("../../locales/en-US/editor.ftl")),
             b"git" => Some(include_str!("../../locales/en-US/git.ftl")),
+            b"lsp" => Some(include_str!("../../locales/en-US/lsp.ftl")),
             b"terminal" => Some(include_str!("../../locales/en-US/terminal.ftl")),
             b"search" => Some(include_str!("../../locales/en-US/search.ftl")),
             b"settings" => Some(include_str!("../../locales/en-US/settings.ftl")),
@@ -68,6 +70,7 @@ pub const fn domain_source(locale: LocaleId, domain: &str) -> Option<&'static st
             b"explorer" => Some(include_str!("../../locales/zh-CN/explorer.ftl")),
             b"editor" => Some(include_str!("../../locales/zh-CN/editor.ftl")),
             b"git" => Some(include_str!("../../locales/zh-CN/git.ftl")),
+            b"lsp" => Some(include_str!("../../locales/zh-CN/lsp.ftl")),
             b"terminal" => Some(include_str!("../../locales/zh-CN/terminal.ftl")),
             b"search" => Some(include_str!("../../locales/zh-CN/search.ftl")),
             b"settings" => Some(include_str!("../../locales/zh-CN/settings.ftl")),

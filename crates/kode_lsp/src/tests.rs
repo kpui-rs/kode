@@ -1,6 +1,7 @@
 // @author kongweiguang
 #![cfg(test)]
 
+mod catalog_installer;
 mod dd04_lsp_fixes;
 mod dd04_round_trip;
 mod features;

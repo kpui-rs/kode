@@ -127,11 +127,13 @@ fn configured_server_starts_without_prompt_and_receives_literal_arguments() {
         let _ = workbench.poll_async_services();
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(
-        workbench.lsp_auto.pending.is_none(),
-        "cancelled launch did not finish"
-    );
+    assert!(workbench.lsp_auto.pending.is_none(), "cancelled launch did not finish");
     assert!(!workbench.lsp_is_running());
+    workbench.set_lsp_language_enabled("rust", false);
+    assert!(workbench.disabled_lsp_languages().contains("rust"));
+    workbench.set_lsp_language_enabled("rust", true);
+    assert!(!workbench.disabled_lsp_languages().contains("rust"));
+    workbench.restart_lsp_server("fixture");
     drop(workbench);
     let _ = std::fs::remove_dir_all(root);
 }
