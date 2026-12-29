@@ -261,6 +261,33 @@ pub(super) fn row_hunk_band(
     Some((kind, row_idx - start, end - start))
 }
 
+/// Returns the first visible row index owned by `active_hunk` (`0`-based among visible hunks).
+///
+/// Matches `kode_git::DiffDocument::hunk_row_positions` so gutter `>>`/`<<` buttons target only
+/// the exact hunk acted on by `DiffRevertActiveHunk` / `DiffStageActiveHunk`.
+pub(super) fn active_hunk_first_row(
+    rows: &[kode_git::DiffViewRow],
+    active_hunk: usize,
+) -> Option<usize> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut ordinal = 0_usize;
+    for (row_idx, row) in rows.iter().enumerate() {
+        if let kode_git::DiffViewRow::Content {
+            hunk_id: Some(id),
+            whitespace_ignored: false,
+            ..
+        } = row
+            && seen.insert(*id)
+        {
+            if ordinal == active_hunk {
+                return Some(row_idx);
+            }
+            ordinal += 1;
+        }
+    }
+    None
+}
+
 pub(super) const fn connector_kind_style(styles: &GitDiffStyles, kind: ConnectorKind) -> StyleId {
     match kind {
         ConnectorKind::Added => styles.diff_connector_add,

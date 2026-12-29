@@ -433,7 +433,7 @@ pub(crate) fn emit_sbs_center_gutter(
     if let Some(ov) = connector_ribbon_override(row_height_px) {
         writer.set_layout_override(ov);
     }
-    if matches!(band, Some((_, 0, _))) && (actions.revert_right.is_some() || actions.stage_left.is_some()) {
+    if actions.revert_right.is_some() || actions.stage_left.is_some() {
         emit_hunk_gutter_arrows(writer, context, node, row_height_px, actions);
     }
     writer.end();

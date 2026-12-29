@@ -11,7 +11,7 @@ use kpui::prelude::{NodeKey, SlotWriter};
 use super::super::common::{RenderContext, g3_action};
 use super::highlight;
 use super::panes::{
-    EMPTY_SLICE, PaneEmit, cell_text, emit_sbs_visual_row, row_hunk_band,
+    EMPTY_SLICE, PaneEmit, active_hunk_first_row, cell_text, emit_sbs_visual_row, row_hunk_band,
     row_intraline_highlights, split_row_panes, wrapped_row_key,
 };
 use super::ribbons::HunkGutterActions;
@@ -157,6 +157,7 @@ fn emit_side_by_side(
     let window = rows_wrap::visible_visual_window(&diff.rows, stream.start, stream.limit, |r| {
         rows_wrap::sbs_visual_span(r, stream.word_wrap, MAX_SIDE_BY_SIDE_CHARS)
     });
+    let active_row = active_hunk_first_row(&diff.rows, diff.active_hunk);
     let mut emitted = 0_usize;
     for (row_idx, seg_skip) in window {
         if emitted >= stream.limit {
@@ -165,6 +166,7 @@ fn emit_side_by_side(
         let row = &diff.rows[row_idx];
         let base_id = row.id().raw();
         let band = row_hunk_band(&diff.rows, row_idx);
+        let is_active_hunk_row = active_row == Some(row_idx);
         emitted += match row {
             DiffViewRow::UnchangedFold {
                 fold_id,
@@ -192,7 +194,7 @@ fn emit_side_by_side(
                 diff,
                 parent,
                 base_id,
-                band,
+                (band, is_active_hunk_row),
                 content,
                 *whitespace_ignored,
                 stream,
@@ -228,13 +230,14 @@ fn emit_sbs_content_row(
     diff: &DiffViewData,
     parent: NodeKey,
     base_id: u64,
-    band: Option<(kode_git::ConnectorKind, usize, usize)>,
+    gutter: (Option<(kode_git::ConnectorKind, usize, usize)>, bool),
     content: &DiffRow,
     whitespace_ignored: bool,
     stream: StreamViewport,
     seg_skip: usize,
     remaining: usize,
 ) -> usize {
+    let (band, is_active_hunk_row) = gutter;
     let styles = &context.styles.shell.git_diff;
     let (left, right, left_bg, right_bg) = split_row_panes(styles, content, whitespace_ignored);
     let (left_hl, right_hl) = row_intraline_highlights(styles, content, whitespace_ignored);
@@ -242,9 +245,13 @@ fn emit_sbs_content_row(
     let (left_sel, right_sel) = sbs_select_lines(diff, content);
     let l_on = left_sel.is_some_and(|l| diff.selected_lines.contains(&l));
     let r_on = right_sel.is_some_and(|l| diff.selected_lines.contains(&l));
-    let actions = HunkGutterActions {
-        revert_right: diff.allows_revert.then(|| g3_action(context, G3Command::DiffRevertActiveHunk)),
-        stage_left: diff.allows_stage.then(|| g3_action(context, G3Command::DiffStageActiveHunk)),
+    let actions = if is_active_hunk_row {
+        HunkGutterActions {
+            revert_right: diff.allows_revert.then(|| g3_action(context, G3Command::DiffRevertActiveHunk)),
+            stage_left: diff.allows_stage.then(|| g3_action(context, G3Command::DiffStageActiveHunk)),
+        }
+    } else {
+        HunkGutterActions::default()
     };
     if !stream.word_wrap {
         let (ld, ls) = format_clipped_display(cell_text(left), stream.scroll_col, MAX_SIDE_BY_SIDE_CHARS);

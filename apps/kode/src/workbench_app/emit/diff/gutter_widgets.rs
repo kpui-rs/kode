@@ -157,7 +157,7 @@ pub(super) fn emit_hunk_arrow_btn(
     a11y_label: &str,
 ) {
     writer.begin_container(node, style);
-    kpui::kit::Anchored::apply_box(writer, pos_xy.0, pos_xy.1, HUNK_ARROW_BTN_W_PX, HUNK_ARROW_BTN_H_PX);
+    kpui::kit::LocalOffset::apply_box(writer, pos_xy.0, pos_xy.1, HUNK_ARROW_BTN_W_PX, HUNK_ARROW_BTN_H_PX);
     writer.on_click(action);
     writer.a11y(SemanticRole::Button, a11y_label);
     let cmds = build_double_chevron_commands(
