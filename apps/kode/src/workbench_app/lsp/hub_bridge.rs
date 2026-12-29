@@ -26,27 +26,6 @@ impl LspIntegration {
         self.session.signature_triggers()
     }
 
-    /// Returns whether the initialized server supports `workspace/executeCommand`.
-    #[allow(dead_code, reason = "Gate 3 wiring: guard executeCommand dispatch")]
-    #[must_use]
-    pub(crate) fn supports_execute_command(&self) -> bool {
-        self.session.supports_execute_command()
-    }
-
-    /// Returns command IDs declared in `executeCommandProvider.commands`.
-    #[allow(dead_code, reason = "Gate 3 wiring: validate executeCommand ids")]
-    #[must_use]
-    pub(crate) fn execute_commands(&self) -> Vec<String> {
-        self.session.execute_commands()
-    }
-
-    /// Returns the negotiated `textDocumentSync` kind.
-    #[allow(dead_code, reason = "Gate 3 wiring: inspect server sync mode")]
-    #[must_use]
-    pub(crate) fn sync_kind(&self) -> kode_lsp::TextDocumentSyncKind {
-        self.session.sync_kind()
-    }
-
     /// Returns exact active diagnostics covering `(line_0based, col_byte)`.
     #[must_use]
     pub(crate) fn active_diagnostics_at(
@@ -64,32 +43,6 @@ impl LspIntegration {
             .into_iter()
             .cloned()
             .collect()
-    }
-
-    /// Stacks active diagnostics with optional LSP hover results into a unified hover card model.
-    #[allow(dead_code, reason = "Gate 3 wiring: stacked diagnostic hover card")]
-    #[must_use]
-    pub(crate) fn format_hover_card_at(
-        &self,
-        hover: Option<&kode_lsp::HoverResult>,
-        line_0based: usize,
-        col_byte: usize,
-    ) -> Option<kode_lsp::HoverCardModel> {
-        let diags = self.active_diagnostics_at(line_0based, col_byte);
-        let refs: Vec<&kode_lsp::Diagnostic> = diags.iter().collect();
-        kode_lsp::format_hover_card(hover, &refs)
-    }
-
-    /// Returns all active diagnostics for the current document stamp.
-    #[allow(dead_code, reason = "Gate 3 wiring: exact diagnostic squiggle source")]
-    #[must_use]
-    pub(crate) fn active_diagnostics(&self) -> Vec<kode_lsp::Diagnostic> {
-        let Some(stamp) = self.active_stamp else {
-            return Vec::new();
-        };
-        self.diagnostics
-            .snapshot(stamp.document_id, stamp)
-            .map_or_else(Vec::new, |(_, list, _)| list)
     }
 }
 
