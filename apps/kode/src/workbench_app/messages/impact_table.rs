@@ -271,7 +271,9 @@ fn static_g3_mask(cmd: super::super::g3::G3Command, after: &ImpactSnapshot) -> R
         | G::GitLogGraphPageUp
         | G::GitLogGraphPageDown
         | G::GitLogDetailsScrollUp
-        | G::GitLogDetailsScrollDown => after.visible_dock_for(PanelId::Git),
+        | G::GitLogDetailsScrollDown
+        | G::GitLogDetailsTabDetails
+        | G::GitLogDetailsTabFiles => after.visible_dock_for(PanelId::Git),
     }
 }
 

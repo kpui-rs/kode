@@ -9,7 +9,7 @@ use kode_git::{
 
 use super::context_menu::{CommitContextMenuState, DestructiveResetGuard, RepoOpBannerModel};
 use super::filters::{FilterCandidates, GitLogFilterDropdown};
-use super::lane_navigation::LogPlacement;
+use super::lane_navigation::{GitDetailsTab, LogPlacement};
 use super::virtual_row::VirtualUncommittedRow;
 
 /// Projection bundle passed to the Diff viewer emitter without exposing mutable internals.
@@ -102,6 +102,7 @@ pub(crate) struct GitLogViewData {
     pub(crate) loading_more: bool,
     pub(crate) load_more_failed: bool,
     pub(crate) collapsed_ref_groups: u8,
+    pub(crate) details_tab: GitDetailsTab,
 }
 
 impl GitLogViewData {
@@ -140,6 +141,7 @@ impl GitLogViewData {
             loading_more: false,
             load_more_failed: false,
             collapsed_ref_groups: 0,
+            details_tab: GitDetailsTab::Details,
         }
     }
 }

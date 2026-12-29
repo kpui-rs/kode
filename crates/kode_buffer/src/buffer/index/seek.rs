@@ -134,7 +134,7 @@ impl ProgressiveSparseIndex {
     }
 }
 
-/// Scans `[block_start, block_end)` in `<= 256 KiB` chunks until `target_line` starts.
+/// Counts line breaks in the bounded head window (`<= COARSE_STRIDE_BYTES`), deferring a trailing CR at the window boundary.
 fn count_head_line_breaks(source: &dyn BackingSource, total_bytes: u64) -> u64 {
     let want = usize::try_from(total_bytes.min(COARSE_STRIDE_BYTES)).unwrap_or(MAX_POSITIONAL_READ_BYTES);
     if want == 0 {

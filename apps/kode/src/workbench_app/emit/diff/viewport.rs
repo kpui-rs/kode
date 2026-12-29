@@ -46,12 +46,12 @@ pub(crate) fn toolbar_path_max_chars(input: ToolbarBudgetInput) -> usize {
     let center_width = (input.viewport_width - left_dock - right_dock - stripes).max(260.0);
 
     let nav_group_px = 136.0;
-    let badges_and_stats_px = 196.0;
-    let action_chips_px = if input.is_commit_diff { 40.0 } else { 104.0 }
-        + if input.allows_stage { 52.0 } else { 0.0 }
-        + if input.allows_revert { 52.0 } else { 0.0 };
-    let right_icons_px = 162.0;
-    let chrome_padding_px = 42.0;
+    let badges_and_stats_px = 204.0;
+    let action_chips_px = if input.is_commit_diff { 40.0 } else { 126.0 }
+        + if input.allows_stage { 74.0 } else { 0.0 }
+        + if input.allows_revert { 78.0 } else { 0.0 };
+    let right_icons_px = 176.0;
+    let chrome_padding_px = 50.0;
 
     let remaining = center_width
         - nav_group_px
@@ -63,7 +63,7 @@ pub(crate) fn toolbar_path_max_chars(input: ToolbarBudgetInput) -> usize {
         return MIN_TOOLBAR_PATH_CHARS;
     }
     let char_w = crate::workbench_app::font_metrics::ui_char_width_px(
-        crate::workbench_app::chrome::tokens::META_FONT,
+        crate::workbench_app::chrome::tokens::font_scale().base().0,
         true,
     );
     let chars = (remaining / char_w).floor() as usize;

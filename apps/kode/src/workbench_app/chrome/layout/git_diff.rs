@@ -44,6 +44,7 @@ pub(crate) struct GitDiffStyles {
     pub(crate) diff_intraline_del_bg: StyleId,
     pub(crate) diff_fold_bar: StyleId,
     pub(crate) diff_pane: StyleId,
+    pub(crate) diff_path_slot: StyleId,
     pub(crate) diff_gutter: StyleId,
     pub(crate) diff_divider_v: StyleId,
     pub(crate) diff_divider_h: StyleId,
@@ -162,6 +163,7 @@ struct DiffStyleGroup {
     intraline_del_bg: StyleId,
     fold_bar: StyleId,
     pane: StyleId,
+    path_slot: StyleId,
     gutter: StyleId,
     divider_v: StyleId,
     divider_h: StyleId,
@@ -199,6 +201,7 @@ pub(crate) fn register(
         diff_intraline_del_bg: diff.intraline_del_bg,
         diff_fold_bar: diff.fold_bar,
         diff_pane: diff.pane,
+        diff_path_slot: diff.path_slot,
         diff_gutter: diff.gutter,
         diff_divider_v: diff.divider_v,
         diff_divider_h: diff.divider_h,
@@ -256,6 +259,9 @@ fn register_diff_styles(
     let gap_bg = tint(colors.text_dim, 16);
     let intraline_add = tint(colors.git_a, 82);
     let intraline_del = tint(colors.git_d, 82);
+    // Clip toolbar paths so long filenames never paint over the 8px gap into `+add -del` stats.
+    let path_slot_l = pad_row(grow_min_zero(), row_h, 4.0, 2.0, 0.0)
+        .with_overflow(kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip));
     let pane_l = pad_row(grow_min_zero(), row_h, 4.0, 6.0, 0.0);
     let gutter_l =
         pad_row(fixed(42.0), row_h, 4.0, 6.0, 0.0).with_justify_content(JustifyContent::End);
@@ -291,6 +297,7 @@ fn register_diff_styles(
         intraline_del_bg: intern_bg_only(setup, intraline_del)?,
         fold_bar: register_fold_bar_style(setup, colors)?,
         pane: container(setup, pane_l, Color::TRANSPARENT, fg, FONT_TITLE)?,
+        path_slot: container(setup, path_slot_l, Color::TRANSPARENT, fg, FONT_TITLE)?,
         gutter: container(setup, gutter_l, Color::TRANSPARENT, colors.gutter_dim, FONT_STATUS)?,
         divider_v: container(setup, divider_v_layout(), div, div, FONT_MICRO)?,
         divider_h: container(setup, div_h_l, div, div, FONT_MICRO)?,

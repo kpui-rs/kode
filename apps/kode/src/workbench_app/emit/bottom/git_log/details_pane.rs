@@ -14,7 +14,7 @@ use kode_git::{CommitDetails, merge_commit_refs};
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use self::files::emit_files_section;
-use super::super::super::common::{RenderContext, spacer};
+use super::super::super::common::{RenderContext, g3_action, spacer};
 use super::graph_lanes_ui::truncate_width;
 use super::graph_pane::emit_winc_ref_badges;
 use super::log_models::VirtualUncommittedRow;
@@ -22,7 +22,9 @@ use super::winc_icons::{apply_fixed_h, apply_fixed_w, emit_author_avatar};
 use super::winc_palette::relative_time_hint;
 use super::{DETAILS_FOOTER_HEIGHT_PX, LOG_HEADER_HEIGHT_PX, winc_palette};
 use crate::icons::KodeIcon;
+use crate::workbench_app::controller::GitDetailsTab;
 use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::messages::G3Command;
 
 const META_MAX_COLS: usize = 46;
 const LABEL_COL_W_PX: f32 = 72.0;
@@ -49,22 +51,17 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
     if data.virtual_row_selected
         && let Some(uncommitted) = data.virtual_uncommitted.as_ref()
     {
-        emit_details_header(writer, context, None, true, node.child(1));
+        emit_details_header(writer, context, None, true, uncommitted.total_files, node.child(1));
         writer.begin_container(node.child(2), styles.diff_divider_h);
         writer.end();
-        writer.container(node.child(8), styles.log_details_scroll, |writer| {
-            emit_virtual_uncommitted_top(writer, context, uncommitted, node.child(3));
-            writer.begin_container(node.child(4), styles.diff_divider_h);
-            writer.end();
-            emit_files_section(writer, context, None, uncommitted.total_files, node.child(5));
-        });
+        emit_details_scroll_body(writer, context, None, Some(uncommitted), uncommitted.total_files, node);
         emit_details_footer(writer, context, node.child(6));
         writer.end();
         return;
     }
 
     let Some(details) = &data.selected_details else {
-        emit_details_header(writer, context, None, false, node.child(1));
+        emit_details_header(writer, context, None, false, 0, node.child(1));
         writer.begin_container(node.child(2), styles.diff_divider_h);
         writer.end();
         let empty_wrap = node.child(3);
@@ -86,68 +83,125 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
         return;
     };
 
-    emit_details_header(writer, context, Some(details), false, node.child(1));
+    emit_details_header(writer, context, Some(details), false, details.files.len(), node.child(1));
     writer.begin_container(node.child(2), styles.diff_divider_h);
     writer.end();
-    writer.container(node.child(8), styles.log_details_scroll, |writer| {
-        emit_metadata_top(writer, context, details, node.child(3));
-        writer.begin_container(node.child(4), styles.diff_divider_h);
-        writer.end();
-        emit_files_section(
-            writer,
-            context,
-            Some(details),
-            details.files.len(),
-            node.child(5),
-        );
-    });
+    emit_details_scroll_body(writer, context, Some(details), None, details.files.len(), node);
     emit_details_footer(writer, context, node.child(6));
     writer.end();
 }
 
-/// Emits Winc's aligned `36px` details header: `Commit  [short_oid + copy icon]`.
+/// Emits either the pinned `Files` view or the scrollable combined `Details` view.
+fn emit_details_scroll_body(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    details: Option<&CommitDetails>,
+    uncommitted: Option<&VirtualUncommittedRow>,
+    file_count: usize,
+    node: NodeKey,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let show_files_only = context.view.git_log.details_tab == GitDetailsTab::Files;
+    writer.container(node.child(8), styles.log_details_scroll, |writer| {
+        if !show_files_only {
+            if let Some(d) = details {
+                emit_metadata_top(writer, context, d, node.child(3));
+            } else if let Some(u) = uncommitted {
+                emit_virtual_uncommitted_top(writer, context, u, node.child(3));
+            }
+            writer.begin_container(node.child(4), styles.diff_divider_h);
+            writer.end();
+        }
+        emit_files_section(writer, context, details, file_count, node.child(5));
+    });
+}
+
+/// Emits the aligned `36px` details header with `Details | Files (N)` tabs and commit hash pill.
 fn emit_details_header(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     details: Option<&CommitDetails>,
     is_virtual: bool,
+    file_count: usize,
     node: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
     writer.begin_container(node, styles.log_filter_bar);
     apply_fixed_h(writer, LOG_HEADER_HEIGHT_PX);
-    if is_virtual {
-        writer.text_styled(
-            node.child(1),
+    if !is_virtual && details.is_none() {
+        writer.end();
+        return;
+    }
+    let active_tab = context.view.git_log.details_tab;
+    let details_lbl = tr("git-details-tab-details");
+    let files_lbl = tr_args(
+        "git-details-tab-files",
+        &[("count", ArgValue::Int(file_count as i64))],
+    );
+    emit_details_tab_button(
+        writer,
+        context,
+        node.child(10),
+        &details_lbl,
+        active_tab == GitDetailsTab::Details,
+        G3Command::GitLogDetailsTabDetails,
+    );
+    emit_details_tab_button(
+        writer,
+        context,
+        node.child(11),
+        &files_lbl,
+        active_tab == GitDetailsTab::Files,
+        G3Command::GitLogDetailsTabFiles,
+    );
+    spacer(writer, context, node.child(3));
+    if let Some(details) = details {
+        let pill = node.child(2);
+        writer.begin_container(pill, styles.log_chip);
+        apply_fixed_h(writer, 22.0);
+        if let (Some(menu_route), Some(handle)) = (
+            context.routes.git_log_w9.open_commit_menu,
+            context.view.git_log.selected_handle,
+        ) {
+            writer.on_click(menu_route.bind(handle.raw()));
+        }
+        writer.a11y(kpui::prelude::SemanticRole::Button, &tr("git-details-copy-hash-a11y"));
+        writer.text_styled(pill.child(1), context.styles.text.accent, &details.short_oid);
+        writer.icon_source(
+            pill.child(2),
+            KodeIcon::Copy.source(),
             context.styles.text.dim,
-            &tr("git-uncommitted-label"),
         );
         writer.end();
-        return;
     }
-    let Some(details) = details else {
-        writer.end();
-        return;
-    };
-    writer.text_styled(node.child(1), context.styles.text.dim, &tr("git-panel-commit"));
-    let pill = node.child(2);
-    writer.begin_container(pill, styles.log_chip);
-    apply_fixed_h(writer, 22.0);
-    if let (Some(menu_route), Some(handle)) = (
-        context.routes.git_log_w9.open_commit_menu,
-        context.view.git_log.selected_handle,
-    ) {
-        writer.on_click(menu_route.bind(handle.raw()));
-    }
-    writer.a11y(kpui::prelude::SemanticRole::Button, &tr("git-details-copy-hash-a11y"));
-    writer.text_styled(pill.child(1), context.styles.text.accent, &details.short_oid);
-    writer.icon_source(
-        pill.child(2),
-        KodeIcon::Copy.source(),
-        context.styles.text.dim,
-    );
     writer.end();
-    spacer(writer, context, node.child(3));
+}
+
+/// Emits one header mode tab using the shared `theme.accent` bottom underline style.
+fn emit_details_tab_button(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    active: bool,
+    command: G3Command,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let style = if active {
+        styles.log_header_tab_active
+    } else {
+        styles.log_header_tab
+    };
+    let fg = if active {
+        context.styles.text.body
+    } else {
+        context.styles.text.muted
+    };
+    writer.begin_container(node, style);
+    apply_fixed_h(writer, LOG_HEADER_HEIGHT_PX);
+    writer.on_click(g3_action(context, command));
+    writer.a11y(kpui::prelude::SemanticRole::Tab, label);
+    writer.text_styled(node.child(1), fg, label);
     writer.end();
 }
 
