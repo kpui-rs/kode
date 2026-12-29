@@ -142,6 +142,7 @@ impl KodeWorkbench {
                     match visible_editor_lines_window_with_spans(
                         doc.buffer(),
                         &path,
+                        self.editor.language_override(doc.document_id()),
                         win,
                         cached.as_deref(),
                     ) {

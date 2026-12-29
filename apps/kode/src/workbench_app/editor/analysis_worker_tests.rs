@@ -154,6 +154,7 @@ fn syntax_worker_publishes_tree_sitter_chunks_from_background_thread() {
         document_id: DocumentId::new(21),
         revision: 7,
         path: "main.rs".to_owned(),
+        language_override: None,
         snapshot: buffer.piece_tree_snapshot(),
         base_revision: 7,
         deltas: Vec::new(),

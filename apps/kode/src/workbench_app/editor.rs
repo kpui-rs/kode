@@ -129,6 +129,8 @@ pub(crate) struct EditorComposition {
     grammars: Arc<GrammarRegistry>,
     worker: analysis_worker::AnalysisWorker,
     highlight_cache: std::cell::RefCell<crate::workbench_app::syntax::highlight::HighlightCache>,
+    language_overrides: BTreeMap<DocumentId, kode_editor::LanguageResolution>,
+    language_override_gen: u64,
     analyses: BTreeMap<DocumentId, DocumentAnalysisState>,
     view_folds: BTreeMap<ViewId, ViewFoldState>,
     active_view: Option<ViewId>,
@@ -151,6 +153,8 @@ impl EditorComposition {
             highlight_cache: std::cell::RefCell::new(
                 crate::workbench_app::syntax::highlight::HighlightCache::default(),
             ),
+            language_overrides: BTreeMap::new(),
+            language_override_gen: 0,
             analyses: BTreeMap::new(),
             view_folds: BTreeMap::new(),
             active_view: None,
@@ -191,6 +195,7 @@ impl EditorComposition {
         self.worker.cancel_missing(&BTreeSet::new());
         self.worker.set_active_document(None);
         self.highlight_cache.borrow_mut().clear();
+        self.language_overrides.clear();
         self.analyses.clear();
         self.view_folds.clear();
         self.pending_folds.clear();
@@ -237,6 +242,40 @@ impl EditorComposition {
     /// Returns the published grammar generation used by LSP freshness stamps and inspection.
     pub(crate) fn grammar_generation(&self) -> u64 {
         self.grammars.generation()
+    }
+
+    /// Returns the per-document manual language override, if set from the statusbar picker.
+    pub(crate) fn language_override(
+        &self,
+        document_id: DocumentId,
+    ) -> Option<kode_editor::LanguageResolution> {
+        self.language_overrides.get(&document_id).copied()
+    }
+
+    /// Updates a document's manual language override and drops cached highlights for re-lexing.
+    pub(crate) fn set_language_override(
+        &mut self,
+        document_id: DocumentId,
+        revision: u64,
+        resolution: Option<kode_editor::LanguageResolution>,
+    ) {
+        match resolution {
+            Some(lang) => {
+                self.language_overrides.insert(document_id, lang);
+            }
+            None => {
+                self.language_overrides.remove(&document_id);
+            }
+        }
+        self.language_override_gen = self.language_override_gen.wrapping_add(1);
+        self.highlight_cache
+            .borrow_mut()
+            .reset_document(document_id, revision);
+    }
+
+    /// Returns the monotonic counter bumped on every manual language-override change.
+    pub(crate) const fn language_override_gen(&self) -> u64 {
+        self.language_override_gen
     }
 
     /// Toggles the modal provider without changing host event delivery when it is disabled.

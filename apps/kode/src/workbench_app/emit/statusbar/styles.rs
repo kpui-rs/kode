@@ -12,9 +12,8 @@ use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, FontFeatures, StateMask};
 
 use super::types::{
-    BREADCRUMB_GAP_PX, CURSOR_RESERVED_PILL_W_PX, CURSOR_SELECTED_PILL_W_PX, STATUS_HEIGHT_PX,
-    STATUS_PAD_X_PX, STATUS_PILL_GAP_PX, STATUS_PILL_HEIGHT_PX, STATUS_PILL_PAD_X_PX,
-    STATUS_PILL_RADIUS_PX,
+    BREADCRUMB_GAP_PX, STATUS_HEIGHT_PX, STATUS_PAD_X_PX, STATUS_PILL_GAP_PX,
+    STATUS_PILL_HEIGHT_PX, STATUS_PILL_PAD_X_PX, STATUS_PILL_RADIUS_PX,
 };
 use crate::workbench_app::chrome::{fixed, grow_min_zero, intern};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -94,20 +93,8 @@ impl StatusbarStyles {
             breadcrumb_seg,
             breadcrumb_sep,
             diag_pill: fit(setup, JustifyContent::Start)?,
-            cursor_pill: intern_pill(
-                setup,
-                colors,
-                Sizing::Fixed(Px(CURSOR_RESERVED_PILL_W_PX)),
-                STATUS_PILL_PAD_X_PX,
-                JustifyContent::End,
-            )?,
-            cursor_pill_selected: intern_pill(
-                setup,
-                colors,
-                Sizing::Fixed(Px(CURSOR_SELECTED_PILL_W_PX)),
-                STATUS_PILL_PAD_X_PX,
-                JustifyContent::End,
-            )?,
+            cursor_pill: fit(setup, JustifyContent::End)?,
+            cursor_pill_selected: fit(setup, JustifyContent::End)?,
             indent_pill: fit(setup, JustifyContent::Center)?,
             eol_pill: fit(setup, JustifyContent::Center)?,
             encoding_pill: fit(setup, JustifyContent::Center)?,

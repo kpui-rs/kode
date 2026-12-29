@@ -60,7 +60,9 @@ impl KodeWorkbench {
                     window,
                 )
             });
-            let (lines, error) = editor_projection(active, active_path, window, cached.as_deref());
+            let lang_override = active.and_then(|tab| self.editor.language_override(tab.document_id()));
+            let (lines, error) =
+                editor_projection(active, active_path, lang_override, window, cached.as_deref());
             lines_out = lines;
             first_error = error;
         } else {
@@ -98,8 +100,15 @@ impl KodeWorkbench {
                         window,
                     )
                 });
-                let (lines, error) =
-                    editor_projection(active, active_path, window, cached.as_deref());
+                let lang_override =
+                    active.and_then(|tab| self.editor.language_override(tab.document_id()));
+                let (lines, error) = editor_projection(
+                    active,
+                    active_path,
+                    lang_override,
+                    window,
+                    cached.as_deref(),
+                );
                 if first_error.is_none() {
                     first_error = error;
                 }
@@ -125,6 +134,7 @@ impl KodeWorkbench {
 fn editor_projection(
     active: Option<&DocumentTab>,
     path: &str,
+    language_override: Option<kode_editor::LanguageResolution>,
     window: LineWindow,
     cached: Option<&[Option<Vec<SyntaxSpanView>>]>,
 ) -> (Vec<EditorLineView>, Option<String>) {
@@ -134,7 +144,13 @@ fn editor_projection(
     let Some(tab) = active else {
         return (Vec::new(), None);
     };
-    match visible_editor_lines_window_with_spans(tab.buffer(), path, window, cached) {
+    match visible_editor_lines_window_with_spans(
+        tab.buffer(),
+        path,
+        language_override,
+        window,
+        cached,
+    ) {
         Ok(lines) => (lines, None),
         Err(error) => (Vec::new(), Some(error)),
     }

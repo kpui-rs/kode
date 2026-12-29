@@ -32,7 +32,7 @@ pub(crate) use crate::theme::metrics::{
 };
 #[cfg(test)]
 pub(crate) use crate::theme::metrics::{
-    BUTTON_GAP, EDITOR_MIN_W, GIT_LOG_MIN, LEFT_DOCK_MAX, LEFT_DOCK_MIN, RIGHT_DOCK_MAX,
+    EDITOR_MIN_W, GIT_LOG_MIN, LEFT_DOCK_MAX, LEFT_DOCK_MIN, RIGHT_DOCK_MAX,
     RIGHT_DOCK_MIN, WIN_CONTROLS_W, WIN_RIGHT_INSET,
 };
 pub(crate) use crate::workbench_app::chrome::tokens::PANEL_HEADER_H;
@@ -276,9 +276,8 @@ fn compute_topbar_right(
     top_h: f32,
     maximized: bool,
 ) -> ([Rect<Px>; 3], Rect<Px>, Rect<Px>) {
-    // Caption controls are 46x40 and share the topbar's full height; the old 28x28
-    // square oracle drifted from the emitted styles and under-reported the real hit area.
-    const CAPTION_W: f32 = WIN_BTN + 18.0;
+    // Caption controls are 40x40 flush right so the Close glyph aligns with the 40px right stripe.
+    const CAPTION_W: f32 = WIN_BTN;
     let inset = if maximized { 0.0 } else { WIN_RIGHT_INSET };
     let close_x = (vw - inset - CAPTION_W).max(0.0);
     let max_x = (close_x - CAPTION_W).max(0.0);
@@ -293,7 +292,7 @@ fn compute_topbar_right(
     let min = rect(min_x, 0.0, CAPTION_W, top_h);
     let icon_y = ((top_h - TOPBAR_ICON_BTN) * 0.5).max(0.0);
     let settings_x = (min_x - TOPBAR_CONTROLS_GAP - TOPBAR_ICON_BTN).max(0.0);
-    let search_x = (settings_x - BUTTON_GAP - TOPBAR_ICON_BTN).max(0.0);
+    let search_x = (settings_x - 4.0 - TOPBAR_ICON_BTN).max(0.0);
     (
         [min, max, close],
         rect(search_x, icon_y, TOPBAR_ICON_BTN, TOPBAR_ICON_BTN.min(top_h)),

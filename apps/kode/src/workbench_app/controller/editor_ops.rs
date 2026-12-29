@@ -428,6 +428,21 @@ impl KodeWorkbench {
         )?;
         Ok(true)
     }
+
+    /// Applies a manual per-document language override and invalidates cached highlights.
+    pub(crate) fn set_active_language_override(
+        &mut self,
+        resolution: Option<kode_editor::LanguageResolution>,
+    ) -> Result<(), String> {
+        let Some(tab) = self.active_tab() else {
+            return Err("no active document".to_owned());
+        };
+        let doc_id = tab.document_id();
+        let revision = tab.buffer().revision().raw();
+        self.editor
+            .set_language_override(doc_id, revision, resolution);
+        Ok(())
+    }
 }
 
 /// Computes the 0-based inclusive line range targeted by a line-move command.

@@ -63,7 +63,7 @@ fn geometry_invariants_hold_across_viewports_and_scales() {
 fn shrinking_to_min_window_preserves_persisted_prefs_losslessly() {
     assert_eq!(DEFAULT_WINDOW, (1280.0, 820.0));
     assert_eq!(MIN_WINDOW, (420.0, 300.0));
-    assert_eq!(WIN_CONTROLS_W, 88.0);
+    assert_eq!(WIN_CONTROLS_W, 120.0);
     let prefs = PersistedLayoutPrefs {
         left_dock_width_px: 340.0,
         right_dock_width_px: 360.0,

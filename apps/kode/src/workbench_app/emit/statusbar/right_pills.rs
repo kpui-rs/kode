@@ -165,8 +165,7 @@ fn emit_language_pill(
 ) {
     let styles = &context.styles.statusbar;
     let lang_label = crate::workbench_app::i18n::display_language_name(language);
-    let engine_status =
-        crate::workbench_app::syntax::syntax_engine_status(&context.view.active_path);
+    let engine_status = crate::workbench_app::syntax::syntax_engine_status(language);
     writer.begin_container(node, styles.language_pill);
     writer.on_click(route.bind(StatusbarMsg::TogglePicker(StatusbarPickerKind::Language).encode()));
     writer.a11y(SemanticRole::Button, &lang_label);

@@ -40,7 +40,7 @@ fn topbar_caption_and_icon_hits_match_emitted_sizes_within_one_physical_pixel() 
         let regions = topbar_hit_test_regions(Size::new(Px(1280.0), Px(820.0)), sf, false);
         for index in [4_usize, 5, 6] {
             let rect = regions[index].0;
-            assert!((f64::from(rect.size.width.0) - (46.0 * scale).round()).abs() <= 1.0);
+            assert!((f64::from(rect.size.width.0) - (40.0 * scale).round()).abs() <= 1.0);
             assert!((f64::from(rect.size.height.0) - (40.0 * scale).round()).abs() <= 1.0);
         }
         for index in [2_usize, 3] {

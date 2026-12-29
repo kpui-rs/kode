@@ -176,11 +176,11 @@ fn primary_pill(
     )
 }
 
-/// Windows 11 caption controls are 46px wide by 40px tall to match the IDEA New UI topbar.
-const CAPTION_BUTTON_WIDTH_PX: f32 = WIN_BTN + 18.0;
+/// Caption controls are 40x40 to align the Close glyph center with the 40px right stripe.
+const CAPTION_BUTTON_WIDTH_PX: f32 = WIN_BTN;
 const CAPTION_BUTTON_HEIGHT_PX: f32 = crate::theme::metrics::TOP_BAR;
 
-/// Registers 46x40 caption window controls declaring `WindowControlArea`, popup rows, and badge.
+/// Registers 40x40 caption window controls declaring `WindowControlArea`, popup rows, and badge.
 fn register_chrome_buttons(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,

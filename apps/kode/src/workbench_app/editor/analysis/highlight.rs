@@ -50,10 +50,12 @@ impl EditorComposition {
             )
         };
         if let Some(spec) = request {
+            let language_override = self.language_overrides.get(&document_id).copied();
             self.worker.submit_syntax(SyntaxHighlightJob {
                 document_id,
                 revision,
                 path: path.to_owned(),
+                language_override,
                 snapshot: buffer.piece_tree_snapshot(),
                 base_revision: spec.base_revision,
                 deltas: spec.deltas,

@@ -334,22 +334,11 @@ fn assert_statusbar_rect(
             .style_table()
             .get(slots[slot_idx].style)
             .unwrap_or_else(|e| panic!("missing style for {label}: {e}"));
-        if label == "Ln/Col" {
-            // The cursor pill reserves a fixed width so cursor digits never jitter siblings.
-            assert_eq!(
-                style.layout().width(),
-                kpui::prelude::Sizing::Fixed(kpui::prelude::Px(
-                    super::types::CURSOR_RESERVED_PILL_W_PX
-                )),
-                "{label} must use the reserved fixed width"
-            );
-        } else {
-            assert_eq!(
-                style.layout().width(),
-                kpui::prelude::Sizing::FitContent,
-                "{label} must use intrinsic width"
-            );
-        }
+        assert_eq!(
+            style.layout().width(),
+            kpui::prelude::Sizing::FitContent,
+            "{label} must use compact intrinsic width"
+        );
         assert_eq!(style.layout().padding().left, kpui::prelude::Px(6.0));
         assert_eq!(style.layout().padding().right, kpui::prelude::Px(6.0));
     }

@@ -97,6 +97,7 @@ pub(crate) struct Wave6ShellState {
     pub(crate) settings_tree_scroll: usize,
     pub(crate) lsp_picker_scroll: usize,
     pub(crate) branch_alt_held: bool,
+    pub(crate) branch_remote_collapsed: bool,
     pub(crate) branch_prefs: kode_git::BranchPrefs,
     pub(crate) telemetry: crate::workbench_app::telemetry::KodeTelemetryHub,
     pub(crate) double_shift: crate::workbench_app::picker::double_shift::DoubleShiftDetector,

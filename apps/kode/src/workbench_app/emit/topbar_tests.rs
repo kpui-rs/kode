@@ -7,9 +7,10 @@ use super::*;
 
 #[test]
 fn measured_pills_keep_full_names_at_normal_widths_and_fit_at_420() {
-    let wide = plan_pills(1280.0, "personal-projects", "feature/wave-8.5b-polish", "");
+    let wide = plan_pills(1280.0, "personal-projects", "feature/wave-8.5b-polish", "", true);
     assert_eq!(wide.project_text, "personal-projects");
     assert_eq!(wide.branch_text, "feature/wave-8.5b-polish");
+    assert!(wide.show_git_actions);
     assert!(wide.total_width <= LEFT_CONTROLS_WIDE_MAX.max(wide.total_width));
 
     let compact = plan_pills(
@@ -17,6 +18,7 @@ fn measured_pills_keep_full_names_at_normal_widths_and_fit_at_420() {
         "个人工作台超长项目名称测试",
         "功能分支/超长中文名称",
         "",
+        true,
     );
     assert!(compact.show_branch);
     assert!(compact.total_width <= topbar_layout::pill_budget_px(420.0) + 0.01);
@@ -76,24 +78,7 @@ fn drag_space_declares_native_drag_without_marking_interactive_controls() {
             "{name:?} must never claim Drag"
         );
     }
-    for (index, area, label) in [
-        (0, kpui::types::WindowControlArea::Minimize, "minimize"),
-        (1, kpui::types::WindowControlArea::Maximize, "maximize"),
-        (2, kpui::types::WindowControlArea::Close, "close"),
-    ] {
-        let style = slot_style(key("kode/topbar/window").child(index));
-        assert_eq!(
-            style.layout().width(),
-            kpui::prelude::Sizing::Fixed(kpui::types::Px(46.0)),
-            "{label} width"
-        );
-        assert_eq!(
-            style.layout().height(),
-            kpui::prelude::Sizing::Fixed(kpui::types::Px(40.0)),
-            "{label} height"
-        );
-        assert_eq!(style.layout().window_control_area(), area);
-    }
+    assert_caption_buttons(&session, slots);
     for pill in [key("kode/topbar/project"), key("kode/topbar/branch")] {
         let over = session
             .runtime
@@ -102,6 +87,50 @@ fn drag_space_declares_native_drag_without_marking_interactive_controls() {
             .unwrap_or_else(|| panic!("missing 28px pill override for {pill:?}"));
         assert!(over.has_fixed_h());
         assert_eq!(over.height_px(), TOPBAR_PILL_HEIGHT_PX);
+    }
+}
+
+fn assert_caption_buttons(
+    session: &crate::fixture::WorkbenchSession<kpui::prelude::HeadlessHost>,
+    slots: &[kpui::prelude::Slot],
+) {
+    for (index, area, label) in [
+        (0, kpui::types::WindowControlArea::Minimize, "minimize"),
+        (1, kpui::types::WindowControlArea::Maximize, "maximize"),
+        (2, kpui::types::WindowControlArea::Close, "close"),
+    ] {
+        let target = key("kode/topbar/window").child(index);
+        let slot = slots
+            .iter()
+            .find(|slot| slot.key == target)
+            .unwrap_or_else(|| panic!("missing {target:?}"));
+        let style = session
+            .runtime
+            .style_table()
+            .get(slot.style)
+            .unwrap_or_else(|error| panic!("missing style: {error}"));
+        assert_eq!(
+            style.layout().width(),
+            kpui::prelude::Sizing::Fixed(kpui::types::Px(40.0)),
+            "{label} width"
+        );
+        assert_eq!(
+            style.layout().height(),
+            kpui::prelude::Sizing::Fixed(kpui::types::Px(40.0)),
+            "{label} height"
+        );
+        assert!(
+            session
+                .runtime
+                .kernel()
+                .committed_layout_override(
+                    session.scope,
+                    kpui::types::LocalNodeKey::semantic(target),
+                )
+                .is_none(),
+            "{label} caption button must not be shrunk by a 28px layout override"
+        );
+        assert_eq!(style.layout().window_control_area(), area);
     }
 }
 
@@ -140,7 +169,7 @@ fn topbar_control_logical_metrics_hold_at_100_125_150_dpi() {
                 kpui::prelude::Sizing::Fixed(value) => value.0,
                 other => panic!("caption height not fixed: {other:?}"),
             };
-            assert_eq!(width, 46.0, "scale={scale}");
+            assert_eq!(width, 40.0, "scale={scale}");
             assert_eq!(height, 40.0, "scale={scale}");
         }
         for key in [key("kode/topbar/search"), key("kode/topbar/settings")] {
@@ -212,6 +241,9 @@ fn topbar_search_binds_open_quick_open_files_and_branch_shows_sync_counts() {
     let src = include_str!("topbar.rs");
     let layout = include_str!("topbar_layout.rs");
     assert!(src.contains("Command::OpenQuickOpenFiles"));
+    assert!(src.contains("Command::UpdateProject"));
+    assert!(src.contains("Command::OpenCommit"));
+    assert!(src.contains("Command::PushCurrentBranch"));
     assert!(layout.contains("current.behind()"));
     assert!(layout.contains("current.ahead()"));
     assert!(layout.contains("upstream().is_some()"));

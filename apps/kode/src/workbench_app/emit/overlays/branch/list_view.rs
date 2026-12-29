@@ -23,13 +23,45 @@ use super::actions_view::emit_separator;
 use super::{BRANCH_SCROLLBAR_GUTTER_PX, ScrollbarGutter, apply_list_bounds, apply_row_height};
 use crate::workbench_app::chrome::tokens::{BRANCH_ROW_HEIGHT_PX, spacing};
 
+/// Disclosure state for a branch popup section header.
+#[derive(Clone, Copy)]
+enum RemoteSectionState {
+    Fixed,
+    Expanded,
+    Collapsed,
+}
+
 /// One virtualized row in the unified Favorites/Recent/Local/Remote branch list.
 enum BranchRow<'a> {
-    Header(&'static str),
+    Header {
+        label_key: &'static str,
+        remote_state: RemoteSectionState,
+    },
     Entry {
         branch: &'a BranchEntry,
         is_local: bool,
     },
+}
+
+/// Appends one named section header and its entries when non-empty.
+fn push_section<'a>(
+    rows: &mut Vec<BranchRow<'a>>,
+    label_key: &'static str,
+    remote_state: RemoteSectionState,
+    entries: Vec<(&'a BranchEntry, bool)>,
+) {
+    if entries.is_empty() {
+        return;
+    }
+    rows.push(BranchRow::Header {
+        label_key,
+        remote_state,
+    });
+    if !matches!(remote_state, RemoteSectionState::Collapsed) {
+        for (branch, is_local) in entries {
+            rows.push(BranchRow::Entry { branch, is_local });
+        }
+    }
 }
 
 /// Builds grouped virtual rows with search matching across every section.
@@ -41,78 +73,83 @@ fn build_branch_rows<'a>(
 ) -> Vec<BranchRow<'a>> {
     let mut rows = Vec::with_capacity(local.len() + remote.len() + 6);
     let mut seen: BTreeSet<String> = BTreeSet::new();
-    let find = |full_ref: &str| -> Option<&'a BranchEntry> {
+    let find = |full_ref: &str| {
         local
             .iter()
             .chain(remote.iter())
             .find(|branch| branch.full_ref() == full_ref)
     };
-    let matches_query = |branch: &BranchEntry| -> bool {
+    let matches_query = |branch: &BranchEntry| {
         query.is_empty()
             || score_branch_query(branch.name(), query).is_some()
             || score_branch_query(branch.full_ref(), query).is_some()
     };
+    let is_local_ref = |full_ref: &str| local.iter().any(|item| item.full_ref() == full_ref);
     let prefs = &context.shell.w6.branch_prefs;
-    let favorites: Vec<&BranchEntry> = prefs
+    let favorites: Vec<_> = prefs
         .favorites
         .iter()
         .filter_map(|full_ref| find(full_ref))
         .filter(|branch| matches_query(branch))
-        .collect();
-    if !favorites.is_empty() {
-        rows.push(BranchRow::Header("git-branch-section-favorites"));
-        for branch in favorites {
+        .map(|branch| {
             seen.insert(branch.full_ref().to_owned());
-            let is_local = local
-                .iter()
-                .any(|item| item.full_ref() == branch.full_ref());
-            rows.push(BranchRow::Entry { branch, is_local });
-        }
-    }
-    let recent: Vec<&BranchEntry> = prefs
+            (branch, is_local_ref(branch.full_ref()))
+        })
+        .collect();
+    push_section(
+        &mut rows,
+        "git-branch-section-favorites",
+        RemoteSectionState::Fixed,
+        favorites,
+    );
+    let recent_refs: Vec<&str> = prefs
         .recent
         .iter()
+        .map(String::as_str)
         .filter(|full_ref| !seen.contains(*full_ref))
-        .filter_map(|full_ref| find(full_ref))
+        .collect();
+    let recent: Vec<_> = recent_refs
+        .into_iter()
+        .filter_map(find)
         .filter(|branch| matches_query(branch))
-        .collect();
-    if !recent.is_empty() {
-        rows.push(BranchRow::Header("git-branch-section-recent"));
-        for branch in recent {
+        .map(|branch| {
             seen.insert(branch.full_ref().to_owned());
-            let is_local = local
-                .iter()
-                .any(|item| item.full_ref() == branch.full_ref());
-            rows.push(BranchRow::Entry { branch, is_local });
-        }
-    }
-    let local_remaining: Vec<&BranchEntry> = filter_and_rank_branches(local, query)
+            (branch, is_local_ref(branch.full_ref()))
+        })
+        .collect();
+    push_section(
+        &mut rows,
+        "git-branch-section-recent",
+        RemoteSectionState::Fixed,
+        recent,
+    );
+    let local_remaining: Vec<_> = filter_and_rank_branches(local, query)
+        .into_iter()
+        .filter(|branch| seen.insert(branch.full_ref().to_owned()))
+        .map(|branch| (branch, true))
+        .collect();
+    push_section(
+        &mut rows,
+        "git-branch-section-local",
+        RemoteSectionState::Fixed,
+        local_remaining,
+    );
+    let remote_remaining: Vec<_> = filter_and_rank_branches(remote, query)
         .into_iter()
         .filter(|branch| !seen.contains(branch.full_ref()))
+        .map(|branch| (branch, false))
         .collect();
-    if !local_remaining.is_empty() {
-        rows.push(BranchRow::Header("git-branch-section-local"));
-        for branch in local_remaining {
-            seen.insert(branch.full_ref().to_owned());
-            rows.push(BranchRow::Entry {
-                branch,
-                is_local: true,
-            });
-        }
-    }
-    let remote_remaining: Vec<&BranchEntry> = filter_and_rank_branches(remote, query)
-        .into_iter()
-        .filter(|branch| !seen.contains(branch.full_ref()))
-        .collect();
-    if !remote_remaining.is_empty() {
-        rows.push(BranchRow::Header("git-branch-section-remote"));
-        for branch in remote_remaining {
-            rows.push(BranchRow::Entry {
-                branch,
-                is_local: false,
-            });
-        }
-    }
+    let remote_state = if query.is_empty() && context.shell.w6.branch_remote_collapsed {
+        RemoteSectionState::Collapsed
+    } else {
+        RemoteSectionState::Expanded
+    };
+    push_section(
+        &mut rows,
+        "git-branch-section-remote",
+        remote_state,
+        remote_remaining,
+    );
     rows
 }
 
@@ -165,8 +202,11 @@ pub(super) fn emit_branch_list(
         for absolute_index in window {
             let row_key = list_node.child(100 + absolute_index as u64);
             match &rows[absolute_index] {
-                BranchRow::Header(label_key) => {
-                    emit_section_header(writer, context, row_key, &tr(label_key), gutter);
+                BranchRow::Header {
+                    label_key,
+                    remote_state,
+                } => {
+                    emit_section_header(writer, context, row_key, &tr(label_key), gutter, *remote_state);
                 }
                 BranchRow::Entry { branch, is_local } => {
                     emit_branch_row(writer, context, row_key, branch, *is_local, gutter);
@@ -225,15 +265,20 @@ fn emit_section_header(
     row: NodeKey,
     label: &str,
     gutter: ScrollbarGutter,
+    remote_state: RemoteSectionState,
 ) {
     writer.begin_container(row, context.styles.shell.controls.menu_item);
     apply_row_height(writer, BRANCH_ROW_HEIGHT_PX);
+    if !matches!(remote_state, RemoteSectionState::Fixed) {
+        writer.on_click(context.routes.extra_w9.branch_toggle_remote.bind(0));
+    }
     writer.a11y(SemanticRole::ListItem, label);
-    writer.icon_source(
-        row.child(1),
-        KodeIcon::ChevronDown.source(),
-        context.styles.text.muted,
-    );
+    let chevron = if matches!(remote_state, RemoteSectionState::Collapsed) {
+        KodeIcon::ChevronRight
+    } else {
+        KodeIcon::ChevronDown
+    };
+    writer.icon_source(row.child(1), chevron.source(), context.styles.text.muted);
     writer.text_styled(row.child(2), context.styles.text.dim, label);
     emit_scrollbar_gutter(writer, context, row, gutter);
     writer.end();

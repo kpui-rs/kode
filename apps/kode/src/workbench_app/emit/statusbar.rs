@@ -7,6 +7,7 @@
 
 pub(crate) mod actions;
 pub(crate) mod breadcrumbs;
+mod language_picker;
 mod lsp_badge;
 pub(crate) mod pickers;
 mod right_pills;

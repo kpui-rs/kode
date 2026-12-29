@@ -11,6 +11,7 @@ statusbar-picker-eol = Select Line Ending
 statusbar-picker-indent = Select Indentation
 statusbar-picker-language = Language Mode
 statusbar-language-override-unsupported = Language override is not enabled yet: { $label }
+statusbar-language-switched = Language mode changed: { $label }
 statusbar-encoding-unsupported = Encoding is not supported yet
 statusbar-encoding-lossy-warning = Read-only preview; direct overwrite disabled
 statusbar-encoding-dirty-confirm = Unsaved changes; please confirm first

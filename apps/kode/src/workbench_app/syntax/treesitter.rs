@@ -99,7 +99,11 @@ impl TreeSitterWorker {
         if is_cancelled(cancel) {
             return Vec::new();
         }
-        let Some(language) = Language::from_path(&job.path) else {
+        let Some(language) = job
+            .language_override
+            .map_or_else(|| Language::from_path(&job.path), kode_editor::LanguageResolution::language)
+        else {
+            self.drop_document(job.document_id);
             return fallback_chunks(job);
         };
         let Some(ts_lang_id) = treesitter_lang_id(language) else {

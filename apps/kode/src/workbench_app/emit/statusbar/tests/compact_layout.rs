@@ -6,48 +6,42 @@
 use super::super::types::reserved_pill_width;
 use super::*;
 
-/// Confirms the cursor pill reserves a stable width so moving digits never shifts sibling pills.
+/// Confirms the compact cursor pill stays tightly anchored to the right inset without huge gaps.
 #[test]
-fn cursor_pill_width_is_invariant_across_line_and_column_digits() {
+fn cursor_pill_width_is_compact_and_right_anchored_across_digits() {
     let visibility = StatusbarVisibility::all_visible();
     let layouts = [9_u64, 10, 99, 100]
         .into_iter()
         .map(|line| compute_statusbar_layout(1280.0, visibility, &sample_snapshot(line, 4, 16)))
         .collect::<Vec<_>>();
 
-    let baseline = &layouts[0];
-    let baseline_cursor = baseline
-        .right_pills
-        .iter()
-        .find(|pill| pill.item == StatusItemId::CursorPos)
-        .unwrap_or_else(|| panic!("missing cursor pill"));
-    for layout in &layouts[1..] {
+    for layout in &layouts {
         let cursor = layout
             .right_pills
             .iter()
             .find(|pill| pill.item == StatusItemId::CursorPos)
             .unwrap_or_else(|| panic!("missing cursor pill"));
         assert!(
-            (cursor.width - baseline_cursor.width).abs() < f32::EPSILON,
-            "cursor pill width must be invariant across digit growth"
+            cursor.width < 110.0,
+            "cursor pill width must stay compact, got {}",
+            cursor.width
         );
-        // Every right-side pill must keep an identical x-position for 9 / 10 / 99 / 100.
-        assert_eq!(layout.right_pills.len(), baseline.right_pills.len());
-        for (a, b) in baseline.right_pills.iter().zip(layout.right_pills.iter()) {
-            assert_eq!(a.item, b.item);
-            assert!(
-                (a.origin_x - b.origin_x).abs() < f32::EPSILON,
-                "{:?} x-position jittered: {} vs {}",
-                a.item,
-                a.origin_x,
-                b.origin_x
-            );
-        }
+        assert!(
+            (cursor.origin_x + cursor.width - 1272.0).abs() < f32::EPSILON,
+            "cursor pill must remain anchored at the right statusbar inset"
+        );
     }
-    assert!(
-        (baseline_cursor.origin_x + baseline_cursor.width - 1272.0).abs() < f32::EPSILON,
-        "cursor pill must remain anchored at the right statusbar inset"
-    );
+    let wide_cursor = layouts[3]
+        .right_pills
+        .iter()
+        .find(|pill| pill.item == StatusItemId::CursorPos)
+        .unwrap_or_else(|| panic!("missing cursor pill"));
+    let narrow_cursor = layouts[0]
+        .right_pills
+        .iter()
+        .find(|pill| pill.item == StatusItemId::CursorPos)
+        .unwrap_or_else(|| panic!("missing cursor pill"));
+    assert!(wide_cursor.width >= narrow_cursor.width);
 }
 
 /// Confirms intrinsic pill estimates follow short labels and omit the non-emitted selection slot.
@@ -160,7 +154,6 @@ fn narrow_window_drops_font_indent_encoding_then_eol() {
             StatusItemId::CodeFontSize,
             StatusItemId::Indent,
             StatusItemId::Encoding,
-            StatusItemId::Eol,
         ]
     );
     assert_eq!(
@@ -170,7 +163,6 @@ fn narrow_window_drops_font_indent_encoding_then_eol() {
             StatusItemId::Indent,
             StatusItemId::Encoding,
             StatusItemId::Eol,
-            StatusItemId::LspStatus,
         ]
     );
     // Cursor and language always survive at the tightest simulated width.

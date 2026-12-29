@@ -8,6 +8,8 @@ use kpui::kit::Anchored;
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::actions::StatusbarMsg;
+use super::language_picker::{LANGUAGE_ROW_GAP_PX, emit_language_picker};
+pub(crate) use super::language_picker::{LANGUAGE_PICKER_VISIBLE_ROWS, language_options};
 use super::styles::StatusbarStyles;
 use crate::workbench_app::emit::common::{RenderContext, key};
 use crate::workbench_app::i18n::tr;
@@ -40,19 +42,6 @@ pub(crate) const ENCODING_OPTIONS: [&str; 6] = [
 /// Supported line-ending choices surfaced by the EOL picker.
 pub(crate) const EOL_OPTIONS: [&str; 2] = ["LF", "CRLF"];
 
-/// Common syntax language options surfaced by the Language picker.
-pub(crate) const LANGUAGE_OPTIONS: [&str; 9] = [
-    "Plain Text",
-    "Rust",
-    "TOML",
-    "Markdown",
-    "JSON",
-    "YAML",
-    "HLSL",
-    "TypeScript",
-    "Python",
-];
-
 /// Supported indentation choices surfaced by the Indent picker.
 pub(crate) const INDENT_OPTIONS: [(&str, u8); 3] =
     [("Spaces: 2", 2), ("Spaces: 4", 4), ("Spaces: 8", 8)];
@@ -65,6 +54,7 @@ use crate::workbench_app::chrome::tokens::{
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct StatusbarPickerState {
     pub(crate) open: Option<StatusbarPickerKind>,
+    pub(crate) language_scroll: usize,
     pub(crate) encoding_dirty_confirm: bool,
     pub(crate) encoding_lossy_warning: bool,
     pub(crate) pending_font_rebuild: bool,
@@ -77,6 +67,7 @@ impl StatusbarPickerState {
             self.close();
         } else {
             self.open = Some(kind);
+            self.language_scroll = 0;
             self.encoding_dirty_confirm = false;
         }
     }
@@ -84,6 +75,7 @@ impl StatusbarPickerState {
     /// Closes any active statusbar picker and resets transient confirmation guards.
     pub(crate) fn close(&mut self) {
         self.open = None;
+        self.language_scroll = 0;
         self.encoding_dirty_confirm = false;
     }
 }
@@ -102,11 +94,14 @@ fn estimate_picker_height(kind: StatusbarPickerKind, state: &StatusbarPickerStat
                 + usize::from(state.encoding_dirty_confirm || state.encoding_lossy_warning)
         }
         StatusbarPickerKind::Indent => INDENT_OPTIONS.len(),
-        StatusbarPickerKind::Language => LANGUAGE_OPTIONS.len(),
+        StatusbarPickerKind::Language => {
+            language_options().len().min(LANGUAGE_PICKER_VISIBLE_ROWS)
+        }
         StatusbarPickerKind::LspStatus => 2,
         StatusbarPickerKind::VisibilityMenu => StatusItemId::ALL.len() + 1,
     };
-    rows as f32 * PICKER_ROW_HEIGHT_PX + 16.0
+    let pitch = PICKER_ROW_HEIGHT_PX + LANGUAGE_ROW_GAP_PX;
+    (rows as f32 * pitch + 14.0).min(320.0)
 }
 
 /// Emits the active statusbar picker wrapped in a dismissible scrim anchored above the statusbar.
@@ -136,7 +131,7 @@ pub(crate) fn emit_open_picker(
         StatusbarPickerKind::Eol => emit_eol_picker(writer, context, styles, root),
         StatusbarPickerKind::Encoding => emit_encoding_picker(writer, context, styles, state, root),
         StatusbarPickerKind::Indent => emit_indent_picker(writer, context, styles, root),
-        StatusbarPickerKind::Language => emit_language_picker(writer, context, styles, root),
+        StatusbarPickerKind::Language => emit_language_picker(writer, context, styles, state, root),
         StatusbarPickerKind::LspStatus => {
             writer.text_styled(
                 root.child(1),
@@ -252,34 +247,6 @@ fn emit_encoding_picker(
         styles.text_dim,
         "Re-encodes the file bytes when saved",
     );
-}
-
-/// Emits clickable syntax language choices with active checkmark.
-fn emit_language_picker(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    styles: &StatusbarStyles,
-    root: NodeKey,
-) {
-    for (idx, option) in LANGUAGE_OPTIONS.iter().enumerate() {
-        let mark = if context.view.language.eq_ignore_ascii_case(option) {
-            "✓"
-        } else {
-            " "
-        };
-        let shown = crate::workbench_app::i18n::display_language_name(option);
-        let label = format!("{mark} {shown}");
-        emit_action_row(
-            writer,
-            styles,
-            root.child(1 + idx as u64),
-            &label,
-            context
-                .routes
-                .statusbar
-                .bind(StatusbarMsg::SetLanguage(idx as u8).encode()),
-        );
-    }
 }
 
 /// Emits indentation width presets wired to `SetTabSize` with active checkmark.

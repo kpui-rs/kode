@@ -19,7 +19,7 @@ use crate::workbench_app::input::FindReplaceState;
 use crate::workbench_app::model::{RegionVersions, RegionalViews};
 use crate::workbench_app::model::{DiagnosticCounts, EditorAreaView, LeftPanelView, StatusView, TopbarView};
 use crate::workbench_app::shell_state::{DrawerMode, PanelId, ShellState, SideDockVisibility};
-use crate::workbench_app::syntax::language_label;
+use crate::workbench_app::syntax::language_label_with_override;
 
 /// Shared immutable parameters for building one frame's regional views.
 #[derive(Clone, Copy)]
@@ -253,9 +253,11 @@ impl KodeWorkbench {
             });
         let (errors, warnings) = self.lsp.diagnostic_counts();
         let diff_path = self.git_log.diff_projection().map(|diff| diff.path);
+        let language_override =
+            active.and_then(|tab| self.editor.language_override(tab.document_id()));
         StatusView {
             breadcrumb: active_path.clone(),
-            language: language_label(&active_path),
+            language: language_label_with_override(&active_path, language_override),
             active_path,
             diff_path,
             has_active_document: active.is_some(),

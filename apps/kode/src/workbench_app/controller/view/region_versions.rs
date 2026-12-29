@@ -162,7 +162,7 @@ impl KodeWorkbench {
             active_view_id: active_view.map(kode_core::services::ViewId::raw),
             active_doc_id: active.map(|tab| tab.document_id().raw()),
             active_doc_gen: active.map_or(0, |tab| tab.buffer().source_generation().raw()),
-            grammar_gen: self.editor.grammar_generation(),
+            grammar_gen: self.editor.grammar_generation() ^ self.editor.language_override_gen(),
             tabs_gen: self.tabs_gen,
             preview_gen: self.preview.content_gen(),
             diff_seq,
@@ -238,7 +238,7 @@ impl KodeWorkbench {
             selection: view_state.selection_range(),
             diag_gen: self.lsp.diagnostics_gen(),
             diff_seq,
-            grammar_gen: self.editor.grammar_generation(),
+            grammar_gen: self.editor.grammar_generation() ^ self.editor.language_override_gen(),
         }
     }
 

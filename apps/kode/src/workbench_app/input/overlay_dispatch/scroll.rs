@@ -69,9 +69,25 @@ pub(super) fn dispatch_wheel(
         | TopmostOverlay::LspCodeActions
         | TopmostOverlay::LspPeek
         | TopmostOverlay::LspCompletion => scroll_lsp_popup(state, overlay, step),
-        // Blocking modals, context menus, hover cards, and signature help consume without leaking.
+        TopmostOverlay::ContextMenu => scroll_context_menu(state, step),
+        // Blocking modals, hover cards, and signature help consume without leaking.
         _ => false,
     }
+}
+
+/// Scrolls the bounded statusbar language picker while other context menus consume inertly.
+fn scroll_context_menu(state: &mut WorkbenchState, step: i64) -> bool {
+    use crate::workbench_app::emit::statusbar::pickers::{
+        LANGUAGE_PICKER_VISIBLE_ROWS, StatusbarPickerKind, language_options,
+    };
+    if state.shell.statusbar_picker.open != Some(StatusbarPickerKind::Language) {
+        return false;
+    }
+    let total = language_options().len();
+    let max_offset = total.saturating_sub(LANGUAGE_PICKER_VISIBLE_ROWS.min(total));
+    let before = state.shell.statusbar_picker.language_scroll;
+    state.shell.statusbar_picker.language_scroll = stepped_scroll(before, step, max_offset);
+    state.shell.statusbar_picker.language_scroll != before
 }
 
 /// Settings sidebar (`240px`) scrolls the tree; the body scrolls the content, scrim is inert.

@@ -79,7 +79,7 @@ fn job(
     SyntaxHighlightJob {
         document_id: document,
         revision,
-        path: path.to_owned(),
+        path: path.to_owned(), language_override: None,
         snapshot: buffer.piece_tree_snapshot(),
         base_revision,
         deltas,

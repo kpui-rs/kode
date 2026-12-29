@@ -89,6 +89,7 @@ pub(crate) struct SyntaxHighlightJob {
     pub(crate) document_id: DocumentId,
     pub(crate) revision: u64,
     pub(crate) path: String,
+    pub(crate) language_override: Option<kode_editor::LanguageResolution>,
     pub(crate) snapshot: PieceTreeSnapshot,
     pub(crate) base_revision: u64,
     pub(crate) deltas: Vec<EditDelta>,

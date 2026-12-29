@@ -11,6 +11,7 @@ statusbar-picker-eol = 选择行尾
 statusbar-picker-indent = 选择缩进
 statusbar-picker-language = 语言模式
 statusbar-language-override-unsupported = 语言模式覆盖暂未启用（当前按文件类型识别）：{ $label }
+statusbar-language-switched = 已切换语言模式：{ $label }
 statusbar-encoding-unsupported = 暂不支持此编码切换
 statusbar-encoding-lossy-warning = 只读预览，禁直接覆盖保存
 statusbar-encoding-dirty-confirm = 存在未保存更改，请先确认

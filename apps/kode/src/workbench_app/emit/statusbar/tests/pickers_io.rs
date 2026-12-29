@@ -178,6 +178,78 @@ fn statusbar_pickers_open_apply_and_cancel_without_font_auto_increment() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Verifies the dynamic language picker covers Plain Text + all 35 built-in languages and
+/// applies a real per-tab override that updates both the statusbar readout and lexer spans.
+#[test]
+fn dynamic_language_picker_overrides_active_tab_and_syntax_highlighting() {
+    use super::super::actions::StatusbarMsg;
+    use super::super::pickers::language_options;
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use crate::workbench_app::model::SyntaxKind;
+    use kode_editor::{Language, LanguageResolution};
+    use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+
+    let options = language_options();
+    assert_all_builtin_languages_listed(&options);
+
+    let dir = std::env::temp_dir().join(format!("kode-u1-lang-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+    let _ = std::fs::write(dir.join("notes.txt"), "fn main() { let x = 1; }\n");
+    let settings = kode_core::WorkbenchSettings::new().with_font_size_px(16.0);
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session =
+        crate::fixture::create_workbench_runtime(&settings, host, &dir, WindowId::INVALID)
+            .unwrap_or_else(|e| panic!("init failed: {e}"));
+    {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        let mut c = st.0.controller.borrow_mut();
+        c.open_file("notes.txt").unwrap_or_else(|e| panic!("open: {e}"));
+        let view = c.view();
+        assert_eq!(view.language, "Plain Text");
+        assert!(view.editor_lines[0].spans.iter().all(|span| span.kind == SyntaxKind::Body));
+    }
+    let rust_idx = options
+        .iter()
+        .position(|opt| opt.resolution == LanguageResolution::Highlighted(Language::Rust))
+        .unwrap_or_else(|| panic!("missing Rust index"));
+    let _ = session.dispatch_message(WorkbenchMsg::Statusbar(StatusbarMsg::SetLanguage(rust_idx as u8)));
+    {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        let mut c = st.0.controller.borrow_mut();
+        let view = c.view();
+        assert_eq!(view.language, "Rust");
+        assert!(view.editor_lines[0].spans.iter().any(|span| span.kind == SyntaxKind::Keyword));
+    }
+    // Switching back to Plain Text clears highlighting immediately.
+    let _ = session.dispatch_message(WorkbenchMsg::Statusbar(StatusbarMsg::SetLanguage(0)));
+    {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        let mut c = st.0.controller.borrow_mut();
+        let view = c.view();
+        assert_eq!(view.language, "Plain Text");
+        assert!(view.editor_lines[0].spans.iter().all(|span| span.kind == SyntaxKind::Body));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn assert_all_builtin_languages_listed(
+    options: &[super::super::language_picker::LanguageOption],
+) {
+    use kode_editor::{Language, LanguageResolution};
+    assert_eq!(options.len(), 1 + Language::ALL.len());
+    assert_eq!(options[0].resolution, LanguageResolution::PlainText);
+    assert_eq!(options[0].label, "Plain Text");
+    for lang in Language::ALL {
+        assert!(
+            options
+                .iter()
+                .any(|opt| opt.resolution == LanguageResolution::Highlighted(lang)),
+            "missing language {lang:?} in dynamic picker"
+        );
+    }
+}
+
 /// Verifies the cursor-selection readout formats bilingually and keeps the full breadcrumb tail.
 #[test]
 fn cursor_selection_count_formats_bilingually_and_preserves_full_breadcrumb() {

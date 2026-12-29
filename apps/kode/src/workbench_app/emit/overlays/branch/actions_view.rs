@@ -13,7 +13,7 @@ use crate::workbench_app::messages::{Command, G3Command};
 
 use super::super::super::common::RenderContext;
 
-/// Emits the clickable branch filter input box.
+/// Emits the IDEA-style branch filter row with an inline Fetch icon button.
 pub(super) fn emit_filter_input(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -21,24 +21,42 @@ pub(super) fn emit_filter_input(
 ) {
     let a11y_lbl = tr("git-branch-filter-a11y");
     let placeholder = tr("git-branch-filter-placeholder");
-    writer.begin_container(node, context.styles.shell.dock.input);
-    writer.on_click(command_action(context, Command::FocusBranchFilter));
-    writer.a11y(SemanticRole::TextBox, &a11y_lbl);
-    writer.icon_source(
-        node.child(1),
-        KodeIcon::Search.source(),
-        context.styles.text.muted,
-    );
-    if context.shell.branch_filter.is_empty() {
-        writer.text_styled(node.child(2), context.styles.text.dim, &placeholder);
-    } else {
-        writer.text_styled(
+    let fetch_lbl = tr("git-branch-fetch");
+    let busy = context.shell.branch_flow.is_busy();
+    writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
+        writer.begin_container(node.child(1), context.styles.shell.dock.input);
+        writer.on_click(command_action(context, Command::FocusBranchFilter));
+        writer.a11y(SemanticRole::TextBox, &a11y_lbl);
+        writer.icon_source(
             node.child(2),
-            context.styles.text.body,
-            &context.shell.branch_filter,
+            KodeIcon::Search.source(),
+            context.styles.text.muted,
         );
-    }
-    writer.end();
+        if context.shell.branch_filter.is_empty() {
+            writer.text_styled(node.child(3), context.styles.text.dim, &placeholder);
+        } else {
+            writer.text_styled(
+                node.child(3),
+                context.styles.text.body,
+                &context.shell.branch_filter,
+            );
+        }
+        writer.end();
+        let fetch_action = if busy {
+            command_action(context, Command::Noop)
+        } else {
+            g3_action(context, G3Command::GitLogFetch)
+        };
+        crate::workbench_app::emit::common::icon_source_button_a11y(
+            writer,
+            node.child(4),
+            context.styles.shell.controls.icon_button,
+            KodeIcon::Refresh.source(),
+            context.styles.text.muted,
+            fetch_action,
+            (SemanticRole::Button, &fetch_lbl),
+        );
+    });
 }
 
 /// Emits the IDEA-style vertical Git actions and filters them with the branch search query.
@@ -52,48 +70,41 @@ pub(super) fn emit_quick_actions(
             KodeIcon::GitPull,
             "git-branch-action-update",
             "Ctrl+T",
-            QuickAction::Command(Command::UpdateProject),
-            false,
-        ),
-        (
-            KodeIcon::GitPull,
-            "git-branch-fetch",
-            "",
-            QuickAction::Fetch,
+            Command::UpdateProject,
             false,
         ),
         (
             KodeIcon::GitCommit,
             "git-branch-action-commit",
             "Ctrl+K",
-            QuickAction::Command(Command::OpenCommit),
+            Command::OpenCommit,
             false,
         ),
         (
             KodeIcon::GitPush,
             "git-branch-action-push",
             "Ctrl+Shift+K",
-            QuickAction::Command(Command::PushCurrentBranch),
+            Command::PushCurrentBranch,
             false,
         ),
         (
             KodeIcon::Plus,
             "git-branch-action-new",
             "Ctrl+Alt+N",
-            QuickAction::Command(Command::ToggleNewBranchInput),
+            Command::ToggleNewBranchInput,
             true,
         ),
         (
             KodeIcon::GitCommit,
             "git-branch-action-log",
             "Alt+9",
-            QuickAction::Command(Command::OpenGitLog),
+            Command::OpenGitLog,
             false,
         ),
     ];
     let busy = context.shell.branch_flow.is_busy();
     let mut emitted = 0_u64;
-    for (index, (icon, label_key, shortcut, action, separator_before)) in
+    for (index, (icon, label_key, shortcut, command, separator_before)) in
         actions.into_iter().enumerate()
     {
         let label = if index == 0 && context.shell.w6.branch_alt_held {
@@ -111,10 +122,7 @@ pub(super) fn emit_quick_actions(
         let bound = if busy {
             command_action(context, Command::Noop)
         } else {
-            match action {
-                QuickAction::Command(command) => command_action(context, command),
-                QuickAction::Fetch => g3_action(context, G3Command::GitLogFetch),
-            }
+            command_action(context, command)
         };
         writer.begin_container(row, context.styles.shell.controls.menu_item);
         writer.on_click(bound);
@@ -126,13 +134,6 @@ pub(super) fn emit_quick_actions(
         writer.end();
         emitted = emitted.saturating_add(1);
     }
-}
-
-/// One quick action bound either to a shared command or the Git Log fetch route.
-#[derive(Clone, Copy)]
-enum QuickAction {
-    Command(Command),
-    Fetch,
 }
 
 /// Matches action labels and shortcut hints against the live branch search text.

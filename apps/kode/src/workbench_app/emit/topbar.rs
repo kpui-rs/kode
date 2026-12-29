@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! Compact 40px v5 topbar with a 28px menu slot, measured project/branch pills,
-//! 28px search/settings hits, 16px icon glyphs, and 46x40 caption controls.
+//! Compact 40px topbar with a 28px menu slot, measured project/branch pills,
+//! optional Git quick actions, 28px search/settings hits, 16px icon glyphs, and 40x40 caption controls.
 
 #[path = "topbar_layout.rs"]
 mod topbar_layout;
@@ -26,11 +26,18 @@ use crate::workbench_app::messages::{Command, WindowAction};
 /// Emits the leading and trailing v5 topbar groups (no theme toggle button in top bar).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
+    let has_git_repo = !context.view.branch.is_empty() && context.view.branch != "No repository";
     let pill_plan = (!context.shell.menu_bar.expanded).then(|| {
         let branch = branch_display_label(&context.view.branch);
         let aux = branch_aux_label(&context.view.branches, context.view.repo_op_state);
         (
-            plan_pills(context.viewport.width.0, &context.view.title, &branch, &aux),
+            plan_pills(
+                context.viewport.width.0,
+                &context.view.title,
+                &branch,
+                &aux,
+                has_git_repo,
+            ),
             aux,
         )
     });
@@ -63,6 +70,9 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     emit_project_pill(writer, context, plan);
                     if plan.show_branch {
                         emit_branch_pill(writer, context, plan, aux);
+                        if plan.show_git_actions {
+                            emit_git_quick_actions(writer, context);
+                        }
                     }
                 }
             },
@@ -83,81 +93,148 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.end();
 }
 
-/// Emits trailing Search, Settings, and native Minimize/Maximize/Close caption buttons.
+/// Emits the IDEA-style divider and three VCS quick actions directly after the Branch pill.
+fn emit_git_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let styles = &context.styles.shell;
+    writer.container(key("kode/topbar/git-divider"), styles.frame.topbar_divider, |_| {});
+    for (node_key, icon, command, label_key) in [
+        (
+            "kode/topbar/git-update",
+            KodeIcon::GitPull,
+            Command::UpdateProject,
+            "topbar-a11y-git-update",
+        ),
+        (
+            "kode/topbar/git-commit",
+            KodeIcon::GitCommit,
+            Command::OpenCommit,
+            "topbar-a11y-git-commit",
+        ),
+        (
+            "kode/topbar/git-push",
+            KodeIcon::GitPush,
+            Command::PushCurrentBranch,
+            "topbar-a11y-git-push",
+        ),
+    ] {
+        let label = tr(label_key);
+        topbar_icon_button(
+            writer,
+            key(node_key),
+            styles.controls.icon_button,
+            icon,
+            context.styles.text.inherit,
+            command_action(context, command),
+            (SemanticRole::Button, &label),
+        );
+    }
+}
+
+/// Emits trailing Search/Settings (28x28, 4px gap), 8px spacer, and flush 40x40 caption controls.
 fn emit_trailing_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
     writer.container(
         key("kode/topbar/right"),
-        styles.frame.topbar_group,
+        styles.frame.topbar_caption_group,
         |writer| {
-            let search_lbl = tr("topbar-a11y-search");
-            topbar_icon_button(
-                writer,
-                key("kode/topbar/search"),
-                styles.controls.icon_button,
-                KodeIcon::Search,
-                context.styles.text.inherit,
-                command_action(context, Command::OpenQuickOpenFiles),
-                (SemanticRole::Button, &search_lbl),
+            writer.container(
+                key("kode/topbar/actions"),
+                styles.frame.topbar_group,
+                |writer| {
+                    let search_lbl = tr("topbar-a11y-search");
+                    topbar_icon_button(
+                        writer,
+                        key("kode/topbar/search"),
+                        styles.controls.icon_button,
+                        KodeIcon::Search,
+                        context.styles.text.inherit,
+                        command_action(context, Command::OpenQuickOpenFiles),
+                        (SemanticRole::Button, &search_lbl),
+                    );
+                    let settings_lbl = tr("topbar-a11y-settings");
+                    topbar_icon_button(
+                        writer,
+                        key("kode/topbar/settings"),
+                        styles.controls.icon_button,
+                        KodeIcon::Settings,
+                        context.styles.text.inherit,
+                        command_action(context, Command::ToggleSettings),
+                        (SemanticRole::Button, &settings_lbl),
+                    );
+                },
             );
-            let settings_lbl = tr("topbar-a11y-settings");
-            topbar_icon_button(
-                writer,
-                key("kode/topbar/settings"),
-                styles.controls.icon_button,
-                KodeIcon::Settings,
-                context.styles.text.inherit,
-                command_action(context, Command::ToggleSettings),
-                (SemanticRole::Button, &settings_lbl),
+            writer.begin_container(key("kode/topbar/right-spacer"), styles.frame.spacer);
+            apply_fixed_width(writer, TOPBAR_ACTION_CAPTION_SPACER_PX);
+            writer.end();
+            writer.container(
+                key("kode/topbar/captions"),
+                styles.frame.topbar_caption_group,
+                |writer| emit_caption_controls(writer, context),
             );
-            let maximize = if context.shell.window_maximized {
-                KodeIcon::WindowRestore
-            } else {
-                KodeIcon::WindowMaximize
-            };
-            for (index, (icon, action, button_style, label_key)) in [
-                (
-                    KodeIcon::WindowMinimize,
-                    WindowAction::Minimize,
-                    styles.controls.window_button_min,
-                    "topbar-a11y-minimize",
-                ),
-                (
-                    maximize,
-                    WindowAction::Maximize,
-                    styles.controls.window_button_max,
-                    "topbar-a11y-maximize",
-                ),
-                (
-                    KodeIcon::WindowClose,
-                    WindowAction::Close,
-                    styles.controls.window_close_button,
-                    "topbar-a11y-close",
-                ),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let label = tr(label_key);
-                topbar_icon_source_button(
-                    writer,
-                    key("kode/topbar/window").child(index as u64),
-                    button_style,
-                    icon.source(),
-                    context.styles.text.inherit,
-                    context.routes.window_action.bind(action.raw()),
-                    (SemanticRole::Button, &label),
-                );
-            }
         },
     );
 }
 
+/// Emits the three flush 40x40 native window caption buttons (`0px` gap).
+fn emit_caption_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let styles = &context.styles.shell;
+    let maximize = if context.shell.window_maximized {
+        KodeIcon::WindowRestore
+    } else {
+        KodeIcon::WindowMaximize
+    };
+    for (index, (icon, action, button_style, label_key)) in [
+        (
+            KodeIcon::WindowMinimize,
+            WindowAction::Minimize,
+            styles.controls.window_button_min,
+            "topbar-a11y-minimize",
+        ),
+        (
+            maximize,
+            WindowAction::Maximize,
+            styles.controls.window_button_max,
+            "topbar-a11y-maximize",
+        ),
+        (
+            KodeIcon::WindowClose,
+            WindowAction::Close,
+            styles.controls.window_close_button,
+            "topbar-a11y-close",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let label = tr(label_key);
+        topbar_caption_button(
+            writer,
+            key("kode/topbar/window").child(index as u64),
+            button_style,
+            icon.source(),
+            context.styles.text.inherit,
+            context.routes.window_action.bind(action.raw()),
+            (SemanticRole::Button, &label),
+        );
+    }
+}
+
 /// IDEA pill height centered inside the 40px topbar regardless of the shared frame style.
 const TOPBAR_PILL_HEIGHT_PX: f32 = 28.0;
-/// Required visual icon size and minimum interactive square in logical pixels.
+/// Required visual icon size and regular interactive square in logical pixels.
 const TOPBAR_ICON_SIDE_PX: f32 = 16.0;
 const TOPBAR_HIT_SIDE_PX: f32 = 28.0;
+/// Visual separation between `[Search][Settings]` and the flush 40x40 caption controls.
+const TOPBAR_ACTION_CAPTION_SPACER_PX: f32 = 8.0;
+
+/// Applies a fixed-width layout override to the most recently emitted node.
+fn apply_fixed_width(writer: &mut SlotWriter, width_px: f32) {
+    if let Ok(over) =
+        LayoutOverride::new_checked(width_px, 0.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_W)
+    {
+        writer.set_layout_override(over);
+    }
+}
 
 /// Applies a fixed-height layout override to the most recently emitted node.
 fn apply_fixed_height(writer: &mut SlotWriter, height_px: f32) {
@@ -200,8 +277,8 @@ fn topbar_icon_button(
     writer.end();
 }
 
-/// Emits an open-icon topbar button with the same 28px hit and 16px visual square.
-fn topbar_icon_source_button(
+/// Emits a 40x40 caption button preserving its style hit box with a 16px visual glyph.
+fn topbar_caption_button(
     writer: &mut SlotWriter,
     node: kpui::prelude::NodeKey,
     container_style: kpui::prelude::StyleId,
@@ -211,7 +288,6 @@ fn topbar_icon_source_button(
     a11y: (SemanticRole, &str),
 ) {
     writer.begin_container(node, container_style);
-    apply_square_size(writer, TOPBAR_HIT_SIDE_PX);
     writer.on_click(action);
     writer.a11y(a11y.0, a11y.1);
     writer.icon_source(node.child(1), icon, icon_style);

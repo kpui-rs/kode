@@ -11,7 +11,6 @@
 use super::KodeIcon;
 use crate::workbench_app::chrome::tokens::{
     FILE_ICON_GRID_PX, FILE_ICON_STROKE_PX, ICON_GRID_PX, ICON_STROKE_PX,
-    KODE_ICON_ALIGNED_STROKE_PX,
 };
 
 /// Canonical `16x16` UI icon grid edge.
@@ -23,7 +22,6 @@ const _: () = assert!(
     ICON_GRID_PX > 0.0
         && FILE_ICON_GRID_PX > 0.0
         && FILE_ICON_STROKE_PX > 0.0
-        && KODE_ICON_ALIGNED_STROKE_PX == UI_ICON_STROKE_PX
         && UI_ICON_STROKE_PX > 0.0
 );
 
@@ -56,7 +54,7 @@ const fn navigation_path(icon: KodeIcon) -> &'static str {
         KodeIcon::MoreVertical => "M8 2V4M8 7V9M8 12V14",
         KodeIcon::Search => "M7 11A4 4 0 1 0 7 3A4 4 0 0 0 7 11Z M10 10L14 14",
         KodeIcon::Settings => {
-            "M8 10.5A2.5 2.5 0 1 0 8 5.5A2.5 2.5 0 0 0 8 10.5Z M8 4V2M8 12V14M4 8H2M12 8H14M5.6 5.6L4.2 4.2M10.4 10.4L11.8 11.8M10.4 5.6L11.8 4.2M5.6 10.4L4.2 11.8"
+            "M6.8 2H9.2L9.5 3.7L10.1 4L11.3 3L13 4.7L12 5.9L12.3 6.5L14 6.8V9.2L12.3 9.5L12 10.1L13 11.3L11.3 13L10.1 12L9.5 12.3L9.2 14H6.8L6.5 12.3L5.9 12L4.7 13L3 11.3L4 10.1L3.7 9.5L2 9.2V6.8L3.7 6.5L4 5.9L3 4.7L4.7 3L5.9 4L6.5 3.7Z M8 10.2A2.2 2.2 0 1 0 8 5.8A2.2 2.2 0 0 0 8 10.2Z"
         }
         KodeIcon::Menu => "M2 4H14M2 8H14M2 12H14",
         KodeIcon::WindowMaximize => "M4 4H12V12H4Z",
@@ -364,6 +362,16 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The Settings glyph is a closed 8-tooth cogwheel with an inner circular hole.
+    #[test]
+    fn settings_icon_is_a_closed_cogwheel_not_sun_rays() {
+        let settings = path_data(KodeIcon::Settings);
+        assert!(settings.contains('Z'), "Settings outer cogwheel must be closed");
+        assert!(settings.contains('A'), "Settings inner bore must be circular");
+        assert_eq!(settings.matches('M').count(), 2, "only outer gear + inner hole");
+        assert!(settings.contains("H9.2") && settings.contains("V9.2"));
     }
 
     /// The redesigned Project glyph is a rounded original silhouette distinct from Folder.

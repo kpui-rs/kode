@@ -2,32 +2,22 @@
 
 //! Viewport-bounded source reads and grapheme-safe `FastLexer` paint-span projection.
 
-use std::sync::atomic::{AtomicU8, Ordering};
-
 use kode_buffer::{ByteOffset, TextBuffer};
-use kode_editor::{FastLexer, Language, LexerState};
+use kode_editor::{FastLexer, Language, LanguageResolution, LexerState};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
 pub(crate) mod highlight;
+mod language;
 mod roles;
 pub(crate) mod treesitter;
 
+pub(crate) use self::language::{
+    is_markdown_path, language_label, language_label_with_override, publish_ts_ready,
+    resolve_language, syntax_engine_status,
+};
+#[cfg(test)]
+pub(crate) use self::language::language_label_for;
 use self::roles::SemanticSpan;
-
-const TS_STATUS_LANGS: usize = 11;
-static TS_STATUS: [AtomicU8; TS_STATUS_LANGS] = [
-    AtomicU8::new(0),
-    AtomicU8::new(0),
-    AtomicU8::new(0),
-    AtomicU8::new(0),
-    AtomicU8::new(0),
-    AtomicU8::new(0),
-    AtomicU8::new(0),
-    AtomicU8::new(0),
-    AtomicU8::new(0),
-    AtomicU8::new(0),
-    AtomicU8::new(0),
-];
 
 use super::grapheme::{
     MAX_SINGLE_CLUSTER_BYTES, ceil_grapheme_boundary, offset_at_grapheme_col, prev_editing_boundary,
@@ -58,13 +48,14 @@ pub(crate) fn visible_editor_lines_window(
     path: &str,
     window: LineWindow,
 ) -> Result<Vec<EditorLineView>, String> {
-    visible_editor_lines_window_with_spans(buffer, path, window, None)
+    visible_editor_lines_window_with_spans(buffer, path, None, window, None)
 }
 
 /// Reads visible lines using cached worker chunks when complete, otherwise `FastLexer` only.
 pub(crate) fn visible_editor_lines_window_with_spans(
     buffer: &TextBuffer,
     path: &str,
+    language_override: Option<LanguageResolution>,
     window: LineWindow,
     cached: Option<&[Option<Vec<SyntaxSpanView>>]>,
 ) -> Result<Vec<EditorLineView>, String> {
@@ -106,17 +97,7 @@ pub(crate) fn visible_editor_lines_window_with_spans(
     let fallback = if all_cached {
         Vec::new()
     } else {
-        let mut state = recover_lexer_state(buffer, path, window.start_line);
-        let mut spans = Vec::with_capacity(slices.len());
-        for (_, slice) in &slices {
-            if slice.slice_applied {
-                let mut local_state = LexerState::INITIAL;
-                spans.push(syntax_line(path, &slice.text, &mut local_state)?);
-            } else {
-                spans.push(syntax_line(path, &slice.text, &mut state)?);
-            }
-        }
-        spans
+        compute_fallback_spans(buffer, path, language_override, window.start_line, &slices)?
     };
     let mut lines = Vec::with_capacity(slices.len());
     for (pos, (index, slice)) in slices.into_iter().enumerate() {
@@ -178,11 +159,16 @@ pub(crate) fn visible_editor_lines(
 }
 
 /// Recovers multiline lexer state via bounded 64-line checkpoint steps (never scanning past budget).
-fn recover_lexer_state(buffer: &TextBuffer, path: &str, start_line: u64) -> LexerState {
+fn recover_lexer_state(
+    buffer: &TextBuffer,
+    path: &str,
+    language_override: Option<LanguageResolution>,
+    start_line: u64,
+) -> LexerState {
     if start_line == 0 {
         return LexerState::INITIAL;
     }
-    let Some(language) = resolve_editor_language(path) else {
+    let Some(language) = resolve_language(path, language_override) else {
         return LexerState::INITIAL;
     };
     let lexer = FastLexer::new(language);
@@ -318,35 +304,59 @@ fn trim_to_utf8_boundaries(bytes: &[u8]) -> (String, usize) {
     (text, start)
 }
 
+/// Computes `FastLexer` fallback spans for a visible line window when worker chunks are incomplete.
+fn compute_fallback_spans(
+    buffer: &TextBuffer,
+    path: &str,
+    language_override: Option<LanguageResolution>,
+    start_line: u64,
+    slices: &[(u64, LineSlice)],
+) -> Result<Vec<Vec<SyntaxSpanView>>, String> {
+    let mut state = recover_lexer_state(buffer, path, language_override, start_line);
+    let mut spans = Vec::with_capacity(slices.len());
+    for (_, slice) in slices {
+        if slice.slice_applied {
+            let mut local_state = LexerState::INITIAL;
+            spans.push(syntax_line_for(
+                path,
+                language_override,
+                &slice.text,
+                &mut local_state,
+            )?);
+        } else {
+            spans.push(syntax_line_for(
+                path,
+                language_override,
+                &slice.text,
+                &mut state,
+            )?);
+        }
+    }
+    Ok(spans)
+}
+
 /// Projects one line with the built-in `FastLexer` only; Tree-sitter runs on the worker thread.
 pub(crate) fn syntax_line(
     path: &str,
     text: &str,
     state: &mut LexerState,
 ) -> Result<Vec<SyntaxSpanView>, String> {
-    let language = resolve_editor_language(path);
+    syntax_line_for(path, None, text, state)
+}
+
+/// Projects one line honoring an optional per-tab language override.
+pub(crate) fn syntax_line_for(
+    path: &str,
+    language_override: Option<LanguageResolution>,
+    text: &str,
+    state: &mut LexerState,
+) -> Result<Vec<SyntaxSpanView>, String> {
+    let language = resolve_language(path, language_override);
     let mut highlights = Vec::new();
     if let Some(lexer) = language.map(FastLexer::new) {
         *state = lexer.tokenize_line_capped(text, *state, &mut highlights);
     }
-    grapheme_safe_spans(text, &highlights, path, false)
-}
-
-/// Returns the statusbar language name covering all 35 built-in languages with Plain Text fallback.
-pub(crate) fn language_label(path: &str) -> &'static str {
-    language_label_for(path, None)
-}
-
-/// Resolves the language for syntax highlighting from file path alone.
-fn resolve_editor_language(path: &str) -> Option<Language> {
-    Language::from_path(path)
-}
-
-/// Returns the statusbar language name using path lookup with optional first-line shebang fallback.
-pub(crate) fn language_label_for(path: &str, first_line: Option<&str>) -> &'static str {
-    resolve_editor_language(path)
-        .or_else(|| first_line.and_then(Language::from_shebang))
-        .map_or("Plain Text", Language::display_name)
+    grapheme_safe_spans(text, &highlights, language, false)
 }
 
 /// Combines `HighlightCache` and LSP `SemanticTokenOverlay` for revision-gated syntax merging.
@@ -357,57 +367,13 @@ pub(crate) struct HighlightSession {
     pub(crate) semantic_overlay: kode_editor::syntax::SemanticTokenOverlay,
 }
 
-/// Publishes the worker-observed grammar readiness into lock-free status slots.
-pub(crate) fn publish_ts_ready(language: Language, ready: bool) {
-    if let Some(index) = ts_status_index(language) {
-        TS_STATUS[index].store(u8::from(ready), Ordering::Release);
-    }
-}
-
-fn ts_status_index(language: Language) -> Option<usize> {
-    match language {
-        Language::Rust => Some(0),
-        Language::Toml => Some(1),
-        Language::Json => Some(2),
-        Language::Markdown => Some(3),
-        Language::TypeScript => Some(4),
-        Language::Python => Some(5),
-        Language::C => Some(6),
-        Language::Shell => Some(7),
-        Language::Yaml => Some(8),
-        Language::Html => Some(9),
-        Language::Java => Some(10),
-        _ => None,
-    }
-}
-
-/// Returns the active syntax engine label exposed to UIA on the statusbar language pill.
-pub(crate) fn syntax_engine_status(path: &str) -> &'static str {
-    let ready = Language::from_path(path)
-        .and_then(ts_status_index)
-        .is_some_and(|index| TS_STATUS[index].load(Ordering::Acquire) == 1);
-    if ready {
-        "Tree-sitter"
-    } else {
-        "Built-in fallback"
-    }
-}
-
-/// Returns true only for the two Markdown extensions that expose the v7 preview eye.
-pub(crate) fn is_markdown_path(path: &str) -> bool {
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    let lower = name.to_ascii_lowercase();
-    lower.ends_with(".md") || lower.ends_with(".markdown")
-}
-
 /// Converts lexer or Tree-sitter tokens to cluster-safe semantic spans via the role mapper.
 fn grapheme_safe_spans(
     text: &str,
     highlights: &[kode_editor::HighlightSpan],
-    path: &str,
+    language: Option<Language>,
     from_treesitter: bool,
 ) -> Result<Vec<SyntaxSpanView>, String> {
-    let language = resolve_editor_language(path);
     let mut semantic = roles::role_spans(text, highlights, language, from_treesitter);
     normalize_clusters(text, &mut semantic)
 }

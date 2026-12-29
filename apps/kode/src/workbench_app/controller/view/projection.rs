@@ -13,7 +13,7 @@ use super::super::super::model::{CloseView, DiagnosticCounts, WorkbenchView};
 use super::super::super::model::{OutlineRow, SearchHitView, SearchView, encoding_label};
 use super::super::super::shell_state::DrawerMode;
 #[cfg(test)]
-use super::super::super::syntax::language_label;
+use super::super::super::syntax::language_label_with_override;
 use super::super::KodeWorkbench;
 use super::tabs::build_tabs;
 
@@ -170,7 +170,10 @@ impl KodeWorkbench {
             editor_scroll_col: view_state.scroll_col,
             tabs: build_tabs(&self.registry),
             breadcrumb: active_path.clone(),
-            language: language_label(&active_path),
+            language: language_label_with_override(
+                &active_path,
+                active.and_then(|tab| self.editor.language_override(tab.document_id())),
+            ),
             active_path,
             diff_path: self.git_log.diff_projection().map(|d| d.path),
             has_active_document: active.is_some(),

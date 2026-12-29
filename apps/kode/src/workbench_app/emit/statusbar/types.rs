@@ -194,35 +194,21 @@ fn diagnostics_pill_width(snapshot: &StatusSnapshot) -> f32 {
         + STATUS_ASCII_ADVANCE_PX * count_chars as f32
 }
 
-/// Estimates the cursor label using a stable reserved width independent of live cursor digits.
+/// Estimates the cursor label width tightly from its live line, column, and selection text.
 ///
-/// Tabular figures (`tnum`) make every digit the same advance, and reserving fixed line/column
-/// digit slots keeps the emitted pill width invariant as the cursor moves `9 -> 10 -> 99 -> 100`,
-/// so flex-laid-out sibling statusbar items never jitter. A wider fixed slot is reserved while a
-/// selection is active so selection text never crowds neighbouring pills either.
+/// Using compact intrinsic width avoids leaving a large blank block beside the language pill
+/// while keeping the right-edge cluster evenly spaced.
 fn cursor_pill_width(snapshot: &StatusSnapshot) -> f32 {
-    if snapshot.selection_summary.is_some() {
-        CURSOR_SELECTED_PILL_W_PX
+    let chars = 9
+        + decimal_digit_count(snapshot.cursor_line)
+        + decimal_digit_count(snapshot.cursor_col);
+    let base = padded_ascii_width(chars);
+    if let Some(summary) = &snapshot.selection_summary {
+        base + STATUS_CONTENT_GAP_PX + estimated_text_width(summary) + STATUS_ASCII_ADVANCE_PX * 2.0
     } else {
-        CURSOR_RESERVED_PILL_W_PX
+        base
     }
 }
-
-/// Reserved line-number digit slots so the cursor pill never resizes for common files.
-const CURSOR_LINE_SLOT_DIGITS: usize = 4;
-/// Reserved column-number digit slots so the cursor pill never resizes for common files.
-const CURSOR_COL_SLOT_DIGITS: usize = 3;
-/// Extra reserved characters for the `(N selected)` suffix so selection never jitters siblings.
-const CURSOR_SELECTION_SLOT_CHARS: usize = 14;
-
-/// Fixed cursor pill width for the plain `Ln NNNN, Col NNN` label.
-pub(crate) const CURSOR_RESERVED_PILL_W_PX: f32 = STATUS_PILL_PAD_X_PX * 2.0
-    + STATUS_ASCII_ADVANCE_PX * (9 + CURSOR_LINE_SLOT_DIGITS + CURSOR_COL_SLOT_DIGITS) as f32;
-
-/// Fixed cursor pill width when a selection count is shown beside the cursor position.
-pub(crate) const CURSOR_SELECTED_PILL_W_PX: f32 = CURSOR_RESERVED_PILL_W_PX
-    + STATUS_CONTENT_GAP_PX
-    + STATUS_ASCII_ADVANCE_PX * CURSOR_SELECTION_SLOT_CHARS as f32;
 
 /// Estimates padded label width using conservative ASCII and wide-glyph advances.
 fn padded_text_width(text: &str) -> f32 {

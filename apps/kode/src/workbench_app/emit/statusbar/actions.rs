@@ -136,7 +136,7 @@ pub(crate) fn reduce_statusbar(
         StatusbarMsg::SetTabSize(size) => return apply_tab_size(state, size),
         StatusbarMsg::SetEol(idx) => apply_eol_choice(state, idx),
         StatusbarMsg::SetEncoding(idx) => apply_encoding_choice(state, idx),
-        StatusbarMsg::SetLanguage(idx) => apply_language_notice(state, idx),
+        StatusbarMsg::SetLanguage(idx) => apply_language_override(state, idx),
         StatusbarMsg::TogglePicker(kind) => {
             state.shell.breadcrumb_dropdown.close();
             state.shell.statusbar_picker.toggle(kind);
@@ -225,18 +225,24 @@ fn apply_encoding_choice(state: &mut WorkbenchState, idx: u8) {
     });
 }
 
-/// Reports honestly that manual language-mode override is not yet backed by the syntax pipeline.
-fn apply_language_notice(state: &mut WorkbenchState, idx: u8) {
-    let raw = super::pickers::LANGUAGE_OPTIONS
-        .get(idx as usize)
-        .copied()
-        .unwrap_or("Plain Text");
-    let label = crate::workbench_app::i18n::display_language_name(raw);
+/// Applies a manual per-tab language override and triggers immediate syntax re-highlighting.
+fn apply_language_override(state: &mut WorkbenchState, idx: u8) {
+    let options = super::pickers::language_options();
+    let Some(option) = options.get(idx as usize).copied() else {
+        state.shell.statusbar_picker.close();
+        return;
+    };
+    let label = crate::workbench_app::i18n::display_language_name(option.label);
+    let result = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| "workbench controller is already borrowed".to_string())
+        .and_then(|mut c| c.set_active_language_override(Some(option.resolution)));
     state.shell.statusbar_picker.close();
-    state.shell.notice = Some(tr_args(
-        "statusbar-language-override-unsupported",
-        &[("label", ArgValue::Str(&label))],
-    ));
+    state.shell.notice = Some(match result {
+        Ok(()) => tr_args("statusbar-language-switched", &[("label", ArgValue::Str(&label))]),
+        Err(err) => tr_args("statusbar-language-override-unsupported", &[("label", ArgValue::Str(&err))]),
+    });
 }
 
 /// Maps an `EOL_OPTIONS` index to its `LineEnding` variant.

@@ -52,6 +52,7 @@ pub(crate) enum W9Msg {
     BranchForceDelete(u64),
     BranchScrollPage(i64),
     BranchToggleFavorite(u64),
+    BranchToggleRemote,
     BranchOpenWorktreeDialog,
 }
 
@@ -65,6 +66,7 @@ pub(crate) struct ExtraW9Routes {
     pub(crate) branch_force_delete: Route<u64>,
     pub(crate) branch_scroll_page: Route<u64>,
     pub(crate) branch_toggle_favorite: Route<u64>,
+    pub(crate) branch_toggle_remote: Route<u64>,
     pub(crate) branch_worktrees: Route<u64>,
 }
 
@@ -133,6 +135,7 @@ pub(super) fn register_extra_w9_routes(
         })?,
         branch_toggle_favorite: setup
             .route(|r| WorkbenchMsg::W9(W9Msg::BranchToggleFavorite(r)))?,
+        branch_toggle_remote: setup.route(|_| WorkbenchMsg::W9(W9Msg::BranchToggleRemote))?,
         branch_worktrees: setup.route(|_| WorkbenchMsg::W9(W9Msg::BranchOpenWorktreeDialog))?,
     })
 }
@@ -189,6 +192,10 @@ fn git_log_lsp(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), String> {
         }
         W9Msg::BranchToggleFavorite(ref_id) => {
             git_branch::reduce_branch_toggle_favorite(state, ref_id)?;
+        }
+        W9Msg::BranchToggleRemote => {
+            state.shell.w6.branch_remote_collapsed = !state.shell.w6.branch_remote_collapsed;
+            state.shell.w6.branch_popup_scroll = 0;
         }
         W9Msg::BranchOpenWorktreeDialog => {
             git_branch::reduce_branch_open_worktrees(state)?;

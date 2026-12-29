@@ -74,17 +74,17 @@ pub(crate) const PANEL_GAP: f32 = 0.0;
 pub(crate) const TOP_BAR: f32 = 40.0;
 pub(crate) const TOP_BAR_END: f32 = 40.0;
 pub(crate) const STRIPE_W: f32 = 40.0;
-/// Stripe button hit box inside the 40px rail (B4: enlarged from 24px for confident, crisp icons).
+/// Stripe button hit box inside the 40px rail.
 pub(crate) const STRIPE_BTN: f32 = 30.0;
-/// Stripe icon visual size (B4: enlarged from the 13px base so icons balance the 40px rail).
-pub(crate) const STRIPE_ICON_PX: f32 = 19.0;
+/// Uniform visual icon size across topbar, stripes, and toolbars.
+pub(crate) const STRIPE_ICON_PX: f32 = 16.0;
 pub(crate) const STATUS_HEIGHT: f32 = 24.0;
 pub(crate) const STATUS_PILL_H: f32 = 20.0;
 
-pub(crate) const WIN_BTN: f32 = 28.0;
+pub(crate) const WIN_BTN: f32 = 40.0;
 pub(crate) const BUTTON_GAP: f32 = 2.0;
-pub(crate) const WIN_CONTROLS_W: f32 = 88.0;
-pub(crate) const WIN_RIGHT_INSET: f32 = 4.0;
+pub(crate) const WIN_CONTROLS_W: f32 = 120.0;
+pub(crate) const WIN_RIGHT_INSET: f32 = 0.0;
 pub(crate) const WIN_RIGHT_INSET_MAXIMIZED: f32 = 0.0;
 
 pub(crate) const LEFT_DOCK: f32 = 268.0;
@@ -100,7 +100,7 @@ pub(crate) const GIT_LOG_MIN: f32 = 200.0;
 pub(crate) const EDITOR_MIN_W: f32 = 320.0;
 pub(crate) const EDITOR_MIN_H: f32 = 96.0;
 
-pub(crate) const TREE_ROW: f32 = 22.0;
+pub(crate) const TREE_ROW: f32 = 24.0;
 pub(crate) const TREE_INDENT: f32 = 16.0;
 
 pub(crate) const TAB_HEIGHT: f32 = 36.0;
@@ -143,8 +143,6 @@ pub(crate) const ICON_GRID_PX: f32 = 24.0;
 pub(crate) const ICON_STROKE_PX: f32 = 1.3;
 pub(crate) const FILE_ICON_GRID_PX: f32 = 16.0;
 pub(crate) const FILE_ICON_STROKE_PX: f32 = 1.5;
-/// Aligned legacy constant kept equal to [`ICON_STROKE_PX`] for one visual weight.
-pub(crate) const KODE_ICON_ALIGNED_STROKE_PX: f32 = ICON_STROKE_PX;
 
 pub(crate) const WATCH_COALESCE_MS: u64 = 350;
 pub(crate) const SEARCH_DELAY_MS: u64 = 300;
@@ -230,7 +228,7 @@ pub(crate) const GUTTER_POPOVER_MAX_WIDTH_PX: f32 = 560.0;
 pub(crate) const GUTTER_POPOVER_MARGIN_PX: f32 = 48.0;
 
 /// Shared inter-pill spacing used by the compact statusbar cluster.
-pub(crate) const STATUS_PILL_GAP_PX: f32 = 2.0;
+pub(crate) const STATUS_PILL_GAP_PX: f32 = 4.0;
 /// Shared horizontal inset used by intrinsic statusbar pills.
 pub(crate) const STATUS_PILL_PAD_X_PX: f32 = 6.0;
 /// Logical statusbar pill height shared by statusbar and LSP badge styles.

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Dual 32px tool stripes enforcing the canonical Kode v5 button set (zero placeholders).
+//! Dual 40px tool stripes enforcing the canonical Kode v5 button set (zero placeholders).
 
 use crate::icons::KodeIcon;
 use kpui::prelude::{SemanticRole, SlotWriter};
@@ -185,19 +185,14 @@ mod tests {
         );
     }
 
-    /// B4 requirement: the hit box is 30-32px and the icon 18-20px inside the 40px rail.
+    /// U1 requirement: uniform 16px icon inside a 30px hit box on the 40px rail.
     #[test]
     fn stripe_button_and_icon_metrics_are_enlarged_inside_the_rail() {
         use crate::workbench_app::chrome::tokens::{STRIPE_BTN, STRIPE_ICON_PX, STRIPE_W};
         let (icon, button, rail) = (STRIPE_ICON_PX, STRIPE_BTN, STRIPE_W);
-        assert!(
-            (30.0..=32.0).contains(&button),
-            "stripe button hit box {button}px must be 30-32px"
-        );
-        assert!(
-            (18.0..=20.0).contains(&icon),
-            "stripe icon {icon}px must be 18-20px"
-        );
+        assert_eq!(button, 30.0, "stripe button hit box must be 30px");
+        assert_eq!(icon, 16.0, "stripe icon must use uniform 16px scale");
+        assert_eq!(rail, 40.0, "stripe rail must be 40px");
         assert!(
             icon < button && button < rail,
             "icon < button < 40px rail must hold: {icon} < {button} < {rail}"

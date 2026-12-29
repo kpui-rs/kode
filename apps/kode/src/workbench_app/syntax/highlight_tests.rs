@@ -216,9 +216,14 @@ fn cached_window_replaces_fallback_lines_only_when_every_line_is_covered() {
         Some(vec![span(0, 2, SyntaxKind::Keyword)]),
         Some(vec![span(0, 3, SyntaxKind::Keyword)]),
     ];
-    let lines =
-        visible_editor_lines_window_with_spans(&buffer, "main.rs", window, Some(cached.as_slice()))
-            .unwrap_or_else(|error| panic!("projection failed: {error}"));
+    let lines = visible_editor_lines_window_with_spans(
+        &buffer,
+        "main.rs",
+        None,
+        window,
+        Some(cached.as_slice()),
+    )
+    .unwrap_or_else(|error| panic!("projection failed: {error}"));
     assert_eq!(lines[0].spans, vec![span(0, 2, SyntaxKind::Keyword)]);
     assert_eq!(lines[1].spans, vec![span(0, 3, SyntaxKind::Keyword)]);
 
@@ -226,6 +231,7 @@ fn cached_window_replaces_fallback_lines_only_when_every_line_is_covered() {
     let lines = visible_editor_lines_window_with_spans(
         &buffer,
         "main.rs",
+        None,
         window,
         Some(partial.as_slice()),
     )
