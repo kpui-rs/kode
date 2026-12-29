@@ -314,6 +314,11 @@ impl Application for WorkbenchApp {
         ))
     }
 
+    /// Publishes the live UI zoom factor so Apply/OK zooms the running native window immediately.
+    fn desired_user_zoom(&self, state: &Self::State) -> Option<f64> {
+        Some(f64::from(state.0.shell.settings.v5.ui_scale_pct) / 100.0)
+    }
+
     /// Routes native keyboard shortcuts, wheel scrolling, text edits, and single-commit IME text.
     fn on_platform_event(&mut self, state: &mut Self::State, event: &PlatformEvent) -> bool {
         input::handle_platform_event(&mut state.0, event)
