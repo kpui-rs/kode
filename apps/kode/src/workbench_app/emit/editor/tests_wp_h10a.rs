@@ -394,3 +394,58 @@ fn wp_h16_gutter_skips_non_git_dir_and_negative_caches_untracked_file() {
     }
     let _ = fs::remove_dir_all(&git_dir);
 }
+
+#[test]
+fn find_bar_controls_emit_localized_a11y_labels() {
+    use crate::workbench_app::i18n::tr;
+    use kpui::prelude::SemanticRole;
+
+    let dir = make_temp_dir("find-a11y");
+    fs::write(dir.join("main.rs"), "fn alpha() {}\nfn beta() {}\n")
+        .unwrap_or_else(|e| panic!("write failed: {e}"));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let id = session
+        .runtime
+        .state()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0
+        .paths
+        .borrow_mut()
+        .intern("main.rs");
+    session
+        .dispatch_message(WorkbenchMsg::OpenFile(id))
+        .unwrap_or_else(|e| panic!("{e}"));
+    session
+        .dispatch_message(WorkbenchMsg::W10(W10Msg::OpenFindCard))
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let scope = session.scopes.editor;
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(scope)
+        .unwrap_or(&[]);
+    let a11y_of = |key| {
+        let idx = slots.iter().position(|s| s.key == key)?;
+        session
+            .runtime
+            .kernel()
+            .committed_a11y(scope, idx as u32)
+            .map(|(role, name)| (role, name.to_owned()))
+    };
+
+    assert_eq!(a11y_of(FIND_CARD_KEY.child(1)), Some((SemanticRole::TextBox, tr("search-find-short"))));
+    assert_eq!(a11y_of(FIND_CARD_KEY.child(10)), Some((SemanticRole::Button, tr("editor-find-case-sensitive"))));
+    assert_eq!(a11y_of(FIND_CARD_KEY.child(11)), Some((SemanticRole::Button, tr("editor-find-whole-word"))));
+    assert_eq!(a11y_of(FIND_CARD_KEY.child(12)), Some((SemanticRole::Button, tr("editor-find-regex"))));
+    assert_eq!(a11y_of(FIND_CARD_KEY.child(13)), Some((SemanticRole::Button, tr("editor-find-prev"))));
+    assert_eq!(a11y_of(FIND_CARD_KEY.child(14)), Some((SemanticRole::Button, tr("editor-find-next"))));
+    assert_eq!(a11y_of(FIND_CARD_KEY.child(17)), Some((SemanticRole::Button, tr("editor-find-close"))));
+    let _ = fs::remove_dir_all(&dir);
+}

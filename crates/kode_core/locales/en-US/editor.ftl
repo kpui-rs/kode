@@ -15,6 +15,7 @@ editor-find-whole-word = Match Whole Word
 editor-find-regex = Regular Expression
 editor-find-prev = Previous Match
 editor-find-next = Next Match
+editor-find-close = Close Find
 editor-find-matches = { $count ->
     [0] No matches
     [one] { $count } match
