@@ -1,12 +1,10 @@
 // @author kongweiguang
-//! Caret splitting, word wrapping, minimap, and scrollbar helpers for editor emission.
+//! Caret splitting, word wrapping, and scrollbar helpers for editor emission.
 use super::super::common::RenderContext;
 use crate::workbench_app::chrome::text::SyntaxStyles;
 use crate::workbench_app::model::{EditorLineView, SyntaxKind, SyntaxSpanView};
 use kpui::prelude::{NodeKey, SlotWriter, TextHighlight, TextPaintSpan, validate_text_paint_spans};
 use kpui::types::text_span::compute_grapheme_boundaries;
-/// Hard upper bound on emitted minimap indicator rows per frame.
-pub(crate) const MAX_MINIMAP_ROWS: usize = 64;
 /// Result of splitting a visible line slice at a grapheme-safe caret boundary.
 #[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -204,47 +202,6 @@ pub(super) fn compute_editor_surface_width(context: &RenderContext<'_>) -> f32 {
     }
     surface_w.max(0.0)
 }
-/// Emits clickable document-wide minimap bands (`84px` wide; auto-hidden below `480px` editor width).
-pub(crate) fn emit_minimap(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let surface_w = compute_editor_surface_width(context);
-    if !kode_editor::minimap::should_show_minimap(surface_w) {
-        return;
-    }
-    let total_lines = context.view.editor_total_lines;
-    let lines = &context.view.editor_lines;
-    if total_lines == 0 && lines.is_empty() {
-        return;
-    }
-    let effective_total = total_lines.max(lines.last().map_or(0, |l| l.number));
-    let first_visible = lines.first().map_or(1, |l| l.number);
-    let last_visible = lines.last().map_or(first_visible, |l| l.number);
-    let snapshot = kode_editor::MinimapSnapshot::build(effective_total, MAX_MINIMAP_ROWS, |idx| {
-        let line_no = idx.saturating_add(1);
-        if line_no >= first_visible && line_no <= last_visible {
-            let offset = line_no.saturating_sub(first_visible) as usize;
-            if let Some(line) = lines.get(offset) {
-                let non_ws = line
-                    .text
-                    .chars()
-                    .filter(|c| !c.is_whitespace())
-                    .count()
-                    .min(80);
-                let density = ((non_ws * 255) / 80).min(255) as u8;
-                return (kode_editor::MiniColor::Code, density);
-            }
-        }
-        // Keep stable low-cost baseline density across off-viewport document regions.
-        (kode_editor::MiniColor::Plain, 64)
-    });
-    let bands = super::folding_minimap::snapshot_to_bands(&snapshot);
-    super::folding_minimap::emit_minimap_bands(
-        writer,
-        node,
-        &context.styles.minimap_bands,
-        &bands,
-        context.routes.w10.minimap_jump_line,
-    );
-}
 /// Emits a proportional overlay scrollbar using `f64` `kode_editor::scroll_anchor` math when
 /// content overflows so million-line files preserve smooth, exact thumb positioning.
 pub(crate) fn emit_scrollbar(
@@ -277,10 +234,7 @@ pub(crate) fn emit_scrollbar(
         max_offset: total_lines.saturating_sub(visible_lines.max(1)),
         max_travel_px: thumb_f64.scrollable_track_px as f32,
     };
-    let mut surface_w = compute_editor_surface_width(context);
-    if context.shell.settings.minimap && kode_editor::minimap::should_show_minimap(surface_w) {
-        surface_w -= kode_editor::minimap::MINIMAP_WIDTH_PX;
-    }
+    let surface_w = compute_editor_surface_width(context);
     let track_x = (surface_w - super::super::scrollbar::SCROLLBAR_TRACK_WIDTH_PX - 2.0).max(0.0);
     let ticks = if context.shell.w6.find_replace.open {
         super::decorations::find_tick_offsets_px(
@@ -404,13 +358,8 @@ fn append_split_comment_spans(
 }
 /// Estimates visible monospace column capacity from the live logical viewport width.
 pub(crate) fn visible_editor_columns(context: &RenderContext<'_>) -> usize {
-    let minimap_w = if context.shell.settings.minimap {
-        56.0
-    } else {
-        0.0
-    };
     editor_columns_for(
-        (context.viewport.width.0 - minimap_w).max(160.0),
+        context.viewport.width.0.max(160.0),
         crate::workbench_app::shell_state::SideDockVisibility {
             left: context.left_visible,
             right: context.right_visible,

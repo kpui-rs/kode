@@ -50,7 +50,7 @@ impl Default for Wave9GitLogState {
 
 #[allow(
     dead_code,
-    reason = "Exposed for Wave 9 Integration Owner wiring into shared messages.rs and controller.rs."
+    reason = "Snapshot generation and row accessors consumed by Git Log state tests."
 )]
 impl GitLogController {
     /// Returns the monotonic snapshot generation fencing Virtual Row 0 and commit context menus.

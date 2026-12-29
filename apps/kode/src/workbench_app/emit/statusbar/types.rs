@@ -13,10 +13,9 @@ use crate::workbench_app::shell_state::{StatusItemId, StatusbarVisibility};
     reason = "Shared statusbar geometry tokens are consumed by styles and tests"
 )]
 pub(crate) use crate::workbench_app::chrome::tokens::{
-    RADIUS_ROW as STATUS_PILL_RADIUS_PX, STATUS_BREADCRUMB_CHEVRON_PX as BREADCRUMB_CHEVRON_PX,
-    STATUS_BREADCRUMB_GAP_PX as BREADCRUMB_GAP_PX, STATUS_HEIGHT as STATUS_HEIGHT_PX,
-    STATUS_MIN_BREADCRUMB_W_PX as MIN_BREADCRUMB_WIDTH_PX, STATUS_PAD_X_PX, STATUS_PILL_GAP_PX,
-    STATUS_PILL_HEIGHT_PX, STATUS_PILL_PAD_X_PX,
+    RADIUS_ROW as STATUS_PILL_RADIUS_PX, STATUS_BREADCRUMB_GAP_PX as BREADCRUMB_GAP_PX,
+    STATUS_HEIGHT as STATUS_HEIGHT_PX, STATUS_MIN_BREADCRUMB_W_PX as MIN_BREADCRUMB_WIDTH_PX,
+    STATUS_PAD_X_PX, STATUS_PILL_GAP_PX, STATUS_PILL_HEIGHT_PX, STATUS_PILL_PAD_X_PX,
 };
 
 /// Semantic kind of one interactive breadcrumb segment.
@@ -28,7 +27,7 @@ pub(crate) enum SegmentKind {
         not(test),
         allow(
             dead_code,
-            reason = "Consumed by Wave F LSP documentSymbol breadcrumbs."
+            reason = "LSP documentSymbol breadcrumb segment variant."
         )
     )]
     Symbol {
@@ -51,7 +50,7 @@ pub(crate) enum LspBadgeState {
     #[default]
     Hidden,
     Ready,
-    #[allow(dead_code, reason = "Consumed by Wave F LSP indexing status.")]
+    #[allow(dead_code, reason = "LSP indexing status badge variant.")]
     Indexing,
     Error,
 }
@@ -85,7 +84,7 @@ pub(crate) struct StatusSnapshot {
 /// Graceful Wave C data source trait allowing Wave F LSP integration without blocking.
 pub(crate) trait StatusDataSource {
     /// Returns `(errors, warnings)` counts for the active scope.
-    #[allow(dead_code, reason = "Consumed by Wave F LSP diagnostics integration.")]
+    #[allow(dead_code, reason = "Open StatusDataSource hook for LSP diagnostics counts.")]
     fn diagnostic_counts(&self) -> (usize, usize) {
         (0, 0)
     }

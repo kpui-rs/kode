@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Center editor card with registry tabs, dirty dot, active caret, minimap, and scrollbar.
+//! Center editor card with registry tabs, dirty dot, active caret, and scrollbar.
 
 pub(crate) mod blame_ui;
 pub(crate) mod decorations;

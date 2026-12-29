@@ -12,14 +12,6 @@ use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 
-#[allow(
-    unused_imports,
-    reason = "Blueprint Push Preview modal dimension tokens"
-)]
-pub(crate) use crate::workbench_app::chrome::tokens::{
-    PUSH_PREVIEW_MAX_HEIGHT_PX, PUSH_PREVIEW_WIDTH_PX,
-};
-
 const MAX_VISIBLE_COMMITS: usize = 12;
 
 /// Emits the Multi-Repo Push Preview dialog when `shell.push_preview_open` is active.

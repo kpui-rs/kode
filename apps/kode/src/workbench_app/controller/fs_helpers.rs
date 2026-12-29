@@ -3,18 +3,18 @@
 
 //! Filesystem directory helper relocated out of `emit/` (`BUG-H-A13`).
 
+#[cfg(test)]
 use std::path::Path;
+#[cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(test)]
 use crate::workbench_app::emit::statusbar::breadcrumbs::BreadcrumbDropdownEntry;
 
 /// Reads directory siblings synchronously for background workers or headless tests.
 ///
 /// Honors `cancel` between entries and sorts directories before files case-insensitively.
-#[allow(
-    dead_code,
-    reason = "Used by Wave C breadcrumb IO worker and deterministic unit tests."
-)]
+#[cfg(test)]
 pub(crate) fn list_dir_entries_sync(
     dir: &Path,
     cancel: &AtomicBool,

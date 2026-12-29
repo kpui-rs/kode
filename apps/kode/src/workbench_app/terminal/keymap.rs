@@ -23,24 +23,12 @@ const VK_DOWN: u32 = 0x28;
 const VK_DELETE: u32 = 0x2E;
 const VK_C: u32 = 0x43;
 const VK_D: u32 = 0x44;
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-)]
 const VK_K: u32 = 0x4B;
 const VK_L: u32 = 0x4C;
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-)]
 const VK_V: u32 = 0x56;
 const VK_Z: u32 = 0x5A;
 
 /// Local UI shortcut actions intercepted before forwarding bytes to the active shell PTY.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TerminalShortcut {
     /// Copies active mouse selection text to clipboard (`Ctrl+Shift+C`).
@@ -52,10 +40,6 @@ pub(crate) enum TerminalShortcut {
 }
 
 /// Classifies local terminal chords while keeping `Ctrl+L` flowing to the shell as `\x0c`.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-)]
 pub(crate) const fn classify_terminal_shortcut(
     virtual_key: u32,
     modifiers: u16,

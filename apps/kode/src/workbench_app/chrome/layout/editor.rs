@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Editor card, tab bar, gutter, caret, minimap, scrollbar, and code-surface style registration.
+//! Editor card, tab bar, gutter, caret, scrollbar, and code-surface style registration.
 
 mod tabs;
 
@@ -42,7 +42,7 @@ type ExtraStyles = (
     StyleId,
 );
 
-/// Registers editor surfaces, tabs, caret, minimap, scrollbar, and find bar styles.
+/// Registers editor surfaces, tabs, caret, scrollbar, and find bar styles.
 pub(crate) fn register(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -374,7 +374,7 @@ fn text_surface_sized(
     )
 }
 
-/// Registers caret bar, selection highlight, dirty tab dot, minimap, scrollbar, and find bar.
+/// Registers caret bar, selection highlight, dirty tab dot, scrollbar, and find bar.
 fn register_extras(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,

@@ -3,7 +3,7 @@
 
 //! Live `KeyChordRecorder` state, 3-preset enum (`IntelliJ IDEA` default), and `keymap.json` I/O.
 
-#![cfg_attr(not(test), allow(dead_code, reason = "Hooked into Keys settings and inline gear route during Wave F integration"))]
+#![cfg_attr(not(test), allow(dead_code, reason = "KeyChordRecorder state and keymap.json I/O shared by Settings and unit tests."))]
 
 use std::path::Path;
 

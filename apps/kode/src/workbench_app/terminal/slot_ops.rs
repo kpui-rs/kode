@@ -11,16 +11,14 @@ use kpui::prelude::CaptureRequest;
 use super::TerminalSlot;
 use super::mirror::{TermScreenMirror, TerminalScreenView, TerminalTabView};
 use super::selection::{TermPos, TerminalSelection};
+use super::shell_selector::format_terminal_status;
+#[cfg(test)]
 use super::shell_selector::{
-    TerminalContextMenuItem, TerminalMenuState, build_context_menu_items, format_terminal_status,
+    TerminalContextMenuItem, TerminalMenuState, build_context_menu_items,
 };
 
 impl TerminalSlot {
     /// Snaps the active session mirror back to bottom output immediately.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-    )]
     pub(crate) fn snap_active_to_bottom(&mut self) -> bool {
         self.snap_pending_session.store(0, Ordering::Release);
         let Some(active) = self.manager.active_session_id() else {
@@ -48,13 +46,6 @@ impl TerminalSlot {
     }
 
     /// Returns the active selection only when it belongs to the currently selected session.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "wired by Wave 7B Integration Owner in emit/bottom.rs"
-        )
-    )]
     pub(crate) fn active_selection(&self) -> Option<&TerminalSelection> {
         let active = self.manager.active_session_id()?;
         (self.selection_session == Some(active) && self.selection.is_active())
@@ -62,10 +53,6 @@ impl TerminalSlot {
     }
 
     /// Starts a mouse drag selection inside the active session's visible viewport.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-    )]
     pub(crate) fn begin_selection_drag(
         &mut self,
         visible_row: usize,
@@ -83,10 +70,6 @@ impl TerminalSlot {
     }
 
     /// Extends the active mouse drag selection inside the active session's visible viewport.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-    )]
     pub(crate) fn update_selection_drag(
         &mut self,
         visible_row: usize,
@@ -106,10 +89,6 @@ impl TerminalSlot {
     }
 
     /// Finishes the active mouse drag selection and releases pointer capture.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-    )]
     pub(crate) fn end_selection_drag(
         &mut self,
         visible_row: usize,
@@ -150,10 +129,6 @@ impl TerminalSlot {
     }
 
     /// Clears the active mouse selection and releases pointer capture when held.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-    )]
     pub(crate) fn clear_selection(&mut self) -> CaptureRequest {
         self.selection_session = None;
         self.selection.clear()
@@ -170,13 +145,7 @@ impl TerminalSlot {
     }
 
     /// Returns the localized right-click context menu item list for the active terminal state.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "wired by Wave 7B Integration Owner in popup menu host"
-        )
-    )]
+    #[cfg(test)]
     pub(crate) fn context_menu_items(&self) -> Vec<TerminalContextMenuItem> {
         build_context_menu_items(TerminalMenuState {
             has_selection: self.active_selection().is_some(),

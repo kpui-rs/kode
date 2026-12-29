@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![cfg_attr(
     not(test),
-    allow(dead_code, reason = "WP-F6 module consumed by Wave F/G navigation integration")
+    allow(dead_code, reason = "B/E related-file resolver API exercised by unit tests; UI command not yet connected.")
 )]
 #![deny(unsafe_code)]
 

@@ -267,13 +267,19 @@ impl KodeWorkbench {
     }
 
     /// Sets the explicit opt-in for repository-provided Git hooks.
-    #[allow(dead_code, reason = "Reserved for the parallel Git commit work")]
+    #[allow(
+        dead_code,
+        reason = "Security opt-in setter paired with git_allow_repository_hooks setting state"
+    )]
     pub(crate) fn set_git_allow_repository_hooks(&mut self, allow: bool) {
         self.git_allow_repository_hooks = allow;
     }
 
     /// Returns whether repository-provided Git hooks were explicitly allowed.
-    #[allow(dead_code, reason = "Reserved for the parallel Git commit work")]
+    #[allow(
+        dead_code,
+        reason = "Security opt-in getter paired with git_allow_repository_hooks setting state"
+    )]
     pub(crate) const fn git_allow_repository_hooks(&self) -> bool {
         self.git_allow_repository_hooks
     }

@@ -173,13 +173,6 @@ fn tab_actions_width_px(has_md: bool) -> f32 {
 }
 
 /// Computes a bounded visible tab range anchored on the active tab.
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "Preserved wrapper for existing tab-window callers"
-    )
-)]
 pub(crate) fn visible_tab_window(
     tabs: &[TabView],
     available_width: f32,

@@ -118,7 +118,6 @@ const EDITOR_ACTIONS: &[ActionSpec] = &[
     spec("editor.foldLevel3", E, "Fold to Level 3", &["fold"], Some("editorTextFocus"), "collapse_all"),
     spec("editor.toggleWordWrap", E, "Toggle Soft Wrap", &["wrap"], Some("editorTextFocus"), "sliders"),
     spec("editor.toggleLineNumbers", E, "Toggle Line Numbers", &["gutter"], Some("editorTextFocus"), "sliders"),
-    spec("editor.toggleMinimap", E, "Toggle Minimap", &["overview"], Some("editorTextFocus"), "sliders"),
     spec("editor.toggleStickyScroll", E, "Toggle Sticky Scope", &["header"], Some("editorTextFocus"), "sliders"),
     spec("editor.toggleWhitespace", E, "Toggle Whitespace Markers", &["invisible"], Some("editorTextFocus"), "sliders"),
     spec("editor.gotoLine", E, "Go to Line or Offset", &["line", "column"], Some("editorTextFocus || inHexViewer"), "search"),

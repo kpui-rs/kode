@@ -65,7 +65,7 @@ pub(crate) struct GitLogViewData {
     pub(crate) console_entries: Vec<GitConsoleEntry>,
     #[allow(
         dead_code,
-        reason = "Read by Wave 9 Integration Owner when wiring stale-snapshot UI indicators."
+        reason = "Monotonic snapshot generation field checked by Git Log staleness guards."
     )]
     pub(crate) repo_gen: u64,
     pub(crate) virtual_uncommitted: Option<VirtualUncommittedRow>,
@@ -75,7 +75,7 @@ pub(crate) struct GitLogViewData {
     pub(crate) filter_candidates: FilterCandidates,
     #[allow(
         dead_code,
-        reason = "Read by Wave 9 Integration Owner when wiring RepoOpState badges."
+        reason = "Tracked repository operation state paired with repo_op_banner."
     )]
     pub(crate) repo_op_state: RepoOpState,
     pub(crate) repo_op_banner: Option<RepoOpBannerModel>,

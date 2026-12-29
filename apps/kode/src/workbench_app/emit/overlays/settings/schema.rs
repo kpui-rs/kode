@@ -150,8 +150,6 @@ impl SettingsPageId {
                 "common-settings-autosave-desc",
                 "common-settings-linenum-title",
                 "common-settings-linenum-desc",
-                "common-settings-minimap-title",
-                "common-settings-minimap-desc",
             ],
             Self::EditorFontTabs => &[
                 "common-settings-fontsize-title",

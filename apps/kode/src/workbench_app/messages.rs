@@ -199,7 +199,6 @@ pub(crate) enum WorkbenchMsg {
     SettingsToggleGitAutoRefresh,
     SettingsToggleLspEnabled,
     SettingsTogglePluginsAutoActivate,
-    SettingsToggleMinimap,
     SettingsToggleAutoSave,
     SettingsClearSearch,
     SettingsFocusSearch,

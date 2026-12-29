@@ -49,17 +49,6 @@ pub(super) fn editor_general(writer: &mut SlotWriter, context: &RenderContext<'_
                 s.line_numbers,
                 command_action(context, Command::SettingsToggleLineNumbers),
             );
-            toggle(
-                writer,
-                context,
-                node.child(14),
-                (
-                    "common-settings-minimap-title",
-                    "common-settings-minimap-desc",
-                ),
-                s.minimap,
-                command_action(context, Command::SettingsToggleMinimap),
-            );
         },
     );
 }

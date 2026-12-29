@@ -93,8 +93,6 @@ pub(crate) struct ChromeStyles {
     pub(crate) stripe_menu: crate::workbench_app::emit::overlays::stripe_menu::StripeMenuStyles,
     pub(crate) shortcuts_modal:
         crate::workbench_app::emit::overlays::shortcuts_modal::ShortcutsModalStyles,
-    pub(crate) minimap_bands:
-        crate::workbench_app::emit::editor::folding_minimap::MinimapBandStyles,
     pub(crate) statusbar: crate::workbench_app::emit::statusbar::styles::StatusbarStyles,
 }
 
@@ -190,10 +188,6 @@ fn register_theme(
         )?,
         shortcuts_modal:
             crate::workbench_app::emit::overlays::shortcuts_modal::ShortcutsModalStyles::register(
-                setup, colors,
-            )?,
-        minimap_bands:
-            crate::workbench_app::emit::editor::folding_minimap::MinimapBandStyles::register(
                 setup, colors,
             )?,
         statusbar: crate::workbench_app::emit::statusbar::styles::StatusbarStyles::register(

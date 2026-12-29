@@ -141,9 +141,12 @@ impl KodeWorkbench {
     }
 
     /// Exposes mutable access to the Explorer ops controller.
-    #[allow(
-        dead_code,
-        reason = "Reserved for inline rename and trash confirm wiring"
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "Controller accessor for Explorer rename and trash operations."
+        )
     )]
     pub(crate) fn explorer_ops_mut(&mut self) -> &mut ExplorerOpsController {
         &mut self.w8.explorer_ops
@@ -155,10 +158,7 @@ impl KodeWorkbench {
     }
 
     /// Exposes mutable access to the real 2-pane split layout state.
-    #[allow(
-        dead_code,
-        reason = "Reserved for Wave 10 divider drag ratio persistence"
-    )]
+    #[cfg(test)]
     pub(crate) fn split_layout_mut(&mut self) -> &mut SplitLayoutState {
         &mut self.w8.split
     }

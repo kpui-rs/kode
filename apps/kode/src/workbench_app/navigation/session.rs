@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![cfg_attr(
     not(test),
-    allow(dead_code, reason = "WP-F6 module consumed by Wave F/G session restore integration")
+    allow(dead_code, reason = "B/E workspace session restore API exercised by unit tests; startup hook not yet connected.")
 )]
 #![deny(unsafe_code)]
 

@@ -35,7 +35,6 @@ pub(crate) struct ImpactSnapshot {
     pub(crate) tab_size: u8,
     pub(crate) word_wrap: bool,
     pub(crate) line_numbers: bool,
-    pub(crate) minimap: bool,
     pub(crate) left_open: bool,
     pub(crate) right_open: bool,
     pub(crate) bottom_open: bool,
@@ -114,7 +113,7 @@ impl ImpactSnapshot {
                         !c.git_commit_entries().is_empty(),
                         c.git_log().has_active_popup(),
                         c.pending_close_report().is_some(),
-                        c.terminal_slot().screen_view(1).menu_open,
+                        c.terminal_slot().is_menu_open(),
                     )
                 },
             );
@@ -134,7 +133,6 @@ impl ImpactSnapshot {
             tab_size: shell.settings.tab_size,
             word_wrap: shell.settings.word_wrap,
             line_numbers: shell.settings.line_numbers,
-            minimap: shell.settings.minimap,
             left_open: shell.left.open,
             right_open: shell.right.open,
             bottom_open: shell.bottom.open,
@@ -313,7 +311,6 @@ pub(crate) fn diff_impact_snapshots(before: &ImpactSnapshot, after: &ImpactSnaps
         || before.tab_size != after.tab_size
         || before.word_wrap != after.word_wrap
         || before.line_numbers != after.line_numbers
-        || before.minimap != after.minimap
         || before.preview_active != after.preview_active
         || before.diff_toolbar != after.diff_toolbar
         || before.tab_ui_sig != after.tab_ui_sig

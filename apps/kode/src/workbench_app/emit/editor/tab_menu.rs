@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![allow(
     dead_code,
-    reason = "Retains TabContextMenuAction::raw and helpers for tests and Wave D integrations"
+    reason = "Retains TabContextMenuAction::raw and helpers for unit tests and tab context menu wiring."
 )]
 #![deny(unsafe_code)]
 

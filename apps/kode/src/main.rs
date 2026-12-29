@@ -17,13 +17,13 @@ mod fixture;
 pub(crate) mod font_bundle;
 #[allow(
     dead_code,
-    reason = "WP-C1 single-source icon catalog consumed by Wave C migrations"
+    reason = "Single-source icon catalog with helper entries exercised by tests and renderers."
 )]
 pub(crate) mod icons;
 #[allow(
     dead_code,
     unused_imports,
-    reason = "WP-C1 single-source IDEA Windows keymap consumed by Wave C migrations"
+    reason = "Single-source IDEA Windows keymap table shared by commands, picker, and tests."
 )]
 pub(crate) mod keymap;
 #[allow(
@@ -36,7 +36,7 @@ mod search_panel;
 #[allow(
     dead_code,
     unused_imports,
-    reason = "WP-C1 single-source metrics and 8-theme palette consumed by Wave C migrations"
+    reason = "Single-source metrics and 8-theme palette module shared by chrome and tests."
 )]
 pub(crate) mod theme;
 mod workbench_app;

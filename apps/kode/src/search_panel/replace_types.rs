@@ -2,7 +2,7 @@
 #![deny(unsafe_code)]
 #![allow(
     dead_code,
-    reason = "Wave 8 global replace types consumed by Integration Owner once controller/search_replace.rs is wired"
+    reason = "B/E global replace types paired with search_panel/replace.rs."
 )]
 
 //! Strongly typed snapshots, host callbacks, skip reasons, and honest reports for global replace.

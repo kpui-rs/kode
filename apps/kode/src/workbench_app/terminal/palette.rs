@@ -64,51 +64,7 @@ impl AnsiPalette {
     }
 }
 
-/// Pre-registered Dark and Light fixed 49-style ANSI palette pair.
-#[allow(
-    dead_code,
-    reason = "registered by Wave 7B Integration Owner in chrome.rs"
-)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct AnsiPaletteSet {
-    pub(crate) dark: AnsiPalette,
-    pub(crate) light: AnsiPalette,
-}
-
-impl AnsiPaletteSet {
-    /// Returns the fixed ANSI palette matching the active UI appearance.
-    #[allow(
-        dead_code,
-        reason = "selected by Wave 7B Integration Owner in emit/bottom.rs"
-    )]
-    pub(crate) const fn get(&self, theme: UiTheme) -> &AnsiPalette {
-        match theme {
-            UiTheme::Dark => &self.dark,
-            UiTheme::Light => &self.light,
-        }
-    }
-}
-
-/// Registers both Dark and Light 49-style ANSI palettes (98 styles total).
-#[allow(
-    dead_code,
-    reason = "registered by Wave 7B Integration Owner in chrome.rs"
-)]
-pub(crate) fn register_ansi_palette_set(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    font_size: Px,
-) -> Result<AnsiPaletteSet, RegisterError> {
-    Ok(AnsiPaletteSet {
-        dark: register_ansi_palette(setup, UiTheme::Dark, font_size)?,
-        light: register_ansi_palette(setup, UiTheme::Light, font_size)?,
-    })
-}
-
 /// Registers the fixed 49-style ANSI palette (33 foreground + 16 background) for `theme`.
-#[allow(
-    dead_code,
-    reason = "registered by Wave 7B Integration Owner in chrome.rs"
-)]
 pub(crate) fn register_ansi_palette(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     theme: UiTheme,

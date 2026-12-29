@@ -102,25 +102,11 @@ impl TermScreenMirror {
     }
 
     /// Returns total lines retained across scrollback history and active screen rows.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "used by selection hooks wired by Wave 7B Integration Owner"
-        )
-    )]
     pub(crate) fn total_lines(&self) -> usize {
         self.lines.len()
     }
 
     /// Returns the decoded text of one absolute row (`0..total_lines()`).
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "used by selection hooks wired by Wave 7B Integration Owner"
-        )
-    )]
     pub(crate) fn line_at(&self, abs_row: usize) -> Option<&str> {
         self.lines.get(abs_row).map(String::as_str)
     }
@@ -149,13 +135,6 @@ impl TermScreenMirror {
     }
 
     /// Clears retained scrollback history while keeping active screen rows and style runs aligned.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "wired by Wave 7B Integration Owner via clear_active_scrollback"
-        )
-    )]
     pub(crate) fn clear_scrollback(&mut self) -> bool {
         let prefix = self.screen_start();
         let had_offset = !self.scroll_state.is_at_bottom();

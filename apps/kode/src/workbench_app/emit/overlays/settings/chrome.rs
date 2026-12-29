@@ -63,16 +63,20 @@ pub(super) fn breadcrumb(
             node.child(1),
             context.styles.shell.settings.breadcrumb_left,
             |writer| {
-                writer.text_styled(
-                    node.child(1).child(1),
-                    context.styles.text.muted,
-                    &tr(CATEGORY_KEYS[page.category()]),
-                );
-                writer.text_styled(node.child(1).child(2), context.styles.text.dim, ">");
+                let category_label = tr(CATEGORY_KEYS[page.category()]);
+                let page_label = tr(page.label_key());
+                if category_label != page_label {
+                    writer.text_styled(
+                        node.child(1).child(1),
+                        context.styles.text.muted,
+                        &category_label,
+                    );
+                    writer.text_styled(node.child(1).child(2), context.styles.text.dim, ">");
+                }
                 writer.text_styled(
                     node.child(1).child(3),
                     context.styles.shell.settings.breadcrumb_page,
-                    &tr(page.label_key()),
+                    &page_label,
                 );
             },
         );

@@ -9,7 +9,7 @@ use kpui::prelude::{NodeKey, Route, SemanticRole, SlotWriter, StyleId};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
 use super::folding_minimap::FoldRange;
-use super::helpers::{emit_minimap, emit_scrollbar};
+use super::helpers::emit_scrollbar;
 use crate::workbench_app::emit::common::RenderContext;
 
 /// Projects 1-based emission ranges from a full-document `FoldingMap` (single fold source).
@@ -80,7 +80,7 @@ pub(crate) fn emit_collapsed_pill(
     writer.end();
 }
 
-/// Emits optional clickable document-wide minimap and proportional overlay scrollbar beside editor lines.
+/// Emits the proportional overlay scrollbar beside editor lines.
 pub(super) fn emit_editor_chrome_strips(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -91,9 +91,6 @@ pub(super) fn emit_editor_chrome_strips(
         || context.view.editor_lines.is_empty()
     {
         return;
-    }
-    if context.shell.settings.minimap {
-        emit_minimap(writer, context, node.child(20));
     }
     let visible_lines = context.view.pane_heights.editor_visible_lines_with_row_height(
         context.viewport.height.0,
@@ -240,11 +237,6 @@ mod tests {
         assert_eq!(ranges[0].start_line, start);
         assert_eq!(ranges[0].end_line, end);
         assert!(ranges[0].collapsed);
-    }
-
-    #[test]
-    fn settings_default_disables_live_minimap() {
-        assert!(!crate::workbench_app::shell_state::SettingsState::default().minimap);
     }
 
     #[test]

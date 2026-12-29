@@ -17,13 +17,6 @@ pub(crate) struct TermPos {
 
 impl TermPos {
     /// Creates an absolute terminal grid coordinate.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "used by selection drag hooks wired by Wave 7B Integration Owner"
-        )
-    )]
     pub(crate) const fn new(row: usize, col: usize) -> Self {
         Self { row, col }
     }
@@ -50,10 +43,6 @@ impl TerminalSelection {
     }
 
     /// Begins a pointer drag selection at `pos`, requesting pointer capture.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-    )]
     pub(crate) fn begin_drag(&mut self, pos: TermPos) -> CaptureRequest {
         self.anchor = Some(pos);
         self.head = Some(pos);
@@ -63,10 +52,6 @@ impl TerminalSelection {
     }
 
     /// Advances the selection head while dragging; ignores stray moves after release.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-    )]
     pub(crate) fn update_drag(&mut self, pos: TermPos) -> CaptureRequest {
         if !self.dragging {
             return CaptureRequest::Keep;
@@ -77,10 +62,6 @@ impl TerminalSelection {
     }
 
     /// Finishes an active drag selection, clearing empty point clicks and releasing capture.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-    )]
     pub(crate) fn end_drag(&mut self, pos: TermPos) -> CaptureRequest {
         if !self.dragging {
             return CaptureRequest::Keep;
@@ -111,13 +92,6 @@ impl TerminalSelection {
     }
 
     /// Selects the entire retained scrollback and active screen buffer.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "wired by Wave 7B Integration Owner in popup menu host"
-        )
-    )]
     pub(crate) fn select_all(&mut self, mirror: &TermScreenMirror) -> bool {
         let total = mirror.total_lines();
         if total == 0 {
@@ -138,13 +112,6 @@ impl TerminalSelection {
     }
 
     /// Returns whether a non-empty selection range is currently active.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "used by active_selection wired by Wave 7B Integration Owner"
-        )
-    )]
     pub(crate) fn is_active(&self) -> bool {
         self.normalized_range().is_some()
     }
@@ -186,13 +153,6 @@ impl TerminalSelection {
     }
 
     /// Extracts the selected Unicode text from `mirror`, joining wrapped/multi-row spans with `\n`.
-    #[cfg_attr(
-        not(test),
-        allow(
-            dead_code,
-            reason = "wired by Wave 7B Integration Owner in clipboard copy"
-        )
-    )]
     pub(crate) fn selected_text(&self, mirror: &TermScreenMirror) -> Option<String> {
         let (start, end) = self.normalized_range()?;
         let total = mirror.total_lines();
@@ -278,10 +238,7 @@ pub(crate) fn byte_offset_to_cell_col(line: &str, byte_offset: usize) -> usize {
 
 /// Returns the strict monospace logical-pixel X coordinate for `byte_offset` in `line`,
 /// forcing exact `2.0 * cell_w` advance for wide CJK/fullwidth/emoji grapheme clusters.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "shared strict 2-col terminal coordinate helper")
-)]
+#[cfg(test)]
 #[must_use]
 pub(crate) fn terminal_col_x_px(line: &str, byte_offset: usize, cell_w: f32) -> f32 {
     let safe_w = if cell_w.is_finite() && cell_w > 0.0 {
@@ -293,13 +250,6 @@ pub(crate) fn terminal_col_x_px(line: &str, byte_offset: usize, cell_w: f32) -> 
 }
 
 /// Computes the total terminal cell column width of `line`.
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "used by select_all wired by Wave 7B Integration Owner"
-    )
-)]
 pub(crate) fn line_cell_width(line: &str) -> usize {
     let boundaries = compute_grapheme_boundaries(line);
     boundaries

@@ -28,13 +28,7 @@ pub(crate) struct ResolvedSpawnCwd {
 }
 
 /// Right-click context menu actions supported by the interactive terminal pane.
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "wired by Wave 7B Integration Owner in popup menu host"
-    )
-)]
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TerminalContextAction {
     Copy,
@@ -46,6 +40,7 @@ pub(crate) enum TerminalContextAction {
 }
 
 /// UI descriptor for one terminal context-menu item.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TerminalContextMenuItem {
     pub(crate) action: TerminalContextAction,
@@ -53,15 +48,8 @@ pub(crate) struct TerminalContextMenuItem {
     pub(crate) enabled: bool,
 }
 
-impl TerminalContextMenuItem {
-    /// Resolves the localized label for this descriptor using its Fluent `.ftl` key.
-    #[allow(dead_code, reason = "Consumed by popup menu host once wired")]
-    pub(crate) fn localized_label(&self) -> String {
-        tr(self.label)
-    }
-}
-
 /// Live terminal state flags controlling context-menu item enablement.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TerminalMenuState {
     pub(crate) has_selection: bool,
@@ -150,13 +138,7 @@ pub(crate) fn format_terminal_status(summaries: &[TerminalSessionSummary]) -> St
 }
 
 /// Builds the localized right-click context menu descriptor for the terminal pane.
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "wired by Wave 7B Integration Owner in popup menu host"
-    )
-)]
+#[cfg(test)]
 pub(crate) fn build_context_menu_items(state: TerminalMenuState) -> Vec<TerminalContextMenuItem> {
     vec![
         TerminalContextMenuItem {

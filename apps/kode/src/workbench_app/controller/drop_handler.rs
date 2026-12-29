@@ -21,7 +21,7 @@ pub(crate) enum DropPlan {
 /// Precedence matches VS Code / Winc: `.code-workspace` manifest -> directory -> deduplicated files.
 #[allow(
     dead_code,
-    reason = "Connected to host WM_DROPFILES delivery during Wave P7-2 integration"
+    reason = "External file-drop planner contract exercised by unit tests."
 )]
 pub(crate) fn plan_external_drop(paths: &[PathBuf]) -> DropPlan {
     if paths.is_empty() {

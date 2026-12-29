@@ -3,7 +3,7 @@
 
 //! Unified `560px` Floating Picker state machine across all 8 modes with zero-IO open and rollback.
 
-#![cfg_attr(not(test), allow(dead_code, reason = "Unified Picker state wired into input/messages during Wave F integration"))]
+#![cfg_attr(not(test), allow(dead_code, reason = "Floating Picker state helpers exercised by unit tests and picker routes."))]
 
 pub(crate) mod double_shift;
 pub(crate) mod esc_stack;

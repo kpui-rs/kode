@@ -287,7 +287,6 @@ impl OutputHub {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code, reason = "Reserved for Output toolbar read-only ring updates."))]
     fn ring_mut(&mut self, channel: OutputChannel) -> Option<&mut OutputRingBuffer> {
         match channel {
             OutputChannel::Git => None,

@@ -27,9 +27,10 @@ pub(crate) use crate::workbench_app::chrome::tokens::{
     FIND_DIALOG_DEFAULT_HEIGHT_PX, FIND_DIALOG_DEFAULT_WIDTH_PX, FIND_DIALOG_MIN_HEIGHT_PX,
     FIND_DIALOG_MIN_WIDTH_PX, FIND_DIALOG_RADIUS_PX,
     FIND_PREVIEW_SPLIT_RATIO as PREVIEW_SPLIT_RATIO,
-    FIND_REPLACE_CONFIRM_WIDTH_PX as REPLACE_CONFIRM_CARD_WIDTH_PX,
     FIND_RESULTS_SPLIT_RATIO as RESULTS_SPLIT_RATIO,
 };
+#[cfg(test)]
+pub(crate) use crate::workbench_app::chrome::tokens::FIND_REPLACE_CONFIRM_WIDTH_PX as REPLACE_CONFIRM_CARD_WIDTH_PX;
 /// Virtual tab suffix identifying an opened Search Editor snapshot.
 #[cfg_attr(
     not(test),

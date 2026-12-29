@@ -9,8 +9,14 @@ use std::thread;
 use super::*;
 
 #[test]
-fn minimap_defaults_to_disabled() {
-    assert!(!SettingsState::default().minimap);
+fn legacy_minimap_setting_in_jsonc_parses_without_error() {
+    let parsed = JsoncParser.parse("{\n  \"editor.minimap\": true,\n  \"editor.tabSize\": 2\n}\n");
+    let Ok(root) = parsed else {
+        panic!("expected legacy editor.minimap JSONC to parse");
+    };
+    let mut settings = SettingsState::default();
+    hydrate_from_json(&mut settings, &root);
+    assert_eq!(settings.tab_size, 2);
 }
 
 #[test]

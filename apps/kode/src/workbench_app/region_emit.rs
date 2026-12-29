@@ -199,7 +199,7 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
         }
         REGION_OVERLAY => {
             let overlay = inputs.controller.build_overlay_view(&params, None);
-            let terminal_menu_open = inputs.controller.terminal_slot().screen_view(1).menu_open;
+            let terminal_menu_open = inputs.controller.terminal_slot().is_menu_open();
             let picker_doc_meta = (shell.statusbar_picker
                 != emit::statusbar::pickers::StatusbarPickerState::default())
             .then(|| {

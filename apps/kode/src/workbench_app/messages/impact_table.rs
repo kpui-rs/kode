@@ -193,7 +193,6 @@ pub(super) fn static_message_mask(
         }
         M::SettingsToggleWordWrap
         | M::SettingsToggleLineNumbers
-        | M::SettingsToggleMinimap
         | M::SettingsTabSize(_)
         | M::SettingsSetShell(_)
         | M::SettingsSetConfirmClose(_)
@@ -234,7 +233,7 @@ fn static_w10_mask(msg: W10Msg) -> RegionMask {
         | W10Msg::RebaseMoveDown(_)
         | W10Msg::RebaseConfirm(_)
         | W10Msg::GutterPopupOp(_) => RegionMask::OVERLAY,
-        W10Msg::ToggleEditorFold(_) | W10Msg::MinimapJumpLine(_) => RegionMask::EDITOR,
+        W10Msg::ToggleEditorFold(_) => RegionMask::EDITOR,
         W10Msg::NodeWheel(_) => RegionMask::NONE,
         #[cfg(test)]
         W10Msg::OpenFindCard => RegionMask::EDITOR,

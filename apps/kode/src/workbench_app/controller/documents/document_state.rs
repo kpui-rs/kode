@@ -7,11 +7,6 @@
 //! may be closed, overwritten, reloaded, or offered as a conflict. `DocumentState::transition`
 //! encodes the one legal transition table so callers cannot invent ad-hoc rules.
 
-use kode_buffer::SavePhase;
-use kode_core::services::DocumentId;
-
-use super::super::KodeWorkbench;
-
 /// One observable document state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DocumentState {
@@ -106,43 +101,6 @@ impl DocumentState {
     )]
     pub(crate) const fn holds_unsaved_work(self) -> bool {
         matches!(self, Self::Dirty | Self::Saving | Self::SaveFailed)
-    }
-}
-
-impl KodeWorkbench {
-    /// Resolves the authoritative lifecycle state for `document_id`.
-    #[allow(
-        dead_code,
-        reason = "Lifecycle state is consumed by close/external tests and future UI badges."
-    )]
-    pub(crate) fn document_state(&self, document_id: DocumentId) -> Option<DocumentState> {
-        if self.w8.external_conflicts.contains_key(&document_id) {
-            return Some(DocumentState::ExternalModified);
-        }
-        let buffer = self.registry.document(document_id)?.buffer();
-        if matches!(
-            buffer.save_phase(),
-            SavePhase::Aborted | SavePhase::RecoveryRequired | SavePhase::Conflict
-        ) {
-            return Some(DocumentState::SaveFailed);
-        }
-        if matches!(
-            buffer.save_phase(),
-            SavePhase::Preparing
-                | SavePhase::Writing
-                | SavePhase::Validating
-                | SavePhase::Publishing
-                | SavePhase::Reconciling
-                | SavePhase::Adopting
-                | SavePhase::RemapPending
-        ) {
-            return Some(DocumentState::Saving);
-        }
-        Some(if buffer.is_dirty() {
-            DocumentState::Dirty
-        } else {
-            DocumentState::Clean
-        })
     }
 }
 

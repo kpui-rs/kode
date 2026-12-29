@@ -1,4 +1,4 @@
-# @author kongweiguang
+﻿# @author kongweiguang
 # Captures the 14 kode visual-baseline scenes in Dark and Light themes (28 PNGs),
 # verifies each scene through window-scoped UIA markers and pixels, compares runs,
 # and emits a side-by-side HTML report against real IDEA reference screenshots.
@@ -265,7 +265,7 @@ function New-IsolatedProfile {
   "workbench.theme": "$Polarity",
   "workbench.locale": "en-US",
   "workbench.followSystemTheme": false,
-  "editor.fontSize": 13,
+  "editor.fontSize": 14,
   "editor.tabSize": 4,
   "editor.wordWrap": false,
   "editor.lineNumbers": true,

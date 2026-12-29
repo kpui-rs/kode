@@ -131,10 +131,6 @@ const LIGHT_BG_RGB: [[u8; 3]; TERMINAL_ANSI_BG_SLOTS] = [
 ///
 /// Accepts `guard_contrast` as a callback so the theme layer never depends upward on
 /// `workbench_app::terminal::truecolor`.
-#[allow(
-    dead_code,
-    reason = "used by register_ansi_palette wired by Wave 7B Integration Owner"
-)]
 pub(crate) fn terminal_fg_colors(
     dark: bool,
     default_fg: Color,
@@ -173,10 +169,6 @@ pub(crate) fn terminal_fg_colors(
 }
 
 /// Builds theme-tuned translucent background highlight colors for all 16 ANSI slots.
-#[allow(
-    dead_code,
-    reason = "used by register_ansi_palette wired by Wave 7B Integration Owner"
-)]
 pub(crate) fn terminal_bg_colors(dark: bool) -> [Color; TERMINAL_ANSI_BG_SLOTS] {
     let (table, alpha) = if dark {
         (&DARK_BG_RGB, 210)

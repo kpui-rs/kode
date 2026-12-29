@@ -188,7 +188,6 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("view.settings", "cmd-view-settings", "cmd-cat-view", "settings preferences config", QuickOpenAction::Command(Command::ToggleSettings)),
     def("view.word_wrap", "cmd-view-word-wrap", "cmd-cat-editor", "word wrap line", QuickOpenAction::Command(Command::SettingsToggleWordWrap)),
     def("view.line_numbers", "cmd-view-line-numbers", "cmd-cat-editor", "line numbers gutter", QuickOpenAction::Command(Command::SettingsToggleLineNumbers)),
-    def("view.minimap", "cmd-view-minimap", "cmd-cat-editor", "minimap overview", QuickOpenAction::Command(Command::SettingsToggleMinimap)),
     def("view.auto_save", "cmd-view-auto-save", "cmd-cat-editor", "auto save", QuickOpenAction::Command(Command::SettingsToggleAutoSave)),
     def("view.font_inc", "cmd-view-font-inc", "cmd-cat-appearance", "font zoom in larger", QuickOpenAction::Command(Command::SettingsFontSizeInc)),
     def("view.font_dec", "cmd-view-font-dec", "cmd-cat-appearance", "font zoom out smaller", QuickOpenAction::Command(Command::SettingsFontSizeDec)),

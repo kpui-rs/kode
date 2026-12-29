@@ -1,5 +1,4 @@
 // @author kongweiguang
-#![allow(dead_code, reason = "Split-group API shared with Wave 10 divider drag")]
 #![deny(unsafe_code)]
 //! Single-ownership 2-pane editor group state, split planning, and bulk tab-close planners.
 //!
@@ -310,25 +309,6 @@ impl SplitLayoutState {
                 collapsed_secondary: collapsed,
             }
         }
-    }
-    /// Collapses Secondary into Primary while preserving view order and valid focus.
-    pub(crate) fn collapse_secondary_into_primary(&mut self) {
-        let sec_active = self.secondary.active_view.take();
-        for view_id in self.secondary.tab_order.drain(..) {
-            if !self.primary.contains(view_id) {
-                self.primary.tab_order.push(view_id);
-            }
-        }
-        let preferred = if self.active_group == EditorGroupId::Secondary {
-            sec_active.filter(|id| self.primary.contains(*id))
-        } else {
-            None
-        };
-        self.primary.active_view = preferred
-            .or(self.primary.active_view)
-            .or_else(|| self.primary.tab_order.first().copied());
-        self.split_active = false;
-        self.active_group = EditorGroupId::Primary;
     }
     /// Bulk planner: every tab in `group` except `view_id` (empty if `view_id` is absent).
     pub(crate) fn tabs_other_than(&self, group: EditorGroupId, view_id: ViewId) -> Vec<ViewId> {

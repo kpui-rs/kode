@@ -227,11 +227,11 @@ fn editing_back_to_the_baseline_clears_dirty_state() {
     std::fs::write(fixture.path(), "{}\n").unwrap_or_else(|error| panic!("write: {error}"));
     let mut session = fixture.session();
     session
-        .edit("editor.minimap", "true")
+        .edit("editor.wordWrap", "true")
         .unwrap_or_else(|error| panic!("edit: {error}"));
     assert!(session.is_dirty());
     session
-        .edit("editor.minimap", "false")
+        .edit("editor.wordWrap", "false")
         .unwrap_or_else(|error| panic!("edit: {error}"));
     assert!(!session.is_dirty());
     assert_eq!(

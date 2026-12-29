@@ -10,23 +10,6 @@ pub(crate) struct IndentGuide {
     pub(crate) active: bool,
 }
 
-/// Computes zero-based visual column positions for subtle vertical indent guides.
-///
-/// For a non-blank line indented by `N` visual columns with tab width `tab_spaces`,
-/// guides are placed at `0, tab_spaces, 2 * tab_spaces, ...` strictly less than `N`.
-#[cfg_attr(not(test), allow(dead_code, reason = "Wired once active-guide row emission connects in emit/editor.rs"))]
-#[must_use]
-pub(crate) fn indent_guide_columns(line: &str, tab_spaces: usize) -> Vec<usize> {
-    if tab_spaces == 0 {
-        return Vec::new();
-    }
-    let Some(visual_indent) = super::non_blank_indent(line, tab_spaces) else {
-        return Vec::new();
-    };
-    let levels = visual_indent / tab_spaces;
-    (0..levels).map(|level| level * tab_spaces).collect()
-}
-
 /// Computes active/inactive 1px indent guides for each row, spanning enclosed blank lines.
 #[must_use]
 pub(crate) fn compute_indent_guides(

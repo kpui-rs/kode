@@ -210,7 +210,7 @@ pub(crate) struct BreadcrumbDropdownState {
 impl BreadcrumbDropdownState {
     /// Returns the active monotonic generation token for validating async directory loads.
     #[cfg(test)]
-    #[allow(dead_code, reason = "Inspected by async race tests and future IO workers.")]
+    #[allow(dead_code, reason = "Inspected by async breadcrumb race unit tests.")]
     pub(crate) const fn dir_gen(&self) -> u64 {
         self.dir_gen
     }

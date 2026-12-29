@@ -16,10 +16,6 @@ const VK_V: u32 = 0x56;
 const INLINE_TEXT_LIMIT_BYTES: usize = 64 * 1024;
 
 /// Outcome of routing one normalized key-down press through the interactive terminal handler.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TerminalKeyOutcome {
     /// Key press does not map to a terminal shortcut or VT escape sequence.
@@ -43,10 +39,6 @@ pub(crate) const fn encode_key(virtual_key: u32, modifiers: u16) -> Option<&'sta
 ///
 /// Any keystroke written to the shell automatically snaps the active session's scrollback offset
 /// back to `0` so live output stays visible.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-)]
 pub(crate) fn handle_terminal_key(
     terminal: &mut TerminalSlot,
     virtual_key: u32,
@@ -97,10 +89,7 @@ pub(crate) fn send_text(terminal: &TerminalSlot, text: &str) -> Result<(), Strin
 }
 
 /// Sends committed UTF-8 text and snaps the active mirror back to live bottom immediately.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-)]
+#[cfg(test)]
 pub(crate) fn send_text_and_snap(terminal: &mut TerminalSlot, text: &str) -> Result<(), String> {
     let result = send_text(terminal, text);
     if !text.is_empty() {
@@ -115,10 +104,7 @@ pub(crate) fn paste_async(terminal: &TerminalSlot, text: String) {
 }
 
 /// Sends arbitrarily large paste payloads asynchronously and snaps to bottom immediately.
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "wired by Wave 7B Integration Owner in input.rs")
-)]
+#[cfg(test)]
 pub(crate) fn paste_async_and_snap(terminal: &mut TerminalSlot, text: String) {
     if !text.is_empty() {
         let _ = terminal.snap_active_to_bottom();

@@ -9,17 +9,7 @@
 //! `.updeng/docs/design/design-tokens.md` (zero scattered literals or visual exemptions).
 
 use kpui::prelude::Px;
-use kpui::style::tokens::{BaseTokens, FontScale, MotionScale, RadiusScale, SpacingScale};
-
-/// Returns the default Layer-1 foundational token bundle (`BaseTokens::default()`).
-#[allow(
-    dead_code,
-    reason = "Entry point for callers needing full Layer-1 token metadata"
-)]
-#[inline]
-pub(crate) fn base_tokens() -> BaseTokens {
-    BaseTokens::default()
-}
+use kpui::style::tokens::{FontScale, RadiusScale, SpacingScale};
 
 /// Returns the canonical seven-step spacing scale (`4 / 6 / 8 / 12 / 16 / 20 / 24` px).
 #[inline]
@@ -37,16 +27,6 @@ pub(crate) fn radii() -> RadiusScale {
 #[inline]
 pub(crate) fn font_scale() -> FontScale {
     FontScale::default()
-}
-
-/// Returns the canonical motion preset ladder (`micro / fast / normal / slow`).
-#[allow(
-    dead_code,
-    reason = "Shared motion helper matching the BaseTokens ladder"
-)]
-#[inline]
-pub(crate) fn motion() -> MotionScale {
-    MotionScale::default()
 }
 
 // --- Semantic sub-step spacing & radius tokens ---
@@ -257,11 +237,6 @@ pub(crate) const STATUS_PILL_PAD_X_PX: f32 = 6.0;
 pub(crate) const STATUS_PILL_HEIGHT_PX: f32 = STATUS_PILL_H;
 pub(crate) const STATUS_PAD_X_PX: f32 = 8.0;
 pub(crate) const STATUS_BREADCRUMB_GAP_PX: f32 = 22.0;
-#[allow(
-    dead_code,
-    reason = "Documented blueprint token referenced by breadcrumb styling"
-)]
-pub(crate) const STATUS_BREADCRUMB_CHEVRON_PX: f32 = 6.5;
 pub(crate) const STATUS_MIN_BREADCRUMB_W_PX: f32 = 64.0;
 
 // --- Overlay, popup, modal, picker, and terminal component metrics ---
@@ -298,10 +273,7 @@ pub(crate) const FIND_DIALOG_DEFAULT_WIDTH_PX: f32 = 760.0;
 pub(crate) const FIND_DIALOG_DEFAULT_HEIGHT_PX: f32 = 600.0;
 pub(crate) const FIND_DIALOG_MIN_WIDTH_PX: f32 = 520.0;
 pub(crate) const FIND_DIALOG_MIN_HEIGHT_PX: f32 = 360.0;
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "Shared geometry token for Replace All modal")
-)]
+#[cfg(test)]
 pub(crate) const FIND_REPLACE_CONFIRM_WIDTH_PX: f32 = 440.0;
 pub(crate) const FIND_DIALOG_RADIUS_PX: f32 = RADIUS_PANEL;
 pub(crate) const FIND_RESULTS_SPLIT_RATIO: f32 = 0.45;
@@ -317,17 +289,8 @@ pub(crate) const MODAL_DIALOG_BTN_H_PX: f32 = 28.0;
 
 pub(crate) const REBASE_DIALOG_W_PX: f32 = 640.0;
 pub(crate) const REBASE_DIALOG_H_PX: f32 = 460.0;
-#[allow(dead_code, reason = "Blueprint Push Preview modal dimension token")]
-pub(crate) const PUSH_PREVIEW_WIDTH_PX: f32 = 520.0;
-#[allow(dead_code, reason = "Blueprint Push Preview modal dimension token")]
-pub(crate) const PUSH_PREVIEW_MAX_HEIGHT_PX: f32 = 480.0;
 pub(crate) const TOAST_WIDTH_PX: f32 = 420.0;
 pub(crate) const NOTIFICATION_DRAWER_WIDTH_PX: f32 = RIGHT_DOCK;
-#[allow(
-    dead_code,
-    reason = "Used by full Keys table during Wave F integration"
-)]
-pub(crate) const KEYMAP_TABLE_ROW_H_PX: f32 = 28.0;
 pub(crate) const RECORDER_MODAL_W_PX: f32 = 380.0;
 
 pub(crate) const PICKER_WIDTH_PX: f32 = 560.0;
@@ -354,15 +317,8 @@ pub(crate) const HEADER_ROW2_HEIGHT_PX: f32 = 28.0;
 pub(crate) const MERGE_PANE_MIN_W_PX: f32 = 240.0;
 pub(crate) const MERGE_TRANSFER_RIBBON_W_PX: f32 = 48.0;
 pub(crate) const MERGE_FOOTER_HEIGHT_PX: f32 = 44.0;
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "Reserved blueprint blame gutter width token")
-)]
+#[cfg(test)]
 pub(crate) const GUTTER_BLAME_WIDTH_PX: f32 = 176.0;
-#[allow(dead_code, reason = "Reserved blueprint blame stripe width token")]
-pub(crate) const GUTTER_BLAME_STRIPE_PX: f32 = 3.0;
-#[allow(dead_code, reason = "Reserved blueprint inline EOL blame gap token")]
-pub(crate) const EOL_BLAME_GAP_PX: f32 = 24.0;
 pub(crate) const FIND_CARD_DEFAULT_W: f32 = 512.0;
 pub(crate) const FIND_CARD_NARROW_THRESHOLD: f32 = 540.0;
 pub(crate) const FIND_CARD_NARROW_MARGIN: f32 = 28.0;
@@ -380,56 +336,25 @@ pub(crate) const FIND_COUNTER_W: Px = Px(56.0);
 pub(crate) const GUTTER_POPUP_MIN_WIDTH_PX: f32 = 360.0;
 #[cfg(test)]
 pub(crate) const GUTTER_POPUP_MAX_WIDTH_PX: f32 = 540.0;
-#[allow(dead_code, reason = "Reserved blueprint gutter popup radius token")]
-pub(crate) const GUTTER_POPUP_RADIUS_PX: f32 = 10.0;
 pub(crate) const SPLIT_DIVIDER_WIDTH_PX: f32 = SPLITTER_LINE_PX;
 pub(crate) const TAB_MENU_WIDTH_PX: f32 = 236.0;
 pub(crate) const TAB_MENU_HEIGHT_PX: f32 = 412.0;
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "Reserved blueprint branch picker width token")
-)]
 pub(crate) const BRANCH_PICKER_MIN_WIDTH_PX: f32 = 260.0;
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "Reserved blueprint branch picker width token")
-)]
 pub(crate) const BRANCH_PICKER_MAX_WIDTH_PX: f32 = 420.0;
 pub(crate) const BRANCH_PICKER_MAX_HEIGHT_PX: f32 = 520.0;
-#[cfg_attr(
-    not(test),
-    allow(dead_code, reason = "Reserved blueprint branch picker radius token")
-)]
+#[cfg(test)]
 pub(crate) const BRANCH_PICKER_RADIUS_PX: f32 = 10.0;
 pub(crate) const BRANCH_ROW_HEIGHT_PX: f32 = LIST_ROW_HEIGHT_PX;
-#[allow(dead_code, reason = "Reserved blueprint remotes dialog width token")]
-pub(crate) const REMOTES_DIALOG_WIDTH_PX: f32 = 460.0;
-#[allow(dead_code, reason = "Reserved blueprint stash dialog width token")]
-pub(crate) const STASH_DIALOG_WIDTH_PX: f32 = 500.0;
-#[allow(dead_code, reason = "Reserved blueprint topbar pill height token")]
-pub(crate) const TOPBAR_PILL_HEIGHT_PX: f32 = 18.0;
-#[allow(dead_code, reason = "Reserved blueprint topbar pill radius token")]
-pub(crate) const TOPBAR_PILL_RADIUS_PX: f32 = RADIUS_ROW;
 pub(crate) const SCRIM_PAD_PX: f32 = 12.0;
 pub(crate) const COMPOSER_MIN_HEIGHT_PX: f32 = 52.0;
 pub(crate) const COMPOSER_MAX_HEIGHT_PX: f32 = 172.0;
 pub(crate) const COMPOSER_LINE_HEIGHT_PX: f32 = 20.0;
-#[allow(dead_code, reason = "Reserved blueprint commit drawer height token")]
-pub(crate) const DRAWER_MAX_HEIGHT_PX: f32 = 120.0;
-#[allow(dead_code, reason = "Reserved blueprint hover card width token")]
-pub(crate) const HOVER_CARD_WIDTH_PX: f32 = 280.0;
 pub(crate) const COMMIT_HEADER_OVERHEAD_PX: f32 = 180.0;
 pub(crate) const COMMIT_ROW_HEIGHT_PX: f32 = LIST_ROW_HEIGHT_PX;
 pub(crate) const INDENT_RAIL_WIDTH_PX: f32 = 1.0;
 pub(crate) const INDENT_SPACER_WIDTH_PX: f32 = 2.0;
 pub(crate) const OUTLINE_PROJECT_BOTTOM_DEFAULT_H_PX: f32 = 240.0;
-#[cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "Reserved blueprint outline split min-height token"
-    )
-)]
+#[cfg(test)]
 pub(crate) const OUTLINE_PROJECT_BOTTOM_MIN_H_PX: f32 = 72.0;
 pub(crate) const OUTLINE_ICON_PX: f32 = 14.0;
 pub(crate) const OUTLINE_HEADER_OVERHEAD_PX: f32 = 40.0;

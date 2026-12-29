@@ -116,7 +116,7 @@ impl SettingsCategory16 {
         match self {
             Self::General => "general language autosave session export import",
             Self::Appearance => "appearance theme kode-dark kode-light density scale ui",
-            Self::Editor => "editor font size family ligatures wrap tab line numbers minimap vim",
+            Self::Editor => "editor font size family ligatures wrap tab line numbers vim",
             Self::Files => "files exclude gitignore search outline follow cursor",
             Self::Markdown => "markdown preview split sync scroll typewriter toc",
             Self::Format => "format prettier rustfmt command on save",

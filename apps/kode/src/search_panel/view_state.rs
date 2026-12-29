@@ -2,7 +2,7 @@
 #![deny(unsafe_code)]
 #![allow(
     dead_code,
-    reason = "Wave 8 search panel view state methods are consumed once Integration Owner wires message routing"
+    reason = "B/E search panel view state methods exercised by unit tests; some routes not yet connected."
 )]
 
 //! Presentation state for grouped global search trees, glob filters, and replace confirmation.

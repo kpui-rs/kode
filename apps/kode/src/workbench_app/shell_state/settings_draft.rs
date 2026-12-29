@@ -355,7 +355,6 @@ fn same_preferences(a: &SettingsState, b: &SettingsState) -> bool {
         && a.tab_size == b.tab_size
         && a.word_wrap == b.word_wrap
         && a.line_numbers == b.line_numbers
-        && a.minimap == b.minimap
         && a.auto_save == b.auto_save
         && a.terminal_shell == b.terminal_shell
         && a.confirm_close == b.confirm_close

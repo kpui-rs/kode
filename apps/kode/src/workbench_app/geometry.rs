@@ -11,6 +11,7 @@ use kpui::prelude::{DevicePx, Point, Px, Rect, ScaleFactor, Size};
 #[cfg(test)]
 use kpui::types::WindowControlArea;
 
+#[cfg(test)]
 use crate::theme::metrics;
 #[cfg(test)]
 use crate::workbench_app::input::splitters::SplitterId;
@@ -18,10 +19,10 @@ use crate::workbench_app::input::splitters::SplitterId;
 use crate::workbench_app::layout_prefs::PersistedLayoutPrefs;
 
 /// Default initial window size in logical pixels.
-#[allow(dead_code, reason = "Canonical v5 constant shared with Wave C consumers")]
+#[cfg(test)]
 pub(crate) const DEFAULT_WINDOW: (f32, f32) = (metrics::DEFAULT_WINDOW_W, metrics::DEFAULT_WINDOW_H);
 /// Minimum allowed window size in logical pixels.
-#[allow(dead_code, reason = "Canonical v5 constant shared with Wave C consumers")]
+#[cfg(test)]
 pub(crate) const MIN_WINDOW: (f32, f32) = (metrics::MIN_WINDOW_W, metrics::MIN_WINDOW_H);
 /// Re-exported canonical v5 shell metrics from `crate::theme::metrics`.
 pub(crate) use crate::theme::metrics::{

@@ -312,7 +312,7 @@ pub(crate) fn encode_forward_request(req: &ForwardRequest) -> String {
 /// Decodes and validates a forwarding payload against expected `token` and `mode`.
 #[allow(
     dead_code,
-    reason = "Used by unit tests and live single-instance accept loop during Wave P7-2 integration"
+    reason = "Single-instance IPC decoder exercised by CLI unit tests."
 )]
 pub(crate) fn decode_forward_request(
     line: &str,
@@ -362,7 +362,7 @@ pub(crate) fn generate_instance_token() -> String {
 /// Binds a loopback listener and writes `<user_data_dir>/instance.json` for single-instance reuse.
 #[allow(
     dead_code,
-    reason = "Hooked into live host startup during Wave P7-2 integration"
+    reason = "Single-instance IPC listener contract exercised by CLI unit tests."
 )]
 pub(crate) fn bind_instance_listener(
     user_data_dir: &Path,
@@ -397,7 +397,7 @@ pub(crate) fn bind_instance_listener(
 /// Returns `Ok(true)` when the peer accepted the request (and waited for EOF if `req.wait`).
 #[allow(
     dead_code,
-    reason = "Hooked into live host startup during Wave P7-2 integration"
+    reason = "Single-instance IPC client contract exercised by CLI unit tests."
 )]
 pub(crate) fn try_forward_to_existing_instance(
     user_data_dir: &Path,

@@ -2,7 +2,7 @@
 #![deny(unsafe_code)]
 #![allow(
     dead_code,
-    reason = "Wave 8 global replace engine consumed by Integration Owner once controller/search_replace.rs is wired"
+    reason = "B/E global replace engine exercised by unit tests; controller dispatch not yet connected."
 )]
 
 //! Safe global replace engine with `(workspace_gen, file_id, content_hash)` revalidation,

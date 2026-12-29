@@ -8,12 +8,6 @@ use kpui::prelude::{BoundAction, NodeKey, Route, SlotWriter};
 use super::super::common::{RenderContext, spacer};
 use crate::workbench_app::picker::{KeyChordRecorderState, KeymapPreset};
 
-#[allow(
-    unused_imports,
-    reason = "Used by full Keys table during Wave F integration"
-)]
-pub(crate) use crate::workbench_app::chrome::tokens::KEYMAP_TABLE_ROW_H_PX;
-
 /// Canonical shortcut rows surfaced on the Settings `Keys` page with inline `Record` triggers.
 pub(crate) const RECORDABLE_SHORTCUT_IDS: &[&str] = &[
     "search.everywhere",
@@ -97,82 +91,6 @@ fn preset_action_for_override<'a>(
     matches
         .all(|binding| binding.action == action)
         .then_some(action)
-}
-
-/// Emits the preset-synced recordable shortcut rows inside the Settings `Keys` card.
-pub(crate) fn emit_shortcut_rows(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    parent: NodeKey,
-) {
-    let preset = context.shell.w6.keymap_preset;
-    let sc = |id: &str| -> String {
-        if let Some(ov) = context
-            .shell
-            .w6
-            .keymap_overrides
-            .iter()
-            .find(|b| b.action_id == id)
-        {
-            return ov.chord.clone();
-        }
-        crate::workbench_app::quick_open::commands_catalog::preset_shortcut_for_command(preset, id)
-    };
-    let rows = [
-        (
-            0_u64,
-            11_u64,
-            "common-settings-sc-everywhere",
-            "search.everywhere",
-        ),
-        (
-            1_u64,
-            12_u64,
-            "common-settings-sc-actions",
-            "quickopen.actions",
-        ),
-        (2_u64, 13_u64, "common-settings-sc-files", "quickopen.files"),
-        (
-            3_u64,
-            14_u64,
-            "common-settings-sc-settings",
-            "view.settings",
-        ),
-        (
-            4_u64,
-            15_u64,
-            "common-settings-sc-close-tab",
-            "file.close_tab",
-        ),
-    ];
-    for (rec_idx, child_id, label_key, cmd_id) in rows {
-        let chord = sc(cmd_id);
-        emit_recordable_shortcut_row(
-            writer,
-            context,
-            parent.child(child_id),
-            &crate::workbench_app::i18n::tr(label_key),
-            &chord,
-            cmd_id,
-            context.routes.w10.open_key_recorder.bind(rec_idx),
-            None,
-        );
-    }
-    let dock_pair = format!("{} / {}", sc("view.toggle_left_dock"), sc("git.log"));
-    super::settings::emit_info_row_pub(
-        writer,
-        context,
-        parent.child(18),
-        &crate::workbench_app::i18n::tr("common-settings-sc-docks"),
-        &dock_pair,
-    );
-    super::settings::emit_info_row_pub(
-        writer,
-        context,
-        parent.child(19),
-        &crate::workbench_app::i18n::tr("common-settings-sc-dismiss"),
-        "Esc",
-    );
 }
 
 /// Emits one keybinding row displaying the effective chord and a clickable `Record` button.

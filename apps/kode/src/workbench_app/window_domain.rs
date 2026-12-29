@@ -177,7 +177,7 @@ pub(crate) fn sync_window_backdrop(
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[allow(
     dead_code,
-    reason = "Multi-window tear-off host contract for Wave P7-3 UI integration pass"
+    reason = "Multi-window tear-off descriptor contract exercised by unit tests."
 )]
 pub(crate) struct TearOffTabRequest {
     pub(crate) source_view_id: u64,
@@ -208,7 +208,7 @@ impl TearOffTabRequest {
 #[derive(Clone, Debug, Default)]
 #[allow(
     dead_code,
-    reason = "Multi-window tear-off host contract for Wave P7-3 UI integration pass"
+    reason = "Multi-window tear-off registry contract exercised by unit tests."
 )]
 pub(crate) struct MultiWindowRegistry {
     next_window_id: u64,
@@ -217,7 +217,7 @@ pub(crate) struct MultiWindowRegistry {
 
 #[allow(
     dead_code,
-    reason = "Multi-window tear-off host contract for Wave P7-3 UI integration pass"
+    reason = "Multi-window tear-off registry methods exercised by unit tests."
 )]
 impl MultiWindowRegistry {
     /// Creates an empty registry anchored at window id `2` (`1` is the primary window).

@@ -95,7 +95,6 @@ pub(crate) struct SettingsState {
     pub(crate) tab_size: u8,
     pub(crate) word_wrap: bool,
     pub(crate) line_numbers: bool,
-    pub(crate) minimap: bool,
     pub(crate) auto_save: bool,
     pub(crate) terminal_shell: TerminalShellChoice,
     pub(crate) confirm_close: ConfirmCloseChoice,
@@ -130,7 +129,6 @@ impl Default for SettingsState {
             tab_size: 4,
             word_wrap: false,
             line_numbers: true,
-            minimap: false,
             auto_save: false,
             terminal_shell: if cfg!(windows) {
                 TerminalShellChoice::Pwsh
@@ -387,9 +385,7 @@ fn hydrate_from_json(settings: &mut SettingsState, root: &kode_core::workbench::
     if let Some(v) = root.get("editor.lineNumbers").and_then(|v| v.as_bool()) {
         settings.line_numbers = v;
     }
-    if let Some(v) = root.get("editor.minimap").and_then(|v| v.as_bool()) {
-        settings.minimap = v;
-    }
+    // Legacy "editor.minimap" keys in existing user configs are silently ignored.
     if let Some(v) = root.get("files.autoSave").and_then(|v| v.as_bool()) {
         settings.auto_save = v;
     }

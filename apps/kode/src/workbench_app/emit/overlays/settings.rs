@@ -3,48 +3,14 @@
 
 //! IDEA-style Settings tree, history header, scrollable pages, and fixed action footer.
 
-#[allow(
-    dead_code,
-    reason = "Retained legacy render helpers support existing settings integrations"
-)]
-mod backdrop_row;
 mod chrome;
-#[allow(
-    dead_code,
-    reason = "Retained legacy render helpers support existing settings integrations"
-)]
-mod editor_extra_rows;
 mod font_family;
 pub(crate) mod keymap_recorder_modal;
 pub(crate) mod keymap_reserved;
 mod numeric_field;
 mod pages_editor;
-#[allow(
-    dead_code,
-    reason = "Retained legacy render helpers support existing settings integrations"
-)]
-mod pages_extra;
-#[allow(
-    dead_code,
-    reason = "Retained legacy render helpers support existing settings integrations"
-)]
-mod pages_general;
 mod pages_idea;
-#[allow(
-    dead_code,
-    reason = "Retained legacy render helpers support existing settings integrations"
-)]
-mod pages_legacy_terminal;
-#[allow(
-    dead_code,
-    reason = "Retained legacy render helpers support existing settings integrations"
-)]
-mod pages_services;
 mod pages_services_idea;
-#[allow(
-    dead_code,
-    reason = "Legacy settings provenance remains available to integrations"
-)]
 pub(crate) mod provenance;
 #[cfg(test)]
 mod redesign_tests;
@@ -72,17 +38,6 @@ use crate::workbench_app::messages::{
     Command,
     settings_h3::{SettingsH3Action, settings_draft as actions},
 };
-
-/// Exposes the shared key/value row to the sibling shortcut viewer.
-pub(super) fn emit_info_row_pub(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    label: &str,
-    value: &str,
-) {
-    widgets::info_row(writer, context, node, label, value);
-}
 
 /// Presents one bounded modal with a fixed footer and a tree-and-content body.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -167,8 +122,13 @@ fn sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) 
                     .as_ref()
                     .is_none_or(|session| session.navigation.expanded[category]);
             let root = node.child(200 + category as u64);
-            tree_category(writer, context, root, category, pages[0], expanded);
-            if expanded && category != 1 {
+            let display = if pages.len() == 1 {
+                CategoryDisplay::Leaf
+            } else {
+                CategoryDisplay::Branch { expanded }
+            };
+            tree_category(writer, context, root, category, pages[0], display);
+            if matches!(display, CategoryDisplay::Branch { expanded: true }) {
                 for page in pages {
                     tree_page(
                         writer,
@@ -190,6 +150,13 @@ fn sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) 
     });
 }
 
+/// Distinguishes single-page leaf categories from expandable multi-page branches.
+#[derive(Clone, Copy)]
+enum CategoryDisplay {
+    Leaf,
+    Branch { expanded: bool },
+}
+
 /// Category selection and chevron expansion are independent actions with stable identities.
 fn tree_category(
     writer: &mut SlotWriter,
@@ -197,10 +164,12 @@ fn tree_category(
     node: NodeKey,
     category: usize,
     page: SettingsPageId,
-    expanded: bool,
+    display: CategoryDisplay,
 ) {
+    let is_leaf = matches!(display, CategoryDisplay::Leaf);
+    let expanded = matches!(display, CategoryDisplay::Branch { expanded: true });
     let label = tr(CATEGORY_KEYS[category]);
-    let style = if category == 1 && current_page(context).category() == category {
+    let style = if is_leaf && current_page(context) == page {
         context.styles.shell.settings.nav_item_active
     } else {
         context.styles.shell.settings.nav_item
@@ -213,7 +182,7 @@ fn tree_category(
         route(context, actions::SELECT_PAGE | page as u64)
     });
     writer.a11y(SemanticRole::ListItem, &label);
-    if category != 1 {
+    if !is_leaf {
         let chevron = node.child(1);
         writer.begin_container(chevron, context.styles.shell.settings.header_group);
         writer.on_click(route(context, actions::TOGGLE_CATEGORY | category as u64));

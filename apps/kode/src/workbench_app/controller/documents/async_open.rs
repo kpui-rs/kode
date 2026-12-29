@@ -28,25 +28,10 @@ impl KodeWorkbench {
             .is_some_and(|view| self.w8.loading_opens.contains_key(&view))
     }
 
-    /// Returns whether `view` is a loading placeholder (used by projection/tests).
-    #[allow(
-        dead_code,
-        reason = "Queried by unit tests and future tab projection badges."
-    )]
+    /// Returns whether `view` is a loading placeholder (used by tests).
+    #[cfg(test)]
     pub(crate) fn is_view_loading_open(&self, view: ViewId) -> bool {
         self.w8.loading_opens.contains_key(&view)
-    }
-
-    /// Returns the display label for a loading placeholder tab, if any.
-    #[allow(
-        dead_code,
-        reason = "Consumed by unit tests and future loading-tab labels."
-    )]
-    pub(crate) fn loading_open_label(&self, view: ViewId) -> Option<&str> {
-        self.w8
-            .loading_opens
-            .get(&view)
-            .map(|open| open.display_name.as_str())
     }
 
     /// Returns whether a file should go through the async open path.

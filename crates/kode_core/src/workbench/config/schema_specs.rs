@@ -123,16 +123,6 @@ pub const BUILTIN_SETTING_SPECS: &[SettingSpec] = &[
         tier_policy: SettingTierPolicy::WorkspaceAllowed,
     },
     SettingSpec {
-        key: "editor.minimap",
-        category: SettingsCategory16::Editor,
-        title_key: "settings.editor.minimap",
-        desc_key: "settings.editor.minimap.desc",
-        keywords: "minimap overview scrollbar",
-        kind: SettingKind::Bool,
-        default: SettingDefault::Bool(true),
-        tier_policy: SettingTierPolicy::WorkspaceAllowed,
-    },
-    SettingSpec {
         key: "search.respectIgnoreFiles",
         category: SettingsCategory16::Files,
         title_key: "settings.files.respect-ignore",

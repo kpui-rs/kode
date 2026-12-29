@@ -63,9 +63,6 @@ pub(crate) fn reduce_field(state: &mut WorkbenchState, message: WorkbenchMsg) {
         WorkbenchMsg::SettingsToggleLineNumbers => {
             Some(("editor.lineNumbers", (!current.line_numbers).to_string()))
         }
-        WorkbenchMsg::SettingsToggleMinimap => {
-            Some(("editor.minimap", (!current.minimap).to_string()))
-        }
         WorkbenchMsg::SettingsToggleAutoSave => {
             Some(("files.autoSave", (!current.auto_save).to_string()))
         }

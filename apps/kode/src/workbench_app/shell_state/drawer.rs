@@ -22,7 +22,7 @@ pub(crate) enum DrawerMode {
     Split,
     #[allow(
         dead_code,
-        reason = "Retained as variant for exhaustiveness until Wave D/C3 callers finish migrating"
+        reason = "Retired layout mode variant kept for exhaustive match compatibility"
     )]
     FullBody,
 }

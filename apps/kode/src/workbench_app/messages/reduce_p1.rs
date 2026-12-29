@@ -16,7 +16,6 @@ pub(super) fn try_reduce_p1(
             &message,
             WorkbenchMsg::SettingsToggleWordWrap
                 | WorkbenchMsg::SettingsToggleLineNumbers
-                | WorkbenchMsg::SettingsToggleMinimap
                 | WorkbenchMsg::SettingsToggleAutoSave
                 | WorkbenchMsg::SettingsFontSizeDec
                 | WorkbenchMsg::SettingsFontSizeInc
@@ -47,7 +46,6 @@ pub(super) fn try_reduce_p1(
         WorkbenchMsg::Feedback(msg) => super::feedback::reduce_feedback(state, msg).map(|()| None),
         msg @ (WorkbenchMsg::SettingsToggleWordWrap
         | WorkbenchMsg::SettingsToggleLineNumbers
-        | WorkbenchMsg::SettingsToggleMinimap
         | WorkbenchMsg::SettingsToggleAutoSave
         | WorkbenchMsg::SettingsFontSizeDec
         | WorkbenchMsg::SettingsFontSizeInc
@@ -84,9 +82,6 @@ fn reduce_editor_settings(state: &mut WorkbenchState, message: WorkbenchMsg) -> 
         }
         WorkbenchMsg::SettingsToggleLineNumbers => {
             toggle_jsonc(state, "editor.lineNumbers", |s| &mut s.line_numbers)
-        }
-        WorkbenchMsg::SettingsToggleMinimap => {
-            toggle_jsonc(state, "editor.minimap", |s| &mut s.minimap)
         }
         WorkbenchMsg::SettingsToggleAutoSave => {
             toggle_jsonc(state, "files.autoSave", |s| &mut s.auto_save)
@@ -350,7 +345,6 @@ fn toggle_jsonc(
     match key {
         "editor.wordWrap" => settings.word_wrap = next,
         "editor.lineNumbers" => settings.line_numbers = next,
-        "editor.minimap" => settings.minimap = next,
         "files.autoSave" => settings.auto_save = next,
         "search.respectIgnoreFiles" => settings.respect_ignore_rules = next,
         "git.autoRefresh" => settings.git_auto_refresh = next,

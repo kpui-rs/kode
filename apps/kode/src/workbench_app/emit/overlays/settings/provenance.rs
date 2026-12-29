@@ -22,7 +22,6 @@ use crate::workbench_app::messages::settings_h3::SettingsH3Action;
 pub(crate) const RESETTABLE_SETTING_KEYS: &[&str] = &[
     "workbench.theme",
     "workbench.followSystemTheme",
-    "editor.minimap",
     "workbench.density",
     "workbench.iconTheme",
     "render.backend",
