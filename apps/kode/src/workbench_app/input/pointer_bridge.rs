@@ -392,6 +392,7 @@ fn handle_pointer_moved(
     capture: &mut CaptureRequest,
 ) -> bool {
     state.shell.w6.last_pointer_pos = Some(position);
+    wheel_route::sync_settings_dropdown_rects(state, ctx);
     super::wheel::track_hover_region_from_ctx(state, ctx, position);
     session::update_tab_width_lock_on_move(state, ctx, position);
     if wheel_route::update_explorer_drag_move(state, bridge, position) { return true; }
@@ -403,10 +404,7 @@ fn handle_pointer_moved(
         if let Some((row_idx, col, visible_rows)) = resolve_terminal_hit(state, ctx, position)
             && let Ok(mut controller) = state.controller.try_borrow_mut()
         {
-            *capture =
-                controller
-                    .terminal_slot_mut()
-                    .update_selection_drag(row_idx, col, visible_rows);
+            *capture = controller.terminal_slot_mut().update_selection_drag(row_idx, col, visible_rows);
         }
         return true;
     }

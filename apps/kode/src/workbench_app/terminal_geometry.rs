@@ -62,7 +62,10 @@ pub(crate) fn sync_terminal_geometry(
     let heights = controller.pane_heights();
     let term_rows = heights.terminal_visible_rows(viewport.height.0, drawer, diff_toolbar, area);
     if term_rows > 0 {
-        let metrics = TextMetrics::for_font_size(f32::from(shell.settings.font_size));
+        let metrics = TextMetrics::for_font_size_at_scale(
+            f32::from(shell.settings.font_size),
+            shell.scale_factor as f32,
+        );
         let fallback_w = terminal_layout_fallback_width(area, viewport.width.0);
         let content_w = heights
             .terminal_content_w_px

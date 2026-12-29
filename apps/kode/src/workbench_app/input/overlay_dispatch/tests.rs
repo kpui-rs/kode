@@ -183,16 +183,18 @@ fn baseline_wheel_moves_underlying_panes(state: &mut WorkbenchState) {
 fn settings_pane_wheel_isolated_and_esc_cancels_only_settings() {
     let (mut state, dir) = state_with_200_lines_and_rows("settings");
     baseline_wheel_moves_underlying_panes(&mut state);
+    state.shell.viewport_width = 480.0;
+    state.shell.viewport_height = 360.0;
     crate::workbench_app::messages::settings_h3::settings_draft::open(&mut state);
     state.shell.open_popup = Some(PopupKind::Menu);
     assert_eq!(resolve_topmost(&state), Some(TopmostOverlay::Settings));
 
-    state.shell.w6.last_pointer_pos = Some(Point::new(Px(500.0), Px(400.0)));
+    state.shell.w6.last_pointer_pos = Some(Point::new(Px(320.0), Px(200.0)));
     assert_wheel_isolated(&mut state, -120.0);
     assert_eq!(state.shell.w6.settings_body_scroll, 3);
     assert_eq!(state.shell.w6.settings_tree_scroll, 0);
 
-    state.shell.w6.last_pointer_pos = Some(Point::new(Px(160.0), Px(400.0)));
+    state.shell.w6.last_pointer_pos = Some(Point::new(Px(100.0), Px(200.0)));
     assert_wheel_isolated(&mut state, -120.0);
     assert_eq!(state.shell.w6.settings_tree_scroll, 3);
     assert_eq!(state.shell.w6.settings_body_scroll, 3);

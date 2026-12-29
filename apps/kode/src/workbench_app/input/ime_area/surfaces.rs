@@ -300,9 +300,11 @@ pub(super) fn terminal_caret_area(state: &WorkbenchState, ctx: &EventCtx<'_>) ->
             return Some(rect);
         }
         if let Some(row_rect) = ctx.node_bounds(row_key) {
-            let cell_w =
-                TextMetrics::for_font_size(f32::from(state.shell.settings.font_size.max(8)))
-                    .cell_width_px();
+            let cell_w = TextMetrics::for_font_size_at_scale(
+                f32::from(state.shell.settings.font_size.max(8)),
+                state.shell.scale_factor as f32,
+            )
+            .cell_width_px();
             let x = row_rect.origin.x.0 + (col as f32) * cell_w;
             return Some(Rect::from_xywh(
                 x,

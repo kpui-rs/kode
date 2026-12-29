@@ -108,6 +108,33 @@ pub(super) fn poll_explorer_drag_idle(state: &mut WorkbenchState, ctx: &EventCtx
     .is_some()
 }
 
+/// Syncs live committed trigger bounds for Settings dropdowns so menus anchor with zero drift.
+pub(super) fn sync_settings_dropdown_rects(state: &WorkbenchState, ctx: &EventCtx<'_>) {
+    use crate::workbench_app::emit::overlays::settings::dropdown::{
+        SettingsDropdownId, clear_committed_trigger_rects, record_committed_trigger_rect,
+    };
+    if !state.shell.settings_open {
+        clear_committed_trigger_rects();
+        return;
+    }
+    const ALL: [SettingsDropdownId; 9] = [
+        SettingsDropdownId::UiZoom,
+        SettingsDropdownId::UiFontSize,
+        SettingsDropdownId::UiLanguage,
+        SettingsDropdownId::RenderWhitespace,
+        SettingsDropdownId::CursorStyle,
+        SettingsDropdownId::EditorFontFamily,
+        SettingsDropdownId::TerminalShell,
+        SettingsDropdownId::TerminalCloseConfirm,
+        SettingsDropdownId::KeymapPreset,
+    ];
+    for id in ALL {
+        if let Some(rect) = ctx.node_bounds(kpui::prelude::LocalNodeKey::semantic(id.trigger_node_key())) {
+            record_committed_trigger_rect(id, rect);
+        }
+    }
+}
+
 /// Routes a primary press across all split panes when split mode is active.
 pub(super) fn try_handle_split_pane_down(
     state: &mut WorkbenchState,

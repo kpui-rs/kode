@@ -3,8 +3,7 @@
 
 //! Stages keymap edits inside the same transaction as the Settings form.
 
-#[path = "../input/keymap.rs"]
-pub(crate) mod keymap_resolver;
+pub(crate) use crate::workbench_app::input::keymap as keymap_resolver;
 
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::messages::chrome_layout::W10Msg;

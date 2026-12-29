@@ -380,6 +380,9 @@ pub(crate) fn route_global_key(
     if let Some(handled) = super::tabs::handle_tab_key_down(state, virtual_key, exact) {
         return handled;
     }
+    if let Some(handled) = try_dispatch_live_keymap(state, virtual_key, exact) {
+        return handled;
+    }
     if let Some(mode) =
         super::dialog_events::match_global_quick_open_shortcut(state, virtual_key, modifiers)
     {
@@ -436,4 +439,61 @@ pub(super) fn route_terminal_key(state: &mut WorkbenchState, virtual_key: u32, e
         return handled;
     }
     super::editor::route_terminal_key(state, virtual_key, exact)
+}
+
+/// Dispatches non-default keymap presets and custom user overrides live during routing.
+fn try_dispatch_live_keymap(state: &mut WorkbenchState, virtual_key: u32, exact: u16) -> Option<bool> {
+    use super::keymap::{FocusScope, ResolvedKeyAction, resolve_key_event};
+    use crate::workbench_app::picker::KeymapPreset;
+    let preset = state.shell.w6.keymap_preset;
+    let overrides = &state.shell.w6.keymap_overrides;
+    if preset == KeymapPreset::IntelliJIdea && overrides.is_empty() {
+        return None;
+    }
+    let scope = match state.shell.active_input {
+        ActiveInput::Terminal => FocusScope::Terminal,
+        ActiveInput::EditorFind => FocusScope::FindWidget,
+        ActiveInput::Commit => FocusScope::Commit,
+        ActiveInput::GitLogFilter => FocusScope::GitLog,
+        _ if state.shell.w6.explorer_tree_focused => FocusScope::Project,
+        _ => FocusScope::Editor,
+    };
+    let action = resolve_key_event(preset, overrides, scope, virtual_key, exact)?;
+    match action {
+        ResolvedKeyAction::QuickOpen(mode) => {
+            crate::workbench_app::messages::search_quick_open::open_quick_open(state, mode);
+            Some(true)
+        }
+        ResolvedKeyAction::ToggleLeftDock => {
+            state.shell.toggle_panel(PanelId::Project);
+            Some(true)
+        }
+        ResolvedKeyAction::ToggleRightDock => {
+            state.shell.toggle_panel(PanelId::Outline);
+            Some(true)
+        }
+        ResolvedKeyAction::ToggleBottomDock => {
+            state.shell.toggle_panel(PanelId::Terminal);
+            Some(true)
+        }
+        ResolvedKeyAction::FormatDocument => {
+            Some(super::diff_lsp_events::handle_format_document(state))
+        }
+        ResolvedKeyAction::Rename => Some(super::diff_lsp_events::handle_rename_preview(state)),
+        ResolvedKeyAction::GotoDefinition => {
+            Some(super::diff_lsp_events::handle_go_to_definition(state))
+        }
+        ResolvedKeyAction::FindReferences => {
+            Some(super::diff_lsp_events::handle_find_references(state))
+        }
+        ResolvedKeyAction::Save => {
+            if let Ok(mut c) = state.controller.try_borrow_mut()
+                && let Err(err) = c.execute_command("kode.save")
+            {
+                state.shell.notice = Some(err);
+            }
+            Some(true)
+        }
+        _ => None,
+    }
 }

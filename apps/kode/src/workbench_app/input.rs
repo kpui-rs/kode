@@ -22,6 +22,7 @@ mod filter;
 pub(crate) mod focus;
 mod idea_shortcuts;
 pub(crate) mod ime;
+pub(crate) mod keymap;
 mod ime_area;
 pub(crate) mod invalidation;
 mod lsp_local;

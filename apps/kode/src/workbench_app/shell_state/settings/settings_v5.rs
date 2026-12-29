@@ -9,7 +9,7 @@ use kode_core::workbench::{
 };
 
 /// Discrete UI zoom percentages offered in Settings -> Appearance.
-pub(crate) const UI_ZOOM_PRESETS: [u8; 6] = [75, 90, 100, 110, 125, 150];
+pub(crate) const UI_ZOOM_PRESETS: [u8; 8] = [75, 90, 100, 110, 125, 150, 175, 200];
 /// Discrete UI font sizes (px) offered in Settings -> Appearance.
 pub(crate) const UI_FONT_SIZE_PRESETS: [u8; 5] = [12, 13, 14, 15, 16];
 /// Default workbench UI font size (px), matching `FontScale::default().base()`.

@@ -79,12 +79,19 @@ impl TextMetrics {
     /// rows share one vertical pitch for the same configured size.
     #[must_use]
     pub(crate) fn for_font_size(font_size_px: f32) -> Self {
+        Self::for_font_size_at_scale(font_size_px, 1.0)
+    }
+
+    /// Returns metrics for a live font size measured at the caller's real `scale_factor`.
+    #[must_use]
+    pub(crate) fn for_font_size_at_scale(font_size_px: f32, dpi_scale: f32) -> Self {
         let size = sanitize_positive(font_size_px, crate::theme::metrics::CODE_FONT);
-        let cell = super::mono_cell_width_px(size);
+        let scale = sanitize_scale(dpi_scale);
+        let cell = super::mono_cell_width_px_at_scale(size, f64::from(scale));
         Self::new(
             cell,
             crate::theme::metrics::code_line_height_px(size),
-            1.0,
+            scale,
             typography::current().generation(),
         )
     }

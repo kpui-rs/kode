@@ -88,6 +88,7 @@ fn measure_ui_glyph_native(_sample: &str, _em_size_px: f32) -> Option<f32> {
 /// Thread-local fast cache eliminating per-call `String` allocations and double `Mutex` locks.
 #[derive(Default)]
 struct ThreadAdvanceCache {
+    font_gen: u64,
     mono_cells: Vec<(u32, u32, f32)>,
     ui_ascii: Option<(u32, f32)>,
     ui_cjk: Option<(u32, f32)>,
@@ -132,8 +133,17 @@ pub(crate) fn cell_width_px_at_scale(font_size_px: f32, scale: f64) -> f32 {
         1.0
     };
     let (_, scale_key) = quantize_q4(clamped_scale as f32, 1.0, 0.5, 4.0);
+    let font_gen = crate::workbench_app::typography::current().generation();
     if let Some(hit) = THREAD_ADVANCE_CACHE.with(|cell| {
-        cell.borrow()
+        let mut local = cell.borrow_mut();
+        if local.font_gen != font_gen {
+            local.font_gen = font_gen;
+            local.mono_cells.clear();
+            local.ui_ascii = None;
+            local.ui_cjk = None;
+            return None;
+        }
+        local
             .mono_cells
             .iter()
             .find(|&&(s, sc, _)| s == size_key && sc == scale_key)

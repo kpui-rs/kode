@@ -101,10 +101,6 @@ pub(crate) fn resolve_chord(
 }
 
 /// Converts a Win32 key-down event into a canonical chord string and resolves it.
-#[allow(
-    dead_code,
-    reason = "Gate 4 input/routing.rs hook calls resolve_key_event for live Win32 chord dispatch"
-)]
 #[must_use]
 pub(crate) fn resolve_key_event(
     preset: KeymapPreset,
@@ -118,10 +114,6 @@ pub(crate) fn resolve_key_event(
 }
 
 /// Maps a Win32 virtual key and modifier bitmask to canonical chord text.
-#[allow(
-    dead_code,
-    reason = "Gate 4 input/routing.rs hook calls format_win32_chord via resolve_key_event"
-)]
 #[must_use]
 pub(crate) fn format_win32_chord(virtual_key: u32, modifiers: u16) -> Option<String> {
     if matches!(virtual_key, 0x10..=0x12 | 0xA0..=0xA5 | 0x5B | 0x5C) {

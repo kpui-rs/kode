@@ -7,7 +7,7 @@ use super::dropdown::{SettingsDropdownId, emit_trigger};
 use super::pages_idea::toggle;
 use super::widgets::{SwitchState, info_row, pill_switch, section_card, setting_row};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
-use crate::workbench_app::i18n::{app_locale, tr};
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::messages::settings_h3::settings_draft as draft_actions;
 use crate::workbench_app::shell_state;
@@ -44,23 +44,14 @@ pub(super) fn git(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
                 s.respect_ignore_rules,
                 command_action(context, Command::SettingsToggleIgnoreRules),
             );
-            let is_zh = app_locale() == kode_core::i18n::LocaleId::ZhCn;
-            let hooks_title = if is_zh {
-                "允许运行仓库 Git 钩子"
-            } else {
-                "Allow Repository Hooks"
-            };
-            let hooks_desc = if is_zh {
-                "提交时允许执行 .git/hooks 脚本（git.allowRepositoryHooks）。"
-            } else {
-                "Allow running .git/hooks scripts on commit (git.allowRepositoryHooks)."
-            };
+            let hooks_title = tr("settings-git-hooks-title");
+            let hooks_desc = tr("settings-git-hooks-desc");
             setting_row(
                 writer,
                 context,
                 node.child(13),
-                hooks_title,
-                hooks_desc,
+                &hooks_title,
+                &hooks_desc,
                 |writer| {
                     pill_switch(
                         writer,
