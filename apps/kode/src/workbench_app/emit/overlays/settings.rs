@@ -9,6 +9,7 @@ mod font_family;
 pub(crate) mod keymap_recorder_modal;
 pub(crate) mod keymap_reserved;
 mod numeric_field;
+mod pages_appearance;
 mod pages_editor;
 mod pages_idea;
 mod pages_services_idea;
@@ -220,7 +221,7 @@ fn tree_category(
         context.styles.shell.settings.nav_item
     };
     writer.begin_container(node, style);
-    let legacy = [0, 3, 1, 5, 6, 2, 7][category];
+    let legacy = [0, 3, 1, 8, 5, 6, 2, 7][category];
     writer.on_click(if SettingsPageId::from_legacy(legacy) == page {
         command_action(context, Command::SettingsCategory(legacy))
     } else {

@@ -41,6 +41,7 @@ pub(crate) enum SettingsH3Action {
     SetCursorStyle(u8),
     SetUiZoom(u8),
     SetUiFontSize(u8),
+    SetAppearanceMode(u8),
 }
 
 impl SettingsH3Action {
@@ -70,6 +71,7 @@ impl SettingsH3Action {
             Self::SetCursorStyle(idx) => 0x1510 | (idx as u64),
             Self::SetUiZoom(idx) => 0x1600 | (idx as u64),
             Self::SetUiFontSize(idx) => 0x1610 | (idx as u64),
+            Self::SetAppearanceMode(idx) => 0x1700 | (idx as u64),
         }
     }
 
@@ -101,6 +103,7 @@ impl SettingsH3Action {
             0x1500 if val >= 0x10 && val <= 0x12 => Some(Self::SetCursorStyle(val - 0x10)),
             0x1600 if val < 8 => Some(Self::SetUiZoom(val)),
             0x1600 if val >= 0x10 && val < 0x15 => Some(Self::SetUiFontSize(val - 0x10)),
+            0x1700 if val < 3 => Some(Self::SetAppearanceMode(val)),
             _ => None,
         }
     }
@@ -143,6 +146,9 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         SettingsH3Action::SetCursorStyle(idx) => super::settings_h3_editor::apply_cursor_style(state, idx),
         SettingsH3Action::SetUiZoom(idx) => super::settings_h3_editor::apply_ui_zoom(state, idx),
         SettingsH3Action::SetUiFontSize(idx) => super::settings_h3_editor::apply_ui_font_size(state, idx),
+        SettingsH3Action::SetAppearanceMode(idx) => {
+            crate::workbench_app::theme::system_theme::apply_appearance_mode(state, idx)
+        }
         SettingsH3Action::SetLocale(idx) => {
             let locale = if idx == 1 {
                 kode_core::i18n::LocaleId::EnUs

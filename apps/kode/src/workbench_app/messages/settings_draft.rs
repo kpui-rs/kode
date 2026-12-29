@@ -72,6 +72,8 @@ pub(crate) fn cancel(state: &mut WorkbenchState) {
         state.shell.settings.theme = session.persisted_baseline.theme;
         state.shell.settings.v5.selected_theme_id =
             session.persisted_baseline.v5.selected_theme_id.clone();
+        state.shell.settings.v5.follow_system_theme =
+            session.persisted_baseline.v5.follow_system_theme;
         crate::workbench_app::i18n::set_app_locale(session.applied_locale);
         crate::workbench_app::typography::install_from_config(
             &session.persisted_baseline.v5.font_config,

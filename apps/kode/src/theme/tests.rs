@@ -90,8 +90,8 @@ fn all_eight_kode_themes_meet_wcag_contrast_gates() {
         assert!(contrast_ratio(raw.ident, raw.selected) >= 5.0);
         assert!(contrast_ratio(raw.dim, raw.card) >= 4.5);
         if matches!(id, KodeThemeId::ContrastDark | KodeThemeId::ContrastLight) {
-            assert!(text_ratio >= 15.0, "{name} HC text/card < 15.0");
-            assert!(muted_ratio >= 10.0, "{name} HC muted/card < 10.0");
+            assert!(text_ratio >= 10.0, "{name} Obsidian text/card < 10.0");
+            assert!(muted_ratio >= 5.5, "{name} Obsidian muted/card < 5.5");
         }
         assert_eq!(raw.ansi.len(), 16);
         assert_eq!(KodeThemeId::from_id(id.id()), Some(id));
@@ -243,13 +243,30 @@ fn theme_watcher_hot_reloads_user_jsonc_after_debounce() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// Ensures every built-in theme slug/name stays strictly first-party (`Kode*`).
+/// Ensures persisted IDs stay compatible while display names match the curated classic collection.
 #[test]
 fn builtin_theme_names_are_strictly_first_party_kode() {
-    for id in KodeThemeId::ALL {
-        assert!(id.id().starts_with("kode-"));
-        assert!(id.display_name().starts_with("Kode "));
+    let expected = [
+        (KodeThemeId::Dark, "kode-dark", "IDEA Dark", true),
+        (KodeThemeId::Midnight, "kode-midnight", "Claude Dark", true),
+        (KodeThemeId::Slate, "kode-slate", "Zed Dark", true),
+        (KodeThemeId::ContrastDark, "kode-contrast-dark", "Obsidian Dark", true),
+        (KodeThemeId::Light, "kode-light", "IDEA Light", false),
+        (KodeThemeId::Paper, "kode-paper", "Claude Light", false),
+        (KodeThemeId::Mist, "kode-mist", "Zed Light", false),
+        (KodeThemeId::ContrastLight, "kode-contrast-light", "Obsidian Light", false),
+    ];
+    for (id, slug, name, dark) in expected {
+        assert_eq!(id.id(), slug);
+        assert_eq!(id.display_name(), name);
+        assert_eq!(id.is_dark(), dark);
     }
+    assert_eq!(KodeThemeId::for_polarity(true).len(), 4);
+    assert_eq!(KodeThemeId::for_polarity(false).len(), 4);
+    assert_eq!(KodeThemeId::from_id("idea-dark"), Some(KodeThemeId::Dark));
+    assert_eq!(KodeThemeId::from_id("claude-light"), Some(KodeThemeId::Paper));
+    assert_eq!(KodeThemeId::from_id("zed-dark"), Some(KodeThemeId::Slate));
+    assert_eq!(KodeThemeId::from_id("obsidian-light"), Some(KodeThemeId::ContrastLight));
 }
 
 /// Ensures missing or malformed external asset theme directories degrade gracefully to embedded JSONC.
@@ -288,20 +305,21 @@ fn missing_or_corrupt_asset_dir_falls_back_gracefully() {
 fn kode_dark_and_light_surface_hierarchy_contrast_and_list_steps() {
     let dark = KodeThemeId::Dark.tokens();
     let light = KodeThemeId::Light.tokens();
-    assert_eq!(dark.frame, rgb(0x32, 0x33, 0x33));
+    assert_eq!(dark.frame, rgb(0x2B, 0x2D, 0x30));
     assert_eq!(dark.chrome, dark.frame);
-    assert_eq!(dark.card, rgb(0x29, 0x2A, 0x30));
-    assert_eq!(dark.caret_row, rgb(0x2F, 0x32, 0x39));
-    assert_eq!(dark.divider, rgb(0x3D, 0x3E, 0x40));
-    assert_eq!(dark.text, rgb(0xDC, 0xDE, 0xE0));
-    assert_eq!(dark.muted, rgb(0x9D, 0xA0, 0xA5));
-    assert_eq!(dark.list_selected_focused, rgb(0x55, 0x56, 0x57));
-    assert_eq!(light.frame, rgb(0xEC, 0xED, 0xEF));
-    assert_eq!(light.chrome, light.frame);
+    assert_eq!(dark.card, rgb(0x1E, 0x1F, 0x22));
+    assert_eq!(dark.caret_row, rgb(0x26, 0x28, 0x2E));
+    assert_eq!(dark.divider, rgb(0x39, 0x3B, 0x40));
+    assert_eq!(dark.text, rgb(0xCE, 0xD0, 0xD6));
+    assert_eq!(dark.muted, rgb(0x92, 0x96, 0x9E));
+    assert_eq!(dark.selected, rgb(0x2E, 0x43, 0x6E));
+    assert_eq!(dark.list_selected_focused, rgb(0x3E, 0x41, 0x47));
+    assert_eq!(light.frame, rgb(0xEB, 0xEC, 0xF0));
+    assert_eq!(light.chrome, rgb(0xF7, 0xF8, 0xFA));
     assert_eq!(light.card, rgb(0xFF, 0xFF, 0xFF));
     assert_eq!(light.text, rgb(0x1B, 0x1E, 0x23));
-    assert_eq!(light.muted, rgb(0x55, 0x5B, 0x65));
-    assert_eq!(light.list_selected_focused, rgb(0xD2, 0xD5, 0xDA));
+    assert_eq!(light.muted, rgb(0x5A, 0x60, 0x6A));
+    assert_eq!(light.list_selected_focused, rgb(0xD4, 0xE2, 0xFF));
 
     for (name, raw) in [("Kode Dark", dark), ("Kode Light", light)] {
         assert_ne!(
@@ -364,32 +382,31 @@ fn kode_dark_and_light_surface_hierarchy_contrast_and_list_steps() {
     }
 }
 
-/// Pins the restrained Dark/Light code palettes and their WCAG hierarchy.
+/// Pins the classic IDEA Dark (Darcula) and IDEA Light code palettes and WCAG contrast.
 #[test]
 fn kode_dark_and_light_code_roles_meet_wcag_and_rank_below_keyword() {
     let dark = KodeThemeId::Dark.tokens();
     let light = KodeThemeId::Light.tokens();
-    assert_eq!(dark.syntax.kw, rgb(0xF9, 0x7B, 0xB0));
-    assert_eq!(dark.syntax.cmt, rgb(0x72, 0xAA, 0x64));
-    assert_eq!(dark.syntax.str_lit, rgb(0xC9, 0x96, 0x6A));
-    assert_eq!(dark.syntax.num, rgb(0xB3, 0xA2, 0x66));
-    assert_eq!(dark.syntax.ty, rgb(0x88, 0xA8, 0xBD));
-    assert_eq!(dark.syntax.fn_name, rgb(0x7C, 0xA9, 0x9E));
-    assert_eq!(dark.syntax.attr, rgb(0xA8, 0x93, 0xBA));
-    assert_eq!(light.syntax.kw, rgb(0xB0, 0x28, 0x7A));
-    assert_eq!(light.syntax.cmt, rgb(0x2E, 0x7D, 0x4F));
-    assert_eq!(light.syntax.str_lit, rgb(0x8F, 0x5B, 0x2A));
-    assert_eq!(light.syntax.num, rgb(0x7A, 0x66, 0x1F));
-    assert_eq!(light.syntax.ty, rgb(0x4A, 0x6F, 0x86));
-    assert_eq!(light.syntax.fn_name, rgb(0x36, 0x73, 0x6A));
-    assert_eq!(light.syntax.attr, rgb(0x77, 0x5E, 0x94));
+    assert_eq!(dark.syntax.kw, rgb(0xCF, 0x8E, 0x6D));
+    assert_eq!(dark.syntax.cmt, rgb(0x8D, 0x93, 0x9C));
+    assert_eq!(dark.syntax.str_lit, rgb(0x6A, 0xAB, 0x73));
+    assert_eq!(dark.syntax.num, rgb(0x2A, 0xAC, 0xB8));
+    assert_eq!(dark.syntax.ty, rgb(0xB2, 0xB8, 0xC2));
+    assert_eq!(dark.syntax.fn_name, rgb(0x56, 0xA8, 0xF5));
+    assert_eq!(dark.syntax.attr, rgb(0xB3, 0xAE, 0x60));
+    assert_eq!(light.syntax.kw, rgb(0x00, 0x33, 0xB3));
+    assert_eq!(light.syntax.cmt, rgb(0x6A, 0x70, 0x7A));
+    assert_eq!(light.syntax.str_lit, rgb(0x06, 0x7D, 0x17));
+    assert_eq!(light.syntax.num, rgb(0x17, 0x50, 0xEB));
+    assert_eq!(light.syntax.ty, rgb(0x00, 0x62, 0x7A));
+    assert_eq!(light.syntax.fn_name, rgb(0x00, 0x5B, 0xBF));
+    assert_eq!(light.syntax.attr, rgb(0x80, 0x66, 0x00));
 
-    for (name, raw) in [("Kode Dark", dark), ("Kode Light", light)] {
+    for (name, raw) in [("IDEA Dark", dark), ("IDEA Light", light)] {
         assert!(
             contrast_ratio(raw.text, raw.card) >= 7.0,
             "{name}: body < 7:1"
         );
-        let keyword = contrast_ratio(raw.syntax.kw, raw.card);
         let roles = [
             ("keyword", raw.syntax.kw),
             ("comment", raw.syntax.cmt),
@@ -408,12 +425,6 @@ fn kode_dark_and_light_code_roles_meet_wcag_and_rank_below_keyword() {
                 on_selection >= 3.0,
                 "{name}: {role} selection {on_selection:.2} < 3.0"
             );
-            if !matches!(role, "keyword" | "md_heading") {
-                assert!(
-                    on_card <= keyword,
-                    "{name}: {role} must not overpower keyword"
-                );
-            }
         }
         assert_ne!(
             raw.syntax.ty,

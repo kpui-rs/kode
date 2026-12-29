@@ -5,7 +5,7 @@
 
 use kode_core::i18n::LocaleId;
 
-/// The eight real pages exposed by the seven Settings categories.
+/// The ten real pages exposed by the eight IDEA-aligned Settings categories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum SettingsPageId {
@@ -13,6 +13,8 @@ pub(crate) enum SettingsPageId {
     KeymapOverview,
     EditorGeneral,
     EditorFontTabs,
+    EditorFormatting,
+    Plugins,
     VersionControlGit,
     LanguagesLsp,
     ToolsTerminal,
@@ -20,11 +22,13 @@ pub(crate) enum SettingsPageId {
 }
 
 impl SettingsPageId {
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::AppearanceGeneral,
         Self::KeymapOverview,
         Self::EditorGeneral,
         Self::EditorFontTabs,
+        Self::EditorFormatting,
+        Self::Plugins,
         Self::VersionControlGit,
         Self::LanguagesLsp,
         Self::ToolsTerminal,
@@ -44,7 +48,8 @@ impl SettingsPageId {
             3 => Self::KeymapOverview,
             5 => Self::VersionControlGit,
             6 => Self::LanguagesLsp,
-            7 | 8 => Self::ToolsPluginsAbout,
+            7 => Self::ToolsPluginsAbout,
+            8 => Self::Plugins,
             _ => Self::AppearanceGeneral,
         }
     }
@@ -54,11 +59,12 @@ impl SettingsPageId {
         match self {
             Self::AppearanceGeneral => 0,
             Self::KeymapOverview => 1,
-            Self::EditorGeneral | Self::EditorFontTabs => 2,
-            Self::VersionControlGit => 3,
-            Self::LanguagesLsp => 4,
-            Self::ToolsTerminal => 5,
-            Self::ToolsPluginsAbout => 6,
+            Self::EditorGeneral | Self::EditorFontTabs | Self::EditorFormatting => 2,
+            Self::Plugins => 3,
+            Self::VersionControlGit => 4,
+            Self::LanguagesLsp => 5,
+            Self::ToolsTerminal => 6,
+            Self::ToolsPluginsAbout => 7,
         }
     }
 
@@ -69,6 +75,8 @@ impl SettingsPageId {
             Self::KeymapOverview => "settings-page-keymap",
             Self::EditorGeneral => "settings-page-editor-general",
             Self::EditorFontTabs => "settings-page-font-tabs",
+            Self::EditorFormatting => "settings-page-formatting",
+            Self::Plugins => "settings-page-plugins",
             Self::VersionControlGit => "settings-page-git",
             Self::LanguagesLsp => "settings-page-lsp",
             Self::ToolsTerminal => "settings-page-terminal",
@@ -111,6 +119,10 @@ impl SettingsPageId {
             Self::AppearanceGeneral => &[
                 "common-settings-appearance-card",
                 "common-settings-theme-label",
+                "settings-appearance-mode-title",
+                "settings-appearance-mode-desc",
+                "settings-theme-title",
+                "settings-theme-desc",
                 "settings-theme-dark",
                 "settings-theme-light",
                 "settings-theme-midnight",
@@ -172,6 +184,19 @@ impl SettingsPageId {
                 "settings-page-font-tabs",
                 "common-settings-custom",
             ],
+            Self::EditorFormatting => &[
+                "settings-formatting-card",
+                "settings-formatting-desc",
+                "settings-formatting-hook-note",
+            ],
+            Self::Plugins => &[
+                "settings-plugins-builtin-card",
+                "settings-plugins-cap-syntax",
+                "settings-plugins-cap-git",
+                "settings-plugins-cap-markdown",
+                "settings-plugins-cap-terminal",
+                "settings-plugins-ext-note",
+            ],
             Self::VersionControlGit => &[
                 "common-settings-git-refresh-title",
                 "common-settings-git-refresh-desc",
@@ -208,6 +233,8 @@ impl SettingsPageId {
             Self::KeymapOverview => "settings-search-keymap",
             Self::EditorGeneral => "settings-search-editor-general",
             Self::EditorFontTabs => "settings-search-font-tabs",
+            Self::EditorFormatting => "settings-search-formatting",
+            Self::Plugins => "settings-search-plugins",
             Self::VersionControlGit => "settings-search-git",
             Self::LanguagesLsp => "settings-search-lsp",
             Self::ToolsTerminal => "settings-search-terminal",
@@ -241,10 +268,11 @@ pub(crate) fn setting_row_matches(
             || setting_key.to_lowercase().contains(&needle))
 }
 
-pub(crate) const CATEGORY_KEYS: [&str; 7] = [
+pub(crate) const CATEGORY_KEYS: [&str; 8] = [
     "settings-cat-appearance",
     "settings-cat-keys",
     "settings-cat-editor",
+    "settings-page-plugins",
     "settings-tree-git",
     "settings-page-lsp",
     "settings-cat-terminal",
@@ -256,7 +284,7 @@ pub(crate) const CATEGORY_KEYS: [&str; 7] = [
 pub(crate) struct SettingsNavigation {
     pub(crate) history: Vec<SettingsPageId>,
     pub(crate) cursor: usize,
-    pub(crate) expanded: [bool; 7],
+    pub(crate) expanded: [bool; 8],
 }
 
 impl Default for SettingsNavigation {
@@ -264,7 +292,7 @@ impl Default for SettingsNavigation {
         Self {
             history: vec![SettingsPageId::AppearanceGeneral],
             cursor: 0,
-            expanded: [true; 7],
+            expanded: [true; 8],
         }
     }
 }
@@ -308,7 +336,7 @@ mod tests {
     #[test]
     fn history_truncates_forward_and_search_covers_both_languages() {
         let mut nav = SettingsNavigation::default();
-        assert_eq!(CATEGORY_KEYS.len(), 7);
+        assert_eq!(CATEGORY_KEYS.len(), 8);
         nav.select(Page::EditorGeneral);
         nav.select(Page::ToolsTerminal);
         nav.step(false);
