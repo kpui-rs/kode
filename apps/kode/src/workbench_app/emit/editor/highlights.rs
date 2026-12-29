@@ -1,6 +1,8 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 //! Deterministic multi-layer `TextHighlight` composer honoring priority and grapheme bounds.
+pub(crate) mod diagnostics;
+
 use super::highlight_styles::EditorHighlightStyles;
 use crate::workbench_app::lsp::ProblemItemView;
 use crate::workbench_app::model::EditorLineView;
@@ -19,9 +21,13 @@ pub(crate) enum HighlightLayer {
     FindActive = 2,
     BracketMatch = 3,
     Selection = 4,
-    DiagnosticWarning = 5,
-    DiagnosticError = 6,
-    HoverLink = 7,
+    #[cfg_attr(not(test), allow(dead_code, reason = "Gate 3: exact diagnostic squiggles"))]
+    DiagnosticHint = 5,
+    #[cfg_attr(not(test), allow(dead_code, reason = "Gate 3: exact diagnostic squiggles"))]
+    DiagnosticInfo = 6,
+    DiagnosticWarning = 7,
+    DiagnosticError = 8,
+    HoverLink = 9,
 }
 impl HighlightLayer {
     /// Returns the KPUI decoration kind for this layer.
@@ -32,7 +38,7 @@ impl HighlightLayer {
             | Self::FindActive
             | Self::BracketMatch
             | Self::Selection => TextHighlightKind::Background,
-            Self::HoverLink | Self::DiagnosticWarning => TextHighlightKind::Underline,
+            Self::HoverLink | Self::DiagnosticHint | Self::DiagnosticInfo | Self::DiagnosticWarning => TextHighlightKind::Underline,
             Self::DiagnosticError => TextHighlightKind::Squiggle,
         }
     }
@@ -56,7 +62,9 @@ impl HighlightLayer {
             Self::BracketMatch => styles.bracket_match_bg,
             Self::Selection => styles.selection_bg,
             Self::HoverLink => styles.hover_link,
-            Self::DiagnosticWarning => styles.diagnostic_warning,
+            Self::DiagnosticHint | Self::DiagnosticInfo | Self::DiagnosticWarning => {
+                styles.diagnostic_warning
+            }
             Self::DiagnosticError => styles.diagnostic_error,
         }
     }

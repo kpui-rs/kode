@@ -31,17 +31,20 @@ fn active_bounded_source(controller: &KodeWorkbench) -> Option<(String, String, 
     Some((path, source, line.max(1), col.max(1)))
 }
 
-/// Reads the identifier prefix immediately before the active caret for fuzzy ranking.
+/// Reads the identifier prefix and its UTF-8 byte start column on the active line.
 #[must_use]
-pub(super) fn current_completion_prefix(controller: &KodeWorkbench) -> String {
+pub(super) fn current_completion_prefix_and_start(controller: &KodeWorkbench) -> (String, usize) {
     let Some((_path, source, line, col)) = active_bounded_source(controller) else {
-        return String::new();
+        return (String::new(), 0);
     };
     let line_text = source
         .lines()
         .nth((line.saturating_sub(1)) as usize)
         .unwrap_or("");
-    word_before_col(line_text, col as usize).to_owned()
+    let prefix = word_before_col(line_text, col as usize);
+    let col_byte = slice_before_col(line_text, col as usize).len();
+    let start_col = col_byte.saturating_sub(prefix.len());
+    (prefix.to_owned(), start_col)
 }
 
 /// Extracts real completion items from the active document symbols and identifiers.
@@ -64,8 +67,21 @@ pub(super) fn build_local_completions(controller: &KodeWorkbench) -> Vec<Complet
             continue;
         }
         if seen.insert(sym.name.clone()) {
+            use crate::workbench_app::quick_open::SymbolKind;
+            let kind = Some(match sym.kind {
+                SymbolKind::Function | SymbolKind::Method => 3,
+                SymbolKind::Struct => 22,
+                SymbolKind::Enum => 13,
+                SymbolKind::Trait | SymbolKind::Interface => 8,
+                SymbolKind::Module => 9,
+                SymbolKind::Const => 21,
+                SymbolKind::Class => 7,
+                SymbolKind::Type => 25,
+                SymbolKind::Impl | SymbolKind::Heading => 6,
+            });
             items.push(CompletionEditItem {
                 label: sym.name,
+                kind,
                 detail: Some(format!("line {}", sym.line)),
                 ..CompletionEditItem::default()
             });

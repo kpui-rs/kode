@@ -3,22 +3,29 @@
 
 //! Hover card, completion popup, and language service status pill.
 
+pub(crate) mod completion;
 pub(crate) mod extra;
+pub(crate) mod hover;
+
+pub(crate) use self::completion::emit_completion_popup;
+pub(crate) use self::hover::emit_hover_card;
 
 use crate::icons::KodeIcon;
 use kode_core::i18n::ArgValue;
-use kode_lsp::{CompletionPopupState, HoverBlock, LspPillKind, LspStatusPill};
+use kode_lsp::{LspPillKind, LspStatusPill};
 use kpui::kernel::RegisterError;
-use kpui::kit::Anchored;
-use kpui::prelude::{AppSetup, BoundAction, ColorVal, CursorIcon, Edges, PaintOverride, PaintStyle, Point, Px, Rect, Route, Size, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet};
+use kpui::prelude::{
+    AppSetup, BoundAction, ColorVal, CursorIcon, Edges, PaintOverride, PaintStyle, Point, Px, Rect,
+    Size, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
+};
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::common::{RenderContext, command_action, key};
+use super::super::common::key;
 use super::context_menu::solve_anchor_point;
 use crate::workbench_app::chrome::{column, grow, row, tokens};
 use crate::workbench_app::i18n::{tr, tr_args};
-use crate::workbench_app::messages::{Command, WorkbenchMsg, WorkbenchState};
+use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
 /// Pre-registered style bundle for LSP hover, completion, and status pill.
@@ -66,7 +73,7 @@ impl LspPopupStyles {
                 sp.s8(),
                 tokens::CONTROL_GAP,
             )?,
-            completion_list: intern_card(setup, colors, 340.0, 240.0)?,
+            completion_list: intern_card(setup, colors, 360.0, 280.0)?,
             completion_row: intern_completion_row(setup, colors, false)?,
             completion_row_selected: intern_completion_row(setup, colors, true)?,
             row_ink,
@@ -112,135 +119,6 @@ pub(crate) fn hover_card_rect(anchor: Point<Px>, viewport: Size<Px>, scale: f64)
         origin,
         size: Size::new(tokens::LSP_HOVER_MAX_W, tokens::LSP_HOVER_MAX_H),
     }
-}
-
-/// Emits an edge-clamped hover card containing diagnostic banners, code blocks, and prose.
-pub(crate) fn emit_hover_card(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    styles: &LspPopupStyles,
-    blocks: &[HoverBlock],
-    anchor: Point<Px>,
-    dismiss: BoundAction,
-) {
-    if blocks.is_empty() {
-        return;
-    }
-    let clamped = solve_anchor_point(
-        Rect {
-            origin: anchor,
-            size: Size::new(Px(1.0), tokens::LSP_CARD_TRIGGER_H),
-        },
-        Size::new(tokens::LSP_HOVER_MAX_W, tokens::LSP_HOVER_MAX_H),
-        context.viewport,
-        context.shell.scale_factor,
-    );
-    let passive = context
-        .lsp_bridge
-        .is_some_and(|bridge| bridge.hover_card_is_passive());
-    if !passive {
-        let scrim = key("kode/lsp/hover/scrim");
-        writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
-        writer.on_click(dismiss);
-    }
-    let card = key("kode/lsp/hover/card");
-    writer.begin_container(card, styles.card);
-    writer.on_click(command_action(context, Command::Noop));
-    Anchored::apply_offset(writer, clamped.x.0, clamped.y.0);
-    let scroll = context
-        .lsp_bridge
-        .map_or(0, |bridge| bridge.hover_scroll_offset());
-    for (idx, block) in blocks.iter().skip(scroll).enumerate() {
-        let row = card.child(1 + idx as u64);
-        match block {
-            HoverBlock::DiagnosticBanner {
-                is_error,
-                code,
-                message,
-            } => {
-                let banner_style = if *is_error {
-                    styles.diag_error_banner
-                } else {
-                    styles.diag_warn_banner
-                };
-                let text_style = if *is_error {
-                    context.styles.text.error
-                } else {
-                    context.styles.text.warn
-                };
-                let label = match code {
-                    Some(code) => format!("[{code}] {message}"),
-                    None => message.clone(),
-                };
-                writer.container(row, banner_style, |writer| {
-                    writer.text_styled(row.child(1), text_style, &label);
-                });
-            }
-            HoverBlock::CodeBlock { code, .. } => {
-                writer.container(row, styles.code_block, |writer| {
-                    writer.text_styled(row.child(1), context.styles.text.body, code);
-                });
-            }
-            HoverBlock::TextLine(text) => {
-                writer.text_styled(row, context.styles.text.muted, text);
-            }
-            _ => {}
-        }
-    }
-    writer.end();
-    if !passive {
-        writer.end();
-    }
-}
-
-/// Emits the edge-clamped `Ctrl+Space` completion popup list with active row selection.
-pub(crate) fn emit_completion_popup(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    styles: &LspPopupStyles,
-    popup: &CompletionPopupState,
-    anchor: Point<Px>,
-    accept_route: Route<u64>,
-    dismiss: BoundAction,
-) {
-    if !popup.is_open() {
-        return;
-    }
-    let clamped = solve_anchor_point(
-        Rect {
-            origin: anchor,
-            size: Size::new(Px(1.0), tokens::LSP_CARD_TRIGGER_H),
-        },
-        Size::new(tokens::LSP_COMPLETION_MAX_W, tokens::LSP_COMPLETION_MAX_H),
-        context.viewport,
-        context.shell.scale_factor,
-    );
-    let scrim = key("kode/lsp/completion/scrim");
-    writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
-    writer.on_click(dismiss);
-    let list = key("kode/lsp/completion/list");
-    let visible = popup.visible_items();
-    let selected = popup.selected_index();
-    writer.begin_container(list, styles.completion_list);
-    writer.on_click(command_action(context, Command::Noop));
-    Anchored::apply_offset(writer, clamped.x.0, clamped.y.0);
-    for (idx, item) in visible.iter().take(7).enumerate() {
-        let row = list.child(1 + idx as u64);
-        let row_style = if idx == selected {
-            styles.completion_row_selected
-        } else {
-            styles.completion_row
-        };
-        writer.begin_container(row, row_style);
-        writer.on_click(accept_route.bind(idx as u64));
-        writer.text_styled(row.child(1), styles.row_ink, &item.label);
-        if let Some(detail) = item.detail.as_deref() {
-            writer.text_styled(row.child(2), context.styles.text.dim, detail);
-        }
-        writer.end();
-    }
-    writer.end();
-    writer.end();
 }
 
 /// Emits the clickable statusbar LSP status pill with Wave 8.5 hover transition and pointer cursor.

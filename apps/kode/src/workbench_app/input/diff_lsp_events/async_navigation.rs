@@ -103,9 +103,10 @@ pub(crate) fn handle_wake(state: &mut WorkbenchState) -> bool {
     } else {
         false
     };
+    let triggers = super::async_aux::poll_auto_triggers(state, now);
     let navigation = poll_interactions(state);
     let auxiliary = super::async_aux::poll(state);
-    changed || feedback || hover_due || navigation || auxiliary
+    changed || feedback || hover_due || triggers || navigation || auxiliary
 }
 
 /// Drains worker completions on a host wake and rejects stale view or pointer identities.

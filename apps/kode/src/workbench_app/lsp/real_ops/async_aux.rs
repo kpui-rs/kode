@@ -8,8 +8,9 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use kode_lsp::{
-    CancellationToken, CompletionEditItem, LspDocumentSnapshot, LspFeatureClient,
-    LspFeatureRequest, LspSession, SignatureHelpResult, TextEdit, Utf8Position, Utf8Range,
+    CancellationToken, CompletionEditItem, CompletionItem, LspCommand, LspDocumentSnapshot,
+    LspFeatureClient, LspFeatureRequest, LspSession, SignatureHelpResult, TextEdit, Utf8Position,
+    Utf8Range,
 };
 
 use super::super::LspIntegration;
@@ -28,11 +29,13 @@ const QUERY_TIMEOUT: Duration = Duration::from_secs(6);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum AuxSlot {
     Completion,
+    CompletionResolve,
     QuickHover,
     Signature,
     Rename,
     Formatting,
     CodeActions,
+    ExecuteCommand,
     WorkspaceSymbols,
 }
 
@@ -40,6 +43,11 @@ pub(crate) enum AuxSlot {
 #[derive(Clone, Debug)]
 pub(crate) enum AuxRequest {
     Completion,
+    #[allow(dead_code, reason = "Gate 3 wiring: lazy completionItem/resolve on row move")]
+    CompletionResolve {
+        index: usize,
+        item: Arc<CompletionItem>,
+    },
     QuickHover,
     Signature,
     Rename {
@@ -52,6 +60,7 @@ pub(crate) enum AuxRequest {
         insert_spaces: bool,
     },
     CodeActions,
+    ExecuteCommand(LspCommand),
     WorkspaceSymbols(String),
 }
 
@@ -60,11 +69,13 @@ impl AuxRequest {
     const fn slot(&self) -> AuxSlot {
         match self {
             Self::Completion => AuxSlot::Completion,
+            Self::CompletionResolve { .. } => AuxSlot::CompletionResolve,
             Self::QuickHover => AuxSlot::QuickHover,
             Self::Signature => AuxSlot::Signature,
             Self::Rename { .. } => AuxSlot::Rename,
             Self::Formatting { .. } => AuxSlot::Formatting,
             Self::CodeActions => AuxSlot::CodeActions,
+            Self::ExecuteCommand(_) => AuxSlot::ExecuteCommand,
             Self::WorkspaceSymbols(_) => AuxSlot::WorkspaceSymbols,
         }
     }
@@ -74,6 +85,11 @@ impl AuxRequest {
 #[derive(Debug)]
 pub(crate) enum AuxValue {
     Completion(Vec<CompletionEditItem>),
+    #[allow(dead_code, reason = "Gate 3 wiring: lazy completionItem/resolve on row move")]
+    CompletionResolve {
+        index: usize,
+        documentation: Option<kode_lsp::HoverContent>,
+    },
     QuickHover(Option<String>),
     Signature(SignatureHelpResult),
     Rename {
@@ -86,7 +102,13 @@ pub(crate) enum AuxValue {
         revision: u64,
         edits: Vec<TextEdit>,
     },
-    CodeActions(Vec<CodeActionEntry>),
+    CodeActionsWithCommands {
+        items: Vec<CodeActionEntry>,
+        commands: Vec<Option<LspCommand>>,
+    },
+    CommandExecuted {
+        title: String,
+    },
     WorkspaceSymbols {
         query: String,
         items: Vec<WorkspaceSymbolEntry>,
@@ -284,7 +306,7 @@ fn receive<T>(
         .map_err(query_failure)
 }
 
-/// Decodes bounded code actions on the worker before exposing them to the popup.
+/// Decodes bounded code actions (edits + optional `workspace/executeCommand`) on the worker.
 fn query_code_actions(
     client: &LspFeatureClient,
     doc: &LspDocumentSnapshot,
@@ -293,27 +315,26 @@ fn query_code_actions(
 ) -> Result<AuxValue, QueryFailure> {
     let range = Utf8Range::new(pos, pos).map_err(query_failure)?;
     let req = client
-        .code_actions(doc, range, cancel)
+        .code_actions_with_diagnostics(doc, range, Vec::new(), cancel)
         .map_err(query_failure)?;
-    let items = receive(req, doc)?
-        .into_iter()
-        .take(16)
-        .map(|action| {
-            let plan = action.edit().map(|edit| PendingRenamePlan {
-                files: edit
-                    .documents()
-                    .iter()
-                    .map(|d| (uri_to_display_path(d.uri()), d.edits().to_vec()))
-                    .collect(),
-            });
-            CodeActionEntry {
-                title: action.title().to_owned(),
-                kind: action.kind().map(str::to_owned),
-                plan,
-            }
-        })
-        .collect();
-    Ok(AuxValue::CodeActions(items))
+    let mut items = Vec::new();
+    let mut commands = Vec::new();
+    for action in receive(req, doc)?.into_iter().take(24) {
+        let plan = action.edit().map(|edit| PendingRenamePlan {
+            files: edit
+                .documents()
+                .iter()
+                .map(|d| (uri_to_display_path(d.uri()), d.edits().to_vec()))
+                .collect(),
+        });
+        commands.push(action.command_value().cloned());
+        items.push(CodeActionEntry {
+            title: action.title().to_owned(),
+            kind: action.kind().map(str::to_owned),
+            plan,
+        });
+    }
+    Ok(AuxValue::CodeActionsWithCommands { items, commands })
 }
 
 /// Decodes documentation on the worker before presenting a quick documentation card.
@@ -345,14 +366,27 @@ fn run(
 ) -> Result<AuxValue, QueryFailure> {
     match request {
         AuxRequest::Completion => {
-            let req = client.completion(doc, pos, cancel).map_err(query_failure)?;
+            let req = client
+                .completion_list(doc, pos, cancel)
+                .map_err(query_failure)?;
+            let list = receive(req, doc)?;
             Ok(AuxValue::Completion(
-                receive(req, doc)?
+                list.into_items()
                     .into_iter()
-                    .take(64)
+                    .take(128)
                     .map(adapt_completion_item)
                     .collect(),
             ))
+        }
+        AuxRequest::CompletionResolve { index, item } => {
+            let req = client
+                .completion_item_resolve(doc, &item, cancel)
+                .map_err(query_failure)?;
+            let resolved = receive(req, doc)?;
+            Ok(AuxValue::CompletionResolve {
+                index,
+                documentation: resolved.documentation().cloned(),
+            })
         }
         AuxRequest::QuickHover => query_quick_hover(client, doc, pos, cancel),
         AuxRequest::Signature => {
@@ -361,27 +395,20 @@ fn run(
                 .map_err(query_failure)?;
             Ok(AuxValue::Signature(receive(req, doc)?))
         }
+        AuxRequest::ExecuteCommand(command) => {
+            let req = client
+                .execute_command(doc, command.command(), command.arguments().to_vec(), cancel)
+                .map_err(query_failure)?;
+            let _ = receive(req, doc)?;
+            Ok(AuxValue::CommandExecuted {
+                title: command.title().to_owned(),
+            })
+        }
         AuxRequest::Rename {
             symbol,
             new_name,
             apply,
-        } => {
-            let req = client
-                .rename(doc, pos, &new_name, cancel)
-                .map_err(query_failure)?;
-            let edit = receive(req, doc)?;
-            let files = edit
-                .documents()
-                .iter()
-                .map(|d| (uri_to_display_path(d.uri()), d.edits().to_vec()))
-                .collect();
-            Ok(AuxValue::Rename {
-                symbol,
-                new_name,
-                apply,
-                plan: PendingRenamePlan { files },
-            })
-        }
+        } => query_rename(client, doc, pos, symbol, new_name, apply, cancel),
         AuxRequest::Formatting {
             tab_size,
             insert_spaces,
@@ -395,22 +422,55 @@ fn run(
             })
         }
         AuxRequest::CodeActions => query_code_actions(client, doc, pos, cancel),
-        AuxRequest::WorkspaceSymbols(query) => {
-            let req = client
-                .workspace_symbols(doc, &query, cancel)
-                .map_err(query_failure)?;
-            let items = receive(req, doc)?
-                .into_iter()
-                .take(40)
-                .map(|sym| WorkspaceSymbolEntry {
-                    name: sym.name,
-                    kind_label: kode_lsp::symbol_kind_label(u64::from(sym.kind)),
-                    path: uri_to_display_path(&sym.uri),
-                    line: sym.line,
-                    col: sym.col,
-                })
-                .collect();
-            Ok(AuxValue::WorkspaceSymbols { query, items })
-        }
+        AuxRequest::WorkspaceSymbols(query) => query_workspace_symbols(client, doc, query, cancel),
     }
+}
+
+fn query_rename(
+    client: &LspFeatureClient,
+    doc: &LspDocumentSnapshot,
+    pos: Utf8Position,
+    symbol: String,
+    new_name: String,
+    apply: bool,
+    cancel: CancellationToken,
+) -> Result<AuxValue, QueryFailure> {
+    let req = client
+        .rename(doc, pos, &new_name, cancel)
+        .map_err(query_failure)?;
+    let edit = receive(req, doc)?;
+    let files = edit
+        .documents()
+        .iter()
+        .map(|d| (uri_to_display_path(d.uri()), d.edits().to_vec()))
+        .collect();
+    Ok(AuxValue::Rename {
+        symbol,
+        new_name,
+        apply,
+        plan: PendingRenamePlan { files },
+    })
+}
+
+fn query_workspace_symbols(
+    client: &LspFeatureClient,
+    doc: &LspDocumentSnapshot,
+    query: String,
+    cancel: CancellationToken,
+) -> Result<AuxValue, QueryFailure> {
+    let req = client
+        .workspace_symbols(doc, &query, cancel)
+        .map_err(query_failure)?;
+    let items = receive(req, doc)?
+        .into_iter()
+        .take(40)
+        .map(|sym| WorkspaceSymbolEntry {
+            name: sym.name,
+            kind_label: kode_lsp::symbol_kind_label(u64::from(sym.kind)),
+            path: uri_to_display_path(&sym.uri),
+            line: sym.line,
+            col: sym.col,
+        })
+        .collect();
+    Ok(AuxValue::WorkspaceSymbols { query, items })
 }

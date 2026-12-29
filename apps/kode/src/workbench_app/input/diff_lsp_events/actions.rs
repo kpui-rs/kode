@@ -12,7 +12,41 @@ const VK_RETURN: u32 = 0x0D;
 const VK_UP: u32 = 0x26;
 const VK_DOWN: u32 = 0x28;
 
-/// Opens the live LSP Code Actions / Quick Fix popover at the cursor (`Ctrl+.`).
+/// Executes a selected code action's `workspace/executeCommand` payload when no edit is present.
+#[allow(dead_code, reason = "Gate 3 1-line dispatch in messages/git_log_lsp/lsp_actions.rs")]
+pub(crate) fn dispatch_code_action_command(state: &mut WorkbenchState, index: usize) -> bool {
+    let Some(cmd) = state
+        .lsp_bridge
+        .intel()
+        .code_actions
+        .command_for(index)
+        .cloned()
+    else {
+        return false;
+    };
+    let _ = super::async_aux::begin(
+        state,
+        crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::ExecuteCommand(cmd),
+    );
+    true
+}
+
+/// Cycles Signature Help overloads on `Alt+Up` / `Alt+Down` while the card is open.
+pub(super) fn handle_signature_cycle_key(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+) -> Option<bool> {
+    if !state.lsp_bridge.signature_help().open {
+        return None;
+    }
+    match virtual_key {
+        VK_UP => Some(state.lsp_bridge.signature_help_mut().cycle_prev_overload()),
+        VK_DOWN => Some(state.lsp_bridge.signature_help_mut().cycle_next_overload()),
+        _ => None,
+    }
+}
+
+/// Opens the live LSP Code Actions / Quick Fix popover at the cursor (`Ctrl+.` / `Alt+Enter`).
 pub(crate) fn handle_code_actions(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some('.');
     if let Err(error) = super::async_aux::begin(

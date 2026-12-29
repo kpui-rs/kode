@@ -1,7 +1,9 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Wake-driven completion and edit-query integration for the workbench.
+//! Wake-driven completion, resolve, signature, command, and edit-query integration.
+
+use std::time::Instant;
 
 use crate::workbench_app::lsp::real_ops::async_aux::{AuxRequest, AuxSlot, AuxValue};
 use crate::workbench_app::lsp::real_ops::async_navigation::QueryFailure;
@@ -19,6 +21,68 @@ pub(crate) fn begin(state: &mut WorkbenchState, request: AuxRequest) -> Result<(
         .try_borrow_mut()
         .map_err(|_| crate::workbench_app::i18n::tr("dialog-lsp-controller-busy"))?
         .start_lsp_aux(&mut slots, generation, request)
+}
+
+/// Handles one typed editor character for auto-completion, client filtering, and signature help.
+///
+/// Designed for direct invocation from `input/editor/edit_entry.rs` so typing `.`, `::`, `->`,
+/// identifiers (`120 ms` debounce), `(`, `,` (`90 ms` debounce), and `)` feels instantaneous
+/// without ever raising `VersionMismatch`.
+#[allow(dead_code, reason = "Gate 3 1-line hook in input/editor/edit_entry.rs")]
+pub(crate) fn on_editor_char_for_lsp(state: &mut WorkbenchState, ch: char, now: Instant) {
+    if state.ime_composing {
+        return;
+    }
+    let (prefix, _start_col) = state
+        .controller
+        .try_borrow()
+        .ok()
+        .map(|c| super::super::lsp_local::current_completion_prefix_and_start(&c))
+        .unwrap_or_default();
+    if let Some(trigger) = state.lsp_bridge.on_completion_char_typed(ch, &prefix, now)
+        && trigger.is_some()
+    {
+        let _ = begin(state, AuxRequest::Completion);
+    }
+    if ch == ')' {
+        state.lsp_bridge.signature_help_mut().close();
+    } else if state.lsp_bridge.signature_help().is_trigger_char(ch) {
+        let open_col = state.controller.try_borrow().ok().and_then(|c| {
+            let (_, _, col) = c.active_nav_location()?;
+            Some(col as usize)
+        });
+        state
+            .lsp_bridge
+            .signature_help_mut()
+            .schedule_trigger(now, open_col);
+    }
+}
+
+/// Updates client-side completion filtering on Backspace without triggering `VersionMismatch`.
+#[allow(dead_code, reason = "Gate 3 1-line hook in input/editor/edit_entry.rs")]
+pub(crate) fn on_editor_backspace_for_lsp(state: &mut WorkbenchState) {
+    let (prefix, start_col) = state
+        .controller
+        .try_borrow()
+        .ok()
+        .map(|c| super::super::lsp_local::current_completion_prefix_and_start(&c))
+        .unwrap_or_default();
+    let col_byte = start_col.saturating_add(prefix.len());
+    state.lsp_bridge.on_completion_backspace(&prefix, col_byte);
+}
+
+/// Fires any due debounced completion (`120 ms`) or signature-help (`90 ms`) request.
+pub(super) fn poll_auto_triggers(state: &mut WorkbenchState, now: Instant) -> bool {
+    let mut changed = false;
+    if state.lsp_bridge.poll_completion_due(now).is_some() {
+        let _ = begin(state, AuxRequest::Completion);
+        changed = true;
+    }
+    if state.lsp_bridge.signature_help_mut().poll_due(now) {
+        let _ = begin(state, AuxRequest::Signature);
+        changed = true;
+    }
+    changed
 }
 
 /// Applies completed auxiliary requests only while their view, cursor, and generation still match.
@@ -52,6 +116,7 @@ pub(crate) fn poll(state: &mut WorkbenchState) -> bool {
                 if !matches!(
                     completion.slot,
                     AuxSlot::Completion
+                        | AuxSlot::CompletionResolve
                         | AuxSlot::QuickHover
                         | AuxSlot::Signature
                         | AuxSlot::WorkspaceSymbols
@@ -78,37 +143,50 @@ fn apply(state: &mut WorkbenchState, value: AuxValue) -> bool {
             if items.is_empty() {
                 return false;
             }
-            let prefix = state
+            let (prefix, start_col, version) = state
                 .controller
                 .try_borrow()
                 .ok()
-                .map(|controller| super::super::lsp_local::current_completion_prefix(&controller))
+                .map(|controller| {
+                    let (p, s) =
+                        super::super::lsp_local::current_completion_prefix_and_start(&controller);
+                    let v = controller
+                        .active_document_snapshot()
+                        .map_or(0, |(_, rev)| rev);
+                    (p, s, v)
+                })
                 .unwrap_or_default();
-            let _ = state
-                .lsp_bridge
-                .request_ranked_completion(items, &prefix, state.ime_composing);
+            let _ = state.lsp_bridge.open_completion_with_origin(
+                version,
+                start_col,
+                items,
+                &prefix,
+                None,
+                state.ime_composing,
+            );
+        }
+        AuxValue::CompletionResolve {
+            index,
+            documentation,
+        } => {
+            if let Some(doc) = documentation {
+                state.lsp_bridge.store_resolved_completion_doc(index, doc);
+            } else {
+                return false;
+            }
         }
         AuxValue::QuickHover(body) => {
             let Some(body) = body else {
                 return false;
             };
-            let (line, col) = state
-                .controller
-                .try_borrow()
-                .ok()
-                .and_then(|c| c.active_nav_location())
-                .map_or((1, 1), |(_, l, c)| (l, c));
-            state
-                .lsp_bridge
-                .trigger_quick_doc(body, col as i32, line as i32);
+            // Always anchor Ctrl+Q hover explicitly at the caret (never pixel-guessed from line/col).
+            state.lsp_bridge.trigger_quick_doc(body, 0, 0);
         }
         AuxValue::Signature(result) => {
             if result.signatures.is_empty() {
                 return false;
             }
-            state
-                .lsp_bridge
-                .open_signature_help(result.signatures, result.active_parameter);
+            state.lsp_bridge.open_signature_help_result(result);
         }
         AuxValue::Rename {
             symbol,
@@ -137,13 +215,25 @@ fn apply(state: &mut WorkbenchState, value: AuxValue) -> bool {
             }
         }
         AuxValue::Formatting { revision, edits } => apply_formatting(state, revision, &edits),
-        AuxValue::CodeActions(items) => {
+        AuxValue::CodeActionsWithCommands { items, commands } => {
             if items.is_empty() {
                 state.shell.notice = Some(tr("dialog-lsp-no-code-actions"));
             } else {
                 state.lsp_bridge.close_popups();
-                state.lsp_bridge.intel_mut().open_code_actions(items);
+                state
+                    .lsp_bridge
+                    .intel_mut()
+                    .open_code_actions_with_commands(items, commands);
             }
+        }
+        AuxValue::CommandExecuted { title } => {
+            state.shell.notice = Some(tr_args(
+                "dialog-lsp-code-action-applied",
+                &[
+                    ("title", ArgValue::Str(&title)),
+                    ("count", ArgValue::Int(1)),
+                ],
+            ));
         }
         AuxValue::WorkspaceSymbols { query, items } => {
             let ws = &state.lsp_bridge.intel().workspace_symbols;

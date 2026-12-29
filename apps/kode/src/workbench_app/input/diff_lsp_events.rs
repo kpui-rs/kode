@@ -21,9 +21,12 @@ use crate::workbench_app::messages::git_log_lsp::jump_diff_to_source;
 use crate::workbench_app::shell_state::{ActiveInput, ScrollRegion};
 
 const VK_ESCAPE: u32 = 0x1B;
+const VK_RETURN: u32 = 0x0D;
 const VK_SPACE: u32 = 0x20;
 const VK_LEFT: u32 = 0x25;
+const VK_UP: u32 = 0x26;
 const VK_RIGHT: u32 = 0x27;
+const VK_DOWN: u32 = 0x28;
 const VK_B: u32 = 0x42;
 const VK_F: u32 = 0x46;
 const VK_P: u32 = 0x50;
@@ -59,6 +62,7 @@ pub(super) fn try_handle_w9_event(
         PlatformEvent::IdleTimeout => {
             let now = Instant::now();
             let mut changed = state.lsp_bridge.poll_navigation_feedback(now);
+            changed |= async_aux::poll_auto_triggers(state, now);
             if let Some(trigger) = state.lsp_bridge.poll_hover_due(now) {
                 async_navigation::begin_hover(state, trigger.key.byte_offset as u64);
                 changed = true;
@@ -183,20 +187,24 @@ pub(super) fn apply_lsp_intel(
 
 pub(crate) fn handle_ctrl_space(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some(' ');
-    let (items, prefix) = state
+    let (items, prefix, start_col, version) = state
         .controller
         .try_borrow()
         .ok()
         .map(|c| {
-            (
-                super::lsp_local::build_local_completions(&c),
-                super::lsp_local::current_completion_prefix(&c),
-            )
+            let (p, s) = super::lsp_local::current_completion_prefix_and_start(&c);
+            let v = c.active_document_snapshot().map_or(0, |(_, rev)| rev);
+            (super::lsp_local::build_local_completions(&c), p, s, v)
         })
         .unwrap_or_default();
-    let _ = state
-        .lsp_bridge
-        .request_ranked_completion(items, &prefix, state.ime_composing);
+    let _ = state.lsp_bridge.open_completion_with_origin(
+        version,
+        start_col,
+        items,
+        &prefix,
+        None,
+        state.ime_composing,
+    );
     let _ = async_aux::begin(
         state,
         crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Completion,
@@ -247,8 +255,16 @@ fn handle_editor_lsp_key(
     if virtual_key == VK_P && exact_mods == MOD_CONTROL {
         return Some(handle_signature_help(state));
     }
-    if virtual_key == VK_OEM_PERIOD && exact_mods == MOD_CONTROL {
+    if virtual_key == VK_OEM_PERIOD && exact_mods == MOD_CONTROL
+        || virtual_key == VK_RETURN && exact_mods == MOD_ALT
+    {
         return Some(handle_code_actions(state));
+    }
+    if exact_mods == MOD_ALT
+        && (virtual_key == VK_UP || virtual_key == VK_DOWN)
+        && let Some(handled) = actions::handle_signature_cycle_key(state, virtual_key)
+    {
+        return Some(handled);
     }
     if virtual_key == VK_T && exact_mods == MOD_CONTROL {
         return Some(handle_workspace_symbols(state));
@@ -333,18 +349,17 @@ fn handle_diff_horizontal_wheel(
     Some(after != before)
 }
 
-/// Shows live LSP hover documentation (falling back locally when offline).
+/// Shows live LSP hover documentation anchored explicitly at the caret (`Ctrl+Q`).
 pub(crate) fn handle_show_hover(state: &mut WorkbenchState) -> bool {
     state.shell.suppress_ctrl_char = Some('q');
-    if let Some((doc, line, col)) = state
+    if let Some((doc, _line, _col)) = state
         .controller
         .try_borrow()
         .ok()
         .and_then(|c| super::lsp_local::build_local_hover_doc(&c))
     {
-        state
-            .lsp_bridge
-            .trigger_quick_doc(doc, col as i32, line as i32);
+        // Anchor explicitly at the caret so lines >= 100 never misinterpret coords as pixels.
+        state.lsp_bridge.trigger_quick_doc(doc, 0, 0);
     }
     let _ = async_aux::begin(
         state,

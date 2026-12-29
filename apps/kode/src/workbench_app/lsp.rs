@@ -3,6 +3,7 @@
 
 //! LSP lifecycle with real JSON-RPC handshake, document sync, and 6-way diagnostics.
 
+pub(crate) mod hub_bridge;
 pub(crate) mod intel_worker;
 pub(crate) mod lifecycle;
 pub(crate) mod real_ops;
@@ -81,6 +82,7 @@ pub(super) struct TrackedDocument {
     pub(super) path: String,
     pub(super) version: u64,
     pub(super) source: String,
+    pub(super) last_synced_source: String,
     pub(super) opened_on_server: bool,
 }
 
@@ -462,6 +464,10 @@ impl Drop for LspIntegration {
 #[cfg(test)]
 #[path = "lsp/a1_tests.rs"]
 mod a1_tests;
+
+#[cfg(test)]
+#[path = "lsp/dd10_tests.rs"]
+mod dd10_tests;
 
 #[cfg(test)]
 #[path = "lsp/tests.rs"]

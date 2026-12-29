@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use kode_lsp::{HoverBlock, HoverCardModel, HoverDwellTrigger, NavLocation};
 
-use super::{ActiveHoverPopup, LspBridge, PointerHover, intelligence};
+use super::{ActiveHoverPopup, HoverAnchor, LspBridge, PointerHover, intelligence};
 use crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind;
 
 /// Delay before a pending navigation request reveals its loading indicator.
@@ -39,6 +39,7 @@ pub(crate) struct NavigationFeedback {
     overlay_kind: Option<FeedbackOverlayKind>,
     notice_expires_at: Option<Instant>,
     hover_scroll: usize,
+    hover_scroll_px: f32,
     stream_active: bool,
     saved_scrolls: HashMap<NavLocation, u64>,
 }
@@ -52,6 +53,7 @@ impl NavigationFeedback {
     /// Resets the hover content scroll offset when a new card opens.
     pub(super) fn reset_hover_scroll(&mut self) {
         self.hover_scroll = 0;
+        self.hover_scroll_px = 0.0;
     }
 }
 
@@ -75,6 +77,7 @@ impl LspBridge {
                 blocks: Vec::new(),
                 range: None,
             },
+            anchor: anchor.map_or(HoverAnchor::Caret, |(x, y)| HoverAnchor::Pixel(x, y)),
             anchor_x: anchor.map_or(0, |value| value.0),
             anchor_y: anchor.map_or(0, |value| value.1),
             generation: u64::MAX,
@@ -98,6 +101,7 @@ impl LspBridge {
         self.feedback.overlay_kind = None;
         self.feedback.notice_expires_at = None;
         self.feedback.hover_scroll = 0;
+        self.feedback.hover_scroll_px = 0.0;
         self.feedback.stream_active = false;
     }
 
@@ -154,6 +158,7 @@ impl LspBridge {
                 blocks: vec![HoverBlock::TextLine(text)],
                 range: None,
             },
+            anchor: anchor.map_or(HoverAnchor::Caret, |(x, y)| HoverAnchor::Pixel(x, y)),
             anchor_x: anchor.map_or(0, |value| value.0),
             anchor_y: anchor.map_or(0, |value| value.1),
             generation: u64::MAX,
@@ -233,6 +238,7 @@ impl LspBridge {
         self.pointer_hover_gen = self.pointer_hover_gen.saturating_add(1);
         let _ = self.dwell.cancel();
         self.feedback.hover_scroll = 0;
+        self.feedback.hover_scroll_px = 0.0;
         changed
     }
 
@@ -290,6 +296,7 @@ impl LspBridge {
                 blocks: intelligence::parse_hover_markdown_blocks(summary),
                 range: None,
             },
+            anchor: HoverAnchor::Pixel(anchor_x, anchor_y),
             anchor_x,
             anchor_y,
             generation,
@@ -311,7 +318,9 @@ impl LspBridge {
         self.dwell.poll_due(now)
     }
 
-    /// Immediately displays the Quick Documentation (`Ctrl+Q`) hover card with Markdown blocks.
+    /// Immediately displays the Quick Documentation (`Ctrl+Q`) hover card with explicit anchor.
+    ///
+    /// Uses [`HoverAnchor::Caret`] so line numbers `>= 100` never get misread as pixel coordinates.
     pub(crate) fn trigger_quick_doc(&mut self, summary: String, anchor_x: i32, anchor_y: i32) {
         self.feedback.reset_hover_scroll();
         self.active_hover = Some(ActiveHoverPopup {
@@ -319,6 +328,24 @@ impl LspBridge {
                 blocks: intelligence::parse_hover_markdown_blocks(&summary),
                 range: None,
             },
+            anchor: HoverAnchor::Caret,
+            anchor_x,
+            anchor_y,
+            generation: self.completion_requests_sent.saturating_add(1),
+        });
+    }
+
+    /// Displays a pre-formatted `kode_lsp::HoverCardModel` (diagnostics stacked with hover docs).
+    #[allow(dead_code, reason = "Gate 3 wiring: stacked diagnostic hover card")]
+    pub(crate) fn trigger_quick_doc_card(&mut self, card: HoverCardModel, anchor: HoverAnchor) {
+        self.feedback.reset_hover_scroll();
+        let (anchor_x, anchor_y) = match anchor {
+            HoverAnchor::Pixel(x, y) => (x, y),
+            HoverAnchor::Caret => (0, 0),
+        };
+        self.active_hover = Some(ActiveHoverPopup {
+            card,
+            anchor,
             anchor_x,
             anchor_y,
             generation: self.completion_requests_sent.saturating_add(1),
@@ -356,7 +383,7 @@ impl LspBridge {
         before_key != self.dwell.active_key() || before_gen != self.dwell.generation()
     }
 
-    /// Scrolls the hover card content by one wheel step while the pointer is inside it.
+    /// Scrolls the hover card smoothly by wheel pixel delta without skipping whole blocks.
     pub(crate) fn scroll_hover_blocks(&mut self, delta_y: f32) -> bool {
         if !delta_y.is_finite() || delta_y == 0.0 {
             return false;
@@ -368,22 +395,50 @@ impl LspBridge {
         else {
             return false;
         };
-        let max = overlay.card.blocks.len().saturating_sub(1);
-        let before = self.feedback.hover_scroll.min(max);
-        let next = if delta_y > 0.0 {
-            before.saturating_add(1).min(max)
+        let total_lines = count_hover_lines(&overlay.card.blocks);
+        let max_px = (total_lines.saturating_sub(1) as f32) * 18.0;
+        let before_px = self.feedback.hover_scroll_px;
+        let step = if delta_y.abs() >= 100.0 || delta_y.abs() < 12.0 {
+            delta_y.signum() * 18.0
         } else {
-            before.saturating_sub(1)
+            delta_y
         };
-        if next == before {
+        let next_px = (before_px + step).clamp(0.0, max_px);
+        let before_line = self.feedback.hover_scroll;
+        let next_line = (next_px / 18.0).floor() as usize;
+        if (next_px - before_px).abs() < f32::EPSILON && next_line == before_line {
             return false;
         }
-        self.feedback.hover_scroll = next;
+        self.feedback.hover_scroll_px = next_px;
+        self.feedback.hover_scroll = next_line;
         true
     }
 
-    /// Returns the hover card content scroll offset in blocks.
+    /// Returns the hover card content scroll offset in lines.
     pub(crate) const fn hover_scroll_offset(&self) -> usize {
         self.feedback.hover_scroll
     }
+
+    /// Returns the hover card smooth scroll offset in logical pixels.
+    #[allow(dead_code, reason = "Gate 3 wiring: pixel-smooth hover card viewport")]
+    pub(crate) const fn hover_scroll_px(&self) -> f32 {
+        self.feedback.hover_scroll_px
+    }
+}
+
+/// Counts displayable lines inside a hover card for smooth scroll bounds.
+fn count_hover_lines(blocks: &[HoverBlock]) -> usize {
+    let mut lines = 0_usize;
+    for block in blocks {
+        match block {
+            HoverBlock::CodeBlock { code, .. } => {
+                lines = lines.saturating_add(code.lines().count().max(1));
+            }
+            HoverBlock::DiagnosticBanner { .. } | HoverBlock::TextLine(_) => {
+                lines = lines.saturating_add(1);
+            }
+            _ => {}
+        }
+    }
+    lines
 }
