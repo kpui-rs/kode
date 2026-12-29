@@ -2,7 +2,7 @@
 
 //! Editor right-click context menu emitter with distinct icons and LSP readiness gating.
 
-use kpui::prelude::{NodeKey, Size, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, Size, SlotWriter};
 
 use super::super::super::common::{RenderContext, spacer};
 use super::{
@@ -59,6 +59,12 @@ fn emit_disabled_menu_item(
     shortcut: &str,
 ) {
     writer.begin_container(row, context.styles.shell.controls.menu_item);
+    let a11y_name = if shortcut.is_empty() {
+        label.to_owned()
+    } else {
+        format!("{label} {shortcut}")
+    };
+    writer.a11y(SemanticRole::MenuItem, &a11y_name);
     writer.icon_source(row.child(1), icon.source(), context.styles.text.dim);
     writer.text_styled(row.child(2), context.styles.text.dim, label);
     if !shortcut.is_empty() {
@@ -147,6 +153,7 @@ fn emit_goto_definition_row(
         .bind(EditorContextAction::GoToDefinition as u64);
     writer.begin_container(goto_row, context.styles.shell.controls.menu_item);
     writer.on_click(action);
+    writer.a11y(SemanticRole::MenuItem, &format!("{goto_lbl} F12"));
     writer.icon_source(
         goto_row.child(1),
         KodeIcon::Locate.source(),
