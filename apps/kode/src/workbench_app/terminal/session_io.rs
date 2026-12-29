@@ -101,8 +101,11 @@ impl TerminalSlot {
         Ok(())
     }
 
-    /// Sends pasted text asynchronously, honoring `DEC ?2004h` bracketed-paste framing,
-    /// and marks the active session to snap to live bottom.
+    /// Sends pasted text asynchronously, honoring `DEC ?2004h` bracketed-paste framing.
+    ///
+    /// When the payload contains newlines (`\n` or `\r`), bracketed paste is NOT active, and the
+    /// user has not suppressed confirmation for the active session, this queues a compact safety
+    /// confirmation modal instead of immediately writing to the PTY.
     pub(crate) fn paste_active_async(&self, text: String) {
         if text.is_empty() {
             return;
@@ -110,16 +113,39 @@ impl TerminalSlot {
         let Some(active) = self.manager.active_session_id() else {
             return;
         };
-        let Some(session) = self.manager.session(active) else {
+        let guard = super::dialogs::PasteGuard {
+            bracketed_paste: self
+                .mirrors
+                .get(&active)
+                .is_some_and(TermScreenMirror::is_bracketed_paste),
+            suppressed: self.is_paste_confirm_suppressed(active),
+        };
+        if super::dialogs::needs_multiline_paste_confirm(&text, guard) {
+            *self
+                .pending_paste
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                Some(super::dialogs::PendingMultilinePaste::new(active, text));
+            return;
+        }
+        self.dispatch_paste_to_session(active, text);
+    }
+
+    /// Writes validated paste bytes to `target` without re-triggering the safety prompt.
+    pub(super) fn dispatch_paste_to_session(&self, target: TerminalSessionId, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        let Some(session) = self.manager.session(target) else {
             return;
         };
         let bracketed = self
             .mirrors
-            .get(&active)
+            .get(&target)
             .is_some_and(TermScreenMirror::is_bracketed_paste);
         let payload = kode_terminal::encode_paste(&text, bracketed);
         self.snap_pending_session
-            .store(active.raw(), Ordering::Release);
+            .store(target.raw(), Ordering::Release);
         if payload.len() <= INLINE_PASTE_LIMIT_BYTES {
             match session.feed_bytes(&payload) {
                 Ok(()) => return,

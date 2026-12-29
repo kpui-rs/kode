@@ -84,6 +84,7 @@ pub(crate) fn emit_with_extras(
             context,
             &screen.split_panes,
             screen.split_axis,
+            screen.split_ratio,
             focused,
             budget,
             switch_session_route,

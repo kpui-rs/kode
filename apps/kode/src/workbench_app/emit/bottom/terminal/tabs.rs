@@ -42,35 +42,13 @@ pub(crate) fn emit_session_tabs_inline(
             );
         }
         for tab in tab_window {
-            let chip_node = node.child(100 + tab.id.raw());
-            let style = if tab.active {
-                context.styles.shell.dock.tool_tab_active
-            } else {
-                context.styles.shell.dock.tool_tab
-            };
-            let fg = if tab.active {
-                context.styles.text.white
-            } else {
-                context.styles.text.muted
-            };
-            writer.container(chip_node, style, |writer| {
-                if let Some(route) = switch_session_route {
-                    writer.on_click(route.bind(tab.id.raw()));
-                }
-                writer.a11y(SemanticRole::Button, &tab.label);
-                writer.text_styled(chip_node.child(1), fg, &tab.label);
-                if tab.active {
-                    let close = chip_node.child(2);
-                    writer.begin_container(close, context.styles.shell.controls.icon_button);
-                    writer.on_click(context.routes.terminal_g1.bind(
-                        crate::workbench_app::messages::terminal_g1::RAW_CLOSE_SESSION_BASE
-                            + tab.id.raw(),
-                    ));
-                    writer.a11y(SemanticRole::Button, &tr("terminal-close-tab"));
-                    writer.text_styled(close.child(1), context.styles.text.muted, "\u{00D7}");
-                    writer.end();
-                }
-            });
+            emit_tab_chip(
+                writer,
+                context,
+                tab,
+                switch_session_route,
+                node.child(100 + tab.id.raw()),
+            );
         }
         let end_idx = start_idx + tab_window.len();
         if end_idx < sessions.len()
@@ -87,6 +65,77 @@ pub(crate) fn emit_session_tabs_inline(
             );
         }
     });
+}
+
+/// Emits one terminal session tab chip supporting double-click rename and close affordance.
+fn emit_tab_chip(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    tab: &TerminalTabView,
+    switch_session_route: Option<Route<u64>>,
+    chip_node: NodeKey,
+) {
+    let style = if tab.active {
+        context.styles.shell.dock.tool_tab_active
+    } else {
+        context.styles.shell.dock.tool_tab
+    };
+    let fg = if tab.active {
+        context.styles.text.white
+    } else {
+        context.styles.text.muted
+    };
+    writer.container(chip_node, style, |writer| {
+        if let Some(route) = switch_session_route {
+            writer.on_click(route.bind(tab.id.raw()));
+        }
+        writer.on_double_click(
+            context.routes.terminal_g1.bind(
+                crate::workbench_app::messages::terminal_g1::RAW_RENAME_SESSION_BASE
+                    + tab.id.raw(),
+            ),
+        );
+        writer.a11y(SemanticRole::Button, &tab.label);
+        if tab.renaming {
+            let display = format_rename_display(
+                &tab.rename_draft,
+                tab.rename_cursor_byte,
+                tab.rename_select_all,
+            );
+            let rename_fg = if tab.rename_select_all {
+                context.styles.text.accent
+            } else {
+                context.styles.text.white
+            };
+            writer.begin_container(
+                chip_node.child(1),
+                context.styles.shell.controls.button_for(&display, true),
+            );
+            writer.text_styled(chip_node.child(3), rename_fg, &display);
+            writer.end();
+        } else {
+            writer.text_styled(chip_node.child(1), fg, &tab.label);
+        }
+        if tab.active && !tab.renaming {
+            let close = chip_node.child(2);
+            writer.begin_container(close, context.styles.shell.controls.icon_button);
+            writer.on_click(context.routes.terminal_g1.bind(
+                crate::workbench_app::messages::terminal_g1::RAW_CLOSE_SESSION_BASE + tab.id.raw(),
+            ));
+            writer.a11y(SemanticRole::Button, &tr("terminal-close-tab"));
+            writer.text_styled(close.child(1), context.styles.text.muted, "\u{00D7}");
+            writer.end();
+        }
+    });
+}
+
+/// Formats the inline rename input text showing pre-selection or caret position cleanly.
+fn format_rename_display(draft: &str, cursor_byte: usize, select_all: bool) -> String {
+    if select_all {
+        return format!("[{draft}]");
+    }
+    let pos = crate::workbench_app::terminal::dialogs::clamp_char_boundary(draft, cursor_byte);
+    format!("{}|{}", &draft[..pos], &draft[pos..])
 }
 
 /// Computes the allocated pixel width for the terminal session tab rail.

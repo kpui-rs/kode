@@ -113,6 +113,30 @@ impl TerminalSplitTree {
         clamp_node_ratio(&mut self.root);
     }
 
+    /// Reads the split ratio of the `divider_idx`-th branch in pre-order.
+    #[must_use]
+    pub(crate) fn ratio_at(&self, divider_idx: usize) -> Option<f32> {
+        let mut remaining = divider_idx;
+        find_branch_ratio(&self.root, &mut remaining)
+    }
+
+    /// Updates the `divider_idx`-th branch ratio clamped into `0.15..=0.85`.
+    pub(crate) fn set_ratio_at(&mut self, divider_idx: usize, ratio: f32) -> bool {
+        let mut remaining = divider_idx;
+        let clamped = if ratio.is_finite() {
+            ratio.clamp(0.15, 0.85)
+        } else {
+            0.5
+        };
+        set_branch_ratio(&mut self.root, &mut remaining, clamped)
+    }
+
+    /// Resets the `divider_idx`-th branch ratio back to an even `0.5` split.
+    #[cfg(test)]
+    pub(crate) fn reset_ratio_at(&mut self, divider_idx: usize) -> bool {
+        self.set_ratio_at(divider_idx, 0.5)
+    }
+
     /// Counts live session leaves inside this split tree.
     #[cfg(test)]
     #[must_use]
@@ -267,6 +291,43 @@ fn collect_leaves(node: &SplitNode, out: &mut Vec<TerminalSessionId>) {
         SplitNode::Branch { first, second, .. } => {
             collect_leaves(first, out);
             collect_leaves(second, out);
+        }
+    }
+}
+
+fn find_branch_ratio(node: &SplitNode, remaining: &mut usize) -> Option<f32> {
+    match node {
+        SplitNode::Leaf(_) => None,
+        SplitNode::Branch {
+            ratio,
+            first,
+            second,
+            ..
+        } => {
+            if *remaining == 0 {
+                return Some(*ratio);
+            }
+            *remaining -= 1;
+            find_branch_ratio(first, remaining).or_else(|| find_branch_ratio(second, remaining))
+        }
+    }
+}
+
+fn set_branch_ratio(node: &mut SplitNode, remaining: &mut usize, value: f32) -> bool {
+    match node {
+        SplitNode::Leaf(_) => false,
+        SplitNode::Branch {
+            ratio,
+            first,
+            second,
+            ..
+        } => {
+            if *remaining == 0 {
+                *ratio = value;
+                return true;
+            }
+            *remaining -= 1;
+            set_branch_ratio(first, remaining, value) || set_branch_ratio(second, remaining, value)
         }
     }
 }

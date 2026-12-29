@@ -52,37 +52,52 @@ impl TerminalSlot {
             .then_some(&self.selection)
     }
 
-    /// Starts a mouse drag selection inside the active session's visible viewport.
+    /// Starts mouse drag selection (or double-click word select) inside the hit pane.
+    ///
+    /// Honors `pending_hit_pane()` set by `resolve_terminal_hit` so dragging or double-clicking
+    /// inside any split terminal leaf selects text strictly within that leaf's mirror.
     pub(crate) fn begin_selection_drag(
         &mut self,
         visible_row: usize,
         col: usize,
         max_rows: usize,
     ) -> CaptureRequest {
-        let Some(active) = self.manager.active_session_id() else {
+        let Some(target) = self
+            .pending_hit_pane()
+            .or_else(|| self.manager.active_session_id())
+        else {
             return CaptureRequest::Keep;
         };
-        let Some(abs_row) = self.visible_row_to_abs(active, visible_row, max_rows) else {
+        let Some(abs_row) = self.visible_row_to_abs(target, visible_row, max_rows) else {
             return CaptureRequest::Keep;
         };
-        self.selection_session = Some(active);
-        self.selection.begin_drag(TermPos::new(abs_row, col))
+        let now = std::time::Instant::now();
+        let is_double_click = self.last_click.is_some_and(|(prev_id, prev_row, prev_col, at)| {
+            prev_id == target
+                && prev_row == abs_row
+                && prev_col == col
+                && now.duration_since(at) <= std::time::Duration::from_millis(400)
+        });
+        if is_double_click {
+            self.last_click = None;
+            let _ = self.select_word_at(target, visible_row, col, max_rows);
+            return CaptureRequest::Keep;
+        }
+        self.last_click = Some((target, abs_row, col, now));
+        self.begin_selection_drag_for(target, visible_row, col, max_rows)
     }
 
-    /// Extends the active mouse drag selection inside the active session's visible viewport.
+    /// Extends the active mouse drag selection inside whichever pane owns `selection_session`.
     pub(crate) fn update_selection_drag(
         &mut self,
         visible_row: usize,
         col: usize,
         max_rows: usize,
     ) -> CaptureRequest {
-        let Some(active) = self.manager.active_session_id() else {
+        let Some(target) = self.selection_session else {
             return CaptureRequest::Keep;
         };
-        if self.selection_session != Some(active) {
-            return CaptureRequest::Keep;
-        }
-        let Some(abs_row) = self.visible_row_to_abs(active, visible_row, max_rows) else {
+        let Some(abs_row) = self.visible_row_to_abs(target, visible_row, max_rows) else {
             return CaptureRequest::Keep;
         };
         self.selection.update_drag(TermPos::new(abs_row, col))
@@ -95,14 +110,11 @@ impl TerminalSlot {
         col: usize,
         max_rows: usize,
     ) -> CaptureRequest {
-        let Some(active) = self.manager.active_session_id() else {
+        let Some(target) = self.selection_session else {
             return self.selection.clear();
         };
-        if self.selection_session != Some(active) {
-            return self.selection.clear();
-        }
         let abs_row = self
-            .visible_row_to_abs(active, visible_row, max_rows)
+            .visible_row_to_abs(target, visible_row, max_rows)
             .unwrap_or(0);
         let request = self.selection.end_drag(TermPos::new(abs_row, col));
         if !self.selection.is_active() {
@@ -134,13 +146,10 @@ impl TerminalSlot {
         self.selection.clear()
     }
 
-    /// Extracts the currently selected Unicode text from the active session mirror.
+    /// Extracts the currently selected Unicode text from the pane owning `selection_session`.
     pub(crate) fn selected_text(&self) -> Option<String> {
-        let active = self.manager.active_session_id()?;
-        if self.selection_session != Some(active) {
-            return None;
-        }
-        let mirror = self.mirrors.get(&active)?;
+        let target = self.selection_session?;
+        let mirror = self.mirrors.get(&target)?;
         self.selection.selected_text(mirror)
     }
 
@@ -176,28 +185,9 @@ impl TerminalSlot {
     pub(crate) fn screen_view(&self, max_rows: usize) -> TerminalScreenView {
         let summaries = self.manager.summaries();
         let active_id = self.manager.active_session_id();
-        let sessions: Vec<TerminalTabView> = self
-            .sessions_summary()
-            .into_iter()
-            .map(|(id, label, active)| TerminalTabView { id, label, active })
-            .collect();
-        let active_summary = active_id
-            .and_then(|id| summaries.iter().find(|summary| summary.id() == id))
-            .or_else(|| summaries.first());
+        let sessions = self.project_session_tabs();
         let (is_starting, is_exited, has_live_session, failure_reason) =
-            active_summary.map_or((false, false, false, None), |summary| {
-                match summary.state() {
-                    TerminalSessionLifecycle::Starting => (true, false, true, None),
-                    TerminalSessionLifecycle::Running | TerminalSessionLifecycle::Uncertain => {
-                        (false, false, true, None)
-                    }
-                    TerminalSessionLifecycle::Exited { .. } => (false, true, false, None),
-                    TerminalSessionLifecycle::Failed(reason) => {
-                        (false, false, false, Some(reason.clone()))
-                    }
-                    _ => (false, false, true, None),
-                }
-            });
+            Self::summarize_active_lifecycle(&summaries, active_id);
         let pending_snap = active_id
             .is_some_and(|id| self.snap_pending_session.load(Ordering::Acquire) == id.raw());
         let (first_abs_row, lines, style_runs, cursor) =
@@ -229,6 +219,7 @@ impl TerminalSlot {
             )
         };
         let available_profiles = self.visible_profile_labels();
+        let split_ratio = self.split_ratio_at(0).unwrap_or(0.5);
         TerminalScreenView {
             status_label: self.status_label(),
             sessions,
@@ -245,12 +236,38 @@ impl TerminalSlot {
             available_profiles,
             find_open: self.extras.find.open,
             find_query: self.extras.find.query.clone(),
+            find_cursor_byte: self.extras.find.cursor_byte,
+            find_case_sensitive: self.extras.find.case_sensitive,
+            find_regex: self.extras.find.regex_enabled,
+            find_regex_error: self.extras.find.regex_error.clone(),
             find_match_label,
             find_matches,
             command_blocks,
             split_axis,
+            split_ratio,
             split_panes,
+            pending_close: self.pending_close.clone(),
+            pending_paste: self.pending_paste(),
         }
+    }
+
+    /// Projects open session summaries merged with any active inline rename draft.
+    fn project_session_tabs(&self) -> Vec<TerminalTabView> {
+        self.sessions_summary()
+            .into_iter()
+            .map(|(id, label, active)| {
+                let rename = self.rename.as_ref().filter(|r| r.session_id == id);
+                TerminalTabView {
+                    id,
+                    label,
+                    active,
+                    renaming: rename.is_some(),
+                    rename_draft: rename.map_or_else(String::new, |r| r.draft.clone()),
+                    rename_cursor_byte: rename.map_or(0, |r| r.cursor_byte),
+                    rename_select_all: rename.is_some_and(|r| r.select_all),
+                }
+            })
+            .collect()
     }
 
     /// Toggles or sets the terminal right-click context menu overlay visibility.
@@ -286,22 +303,8 @@ impl TerminalSlot {
 
     /// Opens the compact `Ctrl+F` terminal find overlay and kicks off a generation-fenced scan.
     pub(crate) fn open_find_with_query(&mut self, query: String) {
-        let generation = self.extras.find.begin_search(query.clone());
-        let rows: Vec<(u64, String)> = self
-            .active_mirror()
-            .map(|mirror| {
-                (0..mirror.total_lines())
-                    .filter_map(|i| mirror.line_at(i).map(|s| (i as u64, s.to_owned())))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let borrowed: Vec<(u64, &str)> = rows.iter().map(|(r, s)| (*r, s.as_str())).collect();
-        let matches = super::find::TerminalFindState::scan_lines(
-            &query,
-            self.extras.find.case_sensitive,
-            &borrowed,
-        );
-        let _ = self.extras.find.apply_results(generation, matches);
+        let _ = self.extras.find.begin_search(query);
+        self.rescan_find_preserving_cursor();
     }
 
     /// Cycles to the next discovered shell profile and opens a fresh session for it.
@@ -362,6 +365,25 @@ impl TerminalSlot {
         } else {
             Vec::new()
         }
+    }
+
+    /// Summarizes the active session lifecycle tuple `(starting, exited, live, failure_reason)`.
+    fn summarize_active_lifecycle(
+        summaries: &[kode_terminal::TerminalSessionSummary],
+        active_id: Option<TerminalSessionId>,
+    ) -> (bool, bool, bool, Option<String>) {
+        let active_summary = active_id
+            .and_then(|id| summaries.iter().find(|summary| summary.id() == id))
+            .or_else(|| summaries.first());
+        active_summary.map_or((false, false, false, None), |summary| match summary.state() {
+            TerminalSessionLifecycle::Starting => (true, false, true, None),
+            TerminalSessionLifecycle::Running | TerminalSessionLifecycle::Uncertain => {
+                (false, false, true, None)
+            }
+            TerminalSessionLifecycle::Exited { .. } => (false, true, false, None),
+            TerminalSessionLifecycle::Failed(reason) => (false, false, false, Some(reason.clone())),
+            _ => (false, false, true, None),
+        })
     }
 
     /// Converts a visible viewport row index into an absolute row index on `session_id`.

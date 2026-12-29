@@ -9,7 +9,8 @@ use kode_terminal::driver::TerminalTransport;
 use super::TerminalSlot;
 use super::find::TerminalFindMatch;
 use super::layout_state::{SplitAxis, TerminalSplitTree};
-use super::links::{ResolvedLinkAction, link_at_byte, resolve_link_action};
+#[cfg(test)]
+use super::links::ResolvedLinkAction;
 use super::mirror::TerminalTabView;
 use super::view_types::TerminalSplitPaneView;
 
@@ -42,22 +43,17 @@ impl TerminalSlot {
         self.open_shell(&profile.command)
     }
 
-    /// Appends typed search characters to the open terminal find query and re-scans immediately.
+    /// Inserts typed search characters at the find input cursor and re-scans immediately.
     pub(crate) fn append_find_query(&mut self, text: &str) {
-        let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
-        if filtered.is_empty() {
-            return;
+        if self.extras.find.insert_text_at_cursor(text) {
+            self.rescan_find_preserving_cursor();
         }
-        let mut next = self.extras.find.query.clone();
-        next.push_str(&filtered);
-        self.open_find_with_query(next);
     }
 
-    /// Deletes the last Unicode scalar from the open terminal find query and re-scans immediately.
+    /// Deletes the Unicode scalar before the find input cursor and re-scans immediately.
     pub(crate) fn pop_find_query(&mut self) {
-        let mut next = self.extras.find.query.clone();
-        if next.pop().is_some() {
-            self.open_find_with_query(next);
+        if self.extras.find.backspace_at_cursor() {
+            self.rescan_find_preserving_cursor();
         }
     }
 
@@ -124,6 +120,7 @@ impl TerminalSlot {
     }
 
     /// Resolves a clickable URL or `file:line[:col]` link under `(visible_row, byte_offset)`.
+    #[cfg(test)]
     pub(crate) fn resolve_link_at(
         &self,
         visible_row: usize,
@@ -131,11 +128,7 @@ impl TerminalSlot {
         max_rows: usize,
     ) -> Option<ResolvedLinkAction> {
         let active = self.manager.active_session_id()?;
-        let abs_row = self.visible_row_to_abs(active, visible_row, max_rows)?;
-        let line = self.mirrors.get(&active)?.line_at(abs_row)?;
-        let link = link_at_byte(line, byte_offset)?;
-        let cwd = self.session_cwds.get(&active).map(std::path::PathBuf::as_path);
-        resolve_link_action(&link, cwd, self.workspace_root.as_deref())
+        self.resolve_link_at_session(active, visible_row, byte_offset, max_rows)
     }
 
     /// Builds multi-pane projections when `split_tree` holds at least two live sessions.
@@ -161,6 +154,9 @@ impl TerminalSlot {
                     .iter()
                     .find(|s| s.id == id)
                     .map_or_else(|| format!("term {}", id.raw()), |s| s.label.clone());
+                let selection = (self.selection_session == Some(id) && self.selection.is_active())
+                    .then(|| self.selection.clone());
+                let find_matches = self.pane_visible_find_matches(id, win.first_abs_row, win.lines.len());
                 Some(TerminalSplitPaneView {
                     id,
                     label,
@@ -169,6 +165,8 @@ impl TerminalSlot {
                     style_runs: win.style_runs.to_vec(),
                     first_abs_row: win.first_abs_row,
                     cursor: win.cursor,
+                    selection,
+                    find_matches,
                 })
             })
             .collect();

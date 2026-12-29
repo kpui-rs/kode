@@ -4,7 +4,10 @@
 //! Decoupled multi-session terminal slot backed by `TerminalSessionManager`.
 
 mod cwd_actions;
+pub(crate) mod dialogs;
+pub(crate) mod env_config;
 pub(crate) mod find;
+mod find_regex;
 mod keymap;
 pub(crate) mod layout_state;
 pub(crate) mod links;
@@ -14,8 +17,10 @@ mod selection;
 mod session_io;
 pub(crate) mod shell_escape;
 mod shell_selector;
+mod slot_dd15;
 mod slot_extras;
 mod slot_ops;
+mod slot_split_find;
 mod style_runs;
 #[cfg(test)]
 mod tests;
@@ -24,7 +29,7 @@ mod tests_wp_g1;
 pub(crate) mod truecolor;
 mod view_types;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -76,6 +81,14 @@ pub(crate) struct TerminalSlot {
     pub(self) snap_pending_session: AtomicU64,
     pub(self) extras: layout_state::TerminalExtras,
     pub(self) delta_gen: u64,
+    pub(self) custom_titles: BTreeMap<TerminalSessionId, String>,
+    pub(self) custom_env: BTreeMap<String, String>,
+    pub(self) rename: Option<dialogs::TerminalRenameState>,
+    pub(self) pending_close: Option<dialogs::PendingCloseConfirm>,
+    pub(self) pending_paste: Mutex<Option<dialogs::PendingMultilinePaste>>,
+    pub(self) paste_confirm_suppressed: Mutex<BTreeSet<TerminalSessionId>>,
+    pub(self) hit_pane: Mutex<Option<TerminalSessionId>>,
+    pub(self) last_click: Option<(TerminalSessionId, usize, usize, std::time::Instant)>,
 }
 
 impl TerminalSlot {
@@ -106,6 +119,14 @@ impl TerminalSlot {
             snap_pending_session: AtomicU64::new(0),
             extras: layout_state::TerminalExtras::default(),
             delta_gen: 1,
+            custom_titles: BTreeMap::new(),
+            custom_env: BTreeMap::new(),
+            rename: None,
+            pending_close: None,
+            pending_paste: Mutex::new(None),
+            paste_confirm_suppressed: Mutex::new(BTreeSet::new()),
+            hit_pane: Mutex::new(None),
+            last_click: None,
         }
     }
 
@@ -263,6 +284,36 @@ impl TerminalSlot {
         if closed {
             self.mirrors.remove(&id);
             self.session_cwds.remove(&id);
+            self.custom_titles.remove(&id);
+            self.paste_confirm_suppressed
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&id);
+            if self.rename.as_ref().is_some_and(|r| r.session_id == id) {
+                self.rename = None;
+            }
+            if self
+                .pending_close
+                .as_ref()
+                .is_some_and(|p| p.session_id == id)
+            {
+                self.pending_close = None;
+            }
+            {
+                let mut guard = self
+                    .pending_paste
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if guard.as_ref().is_some_and(|p| p.session_id == id) {
+                    *guard = None;
+                }
+            }
+            {
+                let mut hit = self.hit_pane.lock().unwrap_or_else(PoisonError::into_inner);
+                if *hit == Some(id) {
+                    *hit = None;
+                }
+            }
             self.last_synced_resize = None;
             if let Some(next_leaf) = self
                 .extras
@@ -307,8 +358,14 @@ impl TerminalSlot {
             .filter(TerminalSessionSummary::is_open)
             .enumerate()
             .map(|(index, summary)| {
-                let short = concise_shell_label(summary.title());
-                let label = format!("{short} {}", index + 1);
+                let label = self
+                    .custom_titles
+                    .get(&summary.id())
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        let short = concise_shell_label(summary.title());
+                        format!("{short} {}", index + 1)
+                    });
                 (summary.id(), label, active == Some(summary.id()))
             })
             .collect()
