@@ -1,8 +1,8 @@
 // @author kongweiguang
-// Zed Dark theme (One Dark charcoal & cool blue accent).
+// Zed Dark built-in theme (6-family orthogonal theme system, 10-lane graph, and ANSI 16).
 {
   "name": "Zed Dark",
-  "base": "kode-dark",
+  "dark": true,
   "colors": {
     "frame": "#1E2228",
     "chrome": "#21252B",
@@ -20,10 +20,22 @@
     "dim": "#949CA9",
     "accent": "#61AFEF",
     "accent_fill": "#2F6EB5",
+    "error": "#F75464",
     "close_hover": "#E05561",
+    "warning": "#E0BB65",
     "gutter": {
       "idle": "#8B93A3",
       "current": "#D0D5DC",
+    },
+    "git": {
+      "add": "#6AAB73",
+      "add_bright": "#8ACC91",
+      "mod": "#56A8F5",
+      "rename": "#70AEFF",
+      "del": "#F75464",
+      "conflict": "#E56D6D",
+      "merged": "#C77DBB",
+      "untracked": "#CF8E6D",
     },
     "syntax": {
       "kw": "#C678DD",
@@ -39,5 +51,15 @@
       "macro": "#E87A82",
       "cmt": "#8B93A3",
     },
+    "lanes": [
+      "#4C9EFF", "#75C2B3", "#E0C24C", "#F97BB0", "#DBB8FF",
+      "#82E6FF", "#73BD79", "#FFA245", "#FF806C", "#CF84CF",
+    ],
+    "ansi": [
+      "#24252A", "#FC545B", "#73BD79", "#E0C24C",
+      "#4C9EFF", "#CF84CF", "#80CBC4", "#DFDFE0",
+      "#7F8C99", "#FF806C", "#C3E887", "#FFBF67",
+      "#70AEFF", "#DBB8FF", "#82E6FF", "#FCFCFC",
+    ],
   },
 }

@@ -95,7 +95,7 @@ fn idea_tabbar_is_flat_36px_with_3px_accent_indicator_and_zero_back_forward_clut
         _ => 0.0,
     };
     assert!((height - TAB_HEIGHT).abs() < 0.01, "height {height}");
-    let colors = theme_colors_for_preset(crate::theme::KodeThemeId::Dark);
+    let colors = theme_colors_for_preset(crate::theme::KodeThemeId::KodeDark);
     assert_eq!(
         bar_style.paint().background(),
         kpui::prelude::ColorVal::literal(colors.dock),
@@ -146,7 +146,7 @@ fn canonical_20px_row_height_is_shared_across_layout_projection_emission_and_hit
         "// @author kongweiguang\nfn main() {}\n",
         14,
     );
-    let colors = theme_colors_for_preset(crate::theme::KodeThemeId::Dark);
+    let colors = theme_colors_for_preset(crate::theme::KodeThemeId::KodeDark);
     let active_row = session
         .runtime
         .frame_plan()

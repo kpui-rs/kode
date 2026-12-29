@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Maps Kode's 8 built-in theme presets onto Dark/Light/High-Contrast icon palettes.
+//! Maps Kode's 12 built-in theme variants onto Dark/Light/High-Contrast icon palettes.
 
 use kpui::prelude::Color;
 
@@ -51,15 +51,19 @@ pub(crate) fn is_high_contrast(raw: &KodeThemeTokens) -> bool {
 mod tests {
     use super::*;
 
-    /// Verifies all 8 presets map to the expected polarity icon palette.
+    /// Verifies all 12 variants map to the expected polarity icon palette.
     #[test]
     fn all_presets_cover_dark_light_and_high_contrast_palettes() {
-        assert_eq!(variant_for_preset(KodeThemeId::Dark), IconVariant::Dark);
-        assert_eq!(variant_for_preset(KodeThemeId::Slate), IconVariant::Dark);
-        assert_eq!(variant_for_preset(KodeThemeId::ContrastDark), IconVariant::Dark);
-        assert_eq!(variant_for_preset(KodeThemeId::Light), IconVariant::Light);
-        assert_eq!(variant_for_preset(KodeThemeId::Paper), IconVariant::Light);
-        assert_eq!(variant_for_preset(KodeThemeId::ContrastLight), IconVariant::Light);
+        assert_eq!(variant_for_preset(KodeThemeId::KodeDark), IconVariant::Dark);
+        assert_eq!(variant_for_preset(KodeThemeId::IdeaDark), IconVariant::Dark);
+        assert_eq!(variant_for_preset(KodeThemeId::FleetDark), IconVariant::Dark);
+        assert_eq!(variant_for_preset(KodeThemeId::ZedDark), IconVariant::Dark);
+        assert_eq!(variant_for_preset(KodeThemeId::ObsidianDark), IconVariant::Dark);
+        assert_eq!(variant_for_preset(KodeThemeId::KodeLight), IconVariant::Light);
+        assert_eq!(variant_for_preset(KodeThemeId::IdeaLight), IconVariant::Light);
+        assert_eq!(variant_for_preset(KodeThemeId::FleetLight), IconVariant::Light);
+        assert_eq!(variant_for_preset(KodeThemeId::ClaudeLight), IconVariant::Light);
+        assert_eq!(variant_for_preset(KodeThemeId::ObsidianLight), IconVariant::Light);
         for preset in KodeThemeId::ALL {
             let tokens = preset.tokens();
             assert_eq!(variant_for_tokens(&tokens), variant_for_preset(preset));

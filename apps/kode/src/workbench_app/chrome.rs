@@ -38,30 +38,35 @@ pub(crate) struct EditorFontTier {
     pub(crate) sticky_root: StyleId,
 }
 
-/// All 8 built-in Kode theme presets are registered up front so switching themes, UI font
-/// sizes (`12..=16 px`), and built-in editor font families hot-swap without restarting.
+/// All 12 built-in Kode theme variants (`6 families × 2 polarities`) are registered up front so
+/// switching themes, UI font sizes (`12..=16 px`), and built-in editor font families hot-swap
+/// without restarting.
 #[derive(Clone, Debug)]
 pub(crate) struct ThemeStyleSets {
-    presets: Box<[ChromeStyles; 8]>,
-    preset_tiers: Box<[[[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 6]; 8]>,
-    ui_text_tiers: Box<[[text::TextStyles; 5]; 8]>,
-    settings_tiers: Box<[[layout::settings_styles::SettingsStyles; 5]; 8]>,
-    dock_tiers: Box<[[layout::DockStyles; 5]; 8]>,
-    statusbar_tiers: Box<[[crate::workbench_app::emit::statusbar::styles::StatusbarStyles; 5]; 8]>,
+    presets: Box<[ChromeStyles; 12]>,
+    preset_tiers: Box<[[[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 6]; 12]>,
+    ui_text_tiers: Box<[[text::TextStyles; 5]; 12]>,
+    settings_tiers: Box<[[layout::settings_styles::SettingsStyles; 5]; 12]>,
+    dock_tiers: Box<[[layout::DockStyles; 5]; 12]>,
+    statusbar_tiers: Box<[[crate::workbench_app::emit::statusbar::styles::StatusbarStyles; 5]; 12]>,
 }
 
 impl ThemeStyleSets {
-    /// Returns the preset index inside `KodeThemeId::ALL` (`0..8`).
+    /// Returns the preset index inside `KodeThemeId::ALL` (`0..12`).
     const fn preset_index(preset: crate::theme::KodeThemeId) -> usize {
         match preset {
-            crate::theme::KodeThemeId::Dark => 0,
-            crate::theme::KodeThemeId::Midnight => 1,
-            crate::theme::KodeThemeId::Slate => 2,
-            crate::theme::KodeThemeId::ContrastDark => 3,
-            crate::theme::KodeThemeId::Light => 4,
-            crate::theme::KodeThemeId::Paper => 5,
-            crate::theme::KodeThemeId::Mist => 6,
-            crate::theme::KodeThemeId::ContrastLight => 7,
+            crate::theme::KodeThemeId::KodeDark => 0,
+            crate::theme::KodeThemeId::IdeaDark => 1,
+            crate::theme::KodeThemeId::FleetDark => 2,
+            crate::theme::KodeThemeId::ClaudeDark => 3,
+            crate::theme::KodeThemeId::ZedDark => 4,
+            crate::theme::KodeThemeId::ObsidianDark => 5,
+            crate::theme::KodeThemeId::KodeLight => 6,
+            crate::theme::KodeThemeId::IdeaLight => 7,
+            crate::theme::KodeThemeId::FleetLight => 8,
+            crate::theme::KodeThemeId::ClaudeLight => 9,
+            crate::theme::KodeThemeId::ZedLight => 10,
+            crate::theme::KodeThemeId::ObsidianLight => 11,
         }
     }
 
@@ -130,17 +135,17 @@ pub(crate) struct ChromeStyles {
     pub(crate) statusbar: crate::workbench_app::emit::statusbar::styles::StatusbarStyles,
 }
 
-/// Registers all 8 built-in Kode theme presets independently for instant live swaps.
+/// Registers all 12 built-in Kode theme variants independently for instant live swaps.
 pub(crate) fn register_styles(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     font_size: Px,
 ) -> Result<ThemeStyleSets, RegisterError> {
-    let mut presets = Vec::with_capacity(8);
-    let mut preset_tiers = Vec::with_capacity(8);
-    let mut ui_text_tiers = Vec::with_capacity(8);
-    let mut settings_tiers = Vec::with_capacity(8);
-    let mut dock_tiers = Vec::with_capacity(8);
-    let mut statusbar_tiers = Vec::with_capacity(8);
+    let mut presets = Vec::with_capacity(12);
+    let mut preset_tiers = Vec::with_capacity(12);
+    let mut ui_text_tiers = Vec::with_capacity(12);
+    let mut settings_tiers = Vec::with_capacity(12);
+    let mut dock_tiers = Vec::with_capacity(12);
+    let mut statusbar_tiers = Vec::with_capacity(12);
     for preset in crate::theme::KodeThemeId::ALL {
         let colors = super::theme::theme_colors_for_preset(preset);
         presets.push(register_theme(setup, preset, font_size)?);

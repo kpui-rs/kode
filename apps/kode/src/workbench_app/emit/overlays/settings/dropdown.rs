@@ -315,20 +315,16 @@ fn build_options(context: &RenderContext<'_>, id: SettingsDropdownId) -> Vec<Dro
     let h3 = |act: SettingsH3Action| super::widgets::h3_action(context, act);
     match id {
         SettingsDropdownId::Theme => {
-            let dark = settings.theme == crate::workbench_app::theme::UiTheme::Dark;
-            let active_id = settings.v5.selected_theme_id.as_str();
-            crate::theme::KodeThemeId::for_polarity(dark)
+            let active_family =
+                crate::theme::KodeThemeFamily::from_id(settings.v5.selected_theme_id.as_str())
+                    .unwrap_or_default();
+            crate::theme::KodeThemeFamily::ALL
                 .into_iter()
-                .map(|preset| {
-                    let idx = crate::theme::KodeThemeId::ALL
-                        .iter()
-                        .position(|p| *p == preset)
-                        .unwrap_or(0) as u8;
-                    DropdownOption {
-                        label: preset.display_name().to_owned(),
-                        active: active_id == preset.id(),
-                        action: h3(SettingsH3Action::SetThemePreset(idx)),
-                    }
+                .enumerate()
+                .map(|(idx, family)| DropdownOption {
+                    label: family.display_name().to_owned(),
+                    active: family == active_family,
+                    action: h3(SettingsH3Action::SetThemeFamily(idx as u8)),
                 })
                 .collect()
         }

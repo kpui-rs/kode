@@ -92,7 +92,7 @@ fn resolve_style(
     session: &crate::fixture::WorkbenchSession<HeadlessHost>,
     slot: &Slot,
 ) -> ResolvedStyle {
-    let palette = palette_for_preset(KodeThemeId::Dark);
+    let palette = palette_for_preset(KodeThemeId::KodeDark);
     session
         .runtime
         .style_table()
@@ -104,8 +104,8 @@ fn resolve_style(
 fn expanded_fold_chevron_uses_dimmed_gutter_ink_not_indent_guide_hairline() {
     let dir = make_temp_dir("expanded");
     let mut session = open_session(&dir);
-    let palette = palette_for_preset(KodeThemeId::Dark);
-    let colors = theme_colors_for_preset(KodeThemeId::Dark);
+    let palette = palette_for_preset(KodeThemeId::KodeDark);
+    let colors = theme_colors_for_preset(KodeThemeId::KodeDark);
 
     let expanded = chevron_slot(&session, 1);
     assert_eq!(SlotKind::from_raw(expanded.kind), Some(SlotKind::Icon));

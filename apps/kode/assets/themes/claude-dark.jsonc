@@ -1,8 +1,8 @@
 // @author kongweiguang
-// Claude Dark theme (warm charcoal & terracotta accent).
+// Claude Dark built-in theme (6-family orthogonal theme system, 10-lane graph, and ANSI 16).
 {
   "name": "Claude Dark",
-  "base": "kode-dark",
+  "dark": true,
   "colors": {
     "frame": "#161512",
     "chrome": "#24221E",
@@ -20,10 +20,22 @@
     "dim": "#9D9587",
     "accent": "#E08B6C",
     "accent_fill": "#B85637",
+    "error": "#F75464",
     "close_hover": "#E2524C",
+    "warning": "#E0BB65",
     "gutter": {
       "idle": "#8D8578",
       "current": "#DCD5C8",
+    },
+    "git": {
+      "add": "#6AAB73",
+      "add_bright": "#8ACC91",
+      "mod": "#56A8F5",
+      "rename": "#70AEFF",
+      "del": "#F75464",
+      "conflict": "#E56D6D",
+      "merged": "#C77DBB",
+      "untracked": "#CF8E6D",
     },
     "syntax": {
       "kw": "#E58B6B",
@@ -39,5 +51,15 @@
       "macro": "#C3A1D6",
       "cmt": "#999184",
     },
+    "lanes": [
+      "#4C9EFF", "#75C2B3", "#E0C24C", "#F97BB0", "#DBB8FF",
+      "#82E6FF", "#73BD79", "#FFA245", "#FF806C", "#CF84CF",
+    ],
+    "ansi": [
+      "#24252A", "#FC545B", "#73BD79", "#E0C24C",
+      "#4C9EFF", "#CF84CF", "#80CBC4", "#DFDFE0",
+      "#7F8C99", "#FF806C", "#C3E887", "#FFBF67",
+      "#70AEFF", "#DBB8FF", "#82E6FF", "#FCFCFC",
+    ],
   },
 }

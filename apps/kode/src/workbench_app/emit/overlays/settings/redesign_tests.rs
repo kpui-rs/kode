@@ -81,7 +81,7 @@ fn cancel_restores_theme_and_transient_ui_state() {
         .theme;
     session
         .dispatch_message(WorkbenchMsg::SettingsH3(
-            crate::workbench_app::messages::settings_h3::SettingsH3Action::SetThemePreset(4)
+            crate::workbench_app::messages::settings_h3::SettingsH3Action::SetThemePreset(6)
                 .encode(),
         ))
         .unwrap_or_else(|error| panic!("theme: {error}"));
@@ -299,7 +299,7 @@ fn theme_preview_cancel_and_apply_lifecycle_leave_no_disk_residue() {
         .theme;
     session
         .dispatch_message(WorkbenchMsg::SettingsH3(
-            crate::workbench_app::messages::settings_h3::SettingsH3Action::SetThemePreset(4)
+            crate::workbench_app::messages::settings_h3::SettingsH3Action::SetThemePreset(6)
                 .encode(),
         ))
         .unwrap_or_else(|error| panic!("theme: {error}"));

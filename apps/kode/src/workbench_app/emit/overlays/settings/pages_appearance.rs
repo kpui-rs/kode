@@ -8,14 +8,14 @@ use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 use super::dropdown::{SettingsDropdownId, emit_trigger};
 use super::pages_idea::{draft_locale, statusbar_row};
 use super::widgets::{self, section_card, segmented_selector, setting_row};
-use crate::theme::KodeThemeId;
+use crate::theme::KodeThemeFamily;
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::settings_h3::SettingsH3Action;
-use crate::workbench_app::theme::UiTheme;
 use crate::workbench_app::theme::system_theme::AppearanceMode;
 
-/// Displays 2-level Appearance Mode + Theme selector plus renderer, zoom, font, language, and status bar preferences.
+/// Displays orthogonal Appearance Mode (`System | Light | Dark`) + 6-family Color Theme selector
+/// plus renderer, zoom, font, language, and status bar preferences.
 pub(super) fn appearance(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -24,15 +24,9 @@ pub(super) fn appearance(
 ) {
     let settings = context.shell.settings.settings_view();
     let skip = scroll_row.min(6);
-    let active_dark = settings.theme == UiTheme::Dark;
     let mode = AppearanceMode::from_flags(settings.v5.follow_system_theme, settings.theme);
-    let active_preset = KodeThemeId::from_id(&settings.v5.selected_theme_id).unwrap_or(
-        if active_dark {
-            KodeThemeId::Dark
-        } else {
-            KodeThemeId::Light
-        },
-    );
+    let active_family =
+        KodeThemeFamily::from_id(&settings.v5.selected_theme_id).unwrap_or_default();
     section_card(
         writer,
         context,
@@ -49,7 +43,7 @@ pub(super) fn appearance(
                     (node.child(23), node.child(24)),
                     ("settings-theme-title", "settings-theme-desc"),
                     SettingsDropdownId::Theme,
-                    active_preset.display_name(),
+                    active_family.display_name(),
                 );
             }
             if skip <= 2 {

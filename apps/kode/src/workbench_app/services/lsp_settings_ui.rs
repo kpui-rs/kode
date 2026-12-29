@@ -73,11 +73,11 @@ mod tests {
                 return;
             };
             let styles = sets.get_preset_with_ui_font(
-                crate::theme::KodeThemeId::Dark,
+                crate::theme::KodeThemeId::KodeDark,
                 state.0.shell.settings.v5.ui_font_size,
             );
             let editor_font_tier = sets.editor_font_tier_preset(
-                crate::theme::KodeThemeId::Dark,
+                crate::theme::KodeThemeId::KodeDark,
                 state.0.shell.settings.font_size,
             );
             let ctx = RenderContext {

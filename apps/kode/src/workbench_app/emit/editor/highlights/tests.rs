@@ -357,9 +357,11 @@ fn all_eight_themes_provide_visible_selection_inactive_and_occurrence_colors() {
         );
         if matches!(
             preset,
-            crate::theme::KodeThemeId::Dark
-                | crate::theme::KodeThemeId::Midnight
-                | crate::theme::KodeThemeId::ContrastDark
+            crate::theme::KodeThemeId::KodeDark
+                | crate::theme::KodeThemeId::IdeaDark
+                | crate::theme::KodeThemeId::FleetDark
+                | crate::theme::KodeThemeId::ClaudeDark
+                | crate::theme::KodeThemeId::ObsidianDark
         ) {
             assert!(
                 kpui::kit::contrast_ratio(sel, colors.card) >= 3.0,

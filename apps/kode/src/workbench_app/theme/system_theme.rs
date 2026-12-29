@@ -3,7 +3,7 @@
 
 //! Safe Windows light/dark OS preference detection and `AppearanceMode` transitions.
 
-use crate::theme::KodeThemeId;
+use crate::theme::{KodeThemeFamily, KodeThemeId};
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::theme::UiTheme;
 
@@ -109,30 +109,38 @@ fn detect_os_prefers_dark_live() -> Option<bool> {
     None
 }
 
-/// Resolves hydrated polarity and theme ID when `follow_system_theme` is active.
+/// Resolves hydrated polarity and canonical theme variant while preserving the chosen family.
 pub(crate) fn resolve_hydrated_theme(
     follow_system_theme: bool,
     selected_theme_id: &mut String,
     theme: &mut UiTheme,
 ) {
+    let family = KodeThemeFamily::from_id(selected_theme_id).unwrap_or(KodeThemeFamily::Kode);
     if follow_system_theme {
         let os_dark = detect_system_prefers_dark();
         *theme = if os_dark { UiTheme::Dark } else { UiTheme::Light };
-        let matches = KodeThemeId::from_id(selected_theme_id)
-            .is_some_and(|preset| preset.is_dark() == os_dark);
-        if !matches {
-            *selected_theme_id = theme.preset().id().to_owned();
-        }
+        *selected_theme_id = family.resolve(os_dark).id().to_owned();
     } else if let Some(preset) = KodeThemeId::from_id(selected_theme_id) {
-        *theme = if preset.is_dark() {
-            UiTheme::Dark
+        let lower = selected_theme_id.trim().to_ascii_lowercase();
+        let is_bare_family = KodeThemeFamily::ALL
+            .iter()
+            .any(|f| f.id() == lower)
+            || matches!(lower.as_str(), "idea" | "intellij");
+        let resolved = if is_bare_family {
+            family.resolve(*theme == UiTheme::Dark)
         } else {
-            UiTheme::Light
+            *theme = if preset.is_dark() {
+                UiTheme::Dark
+            } else {
+                UiTheme::Light
+            };
+            preset
         };
+        *selected_theme_id = resolved.id().to_owned();
     }
 }
 
-/// Persists `System | Light | Dark` mode directly (outside draft modal) and syncs active theme.
+/// Persists `System | Light | Dark` mode directly (outside draft modal) while preserving family.
 pub(crate) fn apply_appearance_mode(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
     let mode = AppearanceMode::from_index(idx);
     let follow = matches!(mode, AppearanceMode::System);
@@ -141,14 +149,9 @@ pub(crate) fn apply_appearance_mode(state: &mut WorkbenchState, idx: u8) -> Resu
         AppearanceMode::Light => false,
         AppearanceMode::Dark => true,
     };
-    let current = KodeThemeId::from_id(&state.shell.settings.v5.selected_theme_id);
-    let preset = current
-        .filter(|p| p.is_dark() == target_dark)
-        .unwrap_or(if target_dark {
-            KodeThemeId::Dark
-        } else {
-            KodeThemeId::Light
-        });
+    let family = KodeThemeFamily::from_id(&state.shell.settings.v5.selected_theme_id)
+        .unwrap_or(KodeThemeFamily::Kode);
+    let preset = family.resolve(target_dark);
     state.shell.settings.apply_jsonc_update(
         "workbench.followSystemTheme",
         if follow { "true" } else { "false" },
@@ -178,6 +181,45 @@ pub(crate) fn apply_appearance_mode(state: &mut WorkbenchState, idx: u8) -> Resu
     Ok(())
 }
 
+/// Persists a selected theme family directly while preserving the active `AppearanceMode` polarity.
+pub(crate) fn apply_theme_family(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
+    let Some(family) = KodeThemeFamily::from_index(idx) else {
+        return Ok(());
+    };
+    let target_dark = if state.shell.settings.v5.follow_system_theme {
+        detect_system_prefers_dark()
+    } else {
+        state.shell.theme == UiTheme::Dark
+    };
+    let preset = family.resolve(target_dark);
+    let id_lit = format!("\"{}\"", preset.id());
+    state
+        .shell
+        .settings
+        .apply_jsonc_update("workbench.colorTheme", &id_lit)?;
+    state
+        .shell
+        .settings
+        .apply_jsonc_update("workbench.themeId", &id_lit)?;
+    state.shell.settings.apply_jsonc_update(
+        "workbench.theme",
+        if target_dark { "\"dark\"" } else { "\"light\"" },
+    )?;
+    state.shell.settings.v5.selected_theme_id = preset.id().to_owned();
+    let polarity = if target_dark {
+        UiTheme::Dark
+    } else {
+        UiTheme::Light
+    };
+    state.shell.theme = polarity;
+    state.shell.settings.theme = polarity;
+    state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+        "common-settings-theme-switched",
+        &[("name", kode_core::i18n::ArgValue::Str(family.display_name()))],
+    ));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,19 +246,29 @@ mod tests {
 
     #[test]
     fn resolve_hydrated_theme_follows_os_or_selected_preset() {
+        // Legacy `kode-paper` maps to Claude family -> resolves to `claude-dark` under Dark OS.
         let mut id = "kode-paper".to_owned();
         let mut polarity = UiTheme::Light;
         resolve_hydrated_theme(true, &mut id, &mut polarity);
         assert_eq!(polarity, UiTheme::Dark);
-        assert_eq!(id, "kode-dark");
+        assert_eq!(id, "claude-dark");
 
+        // Legacy `kode-slate` maps to Zed family -> resolves to `zed-dark` under Dark OS.
         let mut keep_dark = "kode-slate".to_owned();
         resolve_hydrated_theme(true, &mut keep_dark, &mut polarity);
-        assert_eq!(keep_dark, "kode-slate");
+        assert_eq!(keep_dark, "zed-dark");
 
+        // Explicit light theme without follow-system keeps Light polarity and canonical ID.
         let mut explicit_light = "kode-paper".to_owned();
         resolve_hydrated_theme(false, &mut explicit_light, &mut polarity);
         assert_eq!(polarity, UiTheme::Light);
-        assert_eq!(explicit_light, "kode-paper");
+        assert_eq!(explicit_light, "claude-light");
+
+        // Bare family slug preserves current polarity when not following system.
+        let mut bare_light = "fleet".to_owned();
+        polarity = UiTheme::Light;
+        resolve_hydrated_theme(false, &mut bare_light, &mut polarity);
+        assert_eq!(polarity, UiTheme::Light);
+        assert_eq!(bare_light, "fleet-light");
     }
 }

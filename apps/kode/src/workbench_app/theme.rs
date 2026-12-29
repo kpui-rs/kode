@@ -13,15 +13,16 @@ use crate::theme::KodeThemeId;
 use crate::theme::compat_colors::compat_accent_tints;
 #[cfg(test)]
 use crate::theme::compat_colors::rgb;
-use crate::theme::kode_theme_presets::{kode_dark_tokens, kode_light_tokens};
+use crate::theme::kode_theme_presets::kode_dark_tokens;
+use crate::theme::kode_theme_presets_light::kode_light_tokens;
 use crate::theme::kode_themes::KodeThemeTokens;
 
-/// Projects any of the 8 built-in `KodeThemeId` presets into `ThemeColors`.
+/// Projects any of the 12 built-in `KodeThemeId` variants into `ThemeColors`.
 pub(crate) const fn theme_colors_for_preset(preset: KodeThemeId) -> ThemeColors {
     from_kode_tokens(preset.tokens())
 }
 
-/// Builds the 64-slot `Palette` for any of the 8 built-in `KodeThemeId` presets.
+/// Builds the 64-slot `Palette` for any of the 12 built-in `KodeThemeId` variants.
 pub(crate) fn palette_for_preset(preset: KodeThemeId) -> Palette {
     preset.build_palette().to_kpui_theme_color().to_palette()
 }
@@ -54,8 +55,8 @@ impl UiTheme {
     /// Maps this polarity to its canonical built-in Kode theme preset.
     pub(crate) const fn preset(self) -> KodeThemeId {
         match self {
-            Self::Dark => KodeThemeId::Dark,
-            Self::Light => KodeThemeId::Light,
+            Self::Dark => KodeThemeId::KodeDark,
+            Self::Light => KodeThemeId::KodeLight,
         }
     }
 
@@ -212,10 +213,10 @@ mod tests {
     /// Keeps active stripe surfaces neutral and their ink readable in every built-in preset.
     #[test]
     fn stripe_active_tokens_keep_neutral_surface_and_accessible_ink() {
-        assert_eq!(DARK.stripe_active_bg, rgb(0x43, 0x45, 0x4A));
-        assert_eq!(DARK.stripe_active_hover, rgb(0x4E, 0x51, 0x57));
-        assert_eq!(LIGHT.stripe_active_bg, rgb(0xDF, 0xE1, 0xE5));
-        assert_eq!(LIGHT.stripe_active_hover, rgb(0xD3, 0xD6, 0xDC));
+        assert_eq!(DARK.stripe_active_bg, rgb(0x45, 0x47, 0x4C));
+        assert_eq!(DARK.stripe_active_hover, rgb(0x51, 0x53, 0x59));
+        assert_eq!(LIGHT.stripe_active_bg, rgb(0xDD, 0xE0, 0xE6));
+        assert_eq!(LIGHT.stripe_active_hover, rgb(0xD1, 0xD5, 0xDD));
 
         for preset in KodeThemeId::ALL {
             let colors = theme_colors_for_preset(preset);
@@ -272,18 +273,18 @@ mod tests {
 
     #[test]
     fn dark_and_light_tokens_match_canonical_kode_v5_ssot() {
-        assert_eq!(DARK.frame, rgb(0x2B, 0x2D, 0x30));
-        assert_eq!(DARK.dock, rgb(0x2B, 0x2D, 0x30));
-        assert_eq!(DARK.card, rgb(0x1E, 0x1F, 0x22));
-        assert_eq!(DARK.active_row, rgb(0x3E, 0x41, 0x47));
-        assert_eq!(DARK.list_selected_unfocused, rgb(0x34, 0x36, 0x3C));
-        assert_eq!(DARK.list_hover, rgb(0x30, 0x32, 0x38));
-        assert_eq!(DARK.selection_bg, rgb(0x2E, 0x43, 0x6E));
+        assert_eq!(DARK.frame, rgb(0x31, 0x32, 0x33));
+        assert_eq!(DARK.dock, rgb(0x32, 0x33, 0x33));
+        assert_eq!(DARK.card, rgb(0x29, 0x2A, 0x30));
+        assert_eq!(DARK.active_row, rgb(0x45, 0x47, 0x4C));
+        assert_eq!(DARK.list_selected_unfocused, rgb(0x3B, 0x3D, 0x41));
+        assert_eq!(DARK.list_hover, rgb(0x36, 0x37, 0x3B));
+        assert_eq!(DARK.selection_bg, rgb(0x2D, 0x45, 0x68));
         assert_eq!(DARK.close_hover, rgb(0xFC, 0x47, 0x41));
-        assert_eq!(LIGHT.frame, rgb(0xEB, 0xEC, 0xF0));
-        assert_eq!(LIGHT.dock, rgb(0xF7, 0xF8, 0xFA));
+        assert_eq!(LIGHT.frame, rgb(0xEA, 0xEB, 0xEF));
+        assert_eq!(LIGHT.dock, rgb(0xF4, 0xF5, 0xF7));
         assert_eq!(LIGHT.card, rgb(0xFF, 0xFF, 0xFF));
-        assert_eq!(LIGHT.active_row, rgb(0xD4, 0xE2, 0xFF));
+        assert_eq!(LIGHT.active_row, rgb(0xD4, 0xE0, 0xF5));
         assert_ne!(DARK.active_row, DARK.selection_bg);
         assert_ne!(LIGHT.active_row, LIGHT.selection_bg);
         assert_ne!(DARK, LIGHT);
@@ -339,7 +340,7 @@ mod tests {
     /// Ensures legacy custom JSONC themes that omit the new list-selection keys still load cleanly.
     #[test]
     fn legacy_custom_theme_without_list_keys_inherits_base_list_steps() {
-        let dark = KodeThemeId::Dark.build_palette();
+        let dark = KodeThemeId::KodeDark.build_palette();
         let legacy_dark = r##"{
           "name": "Legacy Dark",
           "base": "kode-dark",
@@ -366,7 +367,7 @@ mod tests {
         );
         assert_eq!(parsed.palette.raw.list_hover, dark.raw.list_hover);
 
-        let light = KodeThemeId::Light.build_palette();
+        let light = KodeThemeId::KodeLight.build_palette();
         let legacy_light =
             r##"{ "name": "Legacy Light", "dark": false, "colors": { "card": "#FAFAFA" } }"##;
         let parsed_light = crate::theme::parse_custom_theme_jsonc(legacy_light, &light)
@@ -383,40 +384,30 @@ mod tests {
         assert_eq!(parsed_light.palette.raw.list_hover, light.raw.list_hover);
     }
 
-    /// Repeats theme switches twenty times and proves no stale colors survive any transition.
+    /// Repeats theme switches across all 12 variants and proves no stale colors survive.
     #[test]
     fn twenty_theme_switches_leave_zero_stale_colors() {
-        let order = [
-            KodeThemeId::Dark,
-            KodeThemeId::Light,
-            KodeThemeId::Midnight,
-            KodeThemeId::Paper,
-            KodeThemeId::Slate,
-            KodeThemeId::Mist,
-            KodeThemeId::ContrastDark,
-            KodeThemeId::ContrastLight,
-        ];
-        let mut manager = crate::theme::ThemeManager::new(KodeThemeId::Dark);
+        let mut manager = crate::theme::ThemeManager::new(KodeThemeId::KodeDark);
         let initial_rev = manager.revision();
         let mut switches = 0_u64;
         for _round in 0..20 {
-            for id in order {
+            for id in KodeThemeId::ALL {
                 manager.select_builtin(id);
                 switches += 1;
                 assert_eq!(
                     manager.active().as_ref(),
                     &id.build_palette(),
                     "stale palette after switching to {}",
-                    id.display_name()
+                    id.variant_name()
                 );
                 assert_eq!(manager.revision(), initial_rev + switches);
             }
         }
-        // Final switch must leave Dark bit-for-bit identical to a fresh build.
-        manager.select_builtin(KodeThemeId::Dark);
+        // Final switch must leave Kode Dark bit-for-bit identical to a fresh build.
+        manager.select_builtin(KodeThemeId::KodeDark);
         assert_eq!(
             manager.active().as_ref(),
-            &KodeThemeId::Dark.build_palette()
+            &KodeThemeId::KodeDark.build_palette()
         );
     }
 }

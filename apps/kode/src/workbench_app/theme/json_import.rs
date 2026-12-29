@@ -41,7 +41,7 @@ pub(crate) fn import_custom_theme_file(
     path: &std::path::Path,
     allowed_root: &std::path::Path,
 ) -> Result<crate::theme::ParsedTheme, String> {
-    let fallback = crate::theme::KodePalette::build(crate::theme::KodeThemeId::Dark.tokens());
+    let fallback = crate::theme::KodePalette::build(crate::theme::KodeThemeId::KodeDark.tokens());
     crate::theme::load_theme_file_with_includes(path, allowed_root, &fallback)
         .map_err(|err| err.to_string())
 }

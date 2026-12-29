@@ -180,6 +180,10 @@ pub(super) fn edit_h3(state: &mut WorkbenchState, action: SettingsH3Action) {
         preview_theme(state, index);
         return;
     }
+    if let SettingsH3Action::SetThemeFamily(index) = action {
+        preview_theme_family(state, index);
+        return;
+    }
     if let SettingsH3Action::SetAppearanceMode(index) = action {
         preview_appearance_mode(state, index);
         return;
@@ -246,7 +250,7 @@ fn h3_jsonc_pair(current: &SettingsState, action: SettingsH3Action) -> Option<(&
     }
 }
 
-/// Applies `System | Light | Dark` as a reversible draft edit + live palette preview.
+/// Applies `System | Light | Dark` as a reversible draft edit while preserving theme family.
 fn preview_appearance_mode(state: &mut WorkbenchState, index: u8) {
     let mode = crate::workbench_app::theme::system_theme::AppearanceMode::from_index(index);
     let follow = matches!(mode, crate::workbench_app::theme::system_theme::AppearanceMode::System);
@@ -257,16 +261,11 @@ fn preview_appearance_mode(state: &mut WorkbenchState, index: u8) {
         crate::workbench_app::theme::system_theme::AppearanceMode::Light => false,
         crate::workbench_app::theme::system_theme::AppearanceMode::Dark => true,
     };
-    let current = crate::theme::KodeThemeId::from_id(
+    let family = crate::theme::KodeThemeFamily::from_id(
         &state.shell.settings.settings_view().v5.selected_theme_id,
-    );
-    let preset = current
-        .filter(|p| p.is_dark() == target_dark)
-        .unwrap_or(if target_dark {
-            crate::theme::KodeThemeId::Dark
-        } else {
-            crate::theme::KodeThemeId::Light
-        });
+    )
+    .unwrap_or_default();
+    let preset = family.resolve(target_dark);
     let id = format!("\"{}\"", preset.id());
     edit(
         &mut state.shell.settings,
@@ -294,6 +293,42 @@ fn preview_appearance_mode(state: &mut WorkbenchState, index: u8) {
             state.shell.settings.v5.follow_system_theme = follow;
         }
     }
+}
+
+/// Switches theme family orthogonally while preserving the active `AppearanceMode` polarity.
+fn preview_theme_family(state: &mut WorkbenchState, index: u8) {
+    let Some(family) = crate::theme::KodeThemeFamily::from_index(index) else {
+        return;
+    };
+    let view = state.shell.settings.settings_view();
+    let target_dark = if view.v5.follow_system_theme {
+        crate::workbench_app::theme::system_theme::detect_system_prefers_dark()
+    } else {
+        view.theme == crate::workbench_app::theme::UiTheme::Dark
+    };
+    let preset = family.resolve(target_dark);
+    let id = format!("\"{}\"", preset.id());
+    edit(&mut state.shell.settings, "workbench.colorTheme", &id);
+    edit(&mut state.shell.settings, "workbench.themeId", &id);
+    edit(
+        &mut state.shell.settings,
+        "workbench.theme",
+        if target_dark { "\"dark\"" } else { "\"light\"" },
+    );
+    if let Some(session) = state.shell.settings.draft_session.as_mut() {
+        session.preview_theme();
+        if let Some(preview) = &session.live_preview_override {
+            state.shell.theme = preview.theme;
+            state.shell.settings.theme = preview.theme;
+            state
+                .shell
+                .settings
+                .v5
+                .selected_theme_id
+                .clone_from(&preview.preset);
+        }
+    }
+    state.shell.settings.open_dropdown = None;
 }
 
 /// Updates only the revocable palette fields while retaining the applied snapshot.

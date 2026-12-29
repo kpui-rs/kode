@@ -36,10 +36,11 @@ pub use schema::{
     setting_spec, specs_for_category, write_setting_atomic_checked,
 };
 pub use schema_16::{
-    BUILTIN_KODE_THEMES, DEFAULT_CJK_FALLBACK, DEFAULT_EDITOR_FONT_SIZE_PX,
-    DEFAULT_EDITOR_LINE_HEIGHT_PX, DEFAULT_KEYMAP_PRESET, DEFAULT_THEME_ID, DensityMetrics,
-    EditorFontConfig, FONT_SIZE_MAX_PX, FONT_SIZE_MIN_PX, FONT_SIZE_PRESETS, MONO_FONT_PRESETS,
-    ModuleFlags, SETTINGS_SEARCH_DEBOUNCE_MS, SettingsCategory16, UiDensity, line_height_for_size,
+    BUILTIN_KODE_THEMES, BUILTIN_THEME_FAMILIES, DEFAULT_CJK_FALLBACK,
+    DEFAULT_EDITOR_FONT_SIZE_PX, DEFAULT_EDITOR_LINE_HEIGHT_PX, DEFAULT_KEYMAP_PRESET,
+    DEFAULT_THEME_ID, DensityMetrics, EditorFontConfig, FONT_SIZE_MAX_PX, FONT_SIZE_MIN_PX,
+    FONT_SIZE_PRESETS, MONO_FONT_PRESETS, ModuleFlags, SETTINGS_SEARCH_DEBOUNCE_MS,
+    SettingsCategory16, UiDensity, is_supported_theme_id, line_height_for_size,
 };
 pub use sync_validation::{
     SettingValidationError, default_setting_value, reset_setting_override,

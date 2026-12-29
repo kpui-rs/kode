@@ -1,8 +1,8 @@
 // @author kongweiguang
-// Obsidian Dark theme (deep graphite & lavender purple accent).
+// Obsidian Dark built-in theme (6-family orthogonal theme system, 10-lane graph, and ANSI 16).
 {
   "name": "Obsidian Dark",
-  "base": "kode-dark",
+  "dark": true,
   "colors": {
     "frame": "#191919",
     "chrome": "#262626",
@@ -20,10 +20,22 @@
     "dim": "#96969E",
     "accent": "#9684F2",
     "accent_fill": "#6B57D6",
+    "error": "#F75464",
     "close_hover": "#E55055",
+    "warning": "#E0BB65",
     "gutter": {
       "idle": "#868690",
       "current": "#D0D0D6",
+    },
+    "git": {
+      "add": "#6AAB73",
+      "add_bright": "#8ACC91",
+      "mod": "#56A8F5",
+      "rename": "#70AEFF",
+      "del": "#F75464",
+      "conflict": "#E56D6D",
+      "merged": "#C77DBB",
+      "untracked": "#CF8E6D",
     },
     "syntax": {
       "kw": "#B79CFF",
@@ -39,5 +51,15 @@
       "macro": "#78C2C4",
       "cmt": "#909098",
     },
+    "lanes": [
+      "#4C9EFF", "#75C2B3", "#E0C24C", "#F97BB0", "#DBB8FF",
+      "#82E6FF", "#73BD79", "#FFA245", "#FF806C", "#CF84CF",
+    ],
+    "ansi": [
+      "#24252A", "#FC545B", "#73BD79", "#E0C24C",
+      "#4C9EFF", "#CF84CF", "#80CBC4", "#DFDFE0",
+      "#7F8C99", "#FF806C", "#C3E887", "#FFBF67",
+      "#70AEFF", "#DBB8FF", "#82E6FF", "#FCFCFC",
+    ],
   },
 }

@@ -1,10 +1,10 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Exact raw color tables for all 8 classic Kode themes (`4 Dark + 4 Light`), 10-lane graph, and ANSI 16.
+//! Exact raw color tables for the 6 Dark Kode theme families, 10-lane graph, and ANSI 16.
 //!
-//! Dark: `IDEA Dark` (default), `Claude Dark`, `Zed Dark`, `Obsidian Dark`.
-//! Light: `IDEA Light` (default Light), `Claude Light`, `Zed Light`, `Obsidian Light`.
+//! Families: `Kode` (default 1:1 local IDEA screenshot), `IntelliJ IDEA`, `Fleet`, `Claude`,
+//! `Zed`, and `Obsidian`.
 
 use kpui::prelude::Color;
 
@@ -86,8 +86,18 @@ pub(crate) const fn ansi_light() -> [Color; 16] {
     ]
 }
 
-/// Classic `JetBrains` Darcula syntax palette tuned so every role clears WCAG AA on `#1E1F22`
-/// and `>= 3.0:1` on selection `#2E436E`.
+/// Pixel-matched `Kode Dark` syntax palette from the reference IDEA shell (`#F97BB0` keywords,
+/// green italic comments, tuned to clear WCAG AA on `#292A30` and `>= 3.0:1` on selection).
+const fn syntax_kode_dark() -> SyntaxPalette {
+    SyntaxPalette {
+        kw: rgb(0xF9, 0x7B, 0xB0), str_lit: rgb(0x78, 0xBC, 0x7E), ty: rgb(0xB8, 0xC4, 0xD4),
+        field: rgb(0xDB, 0xB8, 0xFF), iface: rgb(0xB8, 0xC4, 0xD4), fn_name: rgb(0x70, 0xAE, 0xFF),
+        num: rgb(0x68, 0xC7, 0xD2), const_val: rgb(0xDB, 0xB8, 0xFF), attr: rgb(0xD4, 0xC4, 0x6A),
+        builtin: rgb(0xF9, 0x7B, 0xB0), macro_name: rgb(0xD4, 0xC4, 0x6A), cmt: rgb(0x7E, 0xB6, 0x76),
+    }
+}
+
+/// Native `JetBrains` `IntelliJ` IDEA Dark (Darcula) syntax palette over `#1E1F22`.
 const fn syntax_idea_dark() -> SyntaxPalette {
     SyntaxPalette {
         kw: rgb(0xCF, 0x8E, 0x6D), str_lit: rgb(0x6A, 0xAB, 0x73), ty: rgb(0xB2, 0xB8, 0xC2),
@@ -97,13 +107,13 @@ const fn syntax_idea_dark() -> SyntaxPalette {
     }
 }
 
-/// Classic `JetBrains` Light syntax palette matching `#FFFFFF` canvas with WCAG AA readability.
-const fn syntax_idea_light() -> SyntaxPalette {
+/// Classic `JetBrains` Fleet Dark syntax palette with cool cyan keywords and warm amber types.
+const fn syntax_fleet_dark() -> SyntaxPalette {
     SyntaxPalette {
-        kw: rgb(0x00, 0x33, 0xB3), str_lit: rgb(0x06, 0x7D, 0x17), ty: rgb(0x00, 0x62, 0x7A),
-        field: rgb(0x87, 0x10, 0x94), iface: rgb(0x00, 0x62, 0x7A), fn_name: rgb(0x00, 0x5B, 0xBF),
-        num: rgb(0x17, 0x50, 0xEB), const_val: rgb(0x87, 0x10, 0x94), attr: rgb(0x80, 0x66, 0x00),
-        builtin: rgb(0x00, 0x33, 0xB3), macro_name: rgb(0x80, 0x66, 0x00), cmt: rgb(0x6A, 0x70, 0x7A),
+        kw: rgb(0x82, 0xD2, 0xCE), str_lit: rgb(0x87, 0xC3, 0x8A), ty: rgb(0xE5, 0xC0, 0x7B),
+        field: rgb(0xD8, 0xB4, 0xFE), iface: rgb(0xE5, 0xC0, 0x7B), fn_name: rgb(0x70, 0xA8, 0xFF),
+        num: rgb(0xF0, 0xB4, 0x6C), const_val: rgb(0xCC, 0x99, 0xFF), attr: rgb(0xE5, 0xC0, 0x7B),
+        builtin: rgb(0x82, 0xD2, 0xCE), macro_name: rgb(0xD8, 0xB4, 0xFE), cmt: rgb(0x92, 0x97, 0xA0),
     }
 }
 
@@ -117,16 +127,6 @@ const fn syntax_claude_dark() -> SyntaxPalette {
     }
 }
 
-/// Warm parchment syntax palette for `Claude Light`.
-const fn syntax_claude_light() -> SyntaxPalette {
-    SyntaxPalette {
-        kw: rgb(0x9F, 0x3D, 0x22), str_lit: rgb(0x3A, 0x6B, 0x35), ty: rgb(0x6D, 0x50, 0x1A),
-        field: rgb(0x5E, 0x56, 0x4B), iface: rgb(0x6D, 0x50, 0x1A), fn_name: rgb(0x2D, 0x5F, 0x7D),
-        num: rgb(0x8E, 0x4B, 0x12), const_val: rgb(0x8E, 0x4B, 0x12), attr: rgb(0x6B, 0x45, 0x85),
-        builtin: rgb(0x9F, 0x3D, 0x22), macro_name: rgb(0x6B, 0x45, 0x85), cmt: rgb(0x6B, 0x65, 0x5A),
-    }
-}
-
 /// One Dark syntax palette for `Zed Dark`.
 const fn syntax_zed_dark() -> SyntaxPalette {
     SyntaxPalette {
@@ -134,16 +134,6 @@ const fn syntax_zed_dark() -> SyntaxPalette {
         field: rgb(0xE8, 0x7A, 0x82), iface: rgb(0xE5, 0xC0, 0x7B), fn_name: rgb(0x61, 0xAF, 0xEF),
         num: rgb(0xD1, 0x9A, 0x66), const_val: rgb(0xD1, 0x9A, 0x66), attr: rgb(0x56, 0xB6, 0xC2),
         builtin: rgb(0x56, 0xB6, 0xC2), macro_name: rgb(0xE8, 0x7A, 0x82), cmt: rgb(0x8B, 0x93, 0xA3),
-    }
-}
-
-/// One Light syntax palette for `Zed Light`.
-const fn syntax_zed_light() -> SyntaxPalette {
-    SyntaxPalette {
-        kw: rgb(0x9A, 0x22, 0x98), str_lit: rgb(0x38, 0x76, 0x1D), ty: rgb(0x8A, 0x5A, 0x00),
-        field: rgb(0xA6, 0x2F, 0x32), iface: rgb(0x8A, 0x5A, 0x00), fn_name: rgb(0x24, 0x64, 0xC4),
-        num: rgb(0x8B, 0x4A, 0x00), const_val: rgb(0x8B, 0x4A, 0x00), attr: rgb(0x0C, 0x6E, 0x7C),
-        builtin: rgb(0x0C, 0x6E, 0x7C), macro_name: rgb(0xA6, 0x2F, 0x32), cmt: rgb(0x64, 0x6A, 0x73),
     }
 }
 
@@ -157,20 +147,53 @@ const fn syntax_obsidian_dark() -> SyntaxPalette {
     }
 }
 
-/// Clean purple-ink syntax palette for `Obsidian Light`.
-const fn syntax_obsidian_light() -> SyntaxPalette {
-    SyntaxPalette {
-        kw: rgb(0x6C, 0x32, 0xB8), str_lit: rgb(0x2C, 0x6E, 0x2E), ty: rgb(0x87, 0x53, 0x10),
-        field: rgb(0x4E, 0x4C, 0x5A), iface: rgb(0x87, 0x53, 0x10), fn_name: rgb(0x2B, 0x5F, 0xA8),
-        num: rgb(0x8C, 0x4A, 0x10), const_val: rgb(0x8C, 0x4A, 0x10), attr: rgb(0x0C, 0x6A, 0x75),
-        builtin: rgb(0x6C, 0x32, 0xB8), macro_name: rgb(0x0C, 0x6A, 0x75), cmt: rgb(0x68, 0x66, 0x74),
-    }
-}
-
-/// 1. Flagship `IDEA Dark` theme (`JetBrains` New UI Dark pixel-matched defaults).
+/// 1. Flagship `Kode Dark` theme (1:1 replica of the local IDEA reference shell).
 pub(crate) const fn kode_dark_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
         dark: true,
+        stripe_active_bg: rgb(0x45, 0x47, 0x4C),
+        stripe_active_hover: rgb(0x51, 0x53, 0x59),
+        frame: rgb(0x31, 0x32, 0x33),
+        chrome: rgb(0x32, 0x33, 0x33),
+        card: rgb(0x29, 0x2A, 0x30),
+        caret_row: rgb(0x2F, 0x32, 0x39),
+        popup: rgb(0x32, 0x33, 0x33),
+        input_bg: rgb(0x26, 0x27, 0x2B),
+        border: rgb(0x4E, 0x4F, 0x53),
+        divider: rgb(0x3E, 0x3F, 0x42),
+        selected: rgb(0x2D, 0x45, 0x68),
+        list_selected_focused: rgb(0x45, 0x47, 0x4C),
+        list_selected_unfocused: rgb(0x3B, 0x3D, 0x41),
+        list_hover: rgb(0x36, 0x37, 0x3B),
+        tab_underline: rgb(0x35, 0x74, 0xF0),
+        text: rgb(0xE2, 0xE4, 0xEA),
+        ident: rgb(0xEC, 0xEE, 0xF2),
+        muted: rgb(0xA0, 0xA4, 0xAE),
+        dim: rgb(0x98, 0x9C, 0xA6),
+        gutter_idle: rgb(0x8E, 0x92, 0x9C),
+        gutter_cur: rgb(0xE2, 0xE4, 0xEA),
+        accent: rgb(0x63, 0x98, 0xFF),
+        accent_fill: rgb(0x30, 0x68, 0xD8),
+        error: rgb(0xF7, 0x54, 0x64),
+        close_hover: rgb(0xFC, 0x47, 0x41),
+        warning: rgb(0xE0, 0xBB, 0x65),
+        git_add: rgb(0x6A, 0xAB, 0x73),
+        git_add_bright: rgb(0x8A, 0xCC, 0x91),
+        git_mod: rgb(0x56, 0xA8, 0xF5),
+        git_rename: rgb(0x70, 0xAE, 0xFF),
+        git_del: rgb(0xF7, 0x54, 0x64),
+        git_conflict: rgb(0xE5, 0x6D, 0x6D),
+        git_merged: rgb(0xC7, 0x7D, 0xBB),
+        git_untracked: rgb(0xCF, 0x8E, 0x6D),
+        syntax: syntax_kode_dark(),
+        lanes: lanes_dark(),
+        ansi: ansi_dark(),
+    }
+}
+
+/// 2. Native `JetBrains` `IntelliJ IDEA Dark` theme.
+pub(crate) const fn idea_dark_tokens() -> KodeThemeTokens {
+    KodeThemeTokens {
         stripe_active_bg: rgb(0x43, 0x45, 0x4A),
         stripe_active_hover: rgb(0x4E, 0x51, 0x57),
         frame: rgb(0x2B, 0x2D, 0x30),
@@ -194,25 +217,45 @@ pub(crate) const fn kode_dark_tokens() -> KodeThemeTokens {
         gutter_cur: rgb(0xCE, 0xD0, 0xD6),
         accent: rgb(0x5A, 0x92, 0xFC),
         accent_fill: rgb(0x30, 0x68, 0xD8),
-        error: rgb(0xF7, 0x54, 0x64),
-        close_hover: rgb(0xFC, 0x47, 0x41),
-        warning: rgb(0xE0, 0xBB, 0x65),
-        git_add: rgb(0x6A, 0xAB, 0x73),
-        git_add_bright: rgb(0x8A, 0xCC, 0x91),
-        git_mod: rgb(0x56, 0xA8, 0xF5),
-        git_rename: rgb(0x70, 0xAE, 0xFF),
-        git_del: rgb(0xF7, 0x54, 0x64),
-        git_conflict: rgb(0xE5, 0x6D, 0x6D),
-        git_merged: rgb(0xC7, 0x7D, 0xBB),
-        git_untracked: rgb(0xCF, 0x8E, 0x6D),
         syntax: syntax_idea_dark(),
-        lanes: lanes_dark(),
-        ansi: ansi_dark(),
+        ..kode_dark_tokens()
     }
 }
 
-/// 2. Warm charcoal & terracotta `Claude Dark` theme.
-pub(crate) const fn kode_midnight_tokens() -> KodeThemeTokens {
+/// 3. Classic `JetBrains` `Fleet Dark` theme.
+pub(crate) const fn fleet_dark_tokens() -> KodeThemeTokens {
+    KodeThemeTokens {
+        stripe_active_bg: rgb(0x38, 0x38, 0x3C),
+        stripe_active_hover: rgb(0x44, 0x44, 0x4A),
+        frame: rgb(0x18, 0x18, 0x18),
+        chrome: rgb(0x1E, 0x1E, 0x1E),
+        card: rgb(0x24, 0x24, 0x24),
+        caret_row: rgb(0x2C, 0x2C, 0x2C),
+        popup: rgb(0x2A, 0x2A, 0x2A),
+        input_bg: rgb(0x1A, 0x1A, 0x1A),
+        border: rgb(0x38, 0x38, 0x38),
+        divider: rgb(0x30, 0x30, 0x30),
+        selected: rgb(0x26, 0x46, 0x73),
+        list_selected_focused: rgb(0x3B, 0x3E, 0x44),
+        list_selected_unfocused: rgb(0x30, 0x32, 0x36),
+        list_hover: rgb(0x27, 0x29, 0x2D),
+        tab_underline: rgb(0x52, 0x8B, 0xFF),
+        text: rgb(0xE6, 0xE8, 0xEB),
+        ident: rgb(0xF4, 0xF6, 0xF9),
+        muted: rgb(0x9E, 0xA3, 0xAB),
+        dim: rgb(0x96, 0x9B, 0xA3),
+        gutter_idle: rgb(0x8C, 0x91, 0x9A),
+        gutter_cur: rgb(0xE6, 0xE8, 0xEB),
+        accent: rgb(0x68, 0x9B, 0xFF),
+        accent_fill: rgb(0x35, 0x6A, 0xC9),
+        close_hover: rgb(0xE5, 0x48, 0x4D),
+        syntax: syntax_fleet_dark(),
+        ..kode_dark_tokens()
+    }
+}
+
+/// 4. Warm charcoal and terracotta `Claude Dark` theme.
+pub(crate) const fn claude_dark_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
         stripe_active_bg: rgb(0x3D, 0x39, 0x32),
         stripe_active_hover: rgb(0x49, 0x44, 0x3B),
@@ -243,8 +286,8 @@ pub(crate) const fn kode_midnight_tokens() -> KodeThemeTokens {
     }
 }
 
-/// 3. One Dark inspired `Zed Dark` theme.
-pub(crate) const fn kode_slate_tokens() -> KodeThemeTokens {
+/// 5. One Dark inspired `Zed Dark` theme.
+pub(crate) const fn zed_dark_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
         stripe_active_bg: rgb(0x3E, 0x44, 0x51),
         stripe_active_hover: rgb(0x4A, 0x51, 0x60),
@@ -275,8 +318,8 @@ pub(crate) const fn kode_slate_tokens() -> KodeThemeTokens {
     }
 }
 
-/// 4. Deep graphite & lavender `Obsidian Dark` theme.
-pub(crate) const fn kode_contrast_dark_tokens() -> KodeThemeTokens {
+/// 6. Deep graphite and lavender `Obsidian Dark` theme.
+pub(crate) const fn obsidian_dark_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
         stripe_active_bg: rgb(0x3F, 0x3F, 0x46),
         stripe_active_hover: rgb(0x4C, 0x4C, 0x55),
@@ -304,143 +347,5 @@ pub(crate) const fn kode_contrast_dark_tokens() -> KodeThemeTokens {
         close_hover: rgb(0xE5, 0x50, 0x55),
         syntax: syntax_obsidian_dark(),
         ..kode_dark_tokens()
-    }
-}
-
-/// 5. Flagship `IDEA Light` theme (crisp `JetBrains` New UI Light defaults).
-pub(crate) const fn kode_light_tokens() -> KodeThemeTokens {
-    KodeThemeTokens {
-        dark: false,
-        stripe_active_bg: rgb(0xDF, 0xE1, 0xE5),
-        stripe_active_hover: rgb(0xD3, 0xD6, 0xDC),
-        frame: rgb(0xEB, 0xEC, 0xF0),
-        chrome: rgb(0xF7, 0xF8, 0xFA),
-        card: rgb(0xFF, 0xFF, 0xFF),
-        caret_row: rgb(0xF2, 0xF6, 0xFC),
-        popup: rgb(0xFF, 0xFF, 0xFF),
-        input_bg: rgb(0xFF, 0xFF, 0xFF),
-        border: rgb(0xC9, 0xCC, 0xD6),
-        divider: rgb(0xDF, 0xE1, 0xE5),
-        selected: rgb(0xC8, 0xDD, 0xFE),
-        list_selected_focused: rgb(0xD4, 0xE2, 0xFF),
-        list_selected_unfocused: rgb(0xE6, 0xEC, 0xF5),
-        list_hover: rgb(0xED, 0xF0, 0xF5),
-        tab_underline: rgb(0x35, 0x74, 0xF0),
-        text: rgb(0x1B, 0x1E, 0x23),
-        ident: rgb(0x00, 0x00, 0x00),
-        muted: rgb(0x5A, 0x60, 0x6A),
-        dim: rgb(0x60, 0x67, 0x72),
-        gutter_idle: rgb(0x6A, 0x70, 0x7B),
-        gutter_cur: rgb(0x1B, 0x1E, 0x23),
-        accent: rgb(0x2B, 0x6C, 0xEB),
-        accent_fill: rgb(0x2B, 0x66, 0xDB),
-        error: rgb(0xC4, 0x1A, 0x16),
-        close_hover: rgb(0xC4, 0x1A, 0x16),
-        warning: rgb(0x7A, 0x54, 0x00),
-        git_add: rgb(0x17, 0x6A, 0x2E),
-        git_add_bright: rgb(0x1E, 0x7E, 0x34),
-        git_mod: rgb(0x00, 0x5B, 0xBF),
-        git_rename: rgb(0x00, 0x5B, 0xBF),
-        git_del: rgb(0xC4, 0x1A, 0x16),
-        git_conflict: rgb(0xB4, 0x23, 0x18),
-        git_merged: rgb(0x7E, 0x22, 0xCE),
-        git_untracked: rgb(0x8A, 0x53, 0x16),
-        syntax: syntax_idea_light(),
-        lanes: lanes_light(),
-        ansi: ansi_light(),
-    }
-}
-
-/// 6. Warm parchment & terracotta `Claude Light` theme.
-pub(crate) const fn kode_paper_tokens() -> KodeThemeTokens {
-    KodeThemeTokens {
-        stripe_active_bg: rgb(0xDD, 0xD8, 0xCC),
-        stripe_active_hover: rgb(0xD0, 0xCA, 0xBC),
-        frame: rgb(0xE8, 0xE5, 0xDC),
-        chrome: rgb(0xF0, 0xEE, 0xE6),
-        card: rgb(0xFA, 0xF9, 0xF5),
-        caret_row: rgb(0xF2, 0xEF, 0xE7),
-        popup: rgb(0xFF, 0xFE, 0xFA),
-        input_bg: rgb(0xFF, 0xFF, 0xFF),
-        border: rgb(0xD6, 0xD1, 0xC4),
-        divider: rgb(0xE4, 0xE0, 0xD5),
-        selected: rgb(0xEE, 0xD9, 0xCE),
-        list_selected_focused: rgb(0xE4, 0xDF, 0xD4),
-        list_selected_unfocused: rgb(0xEA, 0xE6, 0xDC),
-        list_hover: rgb(0xEE, 0xEB, 0xE3),
-        tab_underline: rgb(0xC9, 0x64, 0x42),
-        text: rgb(0x1F, 0x1E, 0x1A),
-        ident: rgb(0x0D, 0x0C, 0x0A),
-        muted: rgb(0x5E, 0x5A, 0x50),
-        dim: rgb(0x65, 0x60, 0x56),
-        gutter_idle: rgb(0x6E, 0x69, 0x5F),
-        gutter_cur: rgb(0x1F, 0x1E, 0x1A),
-        accent: rgb(0xB8, 0x50, 0x32),
-        accent_fill: rgb(0xA8, 0x4A, 0x2C),
-        close_hover: rgb(0xB8, 0x32, 0x27),
-        syntax: syntax_claude_light(),
-        ..kode_light_tokens()
-    }
-}
-
-/// 7. Crisp One Light inspired `Zed Light` theme.
-pub(crate) const fn kode_mist_tokens() -> KodeThemeTokens {
-    KodeThemeTokens {
-        stripe_active_bg: rgb(0xD5, 0xDA, 0xE1),
-        stripe_active_hover: rgb(0xC8, 0xCE, 0xD7),
-        frame: rgb(0xE2, 0xE5, 0xE9),
-        chrome: rgb(0xEC, 0xEE, 0xEF),
-        card: rgb(0xFA, 0xFA, 0xFA),
-        caret_row: rgb(0xF0, 0xF2, 0xF5),
-        popup: rgb(0xFF, 0xFF, 0xFF),
-        input_bg: rgb(0xFF, 0xFF, 0xFF),
-        border: rgb(0xCD, 0xD1, 0xD8),
-        divider: rgb(0xDD, 0xE0, 0xE5),
-        selected: rgb(0xCC, 0xE0, 0xFA),
-        list_selected_focused: rgb(0xD8, 0xDC, 0xE3),
-        list_selected_unfocused: rgb(0xE2, 0xE5, 0xEA),
-        list_hover: rgb(0xE8, 0xEA, 0xEE),
-        tab_underline: rgb(0x40, 0x78, 0xF2),
-        text: rgb(0x24, 0x29, 0x2F),
-        ident: rgb(0x0D, 0x11, 0x17),
-        muted: rgb(0x57, 0x5E, 0x68),
-        dim: rgb(0x61, 0x68, 0x73),
-        gutter_idle: rgb(0x6A, 0x70, 0x7A),
-        gutter_cur: rgb(0x24, 0x29, 0x2F),
-        accent: rgb(0x28, 0x5F, 0xC9),
-        accent_fill: rgb(0x2B, 0x60, 0xC9),
-        syntax: syntax_zed_light(),
-        ..kode_light_tokens()
-    }
-}
-
-/// 8. Clean paper & purple `Obsidian Light` theme.
-pub(crate) const fn kode_contrast_light_tokens() -> KodeThemeTokens {
-    KodeThemeTokens {
-        stripe_active_bg: rgb(0xDC, 0xDA, 0xE6),
-        stripe_active_hover: rgb(0xD0, 0xCD, 0xDC),
-        frame: rgb(0xE6, 0xE6, 0xEB),
-        chrome: rgb(0xF2, 0xF2, 0xF5),
-        card: rgb(0xFF, 0xFF, 0xFF),
-        caret_row: rgb(0xF4, 0xF3, 0xF9),
-        popup: rgb(0xFF, 0xFF, 0xFF),
-        input_bg: rgb(0xFF, 0xFF, 0xFF),
-        border: rgb(0xCF, 0xCF, 0xD6),
-        divider: rgb(0xE0, 0xE0, 0xE6),
-        selected: rgb(0xDE, 0xD7, 0xF7),
-        list_selected_focused: rgb(0xDF, 0xDC, 0xEB),
-        list_selected_unfocused: rgb(0xE8, 0xE6, 0xF0),
-        list_hover: rgb(0xEF, 0xEF, 0xF4),
-        tab_underline: rgb(0x70, 0x5D, 0xCF),
-        text: rgb(0x1E, 0x1E, 0x24),
-        ident: rgb(0x00, 0x00, 0x00),
-        muted: rgb(0x5A, 0x58, 0x66),
-        dim: rgb(0x62, 0x60, 0x6E),
-        gutter_idle: rgb(0x6C, 0x6A, 0x78),
-        gutter_cur: rgb(0x1E, 0x1E, 0x24),
-        accent: rgb(0x5C, 0x46, 0xC7),
-        accent_fill: rgb(0x5C, 0x47, 0xC4),
-        syntax: syntax_obsidian_light(),
-        ..kode_light_tokens()
     }
 }

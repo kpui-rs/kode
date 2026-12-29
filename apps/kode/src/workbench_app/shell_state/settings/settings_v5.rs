@@ -4,8 +4,8 @@
 //! Wave G / v5 extended Settings state (pure-Kode 8 themes, font config, density, modules).
 
 use kode_core::workbench::{
-    BUILTIN_KODE_THEMES, DEFAULT_THEME_ID, DiskConflictStatus, EditorFontConfig, FONT_SIZE_MAX_PX,
-    FONT_SIZE_MIN_PX, JsonValue, ModuleFlags, SettingsCategory16, UiDensity,
+    DEFAULT_THEME_ID, DiskConflictStatus, EditorFontConfig, FONT_SIZE_MAX_PX, FONT_SIZE_MIN_PX,
+    JsonValue, ModuleFlags, SettingsCategory16, UiDensity, is_supported_theme_id,
 };
 
 /// Discrete UI zoom percentages offered in Settings -> Appearance.
@@ -124,9 +124,9 @@ pub(crate) fn hydrate_v5(v5: &mut SettingsV5State, root: &JsonValue) {
         .get("workbench.colorTheme")
         .or_else(|| root.get("workbench.themeId"))
         .and_then(JsonValue::as_str)
-        && BUILTIN_KODE_THEMES.contains(&theme_id)
+        && is_supported_theme_id(theme_id)
     {
-        v5.selected_theme_id = theme_id.to_owned();
+        v5.selected_theme_id = theme_id.trim().to_ascii_lowercase();
     }
     if let Some(icon_theme) = root.get("workbench.iconTheme").and_then(JsonValue::as_str) {
         v5.icon_theme = crate::icons::theme::IconThemeId::from_config(icon_theme)

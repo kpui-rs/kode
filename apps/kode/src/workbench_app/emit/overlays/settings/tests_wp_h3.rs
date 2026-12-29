@@ -29,7 +29,7 @@ fn make_temp_dir(tag: &str) -> PathBuf {
 }
 
 #[test]
-fn wp_h3_all_8_kode_themes_have_distinct_card_and_frame_colors() {
+fn wp_h3_all_12_kode_themes_have_distinct_card_and_frame_colors() {
     let mut pairs = BTreeSet::new();
     for preset in KodeThemeId::ALL {
         let colors = theme_colors_for_preset(preset);
@@ -43,7 +43,7 @@ fn wp_h3_all_8_kode_themes_have_distinct_card_and_frame_colors() {
             preset
         );
     }
-    assert_eq!(pairs.len(), 8);
+    assert_eq!(pairs.len(), 12);
 }
 
 #[test]
@@ -202,7 +202,7 @@ fn wp_h3_all_settings_controls_mutate_real_state() {
 }
 
 #[test]
-fn appearance_mode_switches_polarity_and_theme_dropdown_filters_to_active_polarity() {
+fn appearance_mode_and_six_theme_families_are_completely_orthogonal() {
     use super::dropdown::SettingsDropdownId;
     use crate::workbench_app::messages::settings_h3::settings_draft as actions;
     use crate::workbench_app::theme::UiTheme;
@@ -218,21 +218,7 @@ fn appearance_mode_switches_polarity_and_theme_dropdown_filters_to_active_polari
     session
         .dispatch_message(WorkbenchMsg::ToggleSettings)
         .unwrap_or_else(|e| panic!("open: {e}"));
-
-    // Switch Appearance Mode to Light (index 1).
-    session
-        .dispatch_message(WorkbenchMsg::SettingsH3(
-            SettingsH3Action::SetAppearanceMode(1).encode(),
-        ))
-        .unwrap_or_else(|e| panic!("mode light: {e}"));
-    {
-        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(st.0.shell.theme, UiTheme::Light);
-        assert!(!st.0.shell.settings.v5.follow_system_theme);
-        assert_eq!(st.0.shell.settings.v5.selected_theme_id, "kode-light");
-    }
-
-    // Open Theme dropdown and verify popup renders 4 Light themes.
+    // Open Theme dropdown and verify popup renders all 6 clean families (zero Dark/Light suffix).
     session
         .dispatch_message(WorkbenchMsg::SettingsH3(
             actions::TOGGLE_DROPDOWN | SettingsDropdownId::Theme as u64,
@@ -244,39 +230,33 @@ fn appearance_mode_switches_polarity_and_theme_dropdown_filters_to_active_polari
         .kernel()
         .committed_scope_slots(session.scopes.overlay)
         .unwrap_or(&[]);
-    for row in 1..=4_u64 {
-        assert!(slots.iter().any(|s| s.key == menu_key.child(row)));
+    for row in 1..=6_u64 {
+        assert!(slots.iter().any(|s| s.key == menu_key.child(row)), "missing family row {row}");
     }
-    assert!(!slots.iter().any(|s| s.key == menu_key.child(5)));
+    assert!(!slots.iter().any(|s| s.key == menu_key.child(7)), "unexpected 7th theme row");
 
-    // Switch Appearance Mode to System (index 0) and confirm follow_system_theme is set.
-    session
-        .dispatch_message(WorkbenchMsg::SettingsH3(
-            SettingsH3Action::SetAppearanceMode(0).encode(),
-        ))
-        .unwrap_or_else(|e| panic!("mode system: {e}"));
-    assert!(
+    for (msg, expected_theme, expected_follow, expected_id) in [
+        (SettingsH3Action::SetThemeFamily(3), UiTheme::Dark, false, "claude-dark"),
+        (SettingsH3Action::SetAppearanceMode(1), UiTheme::Light, false, "claude-light"),
+        (SettingsH3Action::SetThemeFamily(2), UiTheme::Light, false, "fleet-light"),
+        (SettingsH3Action::SetAppearanceMode(0), UiTheme::Dark, true, "fleet-dark"),
+        (SettingsH3Action::SetThemeFamily(5), UiTheme::Dark, true, "obsidian-dark"),
+    ] {
         session
-            .runtime
-            .state()
-            .unwrap_or_else(|e| panic!("{e}"))
-            .0
-            .shell
-            .settings
-            .v5
-            .follow_system_theme
-    );
+            .dispatch_message(WorkbenchMsg::SettingsH3(msg.encode()))
+            .unwrap_or_else(|e| panic!("{msg:?}: {e}"));
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(st.0.shell.theme, expected_theme);
+        assert_eq!(st.0.shell.settings.v5.follow_system_theme, expected_follow);
+        assert_eq!(st.0.shell.settings.v5.selected_theme_id, expected_id);
+    }
 
-    // Cancel restores baseline Dark polarity and clears follow_system_theme.
     session
         .dispatch_message(WorkbenchMsg::SettingsH3(actions::CANCEL))
         .unwrap_or_else(|e| panic!("cancel: {e}"));
-    {
-        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(st.0.shell.theme, UiTheme::Dark);
-        assert!(!st.0.shell.settings.v5.follow_system_theme);
-    }
-
+    let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(st.0.shell.theme, UiTheme::Dark);
+    assert!(!st.0.shell.settings.v5.follow_system_theme);
     assert_plugins_and_formatting_pages(&mut session);
     let _ = fs::remove_dir_all(&dir);
 }

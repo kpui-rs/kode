@@ -1,8 +1,8 @@
 // @author kongweiguang
-// Zed Light theme (One Light crisp paper & blue accent).
+// Zed Light built-in theme (6-family orthogonal theme system, 10-lane graph, and ANSI 16).
 {
   "name": "Zed Light",
-  "base": "kode-light",
+  "dark": false,
   "colors": {
     "frame": "#E2E5E9",
     "chrome": "#ECEEEF",
@@ -20,9 +20,22 @@
     "dim": "#616873",
     "accent": "#285FC9",
     "accent_fill": "#2B60C9",
+    "error": "#C41A16",
+    "close_hover": "#C41A16",
+    "warning": "#7A5400",
     "gutter": {
       "idle": "#6A707A",
       "current": "#24292F",
+    },
+    "git": {
+      "add": "#176A2E",
+      "add_bright": "#1E7E34",
+      "mod": "#005BBF",
+      "rename": "#005BBF",
+      "del": "#C41A16",
+      "conflict": "#B42318",
+      "merged": "#7E22CE",
+      "untracked": "#8A5316",
     },
     "syntax": {
       "kw": "#9A2298",
@@ -38,5 +51,15 @@
       "macro": "#A62F32",
       "cmt": "#646A73",
     },
+    "lanes": [
+      "#0066D6", "#1F7A38", "#8A6200", "#9B2393", "#5B21B6",
+      "#0E6B7A", "#166534", "#B45309", "#C41A16", "#7E22CE",
+    ],
+    "ansi": [
+      "#1F2329", "#C41A16", "#176A2E", "#7A5400",
+      "#005BBF", "#9B2393", "#0E6B7A", "#545963",
+      "#5D6C79", "#B42318", "#1F7A38", "#8A6200",
+      "#0066D6", "#7E22CE", "#0B6B72", "#8C919B",
+    ],
   },
 }

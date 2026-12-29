@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! 16-category Settings schema, pure-Kode 8-theme constants, font/density presets, and `ModuleFlags`.
+//! 16-category Settings schema, 6-family / 12-variant Kode themes, font/density presets, and `ModuleFlags`.
 
 /// Default built-in dark theme identifier (`"kode-dark"`).
 pub const DEFAULT_THEME_ID: &str = "kode-dark";
@@ -22,17 +22,55 @@ pub const FONT_SIZE_PRESETS: [u8; 5] = [12, 13, 14, 15, 16];
 /// Search input debounce window for the 16-category Settings Center (ms).
 pub const SETTINGS_SEARCH_DEBOUNCE_MS: u64 = 40;
 
-/// Exact 8 pure-Kode built-in theme IDs (zero third-party preset names).
-pub const BUILTIN_KODE_THEMES: [&str; 8] = [
-    "kode-dark",
-    "kode-midnight",
-    "kode-slate",
-    "kode-contrast-dark",
-    "kode-light",
-    "kode-paper",
-    "kode-mist",
-    "kode-contrast-light",
+/// Canonical 6 theme family slugs (zero `dark`/`light` polarity suffixes).
+pub const BUILTIN_THEME_FAMILIES: [&str; 6] = [
+    "kode",
+    "intellij-idea",
+    "fleet",
+    "claude",
+    "zed",
+    "obsidian",
 ];
+
+/// Exact 12 canonical built-in theme IDs (`6 families × 2 polarities`).
+pub const BUILTIN_KODE_THEMES: [&str; 12] = [
+    "kode-dark",
+    "idea-dark",
+    "fleet-dark",
+    "claude-dark",
+    "zed-dark",
+    "obsidian-dark",
+    "kode-light",
+    "idea-light",
+    "fleet-light",
+    "claude-light",
+    "zed-light",
+    "obsidian-light",
+];
+
+/// Returns whether a persisted `workbench.colorTheme` / `workbench.themeId` slug is recognized.
+///
+/// Accepts the 12 canonical IDs, bare 6 family slugs, and legacy Wave 5-7 aliases so existing
+/// `settings.jsonc` files continue to hydrate seamlessly.
+#[must_use]
+pub fn is_supported_theme_id(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    BUILTIN_KODE_THEMES.contains(&lower.as_str())
+        || BUILTIN_THEME_FAMILIES.contains(&lower.as_str())
+        || matches!(
+            lower.as_str(),
+            "dark"
+                | "light"
+                | "intellij"
+                | "idea"
+                | "kode-midnight"
+                | "kode-slate"
+                | "kode-contrast-dark"
+                | "kode-paper"
+                | "kode-mist"
+                | "kode-contrast-light"
+        )
+}
 
 /// Six built-in monospace code font presets (plus Custom user entry).
 pub const MONO_FONT_PRESETS: [&str; 6] = [
@@ -115,7 +153,7 @@ impl SettingsCategory16 {
     pub const fn keywords(self) -> &'static str {
         match self {
             Self::General => "general language autosave session export import",
-            Self::Appearance => "appearance theme kode-dark kode-light density scale ui",
+            Self::Appearance => "appearance theme kode intellij idea fleet claude zed obsidian density scale ui",
             Self::Editor => "editor font size family ligatures wrap tab line numbers vim",
             Self::Files => "files exclude gitignore search outline follow cursor",
             Self::Markdown => "markdown preview split sync scroll typewriter toc",
@@ -328,11 +366,34 @@ mod tests {
     }
 
     #[test]
-    fn settings_builtin_themes_pure_kode_8() {
-        assert_eq!(BUILTIN_KODE_THEMES.len(), 8);
-        for id in BUILTIN_KODE_THEMES {
-            assert!(id.starts_with("kode-"), "theme id must stay pure kode: {id}");
+    fn settings_builtin_themes_six_families_twelve_variants() {
+        assert_eq!(BUILTIN_THEME_FAMILIES.len(), 6);
+        assert_eq!(BUILTIN_KODE_THEMES.len(), 12);
+        for family in BUILTIN_THEME_FAMILIES {
+            assert!(
+                !family.contains("dark") && !family.contains("light"),
+                "family slug must omit polarity suffix: {family}"
+            );
+            assert!(is_supported_theme_id(family));
         }
+        for id in BUILTIN_KODE_THEMES {
+            assert!(is_supported_theme_id(id));
+        }
+        for legacy in [
+            "kode-midnight",
+            "kode-slate",
+            "kode-contrast-dark",
+            "kode-paper",
+            "kode-mist",
+            "kode-contrast-light",
+            "idea",
+            "intellij",
+            "dark",
+            "light",
+        ] {
+            assert!(is_supported_theme_id(legacy), "missing legacy slug: {legacy}");
+        }
+        assert!(!is_supported_theme_id("unknown-theme"));
     }
 
     #[test]

@@ -42,6 +42,7 @@ pub(crate) enum SettingsH3Action {
     SetUiZoom(u8),
     SetUiFontSize(u8),
     SetAppearanceMode(u8),
+    SetThemeFamily(u8),
 }
 
 impl SettingsH3Action {
@@ -72,6 +73,7 @@ impl SettingsH3Action {
             Self::SetUiZoom(idx) => 0x1600 | (idx as u64),
             Self::SetUiFontSize(idx) => 0x1610 | (idx as u64),
             Self::SetAppearanceMode(idx) => 0x1700 | (idx as u64),
+            Self::SetThemeFamily(idx) => 0x1800 | (idx as u64),
         }
     }
 
@@ -80,7 +82,7 @@ impl SettingsH3Action {
         let tag = raw & 0xFF00;
         let val = (raw & 0x00FF) as u8;
         match tag {
-            0x0100 if val < 8 => Some(Self::SetThemePreset(val)),
+            0x0100 if val < 12 => Some(Self::SetThemePreset(val)),
             0x0200 => Some(Self::ToggleFollowSystemTheme),
             0x0300 if val <= 6 => Some(Self::SetFontFamilyPreset(val)),
             0x0400 if val >= 12 && val <= 24 => Some(Self::SetFontSizePreset(val)),
@@ -104,6 +106,7 @@ impl SettingsH3Action {
             0x1600 if val < 8 => Some(Self::SetUiZoom(val)),
             0x1600 if val >= 0x10 && val < 0x15 => Some(Self::SetUiFontSize(val - 0x10)),
             0x1700 if val < 3 => Some(Self::SetAppearanceMode(val)),
+            0x1800 if val < 6 => Some(Self::SetThemeFamily(val)),
             _ => None,
         }
     }
@@ -148,6 +151,9 @@ pub(super) fn reduce_settings_h3(state: &mut WorkbenchState, raw: u64) -> Result
         SettingsH3Action::SetUiFontSize(idx) => super::settings_h3_editor::apply_ui_font_size(state, idx),
         SettingsH3Action::SetAppearanceMode(idx) => {
             crate::workbench_app::theme::system_theme::apply_appearance_mode(state, idx)
+        }
+        SettingsH3Action::SetThemeFamily(idx) => {
+            crate::workbench_app::theme::system_theme::apply_theme_family(state, idx)
         }
         SettingsH3Action::SetLocale(idx) => {
             let locale = if idx == 1 {
@@ -265,14 +271,9 @@ fn apply_theme_preset(state: &mut WorkbenchState, idx: u8) -> Result<(), String>
         "\"light\""
     };
     let id_lit = format!("\"{}\"", preset.id());
-    state
-        .shell
-        .settings
-        .apply_jsonc_update("workbench.themeId", &id_lit)?;
-    state
-        .shell
-        .settings
-        .apply_jsonc_update("workbench.theme", polarity_lit)?;
+    state.shell.settings.apply_jsonc_update("workbench.colorTheme", &id_lit)?;
+    state.shell.settings.apply_jsonc_update("workbench.themeId", &id_lit)?;
+    state.shell.settings.apply_jsonc_update("workbench.theme", polarity_lit)?;
     state.shell.settings.v5.selected_theme_id = preset.id().to_owned();
     state.shell.settings.v5.follow_system_theme = false;
     state.shell.theme = polarity;
@@ -456,9 +457,9 @@ fn import_settings_or_theme(state: &mut WorkbenchState) -> Result<(), String> {
         let mut wizard = crate::workbench_app::window_domain::ThemeImportWizardState::default();
         if wizard.preview_jsonc(Some(theme_path), &raw).is_ok() {
             let preset = if wizard.is_dark == Some(false) {
-                KodeThemeId::Light
+                KodeThemeId::KodeLight
             } else {
-                KodeThemeId::Dark
+                KodeThemeId::KodeDark
             };
             let idx = KodeThemeId::ALL.iter().position(|&p| p == preset).unwrap_or(0) as u8;
             let name = wizard

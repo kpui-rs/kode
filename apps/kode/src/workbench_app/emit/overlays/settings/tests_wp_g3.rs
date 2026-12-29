@@ -26,7 +26,7 @@ fn settings_tree_has_seven_real_categories_and_searches_both_languages() {
 
 #[test]
 fn settings_builtin_theme_ids_match_kode_theme_catalog() {
-    assert_eq!(KodeThemeId::ALL.len(), 8);
+    assert_eq!(KodeThemeId::ALL.len(), 12);
     let ids: Vec<&str> = KodeThemeId::ALL.into_iter().map(KodeThemeId::id).collect();
     assert_eq!(ids.as_slice(), &BUILTIN_KODE_THEMES);
 }

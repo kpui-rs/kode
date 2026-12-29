@@ -1,19 +1,21 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Built-in Kode theme identifiers, derived `KodePalette` formulas, and live `ThemeManager`.
-
-use std::sync::Arc;
+//! Built-in 6-family × 2-polarity Kode theme identifiers and derived `KodePalette`.
 
 use kpui::kit::{ThemeColor, ThemeTokenId, mix, with_alpha};
 use kpui::prelude::{Color, Palette};
 
 use crate::icons::palette::IconPalette;
 
+use super::kode_theme_family::KodeThemeFamily;
 use super::kode_theme_presets::{
-    ansi_dark, ansi_light, kode_contrast_dark_tokens, kode_contrast_light_tokens, kode_dark_tokens,
-    kode_light_tokens, kode_midnight_tokens, kode_mist_tokens, kode_paper_tokens,
-    kode_slate_tokens,
+    ansi_dark, ansi_light, claude_dark_tokens, fleet_dark_tokens, idea_dark_tokens,
+    kode_dark_tokens, obsidian_dark_tokens, zed_dark_tokens,
+};
+use super::kode_theme_presets_light::{
+    claude_light_tokens, fleet_light_tokens, idea_light_tokens, kode_light_tokens,
+    obsidian_light_tokens, zed_light_tokens,
 };
 
 /// Neutral deleted-line foreground tint for dark polarity when no override is configured.
@@ -31,108 +33,166 @@ pub(crate) const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Color {
     Color::from_rgba8_unpremultiplied(r, g, b, a)
 }
 
-/// All 8 built-in first-party Kode themes (zero third-party preset names).
+/// All 12 built-in theme variants (`6 orthogonal families × Dark/Light`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum KodeThemeId {
     #[default]
-    Dark,
-    Midnight,
-    Slate,
-    ContrastDark,
-    Light,
-    Paper,
-    Mist,
-    ContrastLight,
+    KodeDark,
+    IdeaDark,
+    FleetDark,
+    ClaudeDark,
+    ZedDark,
+    ObsidianDark,
+    KodeLight,
+    IdeaLight,
+    FleetLight,
+    ClaudeLight,
+    ZedLight,
+    ObsidianLight,
 }
 
 impl KodeThemeId {
-    /// Complete ordered list of all 8 built-in Kode themes.
-    pub(crate) const ALL: [Self; 8] = [
-        Self::Dark,
-        Self::Midnight,
-        Self::Slate,
-        Self::ContrastDark,
-        Self::Light,
-        Self::Paper,
-        Self::Mist,
-        Self::ContrastLight,
+    /// Complete ordered list of all 12 built-in theme variants (`6 Dark + 6 Light`).
+    pub(crate) const ALL: [Self; 12] = [
+        Self::KodeDark,
+        Self::IdeaDark,
+        Self::FleetDark,
+        Self::ClaudeDark,
+        Self::ZedDark,
+        Self::ObsidianDark,
+        Self::KodeLight,
+        Self::IdeaLight,
+        Self::FleetLight,
+        Self::ClaudeLight,
+        Self::ZedLight,
+        Self::ObsidianLight,
     ];
 
-    /// Stable slug identifier persisted in user settings.
+    /// Stable canonical slug persisted in user settings and asset filenames.
     pub(crate) const fn id(self) -> &'static str {
         match self {
-            Self::Dark => "kode-dark",
-            Self::Midnight => "kode-midnight",
-            Self::Slate => "kode-slate",
-            Self::ContrastDark => "kode-contrast-dark",
-            Self::Light => "kode-light",
-            Self::Paper => "kode-paper",
-            Self::Mist => "kode-mist",
-            Self::ContrastLight => "kode-contrast-light",
+            Self::KodeDark => "kode-dark",
+            Self::IdeaDark => "idea-dark",
+            Self::FleetDark => "fleet-dark",
+            Self::ClaudeDark => "claude-dark",
+            Self::ZedDark => "zed-dark",
+            Self::ObsidianDark => "obsidian-dark",
+            Self::KodeLight => "kode-light",
+            Self::IdeaLight => "idea-light",
+            Self::FleetLight => "fleet-light",
+            Self::ClaudeLight => "claude-light",
+            Self::ZedLight => "zed-light",
+            Self::ObsidianLight => "obsidian-light",
         }
     }
 
-    /// Human-readable theme name shown in settings pickers.
-    pub(crate) const fn display_name(self) -> &'static str {
+    /// Returns the owning theme family independent of polarity.
+    pub(crate) const fn family(self) -> KodeThemeFamily {
         match self {
-            Self::Dark => "IDEA Dark",
-            Self::Midnight => "Claude Dark",
-            Self::Slate => "Zed Dark",
-            Self::ContrastDark => "Obsidian Dark",
-            Self::Light => "IDEA Light",
-            Self::Paper => "Claude Light",
-            Self::Mist => "Zed Light",
-            Self::ContrastLight => "Obsidian Light",
+            Self::KodeDark | Self::KodeLight => KodeThemeFamily::Kode,
+            Self::IdeaDark | Self::IdeaLight => KodeThemeFamily::IntellijIdea,
+            Self::FleetDark | Self::FleetLight => KodeThemeFamily::Fleet,
+            Self::ClaudeDark | Self::ClaudeLight => KodeThemeFamily::Claude,
+            Self::ZedDark | Self::ZedLight => KodeThemeFamily::Zed,
+            Self::ObsidianDark | Self::ObsidianLight => KodeThemeFamily::Obsidian,
         }
     }
 
-    /// Parses a persisted theme slug (or curated alias) back into a built-in identifier.
+    /// Clean family display name shown in the Theme dropdown (no `Dark`/`Light` suffix).
+    pub(crate) const fn display_name(self) -> &'static str {
+        self.family().display_name()
+    }
+
+    /// Explicit polarity-qualified variant label for diagnostics and catalog metadata.
+    pub(crate) const fn variant_name(self) -> &'static str {
+        match self {
+            Self::KodeDark => "Kode Dark",
+            Self::IdeaDark => "IntelliJ IDEA Dark",
+            Self::FleetDark => "Fleet Dark",
+            Self::ClaudeDark => "Claude Dark",
+            Self::ZedDark => "Zed Dark",
+            Self::ObsidianDark => "Obsidian Dark",
+            Self::KodeLight => "Kode Light",
+            Self::IdeaLight => "IntelliJ IDEA Light",
+            Self::FleetLight => "Fleet Light",
+            Self::ClaudeLight => "Claude Light",
+            Self::ZedLight => "Zed Light",
+            Self::ObsidianLight => "Obsidian Light",
+        }
+    }
+
+    /// Parses a persisted slug, legacy Wave 5-7 alias, or bare family slug into a built-in variant.
     pub(crate) fn from_id(id: &str) -> Option<Self> {
         let lower = id.trim().to_ascii_lowercase();
         if let Some(found) = Self::ALL.into_iter().find(|theme| theme.id() == lower) {
             return Some(found);
         }
         match lower.as_str() {
-            "idea-dark" | "dark" => Some(Self::Dark),
-            "claude-dark" => Some(Self::Midnight),
-            "zed-dark" => Some(Self::Slate),
-            "obsidian-dark" => Some(Self::ContrastDark),
-            "idea-light" | "light" => Some(Self::Light),
-            "claude-light" => Some(Self::Paper),
-            "zed-light" => Some(Self::Mist),
-            "obsidian-light" => Some(Self::ContrastLight),
+            "kode" | "dark" => Some(Self::KodeDark),
+            "light" => Some(Self::KodeLight),
+            "intellij-idea" | "intellij" | "idea" => Some(Self::IdeaDark),
+            "fleet" => Some(Self::FleetDark),
+            "claude" | "kode-midnight" => Some(Self::ClaudeDark),
+            "kode-paper" => Some(Self::ClaudeLight),
+            "zed" | "kode-slate" => Some(Self::ZedDark),
+            "kode-mist" => Some(Self::ZedLight),
+            "obsidian" | "kode-contrast-dark" => Some(Self::ObsidianDark),
+            "kode-contrast-light" => Some(Self::ObsidianLight),
             _ => None,
         }
     }
 
-    /// Returns the curated theme list matching the requested appearance polarity.
-    pub(crate) const fn for_polarity(dark: bool) -> [Self; 4] {
+    /// Returns all 6 variants matching the requested appearance polarity.
+    pub(crate) const fn for_polarity(dark: bool) -> [Self; 6] {
         if dark {
-            [Self::Dark, Self::Midnight, Self::Slate, Self::ContrastDark]
+            [
+                Self::KodeDark,
+                Self::IdeaDark,
+                Self::FleetDark,
+                Self::ClaudeDark,
+                Self::ZedDark,
+                Self::ObsidianDark,
+            ]
         } else {
-            [Self::Light, Self::Paper, Self::Mist, Self::ContrastLight]
+            [
+                Self::KodeLight,
+                Self::IdeaLight,
+                Self::FleetLight,
+                Self::ClaudeLight,
+                Self::ZedLight,
+                Self::ObsidianLight,
+            ]
         }
     }
 
-    /// Returns whether this theme has dark polarity.
+    /// Returns whether this variant has dark polarity.
     pub(crate) const fn is_dark(self) -> bool {
         matches!(
             self,
-            Self::Dark | Self::Midnight | Self::Slate | Self::ContrastDark
+            Self::KodeDark
+                | Self::IdeaDark
+                | Self::FleetDark
+                | Self::ClaudeDark
+                | Self::ZedDark
+                | Self::ObsidianDark
         )
     }
 
     /// Returns the raw base token table for this preset.
     pub(crate) const fn tokens(self) -> KodeThemeTokens {
         match self {
-            Self::Dark => kode_dark_tokens(),
-            Self::Midnight => kode_midnight_tokens(),
-            Self::Slate => kode_slate_tokens(),
-            Self::ContrastDark => kode_contrast_dark_tokens(),
-            Self::Light => kode_light_tokens(),
-            Self::Paper => kode_paper_tokens(),
-            Self::Mist => kode_mist_tokens(),
-            Self::ContrastLight => kode_contrast_light_tokens(),
+            Self::KodeDark => kode_dark_tokens(),
+            Self::IdeaDark => idea_dark_tokens(),
+            Self::FleetDark => fleet_dark_tokens(),
+            Self::ClaudeDark => claude_dark_tokens(),
+            Self::ZedDark => zed_dark_tokens(),
+            Self::ObsidianDark => obsidian_dark_tokens(),
+            Self::KodeLight => kode_light_tokens(),
+            Self::IdeaLight => idea_light_tokens(),
+            Self::FleetLight => fleet_light_tokens(),
+            Self::ClaudeLight => claude_light_tokens(),
+            Self::ZedLight => zed_light_tokens(),
+            Self::ObsidianLight => obsidian_light_tokens(),
         }
     }
 
@@ -382,79 +442,6 @@ impl KodePalette {
     /// Returns the icon color tokens harmonized with this theme palette.
     pub(crate) const fn icon_palette(&self) -> IconPalette {
         self.icon_palette
-    }
-}
-
-/// Holds the active `Arc<KodePalette>` and monotonic revision for paint-only theme swaps.
-#[derive(Clone, Debug)]
-pub(crate) struct ThemeManager {
-    active: Arc<KodePalette>,
-    revision: u64,
-    last_warning: Option<String>,
-}
-
-impl Default for ThemeManager {
-    fn default() -> Self {
-        Self::new(KodeThemeId::Dark)
-    }
-}
-
-impl ThemeManager {
-    /// Initializes the theme manager with a built-in Kode theme preset.
-    pub(crate) fn new(theme: KodeThemeId) -> Self {
-        Self {
-            active: Arc::new(theme.build_palette()),
-            revision: 1,
-            last_warning: None,
-        }
-    }
-
-    /// Returns the active derived palette snapshot.
-    pub(crate) fn active(&self) -> &Arc<KodePalette> {
-        &self.active
-    }
-
-    /// Returns the monotonic theme revision incremented on every successful switch.
-    pub(crate) const fn revision(&self) -> u64 {
-        self.revision
-    }
-
-    /// Returns the latest recoverable custom-JSON warning, if any.
-    pub(crate) fn last_warning(&self) -> Option<&str> {
-        self.last_warning.as_deref()
-    }
-
-    /// Applies a built-in preset and bumps the paint-only revision.
-    pub(crate) fn select_builtin(&mut self, theme: KodeThemeId) {
-        self.active = Arc::new(theme.build_palette());
-        self.revision = self.revision.saturating_add(1);
-        self.last_warning = None;
-    }
-
-    /// Applies OS polarity when following the system appearance.
-    pub(crate) fn follow_system(&mut self, os_dark: bool) {
-        let preset = if os_dark {
-            KodeThemeId::Dark
-        } else {
-            KodeThemeId::Light
-        };
-        self.select_builtin(preset);
-    }
-
-    /// Applies custom JSON overrides, retaining the previous valid palette on error.
-    pub(crate) fn apply_custom_json(&mut self, json: &str) -> bool {
-        match super::parse_custom_theme_json(json, &self.active) {
-            Ok(palette) => {
-                self.active = Arc::new(palette);
-                self.revision = self.revision.saturating_add(1);
-                self.last_warning = None;
-                true
-            }
-            Err(err) => {
-                self.last_warning = Some(err.to_string());
-                false
-            }
-        }
     }
 }
 

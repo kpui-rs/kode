@@ -90,7 +90,7 @@ fn apply_then_cancel_keeps_the_committed_state_and_preview_rolls_back() {
     assert!(std::fs::read_to_string(&path).is_ok_and(|text| text.contains("// retained")));
     let applied_theme = state.shell.theme;
     app.dispatch_message(WorkbenchMsg::SettingsH3(
-        SettingsH3Action::SetThemePreset(4).encode(),
+        SettingsH3Action::SetThemePreset(6).encode(),
     ))
     .unwrap_or_else(|error| panic!("theme: {error}"));
     app.dispatch_message(WorkbenchMsg::SettingsToggleWordWrap)

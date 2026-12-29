@@ -23,17 +23,21 @@ pub(crate) const MAX_INCLUDE_DEPTH: usize = 16;
 /// Shared maximum total bytes read across a single theme and all its `include` ancestors.
 pub(crate) const MAX_THEME_BYTES: u64 = 1024 * 1024;
 
-/// Embedded external JSONC source for one built-in Kode theme preset.
+/// Embedded external JSONC source for one built-in Kode theme variant.
 pub(crate) const fn builtin_theme_jsonc(id: KodeThemeId) -> &'static str {
     match id {
-        KodeThemeId::Dark => include_str!("../../assets/themes/kode-dark.jsonc"),
-        KodeThemeId::Midnight => include_str!("../../assets/themes/kode-midnight.jsonc"),
-        KodeThemeId::Slate => include_str!("../../assets/themes/kode-slate.jsonc"),
-        KodeThemeId::ContrastDark => include_str!("../../assets/themes/kode-contrast-dark.jsonc"),
-        KodeThemeId::Light => include_str!("../../assets/themes/kode-light.jsonc"),
-        KodeThemeId::Paper => include_str!("../../assets/themes/kode-paper.jsonc"),
-        KodeThemeId::Mist => include_str!("../../assets/themes/kode-mist.jsonc"),
-        KodeThemeId::ContrastLight => include_str!("../../assets/themes/kode-contrast-light.jsonc"),
+        KodeThemeId::KodeDark => include_str!("../../assets/themes/kode-dark.jsonc"),
+        KodeThemeId::IdeaDark => include_str!("../../assets/themes/idea-dark.jsonc"),
+        KodeThemeId::FleetDark => include_str!("../../assets/themes/fleet-dark.jsonc"),
+        KodeThemeId::ClaudeDark => include_str!("../../assets/themes/claude-dark.jsonc"),
+        KodeThemeId::ZedDark => include_str!("../../assets/themes/zed-dark.jsonc"),
+        KodeThemeId::ObsidianDark => include_str!("../../assets/themes/obsidian-dark.jsonc"),
+        KodeThemeId::KodeLight => include_str!("../../assets/themes/kode-light.jsonc"),
+        KodeThemeId::IdeaLight => include_str!("../../assets/themes/idea-light.jsonc"),
+        KodeThemeId::FleetLight => include_str!("../../assets/themes/fleet-light.jsonc"),
+        KodeThemeId::ClaudeLight => include_str!("../../assets/themes/claude-light.jsonc"),
+        KodeThemeId::ZedLight => include_str!("../../assets/themes/zed-light.jsonc"),
+        KodeThemeId::ObsidianLight => include_str!("../../assets/themes/obsidian-light.jsonc"),
     }
 }
 
@@ -116,7 +120,7 @@ impl ThemeCatalogSnapshot {
                 id.id().to_owned(),
                 CatalogThemeEntry {
                     id: id.id().to_owned(),
-                    name: id.display_name().to_owned(),
+                    name: id.variant_name().to_owned(),
                     is_user: false,
                     palette,
                     warnings: Vec::new(),
@@ -181,7 +185,7 @@ fn load_user_themes_dir(dir: &Path, snapshot: &mut ThemeCatalogSnapshot) {
         .collect();
     paths.sort();
 
-    let fallback = KodePalette::build(KodeThemeId::Dark.tokens());
+    let fallback = KodePalette::build(KodeThemeId::KodeDark.tokens());
     for path in paths {
         let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
             continue;

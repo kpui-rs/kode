@@ -71,7 +71,7 @@ fn sticky_scroll_stacks_vertically_above_scrolled_code_rows() {
         .dispatch_message(WorkbenchMsg::FocusEditor)
         .unwrap_or_else(|e| panic!("{e}"));
 
-    let colors = crate::workbench_app::theme::theme_colors_for_preset(crate::theme::KodeThemeId::Dark);
+    let colors = crate::workbench_app::theme::theme_colors_for_preset(crate::theme::KodeThemeId::KodeDark);
     let row_h = crate::theme::metrics::code_line_height_px(13.0);
     // Sticky headers render on the elevated `sticky_root` surface with a 1px bottom border,
     // stacked vertically above scrolled code rows (never mimicking the active caret line).
@@ -143,7 +143,7 @@ fn font_size_16_scales_editor_row_height_to_25px_and_selection_emits_focus_aware
         .dispatch_message(WorkbenchMsg::FocusEditor)
         .unwrap_or_else(|e| panic!("{e}"));
 
-    let colors = crate::workbench_app::theme::theme_colors_for_preset(crate::theme::KodeThemeId::Dark);
+    let colors = crate::workbench_app::theme::theme_colors_for_preset(crate::theme::KodeThemeId::KodeDark);
     let has_25px_active_row = session.runtime.frame_plan().quads().iter().any(|q| {
         q.bg_color_a == colors.active_line.0
             && q.bounds[2] >= 400.0
@@ -156,7 +156,7 @@ fn font_size_16_scales_editor_row_height_to_25px_and_selection_emits_focus_aware
 
     let (sel_color, sel_inactive_color, occ_color) = selection_palette_for(colors, true);
     let palette =
-        crate::workbench_app::theme::palette_for_preset(crate::theme::KodeThemeId::Dark);
+        crate::workbench_app::theme::palette_for_preset(crate::theme::KodeThemeId::KodeDark);
     let kernel = session.runtime.kernel();
     let slots = kernel.committed_scope_slots(session.scopes.editor).unwrap_or(&[]);
     let mut bg_colors = Vec::new();
