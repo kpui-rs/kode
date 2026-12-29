@@ -62,7 +62,13 @@ fn seek_line_in_piece(piece: &Piece, target_break: u64) -> std::io::Result<u64> 
         let abs = index.seek_break_in_range(piece.start, piece.start + piece.len, target_break)?;
         return Ok(abs.saturating_sub(piece.start));
     }
-    seek_break_in_source(piece.source.as_ref(), piece.start, piece.start + piece.len, target_break)
+    let abs = seek_break_in_source(
+        piece.source.as_ref(),
+        piece.start,
+        piece.start + piece.len,
+        target_break,
+    )?;
+    Ok(abs.saturating_sub(piece.start))
 }
 
 impl PieceIndex {

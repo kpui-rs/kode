@@ -388,3 +388,28 @@ fn line_to_offset_matches_crlf_and_4k_block_seams_after_edits() {
         );
     }
 }
+
+#[test]
+fn line_to_offset_is_exact_on_split_pieces_with_nonzero_start() {
+    let mut buffer =
+        TextBuffer::new("hello hello\nworld").unwrap_or_else(|e| panic!("new failed: {e}"));
+    // Inserting in the middle splits the original BackingSource so the trailing "\nworld" piece
+    // has piece.start == 11 > 0.
+    let tx = crate::EditTransaction::single(
+        buffer.revision(),
+        ByteOffset(11),
+        ByteOffset(11),
+        "\nhello hello",
+    );
+    let _ = buffer
+        .apply_transaction(&tx)
+        .unwrap_or_else(|e| panic!("apply failed: {e}"));
+    assert_eq!(
+        buffer.read_text().as_deref(),
+        Ok("hello hello\nhello hello\nworld")
+    );
+    assert_eq!(buffer.line_count(), 3);
+    assert_eq!(buffer.line_to_offset(0), Ok(ByteOffset(0)));
+    assert_eq!(buffer.line_to_offset(1), Ok(ByteOffset(12)));
+    assert_eq!(buffer.line_to_offset(2), Ok(ByteOffset(24)));
+}
