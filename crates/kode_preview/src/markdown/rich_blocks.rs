@@ -90,23 +90,37 @@ pub(super) fn push_list(
             continue;
         }
         let mut cursor = 0_usize;
-        for chunk in split_utf8_chunks(&full_inline.text, MAX_RICH_TEXT_CHUNK_BYTES) {
+        for (chunk_idx, chunk) in
+            split_utf8_chunks(&full_inline.text, MAX_RICH_TEXT_CHUNK_BYTES)
+                .into_iter()
+                .enumerate()
+        {
             let start = full_inline.text[cursor..]
                 .find(chunk)
                 .map_or(cursor, |rel| cursor + rel);
             let end = start + chunk.len();
             cursor = end;
             let inline = slice_rich_inline(&full_inline, start, end);
-            blocks.push(RichMarkdownBlock::ListItem {
-                ordered,
-                order_index,
-                depth,
-                text: raw.to_owned(),
-                inline,
-                task: line.task_state(),
-                source_line: line.source_line(),
-                y,
-            });
+            if chunk_idx == 0 {
+                blocks.push(RichMarkdownBlock::ListItem {
+                    ordered,
+                    order_index,
+                    depth,
+                    text: raw.to_owned(),
+                    inline,
+                    task: line.task_state(),
+                    source_line: line.source_line(),
+                    y,
+                });
+            } else {
+                // Keep long wrapped list items visually continuous without repeating `1.` / `•`.
+                blocks.push(RichMarkdownBlock::Paragraph {
+                    text: chunk.to_owned(),
+                    inline,
+                    source_line: line.source_line(),
+                    y,
+                });
+            }
             y += 24.0;
         }
     }

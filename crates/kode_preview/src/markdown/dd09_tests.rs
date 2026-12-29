@@ -277,3 +277,30 @@ fn local_image_and_markdown_link_resolver_blocks_traversal_and_remote_urls() {
     );
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn long_ordered_list_item_never_repeats_number_on_continuation_chunks() {
+    let long = "x".repeat(700);
+    let md = format!("1. {long}\n2. second item\n");
+    let preview = parse_markdown(&md).unwrap_or_else(|e| panic!("{e}"));
+    let doc = build_rich_markdown(&preview);
+    let order_nums: Vec<u64> = doc
+        .blocks
+        .iter()
+        .filter_map(|b| match b {
+            RichMarkdownBlock::ListItem {
+                ordered: true,
+                order_index,
+                ..
+            } => Some(*order_index),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(order_nums, vec![1, 2]);
+    assert!(
+        doc.blocks
+            .iter()
+            .any(|b| matches!(b, RichMarkdownBlock::Paragraph { .. })),
+        "continuation chunk must emit a plain Paragraph without repeating item marker"
+    );
+}
