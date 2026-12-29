@@ -60,6 +60,7 @@ cmd-search-workspace = 全局搜索
 cmd-editor-find = 在当前文件中查找
 cmd-editor-replace = 在当前文件中替换
 cmd-lsp-goto-definition = 跳转到定义
+cmd-lsp-goto-type-definition = 跳转到类型定义
 cmd-file-save-active = 保存当前文件
 cmd-file-new-folder = 新建文件夹
 cmd-file-new-tab = 新建标签页

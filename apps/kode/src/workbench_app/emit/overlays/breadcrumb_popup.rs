@@ -3,33 +3,24 @@
 
 //! Anchored interactive breadcrumb dropdown overlay supporting directory siblings, symbol jumps,
 //! keyboard navigation (`Up`/`Down`/`Enter`/`Escape`), and click-outside dismissal.
-//!
-//! Gate 3 wiring: add `pub(crate) mod breadcrumb_popup;` + `breadcrumb_popup::emit(writer, context);`
-//! in `emit/overlays.rs`, and call `handle_breadcrumb_popup_key` in `input/routing.rs`.
 
 use kpui::kit::Anchored;
 use kpui::prelude::SlotWriter;
 
 use crate::workbench_app::emit::common::{RenderContext, key};
 use crate::workbench_app::emit::statusbar::actions::StatusbarMsg;
-#[cfg(test)]
 use crate::workbench_app::emit::statusbar::actions::dd11;
 use crate::workbench_app::emit::statusbar::breadcrumbs::BreadcrumbDropdownState;
 use crate::icons::KodeIcon;
-#[cfg(test)]
 use crate::workbench_app::messages::WorkbenchState;
 
 const POPUP_WIDTH_PX: f32 = 240.0;
 const ROW_HEIGHT_PX: f32 = 24.0;
 const MAX_VISIBLE_ROWS: usize = 12;
 const STATUSBAR_CLEARANCE_PX: f32 = 30.0;
-#[cfg(test)]
 const VK_ESCAPE: u32 = 0x1B;
-#[cfg(test)]
 const VK_RETURN: u32 = 0x0D;
-#[cfg(test)]
 const VK_UP: u32 = 0x26;
-#[cfg(test)]
 const VK_DOWN: u32 = 0x28;
 
 /// Computes clamped popup origin `(x, y, height)` anchored above the clicked breadcrumb segment.
@@ -126,7 +117,6 @@ pub(crate) fn emit_with_state(
 }
 
 /// Handles `Up`/`Down`/`Enter`/`Escape` while the breadcrumb dropdown overlay is open.
-#[cfg(test)]
 pub(crate) fn handle_breadcrumb_popup_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
     if !state.shell.breadcrumb_dropdown.open {
         return false;
@@ -244,8 +234,8 @@ mod tests {
         let slots = session
             .runtime
             .kernel()
-            .committed_scope_slots(session.scopes.status)
-            .unwrap_or_else(|| panic!("missing status scope slots"));
+            .committed_scope_slots(session.scopes.overlay)
+            .unwrap_or_else(|| panic!("missing overlay scope slots"));
         let card = NodeKey::from_str("kode/overlay/breadcrumb_popup/card");
         assert!(
             slots.iter().any(|slot| slot.key == card),

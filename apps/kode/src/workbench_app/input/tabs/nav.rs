@@ -154,6 +154,7 @@ fn try_step_lsp(
         col: cur.col,
     };
     let checkpoint = state.lsp_bridge.navigation_checkpoint();
+    let scroll_checkpoint = state.lsp_bridge.scroll_marks_snapshot();
     let dest = if forward {
         state.lsp_bridge.navigate_forward(loc)
     } else {
@@ -161,6 +162,7 @@ fn try_step_lsp(
     };
     let Some(target) = dest else {
         state.lsp_bridge.restore_navigation_checkpoint(checkpoint);
+        state.lsp_bridge.restore_scroll_marks(scroll_checkpoint);
         return None;
     };
     let saved_scroll = state.lsp_bridge.saved_scroll_for(&target);
@@ -180,6 +182,7 @@ fn try_step_lsp(
         }
         Err(err) => {
             state.lsp_bridge.restore_navigation_checkpoint(checkpoint);
+            state.lsp_bridge.restore_scroll_marks(scroll_checkpoint);
             state.shell.notice = Some(err);
             Some(true)
         }
@@ -295,8 +298,7 @@ pub(super) fn trigger_type_definition(state: &mut WorkbenchState) -> bool {
         state.shell.notice = Some("Type Definition requires an active language server".to_owned());
         return true;
     }
-    // Delegate via navigation lane using Definition kind until Gate 3 adds NavigationKind::TypeDefinition.
-    crate::workbench_app::input::diff_lsp_events::handle_go_to_definition(state)
+    crate::workbench_app::input::diff_lsp_events::handle_go_to_type_definition(state)
 }
 
 /// Triggers formatting (`Ctrl+Alt+L` / `Shift+Alt+F`), supporting selection range formatting

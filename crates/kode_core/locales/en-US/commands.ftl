@@ -60,6 +60,7 @@ cmd-search-workspace = Global Search
 cmd-editor-find = Find in Active File
 cmd-editor-replace = Replace in Active File
 cmd-lsp-goto-definition = Go to Definition
+cmd-lsp-goto-type-definition = Go to Type Definition
 cmd-file-save-active = Save Active File
 cmd-file-new-folder = New Folder
 cmd-file-new-tab = New Tab

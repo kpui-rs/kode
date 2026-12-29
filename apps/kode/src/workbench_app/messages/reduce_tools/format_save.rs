@@ -267,9 +267,15 @@ pub(crate) fn format_selection_or_document(state: &mut WorkbenchState) -> bool {
         .try_borrow()
         .is_ok_and(|c| c.lsp_is_running());
     if lsp_running {
-        if range.is_some() {
-            // Range bounds captured; Gate 3 can forward to AuxRequest::RangeFormatting.
-            state.shell.notice = Some("Formatting active selection via LSP...".to_owned());
+        if let Some(r) = range {
+            let start = kode_lsp::Utf8Position::new(r.start_line as usize, r.start_col as usize);
+            let end = kode_lsp::Utf8Position::new(r.end_line as usize, r.end_col as usize);
+            if let Ok(utf8_range) = kode_lsp::Utf8Range::new(start, end) {
+                return crate::workbench_app::input::diff_lsp_events::handle_format_range(
+                    state,
+                    utf8_range,
+                );
+            }
         }
         return crate::workbench_app::input::diff_lsp_events::handle_format_document(state);
     }

@@ -182,9 +182,18 @@ pub(crate) fn emit_outline(writer: &mut SlotWriter, context: &RenderContext<'_>)
         if rows.is_empty() {
             writer.text_styled(node.child(1), context.styles.text.dim, &tr("explorer-outline-empty"));
         }
+        let mut active_outline_hashes = Vec::new();
         for (slot, symbol) in rows.iter().enumerate() {
-            emit_outline_row(writer, context, node.child(10 + slot as u64), symbol, dock_width);
+            emit_outline_row(
+                writer,
+                context,
+                node.child(10 + slot as u64),
+                symbol,
+                dock_width,
+                &mut active_outline_hashes,
+            );
         }
+        outline_actions::retain_outline_ids(&active_outline_hashes);
         if has_scroll {
             writer.begin_container(node.child(999), context.styles.shell.dock.scrollbar_track);
             writer.begin_container(node.child(1000), context.styles.shell.dock.scrollbar_thumb);
@@ -253,6 +262,7 @@ fn emit_outline_row(
     row: NodeKey,
     symbol: &FlatOutlineRow,
     dock_width: f32,
+    active_hashes: &mut Vec<u64>,
 ) {
     let (kind_label, name_label, line_label) = format_outline_row_dynamic(
         &symbol.kind,
@@ -281,6 +291,7 @@ fn emit_outline_row(
             KodeIcon::ChevronDown
         };
         let hash = outline_actions::register_outline_id(&symbol.id);
+        active_hashes.push(hash);
         writer.begin_container(row.child(50), context.styles.shell.dock.tree_row);
         writer.on_click(
             context

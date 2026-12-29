@@ -6,8 +6,6 @@
 //! Redlines strictly enforced: zero Branch/Worktree pills and zero Left/Bottom/Right dock toggles.
 
 pub(crate) mod actions;
-#[path = "overlays/breadcrumb_popup.rs"]
-pub(crate) mod breadcrumb_popup;
 pub(crate) mod breadcrumbs;
 mod language_picker;
 mod lsp_badge;
@@ -70,7 +68,6 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         });
     }
     writer.end();
-    breadcrumb_popup::emit(writer, context);
 }
 
 /// Emits the left-side `18px` Vim mode pill, pending keyseq, and inline Ex bar (`kode/15` §4.1).

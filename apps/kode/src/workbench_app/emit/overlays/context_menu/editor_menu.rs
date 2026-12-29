@@ -22,6 +22,7 @@ pub(crate) enum EditorContextAction {
     Paste = 3,
     SelectAll = 4,
     GoToDefinition = 5,
+    GoToTypeDefinition = 6,
 }
 
 impl EditorContextAction {
@@ -34,6 +35,7 @@ impl EditorContextAction {
             3 => Self::Paste,
             4 => Self::SelectAll,
             5 => Self::GoToDefinition,
+            6 => Self::GoToTypeDefinition,
             _ => Self::Dismiss,
         }
     }
@@ -100,6 +102,7 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
     let paste_lbl = crate::workbench_app::i18n::tr("editor-menu-paste");
     let select_all_lbl = crate::workbench_app::i18n::tr("editor-menu-select-all");
     let goto_lbl = crate::workbench_app::i18n::tr("cmd-lsp-goto-definition");
+    let goto_type_lbl = crate::workbench_app::i18n::tr("cmd-lsp-goto-type-definition");
     let edit_items = [
         ContextMenuItem::new(
             KodeIcon::Cut,
@@ -132,6 +135,16 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
         writer.begin_container(menu.child(99), context.styles.shell.controls.menu_separator);
         writer.end();
         emit_goto_definition_row(writer, context, menu.child(5), &goto_lbl, goto_ready);
+        emit_lsp_nav_row(
+            writer,
+            context,
+            menu.child(6),
+            KodeIcon::Tag,
+            &goto_type_lbl,
+            "Ctrl+Shift+B",
+            EditorContextAction::GoToTypeDefinition,
+            goto_ready,
+        );
     });
 }
 
@@ -143,24 +156,41 @@ fn emit_goto_definition_row(
     goto_lbl: &str,
     goto_ready: bool,
 ) {
-    if !goto_ready {
-        emit_disabled_menu_item(writer, context, goto_row, KodeIcon::Locate, goto_lbl, "F12");
+    emit_lsp_nav_row(
+        writer,
+        context,
+        goto_row,
+        KodeIcon::Locate,
+        goto_lbl,
+        "F12",
+        EditorContextAction::GoToDefinition,
+        goto_ready,
+    );
+}
+
+/// Emits one LSP navigation menu row enabled only when the active language server is ready.
+#[allow(clippy::too_many_arguments, reason = "Independent menu row identity and label")]
+fn emit_lsp_nav_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row: NodeKey,
+    icon: KodeIcon,
+    label: &str,
+    shortcut: &str,
+    variant: EditorContextAction,
+    ready: bool,
+) {
+    if !ready {
+        emit_disabled_menu_item(writer, context, row, icon, label, shortcut);
         return;
     }
-    let action = context
-        .routes
-        .editor_context_action
-        .bind(EditorContextAction::GoToDefinition as u64);
-    writer.begin_container(goto_row, context.styles.shell.controls.menu_item);
+    let action = context.routes.editor_context_action.bind(variant as u64);
+    writer.begin_container(row, context.styles.shell.controls.menu_item);
     writer.on_click(action);
-    writer.a11y(SemanticRole::MenuItem, &format!("{goto_lbl} F12"));
-    writer.icon_source(
-        goto_row.child(1),
-        KodeIcon::Locate.source(),
-        context.styles.text.muted,
-    );
-    writer.text_styled(goto_row.child(2), context.styles.text.body, goto_lbl);
-    spacer(writer, context, goto_row.child(3));
-    writer.text_styled(goto_row.child(4), context.styles.text.dim, "F12");
+    writer.a11y(SemanticRole::MenuItem, &format!("{label} {shortcut}"));
+    writer.icon_source(row.child(1), icon.source(), context.styles.text.muted);
+    writer.text_styled(row.child(2), context.styles.text.body, label);
+    spacer(writer, context, row.child(3));
+    writer.text_styled(row.child(4), context.styles.text.dim, shortcut);
     writer.end();
 }

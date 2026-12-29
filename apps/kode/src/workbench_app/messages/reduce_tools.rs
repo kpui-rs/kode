@@ -168,6 +168,10 @@ pub(super) fn handle_editor_context_action(
         EditorContextAction::GoToDefinition => {
             let _ = crate::workbench_app::input::diff_lsp_events::handle_go_to_definition(state);
         }
+        EditorContextAction::GoToTypeDefinition => {
+            let _ =
+                crate::workbench_app::input::diff_lsp_events::handle_go_to_type_definition(state);
+        }
     }
     // Menu clicks originate from pointer actions, not Ctrl chords, so never swallow the next key.
     state.shell.suppress_ctrl_char = None;

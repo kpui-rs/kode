@@ -33,6 +33,7 @@ pub(crate) enum InteractionSlot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NavigationKind {
     Definition,
+    TypeDefinition,
     Implementation,
     References,
 }
@@ -415,6 +416,7 @@ fn run_request(
     if let Some(kind) = kind {
         let mut request = match kind {
             NavigationKind::Definition => client.definition(doc, position, cancellation),
+            NavigationKind::TypeDefinition => client.type_definition(doc, position, cancellation),
             NavigationKind::Implementation => client.implementation(doc, position, cancellation),
             NavigationKind::References => client.references(doc, position, true, cancellation),
         }

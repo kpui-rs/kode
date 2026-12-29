@@ -4,6 +4,7 @@
 
 mod branch;
 pub(crate) mod branch_actions;
+pub(crate) mod breadcrumb_popup;
 mod close;
 pub(crate) mod context_menu;
 pub(crate) mod explorer_menu;
@@ -110,6 +111,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     push_preview::emit(writer, context);
     mru_switcher::emit(writer, context);
     emit_feedback_overlays(writer, context);
+    breadcrumb_popup::emit(writer, context);
     prompt::emit(writer, context);
     close::emit(writer, context);
     perf_hud::emit_perf_hud(writer, context, &context.shell.w6.telemetry);

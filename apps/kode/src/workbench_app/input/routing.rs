@@ -151,6 +151,14 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
     if state.shell.w6.git_log_refs_filter_focused {
         return route_git_refs_filter_key(state, virtual_key);
     }
+    if state.shell.breadcrumb_dropdown.open
+        && crate::workbench_app::emit::overlays::breadcrumb_popup::handle_breadcrumb_popup_key(
+            state,
+            virtual_key,
+        )
+    {
+        return true;
+    }
     if virtual_key == VK_ESCAPE {
         // IME owns Esc while composing; terminal apps always receive Esc directly.
         if state.ime_composing {

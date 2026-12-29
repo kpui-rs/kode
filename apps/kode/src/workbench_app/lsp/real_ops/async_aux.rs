@@ -55,10 +55,8 @@ pub(crate) enum AuxRequest {
         new_name: String,
         apply: bool,
     },
-    Formatting {
-        tab_size: u32,
-        insert_spaces: bool,
-    },
+    Formatting { tab_size: u32, insert_spaces: bool },
+    RangeFormatting { range: Utf8Range, tab_size: u32, insert_spaces: bool },
     CodeActions,
     ExecuteCommand(LspCommand),
     WorkspaceSymbols(String),
@@ -73,7 +71,7 @@ impl AuxRequest {
             Self::QuickHover => AuxSlot::QuickHover,
             Self::Signature => AuxSlot::Signature,
             Self::Rename { .. } => AuxSlot::Rename,
-            Self::Formatting { .. } => AuxSlot::Formatting,
+            Self::Formatting { .. } | Self::RangeFormatting { .. } => AuxSlot::Formatting,
             Self::CodeActions => AuxSlot::CodeActions,
             Self::ExecuteCommand(_) => AuxSlot::ExecuteCommand,
             Self::WorkspaceSymbols(_) => AuxSlot::WorkspaceSymbols,
@@ -419,17 +417,15 @@ fn run(
             new_name,
             apply,
         } => query_rename(client, doc, pos, symbol, new_name, apply, cancel),
-        AuxRequest::Formatting {
-            tab_size,
-            insert_spaces,
-        } => {
+        AuxRequest::Formatting { tab_size, insert_spaces } => {
+            let req = client.formatting(doc, tab_size, insert_spaces, cancel).map_err(query_failure)?;
+            Ok(AuxValue::Formatting { revision: doc.stamp().revision, edits: receive(req, doc)? })
+        }
+        AuxRequest::RangeFormatting { range, tab_size, insert_spaces } => {
             let req = client
-                .formatting(doc, tab_size, insert_spaces, cancel)
+                .range_formatting(doc, range, tab_size, insert_spaces, cancel)
                 .map_err(query_failure)?;
-            Ok(AuxValue::Formatting {
-                revision: doc.stamp().revision,
-                edits: receive(req, doc)?,
-            })
+            Ok(AuxValue::Formatting { revision: doc.stamp().revision, edits: receive(req, doc)? })
         }
         AuxRequest::CodeActions => query_code_actions(client, doc, pos, diags, cancel),
         AuxRequest::WorkspaceSymbols(query) => query_workspace_symbols(client, doc, query, cancel),

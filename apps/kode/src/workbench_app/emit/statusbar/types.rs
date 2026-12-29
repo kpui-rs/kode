@@ -95,12 +95,6 @@ pub(crate) trait StatusDataSource {
     }
 }
 
-/// Default no-LSP data source used gracefully until Wave F attaches real document symbols.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct EmptyStatusDataSource;
-
-impl StatusDataSource for EmptyStatusDataSource {}
-
 /// Computed horizontal geometry for one visible right-side statusbar pill.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct StatusPillPlacement {

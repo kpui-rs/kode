@@ -49,6 +49,14 @@ pub(crate) fn register_outline_id(symbol_path: &str) -> u64 {
     hash
 }
 
+/// Drops stale Outline path IDs that are no longer present in the emitted Outline tree.
+pub(crate) fn retain_outline_ids(active_hashes: &[u64]) {
+    OUTLINE_ID_MAP.with(|map| {
+        map.borrow_mut()
+            .retain(|hash, _| active_hashes.contains(hash));
+    });
+}
+
 /// Resolves the live symbol chain (`[Type, Fn]`) enclosing `cursor_line` from LSP or local AST.
 #[must_use]
 pub(crate) fn resolve_symbol_chain(

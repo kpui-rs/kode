@@ -19,6 +19,8 @@ use kpui::platform::PlatformEvent;
 use kpui::prelude::EventCtx;
 
 use crate::workbench_app::controller::DIFF_HORIZONTAL_SCROLL_COLS;
+use crate::workbench_app::lsp::real_ops::async_aux::AuxRequest;
+use crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::messages::git_log_lsp::jump_diff_to_source;
 use crate::workbench_app::shell_state::{ActiveInput, ScrollRegion};
@@ -208,10 +210,7 @@ pub(crate) fn handle_ctrl_space(state: &mut WorkbenchState) -> bool {
         None,
         state.ime_composing,
     );
-    let _ = async_aux::begin(
-        state,
-        crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Completion,
-    );
+    let _ = async_aux::begin(state, AuxRequest::Completion);
     true
 }
 
@@ -281,12 +280,7 @@ fn handle_editor_lsp_key(
         return Some(handle_find_references(state));
     }
     if virtual_key == VK_B && exact_mods == (MOD_CONTROL | MOD_ALT) {
-        return Some(async_navigation::begin_navigation(
-            state,
-            crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind::Implementation,
-            None,
-            None,
-        ));
+        return Some(async_navigation::begin_navigation(state, NavigationKind::Implementation, None, None));
     }
     if virtual_key == VK_F2 && exact_mods == 0 {
         return Some(handle_rename_preview(state));
@@ -297,7 +291,7 @@ fn handle_editor_lsp_key(
     if (exact_mods == (MOD_CONTROL | MOD_ALT) || exact_mods == MOD_ALT)
         && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT)
     {
-        return Some(navigate_lsp_history(state, virtual_key == VK_LEFT));
+        return Some(super::tabs::nav::navigate_unified_history(state, virtual_key == VK_RIGHT));
     }
     None
 }
@@ -364,49 +358,43 @@ pub(crate) fn handle_show_hover(state: &mut WorkbenchState) -> bool {
         // Anchor explicitly at the caret so lines >= 100 never misinterpret coords as pixels.
         state.lsp_bridge.trigger_quick_doc(doc, 0, 0);
     }
-    let _ = async_aux::begin(
-        state,
-        crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::QuickHover,
-    );
+    let _ = async_aux::begin(state, AuxRequest::QuickHover);
     true
 }
 
 /// Starts definition lookup without waiting for the language server.
 pub(crate) fn handle_go_to_definition(state: &mut WorkbenchState) -> bool {
-    async_navigation::begin_navigation(
-        state,
-        crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind::Definition,
-        None,
-        None,
-    )
+    async_navigation::begin_navigation(state, NavigationKind::Definition, None, None)
+}
+
+/// Starts type definition lookup without waiting for the language server.
+pub(crate) fn handle_go_to_type_definition(state: &mut WorkbenchState) -> bool {
+    async_navigation::begin_navigation(state, NavigationKind::TypeDefinition, None, None)
 }
 
 /// Starts explicit references lookup without changing the hover slot.
 pub(crate) fn handle_find_references(state: &mut WorkbenchState) -> bool {
-    async_navigation::begin_navigation(
-        state,
-        crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind::References,
-        None,
-        None,
-    )
+    async_navigation::begin_navigation(state, NavigationKind::References, None, None)
 }
 
 pub(crate) fn handle_rename_preview(state: &mut WorkbenchState) -> bool {
-    let symbol = state
+    let snap = state
         .controller
         .try_borrow()
-        .ok()
-        .and_then(|c| c.active_word_at_cursor())
-        .unwrap_or_else(|| crate::workbench_app::i18n::tr("dialog-lsp-default-symbol"));
+        .map_err(|_| crate::workbench_app::i18n::tr("dialog-lsp-controller-busy"))
+        .and_then(|c| c.lsp_prepare_rename_snapshot());
+    let symbol = match snap {
+        Ok(prepared) => prepared.symbol,
+        Err(err) => {
+            state.shell.notice = Some(err);
+            return true;
+        }
+    };
     let new_name = crate::workbench_app::i18n::tr_args(
         "dialog-lsp-default-rename",
         &[("symbol", kode_core::i18n::ArgValue::Str(&symbol))],
     );
-    let request = crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Rename {
-        symbol,
-        new_name,
-        apply: false,
-    };
+    let request = AuxRequest::Rename { symbol, new_name, apply: false };
     if let Err(error) = async_aux::begin(state, request) {
         state.shell.notice = Some(error);
     }
@@ -414,10 +402,17 @@ pub(crate) fn handle_rename_preview(state: &mut WorkbenchState) -> bool {
 }
 
 pub(crate) fn handle_format_document(state: &mut WorkbenchState) -> bool {
-    let request = crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Formatting {
-        tab_size: u32::from(state.shell.settings.tab_size.max(1)),
-        insert_spaces: true,
-    };
+    let tab_size = u32::from(state.shell.settings.tab_size.max(1));
+    let request = AuxRequest::Formatting { tab_size, insert_spaces: true };
+    if let Err(error) = async_aux::begin(state, request) {
+        state.shell.notice = Some(error);
+    }
+    true
+}
+
+pub(crate) fn handle_format_range(state: &mut WorkbenchState, range: kode_lsp::Utf8Range) -> bool {
+    let tab_size = u32::from(state.shell.settings.tab_size.max(1));
+    let request = AuxRequest::RangeFormatting { range, tab_size, insert_spaces: true };
     if let Err(error) = async_aux::begin(state, request) {
         state.shell.notice = Some(error);
     }
@@ -425,6 +420,7 @@ pub(crate) fn handle_format_document(state: &mut WorkbenchState) -> bool {
 }
 
 /// Restores history if the target cannot be opened, preserving the user's navigation stacks.
+#[cfg(test)]
 fn navigate_lsp_history(state: &mut WorkbenchState, go_back: bool) -> bool {
     let (current, current_scroll) = match state.controller.try_borrow() {
         Ok(controller) => (

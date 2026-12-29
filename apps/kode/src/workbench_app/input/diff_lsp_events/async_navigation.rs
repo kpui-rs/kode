@@ -104,9 +104,10 @@ pub(crate) fn handle_wake(state: &mut WorkbenchState) -> bool {
         false
     };
     let triggers = super::async_aux::poll_auto_triggers(state, now);
+    let breadcrumbs = crate::workbench_app::emit::statusbar::actions::dd11::poll_breadcrumb_loads(state);
     let navigation = poll_interactions(state);
     let auxiliary = super::async_aux::poll(state);
-    changed || feedback || hover_due || triggers || navigation || auxiliary
+    changed || feedback || hover_due || triggers || breadcrumbs || navigation || auxiliary
 }
 
 /// Drains worker completions on a host wake and rejects stale view or pointer identities.
@@ -210,6 +211,7 @@ fn merge_stream_picker(
 ) -> bool {
     let title_key = match kind {
         NavigationKind::Definition => "dialog-lsp-definitions",
+        NavigationKind::TypeDefinition => "dialog-lsp-type-definitions",
         NavigationKind::Implementation => "dialog-lsp-implementations",
         NavigationKind::References => "dialog-lsp-references",
     };
@@ -318,6 +320,7 @@ fn apply_navigation(
         state.lsp_bridge.finish_navigation_feedback();
         let key = match kind {
             NavigationKind::Definition => "dialog-lsp-no-definition",
+            NavigationKind::TypeDefinition => "dialog-lsp-no-type-definition",
             NavigationKind::Implementation => "dialog-lsp-no-implementation",
             NavigationKind::References => "dialog-lsp-no-references",
         };
@@ -353,6 +356,7 @@ fn apply_navigation(
         state.lsp_bridge.finish_navigation_feedback();
         let key = match kind {
             NavigationKind::Definition => "dialog-lsp-definitions",
+            NavigationKind::TypeDefinition => "dialog-lsp-type-definitions",
             NavigationKind::Implementation => "dialog-lsp-implementations",
             NavigationKind::References => "dialog-lsp-references",
         };
