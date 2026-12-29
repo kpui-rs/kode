@@ -91,7 +91,7 @@ fn quick_action_rows(
         (KodeIcon::GitCommit, tr("git-branch-action-commit"), "Ctrl+K", act(Command::OpenCommit), false),
         (KodeIcon::GitPush, tr("git-branch-action-push"), "Ctrl+Shift+K", act(Command::PushCurrentBranch), false),
         (KodeIcon::Plus, tr("git-branch-action-new"), "Ctrl+Alt+N", act(Command::ToggleNewBranchInput), true),
-        (KodeIcon::Tag, "Checkout Tag or Revision…".to_owned(), "", checkout_tag, false), // I18N-ALLOW: pending shared FTL key
+        (KodeIcon::Tag, tr("git-branch-checkout-tag"), "", checkout_tag, false),
     ]
 }
 
@@ -222,10 +222,13 @@ pub(super) fn emit_new_branch_section(
             writer.text_styled(
                 form.child(6),
                 context.styles.text.warn,
-                "Branch already exists", // I18N-ALLOW: pending shared FTL key
+                &tr("git-branch-already-exists"),
             );
         } else if let Some(upstream) = remote_tracking.as_deref() {
-            let hint = format!("tracking {upstream}"); // I18N-ALLOW: pending shared FTL key
+            let hint = tr_args(
+                "git-branch-tracking-hint",
+                &[("upstream", ArgValue::Str(upstream))],
+            );
             writer.text_styled(form.child(6), context.styles.text.accent, &hint);
         }
 

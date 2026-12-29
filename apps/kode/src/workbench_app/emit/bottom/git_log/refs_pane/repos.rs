@@ -9,6 +9,7 @@ use super::super::super::super::common::{RenderContext, spacer};
 use super::super::winc_icons::{apply_fixed_h, apply_fixed_size, apply_fixed_w, emit_check_mark};
 use super::super::{GIT_LOG_COMMIT_ROW_HEIGHT_PX, winc_palette};
 use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
+use crate::workbench_app::i18n::tr;
 
 /// Emits a compact `Repositories` group listing every discovered repo for instant async switching.
 pub(super) fn emit_repo_selector(
@@ -26,7 +27,7 @@ pub(super) fn emit_repo_selector(
     let selected_idx = multi.log_filter_repo_index.or(multi.active_index);
 
     writer.begin_container(node, styles.log_group_header);
-    writer.text_static(node.child(1), context.styles.text.dim, "Repositories");
+    writer.text_styled(node.child(1), context.styles.text.dim, &tr("git-log-ref-repositories"));
     spacer(writer, context, node.child(2));
     let count_str = multi.repos.len().to_string();
     writer.container(node.child(3), styles.log_ref_pill_overflow, |writer| {

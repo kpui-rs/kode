@@ -157,7 +157,10 @@ pub(super) fn emit_submenu_toggle(
     ref_id: u64,
     expanded: bool,
 ) {
-    let label = format!("Actions for {}", branch.name()); // I18N-ALLOW: pending shared FTL key
+    let label = tr_args(
+        "git-branch-actions-for-a11y",
+        &[("branch", ArgValue::Str(branch.name()))],
+    );
     let chevron = if expanded {
         KodeIcon::ChevronDown
     } else {
@@ -216,15 +219,18 @@ fn branch_submenu_items(
         ));
         items.push((
             KodeIcon::GitBranch,
-            format!("Rebase onto {}", branch.name()), // I18N-ALLOW: pending shared FTL key
+            tr_args(
+                "git-branch-rebase-onto",
+                &[("branch", ArgValue::Str(branch.name()))],
+            ),
             body,
             context.routes.commit_e2.bind(CommitE2Msg::BranchRebase(ref_id).encode()),
         ));
     }
     let fav_lbl = if is_fav {
-        "Remove from Favorites".to_owned() // I18N-ALLOW: pending shared FTL key
+        tr("git-branch-fav-remove")
     } else {
-        "Add to Favorites".to_owned() // I18N-ALLOW: pending shared FTL key
+        tr("git-branch-fav-add")
     };
     items.push((
         KodeIcon::Tag,

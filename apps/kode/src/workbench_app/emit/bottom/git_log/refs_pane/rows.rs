@@ -8,12 +8,13 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use kode_git::{GitRefEntry, GitRefKind};
 
 use crate::workbench_app::controller::GitLogController;
+use crate::workbench_app::i18n::tr;
 
 /// One flattened row emitted inside the Winc Branches pane.
 #[derive(Debug)]
 pub(super) enum RefRow<'a> {
     Header {
-        title: &'static str,
+        title: String,
         id: u64,
         count: usize,
         kind: GitRefKind,
@@ -77,21 +78,21 @@ pub(super) fn collect_ref_rows_winc<'a>(
     let has_recent = !recent_locals.is_empty();
     let local_collapsed = collapsed_mask & GitLogController::ref_group_bit(GitRefKind::Local) != 0;
     let groups = [
-        ("Favorites", 10_u64, GitRefKind::Head, fav_items, true, collapsed_mask & GitLogController::ref_group_bit(GitRefKind::Head) != 0, true),
-        ("Recent", 11, GitRefKind::Local, recent_locals, false, local_collapsed, true),
-        (if has_recent { "Other" } else { "Local" }, 12, GitRefKind::Local, other_locals, false, local_collapsed, true),
-        ("Remote", 13, GitRefKind::Remote, remotes, false, collapsed_mask & GitLogController::ref_group_bit(GitRefKind::Remote) != 0, true),
-        ("Tags", 14, GitRefKind::Tag, tags, false, collapsed_mask & GitLogController::ref_group_bit(GitRefKind::Tag) != 0, false),
+        ("git-branch-section-favorites", 10_u64, GitRefKind::Head, fav_items, true, collapsed_mask & GitLogController::ref_group_bit(GitRefKind::Head) != 0, true),
+        ("git-branch-section-recent", 11, GitRefKind::Local, recent_locals, false, local_collapsed, true),
+        (if has_recent { "git-log-ref-other" } else { "git-log-ref-local" }, 12, GitRefKind::Local, other_locals, false, local_collapsed, true),
+        ("git-log-ref-remote", 13, GitRefKind::Remote, remotes, false, collapsed_mask & GitLogController::ref_group_bit(GitRefKind::Remote) != 0, true),
+        ("git-log-ref-tag", 14, GitRefKind::Tag, tags, false, collapsed_mask & GitLogController::ref_group_bit(GitRefKind::Tag) != 0, false),
     ];
-    for (title, id, kind, items, is_fav, collapsed, split_folders) in groups {
-        push_group(&mut rows, (title, id, kind, is_fav, collapsed, split_folders), items, &mut next_folder_id);
+    for (title_key, id, kind, items, is_fav, collapsed, split_folders) in groups {
+        push_group(&mut rows, (tr(title_key), id, kind, is_fav, collapsed, split_folders), items, &mut next_folder_id);
     }
     rows
 }
 
 fn push_group<'a>(
     out: &mut Vec<RefRow<'a>>,
-    (title, id, kind, is_favorite, collapsed, split_folders): (&'static str, u64, GitRefKind, bool, bool, bool),
+    (title, id, kind, is_favorite, collapsed, split_folders): (String, u64, GitRefKind, bool, bool, bool),
     items: Vec<(usize, &'a GitRefEntry)>,
     next_folder_id: &mut u64,
 ) {

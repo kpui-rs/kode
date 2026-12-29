@@ -162,7 +162,7 @@ pub(super) fn emit_filter_bar(
     let data = &context.view.git_log;
     let filter = &data.filter;
     let count_text = if data.loading && data.commits.is_empty() {
-        "Loading…".to_owned()
+        tr("git-log-loading-short")
     } else {
         format_commit_count(data.commits.len(), data.has_more)
     };
@@ -217,10 +217,14 @@ pub(super) fn emit_filter_bar(
 
     if data.active_filter_count > 0 {
         let clear = node.child(9);
-        let clear_label = if bar.compact { "Clear" } else { "Clear filter" };
+        let clear_label = if bar.compact {
+            tr("git-log-clear-short")
+        } else {
+            tr("git-log-clear-filter")
+        };
         writer.begin_container(clear, styles.log_chip);
         writer.on_click(g3_action(context, G3Command::GitLogClearFilters));
-        writer.text_styled(clear.child(1), context.styles.text.accent, clear_label);
+        writer.text_styled(clear.child(1), context.styles.text.accent, &clear_label);
         writer.end();
     }
 
@@ -286,7 +290,7 @@ fn dropdown_chip(
     } else if let Some(val) = props.value {
         format!("{} {} \u{25be}", props.name, truncate_width(val, 12))
     } else {
-        format!("{} All \u{25be}", props.name)
+        format!("{} {} \u{25be}", props.name, tr("git-date-all"))
     };
     writer.begin_container(
         node,

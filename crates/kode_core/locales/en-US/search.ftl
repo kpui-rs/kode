@@ -45,3 +45,14 @@ search-editor-header = { $count ->
     [one] # Search: { $query } ({ $count } match)
    *[other] # Search: { $query } ({ $count } matches)
 }
+
+# Wave 11 Find in Files scopes and filter labels
+search-scope-project = Project
+search-scope-directory = Directory
+search-scope-open-files = Open Files
+search-scope-current-file = Current File
+search-label-include = Include:
+search-label-exclude = Exclude:
+search-label-replace = Replace:
+search-replace-regex-hint = Replacement ($1, $2 supported in regex mode)
+search-query-a11y = Find in Files query

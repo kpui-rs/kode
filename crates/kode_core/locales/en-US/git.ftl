@@ -299,7 +299,10 @@ git-details-hash = Hash: { $short }
 git-details-full-hash = Full hash: { $short }
 git-details-parents-many = Parents ({ $count }):
 git-details-parents-one = Parent:
-git-details-files-changed = { $count } file(s) changed
+git-details-files-changed = { $count ->
+    [one] { $count } file changed
+   *[other] { $count } files changed
+}
 git-commit-group-staged = Staged
 git-commit-group-partial = Partially Staged
 git-commit-group-conflict = Conflicts
@@ -451,3 +454,65 @@ git-revert-conflict = Revert conflict in: { $paths }
 git-compare-result = Compared { $base }...{ $target } ({ $lines } diff line(s))
 git-compare-same = No differences between { $base } and { $target }
 git-history-no-target = Load File History first to select a commit
+
+# Wave 11 Git Log, Commit Panel, and Branch Popup localization
+git-log-ref-other = Other
+git-log-ref-repositories = Repositories
+git-log-uncommitted-count = { $count ->
+    [one] ({ $count } file)
+   *[other] ({ $count } files)
+}
+git-log-uncommitted-count-conflicts = { $count ->
+    [one] ({ $count } file, { $conflicts }!)
+   *[other] ({ $count } files, { $conflicts }!)
+}
+git-log-commit-count = { $count ->
+    [one] { $count } commit
+   *[other] { $count } commits
+}
+git-log-commit-count-more = { $count }+ commits
+git-details-branches = Branches
+git-details-parent = Parent
+git-details-parents-count = Parents ({ $count })
+git-details-child = Child
+git-details-children-count = Children ({ $count })
+git-details-binary = binary
+git-details-copy-hash-a11y = Copy commit hash
+git-details-hint-click = Click
+git-details-hint-diff = Diff
+git-details-hint-rclick = R-Click
+git-details-hint-menu = Menu
+git-details-hint-tab = Tab
+git-details-hint-files = Files
+git-log-clear-filter = Clear filter
+git-log-clear-short = Clear
+git-log-loading-short = Loading…
+git-log-time-today = Today
+git-log-time-yesterday = Yesterday
+git-log-time-yest-short = Yest
+git-log-time-days-ago = { $count }d ago
+git-log-time-months-ago = { $count }mo ago
+git-commit-bucket-changes = Changes
+git-commit-bucket-unversioned = Unversioned Files
+git-commit-dirty-count = { $count ->
+    [one] { $count } change
+   *[other] { $count } changes
+}
+git-commit-dirty-repos-count = { $count ->
+    [one] { $count } repo
+   *[other] { $count } repos
+}
+git-commit-dirty-multi = { $changes } across { $repos }
+git-commit-no-repos = No Git repositories found
+git-commit-scanning-repos = Scanning repositories...
+git-commit-init-repo-progress = Initializing repository...
+git-commit-init-repo-btn = Initialize Repository
+git-commit-multi-clean = No changes across repositories
+git-commit-repo-clean = Clean
+git-branch-checkout-tag = Checkout Tag or Revision…
+git-branch-already-exists = Branch already exists
+git-branch-tracking-hint = tracking { $upstream }
+git-branch-actions-for-a11y = Actions for { $branch }
+git-branch-rebase-onto = Rebase onto { $branch }
+git-branch-fav-add = Add to Favorites
+git-branch-fav-remove = Remove from Favorites

@@ -14,7 +14,7 @@ use super::super::winc_palette::format_removed;
 use super::super::{LOG_FILE_ROW_HEIGHT_PX, winc_palette};
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::GitLogController;
-use crate::workbench_app::i18n::tr;
+use crate::workbench_app::i18n::{tr, tr_count};
 use crate::workbench_app::messages::G3Command;
 
 const MAX_VISIBLE_DETAIL_ROWS: usize = GitLogController::MAX_VISIBLE_DETAIL_ROWS;
@@ -92,11 +92,7 @@ fn emit_files_header(
     let styles = &context.styles.shell.git_diff;
     writer.begin_container(hdr, styles.log_filter_bar);
     apply_fixed_h(writer, FILES_HEADER_HEIGHT_PX);
-    let count_lbl = if state.file_count == 1 {
-        "1 file changed".to_owned()
-    } else {
-        format!("{} files changed", state.file_count)
-    };
+    let count_lbl = tr_count("git-details-files-changed", state.file_count as i64);
     writer.text_styled(hdr.child(1), context.styles.text.muted, &count_lbl);
     if state.has_stats {
         let add_lbl = format!("  +{}", state.total_added);
@@ -220,7 +216,7 @@ fn emit_file_tree_row(
     if !is_virtual {
         spacer(writer, context, node.child(5));
         if is_binary {
-            writer.text_styled(node.child(6), context.styles.text.dim, "binary");
+            writer.text_styled(node.child(6), context.styles.text.dim, &tr("git-details-binary"));
         } else {
             writer.text_styled(node.child(6), context.styles.text.git_a, &format!("+{}", item.added));
             writer.text_styled(node.child(7), context.styles.text.git_d, &format_removed(item.removed));

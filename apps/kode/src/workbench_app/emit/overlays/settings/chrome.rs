@@ -6,7 +6,7 @@
 use crate::icons::KodeIcon;
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
-use super::super::super::common::{RenderContext, text_button};
+use super::super::super::common::RenderContext;
 use super::schema::{CATEGORY_KEYS, SettingsPageId};
 use super::widgets;
 use crate::workbench_app::i18n::tr;
@@ -115,15 +115,28 @@ pub(super) fn footer(writer: &mut SlotWriter, context: &RenderContext<'_>, node:
         .draft_session
         .as_ref()
         .is_some_and(|session| session.is_dirty());
+    let open_json_label = tr("settings-footer-open-json");
+    let font_px = crate::workbench_app::chrome::tokens::font_scale().base().0;
+    let open_json_w =
+        (crate::workbench_app::font_metrics::text_width_px(&open_json_label, font_px) + 32.0)
+            .ceil()
+            .max(96.0);
     writer.container(node, context.styles.shell.settings.footer, |writer| {
-        text_button(
-            writer,
-            node.child(1),
-            context.styles.shell.settings.footer_link,
-            &tr("settings-footer-open-json"),
-            context.styles.text.muted,
-            widgets::h3_action(context, SettingsH3Action::OpenJson),
-        );
+        let link = node.child(1);
+        writer.begin_container(link, context.styles.shell.settings.footer_link);
+        if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+            open_json_w,
+            0.0,
+            0.0,
+            0.0,
+            kpui::prelude::LayoutOverrideFlags::FIXED_W,
+        ) {
+            writer.set_layout_override(ov);
+        }
+        writer.on_click(widgets::h3_action(context, SettingsH3Action::OpenJson));
+        writer.a11y(SemanticRole::Button, &open_json_label);
+        writer.text_styled(link.child(1), context.styles.text.muted, &open_json_label);
+        writer.end();
         writer.container(
             node.child(2),
             context.styles.shell.settings.header_group,
