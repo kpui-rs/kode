@@ -376,6 +376,8 @@ fn emit_branch_row(
     }
     if show_local_ops {
         emit_local_branch_ops(writer, context, row, branch, ref_id);
+    } else if !is_local && !branch.is_current() && !busy {
+        super::super::branch_actions::emit_remote_branch_ops(writer, context, row, branch, ref_id);
     }
     emit_scrollbar_gutter(writer, context, row, gutter);
     writer.end();
@@ -406,8 +408,8 @@ pub(crate) fn branch_name_max_chars(budget: BranchRowBudget<'_>) -> usize {
         used_px += BRANCH_SCROLLBAR_GUTTER_PX;
     }
     if budget.show_local_ops {
-        // Three 22px action buttons with 8px menu_item gaps between siblings.
-        used_px += 3.0 * 22.0 + 3.0 * 8.0;
+        // Four 22px action buttons (Favorite, Merge, Rebase, Delete) with 6px compact gap.
+        used_px += 4.0 * 22.0 + 3.0 * 6.0;
     }
     if let Some(up) = budget.upstream {
         used_px += crate::workbench_app::font_metrics::text_width_px(up, font_px).min(96.0) + 8.0;

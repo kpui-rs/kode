@@ -142,7 +142,7 @@ fn emit_single_side_stream(
                 context,
                 parent,
                 base_id,
-                &diff.path,
+                diff,
                 content,
                 *whitespace_ignored,
                 stream,
@@ -163,7 +163,7 @@ fn emit_single_content_row(
     context: &RenderContext<'_>,
     parent: NodeKey,
     base_id: u64,
-    path: &str,
+    diff: &DiffViewData,
     content: &DiffRow,
     whitespace_ignored: bool,
     stream: StreamViewport,
@@ -171,6 +171,7 @@ fn emit_single_content_row(
     seg_skip: usize,
     remaining: usize,
 ) -> usize {
+    let path = &diff.path;
     let styles = &context.styles.shell.git_diff;
     let (left, right, left_bg, right_bg) = split_row_panes(styles, content, whitespace_ignored);
     let (left_hl, right_hl) = row_intraline_highlights(styles, content, whitespace_ignored);
@@ -178,6 +179,18 @@ fn emit_single_content_row(
         DiffPaneSide::Left => (left, left_bg, left_hl),
         DiffPaneSide::Right => (right, right_bg, right_hl),
     };
+    let select_line = if diff.can_stage_lines || diff.can_unstage_lines || diff.can_revert_lines {
+        match (side, content) {
+            (DiffPaneSide::Left, DiffRow::Removed(l)) => Some(kode_git::StageLine::Old(l.line_number().saturating_sub(1) as usize)),
+            (DiffPaneSide::Left, DiffRow::Modified { old, .. }) => Some(kode_git::StageLine::Old(old.line_number().saturating_sub(1) as usize)),
+            (DiffPaneSide::Right, DiffRow::Added(l)) => Some(kode_git::StageLine::New(l.line_number().saturating_sub(1) as usize)),
+            (DiffPaneSide::Right, DiffRow::Modified { new, .. }) => Some(kode_git::StageLine::New(new.line_number().saturating_sub(1) as usize)),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let selected = select_line.is_some_and(|l| diff.selected_lines.contains(&l));
     if !stream.word_wrap {
         let (display, slice) =
             format_clipped_display(cell_text(cell), stream.scroll_col, MAX_SINGLE_PANE_CHARS);
@@ -193,6 +206,8 @@ fn emit_single_content_row(
                 bg_style,
                 highlights: &highlights,
                 show_number: true,
+                select_line,
+                selected,
             },
         );
         return 1;
@@ -218,6 +233,8 @@ fn emit_single_content_row(
                 bg_style,
                 highlights: &highlights,
                 show_number: seg_idx == 0,
+                select_line,
+                selected,
             },
         );
         count += 1;

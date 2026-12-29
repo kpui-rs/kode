@@ -55,6 +55,7 @@ pub(super) struct WpE4State {
     pub(super) overflow_ref_popover: Option<(CommitHandle, Vec<String>)>,
     pub(super) standalone_diff_sides: Option<(String, String)>,
     pub(super) collapsed_ref_groups: u8,
+    pub(super) dd14: super::dd14_state::GitDd14State,
 }
 
 impl Default for WpE4State {
@@ -67,6 +68,7 @@ impl Default for WpE4State {
             overflow_ref_popover: None,
             standalone_diff_sides: None,
             collapsed_ref_groups: 0,
+            dd14: super::dd14_state::GitDd14State::default(),
         }
     }
 }

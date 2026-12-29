@@ -122,10 +122,12 @@ pub(super) fn emit_unified(
         if cursor >= end || emitted >= vp.window {
             break;
         }
+        let allow_line_select = diff.can_stage_lines || diff.can_unstage_lines || diff.can_revert_lines;
         emitted += emit_unified_row(
             writer,
             context,
             &diff.path,
+            allow_line_select,
             row,
             parent.child(row.id().raw()),
             cursor,
@@ -145,6 +147,7 @@ fn emit_unified_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     path: &str,
+    allow_line_select: bool,
     row: &DiffViewRow,
     node: NodeKey,
     cursor: usize,
@@ -177,6 +180,7 @@ fn emit_unified_row(
                 new,
                 UnifiedModifiedCtx {
                     path,
+                    allow_line_select,
                     whitespace_ignored: *whitespace_ignored,
                     row_start: cursor,
                     win_end,
@@ -196,8 +200,11 @@ fn emit_unified_row(
             context,
             node,
             path,
+            UnifiedRowFlags {
+                allow_line_select,
+                whitespace_ignored: *whitespace_ignored,
+            },
             content,
-            *whitespace_ignored,
             vp,
             remaining,
         ),
@@ -206,6 +213,7 @@ fn emit_unified_row(
 
 struct UnifiedModifiedCtx<'a> {
     path: &'a str,
+    allow_line_select: bool,
     whitespace_ignored: bool,
     row_start: usize,
     win_end: usize,
@@ -239,6 +247,7 @@ fn emit_unified_modified(
             UnifiedLine {
                 node: node.child(1),
                 path: ctx.path,
+                allow_line_select: ctx.allow_line_select,
                 marker: "-",
                 line_number: old.line_number(),
                 line: old,
@@ -257,6 +266,7 @@ fn emit_unified_modified(
             UnifiedLine {
                 node: node.child(2),
                 path: ctx.path,
+                allow_line_select: ctx.allow_line_select,
                 marker: "+",
                 line_number: new.line_number(),
                 line: new,
@@ -270,28 +280,13 @@ fn emit_unified_modified(
     emitted
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "Passes unified viewport config and remaining budget without extra allocations"
-)]
-fn emit_unified_content(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    path: &str,
-    content: &DiffRow,
-    whitespace_ignored: bool,
-    vp: UnifiedViewport,
-    remaining: usize,
-) -> usize {
+#[derive(Clone, Copy)]
+struct UnifiedRowFlags { allow_line_select: bool, whitespace_ignored: bool }
+
+#[allow(clippy::too_many_arguments, reason = "Passes unified viewport config without extra allocations")]
+fn emit_unified_content(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey, path: &str, flags: UnifiedRowFlags, content: &DiffRow, vp: UnifiedViewport, remaining: usize) -> usize {
     let styles = &context.styles.shell.git_diff;
-    let pick = |active: StyleId| {
-        if whitespace_ignored {
-            styles.diff_row
-        } else {
-            active
-        }
-    };
+    let pick = |active: StyleId| if flags.whitespace_ignored { styles.diff_row } else { active };
     match content {
         DiffRow::Equal(line) => emit_unified_line_entry(
             writer,
@@ -299,6 +294,7 @@ fn emit_unified_content(
             UnifiedLine {
                 node,
                 path,
+                allow_line_select: false,
                 marker: " ",
                 line_number: line.new_line_number(),
                 line,
@@ -314,6 +310,7 @@ fn emit_unified_content(
             UnifiedLine {
                 node,
                 path,
+                allow_line_select: flags.allow_line_select,
                 marker: "+",
                 line_number: line.line_number(),
                 line,
@@ -329,6 +326,7 @@ fn emit_unified_content(
             UnifiedLine {
                 node,
                 path,
+                allow_line_select: flags.allow_line_select,
                 marker: "-",
                 line_number: line.line_number(),
                 line,
@@ -345,6 +343,7 @@ fn emit_unified_content(
 struct UnifiedLine<'a> {
     node: NodeKey,
     path: &'a str,
+    allow_line_select: bool,
     marker: &'a str,
     line_number: u64,
     line: &'a DiffLine,
@@ -408,14 +407,30 @@ fn emit_unified_segment(
     let styles = &context.styles.shell.git_diff;
     let clipped_hl = clip_highlights_to_slice(&slice, item.highlights);
     writer.container(node, item.bg_style, |writer| {
-        writer.container(node.child(1), styles.diff_gutter, |writer| {
-            let num = if first_segment {
-                item.line_number.to_string()
-            } else {
-                String::new()
+        writer.begin_container(node.child(1), styles.diff_gutter);
+        let selectable = if first_segment && item.allow_line_select {
+            match item.marker {
+                "+" => Some(kode_git::StageLine::New(item.line_number.saturating_sub(1) as usize)),
+                "-" => Some(kode_git::StageLine::Old(item.line_number.saturating_sub(1) as usize)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if let Some(line) = selectable {
+            use crate::workbench_app::emit::project::commit::actions::{
+                CommitE2Msg, dd14_actions::encode_stage_line,
             };
-            writer.text_styled(node.child(1).child(1), context.styles.text.gutter_dim, &num);
-        });
+            let raw = encode_stage_line(line, false);
+            writer.on_click(context.routes.commit_e2.bind(CommitE2Msg::DiffToggleLine(raw).encode()));
+        }
+        let num = if first_segment {
+            item.line_number.to_string()
+        } else {
+            String::new()
+        };
+        writer.text_styled(node.child(1).child(1), context.styles.text.gutter_dim, &num);
+        writer.end();
         let marker_style = match item.marker {
             "+" => context.styles.text.git_a,
             "-" => context.styles.text.git_d,

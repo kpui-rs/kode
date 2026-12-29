@@ -43,6 +43,12 @@ pub(crate) struct DiffViewData {
     pub(crate) conflict_base_text: Option<String>,
     pub(crate) conflict_current_text: Option<String>,
     pub(crate) conflict_incoming_text: Option<String>,
+    pub(crate) merge_session: Option<super::dd14_state::MergeSessionState>,
+    pub(crate) selected_lines: std::collections::BTreeSet<kode_git::StageLine>,
+    pub(crate) selected_line_count: usize,
+    pub(crate) can_stage_lines: bool,
+    pub(crate) can_unstage_lines: bool,
+    pub(crate) can_revert_lines: bool,
 }
 
 /// Projection bundle passed to the 3-pane bottom Git Log and Console emitter.

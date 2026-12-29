@@ -320,7 +320,7 @@ impl GitCliRepo {
     }
 
     /// Hashes raw index bytes with Git while retaining missing-index state explicitly.
-    pub(crate) fn index_fingerprint(&self) -> Result<IndexFingerprint, GitError> {
+    pub fn index_fingerprint(&self) -> Result<IndexFingerprint, GitError> {
         let bytes = super::command::read_optional(&self.index_path)?;
         let object_id = bytes
             .as_deref()

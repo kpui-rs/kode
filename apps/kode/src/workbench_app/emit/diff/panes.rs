@@ -29,6 +29,8 @@ pub(super) struct PaneEmit<'a> {
     pub(super) bg_style: StyleId,
     pub(super) highlights: &'a [TextHighlight],
     pub(super) show_number: bool,
+    pub(super) select_line: Option<kode_git::StageLine>,
+    pub(super) selected: bool,
 }
 
 /// Derives a collision-free child key for wrapped continuation rows inside one logical diff row.
@@ -93,19 +95,35 @@ pub(super) fn emit_pane(
     let styles = &context.styles.shell.git_diff;
     let clipped_hl = clip_highlights_to_slice(&item.slice, item.highlights);
     writer.container(node, item.bg_style, |writer| {
-        writer.container(node.child(1), styles.diff_gutter, |writer| {
-            let number = if item.show_number {
-                item.cell
-                    .map_or_else(String::new, |(_, line_no)| line_no.to_string())
-            } else {
-                String::new()
+        writer.begin_container(node.child(1), styles.diff_gutter);
+        let number = if item.show_number {
+            item.cell
+                .map_or_else(String::new, |(_, line_no)| line_no.to_string())
+        } else {
+            String::new()
+        };
+        if item.show_number
+            && let Some(line) = item.select_line
+        {
+            use crate::workbench_app::emit::project::commit::actions::{
+                CommitE2Msg, dd14_actions::encode_stage_line,
             };
-            writer.text_styled(
-                node.child(1).child(1),
-                context.styles.text.gutter_dim,
-                &number,
-            );
-        });
+            let raw = encode_stage_line(line, false);
+            writer.on_click(context.routes.commit_e2.bind(CommitE2Msg::DiffToggleLine(raw).encode()));
+            let glyph = if item.selected { "☑" } else { "☐" };
+            let glyph_style = if item.selected {
+                context.styles.text.accent
+            } else {
+                context.styles.text.gutter_dim
+            };
+            writer.text_static(node.child(1).child(2), glyph_style, glyph);
+        }
+        writer.text_styled(
+            node.child(1).child(1),
+            context.styles.text.gutter_dim,
+            &number,
+        );
+        writer.end();
         writer.container(node.child(2), styles.diff_pane, |writer| {
             highlight::emit_highlighted_code_with_highlights(
                 writer,

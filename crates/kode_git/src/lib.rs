@@ -38,6 +38,7 @@ pub mod multi_repo;
 mod p7_git_tests;
 pub mod push_preview;
 pub mod rebase;
+pub mod rebase_onto;
 pub mod redact;
 pub mod remotes_tags;
 pub mod service;
@@ -108,15 +109,14 @@ pub use push_preview::{
 
 pub use diff::{
     BuiltLinePatch, DiffHunk, DiffLine, DiffRow, DiffSide, DiffSnapshot, DiffSummary,
-    DiffSummaryReason, IntralineChange, PatchDirection, PatchEol, PatchLineKind,
-    SelectableDiffLine, SideBySideRowSource, SideBySideView, build_line_patch,
-    collect_selectable_lines, detect_eol, revert_hunk, stage_hunk,
+    DiffSummaryReason, IntralineChange, LineHunk, LineSelection, LineSelectionMode,
+    PatchDirection, PatchEol, PatchLineKind, SelectableDiffLine, SideBySideRowSource,
+    SideBySideView, StageLine, StagingPick, apply_line_selection, build_line_patch,
+    collect_selectable_lines, detect_eol, diff_line_hunks, drop_selected_lines, pick_changes,
+    revert_hunk, stage_hunk, staged_picks, synthesize_stage_lines, synthesize_unstage_lines,
+    take_selected_lines,
 };
-pub use diff_engine::{
-    ConnectorKind, DiffAnchorPoint, DiffCompareMode, DiffConnectorBand, DiffDocument,
-    DiffEngineError, DiffFoldMeta, DiffRowId, DiffScrollMap, DiffViewLayout, DiffViewRow,
-    DiffWhitespacePolicy, compute_repo_diff_document, compute_visible_connectors,
-};
+pub use diff_engine::{ConnectorKind, DiffAnchorPoint, DiffCompareMode, DiffConnectorBand, DiffDocument, DiffEngineError, DiffFoldMeta, DiffRowId, DiffScrollMap, DiffViewLayout, DiffViewRow, DiffWhitespacePolicy, compute_repo_diff_document, compute_visible_connectors};
 pub use git::{
     GIT_COMMIT_TIMEOUT, GIT_OPERATION_TIMEOUT, GIT_SHOW_TIMEOUT, GIT_STATUS_TIMEOUT, GitBranchInfo,
     GitChangeEntry, GitCliRepo, GitCommitOutcome, GitConflictEntry, GitDiffKind, GitDiffSnapshot,
@@ -143,16 +143,10 @@ pub use log_graph::{
     load_selection_history, load_stream_page, merge_commit_refs, next_doubling_batch,
     parse_stream_log_nul, redact_sensitive_text, should_prefetch_more,
 };
-pub use merge::{
-    ConflictChunkState, ConflictResolution, InlineConflictSpan, MergeChunk, MergeConflictAction,
-    MergetoolArgs, ThreeWayMergeState, find_inline_conflicts,
-};
-pub use rebase::{
-    RebaseAction, RebaseError, RebaseOutcome, RebasePlan, RebasePlanItem,
-    apply_sequence_editor_file, create_reset_backup_ref, detect_pushed_oids, detect_rebase_paused,
-    execute_interactive_rebase, format_editor_command,
-};
+pub use merge::{ConflictChunkState, ConflictResolution, InlineConflictSpan, MergeChunk, MergeConflictAction, MergetoolArgs, ThreeWayMergeState, find_inline_conflicts};
+pub use rebase::{RebaseAction, RebaseError, RebaseOutcome, RebasePlan, RebasePlanItem, apply_sequence_editor_file, create_reset_backup_ref, detect_pushed_oids, detect_rebase_paused, execute_interactive_rebase, format_editor_command};
 
+pub use rebase_onto::{RebaseOntoOutcome, abort_rebase, rebase_branch_onto, unmerged_conflict_paths};
 pub use askpass::{AskpassBridge, AskpassPrompt, AskpassResponse, AskpassSecret};
 pub use config_audit::{
     ConfigAudit, GitConfigAudit, GitConfigFinding, GitRepoSafety, audit_repo_config,

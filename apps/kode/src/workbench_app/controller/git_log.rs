@@ -4,6 +4,7 @@
 
 mod async_git;
 mod context_menu;
+mod dd14_state;
 mod diff;
 mod filter_and_actions;
 mod filters;

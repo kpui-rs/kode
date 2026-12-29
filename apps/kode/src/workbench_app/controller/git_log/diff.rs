@@ -142,6 +142,13 @@ impl GitLogController {
         } else {
             DiffWhitespacePolicy::Exact
         };
+        let mode = if !matches!(mode, DiffCompareMode::CommitVsParent { .. } | DiffCompareMode::Conflict)
+            && kode_git::unmerged_conflict_paths(repo).iter().any(|p| p == path)
+        {
+            DiffCompareMode::Conflict
+        } else {
+            mode
+        };
         match compute_repo_diff_document_with_request(
             repo,
             RepoDiffRequest {
@@ -165,7 +172,9 @@ impl GitLogController {
                 let is_conflict = matches!(doc.mode().side_badges(), ("CONFLICT", _) | (_, "CONFLICT"));
                 let doc_path = doc.path().to_owned();
                 self.e4.standalone_diff_sides = None; self.diff_doc = Some(doc);
+                self.e4.dd14.line_selection.clear();
                 self.request_diff_extras_async(&doc_path, is_conflict);
+                if is_conflict { self.sync_active_merge_session(); }
                 self.reconcile_active_hunk(None, 0);
                 Ok(())
             }
@@ -188,7 +197,7 @@ impl GitLogController {
 
     /// Closes the 1:1 Diff viewer and restores the normal editor surface.
     pub(crate) fn close_diff(&mut self) {
-        self.diff_doc = None; self.e4.standalone_diff_sides = None;
+        self.diff_doc = None; self.e4.standalone_diff_sides = None; self.e4.dd14.line_selection.clear();
         self.diff_active_hunk = 0;
         self.diff_active_hunk_id = None;
         self.diff_scroll_row = 0;
@@ -460,36 +469,28 @@ impl GitLogController {
         let (vp_top, vp_bot) = (scroll_row as f64 * DIFF_ROW_HEIGHT_PX, (scroll_row + window_rows) as f64 * DIFF_ROW_HEIGHT_PX);
         let connectors = compute_visible_connectors(&rows, DIFF_ROW_HEIGHT_PX, vp_top, vp_bot).unwrap_or_default();
         let (raw_left, raw_right) = doc.mode().side_badges();
-        let extras = self.cached_diff_extras(doc.path(), raw_left == "CONFLICT" || raw_right == "CONFLICT");
+        let is_conflict = raw_left == "CONFLICT" || raw_right == "CONFLICT";
+        let extras = self.cached_diff_extras(doc.path(), is_conflict);
+        let merge_session = is_conflict.then(|| self.e4.dd14.merge_sessions.get(doc.path()).cloned()).flatten();
+        let selected_lines = self.e4.dd14.line_selection.selected.clone();
+        let selected_line_count = selected_lines.len();
+        let can_stage_lines = matches!(doc.mode(), DiffCompareMode::IndexVsWorktree | DiffCompareMode::HeadVsWorktree);
+        let can_unstage_lines = matches!(doc.mode(), DiffCompareMode::HeadVsIndex | DiffCompareMode::HeadVsWorktree);
+        let can_revert_lines = matches!(doc.mode(), DiffCompareMode::IndexVsWorktree);
         Some(DiffViewData {
-            path: doc.path().to_owned(),
-            left_badge,
-            right_badge,
-            left_header,
-            right_header,
-            layout: self.diff_layout,
-            ignore_whitespace: self.ignore_whitespace,
-            allows_stage: doc.mode().allows_stage_hunk(),
-            allows_revert: doc.mode().allows_revert_hunk(),
+            path: doc.path().to_owned(), left_badge, right_badge, left_header, right_header,
+            layout: self.diff_layout, ignore_whitespace: self.ignore_whitespace,
+            allows_stage: doc.mode().allows_stage_hunk(), allows_revert: doc.mode().allows_revert_hunk(),
             is_commit_diff: matches!(doc.mode(), DiffCompareMode::CommitVsParent { .. }),
-            added_lines: doc.added_lines(),
-            removed_lines: doc.removed_lines(),
-            hunk_count: doc.visible_hunk_ids().len(),
-            active_hunk: self.diff_active_hunk,
-            file_index: self.diff_file_index,
-            file_count: self.diff_file_list.len().max(1),
-            scroll_row,
-            scroll_col: vp_state.scroll_col,
-            word_wrap: vp_state.word_wrap,
-            total_rows,
-            summary_notice,
-            rows,
-            connectors,
-            left_image_bytes: extras.left_image_bytes,
-            right_image_bytes: extras.right_image_bytes,
-            conflict_base_text: extras.conflict_base_text,
-            conflict_current_text: extras.conflict_current_text,
+            added_lines: doc.added_lines(), removed_lines: doc.removed_lines(),
+            hunk_count: doc.visible_hunk_ids().len(), active_hunk: self.diff_active_hunk,
+            file_index: self.diff_file_index, file_count: self.diff_file_list.len().max(1),
+            scroll_row, scroll_col: vp_state.scroll_col, word_wrap: vp_state.word_wrap,
+            total_rows, summary_notice, rows, connectors,
+            left_image_bytes: extras.left_image_bytes, right_image_bytes: extras.right_image_bytes,
+            conflict_base_text: extras.conflict_base_text, conflict_current_text: extras.conflict_current_text,
             conflict_incoming_text: extras.conflict_incoming_text,
+            merge_session, selected_lines, selected_line_count, can_stage_lines, can_unstage_lines, can_revert_lines,
         })
     }
 }

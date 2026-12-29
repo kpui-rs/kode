@@ -119,6 +119,61 @@ pub(super) fn reduce_branch_toggle_favorite(
     Ok(())
 }
 
+/// Executes `git rebase <target>` onto the current branch and surfaces conflicts in 3-Way Merge.
+pub(super) fn reduce_branch_rebase(state: &mut WorkbenchState, ref_id: u64) -> Result<(), String> {
+    let Some(full_ref) = lookup_interned(state, ref_id) else {
+        return Ok(());
+    };
+    let target = full_ref
+        .strip_prefix("refs/heads/")
+        .or_else(|| full_ref.strip_prefix("refs/remotes/"))
+        .unwrap_or(&full_ref)
+        .to_owned();
+    let root = reduce::controller_mut(state)?.workspace_root_str();
+    let repo =
+        kode_git::GitCliRepo::open(std::path::Path::new(&root)).map_err(|err| err.to_string())?;
+    let current = kode_git::list_branches(&repo)
+        .ok()
+        .and_then(|list| list.local().iter().find(|b| b.is_current()).map(|b| b.name().to_owned()))
+        .unwrap_or_else(|| "HEAD".to_owned());
+    if current == target {
+        return Err(format!("Cannot rebase '{current}' onto itself")); // I18N-ALLOW: pending Gate 4 shared FTL key
+    }
+    let outcome = kode_git::rebase_branch_onto(&repo, &target).map_err(|err| err.to_string())?;
+    state.shell.close_popup();
+    match outcome {
+        kode_git::RebaseOntoOutcome::UpToDate => {
+            state.shell.notice = Some(format!("'{current}' is already up to date with '{target}'")); // I18N-ALLOW: pending Gate 4 shared FTL key
+        }
+        kode_git::RebaseOntoOutcome::Completed { .. } => {
+            let mut c = reduce::controller_mut(state)?;
+            c.refresh_git_state();
+            let _ = c.git_log_mut().refresh();
+            drop(c);
+            state.shell.notice = Some(format!("Rebased '{current}' onto '{target}'")); // I18N-ALLOW: pending Gate 4 shared FTL key
+        }
+        kode_git::RebaseOntoOutcome::Conflict { conflict_paths, .. } => {
+            let mut c = reduce::controller_mut(state)?;
+            c.refresh_git_state();
+            let _ = c.git_log_mut().refresh();
+            if let Some(first) = conflict_paths.first() {
+                let _ = c
+                    .git_log_mut()
+                    .open_diff_path(first, kode_git::DiffCompareMode::IndexVsWorktree);
+                c.git_log_mut().sync_active_merge_session();
+                c.sync_diff_active();
+            }
+            drop(c);
+            state.shell.notice = Some(format!(
+                "Rebase '{current}' onto '{target}' hit {} conflict(s): {}", // I18N-ALLOW: pending Gate 4 shared FTL key
+                conflict_paths.len(),
+                conflict_paths.join(", ")
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Lists real linked worktrees for the active repository via `kode_git::list_worktrees`.
 pub(super) fn reduce_branch_open_worktrees(state: &mut WorkbenchState) -> Result<(), String> {
     let root = reduce::controller_mut(state)?.workspace_root_str();

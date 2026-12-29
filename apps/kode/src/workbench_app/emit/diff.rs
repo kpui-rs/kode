@@ -7,6 +7,7 @@ pub(crate) mod combined;
 pub(crate) mod header;
 mod highlight;
 pub(crate) mod image_view;
+pub(crate) mod inline_conflict;
 pub(crate) mod merge_3pane;
 mod panes;
 pub(crate) mod ribbons;
@@ -47,13 +48,18 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &
                 hunk_count: diff.hunk_count,
                 added_lines: diff.added_lines,
                 removed_lines: diff.removed_lines,
-                selected_line_count: 0,
+                selected_line_count: diff.selected_line_count,
                 back_to_log: Some(g3_action(context, G3Command::DiffClose)),
                 prev_file: Some(g3_action(context, G3Command::DiffPrevFile)),
                 next_file: Some(g3_action(context, G3Command::DiffNextFile)),
                 prev_hunk: Some(g3_action(context, G3Command::DiffPrevHunk)),
                 next_hunk: Some(g3_action(context, G3Command::DiffNextHunk)),
-                stage_selected: None,
+                stage_selected: (diff.selected_line_count > 0 && diff.can_stage_lines).then(|| {
+                    context
+                        .routes
+                        .commit_e2
+                        .bind(crate::workbench_app::emit::project::commit::actions::CommitE2Msg::DiffStageSelectedLines.encode())
+                }),
             };
             header::emit_row2_header(writer, context, root.child(10), &props);
         }
@@ -99,28 +105,32 @@ fn emit_surface_body(
         );
         rows::emit_rows(writer, context, diff, root.child(4));
     } else if diff.left_badge == "CONFLICT" || diff.right_badge == "CONFLICT" {
-        let merge_state = kode_git::ThreeWayMergeState::from_texts(
-            std::path::PathBuf::from(&diff.path),
-            diff.conflict_base_text.as_deref().unwrap_or(""),
-            diff.conflict_current_text.as_deref().unwrap_or(""),
-            diff.conflict_incoming_text.as_deref().unwrap_or(""),
-            false,
-        );
-        merge_3pane::emit_inline_conflict_strip(
-            writer,
-            context,
-            root.child(13),
-            merge_state.unresolved_count(),
-            [None, None, None, None],
-        );
-        merge_3pane::emit_merge_3pane_shell(
-            writer,
-            context,
-            root.child(14),
-            &merge_state,
-            None,
-            Some(g3_action(context, G3Command::DiffClose)),
-        );
+        if let Some(session) = &diff.merge_session {
+            merge_3pane::emit_interactive_merge_session(
+                writer,
+                context,
+                root.child(13),
+                &session.merge,
+                session.active_conflict_id().unwrap_or(0),
+                Some(g3_action(context, G3Command::DiffClose)),
+            );
+        } else {
+            let fallback = kode_git::ThreeWayMergeState::from_texts(
+                std::path::PathBuf::from(&diff.path),
+                diff.conflict_base_text.as_deref().unwrap_or(""),
+                diff.conflict_current_text.as_deref().unwrap_or(""),
+                diff.conflict_incoming_text.as_deref().unwrap_or(""),
+                diff.conflict_base_text.is_none(),
+            );
+            merge_3pane::emit_interactive_merge_session(
+                writer,
+                context,
+                root.child(13),
+                &fallback,
+                0,
+                Some(g3_action(context, G3Command::DiffClose)),
+            );
+        }
     } else if let Some(notice) = &diff.summary_notice {
         writer.container(root.child(3), context.styles.shell.git_diff.diff_fold_bar, |writer| {
             writer.text_styled(root.child(3).child(1), context.styles.text.warn, notice);
@@ -320,6 +330,21 @@ fn emit_actions_group(
                 false,
                 g3_action(context, G3Command::DiffRevertActiveHunk),
             );
+        }
+        if diff.selected_line_count > 0 {
+            use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
+            if diff.can_stage_lines {
+                let lbl = format!("Stage Lines ({})", diff.selected_line_count); // I18N-ALLOW: pending Gate 4 shared FTL key
+                toolbar_chip(writer, context, key("kode/diff/stage_lines"), &lbl, true, context.routes.commit_e2.bind(CommitE2Msg::DiffStageSelectedLines.encode()));
+            }
+            if diff.can_unstage_lines {
+                let lbl = format!("Unstage Lines ({})", diff.selected_line_count); // I18N-ALLOW: pending Gate 4 shared FTL key
+                toolbar_chip(writer, context, key("kode/diff/unstage_lines"), &lbl, false, context.routes.commit_e2.bind(CommitE2Msg::DiffUnstageSelectedLines.encode()));
+            }
+            if diff.can_revert_lines {
+                let lbl = format!("Revert Lines ({})", diff.selected_line_count); // I18N-ALLOW: pending Gate 4 shared FTL key
+                toolbar_chip(writer, context, key("kode/diff/revert_lines"), &lbl, false, context.routes.commit_e2.bind(CommitE2Msg::DiffRevertSelectedLines.encode()));
+            }
         }
     });
 }

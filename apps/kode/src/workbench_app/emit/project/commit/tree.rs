@@ -5,7 +5,6 @@
 use crate::icons::KodeIcon;
 use std::collections::{BTreeMap, BTreeSet};
 
-#[cfg(test)]
 #[path = "tree_nav.rs"]
 pub(crate) mod nav;
 
@@ -318,6 +317,8 @@ fn emit_file_row(
     let open_lbl = tr("git-tree-open-file");
     let gitignore_lbl = tr("git-tree-gitignore");
     let discard_lbl = tr("git-tree-discard");
+    let selected = context.shell.commit_drawers.tree_nav.selected_path() == Some(entry.path());
+    let name_style = if selected { context.styles.text.accent } else { context.styles.text.body };
     writer.container(row, context.styles.shell.dock.tree_row, |writer| {
         writer.begin_container(row.child(1), context.styles.shell.frame.topbar_group);
         writer.on_click(context.routes.toggle_stage_file.bind(path_id));
@@ -338,7 +339,7 @@ fn emit_file_row(
             KodeIcon::File.source(),
             context.styles.text.muted,
         );
-        writer.text_styled(row.child(5), context.styles.text.body, display_name);
+        writer.text_styled(row.child(5), name_style, display_name);
         writer.end();
 
         writer.text_static(row.child(6), git_style(context, status), entry.badge());
