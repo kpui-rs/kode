@@ -10,7 +10,8 @@ use crate::icons::KodeIcon;
 use kpui::kit::Anchored;
 use kpui::platform::{MonitorWorkArea, solve_popup_placement};
 use kpui::prelude::{
-    BoundAction, DevicePx, NodeKey, Point, Px, Rect, ScaleFactor, Size, SlotWriter, StyleId,
+    BoundAction, DevicePx, NodeKey, Point, Px, Rect, ScaleFactor, SemanticRole, Size, SlotWriter,
+    StyleId,
 };
 
 use super::super::common::{RenderContext, command_action, spacer};
@@ -341,6 +342,7 @@ pub(crate) fn emit_menu_items(
     for (index, item) in items.iter().enumerate() {
         let row = parent.child(1 + index as u64);
         writer.begin_container(row, context.styles.shell.controls.menu_item);
+        writer.a11y(SemanticRole::MenuItem, item.label);
         writer.on_click(item.action);
         if let Some(source) = item.icon_source {
             writer.icon_source(row.child(1), source, context.styles.text.muted);

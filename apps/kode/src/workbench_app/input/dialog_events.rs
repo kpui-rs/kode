@@ -126,7 +126,8 @@ fn handle_w8_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
         return None;
     }
     if state.shell.w6.explorer_rename_prompt.is_some() {
-        return Some(handle_rename_key(state, virtual_key));
+        return super::explorer_view::handle_inline_name_key(state, virtual_key, modifiers)
+            .or_else(|| Some(handle_rename_key(state, virtual_key)));
     }
     if state.shell.statusbar_picker.permanent_delete_confirm.is_some() {
         return Some(handle_permanent_delete_key(state, virtual_key));
@@ -361,6 +362,9 @@ pub(super) fn handle_w8_text(state: &mut WorkbenchState, text: &str) -> Option<b
         return None;
     }
     if state.shell.w6.explorer_rename_prompt.is_some() {
+        if let Some(handled) = super::explorer_view::handle_inline_name_text(state, text) {
+            return Some(handled);
+        }
         let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
         if let Some((_, draft)) = state.shell.w6.explorer_rename_prompt.as_mut() {
             draft.push_str(&filtered);

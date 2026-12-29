@@ -6,7 +6,8 @@
 use std::time::{Duration, Instant};
 
 use super::WorkbenchState;
-use crate::workbench_app::shell_state::ActiveInput;
+use crate::workbench_app::input::focus::FocusOrigin;
+use crate::workbench_app::shell_state::{ActiveInput, PanelId};
 
 /// Tracks a pair of clicks by row identity, independent of which child element was hit.
 #[derive(Clone, Debug, Default)]
@@ -98,7 +99,22 @@ pub(super) fn select_row(
     select_row_with_mode(state, id, ExplorerClickMode::Single { directory })
 }
 
+/// Assigns keyboard focus to the Project Explorer tree, including updating any saved overlay origin.
+fn focus_explorer_tree(state: &mut WorkbenchState) {
+    state.shell.active_input = ActiveInput::Editor;
+    state.shell.w6.explorer_filter_focused = false;
+    state.shell.w6.explorer_tree_focused = true;
+    state.shell.panel_focus = Some(PanelId::Project);
+    if state.shell.focus_overlay_open {
+        state.shell.focus_origin = Some(FocusOrigin::ExplorerTree);
+    }
+}
+
 /// Applies Explorer row selection with `Ctrl+Click` toggle and `Shift+Click` range semantics.
+///
+/// Single-clicking a file previews/opens it while preserving Explorer keyboard focus so `F2`,
+/// `Delete`, and arrow navigation continue working on the selected row. Double-clicking a file
+/// transfers keyboard focus to the Editor.
 pub(crate) fn select_row_with_mode(
     state: &mut WorkbenchState,
     id: u64,
@@ -111,9 +127,7 @@ pub(crate) fn select_row_with_mode(
         .and_then(|paths| paths.get(id).map(str::to_owned))
         .ok_or_else(|| "the requested path is no longer available".to_string())?;
     state.shell.close_popup();
-    state.shell.w6.explorer_filter_focused = false;
-    state.shell.w6.explorer_tree_focused = true;
-    state.shell.active_input = ActiveInput::Editor;
+    focus_explorer_tree(state);
     match mode {
         ExplorerClickMode::Toggle => {
             state.shell.w6.explorer_click.reset();
@@ -144,6 +158,14 @@ pub(crate) fn select_row_with_mode(
             } else {
                 super::reduce_tools::open_file(state, id)?;
                 super::git_log_lsp::sync_lsp_active_doc(state);
+                if double {
+                    state.shell.focus_editor();
+                    if state.shell.focus_overlay_open {
+                        state.shell.focus_origin = Some(FocusOrigin::Editor);
+                    }
+                } else {
+                    focus_explorer_tree(state);
+                }
             }
             Ok(())
         }
@@ -165,5 +187,108 @@ mod tests {
         assert!(!clicks.register(2, start + Duration::from_millis(800)));
         clicks.reset();
         assert!(!clicks.register(2, start + Duration::from_millis(850)));
+    }
+
+    fn send_key(state: &mut WorkbenchState, vk: u32, modifiers: u16) {
+        use kpui::platform::PlatformEvent;
+        use kpui::prelude::WindowId;
+        assert!(crate::workbench_app::input::routing::handle_platform_input(
+            state,
+            &PlatformEvent::KeyInput {
+                window: WindowId::INVALID,
+                virtual_key: vk,
+                pressed: true,
+                modifiers,
+            },
+        ));
+    }
+
+    fn settle_explorer(state: &mut WorkbenchState) {
+        let mut c = state.controller.borrow_mut();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            c.poll_explorer();
+            if !c.explorer_has_pending() {
+                return;
+            }
+            std::thread::yield_now();
+        }
+    }
+
+    fn new_focus_fixture(tag: &str) -> (std::path::PathBuf, kpui::prelude::ValueState<WorkbenchState>, u64, u64) {
+        use std::cell::RefCell;
+        use std::fs;
+        use std::rc::Rc;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        use kpui::prelude::{ValueState, WindowId};
+        use crate::workbench_app::controller::KodeWorkbench;
+
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!("kode-w96-{tag}-{}-{nanos}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        fs::write(root.join("alpha.rs"), "pub fn alpha() {}\n").unwrap_or_else(|e| panic!("w1: {e}"));
+        fs::write(root.join("beta.rs"), "pub fn beta() {}\n").unwrap_or_else(|e| panic!("w2: {e}"));
+        let controller = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb: {e}"));
+        let mut state = ValueState(WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::INVALID));
+        state.0.shell.activate_panel(PanelId::Project);
+        state.0.shell.focus_overlay_open = true;
+        state.0.shell.focus_origin = Some(FocusOrigin::Editor);
+        let alpha_id = state.0.paths.borrow_mut().intern("alpha.rs");
+        let beta_id = state.0.paths.borrow_mut().intern("beta.rs");
+        (root, state, alpha_id, beta_id)
+    }
+
+    #[test]
+    fn single_click_keeps_explorer_focus_for_f2_rename_and_double_click_or_enter_focuses_editor() {
+        use kpui::platform::PlatformEvent;
+        use kpui::prelude::{Tx, WindowId};
+        use crate::workbench_app::input::routing::{InputTarget, handle_platform_input, resolve_input_target};
+        use crate::workbench_app::messages::{WorkbenchMsg, reduce_workbench};
+
+        let (root, mut state, alpha_id, beta_id) = new_focus_fixture("explorer-focus");
+        let click = crate::workbench_app::messages::explorer_drag::encode_row_click;
+        let dispatch = |st: &mut _, id| {
+            reduce_workbench(st, WorkbenchMsg::ExplorerDrag(click(id, false)), &mut Tx::new())
+                .unwrap_or_else(|e| panic!("click: {e:?}"));
+        };
+
+        // Single-click previews/opens alpha.rs while keeping Explorer focus.
+        dispatch(&mut state, alpha_id);
+        assert!(state.0.shell.w6.explorer_tree_focused);
+        assert_eq!(state.0.shell.panel_focus, Some(PanelId::Project));
+        assert_eq!(resolve_input_target(&state.0), InputTarget::Panel(PanelId::Project));
+        assert_eq!(state.0.controller.borrow().active_relative_path(), "alpha.rs");
+        let tabs_before_rename = state.0.controller.borrow().live_tab_view_ids().len();
+
+        // F2 immediately starts inline rename; Ctrl+A + typing replaces the whole name.
+        send_key(&mut state.0, 0x71, 0);
+        assert_eq!(state.0.shell.w6.explorer_rename_prompt.as_ref().map(|(p, _)| p.as_str()), Some("alpha.rs"));
+        send_key(&mut state.0, 0x41, 2);
+        assert!(handle_platform_input(&mut state.0, &PlatformEvent::TextInput {
+            window: WindowId::INVALID, text: "renamed.rs".to_owned(), from_ime: false,
+        }));
+        assert_eq!(state.0.shell.w6.explorer_rename_prompt.as_ref().map(|(_, d)| d.as_str()), Some("renamed.rs"));
+        send_key(&mut state.0, 0x0D, 0);
+        assert!(root.join("renamed.rs").exists() && !root.join("alpha.rs").exists());
+        assert_eq!(state.0.controller.borrow().live_tab_view_ids().len(), tabs_before_rename);
+        assert_eq!(state.0.controller.borrow().active_relative_path(), "renamed.rs");
+
+        // Double-clicking beta.rs transfers keyboard focus to Editor.
+        dispatch(&mut state, beta_id);
+        assert!(state.0.shell.w6.explorer_tree_focused);
+        dispatch(&mut state, beta_id);
+        assert!(!state.0.shell.w6.explorer_tree_focused);
+        assert_eq!(resolve_input_target(&state.0), InputTarget::TextSink(ActiveInput::Editor));
+
+        // Enter on a selected file in Explorer also opens/activates it and transfers focus to Editor.
+        settle_explorer(&mut state.0);
+        state.0.controller.borrow_mut().select_explorer_path("renamed.rs".to_owned());
+        focus_explorer_tree(&mut state.0);
+        send_key(&mut state.0, 0x0D, 0);
+        assert_eq!(state.0.controller.borrow().active_relative_path(), "renamed.rs");
+        assert!(!state.0.shell.w6.explorer_tree_focused);
+        assert_eq!(resolve_input_target(&state.0), InputTarget::TextSink(ActiveInput::Editor));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

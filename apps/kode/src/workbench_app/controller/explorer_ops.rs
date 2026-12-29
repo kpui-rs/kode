@@ -238,7 +238,7 @@ impl ExplorerOpsController {
                 })
             }
             ExplorerMenuAction::Rename => {
-                self.state.begin_rename(&target.path, expected_gen)?;
+                self.begin_inline_rename(&target.path, target.is_dir, expected_gen)?;
                 Ok(ExplorerMenuDispatch::RenameStarted)
             }
             ExplorerMenuAction::Trash => {

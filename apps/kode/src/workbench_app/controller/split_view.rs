@@ -120,19 +120,54 @@ impl KodeWorkbench {
     }
 
     /// Rebinds open document paths inside `DocumentRegistry` after rename/cut-paste moves.
+    ///
+    /// Matches by canonical key when available and falls back to normalized `display_path`
+    /// (including descendants of renamed folders) because `old_path` no longer exists on disk
+    /// after the filesystem rename completes.
     pub(crate) fn apply_path_rewrites(&mut self, rewrites: &[crate::explorer::ops::PathRewrite]) {
+        let mut rebound = false;
         for rw in rewrites {
+            let old_norm = rw.old_path.replace('\\', "/");
+            let new_norm = rw.new_path.replace('\\', "/");
+            let old_prefix = format!("{old_norm}/");
             let old_abs = self.root.join(&rw.old_path);
-            let new_abs = self.root.join(&rw.new_path);
-            let resource_id = self
+            let matches: Vec<(kode_core::services::ResourceId, std::path::PathBuf, String)> = self
                 .registry
-                .document_for_key(&kode_core::services::ResourceKey::File(old_abs))
-                .map(|d| d.resource_id());
-            if let Some(res_id) = resource_id {
-                let _ = self
+                .documents()
+                .filter_map(|doc| {
+                    let display_norm = doc.display_path().replace('\\', "/");
+                    let is_exact = doc.resource_key()
+                        == &kode_core::services::ResourceKey::File(old_abs.clone())
+                        || display_norm == old_norm;
+                    if is_exact {
+                        return Some((
+                            doc.resource_id(),
+                            self.root.join(&new_norm),
+                            new_norm.clone(),
+                        ));
+                    }
+                    display_norm.strip_prefix(&old_prefix).map(|suffix| {
+                        let new_display = format!("{new_norm}/{suffix}");
+                        (
+                            doc.resource_id(),
+                            self.root.join(&new_display),
+                            new_display,
+                        )
+                    })
+                })
+                .collect();
+            for (res_id, new_abs, new_display) in matches {
+                if self
                     .registry
-                    .rebind_file_path(res_id, &new_abs, rw.new_path.clone());
+                    .rebind_file_path(res_id, &new_abs, new_display)
+                    .is_ok()
+                {
+                    rebound = true;
+                }
             }
+        }
+        if rebound {
+            self.bump_tabs_gen();
         }
     }
 

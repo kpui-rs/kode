@@ -5,7 +5,7 @@
 //!
 //! Explorer `F2` rename uses the inline tree `NameInput` exclusively (matching `ref/winc`).
 
-use kpui::prelude::{NodeKey, Size, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, Size, SlotWriter};
 
 use crate::icons::KodeIcon;
 
@@ -94,6 +94,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     };
     let dismiss = command_action(context, Command::CloseOverlays);
     emit_anchored_popup(writer, context, scrim, menu, slot, dismiss, |writer| {
+        writer.a11y(SemanticRole::Menu, "Explorer Context Menu");
         emit_items(writer, context, menu);
     });
 }
@@ -306,5 +307,81 @@ mod tests {
         let src = include_str!("explorer_menu.rs");
         assert!(!src.contains(concat!("fn ", "emit_rename_modal")));
         assert!(!src.contains(concat!("kode/explorer_rename", "/card")));
+    }
+
+    #[test]
+    fn explorer_context_menu_emits_menu_and_menu_item_semantic_roles() {
+        use std::fs;
+        use std::time::{SystemTime, UNIX_EPOCH};
+        use kpui::prelude::{Px, SemanticRole, WindowId};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "kode-w96-explorer-menu-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        fs::write(dir.join("sample.rs"), "pub fn s() {}\n")
+            .unwrap_or_else(|e| panic!("write: {e}"));
+        let host = kpui::host::HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+        let mut session = crate::fixture::create_workbench_runtime(
+            &kode_core::WorkbenchSettings::default(),
+            host,
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init: {e}"));
+        let id = session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("state: {e}"))
+            .0
+            .paths
+            .borrow_mut()
+            .intern("sample.rs");
+        session
+            .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::OpenExplorerMenu(id))
+            .unwrap_or_else(|e| panic!("open explorer menu: {e}"));
+        session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild: {e}"));
+        assert_explorer_menu_roles(&session, SemanticRole::Menu, SemanticRole::MenuItem);
+        drop(session);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn assert_explorer_menu_roles(
+        session: &crate::fixture::WorkbenchSession<kpui::host::HeadlessHost>,
+        menu_role: SemanticRole,
+        item_role: SemanticRole,
+    ) {
+        let overlay = session.scopes.overlay;
+        let slots = session.runtime.kernel().committed_scope_slots(overlay).unwrap_or(&[]);
+        let menu_key = key("kode/explorer_menu/menu");
+        let (card_idx, _) = slots
+            .iter()
+            .enumerate()
+            .find(|(_, slot)| slot.key == menu_key)
+            .unwrap_or_else(|| panic!("missing explorer menu card slot"));
+        assert_eq!(
+            session.runtime.kernel().committed_a11y(overlay, card_idx as u32),
+            Some((menu_role, "Explorer Context Menu")),
+            "explorer context menu card must expose SemanticRole::Menu"
+        );
+        let items: Vec<String> = slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.key != menu_key)
+            .filter_map(|(idx, _)| match session.runtime.kernel().committed_a11y(overlay, idx as u32) {
+                Some((role, name)) if role == item_role => Some(name.to_owned()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(items.len(), EXPLORER_CONTEXT_MENU.len(), "unexpected items: {items:?}");
+        for desc in EXPLORER_CONTEXT_MENU {
+            let expected = crate::workbench_app::i18n::tr(desc.label);
+            assert!(items.iter().any(|name| name == &expected), "missing MenuItem {expected:?}");
+        }
     }
 }

@@ -22,7 +22,10 @@ pub(super) fn route_overlay_key(
             if state.shell.new_entry_prompt.is_some() {
                 super::super::editor::handle_prompt_key_down(state, virtual_key)
             } else if state.shell.w6.explorer_rename_prompt.is_some() {
-                super::super::dialog_events::handle_rename_key(state, virtual_key)
+                super::super::explorer_view::handle_inline_name_key(state, virtual_key, modifiers)
+                    .unwrap_or_else(|| {
+                        super::super::dialog_events::handle_rename_key(state, virtual_key)
+                    })
             } else if state.shell.w6.explorer_trash_confirm.is_some() {
                 super::super::dialog_events::handle_trash_key(state, virtual_key)
             } else {
@@ -128,7 +131,10 @@ pub(super) fn route_overlay_text(
                 return true;
             }
             if state.shell.w6.explorer_rename_prompt.is_some() {
-                return super::super::dialog_events::handle_w8_text(state, text).unwrap_or(false);
+                return super::super::explorer_view::handle_inline_name_text(state, text)
+                    .unwrap_or_else(|| {
+                        super::super::dialog_events::handle_w8_text(state, text).unwrap_or(false)
+                    });
             }
             false
         }

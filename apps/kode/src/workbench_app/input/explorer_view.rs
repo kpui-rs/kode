@@ -75,7 +75,8 @@ fn apply_explorer_key_outcome(state: &mut WorkbenchState, outcome: Result<Explor
             match res {
                 Ok(preview) => {
                     state.shell.preview_active = preview.is_some();
-                    state.shell.w6.explorer_tree_focused = true;
+                    // Enter explicitly opens the file for editing and transfers focus to Editor.
+                    state.shell.focus_editor();
                 }
                 Err(error) => state.shell.notice = Some(error),
             }
