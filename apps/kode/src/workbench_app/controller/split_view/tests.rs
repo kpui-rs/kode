@@ -170,3 +170,113 @@ fn same_file_split_shares_buffer_with_independent_scroll_and_vertical_axis() {
     assert_eq!(wb.w8.split.axis(), SplitAxisKind::Horizontal);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn split_then_open_beta_routes_into_focused_secondary_and_keeps_primary_isolated() {
+    let dir = temp_dir("open-beta-split");
+    let _ = fs::write(dir.join("alpha.rs"), "fn alpha() { let a = 1; }\n");
+    let _ = fs::write(dir.join("beta.rs"), "fn beta() { let b = 2; }\n");
+    let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let _ = wb.open_file("alpha.rs").unwrap_or_else(|e| panic!("{e}"));
+    wb.open_active_in_secondary_split()
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(wb.w8.split.split_active);
+    assert_eq!(wb.w8.split.active_group, EditorGroupId::Secondary);
+
+    // Same file split side by side keeps clean `alpha.rs` tab labels in both panes (no ` · 2`).
+    let tabs_same = snapshot_tabs(&wb);
+    let sec_same = wb
+        .build_secondary_pane_view(
+            Size::new(Px(1280.0), Px(820.0)),
+            DrawerMode::Hidden,
+            false,
+            &tabs_same,
+        )
+        .unwrap_or_else(|| panic!("expected split view after splitting alpha.rs"));
+    assert_eq!(sec_same.primary.tabs.last().map(|t| t.label.as_str()), Some("alpha.rs"));
+    assert_eq!(sec_same.secondary_tabs.last().map(|t| t.label.as_str()), Some("alpha.rs"));
+
+    // Opening beta.rs while Right pane is focused routes beta.rs into Right only.
+    let _ = wb.open_file("beta.rs").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(wb.w8.split.active_group, EditorGroupId::Secondary);
+    assert_eq!(wb.active_display_path().as_deref(), Some("beta.rs"));
+    let tabs = snapshot_tabs(&wb);
+    let sec = wb
+        .build_secondary_pane_view(
+            Size::new(Px(1280.0), Px(820.0)),
+            DrawerMode::Hidden,
+            false,
+            &tabs,
+        )
+        .unwrap_or_else(|| panic!("expected split view after opening beta.rs"));
+    assert_eq!(sec.primary.active_path, "alpha.rs");
+    assert_eq!(sec.secondary_active_path, "beta.rs");
+    assert!(sec.primary.lines.iter().any(|l| l.text.contains("fn alpha")));
+    assert!(sec.primary.lines.iter().all(|l| !l.text.contains("fn beta")));
+    assert!(sec.secondary_lines.iter().any(|l| l.text.contains("fn beta")));
+    assert!(sec.secondary_lines.iter().all(|l| !l.text.contains("fn alpha")));
+
+    // Typing in the focused Right pane edits ONLY beta.rs.
+    wb.place_cursor_at_byte(0, false);
+    wb.insert_text_at_cursor("// right-only\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let tabs_after = snapshot_tabs(&wb);
+    let sec_after = wb
+        .build_secondary_pane_view(
+            Size::new(Px(1280.0), Px(820.0)),
+            DrawerMode::Hidden,
+            false,
+            &tabs_after,
+        )
+        .unwrap_or_else(|| panic!("expected split view after edit"));
+    assert!(sec_after.secondary_lines.iter().any(|l| l.text.contains("right-only")));
+    assert!(sec_after.primary.lines.iter().all(|l| !l.text.contains("right-only")));
+
+    // Re-opening alpha.rs while Secondary already owns a view of alpha.rs keeps focus in Secondary.
+    let _ = wb.open_file("alpha.rs").unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(wb.w8.split.active_group, EditorGroupId::Secondary);
+    assert_eq!(wb.active_display_path().as_deref(), Some("alpha.rs"));
+
+    // Clicking Primary focuses Primary cleanly.
+    wb.focus_split_group(EditorGroupId::Primary)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(wb.w8.split.active_group, EditorGroupId::Primary);
+    assert_eq!(wb.active_display_path().as_deref(), Some("alpha.rs"));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn async_open_in_split_pane_preserves_split_and_routes_to_secondary() {
+    let dir = temp_dir("async-split");
+    let _ = fs::write(dir.join("alpha.rs"), "fn alpha() {}\n");
+    let _ = fs::write(dir.join("big.txt"), "BIG_PAYLOAD_LINE_1\nBIG_PAYLOAD_LINE_2\n");
+    let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let _ = wb.open_file("alpha.rs").unwrap_or_else(|e| panic!("{e}"));
+    wb.open_active_in_secondary_split()
+        .unwrap_or_else(|e| panic!("{e}"));
+    let _ = wb.open_file_async("big.txt").unwrap_or_else(|e| panic!("{e}"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut completed = false;
+    while std::time::Instant::now() < deadline {
+        if wb.poll_async_opens() {
+            completed = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(completed, "async open did not complete in split mode");
+    assert!(wb.w8.split.split_active, "async open must not collapse active split");
+    let tabs = snapshot_tabs(&wb);
+    let sec = wb
+        .build_secondary_pane_view(
+            Size::new(Px(1280.0), Px(820.0)),
+            DrawerMode::Hidden,
+            false,
+            &tabs,
+        )
+        .unwrap_or_else(|| panic!("expected split view after async open"));
+    assert_eq!(sec.primary.active_path, "alpha.rs");
+    assert_eq!(sec.secondary_active_path, "big.txt");
+    assert!(sec.secondary_lines.iter().any(|l| l.text.contains("BIG_PAYLOAD_LINE_1")));
+    let _ = fs::remove_dir_all(&dir);
+}

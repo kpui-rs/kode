@@ -34,12 +34,12 @@ pub(super) fn build_tabs(registry: &DocumentRegistry) -> Vec<TabView> {
 }
 
 /// Returns the initial file-name label without using it as an identity key.
-fn file_label(path: &str) -> &str {
+pub(crate) fn file_label(path: &str) -> &str {
     path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 /// Uses shortest unique parent suffixes, then numeric suffixes for repeated views of one path.
-fn disambiguate_labels(tabs: &mut [TabView]) {
+pub(crate) fn disambiguate_labels(tabs: &mut [TabView]) {
     let paths: Vec<String> = tabs.iter().map(|tab| tab.path.clone()).collect();
     let labels: Vec<String> = tabs.iter().map(|tab| tab.label.clone()).collect();
     let mut updated = labels.clone();

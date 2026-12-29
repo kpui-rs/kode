@@ -59,7 +59,9 @@ pub(super) fn emit_pane_lines(
     hl_budget: &mut HighlightBudget,
 ) {
     let gutter_w = super::super::guides::gutter_width_px(pane.total_lines, args.cell_w);
-    let max_cols = ((args.pane_width_px - gutter_w - 30.0).max(80.0) / args.cell_w.max(1.0))
+    // Reserve `code_layer` left inset (6px) plus a 6px breathing margin so split panes fill
+    // their full available width instead of prematurely clipping code on the right.
+    let max_cols = ((args.pane_width_px - gutter_w - 12.0).max(80.0) / args.cell_w.max(1.0))
         .floor()
         .max(16.0) as usize;
     let is_hidden = |line_number_1based: u64| {

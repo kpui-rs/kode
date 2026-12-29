@@ -8,7 +8,7 @@ mod window;
 
 pub(crate) use self::window::{
     TAB_RAIL_DRAG_BEGIN_TAG, TAB_RAIL_DRAG_END, TAB_RAIL_DRAG_OVER_TAG, TAB_RAIL_SCROLL_LEFT,
-    TAB_RAIL_SCROLL_RIGHT, fit_tab_label_chars, hidden_tabs, max_tab_label_chars,
+    TAB_RAIL_SCROLL_RIGHT, fit_tab_label_chars, hidden_tabs,
     pack_tab_rail_action, visible_tab_window,
 };
 use self::window::{hidden_tab_count, rail_window, truncate_tab_label};
@@ -289,10 +289,11 @@ pub(super) fn emit_tab_in_pane(
         node.child(2),
         context.styles.shell.editor.tab_content,
         |writer| {
+            let icon_target = if tab.path.is_empty() { &tab.label } else { &tab.path };
             let (icon_src, icon_style) = crate::icons::theme::resolve_entry_icon(
                 context.shell.settings.v5.icon_theme.as_str(),
                 context.styles,
-                &tab.label,
+                icon_target,
                 crate::icons::file_icons::EntryKind::File,
             );
             writer.icon_source(node.child(3), icon_src, icon_style);

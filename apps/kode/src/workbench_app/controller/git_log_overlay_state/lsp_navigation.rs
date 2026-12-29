@@ -104,6 +104,7 @@ impl KodeWorkbench {
             }
         };
         let document_id = opened.document_id();
+        self.sync_split_after_view_change();
         self.ensure_external_read_only(document_id, &path)?;
         self.refresh_active_document().map_err(target_open_error)?;
         self.sync_cursor_from_active_view();

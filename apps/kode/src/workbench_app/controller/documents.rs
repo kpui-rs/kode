@@ -44,21 +44,7 @@ impl KodeWorkbench {
             .map_err(|_| "document path is outside the active workspace".to_string())?
             .to_string_lossy()
             .replace('\\', "/");
-        let opened = match self
-            .registry
-            .focus_existing_file(&path)
-            .map_err(|error| format!("document view focus failed: {error}"))?
-        {
-            Some(existing) => existing,
-            None => {
-                let opened = self
-                    .registry
-                    .open_file(&path, relative)
-                    .map_err(|error| format!("document buffer could not be opened: {error}"))?;
-                self.record_document_disk_stamp(opened.document_id(), &path);
-                opened
-            }
-        };
+        let opened = self.focus_or_open_file_in_active_pane(&path, relative)?;
         self.request_lsp_auto_start();
         self.refresh_active_document_with_git(sync_git)?;
         self.sync_markdown_preview_for_active();
@@ -177,6 +163,7 @@ impl KodeWorkbench {
         self.registry
             .focus_view(view_id)
             .map_err(|error| format!("view activation failed: {error}"))?;
+        self.sync_split_after_view_change();
         self.request_lsp_auto_start();
         self.refresh_active_document()?;
         self.sync_markdown_preview_for_active();
@@ -190,6 +177,7 @@ impl KodeWorkbench {
         self.registry
             .open_untitled(serial, "")
             .map_err(|error| format!("untitled document could not be created: {error}"))?;
+        self.sync_split_after_view_change();
         self.refresh_active_document()?;
         self.reset_active_view_state();
         self.bump_tabs_gen();
@@ -467,6 +455,7 @@ impl KodeWorkbench {
             .close_view(view_id)
             .map_err(|error| format!("view close failed: {error}"))?;
         self.remove_view_state(view_id);
+        self.sync_split_after_view_change();
         if let Some(doc_id) = closed_doc
             && self.registry.views_for_document(doc_id).is_empty()
         {

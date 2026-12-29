@@ -66,14 +66,18 @@ pub(super) fn project_pane_view_slice(
     max_lines: u64,
     max_cols: usize,
 ) -> PaneViewSlice {
-    let tabs: Vec<TabView> = tab_order
+    let mut tabs: Vec<TabView> = tab_order
         .iter()
         .filter_map(|vid| {
             let mut tab = all_tabs.iter().find(|t| t.view_id == *vid)?.clone();
+            // Reset to clean basename and disambiguate strictly within this pane so the same file
+            // open side by side renders cleanly as `alpha.rs` in both panes without ` · 2`.
+            tab.label = super::super::view::tabs::file_label(&tab.path).to_owned();
             tab.active = Some(*vid) == active_view;
             Some(tab)
         })
         .collect();
+    super::super::view::tabs::disambiguate_labels(&mut tabs);
     let Some(vid) = active_view else {
         return PaneViewSlice {
             tabs,

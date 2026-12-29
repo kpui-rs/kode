@@ -143,6 +143,16 @@ impl DocumentRegistry {
         &mut self,
         canonical_path: &Path,
     ) -> Result<Option<OpenDocument>, DocumentRegistryError> {
+        self.focus_existing_file_preferred(canonical_path, None)
+    }
+
+    /// Focuses an existing view of `canonical_path`, preferring `preferred_view` when it belongs
+    /// to that document (for example, the view owned by the currently focused split pane).
+    pub fn focus_existing_file_preferred(
+        &mut self,
+        canonical_path: &Path,
+        preferred_view: Option<ViewId>,
+    ) -> Result<Option<OpenDocument>, DocumentRegistryError> {
         let key = ResourceKey::File(canonical_path.to_path_buf());
         let Some(resource_id) = self.resources.get(&key).copied() else {
             return Ok(None);
@@ -151,7 +161,11 @@ impl DocumentRegistry {
             return Ok(None);
         };
         let doc_id = doc.document_id;
-        if let Some(view_id) = self.views_for_document(doc_id).first().copied() {
+        let views = self.views_for_document(doc_id);
+        let chosen = preferred_view
+            .filter(|v| views.contains(v))
+            .or_else(|| views.first().copied());
+        if let Some(view_id) = chosen {
             self.focus_view(view_id)?;
             Ok(Some(OpenDocument::new(view_id, resource_id, doc_id, false)))
         } else {

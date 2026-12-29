@@ -20,6 +20,26 @@ fn legacy_minimap_setting_in_jsonc_parses_without_error() {
 }
 
 #[test]
+fn ui_scale_parses_both_integer_percent_and_float_factor() {
+    for (json, expected) in [
+        ("{\"workbench.uiScale\": 125}", 125),
+        ("{\"workbench.uiScale\": 1.25}", 125),
+        ("{\"workbench.uiScale\": 0.75}", 75),
+        ("{\"workbench.uiScale\": 2.0}", 200),
+        ("{\"workbench.uiScale\": 0.5}", 75),
+        ("{\"workbench.uiScale\": 3.0}", 200),
+        ("{\"workbench.uiScale\": 250}", 200),
+    ] {
+        let root = JsoncParser
+            .parse(json)
+            .unwrap_or_else(|e| panic!("parse failed for {json}: {e}"));
+        let mut settings = SettingsState::default();
+        hydrate_from_json(&mut settings, &root);
+        assert_eq!(settings.v5.ui_scale_pct, expected, "input={json}");
+    }
+}
+
+#[test]
 fn jsonc_update_preserves_comments_and_persists_workspace_tools() {
     let mut settings = SettingsState::default();
 

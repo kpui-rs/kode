@@ -3,8 +3,7 @@
 
 //! Split pane commands, divider ratio management, independent wheel scroll, and per-view lookups.
 
-#[cfg(test)]
-use kode_core::services::ViewId;
+use kode_core::services::{OpenDocument, ViewId};
 
 use super::KodeWorkbench;
 use super::super::split_groups::EditorGroupId;
@@ -61,6 +60,91 @@ impl KodeWorkbench {
         self.activate_view(target_view)?;
         self.bump_tabs_gen();
         Ok(())
+    }
+
+    /// Focuses an existing view for `canonical_path` (preferring the focused split group) or opens
+    /// a new document routed into the currently focused split pane.
+    pub(crate) fn focus_or_open_file_in_active_pane(
+        &mut self,
+        canonical_path: &std::path::Path,
+        relative: String,
+    ) -> Result<OpenDocument, String> {
+        let preferred = self.existing_view_for_path_in_active_group(canonical_path);
+        let opened = match self
+            .registry
+            .focus_existing_file_preferred(canonical_path, preferred)
+            .map_err(|error| format!("document view focus failed: {error}"))?
+        {
+            Some(existing) => existing,
+            None => {
+                let opened = self
+                    .registry
+                    .open_file(canonical_path, relative)
+                    .map_err(|error| format!("document buffer could not be opened: {error}"))?;
+                self.record_document_disk_stamp(opened.document_id(), canonical_path);
+                opened
+            }
+        };
+        self.sync_split_after_view_change();
+        Ok(opened)
+    }
+
+    /// Returns the view inside the currently focused split group referencing `canonical_path`.
+    pub(crate) fn existing_view_for_path_in_active_group(
+        &self,
+        canonical_path: &std::path::Path,
+    ) -> Option<ViewId> {
+        if !self.w8.split.split_active {
+            return None;
+        }
+        let key = kode_core::services::ResourceKey::File(canonical_path.to_path_buf());
+        let doc_id = self.registry.document_for_key(&key)?.document_id();
+        let active = self.w8.split.active_group;
+        self.w8
+            .split
+            .group(active)
+            .tab_order
+            .iter()
+            .copied()
+            .find(|&vid| {
+                self.registry
+                    .view(vid)
+                    .is_some_and(|entry| entry.document_id() == doc_id)
+            })
+    }
+
+    /// Reconciles `w8.split` after registry mutations whenever split mode is active.
+    pub(crate) fn sync_split_after_view_change(&mut self) {
+        if self.w8.split.split_active {
+            self.sync_split_layout();
+        }
+    }
+
+    /// Replaces a loading placeholder view inside `w8.split` so async completion never collapses
+    /// a split pane whose only tab was the placeholder.
+    pub(crate) fn replace_placeholder_in_split(&mut self, old_view: ViewId, new_view: ViewId) {
+        if !self.w8.split.split_active {
+            return;
+        }
+        if let Some(group_id) = self.w8.split.group_for_view(old_view) {
+            let group = match group_id {
+                EditorGroupId::Primary => &mut self.w8.split.primary,
+                EditorGroupId::Secondary => &mut self.w8.split.secondary,
+            };
+            let has_new = group.tab_order.contains(&new_view);
+            if let Some(idx) = group.tab_order.iter().position(|&v| v == old_view) {
+                if has_new {
+                    group.tab_order.remove(idx);
+                } else {
+                    group.tab_order[idx] = new_view;
+                }
+            }
+            if group.active_view == Some(old_view) {
+                group.active_view = Some(new_view);
+            }
+            self.w8.split.active_group = group_id;
+        }
+        self.sync_split_layout();
     }
 
     /// Merges all Secondary pane tabs back into Primary and collapses the split cleanly.

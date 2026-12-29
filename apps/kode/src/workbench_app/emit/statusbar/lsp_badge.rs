@@ -20,10 +20,9 @@ pub(super) fn emit_lsp_badge(
     lsp_state: LspBadgeState,
 ) {
     if let Some(lsp_bridge) = context.lsp_bridge {
-        let pill = lsp_bridge.status_pill(
-            context.view.diagnostics.errors,
-            context.view.diagnostics.warnings,
-        );
+        // Pass (0, 0) so error/warning counts stay exclusively in the left diagnostics pill
+        // instead of repeating `E/W` counts on both sides of the statusbar.
+        let pill = lsp_bridge.status_pill(0, 0);
         // Hide the pill while the server is idle; only busy/issued/ready/fault are meaningful.
         if matches!(pill.kind, kode_lsp::LspPillKind::Idle) {
             return;

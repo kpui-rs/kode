@@ -10,7 +10,7 @@ mod projection;
 mod region_versions;
 mod regions;
 mod regions_docks;
-mod tabs;
+pub(super) mod tabs;
 
 #[cfg(test)]
 mod d5_region_tests;

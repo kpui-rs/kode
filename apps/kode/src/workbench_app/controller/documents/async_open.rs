@@ -102,12 +102,22 @@ impl KodeWorkbench {
             .map_err(|_| "document path is outside the active workspace".to_string())?
             .to_string_lossy()
             .replace('\\', "/");
-        // Already-open files focus synchronously; there is nothing slow to load.
+        // Already-open files focus synchronously (preferring the active split pane).
+        if let Some(existing) = self.existing_view_for_path_in_active_group(&path) {
+            self.registry
+                .focus_view(existing)
+                .map_err(|error| format!("document view focus failed: {error}"))?;
+            self.sync_split_after_view_change();
+            self.refresh_active_document()?;
+            self.sync_cursor_from_active_view();
+            return Ok(existing);
+        }
         if let Some(existing) = self
             .registry
             .focus_existing_file(&path)
             .map_err(|error| format!("document view focus failed: {error}"))?
         {
+            self.sync_split_after_view_change();
             self.refresh_active_document()?;
             self.sync_cursor_from_active_view();
             return Ok(existing.view_id());
@@ -140,6 +150,7 @@ impl KodeWorkbench {
             let _ = self.registry.close_view(view);
             return Err(error);
         }
+        self.sync_split_after_view_change();
         self.refresh_active_document()?;
         Ok(view)
     }
@@ -259,22 +270,26 @@ impl KodeWorkbench {
                 continue;
             }
             let payload = take_ready(token);
-            let _ = self.close_view(view);
             match (result, payload) {
                 (Ok(()), Some(ready_payload)) => {
-                    if self.finalize_async_open(ready_payload).is_ok() {
+                    if self.finalize_async_open(ready_payload, view).is_ok() {
                         changed = true;
-                    } else if let Err(error) = self.open_file_deferred_git(&relative) {
-                        self.push_service_error(error);
                     } else {
-                        changed = true;
+                        let _ = self.close_view(view);
+                        if let Err(error) = self.open_file_deferred_git(&relative) {
+                            self.push_service_error(error);
+                        } else {
+                            changed = true;
+                        }
                     }
                 }
                 (Ok(()), None) => {
+                    let _ = self.close_view(view);
                     self.push_service_error("async open payload missing".to_string());
                     changed = true;
                 }
                 (Err(error), _) => {
+                    let _ = self.close_view(view);
                     self.push_service_error(error);
                     changed = true;
                 }
@@ -284,35 +299,60 @@ impl KodeWorkbench {
     }
 
     /// Installs the opened document using the worker's pre-computed streaming `DiskStamp`
-    /// so the UI thread never calls `read_disk_stamp` (`fs::read`).
-    fn finalize_async_open(&mut self, payload: ReadyOpenPayload) -> Result<(), String> {
+    /// so the UI thread never calls `read_disk_stamp` (`fs::read`), swapping out `placeholder`
+    /// in-place inside `w8.split` so split mode never collapses mid-transition.
+    fn finalize_async_open(
+        &mut self,
+        payload: ReadyOpenPayload,
+        placeholder: ViewId,
+    ) -> Result<(), String> {
         let ReadyOpenPayload {
             canonical_path,
             relative_path,
             buffer,
             stamp,
         } = payload;
-        let opened = match self
-            .registry
-            .focus_existing_file(&canonical_path)
-            .map_err(|error| format!("document view focus failed: {error}"))?
-        {
-            Some(existing) => existing,
-            None => {
-                let opened = self
+        let (real_view, doc_id) = match self.existing_view_for_path_in_active_group(&canonical_path) {
+            Some(existing_in_group) => {
+                self.registry
+                    .focus_view(existing_in_group)
+                    .map_err(|error| format!("document view focus failed: {error}"))?;
+                let doc_id = self
                     .registry
-                    .adopt_open_file(&canonical_path, relative_path, buffer)
-                    .map_err(|error| format!("document buffer could not be adopted: {error}"))?;
-                self.w8.disk_stamps.insert(opened.document_id(), stamp);
-                opened
+                    .view(existing_in_group)
+                    .map(|v| v.document_id())
+                    .ok_or_else(|| "focused view no longer exists".to_string())?;
+                (existing_in_group, doc_id)
             }
+            None => match self
+                .registry
+                .focus_existing_file(&canonical_path)
+                .map_err(|error| format!("document view focus failed: {error}"))?
+            {
+                Some(existing) => (existing.view_id(), existing.document_id()),
+                None => {
+                    let opened = self
+                        .registry
+                        .adopt_open_file(&canonical_path, relative_path, buffer)
+                        .map_err(|error| {
+                            format!("document buffer could not be adopted: {error}")
+                        })?;
+                    self.w8.disk_stamps.insert(opened.document_id(), stamp);
+                    (opened.view_id(), opened.document_id())
+                }
+            },
         };
+        self.replace_placeholder_in_split(placeholder, real_view);
+        let _ = self.registry.close_view(placeholder);
+        self.remove_view_state(placeholder);
+        let _ = self.registry.focus_view(real_view);
+        self.sync_split_after_view_change();
         self.request_lsp_auto_start();
         self.refresh_active_document_with_git(false)?;
         self.sync_markdown_preview_for_active();
         self.sync_cursor_from_active_view();
         self.bump_tabs_gen();
-        self.schedule_git_refresh(opened.document_id());
+        self.schedule_git_refresh(doc_id);
         Ok(())
     }
 }

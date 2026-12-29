@@ -29,7 +29,7 @@ use super::super::common::{
 use super::gutter_bars::GitGutterSnapshot;
 use super::highlight_styles::EditorHighlightStyles;
 use super::highlights::HighlightBudget;
-use super::tabs::{emit_tab_in_pane, fit_tab_label_chars, max_tab_label_chars, visible_tab_window};
+use super::tabs::{emit_tab_in_pane, fit_tab_label_chars, visible_tab_window};
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::split_groups::{
     DEFAULT_SPLIT_RATIO, EditorGroupId, MAX_SPLIT_RATIO, MIN_EDITOR_PANE_PX, MIN_SPLIT_RATIO,
@@ -125,9 +125,7 @@ pub(crate) fn compute_split_pane_widths(total_width_px: f32, ratio: f32) -> (f32
 }
 
 fn estimated_editor_width_px(context: &RenderContext<'_>) -> f32 {
-    let left = if context.left_visible { 270.0 } else { 0.0 };
-    let right = if context.right_visible { 286.0 } else { 0.0 };
-    (context.viewport.width.0 - 94.0 - left - right).max(160.0)
+    super::helpers::compute_editor_surface_width(context).max(160.0)
 }
 
 fn estimated_editor_height_px(context: &RenderContext<'_>) -> f32 {
@@ -319,20 +317,25 @@ fn emit_pane_tabbar(
         node.child(1),
         context.styles.shell.editor.tabs_scroll,
         |writer| {
-            let label_cap = max_tab_label_chars(pane_width_px, pane.tabs.len().max(1));
-            let available = (pane_width_px - 64.0).max(56.0);
-            let (range, hidden) = visible_tab_window(pane.tabs, available, label_cap);
+            // Reserve only the trailing buttons emitted for this pane so tabs share the same
+            // proportional width/truncation rules across left and right split tab bars.
+            let actions_w = if pane.group_id == EditorGroupId::Secondary {
+                60.0
+            } else {
+                34.0
+            };
+            let available = (pane_width_px - actions_w).max(56.0);
+            let base_cap = 24_usize;
+            let (range, hidden) = visible_tab_window(pane.tabs, available, base_cap);
             let active_rail = if hidden > 0 {
                 (available - 30.0).max(56.0)
             } else {
                 available
             };
+            let visible_count = range.len().max(1) as f32;
+            let per_tab_budget = (active_rail / visible_count).max(76.0);
             for tab in &pane.tabs[range] {
-                let cap = if tab.active {
-                    fit_tab_label_chars(&tab.label, label_cap, active_rail)
-                } else {
-                    label_cap
-                };
+                let cap = fit_tab_label_chars(&tab.label, base_cap, per_tab_budget);
                 let ctx_action = pane
                     .tab_context_route
                     .as_ref()

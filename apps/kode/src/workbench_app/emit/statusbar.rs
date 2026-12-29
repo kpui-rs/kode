@@ -160,10 +160,7 @@ fn build_snapshot(context: &RenderContext<'_>) -> StatusSnapshot {
     // Derive the layout-facing LSP badge from the same bridge pill the emitter renders, so an idle
     // server reserves zero width and the right cluster stays aligned when the pill is suppressed.
     let lsp_state = if let Some(bridge) = context.lsp_bridge {
-        let pill = bridge.status_pill(
-            context.view.diagnostics.errors,
-            context.view.diagnostics.warnings,
-        );
+        let pill = bridge.status_pill(0, 0);
         match pill.kind {
             kode_lsp::LspPillKind::Idle => LspBadgeState::Hidden,
             kode_lsp::LspPillKind::Indexing => LspBadgeState::Indexing,

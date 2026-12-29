@@ -192,8 +192,17 @@ pub(crate) fn hydrate_v5(v5: &mut SettingsV5State, root: &JsonValue) {
             _ => UiDensity::Default,
         };
     }
-    if let Some(scale) = root.get("workbench.uiScale").and_then(JsonValue::as_u64) {
-        v5.ui_scale_pct = scale.clamp(75, 200) as u8;
+    if let Some(raw_scale) = root.get("workbench.uiScale") {
+        // Accept both canonical integer percentages (`75..=200`, e.g. `125`) and float scale
+        // multipliers (`0.75..=2.0`, e.g. `1.25`) so hand-edited configs never silently drop zoom.
+        if let Some(scale) = raw_scale.as_u64() {
+            v5.ui_scale_pct = scale.clamp(75, 200) as u8;
+        } else if let Some(factor) = raw_scale.as_f64()
+            && factor.is_finite()
+        {
+            let pct = if factor <= 4.0 { factor * 100.0 } else { factor };
+            v5.ui_scale_pct = pct.round().clamp(75.0, 200.0) as u8;
+        }
     }
     if let Some(ui_font) = root.get("workbench.uiFontSize").and_then(JsonValue::as_u64) {
         v5.ui_font_size = ui_font.clamp(12, 16) as u8;
