@@ -23,6 +23,7 @@ editor-find-matches = { $count ->
 editor-blame-toggle = 切换行内 Blame
 editor-welcome-title = 欢迎
 editor-lsp-rename-heading = 重命名 '{ $symbol }' → '{ $new_name }'
+editor-lsp-rename-input-a11y = 重命名符号
 editor-lsp-rename-file-edits = { $path }（{ $edits } 处修改）
 editor-lsp-rename-apply = 应用重命名
 editor-tab-menu-close = 关闭

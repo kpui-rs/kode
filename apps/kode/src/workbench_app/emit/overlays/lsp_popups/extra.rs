@@ -137,6 +137,7 @@ pub(crate) fn emit_peek_popup(
     writer.on_click(dismiss);
     let node = key("kode/lsp/peek");
     writer.begin_container(node, styles.card);
+    writer.a11y(kpui::prelude::SemanticRole::Dialog, &state.title);
     writer.on_click(command_action(context, Command::Noop));
     let card_h = peek_card_height(state.locations.len());
     let origin = state.anchor.map_or(origin, |(x, y)| {
@@ -191,6 +192,7 @@ pub(crate) fn emit_peek_popup(
             format!("{path}:{}:{}  {preview}", loc.line, loc.col)
         };
         writer.begin_container(row, row_style);
+        writer.a11y(kpui::prelude::SemanticRole::ListItem, &label);
         writer.on_click(jump_route.bind(idx as u64));
         writer.text_styled(row.child(1), styles.row_ink, &label);
         writer.end();
@@ -224,15 +226,9 @@ pub(crate) fn emit_rename_preview_dialog(
             ("new_name", kode_core::i18n::ArgValue::Str(&state.new_name)),
         ],
     );
+    writer.a11y(kpui::prelude::SemanticRole::Dialog, &heading);
     writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
-    let name_display = format!("{}|", state.new_name);
-    writer.container(dialog.child(2), styles.path_box, |writer| {
-        writer.text_styled(
-            dialog.child(2).child(1),
-            context.styles.text.accent,
-            &name_display,
-        );
-    });
+    emit_rename_input_box(writer, context, styles, state, dialog.child(2));
     let ws_root = context.workspace_root;
     for (idx, (path, edits)) in state.files.iter().take(16).enumerate() {
         let short_path = format_rename_preview_path(path, ws_root, 38);
@@ -280,6 +276,33 @@ pub(crate) fn emit_rename_preview_dialog(
         },
     );
     writer.end();
+    writer.end();
+}
+
+/// Emits the accessible Rename symbol input box with live selection and caret display.
+fn emit_rename_input_box(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    styles: &LspPopupStyles,
+    state: &RenamePreviewState,
+    node: kpui::prelude::NodeKey,
+) {
+    let input_a11y = crate::workbench_app::i18n::tr("editor-lsp-rename-input-a11y");
+    let caret = state.clamped_cursor();
+    let (name_display, input_style, text_style) = if state.select_all && !state.new_name.is_empty()
+    {
+        (state.new_name.clone(), styles.completion_row_selected, styles.row_ink)
+    } else {
+        (
+            format!("{}|{}", &state.new_name[..caret], &state.new_name[caret..]),
+            styles.path_box,
+            context.styles.text.accent,
+        )
+    };
+    writer.begin_container(node, input_style);
+    writer.a11y(kpui::prelude::SemanticRole::TextBox, &input_a11y);
+    writer.a11y_value(&state.new_name);
+    writer.text_styled(node.child(1), text_style, &name_display);
     writer.end();
 }
 

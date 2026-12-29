@@ -23,7 +23,11 @@ editor-find-matches = { $count ->
 editor-blame-toggle = Toggle Inline Blame
 editor-welcome-title = Welcome
 editor-lsp-rename-heading = Rename '{ $symbol }' → '{ $new_name }'
-editor-lsp-rename-file-edits = { $path } ({ $edits } edit(s))
+editor-lsp-rename-input-a11y = Rename symbol
+editor-lsp-rename-file-edits = { $edits ->
+    [one] { $path } ({ $edits } edit)
+   *[other] { $path } ({ $edits } edits)
+}
 editor-lsp-rename-apply = Apply Rename
 editor-tab-menu-close = Close
 editor-tab-menu-close-others = Close Others

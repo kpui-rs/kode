@@ -217,6 +217,7 @@ fn merge_stream_picker(
     root: &str,
     anchor: Option<(i32, i32)>,
     mut locations: Vec<NavigationTarget>,
+    final_batch: bool,
 ) -> bool {
     let title_key = match kind {
         NavigationKind::Definition => "dialog-lsp-definitions",
@@ -235,7 +236,7 @@ fn merge_stream_picker(
         state
             .lsp_bridge
             .open_navigation_picker(title, locs, previews, origin.clone(), anchor);
-        state.lsp_bridge.set_navigation_stream_active(true);
+        state.lsp_bridge.set_navigation_stream_active(!final_batch);
         return true;
     }
     let peek = state.lsp_bridge.peek_mut();
@@ -303,7 +304,7 @@ fn apply_navigation_stream(
     } else {
         state.lsp_bridge.finish_navigation_feedback();
     }
-    merge_stream_picker(state, kind, &origin, &root, anchor, locations)
+    merge_stream_picker(state, kind, &origin, &root, anchor, locations, final_batch)
 }
 
 /// Applies navigation cardinality only after validating the captured document and view.

@@ -487,3 +487,7 @@ mod tests_full_loop;
 #[cfg(test)]
 #[path = "lsp/tests_full_loop_extra.rs"]
 mod tests_full_loop_extra;
+
+#[cfg(test)]
+#[path = "lsp/w16_refactor_tests.rs"]
+mod w16_refactor_tests;

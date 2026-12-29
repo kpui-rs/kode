@@ -57,7 +57,10 @@ dialog-lsp-no-references = 未找到引用
 dialog-lsp-no-rename = 当前光标处无可重命名编辑
 dialog-lsp-format-noop = 文档已是最新格式
 dialog-lsp-format-done = 已格式化文档（{ $count } 处修改）
-dialog-lsp-rename-applied = 已在 { $count } 个文件中应用重命名
+dialog-lsp-rename-applied = { $count ->
+    [one] 已在 { $count } 个文件中应用重命名
+   *[other] 已在 { $count } 个文件中应用重命名
+}
 dialog-lsp-err-timeout = 语言服务请求超时
 dialog-lsp-err-disconnected = 语言服务连接已断开
 dialog-lsp-err-cancelled = 语言服务请求已取消

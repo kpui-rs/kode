@@ -405,6 +405,35 @@ pub(super) fn query_failure(error: kode_lsp::LspError) -> QueryFailure {
     }
 }
 
+const CONTENT_MODIFIED_CODE: i64 = -32801;
+const CONTENT_MODIFIED_BACKOFF_MS: [u64; 4] = [120, 220, 350, 500];
+
+/// Retries an LSP request transiently on JSON-RPC `-32801` (`content modified`).
+pub(in crate::workbench_app::lsp) fn retry_on_content_modified<T>(
+    cancellation: &CancellationToken,
+    mut attempt: impl FnMut() -> Result<T, kode_lsp::LspError>,
+) -> Result<T, kode_lsp::LspError> {
+    let mut backoff = CONTENT_MODIFIED_BACKOFF_MS.iter().copied();
+    loop {
+        let result = attempt();
+        match &result {
+            Err(kode_lsp::LspError::ServerResponse {
+                code: CONTENT_MODIFIED_CODE,
+                ..
+            }) => {
+                let Some(delay_ms) = backoff.next() else {
+                    return result;
+                };
+                if cancellation.is_cancelled() {
+                    return Err(kode_lsp::LspError::Cancelled);
+                }
+                std::thread::sleep(Duration::from_millis(delay_ms));
+            }
+            _ => return result,
+        }
+    }
+}
+
 /// Performs one typed query away from the UI thread and checks its server/document stamp.
 fn run_request(
     client: &LspFeatureClient,
@@ -414,18 +443,24 @@ fn run_request(
     cancellation: CancellationToken,
 ) -> Result<InteractionValue, QueryFailure> {
     if let Some(kind) = kind {
-        let mut request = match kind {
-            NavigationKind::Definition => client.definition(doc, position, cancellation),
-            NavigationKind::TypeDefinition => client.type_definition(doc, position, cancellation),
-            NavigationKind::Implementation => client.implementation(doc, position, cancellation),
-            NavigationKind::References => client.references(doc, position, true, cancellation),
-        }
+        let links = retry_on_content_modified(&cancellation, || {
+            let mut request = match kind {
+                NavigationKind::Definition => client.definition(doc, position, cancellation.clone()),
+                NavigationKind::TypeDefinition => {
+                    client.type_definition(doc, position, cancellation.clone())
+                }
+                NavigationKind::Implementation => {
+                    client.implementation(doc, position, cancellation.clone())
+                }
+                NavigationKind::References => {
+                    client.references(doc, position, true, cancellation.clone())
+                }
+            }?;
+            request
+                .recv_timeout(QUERY_TIMEOUT)?
+                .into_value_for(doc.stamp())
+        })
         .map_err(query_failure)?;
-        let links = request
-            .recv_timeout(QUERY_TIMEOUT)
-            .map_err(query_failure)?
-            .into_value_for(doc.stamp())
-            .map_err(query_failure)?;
         let targets = links
             .iter()
             .map(|link| NavigationTarget {

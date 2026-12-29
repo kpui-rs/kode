@@ -44,6 +44,20 @@ impl KodeWorkbench {
         self.lsp.set_pending_intel_for_test(rx);
     }
 
+    /// Attaches an in-process mock LSP transport and marks it running for integration tests.
+    #[cfg(test)]
+    pub(crate) fn attach_mock_lsp_for_test(
+        &mut self,
+        server_name: &str,
+        transport: std::sync::Arc<dyn kode_lsp::LspTransport>,
+        root_uri: Option<&str>,
+    ) -> Result<(), String> {
+        self.lsp
+            .attach_and_initialize(server_name, transport, root_uri)?;
+        self.lsp.mark_test_transport_running();
+        Ok(())
+    }
+
     /// Drains any background inlay-hint and document-symbol batch without blocking the UI.
     pub(crate) fn poll_lsp_intel(
         &mut self,

@@ -57,7 +57,10 @@ dialog-lsp-no-references = No references found
 dialog-lsp-no-rename = No rename edits available at cursor
 dialog-lsp-format-noop = Document already formatted
 dialog-lsp-format-done = Formatted document ({ $count } edit(s))
-dialog-lsp-rename-applied = Applied rename across { $count } file(s)
+dialog-lsp-rename-applied = { $count ->
+    [one] Applied rename in { $count } file
+   *[other] Applied rename across { $count } files
+}
 dialog-lsp-err-timeout = Language server request timed out
 dialog-lsp-err-disconnected = Language server disconnected
 dialog-lsp-err-cancelled = Language server request canceled
