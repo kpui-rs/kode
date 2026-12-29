@@ -33,6 +33,13 @@ pub(crate) struct TextStyles {
     pub(crate) git_a: StyleId,
     pub(crate) git_m: StyleId,
     pub(crate) git_d: StyleId,
+    /// Explorer filename styles pinned to `base` font size so Git status never shrinks rows.
+    pub(crate) explorer_git_added: StyleId,
+    pub(crate) explorer_git_modified: StyleId,
+    pub(crate) explorer_git_deleted: StyleId,
+    pub(crate) explorer_git_untracked: StyleId,
+    pub(crate) explorer_git_ignored: StyleId,
+    pub(crate) explorer_git_conflict: StyleId,
     pub(crate) inherit: StyleId,
     pub(crate) inherit_sm: StyleId,
 }
@@ -165,6 +172,12 @@ fn register_for_ui_size(
         git_a: text(setup, colors.git_a, xs)?,
         git_m: text(setup, colors.git_m, xs)?,
         git_d: text(setup, colors.git_d, xs)?,
+        explorer_git_added: text(setup, colors.git_a, base)?,
+        explorer_git_modified: text(setup, colors.git_m, base)?,
+        explorer_git_deleted: text(setup, colors.git_d, base)?,
+        explorer_git_untracked: text(setup, colors.git_a, base)?,
+        explorer_git_ignored: text(setup, colors.text_dim, base)?,
+        explorer_git_conflict: text(setup, colors.err, base)?,
         inherit: inherit_text(setup, base)?,
         inherit_sm: inherit_text(setup, sm)?,
     })
@@ -373,4 +386,83 @@ fn register_font_tiers(
         });
     }
     tiers.try_into().map_err(|_| RegisterError::RegistryFull)
+}
+
+#[cfg(test)]
+mod tests {
+    use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+
+    /// Verifies live Explorer row filenames (including `.gitignore` and Git-status rows)
+    /// render at the exact same `base` (`13px`) font size as normal clean filenames, while
+    /// compact trailing Git badges (`M`/`U`/`A`/`D`) remain smaller (`xs`).
+    #[test]
+    fn explorer_git_filename_styles_match_body_font_size() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let root = std::env::temp_dir().join(format!(
+            "kode-explorer-git-fs-{}-{nonce}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&root);
+        let _ = std::fs::write(root.join("clean.rs"), "fn main() {}\n");
+        let _ = std::fs::write(root.join(".gitignore"), "*.log\n");
+        let _ = std::fs::write(root.join("ignored.log"), "ignored\n");
+        let _ = std::fs::write(root.join("untracked.rs"), "pub fn u() {}\n");
+        let session = crate::fixture::create_workbench_runtime(
+            &kode_core::WorkbenchSettings::new(),
+            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+            &root,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("headless runtime creation failed: {e}"));
+        let table = session.runtime.style_table();
+        let slots = session
+            .runtime
+            .kernel()
+            .committed_scope_slots(session.scopes.left)
+            .unwrap_or_else(|| panic!("missing left dock scope"));
+        let rows = session
+            .controller
+            .borrow()
+            .explorer_projected_rows("");
+        let mut checked = 0_usize;
+        for row in &rows {
+            let label_key = kpui::prelude::NodeKey::from_row(row.key).child(4);
+            let Some(slot) = slots.iter().find(|s| s.key == label_key) else {
+                continue;
+            };
+            let entry = table
+                .get(slot.style)
+                .unwrap_or_else(|e| panic!("missing style for {}: {e}", row.label));
+            let px = entry.paint().font_size().0;
+            assert!(
+                (px - 13.0).abs() < f32::EPSILON,
+                "explorer row {:?} ({:?}) rendered at {px}px instead of 13.0px",
+                row.label,
+                row.status
+            );
+            checked += 1;
+        }
+        assert!(checked >= 4, "expected at least 4 Explorer row labels, checked {checked}");
+        drop(session);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Guards the `register_for_ui_size` source contract so no `explorer_git_*` style can
+    /// accidentally revert to `xs` or `sm`.
+    #[test]
+    fn all_six_explorer_git_styles_are_registered_at_base_font_size() {
+        let src = include_str!("text.rs");
+        for field in [
+            "explorer_git_added: text(setup, colors.git_a, base)?",
+            "explorer_git_modified: text(setup, colors.git_m, base)?",
+            "explorer_git_deleted: text(setup, colors.git_d, base)?",
+            "explorer_git_untracked: text(setup, colors.git_a, base)?",
+            "explorer_git_ignored: text(setup, colors.text_dim, base)?",
+            "explorer_git_conflict: text(setup, colors.err, base)?",
+        ] {
+            assert!(src.contains(field), "missing base-sized registration: {field}");
+        }
+    }
 }

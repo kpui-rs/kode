@@ -340,7 +340,7 @@ fn emit_row(
             );
         } else {
             let row_label_style = if is_cut_row(context, &row.path) {
-                context.styles.text.dim
+                context.styles.text.explorer_git_ignored
             } else {
                 label_style
             };

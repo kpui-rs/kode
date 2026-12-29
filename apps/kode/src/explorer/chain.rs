@@ -183,4 +183,37 @@ mod tests {
         assert!(pending.contains("a"));
         assert!(ws.is_expanded("a"));
     }
+
+    #[test]
+    fn toggle_directory_drills_async_empty_chain_to_deepest_non_empty_folder() {
+        let mut ws = WorkspaceTree::new("repo", Arc::new(ChainFs))
+            .unwrap_or_else(|e| panic!("workspace init failed: {e}"));
+        ws.expand_dir("").unwrap_or_else(|e| panic!("{e}"));
+        let mut ctrl = crate::explorer::ExplorerController::mount(ws)
+            .unwrap_or_else(|e| panic!("mount failed: {e}"));
+        assert!(
+            ctrl.toggle_directory("a")
+                .unwrap_or_else(|e| panic!("toggle failed: {e}"))
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while ctrl.has_pending() && std::time::Instant::now() < deadline {
+            for res in ctrl.poll_updates() {
+                res.unwrap_or_else(|e| panic!("poll failed: {e}"));
+            }
+            if ctrl.has_pending() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        assert!(!ctrl.has_pending(), "async chain expansion did not settle");
+        let rows = crate::explorer::compact_tree_rows(&ctrl.snapshot().rows);
+        assert!(
+            rows.iter()
+                .any(|r| r.path == "a/b/c" && r.label == "a/b/c" && r.expanded),
+            "expected compacted a/b/c row, got: {rows:?}"
+        );
+        assert!(
+            rows.iter().any(|r| r.path == "a/b/c/leaf.rs"),
+            "expected leaf.rs visible after single click on a, got: {rows:?}"
+        );
+    }
 }

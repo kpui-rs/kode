@@ -52,7 +52,7 @@ const fn navigation_path(icon: KodeIcon) -> &'static str {
         KodeIcon::Minus | KodeIcon::WindowMinimize => "M4 8H12",
         KodeIcon::MoreHorizontal => "M2 8H4M7 8H9M12 8H14",
         KodeIcon::MoreVertical => "M8 2V4M8 7V9M8 12V14",
-        KodeIcon::Search => "M7 11A4 4 0 1 0 7 3A4 4 0 0 0 7 11Z M10 10L14 14",
+        KodeIcon::Search => "M6.5 11A4.5 4.5 0 1 0 6.5 2A4.5 4.5 0 0 0 6.5 11Z M9.7 9.7L14 14",
         KodeIcon::Settings => {
             "M6.8 2H9.2L9.5 3.7L10.1 4L11.3 3L13 4.7L12 5.9L12.3 6.5L14 6.8V9.2L12.3 9.5L12 10.1L13 11.3L11.3 13L10.1 12L9.5 12.3L9.2 14H6.8L6.5 12.3L5.9 12L4.7 13L3 11.3L4 10.1L3.7 9.5L2 9.2V6.8L3.7 6.5L4 5.9L3 4.7L4.7 3L5.9 4L6.5 3.7Z M8 10.2A2.2 2.2 0 1 0 8 5.8A2.2 2.2 0 0 0 8 10.2Z"
         }
@@ -81,16 +81,16 @@ const fn editor_path(icon: KodeIcon) -> &'static str {
         KodeIcon::NewFolder => {
             "M2 12V6C2 4.9 2.9 4 4 4H6L8 6H12C13.1 6 14 6.9 14 8V12C14 13.1 13.1 14 12 14H4C2.9 14 2 13.1 2 12Z M8 8V12M6 10H10"
         }
-        KodeIcon::Refresh => "M12 8A4 4 0 1 1 10.8 5.2 M12 2V4H10",
-        KodeIcon::CollapseAll => "M4 4L8 7L12 4 M4 12L8 9L12 12",
-        KodeIcon::ExpandAll => "M4 7L8 4L12 7 M4 9L8 12L12 9",
+        KodeIcon::Refresh => "M13.2 8A5.2 5.2 0 1 1 11.4 4.0 M11.6 1.8L11.4 4.0L9.2 3.8",
+        KodeIcon::CollapseAll => "M3 3L8 7L13 3 M3 13L8 9L13 13",
+        KodeIcon::ExpandAll => "M3 7L8 3L13 7 M3 9L8 13L13 9",
         KodeIcon::Locate => "M8 13A5 5 0 1 0 8 3A5 5 0 0 0 8 13Z M8 2V4M8 12V14M2 8H4M12 8H14",
-        KodeIcon::GitCommit => "M2 8H6M10 8H14 M8 10A2 2 0 1 0 8 6A2 2 0 0 0 8 10Z",
+        KodeIcon::GitCommit => "M2 8H3M13 8H14 M8 13A5 5 0 1 0 8 3A5 5 0 0 0 8 13Z",
         KodeIcon::GitBranch => {
             "M4 6V10 M12 6V8C12 9.2 10.8 10 9.6 10H4 M4 6A2 2 0 1 0 4 2A2 2 0 0 0 4 6Z M4 14A2 2 0 1 0 4 10A2 2 0 0 0 4 14Z M12 6A2 2 0 1 0 12 2A2 2 0 0 0 12 6Z"
         }
-        KodeIcon::GitPull => "M4 2H12 M8 4V14 M4 10L8 14L12 10",
-        KodeIcon::GitPush => "M4 14H12 M8 2V12 M4 6L8 2L12 6",
+        KodeIcon::GitPull => "M2 2H14 M8 4V14 M3 9L8 14L13 9",
+        KodeIcon::GitPush => "M2 14H14 M8 2V12 M3 7L8 2L13 7",
         KodeIcon::DiffSideBySide => "M2 2H14V14H2Z M8 2V14",
         KodeIcon::DiffTopBottom => "M2 2H14V14H2Z M2 8H14",
         KodeIcon::DiffUnified => "M2 2H14V14H2Z M4 4H12M4 8H12M4 12H12",
@@ -102,7 +102,7 @@ const fn editor_path(icon: KodeIcon) -> &'static str {
 const fn tool_path(icon: KodeIcon) -> &'static str {
     match icon {
         KodeIcon::IgnoreWhitespace => "M2 4H10M2 8H8M2 12H6 M11 8L14 12M14 8L11 12",
-        KodeIcon::GroupByStatus => "M2 4H8M2 8H10M2 12H6M12 4V12",
+        KodeIcon::GroupByStatus => "M2 4H9M2 8H10M2 12H7M14 4V12",
         KodeIcon::GroupByDir => {
             "M2 12V6C2 4.9 2.9 4 4 4H6L8 6H12C13.1 6 14 6.9 14 8V12C14 13.1 13.1 14 12 14H4C2.9 14 2 13.1 2 12Z M4 8H12M4 10H10"
         }
@@ -131,7 +131,7 @@ const fn tool_path(icon: KodeIcon) -> &'static str {
         KodeIcon::Code => "M6 4L2 8L6 12 M10 4L14 8L10 12 M9 3L7 13",
         KodeIcon::Keyboard => "M2 4H14V12H2Z M4 6H5M7 6H8M10 6H11 M5 10H11",
         KodeIcon::Sliders => "M2 4H14M2 8H14M2 12H14 M6 2V6M10 6V10M4 10V14",
-        KodeIcon::Breakpoint => "M8 11A3 3 0 1 0 8 5A3 3 0 0 0 8 11Z",
+        KodeIcon::Breakpoint => "M8 12A4 4 0 1 0 8 4A4 4 0 0 0 8 12Z",
         KodeIcon::MergeConflict => "M4 2V14 M12 2V14 M4 8C6 8 8 5 12 5 M4 8C6 8 8 11 12 11",
         KodeIcon::Cut => {
             "M6 12A2 2 0 1 0 2 12A2 2 0 1 0 6 12Z M14 12A2 2 0 1 0 10 12A2 2 0 1 0 14 12Z M5.4 10.6L12 2 M10.6 10.6L4 2"
@@ -140,7 +140,7 @@ const fn tool_path(icon: KodeIcon) -> &'static str {
         KodeIcon::Paste => "M4 4H12V14H4Z M6 2H10V4H6Z M6 8H10M6 10H10",
         KodeIcon::Rename => "M3 13L4 9L11 2L14 5L7 12Z M9.5 3.5L12.5 6.5 M2 14H14",
         KodeIcon::CopyPath => {
-            "M7 9L9 7 M6.5 5.5L8 4C9.1 2.9 10.9 2.9 12 4C13.1 5.1 13.1 6.9 12 8L10.5 9.5 M9.5 10.5L8 12C6.9 13.1 5.1 13.1 4 12C2.9 10.9 2.9 9.1 4 8L5.5 6.5"
+            "M6.5 9.5L9.5 6.5 M6 5L8 3C9.4 1.6 11.6 1.6 13 3C14.4 4.4 14.4 6.6 13 8L11 10 M10 11L8 13C6.6 14.4 4.4 14.4 3 13C1.6 11.6 1.6 9.4 3 8L5 6"
         }
         KodeIcon::Pin => "M6 2H10L9 6L12 8H4L7 6Z M8 8V14",
         KodeIcon::Undo => "M6 2L2 6L6 10 M2 6H10C12.2 6 14 7.8 14 10C14 12.2 12.2 14 10 14H6",

@@ -122,3 +122,31 @@ fn active_editor_file_match_normalizes_separators_and_ignores_dirs() {
     assert!(!is_active_editor_file("src/main.rs", "src/main.rs", true));
     assert!(!is_active_editor_file("", "src/main.rs", false));
 }
+
+#[test]
+fn explorer_row_labels_and_chain_separators_never_use_shrunk_dim_or_xs_styles() {
+    let helpers = include_str!("row_helpers.rs");
+    let fn_start = helpers
+        .find("pub(super) fn file_label_style(")
+        .unwrap_or_else(|| panic!("file_label_style missing"));
+    let body = &helpers[fn_start..];
+    assert!(
+        !body.contains("git_style("),
+        "file_label_style must use base-sized explorer_git_* styles, never xs git_style"
+    );
+    assert!(
+        !body.contains("text.dim"),
+        "file_label_style must use base-sized explorer_git_ignored, never sm text.dim"
+    );
+    let label_src = include_str!("label.rs");
+    let emit_start = label_src
+        .find("pub(super) fn emit_row_label(")
+        .unwrap_or_else(|| panic!("emit_row_label missing"));
+    let emit_end = label_src[emit_start..]
+        .find("fn truncate_token(")
+        .unwrap_or_else(|| panic!("truncate_token missing"));
+    assert!(
+        label_src[emit_start..emit_start + emit_end].contains("explorer_git_ignored"),
+        "compact chain separators must use base-sized explorer_git_ignored"
+    );
+}
