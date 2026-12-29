@@ -20,6 +20,8 @@ use super::types::{
     normalize_relative_path, parent_relative,
 };
 
+mod expansion;
+
 /// Filesystem-backed lazy tree with persistent normalized-path row keys.
 #[derive(Clone)]
 pub struct WorkspaceTree {
@@ -192,10 +194,16 @@ impl WorkspaceTree {
         ))
     }
 
-    /// Loads or refreshes exactly one directory's direct children.
+    /// Loads or refreshes exactly one directory's direct children and marks it expanded.
+    ///
+    /// Synchronous test/fixture entry point. Asynchronous callers drive
+    /// [`Self::apply_prepared_if_current`] directly and control expansion through
+    /// [`Self::set_expanded`] so a collapsed directory stays collapsed across refreshes.
     pub fn expand_dir(&mut self, directory: &str) -> Result<(), WorkspaceError> {
         let prepared = self.begin_expansion(directory)?.prepare()?;
-        self.apply_prepared(prepared)
+        self.apply_prepared(prepared)?;
+        self.set_expanded(directory, true)?;
+        Ok(())
     }
 
     /// Applies a prepared listing, silently discarding stale asynchronous results.
@@ -230,11 +238,16 @@ impl WorkspaceTree {
         } else {
             self.matcher.remove_file(&directory)?;
         }
+        // Auto-expand only the first time a directory is materialised. Re-listing an
+        // already-loaded directory (watcher refresh, ignore-policy reload) must preserve
+        // the user's current collapse state instead of re-opening it.
+        let was_loaded = self.loaded_dirs.contains(&directory);
         self.refresh_children(directory, directory_key, prepared.entries)?;
-        if self
-            .tree
-            .node(directory_key)
-            .is_some_and(|node| !node.is_expanded())
+        if !was_loaded
+            && self
+                .tree
+                .node(directory_key)
+                .is_some_and(|node| !node.is_expanded())
         {
             self.tree.expand(directory_key)?;
         }
@@ -345,6 +358,11 @@ impl WorkspaceTree {
             let right_dir = incoming.get(right).is_some_and(FsEntry::is_dir);
             right_dir.cmp(&left_dir).then_with(|| left.cmp(right))
         });
+        // Gather every brand-new (or re-created) child and insert them under the parent
+        // in one `insert_children_batch` call. This turns the previous per-child
+        // `insert_node` storm (one full projection rebuild per file) into a single
+        // rebuild per directory, eliminating the O(children * visible_rows) cost.
+        let mut new_children: Vec<TreeNodeData> = Vec::new();
         for path in ordered_paths {
             let Some(fs_entry) = incoming.get(&path) else {
                 continue;
@@ -369,34 +387,41 @@ impl WorkspaceTree {
                         self.tree.remove_subtree(key)?;
                     }
                     self.forget_live_subtree(&path);
-                    self.insert_entry(parent_key, key, &next)?;
+                    new_children.push(Self::child_node(parent_key, key, &next, false));
                 } else if old.label != next.label {
                     self.tree.set_label(key, next.label.clone())?;
                 }
             } else {
-                self.insert_entry(parent_key, key, &next)?;
+                let expanded = self.loaded_dirs.contains(&next.path);
+                new_children.push(Self::child_node(parent_key, key, &next, expanded));
             }
             self.entries.insert(key, next);
             current.push(path);
+        }
+        if !new_children.is_empty() {
+            // A nonempty batch advances the revision and rebuilds the projection once.
+            // An empty batch is change-free; `WorkspaceTree` holds no paired
+            // `VirtualIndex`, so those changes need no further application.
+            let _ = self
+                .tree
+                .insert_children_batch(Some(parent_key), new_children)?;
         }
         self.children.insert(directory.clone(), current);
         self.loaded_dirs.insert(directory);
         Ok(())
     }
 
-    /// Inserts one row with the stable KPUI persistent key and current expansion state.
-    fn insert_entry(
-        &mut self,
+    /// Builds one child `TreeNodeData` with its persistent key and initial expansion state.
+    fn child_node(
         parent_key: RowKey,
         key: RowKey,
         entry: &WorkspaceEntry,
-    ) -> Result<(), WorkspaceError> {
-        let data = TreeNodeData::new(key, entry.label.clone())
+        expanded: bool,
+    ) -> TreeNodeData {
+        TreeNodeData::new(key, entry.label.clone())
             .with_parent(Some(parent_key))
             .with_has_children(entry.is_dir)
-            .with_expanded(self.loaded_dirs.contains(&entry.path));
-        self.tree.insert_node(data)?;
-        Ok(())
+            .with_expanded(expanded)
     }
 
     /// Removes all live metadata below a deleted path while keeping allocated path keys stable.
