@@ -185,14 +185,24 @@ impl PreviewRenderHandle {
         self.scroll_origin_lock = Some(origin);
         match origin {
             ScrollOrigin::Source => {
-                let line = target_line_or_y.max(1.0);
+                let line = if target_line_or_y.is_finite() {
+                    target_line_or_y.max(1.0)
+                } else {
+                    1.0
+                };
                 let y = kode_preview::interpolate_preview_y(anchors, line as u64);
+                let safe_y = if y.is_finite() { y.max(0.0) } else { 0.0 };
                 self.last_source_line = Some(f64::from(line));
-                self.scroll_y = y;
-                Some(y)
+                self.scroll_y = safe_y;
+                Some(safe_y)
             }
             ScrollOrigin::Preview => {
-                self.scroll_y = target_line_or_y.max(0.0);
+                let safe_y = if target_line_or_y.is_finite() {
+                    target_line_or_y.max(0.0)
+                } else {
+                    0.0
+                };
+                self.scroll_y = safe_y;
                 let line = kode_preview::interpolate_source_line(anchors, self.scroll_y);
                 self.last_source_line = Some(line as f64);
                 Some(line as f32)
