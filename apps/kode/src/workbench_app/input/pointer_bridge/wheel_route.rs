@@ -157,7 +157,12 @@ pub(super) fn try_handle_split_pane_down(
     };
     let hit = pane_hit::resolve_pane_pointer_target(ctx, pos, &[(0, &p0), (1, &p1)])?;
     if matches!(hit.target, editor::EditorPointerTarget::Outside) {
-        return None;
+        // Clicking blank space below the last visible line inside a split pane still focuses it.
+        let changed = pane_hit::focus_pane_group(state, hit.pane_id);
+        if changed {
+            state.shell.focus_editor();
+        }
+        return changed.then_some(kpui::prelude::CaptureRequest::Keep);
     }
     state.shell.focus_editor();
     let mods = kode_editor::selection_gesture::PointerGestureModifiers {
@@ -209,8 +214,33 @@ pub(super) fn handle_wheel(
             editor::pointer::pane_hit::resolve_hovered_pane_id(ctx, pos, &[0, 1])
         });
         hovered_pane.map(|pane_id| {
-            let lines = -f64::from(delta_y) * 3.0;
-            editor::pointer::pane_hit::handle_pane_wheel(state, pane_id, lines)
+            // Convert platform wheel units (40 px/line) to match single-pane scrolling.
+            let raw = -f64::from(delta_y) / editor::pointer::wheel_inertia::WHEEL_PX_PER_LINE;
+            let step = raw.round();
+            let lines = if step == 0.0 {
+                if delta_y > 0.0 { -1.0 } else { 1.0 }
+            } else {
+                step
+            };
+            let visible_override = ctx
+                .node_bounds(kpui::prelude::LocalNodeKey::semantic(
+                    crate::workbench_app::emit::editor::split::pane_surface_key(pane_id),
+                ))
+                .and_then(|bounds| {
+                    let row_h = state
+                        .controller
+                        .try_borrow()
+                        .ok()
+                        .map(|c| c.editor_row_height_px())
+                        .filter(|h| h.is_finite() && *h > 0.0)?;
+                    Some((bounds.size.height.0 / row_h).floor().max(1.0) as usize)
+                });
+            editor::pointer::pane_hit::handle_pane_wheel_with_visible(
+                state,
+                pane_id,
+                lines,
+                visible_override,
+            )
         })
     } else {
         None

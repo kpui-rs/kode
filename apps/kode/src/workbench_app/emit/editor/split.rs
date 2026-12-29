@@ -193,35 +193,12 @@ pub(crate) fn emit_split_editor(
         SplitAxisKind::Horizontal => context.styles.shell.frame.body,
         SplitAxisKind::Vertical => context.styles.shell.editor.card,
     };
+    let (primary_doc, secondary_doc) =
+        super::editor_a11y::split_pane_document_names(&props.primary, &props.secondary);
     writer.container(key("kode/editor/split/root"), root_style, |writer| {
-        emit_pane(
-            writer,
-            context,
-            &props.primary,
-            props.axis,
-            primary_w,
-            primary_h,
-            hl_styles,
-            props.drop_preview_pane,
-        );
-        emit_divider(
-            writer,
-            context,
-            0,
-            props.axis,
-            props.divider_style,
-            props.divider_action,
-        );
-        emit_pane(
-            writer,
-            context,
-            &props.secondary,
-            props.axis,
-            secondary_w,
-            secondary_h,
-            hl_styles,
-            props.drop_preview_pane,
-        );
+        emit_pane(writer, context, &props.primary, props.axis, primary_w, primary_h, hl_styles, props.drop_preview_pane, &primary_doc);
+        emit_divider(writer, context, 0, props.axis, props.divider_style, props.divider_action);
+        emit_pane(writer, context, &props.secondary, props.axis, secondary_w, secondary_h, hl_styles, props.drop_preview_pane, &secondary_doc);
     });
 }
 
@@ -256,6 +233,7 @@ fn emit_pane(
     pane_height_px: f32,
     hl_styles: &EditorHighlightStyles,
     drop_preview: Option<(u32, SplitAxisKind, bool)>,
+    doc_name: &str,
 ) {
     let pane_key = pane_node_key(pane.pane_id);
     writer.begin_container(pane_key, context.styles.shell.editor.card);
@@ -272,14 +250,7 @@ fn emit_pane(
     writer.begin_container(pane_key.child(1), bar_style);
     writer.end();
     emit_pane_tabbar(writer, context, pane, pane_width_px);
-    emit_pane_surface(
-        writer,
-        context,
-        pane,
-        pane_width_px,
-        pane_height_px,
-        hl_styles,
-    );
+    emit_pane_surface(writer, context, pane, pane_width_px, pane_height_px, hl_styles, doc_name);
     if let Some((target_id, drop_axis, before)) = drop_preview
         && target_id == pane.pane_id
     {
@@ -405,6 +376,7 @@ fn emit_pane_surface(
     pane_width_px: f32,
     pane_height_px: f32,
     hl_styles: &EditorHighlightStyles,
+    doc_name: &str,
 ) {
     let surface_key = pane_surface_key(pane.pane_id);
     let focus_action = pane
@@ -421,6 +393,7 @@ fn emit_pane_surface(
         .max(1.0) as usize;
     writer.begin_container(surface_key, context.styles.shell.editor.surface);
     writer.on_click(focus_action);
+    super::editor_a11y::emit_split_pane_document_a11y(writer, pane, doc_name);
     let lines_node = pane_lines_key(pane.pane_id);
     if !pane.has_document && pane.error.is_none() {
         super::welcome_page::emit_sized(
