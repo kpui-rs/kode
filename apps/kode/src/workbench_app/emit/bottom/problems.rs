@@ -409,4 +409,39 @@ mod tests {
         assert_eq!(errors_only["lib.rs"].len(), 1);
         assert_eq!(errors_only["lib.rs"][0].message, "err");
     }
+
+    #[test]
+    fn problems_summary_formats_singular_and_plural_counts() {
+        use crate::workbench_app::i18n::{tr_args_in, tr_in};
+        use kode_core::i18n::{ArgValue, LocaleId};
+
+        let scope = tr_in(LocaleId::EnUs, "terminal-bottom-current-file");
+        let fmt = |errors: i64, warnings: i64| {
+            tr_args_in(
+                LocaleId::EnUs,
+                "common-problems-summary",
+                &[
+                    ("scope", ArgValue::Str(&scope)),
+                    ("errors", ArgValue::Int(errors)),
+                    ("warnings", ArgValue::Int(warnings)),
+                ],
+            )
+        };
+        assert_eq!(fmt(0, 1), "Current File · 0 errors · 1 warning");
+        assert_eq!(fmt(1, 0), "Current File · 1 error · 0 warnings");
+        assert_eq!(fmt(1, 1), "Current File · 1 error · 1 warning");
+        assert_eq!(fmt(2, 2), "Current File · 2 errors · 2 warnings");
+
+        let zh_scope = tr_in(LocaleId::ZhCn, "terminal-bottom-current-file");
+        let zh = tr_args_in(
+            LocaleId::ZhCn,
+            "common-problems-summary",
+            &[
+                ("scope", ArgValue::Str(&zh_scope)),
+                ("errors", ArgValue::Int(0)),
+                ("warnings", ArgValue::Int(1)),
+            ],
+        );
+        assert_eq!(zh, format!("{zh_scope} · 0 个错误 · 1 个警告"));
+    }
 }

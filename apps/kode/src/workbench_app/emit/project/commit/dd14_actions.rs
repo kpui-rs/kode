@@ -101,6 +101,12 @@ pub(super) fn apply_stash_at(state: &mut WorkbenchState, index: usize) -> Result
     };
     let outcome = apply_stash(&repo, &entry.selector, true).map_err(|e| e.to_string())?;
     if let Ok(mut c) = state.controller.try_borrow_mut() {
+        if matches!(
+            outcome,
+            StashPopOutcome::Applied | StashPopOutcome::ConflictPreservedStash { .. }
+        ) {
+            let _ = c.reload_open_buffers_after_checkout();
+        }
         c.refresh_git_state();
     }
     refresh_stash_entries(state);
@@ -118,6 +124,12 @@ pub(super) fn pop_stash_at(state: &mut WorkbenchState, index: usize) -> Result<(
     };
     let outcome = pop_stash(&repo, &entry.selector, true).map_err(|e| e.to_string())?;
     if let Ok(mut c) = state.controller.try_borrow_mut() {
+        if matches!(
+            outcome,
+            StashPopOutcome::Applied | StashPopOutcome::ConflictPreservedStash { .. }
+        ) {
+            let _ = c.reload_open_buffers_after_checkout();
+        }
         c.refresh_git_state();
     }
     refresh_stash_entries(state);

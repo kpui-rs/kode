@@ -77,6 +77,12 @@ pub(super) fn pop_latest_stash(state: &mut WorkbenchState) -> Result<(), String>
     let outcome = pop_stash(&repo, &top.selector, true)
         .map_err(|err| tr_args("git-stash-failed", &[("err", ArgValue::Str(&err.to_string()))]))?;
     if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        if matches!(
+            outcome,
+            StashPopOutcome::Applied | StashPopOutcome::ConflictPreservedStash { .. }
+        ) {
+            let _ = controller.reload_open_buffers_after_checkout();
+        }
         controller.refresh_git_state();
     }
     refresh_stash_entries(state);

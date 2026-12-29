@@ -188,7 +188,9 @@ fn emit_stash_drawer_body(writer: &mut SlotWriter, context: &RenderContext<'_>, 
         });
         if drawers.stash_items.is_empty() {
             for (idx, line) in drawers.stash_entries.iter().take(12).enumerate() {
-                emit_stash_row(writer, context, node.child(10 + idx as u64), idx, line);
+                let fallback_sel = format!("stash@{{{idx}}}");
+                let selector = line.split(" · ").next().unwrap_or(&fallback_sel);
+                emit_stash_row(writer, context, node.child(10 + idx as u64 * 2), node.child(11 + idx as u64 * 2), idx, selector, line);
             }
         } else {
             for (idx, item) in drawers.stash_items.iter().take(12).enumerate() {
@@ -198,7 +200,7 @@ fn emit_stash_drawer_body(writer: &mut SlotWriter, context: &RenderContext<'_>, 
                     item.message.as_str()
                 };
                 let label = format!("{} · {msg} ({}f)", item.selector, item.file_count);
-                emit_stash_row(writer, context, node.child(10 + idx as u64), idx, &label);
+                emit_stash_row(writer, context, node.child(10 + idx as u64 * 2), node.child(11 + idx as u64 * 2), idx, &item.selector, &label);
             }
         }
         if let Some((selector, diff)) = &drawers.stash_diff_preview {
@@ -214,81 +216,100 @@ fn emit_stash_drawer_body(writer: &mut SlotWriter, context: &RenderContext<'_>, 
     });
 }
 
+/// Builds a selector-scoped accessible label so UIA callers can invoke Pop/Apply/Drop directly.
+pub(super) fn stash_action_a11y(action_label: &str, selector: &str) -> String {
+    let verb = action_label.strip_suffix(" Stash").unwrap_or(action_label);
+    format!("{verb} {selector}")
+}
+
+/// Elides long stash summaries on Unicode scalar boundaries to prevent sidebar edge clipping.
+fn elide_stash_label(label: &str, max_chars: usize) -> String {
+    if label.chars().count() <= max_chars {
+        return label.to_owned();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let mut out: String = label.chars().take(keep).collect();
+    out.push('…');
+    out
+}
+
+/// Emits each stash entry across two unclipped rows so vector actions never clip at 240px width.
 fn emit_stash_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     row: NodeKey,
+    actions_row: NodeKey,
     idx: usize,
+    selector: &str,
     label: &str,
+) {
+    let e2 = &context.routes.commit_e2;
+    let idx_u64 = idx as u64;
+    let display_label = elide_stash_label(label, 28);
+    // Keep the summary text and vector actions on separate sibling rows inside the 240px dock
+    // so `commit_footer` clipping never slices the trailing `DiffSideBySide` glyph into a sliver.
+    writer.begin_container(row, context.styles.shell.dock.tree_row);
+    writer.on_click(e2.bind(CommitE2Msg::StashDiff(idx_u64).encode()));
+    writer.on_secondary_click(e2.bind(CommitE2Msg::OpenStashContextMenu(idx_u64).encode()));
+    writer.a11y(SemanticRole::ListItem, label);
+    emit_fixed_icon(
+        writer,
+        context,
+        row.child(1),
+        KodeIcon::GitCommit.source(),
+        context.styles.text.muted,
+        FIXED_ICON_PX,
+    );
+    writer.text_styled(row.child(2), context.styles.text.body, &display_label);
+    writer.end();
+    emit_stash_actions_row(writer, context, actions_row, idx, selector);
+}
+
+/// Emits the compact right-aligned vector action strip (`Diff`, `Apply`, `Pop`, `Drop`) for one stash.
+fn emit_stash_actions_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    actions_row: NodeKey,
+    idx: usize,
+    selector: &str,
 ) {
     let e2 = &context.routes.commit_e2;
     let pending_drop = context.shell.commit_drawers.pending_drop_stash == Some(idx);
     let idx_u64 = idx as u64;
-    let apply_lbl = tr("git-stash-apply");
-    let pop_lbl = tr("git-stash-pop");
-    let diff_lbl = tr("git-stash-diff");
-    let drop_lbl = tr("git-stash-drop");
-    writer.begin_container(row, context.styles.shell.dock.tree_row);
+    let apply_lbl = stash_action_a11y(&tr("git-stash-apply"), selector);
+    let pop_lbl = stash_action_a11y(&tr("git-stash-pop"), selector);
+    let diff_lbl = stash_action_a11y(&tr("git-stash-diff"), selector);
+    let drop_lbl = stash_action_a11y(&tr("git-stash-drop"), selector);
+    writer.begin_container(actions_row, context.styles.shell.dock.tree_row);
     writer.on_secondary_click(e2.bind(CommitE2Msg::OpenStashContextMenu(idx_u64).encode()));
-    writer.text_styled(row.child(1), context.styles.text.body, label);
-    spacer(writer, context, row.child(2));
+    spacer(writer, context, actions_row.child(1));
     emit_compact_icon_action(
-        writer,
-        context,
-        row.child(3),
-        KodeIcon::DiffSideBySide,
-        context.styles.text.muted,
-        e2.bind(CommitE2Msg::StashDiff(idx_u64).encode()),
-        &diff_lbl,
+        writer, context, actions_row.child(2), KodeIcon::DiffSideBySide,
+        context.styles.text.muted, e2.bind(CommitE2Msg::StashDiff(idx_u64).encode()), &diff_lbl,
     );
     emit_compact_icon_action(
-        writer,
-        context,
-        row.child(4),
-        KodeIcon::Check,
-        context.styles.text.muted,
-        e2.bind(CommitE2Msg::StashApply(idx_u64).encode()),
-        &apply_lbl,
+        writer, context, actions_row.child(3), KodeIcon::Check,
+        context.styles.text.muted, e2.bind(CommitE2Msg::StashApply(idx_u64).encode()), &apply_lbl,
     );
     emit_compact_icon_action(
-        writer,
-        context,
-        row.child(5),
-        KodeIcon::Refresh,
-        context.styles.text.muted,
-        e2.bind(CommitE2Msg::StashPopAt(idx_u64).encode()),
-        &pop_lbl,
+        writer, context, actions_row.child(4), KodeIcon::Refresh,
+        context.styles.text.muted, e2.bind(CommitE2Msg::StashPopAt(idx_u64).encode()), &pop_lbl,
     );
     if pending_drop {
         let confirm_lbl = tr("common-confirm");
         let cancel_lbl = tr("common-cancel");
         emit_compact_icon_action(
-            writer,
-            context,
-            row.child(6),
-            KodeIcon::Check,
-            context.styles.text.error,
-            e2.bind(CommitE2Msg::StashDropConfirm(idx_u64).encode()),
-            &confirm_lbl,
+            writer, context, actions_row.child(5), KodeIcon::Check,
+            context.styles.text.error, e2.bind(CommitE2Msg::StashDropConfirm(idx_u64).encode()), &confirm_lbl,
         );
         emit_compact_icon_action(
-            writer,
-            context,
-            row.child(7),
-            KodeIcon::Close,
-            context.styles.text.muted,
-            e2.bind(CommitE2Msg::StashDropCancel.encode()),
-            &cancel_lbl,
+            writer, context, actions_row.child(6), KodeIcon::Close,
+            context.styles.text.muted, e2.bind(CommitE2Msg::StashDropCancel.encode()), &cancel_lbl,
         );
     } else {
         emit_compact_icon_action(
-            writer,
-            context,
-            row.child(6),
-            KodeIcon::Trash,
-            context.styles.text.error,
-            e2.bind(CommitE2Msg::StashDropPrompt(idx_u64).encode()),
-            &drop_lbl,
+            writer, context, actions_row.child(5), KodeIcon::Trash,
+            context.styles.text.error, e2.bind(CommitE2Msg::StashDropPrompt(idx_u64).encode()), &drop_lbl,
         );
     }
     writer.end();

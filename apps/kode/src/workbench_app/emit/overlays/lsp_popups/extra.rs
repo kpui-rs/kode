@@ -353,14 +353,14 @@ pub(crate) fn emit_code_actions_popup(
         };
         let row = card.child(1 + slot_idx as u64);
         let row_style = if idx == state.selected {
-            styles.completion_row_selected
+            styles.action_row_selected
         } else {
-            styles.completion_row
+            styles.action_row
         };
         writer.begin_container(row, row_style);
         writer.on_click(apply_route.bind(idx as u64));
         let kind_chars = item.kind.as_deref().map_or(0, |k| k.chars().count() + 2);
-        let max_title_chars = 52_usize.saturating_sub(kind_chars).max(16);
+        let max_title_chars = 48_usize.saturating_sub(kind_chars).max(16);
         let display_title = elide_action_title(&item.title, max_title_chars);
         writer.text_styled(row.child(1), styles.row_ink, &display_title);
         if let Some(kind) = item.kind.as_deref() {
