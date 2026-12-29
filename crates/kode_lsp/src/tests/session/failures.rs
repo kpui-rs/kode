@@ -329,8 +329,14 @@ fn diagnostics_notifications_are_version_gated() {
         Some(json!({"uri":"file:///diag.rs", "diagnostics":[]})),
     ))
     .unwrap_or_else(|error| panic!("unversioned diagnostics send failed: {error:?}"));
-    std::thread::sleep(Duration::from_millis(20));
-    assert_eq!(session.try_diagnostics(), Ok(None));
+    let unversioned = (0..100).find_map(|_| {
+        let result = session.try_diagnostics().ok().flatten();
+        if result.is_none() {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        result
+    });
+    assert_eq!(unversioned.map(|item| item.stamp), Some(stamp));
 }
 
 /// Keeps the JSON-RPC server error payload available to consumers without treating it as transport failure.

@@ -17,7 +17,7 @@ mod channel;
 mod stdio;
 
 pub use channel::{ChannelPeer, ChannelTransport};
-pub use stdio::StdioTransport;
+pub use stdio::{StdioTransport, build_lsp_command, build_windows_cmd_line};
 
 /// Message transport used by the asynchronous session dispatcher.
 pub trait LspTransport: Send + Sync + std::fmt::Debug {

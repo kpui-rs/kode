@@ -136,7 +136,11 @@ impl fmt::Debug for DiagnosticsStore {
 }
 
 impl DiagnosticsStore {
-    /// Replaces one document's diagnostics after exact stamp and version validation.
+    /// Replaces one document's diagnostics after exact stamp and version-monotonic validation.
+    ///
+    /// Servers such as gopls, clangd, pyright, and yaml-language-server often omit the optional
+    /// LSP `version` field; those notifications attach to `active_version`, while explicitly older
+    /// `Some(v < active_version)` notifications are dropped as stale.
     pub fn publish(
         &self,
         notification: &StampedDiagnostics,
@@ -148,7 +152,10 @@ impl DiagnosticsStore {
         if notification.stamp != active_stamp
             || crate::codec::canonicalize_file_uri(&notification.params.uri)
                 != crate::codec::canonicalize_file_uri(active_uri)
-            || notification.params.version != Some(active_version)
+            || notification
+                .params
+                .version
+                .is_some_and(|version| version < active_version)
         {
             return Ok(false);
         }

@@ -101,9 +101,19 @@ fn discovery_resolves_existing_files_and_preserves_arguments() {
     #[cfg(windows)]
     {
         let batch = dir.join("server.cmd");
-        fs::write(&batch, b"stub").unwrap_or_else(|error| panic!("fixture: {error}"));
-        let found = discover_lsp_servers_in_path(None, &[LspServerConfig::new("batch", batch.to_string_lossy())]);
-        assert!(found.is_empty());
+        fs::write(&batch, b"@echo off\r\n").unwrap_or_else(|error| panic!("fixture: {error}"));
+        let found = discover_lsp_servers_in_path(
+            None,
+            &[LspServerConfig::new("batch", batch.to_string_lossy())],
+        );
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].server_name, "batch");
+        assert_eq!(
+            found[0].resolved_path,
+            batch
+                .canonicalize()
+                .unwrap_or_else(|error| panic!("fixture: {error}"))
+        );
     }
 
     let _ = fs::remove_dir_all(&dir);

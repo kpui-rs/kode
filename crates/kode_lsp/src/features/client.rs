@@ -17,14 +17,15 @@ use crate::stamp::AnalysisStamp;
 use crate::workspace_sync::LspDocumentSnapshot;
 
 use super::decode::{
-    code_actions, completion_items, hover_result, locations, semantic_tokens, text_edits,
+    code_actions, completion_items, completion_list, hover_result, locations, semantic_tokens,
+    text_edits,
 };
 use super::edit::WorkspaceEdit;
 use super::position::{encode_position, encode_range};
 use super::request::{LspFeatureRequest, ResultDecoder};
 use super::types::{
-    CodeAction, CompletionItem, HoverResult, LocationLink, SemanticTokensOverlay, TextEdit,
-    Utf8Position, Utf8Range,
+    CodeAction, CompletionItem, CompletionList, HoverResult, LocationLink, SemanticTokensOverlay,
+    TextEdit, Utf8Position, Utf8Range,
 };
 
 /// Typed feature client whose requests share the active session and stamp guards.
@@ -51,7 +52,7 @@ impl LspFeatureClient {
         Self { session, timeout }
     }
 
-    /// Starts completion at one UTF-8 source position.
+    /// Starts completion at one UTF-8 source position returning items only.
     pub fn completion(
         &self,
         document: &LspDocumentSnapshot,
@@ -67,6 +68,25 @@ impl LspFeatureClient {
             params,
             cancellation,
             move |value| completion_items(value, &source, codec),
+        )
+    }
+
+    /// Starts completion returning the full [`CompletionList`] including `isIncomplete`.
+    pub fn completion_list(
+        &self,
+        document: &LspDocumentSnapshot,
+        position: Utf8Position,
+        cancellation: CancellationToken,
+    ) -> Result<LspFeatureRequest<CompletionList>, LspError> {
+        let codec = codec_for(document.stamp());
+        let params = position_params(document.uri(), &position, document.text(), codec)?;
+        let source = document.source();
+        self.start(
+            "textDocument/completion",
+            document,
+            params,
+            cancellation,
+            move |value| completion_list(value, &source, codec),
         )
     }
 
@@ -154,12 +174,13 @@ impl LspFeatureClient {
             .ok_or_else(|| LspError::Protocol("request params must be an object".into()))?
             .insert("newName".into(), Value::String(new_name.into()));
         let sources = document.workspace_texts();
+        let roots = document.workspace_roots().to_vec();
         self.start(
             "textDocument/rename",
             document,
             params,
             cancellation,
-            move |value| WorkspaceEdit::from_value(value, &sources, codec),
+            move |value| WorkspaceEdit::from_value_with_roots(value, &sources, &roots, codec),
         )
     }
 

@@ -3,12 +3,18 @@
 
 //! Completion popup state and atomic transactional editing for primary + additional edits.
 
+mod decode;
+mod popup;
+
+pub use decode::{decode_completion_edit_items, decode_completion_edit_list};
+pub use popup::CompletionPopupState;
+
 use serde_json::Value;
 
+use crate::completion_rank::{SnippetTabstop, expand_snippet};
 use crate::error::LspError;
-use crate::features::position::{apply_text_edits, decode_range, position_to_offset};
-use crate::features::{TextEdit, Utf8Range};
-use crate::position::PositionCodec;
+use crate::features::position::{apply_text_edits, position_to_offset};
+use crate::features::{HoverContent, LspCommand, TextEdit, Utf8Position, Utf8Range};
 
 /// Mode used when applying an LSP `InsertReplaceEdit` completion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,6 +56,18 @@ pub struct CompletionEditItem {
     pub kind: Option<u32>,
     /// Optional signature or import-source detail string.
     pub detail: Option<String>,
+    /// Optional documentation block decoded from string or `MarkupContent`.
+    pub documentation: Option<HoverContent>,
+    /// Optional server ordering key.
+    pub sort_text: Option<String>,
+    /// Optional server client-filter key.
+    pub filter_text: Option<String>,
+    /// Whether the server recommends preselecting this item.
+    pub preselect: bool,
+    /// Whether the item is deprecated (`deprecated: true` or tag `1`).
+    pub deprecated: bool,
+    /// Optional LSP `CompletionItemTag` integers.
+    pub tags: Vec<u32>,
     /// Primary text replacement applied at the cursor or token range.
     pub primary_edit: Option<TextEdit>,
     /// Optional `InsertReplaceEdit` `(insert_range, replace_range, new_text)` variant.
@@ -58,6 +76,14 @@ pub struct CompletionEditItem {
     pub additional_edits: Vec<TextEdit>,
     /// Fallback insert text when the server omitted `textEdit`.
     pub insert_text: Option<String>,
+    /// Optional LSP `InsertTextFormat` (`1` = `PlainText`, `2` = `Snippet`).
+    pub insert_text_format: Option<u32>,
+    /// Optional follow-up command attached to the item.
+    pub command: Option<LspCommand>,
+    /// Original wire JSON retained for `completionItem/resolve` round-trips.
+    pub raw_item: Value,
+    /// Optional caller-supplied replacement range for `insertText`/label-only items.
+    pub fallback_range: Option<Utf8Range>,
 }
 
 impl CompletionEditItem {
@@ -68,10 +94,20 @@ impl CompletionEditItem {
             label: label.into(),
             kind: None,
             detail: None,
+            documentation: None,
+            sort_text: None,
+            filter_text: None,
+            preselect: false,
+            deprecated: false,
+            tags: Vec::new(),
             primary_edit: Some(primary_edit),
             insert_replace: None,
             additional_edits: Vec::new(),
             insert_text: None,
+            insert_text_format: None,
+            command: None,
+            raw_item: Value::Null,
+            fallback_range: None,
         }
     }
 
@@ -93,6 +129,19 @@ impl CompletionEditItem {
         self.insert_replace = Some((insert_range, replace_range, new_text.into()));
         self
     }
+
+    /// Attaches a prefix-word replacement range for `insertText`/label-only completion items.
+    #[must_use]
+    pub fn with_fallback_range(mut self, range: Utf8Range) -> Self {
+        self.fallback_range = Some(range);
+        self
+    }
+
+    /// Returns whether this item uses LSP snippet syntax (`insertTextFormat == 2`).
+    #[must_use]
+    pub const fn is_snippet(&self) -> bool {
+        matches!(self.insert_text_format, Some(2))
+    }
 }
 
 /// Validated, sorted, non-overlapping atomic edit plan for one completion accept.
@@ -104,124 +153,35 @@ pub struct CompletionTransaction {
     pub edits: Vec<TextEdit>,
     /// Resulting full document text after applying every edit atomically.
     pub result_text: String,
+    /// Final caret UTF-8 byte offset within the expanded primary text when snippet-expanded.
+    pub snippet_caret_offset: Option<usize>,
+    /// Ordered snippet tabstops relative to the expanded primary insertion text.
+    pub snippet_tabstops: Vec<SnippetTabstop>,
 }
 
-/// Decodes LSP completion responses while retaining `additionalTextEdits` for atomic commit.
-pub fn decode_completion_edit_items(
-    value: &Value,
-    source: &str,
-    codec: PositionCodec,
-) -> Result<Vec<CompletionEditItem>, LspError> {
-    let values = if value.is_null() {
-        &[][..]
-    } else if let Some(items) = value.as_array() {
-        items.as_slice()
-    } else {
-        value
-            .get("items")
-            .and_then(Value::as_array)
-            .ok_or_else(|| LspError::Protocol("completion result items must be an array".into()))?
-            .as_slice()
-    };
-
-    values
-        .iter()
-        .map(|raw| decode_one_item(raw, source, codec))
-        .collect()
-}
-
-/// Decodes one JSON completion object including `textEdit` and `additionalTextEdits`.
-fn decode_one_item(
-    value: &Value,
-    source: &str,
-    codec: PositionCodec,
-) -> Result<CompletionEditItem, LspError> {
-    let label = value
-        .get("label")
-        .and_then(Value::as_str)
-        .ok_or_else(|| LspError::Protocol("completion label must be a string".into()))?
-        .to_owned();
-    let kind = match value.get("kind") {
-        Some(raw) => Some(
-            raw.as_u64()
-                .and_then(|n| u32::try_from(n).ok())
-                .ok_or_else(|| LspError::Protocol("completion kind must fit u32".into()))?,
-        ),
-        None => None,
-    };
-    let detail = match value.get("detail") {
-        Some(raw) => Some(
-            raw.as_str()
-                .ok_or_else(|| LspError::Protocol("completion detail must be a string".into()))?
-                .to_owned(),
-        ),
-        None => None,
-    };
-    let insert_text = match value.get("insertText") {
-        Some(raw) => Some(
-            raw.as_str()
-                .ok_or_else(|| LspError::Protocol("completion insertText must be a string".into()))?
-                .to_owned(),
-        ),
-        None => None,
-    };
-
-    let mut primary_edit = None;
-    let mut insert_replace = None;
-    if let Some(text_edit) = value.get("textEdit") {
-        let new_text = text_edit
-            .get("newText")
-            .and_then(Value::as_str)
-            .ok_or_else(|| LspError::Protocol("completion textEdit newText is missing".into()))?
-            .to_owned();
-        if let Some(range) = text_edit.get("range") {
-            let decoded = decode_range(range, source, codec)?;
-            primary_edit = Some(TextEdit::new(decoded, new_text));
+/// Computes the identifier prefix range immediately preceding `cursor` on its line.
+pub fn word_prefix_range(source: &str, cursor: Utf8Position) -> Result<Utf8Range, LspError> {
+    let cursor_offset = position_to_offset(source, &cursor)?;
+    let line_start = source[..cursor_offset]
+        .rfind('\n')
+        .map_or(0, |idx| idx + 1);
+    let prefix = &source[line_start..cursor_offset];
+    let mut start_col = prefix.len();
+    for (idx, ch) in prefix.char_indices().rev() {
+        if ch.is_alphanumeric() || ch == '_' {
+            start_col = idx;
         } else {
-            let insert_val = text_edit
-                .get("insert")
-                .ok_or_else(|| LspError::Protocol("completion insert range is missing".into()))?;
-            let replace_val = text_edit
-                .get("replace")
-                .ok_or_else(|| LspError::Protocol("completion replace range is missing".into()))?;
-            let insert_range = decode_range(insert_val, source, codec)?;
-            let replace_range = decode_range(replace_val, source, codec)?;
-            insert_replace = Some((insert_range, replace_range, new_text));
+            break;
         }
     }
-
-    let mut additional_edits = Vec::new();
-    if let Some(raw_additional) = value.get("additionalTextEdits") {
-        let array = raw_additional.as_array().ok_or_else(|| {
-            LspError::Protocol("completion additionalTextEdits must be an array".into())
-        })?;
-        for edit in array {
-            let range = edit
-                .get("range")
-                .ok_or_else(|| LspError::Protocol("additionalTextEdit range is missing".into()))?;
-            let new_text = edit.get("newText").and_then(Value::as_str).ok_or_else(|| {
-                LspError::Protocol("additionalTextEdit newText must be a string".into())
-            })?;
-            let decoded = decode_range(range, source, codec)?;
-            additional_edits.push(TextEdit::new(decoded, new_text));
-        }
-    }
-
-    Ok(CompletionEditItem {
-        label,
-        kind,
-        detail,
-        primary_edit,
-        insert_replace,
-        additional_edits,
-        insert_text,
-    })
+    Utf8Range::new(Utf8Position::new(cursor.line(), start_col), cursor)
 }
 
 /// Validates and merges primary + additional edits into ONE atomic document transaction.
 ///
-/// Refuses to produce a transaction when IME composition is active, when the document version
-/// drifted, or when any two edits overlap or violate UTF-8 scalar boundaries.
+/// Uses `item.fallback_range` when the server omitted `textEdit`; use
+/// [`plan_completion_transaction_with_cursor`] or [`plan_completion_transaction_at`] when the
+/// caller owns an active caret or word range.
 pub fn plan_completion_transaction(
     source: &str,
     expected_version: u64,
@@ -229,6 +189,53 @@ pub fn plan_completion_transaction(
     ime_composing: bool,
     item: &CompletionEditItem,
     mode: CompletionEditMode,
+) -> Result<CompletionTransaction, CompletionSuppressed> {
+    plan_completion_transaction_at(
+        source,
+        expected_version,
+        actual_version,
+        ime_composing,
+        item,
+        mode,
+        item.fallback_range.clone(),
+    )
+}
+
+/// Plans an atomic completion transaction using `cursor`'s prefix word range as fallback.
+pub fn plan_completion_transaction_with_cursor(
+    source: &str,
+    expected_version: u64,
+    actual_version: u64,
+    ime_composing: bool,
+    item: &CompletionEditItem,
+    mode: CompletionEditMode,
+    cursor: Utf8Position,
+) -> Result<CompletionTransaction, CompletionSuppressed> {
+    let fallback = word_prefix_range(source, cursor)
+        .map_err(|err| CompletionSuppressed::InvalidRange(format!("{err:?}")))?;
+    plan_completion_transaction_at(
+        source,
+        expected_version,
+        actual_version,
+        ime_composing,
+        item,
+        mode,
+        Some(fallback),
+    )
+}
+
+/// Plans an atomic completion transaction with an explicit fallback range for `insertText`/label.
+///
+/// When `item.is_snippet()` is true, the primary insertion text is expanded through
+/// [`expand_snippet`] so raw `$1` placeholders are never written into the document buffer.
+pub fn plan_completion_transaction_at(
+    source: &str,
+    expected_version: u64,
+    actual_version: u64,
+    ime_composing: bool,
+    item: &CompletionEditItem,
+    mode: CompletionEditMode,
+    fallback_range: Option<Utf8Range>,
 ) -> Result<CompletionTransaction, CompletionSuppressed> {
     if ime_composing {
         return Err(CompletionSuppressed::ImeComposing);
@@ -240,16 +247,33 @@ pub fn plan_completion_transaction(
         });
     }
 
-    let mut combined = Vec::with_capacity(item.additional_edits.len().saturating_add(1));
-    if let Some((insert_range, replace_range, new_text)) = &item.insert_replace {
-        let chosen = match mode {
-            CompletionEditMode::Insert => insert_range.clone(),
-            CompletionEditMode::Replace => replace_range.clone(),
+    let (primary_range, raw_text) =
+        if let Some((insert_range, replace_range, new_text)) = &item.insert_replace {
+            let chosen = match mode {
+                CompletionEditMode::Insert => insert_range.clone(),
+                CompletionEditMode::Replace => replace_range.clone(),
+            };
+            (chosen, new_text.as_str())
+        } else if let Some(primary) = &item.primary_edit {
+            (primary.range().clone(), primary.new_text())
+        } else if let Some(range) = fallback_range.or_else(|| item.fallback_range.clone()) {
+            let replacement = item.insert_text.as_deref().unwrap_or(&item.label);
+            (range, replacement)
+        } else {
+            return Err(CompletionSuppressed::InvalidRange(
+                "insertText/label-only completion requires cursor or fallback_range".into(),
+            ));
         };
-        combined.push(TextEdit::new(chosen, new_text.clone()));
-    } else if let Some(primary) = &item.primary_edit {
-        combined.push(TextEdit::new(primary.range().clone(), primary.new_text()));
-    }
+
+    let (primary_text, snippet_caret_offset, snippet_tabstops) = if item.is_snippet() {
+        let (plain, caret, stops) = expand_snippet(raw_text);
+        (plain, Some(caret), stops)
+    } else {
+        (raw_text.to_owned(), None, Vec::new())
+    };
+
+    let mut combined = Vec::with_capacity(item.additional_edits.len().saturating_add(1));
+    combined.push(TextEdit::new(primary_range, primary_text));
     for edit in &item.additional_edits {
         combined.push(TextEdit::new(edit.range().clone(), edit.new_text()));
     }
@@ -287,176 +311,7 @@ pub fn plan_completion_transaction(
         document_version: actual_version,
         edits,
         result_text,
+        snippet_caret_offset,
+        snippet_tabstops,
     })
-}
-
-/// Interactive state machine for the `Ctrl+Space` completion popup list.
-#[derive(Clone, Debug, Default)]
-pub struct CompletionPopupState {
-    open: bool,
-    document_version: u64,
-    filter: String,
-    items: Vec<CompletionEditItem>,
-    visible_indices: Vec<usize>,
-    selected: usize,
-}
-
-impl CompletionPopupState {
-    /// Creates a closed completion popup.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Returns whether the popup is currently open.
-    #[must_use]
-    pub const fn is_open(&self) -> bool {
-        self.open
-    }
-
-    /// Returns the document version captured when this popup was populated.
-    #[must_use]
-    pub const fn document_version(&self) -> u64 {
-        self.document_version
-    }
-
-    /// Returns the active case-insensitive filter string.
-    #[must_use]
-    pub fn filter(&self) -> &str {
-        &self.filter
-    }
-
-    /// Returns the index into `visible_items()` of the currently highlighted row.
-    #[must_use]
-    pub const fn selected_index(&self) -> usize {
-        self.selected
-    }
-
-    /// Opens the completion popup unless suppressed by active IME composition.
-    pub fn open(
-        &mut self,
-        document_version: u64,
-        items: Vec<CompletionEditItem>,
-        ime_composing: bool,
-    ) -> Result<(), CompletionSuppressed> {
-        if ime_composing {
-            self.close();
-            return Err(CompletionSuppressed::ImeComposing);
-        }
-        self.open = !items.is_empty();
-        self.document_version = document_version;
-        self.filter.clear();
-        self.items = items;
-        self.selected = 0;
-        self.rebuild_filter();
-        Ok(())
-    }
-
-    /// Dismisses the popup and drops cached completion entries.
-    pub fn close(&mut self) {
-        self.open = false;
-        self.filter.clear();
-        self.items.clear();
-        self.visible_indices.clear();
-        self.selected = 0;
-    }
-
-    /// Updates the popup filter and resets selection to the top ranked match.
-    pub fn set_filter(&mut self, filter: impl Into<String>) {
-        self.filter = filter.into();
-        self.selected = 0;
-        self.rebuild_filter();
-    }
-
-    /// Moves selection down with wrapping.
-    pub fn select_next(&mut self) {
-        if !self.visible_indices.is_empty() {
-            self.selected = (self.selected + 1) % self.visible_indices.len();
-        }
-    }
-
-    /// Moves selection up with wrapping.
-    pub fn select_prev(&mut self) {
-        if !self.visible_indices.is_empty() {
-            self.selected = self
-                .selected
-                .checked_sub(1)
-                .unwrap_or(self.visible_indices.len() - 1);
-        }
-    }
-
-    /// Moves selection directly to `index`, clamped to the currently visible item range.
-    pub fn select_index(&mut self, index: usize) {
-        if !self.visible_indices.is_empty() {
-            self.selected = index.min(self.visible_indices.len() - 1);
-        }
-    }
-
-    /// Returns all currently visible completion items in ranked order.
-    #[must_use]
-    pub fn visible_items(&self) -> Vec<&CompletionEditItem> {
-        self.visible_indices
-            .iter()
-            .filter_map(|&idx| self.items.get(idx))
-            .collect()
-    }
-
-    /// Returns the currently highlighted completion item, if any.
-    #[must_use]
-    pub fn selected_item(&self) -> Option<&CompletionEditItem> {
-        let idx = *self.visible_indices.get(self.selected)?;
-        self.items.get(idx)
-    }
-
-    /// Plans and validates the atomic edit transaction for the currently selected item.
-    ///
-    /// Does NOT close or mutate the document if validation fails, leaving rollback unnecessary.
-    pub fn accept_selected(
-        &mut self,
-        source: &str,
-        actual_version: u64,
-        ime_composing: bool,
-        mode: CompletionEditMode,
-    ) -> Result<CompletionTransaction, CompletionSuppressed> {
-        if ime_composing {
-            return Err(CompletionSuppressed::ImeComposing);
-        }
-        let item = self
-            .selected_item()
-            .ok_or(CompletionSuppressed::EmptySelection)?;
-        let tx = plan_completion_transaction(
-            source,
-            self.document_version,
-            actual_version,
-            ime_composing,
-            item,
-            mode,
-        )?;
-        self.close();
-        Ok(tx)
-    }
-
-    /// Ranks exact prefix matches before substring matches using case-insensitive comparison.
-    fn rebuild_filter(&mut self) {
-        let needle = self.filter.trim().to_ascii_lowercase();
-        if needle.is_empty() {
-            self.visible_indices = (0..self.items.len()).collect();
-            return;
-        }
-        let mut prefix = Vec::new();
-        let mut contains = Vec::new();
-        for (idx, item) in self.items.iter().enumerate() {
-            let hay = item.label.to_ascii_lowercase();
-            if hay.starts_with(&needle) {
-                prefix.push(idx);
-            } else if hay.contains(&needle) {
-                contains.push(idx);
-            }
-        }
-        prefix.extend(contains);
-        self.visible_indices = prefix;
-        if self.selected >= self.visible_indices.len() {
-            self.selected = 0;
-        }
-    }
 }

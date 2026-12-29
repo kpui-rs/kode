@@ -198,8 +198,11 @@ fn handle_server_request(inner: &SessionInner, request: crate::protocol::JsonRpc
     }
 }
 
-/// Publishes only versioned diagnostics matching the synchronized document snapshot.
-/// Unversioned payloads cannot prove which source revision the server analyzed.
+/// Publishes diagnostics matching the active document snapshot.
+///
+/// Unversioned payloads (`version: None`) are accepted because servers such as gopls, clangd,
+/// pyright, and yaml-language-server routinely omit the optional field; explicitly older versions
+/// are dropped as stale.
 fn dispatch_notification(
     inner: &SessionInner,
     state: &SessionState,
@@ -225,7 +228,9 @@ fn dispatch_notification(
     };
     if document.sync_ineligible.is_some()
         || (document.uri.is_some() && document.synced_stamp != Some(document.stamp))
-        || params.version != Some(document.version)
+        || params
+            .version
+            .is_some_and(|version| version < document.version)
         || document.stamp.server_generation != state.server_generation
         || document.stamp.position_encoding != state.position_encoding
     {
@@ -237,13 +242,19 @@ fn dispatch_notification(
     });
 }
 
-/// Removes a pending request, emits protocol cancellation, and releases its result sender.
+/// Removes a pending request, marks its token cancelled under the same lock, and notifies the peer.
 pub(super) fn cancel_pending(session: &SessionInner, id: RequestId) -> bool {
-    let pending = lock_recover(&session.state).pending.remove(&id);
+    let pending = {
+        let mut state = lock_recover(&session.state);
+        let removed = state.pending.remove(&id);
+        if let Some(entry) = &removed {
+            entry.cancellation.cancel();
+        }
+        removed
+    };
     let Some(pending) = pending else {
         return false;
     };
-    pending.cancellation.cancel();
     let _ = session.client.send_notification(
         "$/cancelRequest",
         CancelRequestParams { id }.to_value().ok(),

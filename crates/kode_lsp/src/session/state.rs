@@ -12,7 +12,7 @@ use kode_core::services::{CancellationToken, DocumentId, RequestId};
 
 use crate::client::JsonRpcClient;
 use crate::error::LspError;
-use crate::hub::TextDocumentSyncKind;
+use crate::hub::{ServerCapabilitiesSummary, TextDocumentSyncKind};
 use crate::position::PositionEncodingKind;
 use crate::protocol::JsonRpcResponse;
 use crate::stamp::AnalysisStamp;
@@ -50,6 +50,7 @@ pub(super) struct SessionState {
     pub(super) server_generation: u64,
     pub(super) position_encoding: PositionEncodingKind,
     pub(super) sync_kind: TextDocumentSyncKind,
+    pub(super) capabilities: ServerCapabilitiesSummary,
     pub(super) connected: bool,
     pub(super) initialized: bool,
     pub(super) shutdown: bool,

@@ -5,6 +5,7 @@
 
 mod client;
 pub(crate) mod decode;
+mod decode_completion;
 mod edit;
 mod extra_requests;
 mod formatter;
@@ -14,12 +15,15 @@ mod target_source;
 mod types;
 
 pub use client::LspFeatureClient;
-pub use edit::{DocumentEdits, WorkspaceEdit};
-pub use extra_requests::{SignatureHelpResult, WorkspaceSymbolItem};
+pub use edit::{DocumentEdits, ResourceOperation, WorkspaceEdit};
+pub use extra_requests::{
+    ParameterInformation, PrepareRenameResult, SignatureHelpResult, SignatureInformation,
+    WorkspaceSymbolItem,
+};
 pub use formatter::{ExternalFormatterDescriptor, FormatterPipeline};
 pub use request::LspFeatureRequest;
 pub use types::{
-    CodeAction, CompletionItem, CompletionTextEdit, HoverContent, HoverMarkupKind, HoverResult,
-    LocationLink, LspCommand, SemanticToken, SemanticTokensOverlay, StampedFeatureResult, TextEdit,
-    Utf8Position, Utf8Range,
+    CodeAction, CompletionItem, CompletionList, CompletionTextEdit, HoverContent, HoverMarkupKind,
+    HoverResult, LocationLink, LspCommand, SemanticToken, SemanticTokensOverlay,
+    StampedFeatureResult, TextEdit, Utf8Position, Utf8Range,
 };

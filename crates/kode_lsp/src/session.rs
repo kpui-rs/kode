@@ -85,12 +85,20 @@ impl LspRequest {
         self.id
     }
 
-    /// Requests cancellation locally and emits `$/cancelRequest` through the session.
+    /// Requests cancellation atomically with pending-table removal and emits `$/cancelRequest`.
+    ///
+    /// Removing the entry before setting the shared token prevents `sweep_pending` on the
+    /// dispatcher thread from stealing the cancellation and causing a spurious `false` return.
     pub fn cancel(&mut self) -> bool {
-        self.cancellation.cancel();
-        self.session
+        let cancelled = self
+            .session
             .upgrade()
-            .is_some_and(|session| cancel_pending(&session, self.id))
+            .is_some_and(|session| cancel_pending(&session, self.id));
+        if !cancelled {
+            self.cancellation.cancel();
+        }
+        self.cancel_on_drop = false;
+        cancelled
     }
 
     /// Polls without blocking; `None` means the response is still pending.
@@ -136,9 +144,12 @@ impl Drop for LspRequest {
     /// Cancels abandoned work so a dropped ticket cannot leak a pending map entry.
     fn drop(&mut self) {
         if self.cancel_on_drop {
-            self.cancellation.cancel();
-            if let Some(session) = self.session.upgrade() {
-                let _ = cancel_pending(&session, self.id);
+            let cancelled = self
+                .session
+                .upgrade()
+                .is_some_and(|session| cancel_pending(&session, self.id));
+            if !cancelled {
+                self.cancellation.cancel();
             }
         }
     }
@@ -156,6 +167,7 @@ impl LspSession {
                 server_generation: 1,
                 position_encoding: PositionEncodingKind::Utf16,
                 sync_kind: crate::hub::TextDocumentSyncKind::Full,
+                capabilities: crate::hub::ServerCapabilitiesSummary::default(),
                 connected: true,
                 initialized: false,
                 shutdown: false,
@@ -437,6 +449,7 @@ impl LspSession {
         state.server_generation = generation;
         state.position_encoding = PositionEncodingKind::Utf16;
         state.sync_kind = crate::hub::TextDocumentSyncKind::Full;
+        state.capabilities = crate::hub::ServerCapabilitiesSummary::default();
         state.connected = true;
         state.initialized = false;
         state.documents.clear();

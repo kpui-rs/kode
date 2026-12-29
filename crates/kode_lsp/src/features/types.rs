@@ -3,7 +3,10 @@
 
 //! Evolving public feature values with UTF-8 coordinates and explicit freshness access.
 
+mod completion;
 mod debug;
+
+pub use completion::{CompletionItem, CompletionList, CompletionTextEdit};
 
 use std::sync::Arc;
 
@@ -34,26 +37,8 @@ pub struct TextEdit {
     new_text: String,
 }
 
-/// One completion item decoded from a server response.
-#[non_exhaustive]
-pub struct CompletionItem {
-    pub(super) label: String,
-    pub(super) kind: Option<u32>,
-    pub(super) detail: Option<String>,
-    pub(super) insert_text: Option<String>,
-    pub(super) text_edit: Option<CompletionTextEdit>,
-}
-
-/// Standard or insert/replace completion text edit converted to UTF-8 coordinates.
-#[non_exhaustive]
-pub struct CompletionTextEdit {
-    pub(super) range: Option<Utf8Range>,
-    pub(super) insert_range: Option<Utf8Range>,
-    pub(super) replace_range: Option<Utf8Range>,
-    pub(super) new_text: String,
-}
-
 /// Markup representation carried by one hover content block.
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HoverMarkupKind {
     /// Markdown text from LSP `MarkupContent`.
@@ -65,6 +50,7 @@ pub enum HoverMarkupKind {
 }
 
 /// One hover content block in its original presentation format.
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct HoverContent {
     pub(super) kind: HoverMarkupKind,
@@ -88,7 +74,8 @@ pub struct LocationLink {
     pub(super) target_selection_range: Utf8Range,
 }
 
-/// A command returned directly or attached to a code action.
+/// A command returned directly or attached to a code action or completion item.
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LspCommand {
     pub(super) title: String,
@@ -210,64 +197,6 @@ impl TextEdit {
     }
 
     /// Returns the replacement text.
-    #[must_use]
-    pub fn new_text(&self) -> &str {
-        &self.new_text
-    }
-}
-
-impl CompletionItem {
-    /// Returns the completion label shown by the host.
-    #[must_use]
-    pub fn label(&self) -> &str {
-        &self.label
-    }
-
-    /// Returns the optional LSP completion kind.
-    #[must_use]
-    pub const fn kind(&self) -> Option<u32> {
-        self.kind
-    }
-
-    /// Returns optional detail text.
-    #[must_use]
-    pub fn detail(&self) -> Option<&str> {
-        self.detail.as_deref()
-    }
-
-    /// Returns optional insertion text.
-    #[must_use]
-    pub fn insert_text(&self) -> Option<&str> {
-        self.insert_text.as_deref()
-    }
-
-    /// Returns an optional text edit with UTF-8 byte columns.
-    #[must_use]
-    pub const fn text_edit(&self) -> Option<&CompletionTextEdit> {
-        self.text_edit.as_ref()
-    }
-}
-
-impl CompletionTextEdit {
-    /// Returns the standard replacement range when the server used `TextEdit`.
-    #[must_use]
-    pub const fn range(&self) -> Option<&Utf8Range> {
-        self.range.as_ref()
-    }
-
-    /// Returns the narrower insertion range for `InsertReplaceEdit`.
-    #[must_use]
-    pub const fn insert_range(&self) -> Option<&Utf8Range> {
-        self.insert_range.as_ref()
-    }
-
-    /// Returns the replacement range for `InsertReplaceEdit`.
-    #[must_use]
-    pub const fn replace_range(&self) -> Option<&Utf8Range> {
-        self.replace_range.as_ref()
-    }
-
-    /// Returns the server replacement text.
     #[must_use]
     pub fn new_text(&self) -> &str {
         &self.new_text
