@@ -10,10 +10,10 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::buffer::TextEncoding;
 use crate::buffer::mmap_paged::{self, FNV_OFFSET, FileFingerprint, fnv1a_update};
 use crate::buffer::piece_table::PieceTable;
 use crate::buffer::source::{BackingSource, SliceSource};
+use crate::buffer::{LineEnding, TextEncoding};
 use crate::{BufferError, ByteOffset, SourceConsistencyPolicy};
 
 use super::owned_temp::OwnedTempFile;
@@ -49,6 +49,9 @@ pub(super) fn write_and_flush(
         &mut digest,
     )?;
     let mut start = 0_u64;
+    let target_eol = session.metadata.line_ending;
+    let mut pending_cr = false;
+    let mut scratch = String::new();
     while start < session.table.len() {
         let mut end = (start + SAVE_CHUNK_BYTES).min(session.table.len());
         while end > start && !session.table.is_boundary(ByteOffset(end))? {
@@ -63,14 +66,29 @@ pub(super) fn write_and_flush(
             .table
             .read_range(ByteOffset(start), ByteOffset(end))?;
         let text = std::str::from_utf8(&bytes).map_err(|_| BufferError::InvalidText)?;
+        let out_text = if session.convert_line_ending {
+            normalize_chunk_eol(text, target_eol, &mut pending_cr, &mut scratch)
+        } else {
+            text
+        };
         write_encoded(
             temporary.file_mut()?,
-            text,
-            &bytes,
+            out_text,
+            out_text.as_bytes(),
             session.metadata.encoding,
             &mut digest,
         )?;
         start = end;
+    }
+    if session.convert_line_ending && pending_cr {
+        let sep = target_eol.as_str();
+        write_encoded(
+            temporary.file_mut()?,
+            sep,
+            sep.as_bytes(),
+            session.metadata.encoding,
+            &mut digest,
+        )?;
     }
     temporary
         .file_mut()?
@@ -78,6 +96,95 @@ pub(super) fn write_and_flush(
         .map_err(|_| BufferError::IoFailure)?;
     crate::buffer::mmap_win32::flush_file(temporary.file()?).map_err(|_| BufferError::IoFailure)?;
     Ok(digest)
+}
+
+/// Converts line terminators in one UTF-8 chunk while carrying a split `\r` across chunk seams.
+///
+/// Borrows `chunk` directly with zero copy when no terminator conversion is needed.
+fn normalize_chunk_eol<'a>(
+    chunk: &'a str,
+    target: LineEnding,
+    pending_cr: &mut bool,
+    scratch: &'a mut String,
+) -> &'a str {
+    let bytes = chunk.as_bytes();
+    if !*pending_cr && chunk_matches_eol(bytes, target) {
+        if bytes.last() == Some(&b'\r') {
+            *pending_cr = true;
+            // Hold back a trailing CR so a split CRLF pair across the next chunk emits once.
+            return &chunk[..chunk.len() - 1];
+        }
+        return chunk;
+    }
+    scratch.clear();
+    let sep = target.as_str();
+    let mut idx = 0_usize;
+    let mut cursor = 0_usize;
+    if *pending_cr {
+        *pending_cr = false;
+        if bytes.first() == Some(&b'\n') {
+            idx = 1;
+            cursor = 1;
+        }
+        scratch.push_str(sep);
+    }
+    while idx < bytes.len() {
+        match bytes[idx] {
+            b'\r' => {
+                if idx + 1 == bytes.len() {
+                    scratch.push_str(&chunk[cursor..idx]);
+                    *pending_cr = true;
+                    return scratch.as_str();
+                }
+                scratch.push_str(&chunk[cursor..idx]);
+                scratch.push_str(sep);
+                if bytes[idx + 1] == b'\n' {
+                    idx += 2;
+                } else {
+                    idx += 1;
+                }
+                cursor = idx;
+            }
+            b'\n' => {
+                scratch.push_str(&chunk[cursor..idx]);
+                scratch.push_str(sep);
+                idx += 1;
+                cursor = idx;
+            }
+            _ => idx += 1,
+        }
+    }
+    if cursor < chunk.len() {
+        scratch.push_str(&chunk[cursor..]);
+    }
+    scratch.as_str()
+}
+
+/// Reports whether every complete line terminator inside `bytes` already matches `target`.
+fn chunk_matches_eol(bytes: &[u8], target: LineEnding) -> bool {
+    let mut idx = 0_usize;
+    while idx < bytes.len() {
+        match (bytes[idx], target) {
+            (b'\r', LineEnding::Lf) => return false,
+            (b'\n', LineEnding::CrLf | LineEnding::Cr) => return false,
+            (b'\r', LineEnding::CrLf) => {
+                if idx + 1 == bytes.len() {
+                    return true;
+                }
+                if bytes[idx + 1] != b'\n' {
+                    return false;
+                }
+                idx += 2;
+                continue;
+            }
+            (b'\r', LineEnding::Cr) if idx + 1 < bytes.len() && bytes[idx + 1] == b'\n' => {
+                return false;
+            }
+            _ => {}
+        }
+        idx += 1;
+    }
+    true
 }
 
 /// Writes and hashes the selected byte-order mark without changing its presence.

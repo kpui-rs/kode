@@ -23,6 +23,15 @@ pub enum WrapMode {
         /// Average logical width of one text column.
         column_width_px: f32,
     },
+    /// Word- and CJK-kinsoku-aware soft wrapping with continuation indent cap (`<= width / 2`).
+    Word {
+        /// Logical viewport width.
+        viewport_width_px: f32,
+        /// Average logical width of one text column.
+        column_width_px: f32,
+        /// Tab stop width in display cells.
+        tab_width: usize,
+    },
 }
 
 impl WrapMode {
@@ -31,6 +40,9 @@ impl WrapMode {
         match self {
             Self::HardNoWrap => None,
             Self::SoftWrap {
+                column_width_px, ..
+            }
+            | Self::Word {
                 column_width_px, ..
             } => Some((self.columns().unwrap_or(1), column_width_px.max(1.0))),
         }
@@ -44,6 +56,11 @@ impl WrapMode {
             Self::SoftWrap {
                 viewport_width_px,
                 column_width_px,
+            }
+            | Self::Word {
+                viewport_width_px,
+                column_width_px,
+                ..
             } if viewport_width_px.is_finite()
                 && column_width_px.is_finite()
                 && column_width_px > 0.0 =>
@@ -54,7 +71,16 @@ impl WrapMode {
                         .clamp(1.0, u32::MAX as f32) as u32,
                 )
             }
-            Self::SoftWrap { .. } => Some(1),
+            Self::SoftWrap { .. } | Self::Word { .. } => Some(1),
+        }
+    }
+
+    /// Returns the configured tab width when using [`Self::Word`], defaulting to 4.
+    #[must_use]
+    pub const fn tab_width(self) -> usize {
+        match self {
+            Self::Word { tab_width, .. } if tab_width > 0 => tab_width,
+            _ => 4,
         }
     }
 }
@@ -419,4 +445,30 @@ pub(super) fn measure_line(
     column_width: f32,
 ) -> Result<MeasuredWrap, ViewError> {
     measure::measure_line(document, physical_line, columns, column_width)
+}
+
+/// Measures one line using word- and CJK-kinsoku-aware soft wrap breaks.
+pub(super) fn measure_word_line(
+    document: &EditorDocument,
+    physical_line: u64,
+    columns: u64,
+    tab_width: usize,
+) -> Result<MeasuredWrap, ViewError> {
+    let window = document.read_line_window(physical_line, 0, crate::MAX_LINE_SLICE_BYTES)?;
+    let text = window.text().trim_end_matches(['\r', '\n']);
+    let breaks = super::word_wrap::compute_word_wrap_breaks(text, columns as usize, tab_width);
+    let wraps = breaks.rows() as u64;
+    let last_break_column = breaks.seg_starts.last().map_or(0, |&b| {
+        geometry::display_column_at_byte(document, physical_line, b as u64).unwrap_or(0)
+    });
+    let byte_breaks = breaks.seg_starts.into_iter().map(|b| b as u64).collect();
+    Ok(MeasuredWrap {
+        physical_line,
+        wraps,
+        byte_breaks,
+        last_break_column,
+        expanded_start: 0,
+        expanded_end: 0,
+        prefix_extra: 0,
+    })
 }

@@ -48,7 +48,7 @@ pub use cursor::SelectionSet;
 pub use save_reload::{
     BackupDirLock, DiskStamp, EncodingSpec, ExternalReloadKind, SaveJobResult, SaveReloadError,
     check_external_change, decode_bytes, detect_encoding, detect_line_ending, encode_text,
-    save_atomic, stamp_file_bytes,
+    save_atomic, stamp_file_bytes, stamp_file_streaming, stamp_reader_streaming,
 };
 pub use search::{CancelToken, SearchDirection, SearchMatch, SearchQuery};
 pub use selection::CursorSelection;

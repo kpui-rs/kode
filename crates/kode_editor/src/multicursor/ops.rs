@@ -11,15 +11,36 @@ use super::{
 impl SelectionSet {
     /// `Alt+J`: appends the next occurrence of the primary selected text (wrapping to start).
     pub fn append_next_occurrence(&mut self, text: &str) -> Option<(usize, usize)> {
+        self.add_next_occurrence(text, false)
+    }
+
+    /// `Ctrl+D`: selects the word under the primary caret if empty, or adds the next occurrence.
+    ///
+    /// When `whole_word` is `true`, candidate matches must begin and end on word boundaries.
+    pub fn add_next_occurrence(&mut self, text: &str, whole_word: bool) -> Option<(usize, usize)> {
         let primary = self.primary();
+        if primary.is_empty() {
+            let (ws, we) = crate::editing_helpers::word_bounds_at(text, primary.head);
+            if ws >= we || self.selections.len() >= MAX_MULTI_CURSORS {
+                return None;
+            }
+            self.push_undo();
+            let id = primary.id;
+            if let Some(slot) = self.selections.get_mut(self.primary_idx) {
+                slot.anchor = ws;
+                slot.head = we;
+            }
+            self.normalize(id);
+            return Some((ws, we));
+        }
         let (p_start, p_end) = primary.ordered();
         let needle = text.get(p_start..p_end)?;
         if needle.is_empty() || self.selections.len() >= MAX_MULTI_CURSORS {
             return None;
         }
-        let search_from = self.selections.last().map_or(p_end, CursorRange::end);
-        let candidate = find_next_free(text, needle, search_from, &self.selections)
-            .or_else(|| find_next_free(text, needle, 0, &self.selections))?;
+        let search_from = p_end.min(text.len());
+        let candidate = find_next_free(text, needle, search_from, whole_word, &self.selections)
+            .or_else(|| find_next_free(text, needle, 0, whole_word, &self.selections))?;
         let _ = self.add_range(candidate.0, candidate.1);
         Some(candidate)
     }
@@ -28,7 +49,28 @@ impl SelectionSet {
     ///
     /// Returns `(selected_count, truncated)`.
     pub fn select_all_occurrences(&mut self, text: &str) -> (usize, bool) {
-        let (p_start, p_end) = self.primary().ordered();
+        self.select_all_occurrences_with_word(text, false)
+    }
+
+    /// Selects all non-overlapping occurrences, optionally enforcing word boundaries.
+    ///
+    /// When the primary selection is collapsed, selects the word at the caret with `whole_word = true`.
+    pub fn select_all_occurrences_with_word(
+        &mut self,
+        text: &str,
+        whole_word: bool,
+    ) -> (usize, bool) {
+        let primary = self.primary();
+        let (p_start, p_end, effective_whole_word) = if primary.is_empty() {
+            let (ws, we) = crate::editing_helpers::word_bounds_at(text, primary.head);
+            if ws >= we {
+                return (self.len(), false);
+            }
+            (ws, we, true)
+        } else {
+            let (s, e) = primary.ordered();
+            (s, e, whole_word)
+        };
         let Some(needle) = text.get(p_start..p_end) else {
             return (self.len(), false);
         };
@@ -41,6 +83,10 @@ impl SelectionSet {
         while let Some(rel) = text.get(cursor..).and_then(|s| s.find(needle)) {
             let start = cursor + rel;
             let end = start + needle.len();
+            if effective_whole_word && !is_whole_word_match(text, start, end) {
+                cursor = next_char_boundary(text, start);
+                continue;
+            }
             if ranges.len() >= MAX_MULTI_CURSORS {
                 truncated = true;
                 break;
@@ -224,21 +270,44 @@ fn find_next_free(
     text: &str,
     needle: &str,
     start_from: usize,
+    whole_word: bool,
     existing: &[CursorRange],
 ) -> Option<(usize, usize)> {
     let mut offset = start_from.min(text.len());
     while let Some(rel) = text.get(offset..).and_then(|s| s.find(needle)) {
         let s = offset + rel;
         let e = s + needle.len();
-        if !existing.iter().any(|c| s < c.end() && e > c.start()) {
+        let word_ok = !whole_word || is_whole_word_match(text, s, e);
+        if word_ok && !existing.iter().any(|c| s < c.end() && e > c.start()) {
             return Some((s, e));
         }
-        offset = s + 1;
-        while offset < text.len() && !text.is_char_boundary(offset) {
-            offset += 1;
-        }
+        offset = next_char_boundary(text, s);
     }
     None
+}
+
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+fn is_whole_word_match(text: &str, start: usize, end: usize) -> bool {
+    let left_ok = text
+        .get(..start)
+        .and_then(|s| s.chars().next_back())
+        .is_none_or(|c| !is_word_char(c));
+    let right_ok = text
+        .get(end..)
+        .and_then(|s| s.chars().next())
+        .is_none_or(|c| !is_word_char(c));
+    left_ok && right_ok
+}
+
+fn next_char_boundary(text: &str, offset: usize) -> usize {
+    let mut pos = offset.saturating_add(1).min(text.len());
+    while pos < text.len() && !text.is_char_boundary(pos) {
+        pos += 1;
+    }
+    pos
 }
 
 fn clamp_char_boundary(text: &str, offset: usize) -> usize {

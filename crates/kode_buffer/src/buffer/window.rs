@@ -67,16 +67,20 @@ impl TextBuffer {
 
     /// Normalizes all line terminators in the document to `target` as a single revision.
     ///
+    /// Scans in bounded chunks first so already-uniform documents avoid full-file allocation.
     /// Returns `Ok(true)` when content or metadata changed, or `Ok(false)` when already uniform.
     pub fn convert_line_ending(&mut self, target: LineEnding) -> BufferIoResult<bool> {
         if self.metadata.binary_protected {
             return Err(BufferError::ContentProtected);
         }
-        let raw = self.read_text()?;
-        let normalized = normalize_line_endings(&raw, target);
-        let content_changed = normalized != raw;
+        let content_changed = self.has_non_matching_line_ending(target)?;
         let meta_changed = self.metadata.line_ending != target;
+        if !content_changed && !meta_changed {
+            return Ok(false);
+        }
         if content_changed {
+            let raw = self.read_text()?;
+            let normalized = normalize_line_endings(&raw, target);
             let doc_len = ByteOffset(self.len());
             let tx = EditTransaction::single(self.revision, ByteOffset::ZERO, doc_len, &normalized);
             self.apply_transaction(&tx)?;

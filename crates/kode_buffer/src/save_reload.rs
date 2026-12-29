@@ -16,7 +16,7 @@ use std::io;
 pub use backup_lock::BackupDirLock;
 pub use disk_sync::{
     DiskStamp, ExternalReloadKind, SaveJobResult, check_external_change, save_atomic,
-    stamp_file_bytes,
+    stamp_file_bytes, stamp_file_streaming, stamp_reader_streaming,
 };
 pub use encoding::{EncodingSpec, decode_bytes, detect_encoding, detect_line_ending, encode_text};
 

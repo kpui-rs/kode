@@ -15,6 +15,8 @@ use crate::{
     SearchMatch, SearchQuery, SelectionSet, TextBuffer, UndoTree,
 };
 
+#[path = "tests/dd03_tests.rs"]
+mod dd03_tests;
 #[path = "tests/edit_tests.rs"]
 mod edit_tests;
 #[path = "tests/persistence_tests.rs"]

@@ -52,6 +52,8 @@ pub struct SaveJobResult {
     pub spec: EncodingSpec,
 }
 
+const STREAM_BUF_BYTES: usize = 64 * 1024;
+
 /// Computes a `DiskStamp` directly from raw bytes and an optional mtime.
 #[must_use]
 pub fn stamp_file_bytes(bytes: &[u8], modified_ns: Option<u128>) -> DiskStamp {
@@ -60,6 +62,44 @@ pub fn stamp_file_bytes(bytes: &[u8], modified_ns: Option<u128>) -> DiskStamp {
         modified_ns,
         fnv1a_64: fnv1a_64(bytes),
     }
+}
+
+/// Computes a `DiskStamp` by streaming `path` in fixed 64 KiB chunks without full-file allocation.
+pub fn stamp_file_streaming(path: &Path) -> Result<DiskStamp, SaveReloadError> {
+    let meta = fs::metadata(path)?;
+    let len = meta.len();
+    let modified_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos());
+    let mut file = File::open(path)?;
+    stamp_reader_streaming(&mut file, len, modified_ns)
+}
+
+/// Computes a `DiskStamp` from any reader using a fixed 64 KiB buffer.
+pub fn stamp_reader_streaming(
+    reader: &mut impl Read,
+    len: u64,
+    modified_ns: Option<u128>,
+) -> Result<DiskStamp, SaveReloadError> {
+    let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+    let mut total = 0_u64;
+    let mut buf = vec![0_u8; STREAM_BUF_BYTES].into_boxed_slice();
+    loop {
+        let count = reader.read(&mut buf)?;
+        if count == 0 {
+            break;
+        }
+        hash = fnv1a_update(hash, &buf[..count]);
+        total = total.saturating_add(count as u64);
+    }
+    let _ = len;
+    Ok(DiskStamp {
+        len: total,
+        modified_ns,
+        fnv1a_64: hash,
+    })
 }
 
 /// Saves `text` atomically via sibling temp file, `sync_all()`, and `rename`.
@@ -111,11 +151,6 @@ pub fn check_external_change(
         Err(err) => return Err(err.into()),
     };
     let disk_len = meta.len();
-    let modified_ns = meta
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos());
 
     if disk_len > baseline.len
         && is_append_compatible(current_spec)
@@ -128,14 +163,14 @@ pub fn check_external_change(
         };
     }
 
-    let full_bytes = fs::read(path)?;
-    let now_stamp = stamp_file_bytes(&full_bytes, modified_ns);
+    let now_stamp = stamp_file_streaming(path)?;
     if now_stamp.len == baseline.len && now_stamp.fnv1a_64 == baseline.fnv1a_64 {
         return Ok(ExternalReloadKind::Unchanged);
     }
     if is_dirty {
         return Ok(ExternalReloadKind::ConflictDirty);
     }
+    let full_bytes = fs::read(path)?;
     let (decoded, spec) = decode_bytes(&full_bytes, None)?;
     Ok(ExternalReloadKind::FullReload(decoded, spec))
 }
@@ -150,9 +185,16 @@ fn try_read_appended_tail(
     spec: EncodingSpec,
 ) -> Result<Option<String>, SaveReloadError> {
     let mut file = File::open(path)?;
-    let mut prefix = vec![0_u8; baseline.len as usize];
-    file.read_exact(&mut prefix)?;
-    if fnv1a_64(&prefix) != baseline.fnv1a_64 {
+    let mut remaining = baseline.len;
+    let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+    let mut buf = vec![0_u8; STREAM_BUF_BYTES].into_boxed_slice();
+    while remaining > 0 {
+        let want = remaining.min(STREAM_BUF_BYTES as u64) as usize;
+        file.read_exact(&mut buf[..want])?;
+        hash = fnv1a_update(hash, &buf[..want]);
+        remaining -= want as u64;
+    }
+    if hash != baseline.fnv1a_64 {
         return Ok(None);
     }
     file.seek(SeekFrom::Start(baseline.len))?;
@@ -187,7 +229,10 @@ fn file_modified_ns(path: &Path) -> Option<u128> {
 }
 
 fn fnv1a_64(bytes: &[u8]) -> u64 {
-    let mut hash = 0xCBF2_9CE4_8422_2325_u64;
+    fnv1a_update(0xCBF2_9CE4_8422_2325_u64, bytes)
+}
+
+fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
     for &byte in bytes {
         hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x0100_0000_01B3_u64);

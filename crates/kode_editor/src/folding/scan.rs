@@ -81,6 +81,8 @@ pub(super) fn from_source_with_language(source: &str, language: Option<Language>
         regions,
         visible_runs: Vec::new(),
         display_rows: line_count,
+        revision: 0,
+        sticky_cache: std::sync::OnceLock::new(),
     };
     map.regions
         .sort_by_key(|region| (region.start_line, region.end_line));
