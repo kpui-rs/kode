@@ -127,11 +127,18 @@ pub(crate) fn emit_formatting_page(
                 context.styles.text.muted,
                 &tr("fmt-mgr-col-formatter"),
             );
-            writer.text_styled(
-                node.child(21).child(2),
-                context.styles.text.muted,
-                &tr("fmt-mgr-col-status"),
-            );
+            writer.container(node.child(21).child(2), s.header_group, |writer| {
+                writer.text_styled(
+                    node.child(21).child(3),
+                    context.styles.text.muted,
+                    &tr("fmt-mgr-col-status"),
+                );
+                writer.text_styled(
+                    node.child(21).child(4),
+                    context.styles.text.muted,
+                    &tr("fmt-mgr-col-action"),
+                );
+            });
         });
         writer.container(
             node.child(22),
@@ -200,12 +207,8 @@ fn emit_format_document_row(
     callbacks: &FormattingPageCallbacks,
 ) {
     let s = &context.styles.shell.settings;
-    writer.container(node, s.quota_row, |writer| {
-        writer.text_styled(
-            node.child(1),
-            context.styles.text.muted,
-            &tr("fmt-mgr-doc-hint"),
-        );
+    writer.container(node, s.setting_row, |writer| {
+        writer.text_styled(node.child(1), s.setting_desc, &tr("fmt-mgr-doc-hint"));
         if let Some(action) = callbacks.format_document {
             text_button(
                 writer,

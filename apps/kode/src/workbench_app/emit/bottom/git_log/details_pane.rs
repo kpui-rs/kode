@@ -168,7 +168,7 @@ fn emit_virtual_uncommitted_top(
                 ("count", ArgValue::Int(row.total_files as i64)),
             ],
         );
-        writer.text_styled(node.child(1), context.styles.text.title, &title);
+        writer.text_styled(node.child(1), styles.log_details_subject, &title);
         let summary = tr_args(
             "git-details-vrow-summary",
             &[
@@ -177,7 +177,7 @@ fn emit_virtual_uncommitted_top(
                 ("untracked", ArgValue::Int(row.untracked_count as i64)),
             ],
         );
-        writer.text_styled(node.child(2), context.styles.text.muted, &summary);
+        writer.text_styled(node.child(2), styles.log_details_body, &summary);
         if row.conflict_count > 0 {
             let conflict = tr_args(
                 "git-details-vrow-conflicts",
@@ -204,11 +204,11 @@ fn emit_metadata_top(
         .map_or(0, |d| d.as_secs() as i64);
     let children = find_child_oids(data, details);
     writer.container(node, styles.log_meta_box, |writer| {
-        writer.text_styled(node.child(1), context.styles.text.title, &details.subject);
+        writer.text_styled(node.child(1), styles.log_details_subject, &details.subject);
         let body = details.body.trim();
         if !body.is_empty() {
             let compact = compact_commit_body(body);
-            writer.text_styled(node.child(2), context.styles.text.muted, &compact);
+            writer.text_styled(node.child(2), styles.log_details_body, &compact);
         }
         let commit_refs = data
             .commits
@@ -221,7 +221,7 @@ fn emit_metadata_top(
             emit_winc_ref_badges(writer, context, &summary.visible, &palette, node.child(3));
         }
         let author_row = node.child(4);
-        writer.container(author_row, context.styles.shell.frame.fit_row, |writer| {
+        writer.container(author_row, styles.log_author_row, |writer| {
             emit_author_avatar(
                 writer,
                 author_row.child(1),
@@ -236,8 +236,8 @@ fn emit_metadata_top(
             writer.end();
             writer.text_styled(author_row.child(3), context.styles.text.body, &details.author);
             if !details.author_email.is_empty() {
-                let email = truncate_width(&format!(" {}", details.author_email), 34);
-                writer.text_styled(author_row.child(4), context.styles.text.dim, &email);
+                let email = format!(" {}", details.author_email);
+                writer.text_styled(author_row.child(4), styles.log_author_email, &email);
             }
         });
         let time_row = node.child(5);

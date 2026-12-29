@@ -5,8 +5,8 @@
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, CursorIcon, Edges, Px, Sizing, StyleEntry, StyleId, TransitionSpec,
-    ValueState,
+    AppSetup, ColorVal, CursorIcon, Edges, LayoutStyle, Px, Sizing, StyleEntry, StyleId,
+    TransitionSpec, ValueState,
 };
 use kpui::style::{
     AlignItems, JustifyContent, Overflow, OverflowAxes, PaintOverride, PaintStyle, VariantSet,
@@ -74,12 +74,18 @@ pub(super) fn register_content_for_metrics(
     let desc_px = if metrics.ui_font_px == 13 { fs.sm() } else { Px((f32::from(metrics.ui_font_px) - 1.0).max(10.0)) };
     let setting_desc = intern(
         setup,
-        StyleEntry::new().with_paint(
-            PaintStyle::new()
-                .with_foreground(ColorVal::literal(colors.text_dim))
-                .with_font_size(desc_px)
-                .with_white_space(kpui::types::WhiteSpace::Normal),
-        ),
+        StyleEntry::new()
+            .with_layout(
+                LayoutStyle::new()
+                    .with_width(grow_min_zero())
+                    .with_height(Sizing::FitContent),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_foreground(ColorVal::literal(colors.text_dim))
+                    .with_font_size(desc_px)
+                    .with_white_space(kpui::types::WhiteSpace::Normal),
+            ),
     )?;
     let setting_row_highlighted = highlighted_row_style(setup, colors)?;
     let compact_btn = compact_button_style(setup, colors, false, Sizing::FitContent, metrics.settings_segment_height_px, 12.0)?;
@@ -102,7 +108,7 @@ pub(super) fn register_content_for_metrics(
 
 fn clipped_box(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    layout: kpui::prelude::LayoutStyle,
+    layout: LayoutStyle,
     bg: Color,
     fg: Color,
     font_size: Px,

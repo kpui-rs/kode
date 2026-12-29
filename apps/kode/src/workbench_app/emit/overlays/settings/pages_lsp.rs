@@ -192,7 +192,7 @@ pub(crate) fn emit_lsp_page(
         if !view.master_enabled {
             writer.text_styled(
                 node.child(13),
-                context.styles.text.dim,
+                s.setting_desc,
                 &tr("lsp-mgr-lightweight-note"),
             );
         }
@@ -337,11 +337,32 @@ fn emit_install_banner(
 
 fn emit_table_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let s = &context.styles.shell.settings;
+    let lang_server_hdr = format!(
+        "{} / {}",
+        tr("lsp-mgr-col-language"),
+        tr("lsp-mgr-col-server")
+    );
     writer.container(node, s.quota_row, |writer| {
-        writer.text_styled(node.child(1), context.styles.text.muted, &tr("lsp-mgr-col-language"));
-        writer.text_styled(node.child(2), context.styles.text.muted, &tr("lsp-mgr-col-server"));
-        writer.text_styled(node.child(3), context.styles.text.muted, &tr("lsp-mgr-col-status"));
-        writer.text_styled(node.child(4), context.styles.text.muted, &tr("lsp-mgr-col-action"));
+        writer.text_styled(node.child(1), context.styles.text.muted, &lang_server_hdr);
+        writer.container(node.child(2), s.header_group, |writer| {
+            writer.text_styled(
+                node.child(3),
+                context.styles.text.muted,
+                &tr("lsp-mgr-col-status"),
+            );
+            // Reserve space matching the per-row language toggle switch between Status and Action.
+            writer.begin_container(node.child(5), context.styles.shell.frame.fit_row);
+            if let Some(ov) = crate::workbench_app::input::splitters::layout_override_fixed_w(36.0)
+            {
+                writer.set_layout_override(ov);
+            }
+            writer.end();
+            writer.text_styled(
+                node.child(4),
+                context.styles.text.muted,
+                &tr("lsp-mgr-col-action"),
+            );
+        });
     });
 }
 

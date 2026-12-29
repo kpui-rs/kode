@@ -8,11 +8,11 @@ use kpui::prelude::{
     StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
 };
 use kpui::style::{
-    AlignItems, DisplayMode, Overflow, OverflowAxes, ScrollGutterPolicy,
+    AlignItems, DisplayMode, Overflow, OverflowAxes, ScrollGutterPolicy, TextOverflow,
 };
-use kpui::types::{Color, Corners, StateMask};
+use kpui::types::{Color, Corners, StateMask, WhiteSpace};
 
-use super::super::super::tokens::{self, FONT_STATUS};
+use super::super::super::tokens::{self, FONT_STATUS, FONT_TITLE};
 use super::super::super::{
     card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row,
 };
@@ -43,6 +43,10 @@ pub(super) struct LogStyleGroup {
     pub(super) row: StyleId,
     pub(super) row_selected: StyleId,
     pub(super) meta_box: StyleId,
+    pub(super) details_subject: StyleId,
+    pub(super) details_body: StyleId,
+    pub(super) author_row: StyleId,
+    pub(super) author_email: StyleId,
     pub(super) files_box: StyleId,
     pub(super) lane_colors: [StyleId; 6],
     pub(super) chip: StyleId,
@@ -95,7 +99,45 @@ pub(super) fn register_log_styles(
         .with_overflow(OverflowAxes::all(Overflow::Clip));
     let filter = pad_row(grow(), WINC_HEADER_H, 8.0, 10.0, 6.0);
     let options = pad_col(grow(), Sizing::FitContent, 8.0, 10.0, 4.0, false);
-    let meta = pad_col(grow(), Sizing::FitContent, 8.0, WINC_DETAILS_PAD, 4.0, false);
+    let meta = pad_col(
+        grow_min_zero(),
+        Sizing::FitContent,
+        8.0,
+        WINC_DETAILS_PAD,
+        4.0,
+        false,
+    );
+    let details_subject = register_wrapped_text(setup, colors.text_body, FONT_TITLE)?;
+    let details_body = register_wrapped_text(setup, colors.text_muted, fs.base())?;
+    let author_row = container(
+        setup,
+        row(
+            grow_min_zero(),
+            Sizing::FitContent,
+            no_padding(),
+            AlignItems::Center,
+        )
+        .with_overflow(OverflowAxes::all(Overflow::Clip)),
+        Color::TRANSPARENT,
+        colors.text_body,
+        fs.base(),
+    )?;
+    let author_email = intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                LayoutStyle::new()
+                    .with_width(grow_min_zero())
+                    .with_height(Sizing::FitContent)
+                    .with_overflow(OverflowAxes::all(Overflow::Clip))
+                    .with_text_overflow(TextOverflow::Ellipsis),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_foreground(ColorVal::literal(colors.text_dim))
+                    .with_font_size(fs.sm()),
+            ),
+    )?;
     let files = pad_col(grow(), Sizing::FitContent, 0.0, WINC_DETAILS_PAD, 1.0, false);
     let root_l = row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch);
     Ok(LogStyleGroup {
@@ -119,6 +161,10 @@ pub(super) fn register_log_styles(
         row: interactive_log_row(setup, colors, false)?,
         row_selected: interactive_log_row(setup, colors, true)?,
         meta_box: container(setup, meta, colors.card, colors.text_body, FONT_STATUS)?,
+        details_subject,
+        details_body,
+        author_row,
+        author_email,
         files_box: container(setup, files, colors.card, colors.text_body, FONT_STATUS)?,
         lane_colors,
         chip: chip_style(setup, colors, false)?,
@@ -164,6 +210,29 @@ fn register_lane_colors(
         super::extra_styles::lane_dot_style(setup, colors.syn_num)?,
         super::extra_styles::lane_dot_style(setup, colors.syn_type)?,
     ])
+}
+
+/// Registers a wrapping text style constrained to its parent width so details never clip.
+fn register_wrapped_text(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    foreground: Color,
+    font_size: Px,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                LayoutStyle::new()
+                    .with_width(grow_min_zero())
+                    .with_height(Sizing::FitContent),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_foreground(ColorVal::literal(foreground))
+                    .with_font_size(font_size)
+                    .with_white_space(WhiteSpace::Normal),
+            ),
+    )
 }
 
 fn pad_col(width: Sizing, height: Sizing, v: f32, h: f32, gap: f32, center: bool) -> LayoutStyle {
