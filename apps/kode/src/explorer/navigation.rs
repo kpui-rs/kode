@@ -11,6 +11,22 @@ pub enum ExplorerKey {
     Up,
     /// Moves selection to the next visible row.
     Down,
+    /// Extends multi-selection upward by one visible row (`Shift+Up`).
+    ShiftUp,
+    /// Extends multi-selection downward by one visible row (`Shift+Down`).
+    ShiftDown,
+    /// Jumps selection to the first visible row (`Home`).
+    Home,
+    /// Jumps selection to the last visible row (`End`).
+    End,
+    /// Selects all visible non-root rows (`Ctrl+A`).
+    SelectAll,
+    /// Stages selected roots for copy (`Ctrl+C`).
+    Copy,
+    /// Stages selected roots for cut (`Ctrl+X`).
+    Cut,
+    /// Pastes staged clipboard entries into the active directory (`Ctrl+V`).
+    Paste,
     /// Collapses the selected expanded directory, or jumps to its parent directory.
     Left,
     /// Expands the selected collapsed directory, or enters its first visible child.
@@ -40,6 +56,14 @@ pub enum ExplorerKeyOutcome {
     StartRename(String),
     /// Trash confirmation should open for the returned workspace-relative path.
     RequestTrash(String),
+    /// Batch trash confirmation should open for the deduplicated selected roots.
+    RequestTrashBatch(Vec<String>),
+    /// Selected deduplicated root paths should be copied to the Explorer clipboard.
+    CopyPaths(Vec<String>),
+    /// Selected deduplicated root paths should be cut to the Explorer clipboard.
+    CutPaths(Vec<String>),
+    /// Clipboard entries should be pasted into the returned relative target directory.
+    PasteInto(String),
 }
 
 /// Applies one keyboard navigation event against the current visible row slice.
@@ -80,6 +104,16 @@ pub fn handle_explorer_key(
             controller.select_path(Some(target.clone()));
             Ok(ExplorerKeyOutcome::SelectionChanged(target))
         }
+        ExplorerKey::ShiftUp
+        | ExplorerKey::ShiftDown
+        | ExplorerKey::Home
+        | ExplorerKey::End
+        | ExplorerKey::SelectAll
+        | ExplorerKey::Copy
+        | ExplorerKey::Cut
+        | ExplorerKey::Paste => {
+            Ok(handle_multi_and_clipboard(controller, rows, current_idx, key))
+        }
         ExplorerKey::Right => handle_right(controller, rows, current_idx),
         ExplorerKey::Left => handle_left(controller, rows, current_idx),
         ExplorerKey::Enter => handle_enter(controller, rows, current_idx),
@@ -96,12 +130,90 @@ pub fn handle_explorer_key(
             }
             _ => ExplorerKeyOutcome::Noop,
         }),
-        ExplorerKey::Delete => Ok(match current_idx {
-            Some(idx) if !rows[idx].path.is_empty() => {
-                ExplorerKeyOutcome::RequestTrash(rows[idx].path.clone())
+        ExplorerKey::Delete => {
+            let roots = controller.selection_roots();
+            if roots.len() > 1 {
+                return Ok(ExplorerKeyOutcome::RequestTrashBatch(roots));
             }
-            _ => ExplorerKeyOutcome::Noop,
-        }),
+            Ok(match current_idx {
+                Some(idx) if !rows[idx].path.is_empty() => {
+                    ExplorerKeyOutcome::RequestTrash(rows[idx].path.clone())
+                }
+                _ => ExplorerKeyOutcome::Noop,
+            })
+        }
+    }
+}
+
+/// Handles multi-select range movement, `Ctrl+A`, and `Ctrl+C/X/V` keyboard actions.
+fn handle_multi_and_clipboard(
+    controller: &mut ExplorerController,
+    rows: &[ExplorerRow],
+    current_idx: Option<usize>,
+    key: ExplorerKey,
+) -> ExplorerKeyOutcome {
+    match key {
+        ExplorerKey::ShiftUp => controller
+            .extend_selection_step(rows, -1)
+            .map_or(ExplorerKeyOutcome::Noop, ExplorerKeyOutcome::SelectionChanged),
+        ExplorerKey::ShiftDown => controller
+            .extend_selection_step(rows, 1)
+            .map_or(ExplorerKeyOutcome::Noop, ExplorerKeyOutcome::SelectionChanged),
+        ExplorerKey::Home => {
+            if current_idx == Some(0) && controller.selected_paths().len() <= 1 {
+                return ExplorerKeyOutcome::Noop;
+            }
+            let target = rows[0].path.clone();
+            controller.select_path(Some(target.clone()));
+            ExplorerKeyOutcome::SelectionChanged(target)
+        }
+        ExplorerKey::End => {
+            let last_idx = rows.len() - 1;
+            if current_idx == Some(last_idx) && controller.selected_paths().len() <= 1 {
+                return ExplorerKeyOutcome::Noop;
+            }
+            let target = rows[last_idx].path.clone();
+            controller.select_path(Some(target.clone()));
+            ExplorerKeyOutcome::SelectionChanged(target)
+        }
+        ExplorerKey::SelectAll => {
+            controller.select_all_visible(rows);
+            controller
+                .selected_path()
+                .map_or(ExplorerKeyOutcome::Noop, |p| {
+                    ExplorerKeyOutcome::SelectionChanged(p.to_owned())
+                })
+        }
+        ExplorerKey::Copy => {
+            let roots = controller.selection_roots();
+            if roots.is_empty() {
+                ExplorerKeyOutcome::Noop
+            } else {
+                ExplorerKeyOutcome::CopyPaths(roots)
+            }
+        }
+        ExplorerKey::Cut => {
+            let roots = controller.selection_roots();
+            if roots.is_empty() {
+                ExplorerKeyOutcome::Noop
+            } else {
+                ExplorerKeyOutcome::CutPaths(roots)
+            }
+        }
+        ExplorerKey::Paste => {
+            let dest = current_idx.map_or_else(String::new, |idx| {
+                let row = &rows[idx];
+                if row.has_children {
+                    row.path.clone()
+                } else {
+                    row.path
+                        .rsplit_once('/')
+                        .map_or_else(String::new, |(parent, _)| parent.to_owned())
+                }
+            });
+            ExplorerKeyOutcome::PasteInto(dest)
+        }
+        _ => ExplorerKeyOutcome::Noop,
     }
 }
 

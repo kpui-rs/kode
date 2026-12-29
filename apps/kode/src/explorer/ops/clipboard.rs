@@ -6,6 +6,7 @@ use std::path::Path;
 
 use kode_core::workspace::{FileOpLifecycle, MoveOutcome};
 
+use super::selection_roots::{is_same_or_descendant, next_copy_destination, selection_roots};
 use super::{ExplorerOpError, normalize_non_root_rel};
 
 /// Open-document path rewrite emitted after a rename or move succeeds.
@@ -91,7 +92,7 @@ impl ExplorerClipboard {
     }
 }
 
-/// Executes conflict-checked Copy or Cut paste operations via `FileOpLifecycle`.
+/// Executes Copy (auto-suffix on collision) or Cut (collision-guarded move) via `FileOpLifecycle`.
 pub(super) fn execute_paste(
     file_ops: &FileOpLifecycle,
     mode: ExplorerClipboardMode,
@@ -99,33 +100,44 @@ pub(super) fn execute_paste(
     clean_dest: &str,
 ) -> Result<ExplorerPasteOutcome, ExplorerOpError> {
     let mut outcome = ExplorerPasteOutcome::default();
-    for source in sources {
+    let roots = selection_roots(sources);
+    for source in &roots {
         let file_name = source
             .rsplit('/')
             .next()
             .filter(|name| !name.is_empty())
             .ok_or_else(|| ExplorerOpError::InvalidPath(source.clone()))?;
-        let target = if clean_dest.is_empty() {
-            file_name.to_string()
-        } else {
-            format!("{clean_dest}/{file_name}")
+        let target = match mode {
+            ExplorerClipboardMode::Copy => {
+                if source != clean_dest && is_same_or_descendant(source, clean_dest) {
+                    outcome.conflicts.push(format!(
+                        "cannot copy '{source}' into its own descendant '{clean_dest}'"
+                    ));
+                    continue;
+                }
+                next_copy_destination(file_ops.root(), clean_dest, file_name)
+            }
+            ExplorerClipboardMode::Cut => {
+                let direct = if clean_dest.is_empty() {
+                    file_name.to_string()
+                } else {
+                    format!("{clean_dest}/{file_name}")
+                };
+                if source == &direct || is_same_or_descendant(source, &direct) {
+                    outcome.conflicts.push(format!(
+                        "cannot transfer '{source}' into itself or descendant '{direct}'"
+                    ));
+                    continue;
+                }
+                if std::fs::symlink_metadata(file_ops.root().join(&direct)).is_ok() {
+                    outcome
+                        .conflicts
+                        .push(format!("destination already exists: '{direct}'"));
+                    continue;
+                }
+                direct
+            }
         };
-        if source == &target
-            || target
-                .strip_prefix(source.as_str())
-                .is_some_and(|rest| rest.starts_with('/'))
-        {
-            outcome.conflicts.push(format!(
-                "cannot transfer '{source}' into itself or descendant '{target}'"
-            ));
-            continue;
-        }
-        if std::fs::symlink_metadata(file_ops.root().join(&target)).is_ok() {
-            outcome
-                .conflicts
-                .push(format!("destination already exists: '{target}'"));
-            continue;
-        }
         apply_single_transfer(file_ops, mode, source, target, &mut outcome)?;
     }
     Ok(outcome)

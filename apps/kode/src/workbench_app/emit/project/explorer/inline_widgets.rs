@@ -1,0 +1,181 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Inline Explorer tree widgets (`NameInput`, Speed Search pill, `+ Copy` badge) and UI mirrors.
+
+use std::cell::RefCell;
+
+use kpui::prelude::{NodeKey, SlotWriter};
+use kpui::types::{LayoutOverride, LayoutOverrideFlags};
+
+use crate::theme::metrics::TREE_ROW as ROW_HEIGHT_PX;
+use crate::workbench_app::emit::common::RenderContext;
+
+/// Snapshot of the active inline `NameInput` row for live caret, selection, and error display.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct InlineNameMirror {
+    pub(crate) target_path: String,
+    pub(crate) before: String,
+    pub(crate) selected: String,
+    pub(crate) after: String,
+    pub(crate) error: Option<String>,
+}
+
+/// Transient UI-only mirror populated by Explorer input/drag reducers for read-only emission.
+#[derive(Default)]
+struct ExplorerUiMirror {
+    cut_paths: Vec<String>,
+    drag_copy_active: bool,
+    speed_search_badge: Option<(String, usize, usize)>,
+    inline_name: Option<InlineNameMirror>,
+}
+
+thread_local! {
+    static EXPLORER_UI_MIRROR: RefCell<ExplorerUiMirror> =
+        RefCell::new(ExplorerUiMirror::default());
+}
+
+/// Publishes cut-row dimming paths for the next Explorer emission pass.
+pub(crate) fn set_cut_paths_mirror(paths: Vec<String>) {
+    EXPLORER_UI_MIRROR.with(|cell| cell.borrow_mut().cut_paths = paths);
+}
+
+/// Publishes drag Copy mode flag for the `+ Copy` badge.
+pub(crate) fn set_drag_copy_mirror(active: bool) {
+    EXPLORER_UI_MIRROR.with(|cell| cell.borrow_mut().drag_copy_active = active);
+}
+
+/// Publishes the active Speed Search badge snapshot (`None` hides the badge).
+pub(crate) fn set_speed_search_badge_mirror(badge: Option<(String, usize, usize)>) {
+    EXPLORER_UI_MIRROR.with(|cell| cell.borrow_mut().speed_search_badge = badge);
+}
+
+/// Publishes the active inline `NameInput` cursor, selection, and validation error.
+pub(crate) fn set_inline_name_mirror(mirror: Option<InlineNameMirror>) {
+    EXPLORER_UI_MIRROR.with(|cell| cell.borrow_mut().inline_name = mirror);
+}
+
+/// Checks whether `path` is currently dimmed for an active `Ctrl+X` cut clipboard.
+pub(super) fn is_cut_row(context: &RenderContext<'_>, path: &str) -> bool {
+    context.shell.w6.explorer_clipboard_cut
+        && context.shell.w6.explorer_clipboard_count > 0
+        && EXPLORER_UI_MIRROR.with(|cell| {
+            cell.borrow()
+                .cut_paths
+                .iter()
+                .any(|src| crate::explorer::ops::is_same_or_descendant(src, path))
+        })
+}
+
+/// Returns whether the active drag session is in `Ctrl`/`Alt` Copy mode.
+pub(super) fn is_drag_copy_active() -> bool {
+    EXPLORER_UI_MIRROR.with(|cell| cell.borrow().drag_copy_active)
+}
+
+/// Returns the active Speed Search floating badge `(query, current_idx, total_matches)`.
+pub(super) fn snapshot_speed_search_badge() -> Option<(String, usize, usize)> {
+    EXPLORER_UI_MIRROR.with(|cell| cell.borrow().speed_search_badge.clone())
+}
+
+/// Returns the active inline `NameInput` mirror when targeting `row_path`.
+pub(super) fn snapshot_inline_name(row_path: &str) -> Option<InlineNameMirror> {
+    EXPLORER_UI_MIRROR.with(|cell| {
+        cell.borrow()
+            .inline_name
+            .as_ref()
+            .filter(|m| m.target_path == row_path)
+            .cloned()
+    })
+}
+
+/// Splits an inline rename draft into `(before, selected, after)` fallback parts.
+pub(super) fn split_inline_rename_preview(draft: &str, is_dir: bool) -> (&str, &str, &str) {
+    let (start, end) = crate::explorer::name_input::stem_selection_range(draft, is_dir);
+    (
+        draft.get(..start).unwrap_or(""),
+        draft.get(start..end).unwrap_or(""),
+        draft.get(end..).unwrap_or(""),
+    )
+}
+
+/// Emits the lightweight IDEA-style Speed Search floating pill when active.
+pub(super) fn emit_speed_search_badge(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    query: &str,
+    current_idx: usize,
+    total_matches: usize,
+) {
+    let badge_text = if total_matches == 0 {
+        format!("Search: {query}  (0)")
+    } else {
+        format!("Search: {query}  ({}/{total_matches})", current_idx + 1)
+    };
+    writer.container(node, context.styles.shell.editor.rename_input, |writer| {
+        let style = if total_matches == 0 {
+            context.styles.text.error
+        } else {
+            context.styles.text.body
+        };
+        writer.text_styled(node.child(1), style, &badge_text);
+        super::super::super::common::spacer(writer, context, node.child(2));
+        writer.text_static(node.child(3), context.styles.text.dim, "Esc");
+    });
+}
+
+/// Emits the `+ Copy` badge shown beside a hovered drop folder when `Ctrl`/`Alt` is held.
+pub(super) fn emit_drag_copy_badge(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+) {
+    writer.container(node, context.styles.shell.controls.button, |writer| {
+        writer.text_static(node.child(1), context.styles.text.accent, "+ Copy");
+    });
+}
+
+/// Emits an inline editable `NameInput` inside the tree row (stem selection + caret + error).
+pub(super) fn emit_inline_name_input(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    before: &str,
+    selected: &str,
+    after: &str,
+    error: Option<&str>,
+) {
+    writer.container(node, context.styles.shell.editor.rename_input, |writer| {
+        if !before.is_empty() {
+            writer.text_styled(node.child(1), context.styles.text.body, before);
+        }
+        if !selected.is_empty() {
+            writer.container(
+                node.child(2),
+                context.styles.shell.dock.tree_row_selected,
+                |writer| {
+                    writer.text_styled(node.child(3), context.styles.text.white, selected);
+                },
+            );
+        }
+        // Thin 1.5px caret bar anchored at the end of the selection/cursor.
+        writer.begin_container(node.child(4), context.styles.text.accent);
+        if let Ok(ov) = LayoutOverride::new_checked(
+            1.5,
+            (ROW_HEIGHT_PX - 8.0).max(10.0),
+            0.0,
+            0.0,
+            LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
+        ) {
+            writer.set_layout_override(ov);
+        }
+        writer.end();
+        if !after.is_empty() {
+            writer.text_styled(node.child(5), context.styles.text.body, after);
+        }
+        if let Some(err) = error {
+            super::super::super::common::spacer(writer, context, node.child(6));
+            writer.text_styled(node.child(7), context.styles.text.error, err);
+        }
+    });
+}

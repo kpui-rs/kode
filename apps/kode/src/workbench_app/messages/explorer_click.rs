@@ -79,16 +79,30 @@ pub(super) fn locate_active_file(state: &mut WorkbenchState) -> Result<(), Strin
     Ok(())
 }
 
+/// Modifier semantics for Explorer row clicks (`Click`, `Ctrl+Click`, `Shift+Click`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ExplorerClickMode {
+    Single { directory: bool },
+    Toggle,
+    Range,
+}
+
 /// Selects a row; single-click toggles folders and opens files while keeping tree focus.
 ///
-/// Winc keeps keyboard focus in the tree after opening a file so `F2` rename and arrow-key
-/// browsing keep working, so this does not hand focus to the editor. Folder toggles happen on the
-/// first click of a sequence and are suppressed on the second half of a double-click to avoid a
-/// rapid toggle-then-untoggle.
+/// Delegates to `select_row_with_mode` using plain single-click semantics.
 pub(super) fn select_row(
     state: &mut WorkbenchState,
     id: u64,
     directory: bool,
+) -> Result<(), String> {
+    select_row_with_mode(state, id, ExplorerClickMode::Single { directory })
+}
+
+/// Applies Explorer row selection with `Ctrl+Click` toggle and `Shift+Click` range semantics.
+pub(crate) fn select_row_with_mode(
+    state: &mut WorkbenchState,
+    id: u64,
+    mode: ExplorerClickMode,
 ) -> Result<(), String> {
     let path = state
         .paths
@@ -96,24 +110,44 @@ pub(super) fn select_row(
         .ok()
         .and_then(|paths| paths.get(id).map(str::to_owned))
         .ok_or_else(|| "the requested path is no longer available".to_string())?;
-    let double = state.shell.w6.explorer_click.register(id, Instant::now());
     state.shell.close_popup();
     state.shell.w6.explorer_filter_focused = false;
     state.shell.w6.explorer_tree_focused = true;
     state.shell.active_input = ActiveInput::Editor;
-    super::reduce::with_controller(state, |controller| {
-        controller.select_explorer_path(path);
-        Ok(())
-    })?;
-    if directory {
-        if !double {
-            super::reduce_tools::toggle_directory(state, id)?;
+    match mode {
+        ExplorerClickMode::Toggle => {
+            state.shell.w6.explorer_click.reset();
+            super::reduce::with_controller(state, |controller| {
+                controller.explorer_mut_toggle_select(&path);
+                Ok(())
+            })
         }
-    } else {
-        super::reduce_tools::open_file(state, id)?;
-        super::git_log_lsp::sync_lsp_active_doc(state);
+        ExplorerClickMode::Range => {
+            state.shell.w6.explorer_click.reset();
+            let filter = state.shell.w6.active_explorer_filter().to_owned();
+            super::reduce::with_controller(state, |controller| {
+                let rows = controller.explorer_projected_rows(&filter);
+                controller.explorer_mut_select_range(&rows, &path);
+                Ok(())
+            })
+        }
+        ExplorerClickMode::Single { directory } => {
+            let double = state.shell.w6.explorer_click.register(id, Instant::now());
+            super::reduce::with_controller(state, |controller| {
+                controller.select_explorer_path(path);
+                Ok(())
+            })?;
+            if directory {
+                if !double {
+                    super::reduce_tools::toggle_directory(state, id)?;
+                }
+            } else {
+                super::reduce_tools::open_file(state, id)?;
+                super::git_log_lsp::sync_lsp_active_doc(state);
+            }
+            Ok(())
+        }
     }
-    Ok(())
 }
 
 #[cfg(test)]

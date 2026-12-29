@@ -9,8 +9,19 @@ use kpui::types::{LayoutOverride, LayoutOverrideFlags};
 use super::super::common::{RenderContext, key};
 use crate::theme::metrics::{LEFT_DOCK, TREE_INDENT, TREE_ROW as ROW_HEIGHT_PX};
 
+mod inline_widgets;
 mod label;
 mod row_helpers;
+
+pub(crate) use self::inline_widgets::{
+    InlineNameMirror, set_cut_paths_mirror, set_drag_copy_mirror, set_inline_name_mirror,
+    set_speed_search_badge_mirror,
+};
+use self::inline_widgets::{
+    emit_drag_copy_badge, emit_inline_name_input, emit_speed_search_badge, is_cut_row,
+    is_drag_copy_active, snapshot_inline_name, snapshot_speed_search_badge,
+    split_inline_rename_preview,
+};
 
 pub(crate) use self::label::explorer_row_tooltip_for_width;
 use self::label::{emit_indent_guides, fitted_row_label};
@@ -68,6 +79,9 @@ pub(crate) fn emit_with_context_menu(
     {
         if filter_open {
             emit_inline_filter_bar(writer, context, node.child(20), filter_query, context.view.explorer_total_rows);
+        }
+        if let Some((ref q, idx, total)) = snapshot_speed_search_badge() {
+            emit_speed_search_badge(writer, context, node.child(21), q, idx, total);
         }
         if rows.is_empty() {
             let empty_key = if filter_open && !filter_query.trim().is_empty() {
@@ -240,11 +254,48 @@ fn emit_row(
             writer.end();
         }
         writer.icon_source(row_node.child(3), entry_icon_src, entry_icon_style);
-        writer.text_styled(row_node.child(4), label_style, &label_text);
+        if let Some(mirror) = snapshot_inline_name(&row.path) {
+            emit_inline_name_input(
+                writer,
+                context,
+                row_node.child(4),
+                &mirror.before,
+                &mirror.selected,
+                &mirror.after,
+                mirror.error.as_deref(),
+            );
+        } else if let Some((_, draft)) = context
+            .shell
+            .w6
+            .explorer_rename_prompt
+            .as_ref()
+            .filter(|(target, _)| target == &row.path)
+        {
+            let (before, selected, after) = split_inline_rename_preview(draft, directory);
+            emit_inline_name_input(
+                writer,
+                context,
+                row_node.child(4),
+                before,
+                selected,
+                after,
+                None,
+            );
+        } else {
+            let row_label_style = if is_cut_row(context, &row.path) {
+                context.styles.text.dim
+            } else {
+                label_style
+            };
+            writer.text_styled(row_node.child(4), row_label_style, &label_text);
+        }
         if let Some(path) = root_row_display_path(context, row) {
             writer.text_styled(row_node.child(7), context.styles.text.dim, &path);
         }
         super::super::common::spacer(writer, context, row_node.child(6));
+        if is_drop_hover && is_drag_copy_active() {
+            emit_drag_copy_badge(writer, context, row_node.child(8));
+        }
         emit_row_git_indicator(writer, context, row_node, row);
     });
 }

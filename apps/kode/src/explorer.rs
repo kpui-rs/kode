@@ -11,6 +11,7 @@ mod chain;
 mod compact;
 mod error;
 pub(crate) mod filter;
+pub(crate) mod name_input;
 #[allow(
     dead_code,
     reason = "Integration Owner wires Explorer keyboard nav into input.rs."
@@ -28,6 +29,8 @@ pub(crate) mod ops;
 pub(crate) mod recent;
 mod refresh;
 pub(crate) mod scroll_anchor;
+mod selection;
+pub(crate) mod speed_search;
 pub(crate) mod viewport;
 
 pub use self::compact::{compact_tree_rows, is_dirty_status, propagate_dirty_status};
@@ -95,7 +98,8 @@ pub struct ExplorerController {
     pending: Vec<PendingExpansion>,
     pending_refresh: VecDeque<String>,
     pending_chains: HashSet<String>,
-    selected: Option<String>,
+    selection: selection::ExplorerSelection,
+    speed_search: speed_search::SpeedSearchState,
     pending_locate: Option<String>,
     wake: Option<AsyncWakeHandle>,
     mounted: bool,
@@ -109,7 +113,7 @@ impl std::fmt::Debug for ExplorerController {
         f.debug_struct("ExplorerController")
             .field("mounted", &self.mounted)
             .field("pending_expansions", &self.pending.len())
-            .field("selected", &self.selected)
+            .field("selected", &self.selection.primary())
             .field("workspace", &self.workspace)
             .finish_non_exhaustive()
     }
@@ -126,7 +130,8 @@ impl ExplorerController {
             pending: Vec::new(),
             pending_refresh: VecDeque::new(),
             pending_chains: HashSet::new(),
-            selected: None,
+            selection: selection::ExplorerSelection::default(),
+            speed_search: speed_search::SpeedSearchState::default(),
             pending_locate: None,
             wake: None,
             mounted: true,
@@ -262,7 +267,7 @@ impl ExplorerController {
                     has_children: entry.is_dir(),
                     status: entry.status(),
                     badge: entry.badge_text(),
-                    selected: self.selected.as_deref() == Some(path),
+                    selected: self.selection.contains(path),
                     dirty_descendant: false,
                 })
             })
@@ -306,7 +311,7 @@ impl ExplorerController {
         let normalized = path.replace('\\', "/");
         if self.workspace.entry(&normalized).is_some() {
             self.pending_locate = None;
-            self.selected = Some(normalized.clone());
+            self.selection.select_single(Some(normalized.clone()));
             self.index_gen = self.index_gen.saturating_add(1);
             for dir in chain::load_ancestors(&mut self.workspace, &normalized)? {
                 self.request_expand(dir)?;
@@ -320,7 +325,7 @@ impl ExplorerController {
     /// Returns the currently selected workspace-relative path, if any.
     #[must_use]
     pub fn selected_path(&self) -> Option<&str> {
-        self.selected.as_deref()
+        self.selection.primary()
     }
 
     /// Sets or clears the current Explorer selection without touching the filesystem.
@@ -329,7 +334,7 @@ impl ExplorerController {
         reason = "Integration Owner wires Explorer keyboard nav into input.rs."
     )]
     pub fn select_path(&mut self, path: Option<String>) {
-        self.selected = path;
+        self.selection.select_single(path);
         self.index_gen = self.index_gen.saturating_add(1);
     }
 
@@ -380,7 +385,7 @@ impl ExplorerController {
         };
         if self.workspace.entry(&target).is_some() {
             self.pending_locate = None;
-            self.selected = Some(target.clone());
+            self.selection.select_single(Some(target.clone()));
             for dir in chain::load_ancestors(&mut self.workspace, &target)? {
                 self.request_expand(dir)?;
             }
@@ -454,7 +459,9 @@ impl ExplorerController {
         self.pending_refresh.clear();
         self.pending_chains.clear();
         self.quick_open = QuickOpenIndex::default();
-        (self.selected, self.pending_locate) = (None, None);
+        self.selection.clear();
+        let _ = self.speed_search.clear();
+        self.pending_locate = None;
     }
 
     /// Rebuilds the contiguous quick-open arena from paths already projected in memory.
@@ -474,5 +481,7 @@ impl Drop for ExplorerController {
 
 #[cfg(test)]
 mod d7_acceptance_tests;
+#[cfg(test)]
+mod dd12_tests;
 #[cfg(test)]
 mod tests;

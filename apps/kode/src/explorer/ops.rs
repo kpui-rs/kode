@@ -5,6 +5,7 @@
 mod clipboard;
 mod drag_drop;
 mod menu;
+mod selection_roots;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -31,8 +32,12 @@ pub(crate) use self::menu::{EXPLORER_CONTEXT_MENU, ExplorerMenuAction, ExplorerM
     reason = "Phase 5b Explorer drag-and-drop move state machine wired after Phase 4/5a exit."
 )]
 pub(crate) use self::drag_drop::{
-    DragDropOutcome, DropRejectReason, DropValidation, ExplorerDragState, PlannedDragMove,
+    DRAG_THRESHOLD_PX, DragDropOutcome, DragTickOutcome, DropRejectReason, DropValidation,
+    EXPLORER_DRAG_EXPAND_DELAY, ExplorerDragState, PlannedDragMove,
 };
+#[cfg(test)]
+pub(crate) use self::selection_roots::next_copy_destination;
+pub(crate) use self::selection_roots::{is_same_or_descendant, selection_roots};
 
 /// Active right-click target fenced to the workspace generation that opened it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -334,6 +339,17 @@ impl ExplorerOpsState {
         self.clipboard.stage(mode, paths, self.workspace_gen)
     }
 
+    /// Returns true if `path` is currently staged in the active Cut clipboard.
+    #[must_use]
+    pub(crate) fn is_cut_path(&self, path: &str) -> bool {
+        self.clipboard.mode(self.workspace_gen) == Some(ExplorerClipboardMode::Cut)
+            && self
+                .clipboard
+                .sources(self.workspace_gen)
+                .iter()
+                .any(|src| is_same_or_descendant(src, path))
+    }
+
     /// Returns read-only access to the internal clipboard.
     #[must_use]
     pub(crate) const fn clipboard(&self) -> &ExplorerClipboard {
@@ -452,7 +468,7 @@ pub(super) fn normalize_non_root_rel(raw: &str) -> Result<String, ExplorerOpErro
 }
 
 /// Resolves `relative` beneath `workspace_root` and rejects canonical escape outside the root.
-fn resolve_canonical_contained(
+pub(super) fn resolve_canonical_contained(
     workspace_root: &Path,
     relative: &str,
 ) -> Result<PathBuf, ExplorerOpError> {
