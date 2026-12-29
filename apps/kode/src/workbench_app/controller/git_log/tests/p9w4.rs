@@ -214,45 +214,69 @@ fn graph_pane_steady_state_has_no_load_more_button_and_uses_outlined_ref_pills()
 }
 
 #[test]
-fn bottom_header_active_tab_uses_flat_three_pixel_blue_underline() {
+fn bottom_header_active_tab_uses_flat_three_pixel_accent_underline() {
     let temp = repo_with_history("p9w4-header", 1);
     let mut session = new_session(&temp.dir);
     session
         .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Git))
         .unwrap_or_else(|error| panic!("open Git panel failed: {error}"));
+    let legacy_blue = kpui::types::Color::from_rgba8_unpremultiplied(0x35, 0x74, 0xF0, 0xFF);
     let log_tab = NodeKey::from_str("kode/bottom").child(2).child(3);
-    let style = session
-        .runtime
-        .kernel()
-        .committed_scope_slots(session.scopes.bottom)
-        .and_then(|slots| slots.iter().find(|slot| slot.key == log_tab))
-        .map(|slot| slot.style)
-        .unwrap_or_else(|| panic!("missing active Log subtab"));
-    let theme = session
-        .runtime
-        .state()
-        .unwrap_or_else(|error| panic!("state read failed: {error}"))
-        .0
-        .shell
-        .theme;
-    let palette = if theme == UiTheme::Light {
-        UiTheme::Light.palette()
-    } else {
-        UiTheme::Dark.palette()
-    };
-    let resolved = session
-        .runtime
-        .style_table()
-        .resolve(style, StateMask::NONE, &palette)
-        .unwrap_or_else(|error| panic!("resolve header tab failed: {error}"));
-    assert_eq!(
-        resolved.background(),
-        kpui::types::Color::TRANSPARENT,
-        "active bottom tab must be flat, not a solid blue box"
-    );
-    assert_eq!(resolved.border_widths().bottom, Px(3.0));
-    assert_eq!(
-        resolved.border_color(),
-        kpui::types::Color::from_rgba8_unpremultiplied(0x35, 0x74, 0xF0, 0xFF)
-    );
+
+    for preset_idx in [None, Some(3), Some(5), Some(9), Some(11)] {
+        if let Some(idx) = preset_idx {
+            session
+                .dispatch_message(WorkbenchMsg::SettingsH3(
+                    crate::workbench_app::messages::settings_h3::SettingsH3Action::SetThemePreset(
+                        idx,
+                    )
+                    .encode(),
+                ))
+                .unwrap_or_else(|error| panic!("switch theme preset {idx} failed: {error}"));
+        }
+        let style = session
+            .runtime
+            .kernel()
+            .committed_scope_slots(session.scopes.bottom)
+            .and_then(|slots| slots.iter().find(|slot| slot.key == log_tab))
+            .map(|slot| slot.style)
+            .unwrap_or_else(|| panic!("missing active Log subtab"));
+        let theme = session
+            .runtime
+            .state()
+            .unwrap_or_else(|error| panic!("state read failed: {error}"))
+            .0
+            .shell
+            .theme;
+        let palette = if theme == UiTheme::Light {
+            UiTheme::Light.palette()
+        } else {
+            UiTheme::Dark.palette()
+        };
+        let resolved = session
+            .runtime
+            .style_table()
+            .resolve(style, StateMask::NONE, &palette)
+            .unwrap_or_else(|error| panic!("resolve header tab failed: {error}"));
+        assert_eq!(
+            resolved.background(),
+            kpui::types::Color::TRANSPARENT,
+            "active bottom tab must be flat, not a solid blue box"
+        );
+        assert_eq!(resolved.border_widths().bottom, Px(3.0));
+        let expected_accent = if let Some(idx) = preset_idx {
+            crate::workbench_app::theme::theme_colors_for_preset(
+                crate::theme::KodeThemeId::ALL[idx as usize],
+            )
+            .accent
+        } else {
+            theme.colors().accent
+        };
+        assert_eq!(resolved.border_color(), expected_accent);
+        assert_ne!(
+            resolved.border_color(),
+            legacy_blue,
+            "bottom header tab underline must follow theme.accent instead of hardcoded #3574F0"
+        );
+    }
 }

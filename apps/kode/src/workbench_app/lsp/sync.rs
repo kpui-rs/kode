@@ -200,6 +200,7 @@ pub(super) fn build_diagnostics_fanout(
                     line,
                     column: diag.range().start().character() as u64 + 1,
                     is_error: sev == DiagnosticSeverityKind::Error,
+                    severity: sev,
                     message: diag.message().to_string(),
                 });
             }
@@ -273,11 +274,13 @@ pub(super) fn problem_items(
             continue;
         };
         for diag in diagnostics.into_iter().take(64) {
+            let severity = DiagnosticSeverityKind::from_lsp(diag.severity());
             items.push(ProblemItemView {
                 path: doc.path.clone(),
                 line: diag.range().start().line() as u64 + 1,
                 column: diag.range().start().character() as u64 + 1,
-                is_error: diag.severity() == Some(1),
+                is_error: severity == DiagnosticSeverityKind::Error,
+                severity,
                 message: diag.message().to_string(),
             });
             if items.len() >= 128 {

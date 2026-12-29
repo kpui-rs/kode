@@ -70,6 +70,7 @@ fn diagnostic_basename_matches_subdir_path_and_emits_error_squiggle() {
         line: 9,
         column: 20,
         is_error: true,
+        severity: crate::workbench_app::lsp::sync::DiagnosticSeverityKind::Error,
         message: "mismatched types".to_owned(),
     }];
     let styles = dummy_styles();

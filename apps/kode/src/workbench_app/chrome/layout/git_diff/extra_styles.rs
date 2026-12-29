@@ -130,15 +130,16 @@ pub(super) fn register_visually_hidden_style(
     )
 }
 
-/// Registers flat IDEA bottom header tabs: transparent body with a 3px `#3574F0` underline.
+/// Registers flat bottom header tabs: transparent body with a 3px theme-accent underline.
 pub(super) fn register_header_tab_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
     active: bool,
 ) -> Result<StyleId, RegisterError> {
     let underline = if active { 3.0 } else { 0.0 };
+    // Bind the active underline to theme.accent so every preset stays cohesive with editor tabs.
     let border = if active {
-        Color::from_rgba8_unpremultiplied(0x35, 0x74, 0xF0, 0xFF)
+        colors.accent
     } else {
         Color::TRANSPARENT
     };

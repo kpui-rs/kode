@@ -6,12 +6,13 @@
 
 use std::collections::BTreeMap;
 
-use kpui::prelude::{NodeKey, Route, SemanticRole, SlotWriter};
+use kpui::prelude::{NodeKey, Route, SemanticRole, SlotWriter, StyleId};
 
 use crate::icons::KodeIcon;
 use crate::workbench_app::emit::common::{RenderContext, key};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::lsp::ProblemItemView;
+use crate::workbench_app::lsp::sync::DiagnosticSeverityKind;
 
 /// Scope mode of the Problems panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -53,11 +54,13 @@ impl ProblemsPanelState {
         let needle = self.filter_text.trim().to_ascii_lowercase();
         let mut grouped: BTreeMap<&'a str, Vec<&'a ProblemItemView>> = BTreeMap::new();
         for item in items {
-            if item.is_error && !self.show_errors {
-                continue;
-            }
-            if !item.is_error && !self.show_warnings {
-                continue;
+            match item.severity {
+                DiagnosticSeverityKind::Error if !self.show_errors => continue,
+                DiagnosticSeverityKind::Warning if !self.show_warnings => continue,
+                DiagnosticSeverityKind::Info | DiagnosticSeverityKind::Hint if !self.show_info => {
+                    continue;
+                }
+                _ => {}
             }
             if !needle.is_empty()
                 && !item.message.to_ascii_lowercase().contains(&needle)
@@ -154,11 +157,7 @@ fn emit_problem_row(
     item: &ProblemItemView,
     quick_fix_route: Option<Route<u64>>,
 ) {
-    let sev_style = if item.is_error {
-        context.styles.text.error
-    } else {
-        context.styles.text.warn
-    };
+    let sev_style = severity_style(context, item.severity);
     let single_line = collapse_diagnostic_message(&item.message);
     let line_text = format!(":{}:{}  {single_line}", item.line, item.column);
     // Keep the full relative/normalized path for navigation so subdirectory files jump accurately.
@@ -169,7 +168,7 @@ fn emit_problem_row(
     writer.a11y(SemanticRole::ListItem, &line_text);
     writer.icon_source(
         node.child(1),
-        severity_icon(item.is_error).source(),
+        severity_icon(item.severity).source(),
         sev_style,
     );
     writer.text_styled(node.child(2), context.styles.text.body, &line_text);
@@ -187,19 +186,78 @@ fn emit_problem_row(
     writer.end();
 }
 
-/// Maps diagnostic severity onto the matching crisp vector icon used by the statusbar.
-const fn severity_icon(is_error: bool) -> KodeIcon {
-    if is_error {
-        KodeIcon::ErrorCircle
-    } else {
-        KodeIcon::WarningTriangle
+/// Maps diagnostic severity onto crisp vector icons matching the header count semantics.
+const fn severity_icon(severity: DiagnosticSeverityKind) -> KodeIcon {
+    match severity {
+        DiagnosticSeverityKind::Error => KodeIcon::ErrorCircle,
+        DiagnosticSeverityKind::Warning => KodeIcon::WarningTriangle,
+        DiagnosticSeverityKind::Info | DiagnosticSeverityKind::Hint => KodeIcon::Info,
     }
 }
 
-/// Flattens multi-line LSP diagnostic messages onto one clean line so rows never overflow.
+/// Maps diagnostic severity onto the matching theme foreground style.
+const fn severity_style(
+    context: &RenderContext<'_>,
+    severity: DiagnosticSeverityKind,
+) -> StyleId {
+    match severity {
+        DiagnosticSeverityKind::Error => context.styles.text.error,
+        DiagnosticSeverityKind::Warning => context.styles.text.warn,
+        DiagnosticSeverityKind::Info => context.styles.text.accent,
+        DiagnosticSeverityKind::Hint => context.styles.text.dim,
+    }
+}
+
+/// Minimum byte length before substring containment treats a secondary clause as redundant.
+const DEDUP_CONTAIN_MIN_BYTES: usize = 12;
+
+/// Flattens multi-line LSP diagnostic messages onto one clean line, dropping duplicate or
+/// already-contained secondary clauses so rows never repeat text or overflow.
 fn collapse_diagnostic_message(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len().min(180));
-    for word in raw.split_whitespace() {
+    let mut kept: Vec<String> = Vec::new();
+    let mut kept_lower = String::new();
+    for line in raw.lines() {
+        let mut normalized = String::new();
+        for word in line.split_whitespace() {
+            if !normalized.is_empty() {
+                normalized.push(' ');
+            }
+            normalized.push_str(word);
+        }
+        if normalized.is_empty() {
+            continue;
+        }
+        for (idx, part) in normalized.split("; ").enumerate() {
+            let trimmed = part.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let deduped = collapse_exact_repeat(trimmed);
+            let candidate_lower = deduped.to_ascii_lowercase();
+            let is_duplicate = kept
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(deduped))
+                || (candidate_lower.len() >= DEDUP_CONTAIN_MIN_BYTES
+                    && kept_lower.contains(&candidate_lower));
+            if is_duplicate {
+                continue;
+            }
+            if !kept_lower.is_empty() {
+                kept_lower.push(' ');
+            }
+            kept_lower.push_str(&candidate_lower);
+            if idx > 0
+                && let Some(last) = kept.last_mut()
+            {
+                last.push_str("; ");
+                last.push_str(deduped);
+            } else {
+                kept.push(deduped.to_owned());
+            }
+        }
+    }
+    let mut out = String::with_capacity(kept_lower.len().min(180));
+    for word in kept.iter().flat_map(|s| s.split_whitespace()) {
         if !out.is_empty() {
             out.push(' ');
         }
@@ -212,15 +270,63 @@ fn collapse_diagnostic_message(raw: &str) -> String {
     out
 }
 
+/// Collapses a single-line verbatim double paste (`"msg msg"`) back to `"msg"`.
+fn collapse_exact_repeat(text: &str) -> &str {
+    let bytes = text.as_bytes();
+    if bytes.len() >= 3 && bytes.len() % 2 == 1 {
+        let mid = bytes.len() / 2;
+        if bytes[mid] == b' '
+            && text.is_char_boundary(mid)
+            && text[..mid].eq_ignore_ascii_case(&text[mid + 1..])
+        {
+            return &text[..mid];
+        }
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{collapse_diagnostic_message, split_display_path};
+    use super::{
+        DiagnosticSeverityKind, ProblemsPanelState, collapse_diagnostic_message,
+        split_display_path,
+    };
+    use crate::icons::KodeIcon;
+    use crate::workbench_app::lsp::ProblemItemView;
 
     #[test]
     fn collapses_multiline_diagnostic_message_onto_single_line() {
         let flat = collapse_diagnostic_message("mismatched types\n  expected `i32`, found `&str`");
         assert_eq!(flat, "mismatched types expected `i32`, found `&str`");
         assert!(!flat.contains('\n'));
+    }
+
+    #[test]
+    fn deduplicates_identical_and_contained_secondary_diagnostic_text() {
+        assert_eq!(
+            collapse_diagnostic_message(
+                "expected one of `!`, `(`, found `;`\nexpected one of `!`, `(`, found `;`"
+            ),
+            "expected one of `!`, `(`, found `;`"
+        );
+        assert_eq!(
+            collapse_diagnostic_message(
+                "Syntax Error: expected one of `!`, `(`, found `;`\nexpected one of `!`, `(`"
+            ),
+            "Syntax Error: expected one of `!`, `(`, found `;`"
+        );
+        assert_eq!(
+            collapse_diagnostic_message(
+                "expected one of `!`, `(`; expected one of `!`, `(`"
+            ),
+            "expected one of `!`, `(`"
+        );
+        assert_eq!(
+            collapse_diagnostic_message(
+                "expected one of `!`, `(` expected one of `!`, `(`"
+            ),
+            "expected one of `!`, `(`"
+        );
     }
 
     #[test]
@@ -240,8 +346,67 @@ mod tests {
     }
 
     #[test]
-    fn maps_problem_severity_to_vector_icons() {
-        assert_eq!(super::severity_icon(true), crate::icons::KodeIcon::ErrorCircle);
-        assert_eq!(super::severity_icon(false), crate::icons::KodeIcon::WarningTriangle);
+    fn maps_problem_severity_to_distinct_vector_icons_and_filters_info() {
+        assert_eq!(
+            super::severity_icon(DiagnosticSeverityKind::Error),
+            KodeIcon::ErrorCircle
+        );
+        assert_eq!(
+            super::severity_icon(DiagnosticSeverityKind::Warning),
+            KodeIcon::WarningTriangle
+        );
+        assert_eq!(
+            super::severity_icon(DiagnosticSeverityKind::Info),
+            KodeIcon::Info
+        );
+        assert_eq!(
+            super::severity_icon(DiagnosticSeverityKind::Hint),
+            KodeIcon::Info
+        );
+
+        let items = vec![
+            ProblemItemView {
+                path: "lib.rs".to_owned(),
+                line: 1,
+                column: 1,
+                is_error: true,
+                severity: DiagnosticSeverityKind::Error,
+                message: "err".to_owned(),
+            },
+            ProblemItemView {
+                path: "lib.rs".to_owned(),
+                line: 2,
+                column: 1,
+                is_error: false,
+                severity: DiagnosticSeverityKind::Warning,
+                message: "warn".to_owned(),
+            },
+            ProblemItemView {
+                path: "lib.rs".to_owned(),
+                line: 3,
+                column: 1,
+                is_error: false,
+                severity: DiagnosticSeverityKind::Info,
+                message: "info".to_owned(),
+            },
+            ProblemItemView {
+                path: "lib.rs".to_owned(),
+                line: 4,
+                column: 1,
+                is_error: false,
+                severity: DiagnosticSeverityKind::Hint,
+                message: "hint".to_owned(),
+            },
+        ];
+        let mut state = ProblemsPanelState::new();
+        state.show_warnings = false;
+        let without_warn = state.group_items(&items);
+        let kept: Vec<_> = without_warn["lib.rs"].iter().map(|i| i.message.as_str()).collect();
+        assert_eq!(kept, vec!["err", "info", "hint"]);
+
+        state.show_info = false;
+        let errors_only = state.group_items(&items);
+        assert_eq!(errors_only["lib.rs"].len(), 1);
+        assert_eq!(errors_only["lib.rs"][0].message, "err");
     }
 }

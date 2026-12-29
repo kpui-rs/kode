@@ -158,6 +158,11 @@ fn problems_panel_renders_past_16_items_and_filters() {
             column: 1,
             message: format!("diag-{idx}"),
             is_error: idx % 3 == 0,
+            severity: if idx % 3 == 0 {
+                crate::workbench_app::lsp::sync::DiagnosticSeverityKind::Error
+            } else {
+                crate::workbench_app::lsp::sync::DiagnosticSeverityKind::Warning
+            },
         });
     }
     let mut state = ProblemsPanelState::new();

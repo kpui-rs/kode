@@ -72,6 +72,7 @@ pub(crate) struct ProblemItemView {
     pub(crate) line: u64,
     pub(crate) column: u64,
     pub(crate) is_error: bool,
+    pub(crate) severity: sync::DiagnosticSeverityKind,
     pub(crate) message: String,
 }
 

@@ -348,6 +348,7 @@ fn rename_threshold_caret_flip_snippet_and_problems_filter() {
             line: 1,
             column: 1,
             is_error: true,
+            severity: DiagnosticSeverityKind::Error,
             message: "expected u32".to_owned(),
         },
         ProblemItemView {
@@ -355,6 +356,7 @@ fn rename_threshold_caret_flip_snippet_and_problems_filter() {
             line: 2,
             column: 1,
             is_error: false,
+            severity: DiagnosticSeverityKind::Warning,
             message: "unused import".to_owned(),
         },
     ];
