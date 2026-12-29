@@ -123,6 +123,9 @@ pub(super) fn build_chain_text_spans(
 }
 
 /// Emits an Explorer row label, dimming separators and non-leaf segments on compact folder chains.
+///
+/// Uses `explorer_git_ignored` (`base` size) for dimmed `/` and `…` spans so every glyph in the
+/// chain sits on the exact same font size and vertical baseline as clean filenames.
 pub(super) fn emit_row_label(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -134,7 +137,7 @@ pub(super) fn emit_row_label(
         text,
         leaf_style,
         context.styles.text.muted,
-        context.styles.text.dim,
+        context.styles.text.explorer_git_ignored,
     );
     if spans.is_empty() {
         writer.text_styled(node, leaf_style, text);

@@ -65,6 +65,139 @@ fn measure_alpha_bounds(alpha: &[u8], side: u32, alpha_min: u8) -> (f32, f32, f3
     (w, h, cx, cy)
 }
 
+/// Returns `(min_x, min_y, max_x, max_y, w, h, cx, cy, coverage)` in `16x16` logical units.
+fn measure_alpha_rect(alpha: &[u8], side: u32, alpha_min: u8) -> [f32; 9] {
+    let mut min_x = side;
+    let mut min_y = side;
+    let mut max_x = 0_u32;
+    let mut max_y = 0_u32;
+    let mut lit = 0_u32;
+    for y in 0..side {
+        for x in 0..side {
+            if alpha[(y * side + x) as usize] > alpha_min {
+                lit += 1;
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+            }
+        }
+    }
+    assert!(lit > 0, "monochrome icon rasterized with zero visible pixels");
+    let scale = 16.0 / side as f32;
+    let w = (max_x - min_x + 1) as f32 * scale;
+    let h = (max_y - min_y + 1) as f32 * scale;
+    let cx = (min_x as f32 + max_x as f32 + 1.0) * 0.5 * scale;
+    let cy = (min_y as f32 + max_y as f32 + 1.0) * 0.5 * scale;
+    let cov = lit as f32 / (side * side) as f32;
+    [
+        min_x as f32 * scale,
+        min_y as f32 * scale,
+        (max_x + 1) as f32 * scale,
+        (max_y + 1) as f32 * scale,
+        w,
+        h,
+        cx,
+        cy,
+        cov,
+    ]
+}
+
+/// Returns whether a `KodeIcon` is intentionally a thin or compact micro-glyph.
+const fn is_micro_glyph(icon: KodeIcon) -> bool {
+    matches!(
+        icon,
+        KodeIcon::ChevronUp
+            | KodeIcon::ChevronDown
+            | KodeIcon::ChevronLeft
+            | KodeIcon::ChevronRight
+            | KodeIcon::Minus
+            | KodeIcon::WindowMinimize
+            | KodeIcon::MoreHorizontal
+            | KodeIcon::MoreVertical
+            | KodeIcon::Breakpoint
+    )
+}
+
+/// Enforces uniform, centered optical bounds across all non-micro icons in `KodeIcon::ALL`.
+///
+/// Prevents regressions where a tool-window stripe or Git icon renders noticeably smaller
+/// or off-center beside its `16x16` neighbors.
+#[test]
+fn all_ui_icons_have_uniform_optical_bounds() {
+    let source = KodeAssetSource;
+    let side = 32_u16;
+    let mut failures = Vec::new();
+    for icon in KodeIcon::ALL {
+        let data = source
+            .resolve_icon(icon.asset_key())
+            .unwrap_or_else(|| panic!("missing {icon:?}"));
+        let refs: Vec<&str> = data.paths().iter().map(String::as_str).collect();
+        let alpha = rasterize_svg_icon(&refs, data.viewbox(), data.stroke_width(), side)
+            .unwrap_or_else(|error| panic!("{icon:?} raster failed: {error}"));
+        let m = measure_alpha_rect(&alpha, u32::from(side), 24);
+        let (w, h, cx, cy) = (m[4], m[5], m[6], m[7]);
+        let (major, minor) = (w.max(h), w.min(h));
+        if is_micro_glyph(icon) {
+            if !(8.0..=15.0).contains(&major) || (cx - 8.0).abs() > 1.2 || (cy - 8.0).abs() > 1.2 {
+                failures.push(format!("{icon:?} (micro): w={w:.2} h={h:.2} cx={cx:.2} cy={cy:.2}"));
+            }
+            continue;
+        }
+        if !(10.0..=15.0).contains(&major)
+            || minor < 9.5
+            || (cx - 8.0).abs() > 1.1
+            || (cy - 8.0).abs() > 1.1
+        {
+            failures.push(format!("{icon:?}: w={w:.2} h={h:.2} cx={cx:.2} cy={cy:.2}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "UI icon optical bounds out of balance:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Ensures left and right tool-window stripe icons share matching height, span, and centering.
+#[test]
+fn stripe_and_git_icons_share_uniform_optical_footprint() {
+    let source = KodeAssetSource;
+    let side = 32_u16;
+    let icons = [
+        KodeIcon::Project,
+        KodeIcon::GitCommit,
+        KodeIcon::Search,
+        KodeIcon::GitBranch,
+        KodeIcon::Terminal,
+        KodeIcon::Problems,
+        KodeIcon::Outline,
+        KodeIcon::Notifications,
+        KodeIcon::GitLog,
+        KodeIcon::GitPull,
+        KodeIcon::GitPush,
+    ];
+    let mut failures = Vec::new();
+    for icon in icons {
+        let data = source
+            .resolve_icon(icon.asset_key())
+            .unwrap_or_else(|| panic!("missing {icon:?}"));
+        let refs: Vec<&str> = data.paths().iter().map(String::as_str).collect();
+        let alpha = rasterize_svg_icon(&refs, data.viewbox(), data.stroke_width(), side)
+            .unwrap_or_else(|error| panic!("{icon:?} raster failed: {error}"));
+        let m = measure_alpha_rect(&alpha, u32::from(side), 24);
+        let (w, h, cx, cy) = (m[4], m[5], m[6], m[7]);
+        if w < 12.0 || h < 10.0 || w > 14.5 || h > 14.5 || (cx - 8.0).abs() > 1.0 || (cy - 8.0).abs() > 1.05 {
+            failures.push(format!("{icon:?}: w={w:.2} h={h:.2} cx={cx:.2} cy={cy:.2}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "stripe/git icons optically unbalanced:\n{}",
+        failures.join("\n")
+    );
+}
+
 /// Verifies all 62 Seti file and folder icons sit inside balanced centered optical bounds.
 #[test]
 fn all_file_and_folder_icons_have_uniform_optical_bounds() {

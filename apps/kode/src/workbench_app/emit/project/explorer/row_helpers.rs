@@ -225,17 +225,26 @@ pub(super) fn is_dimmed_filename(label: &str) -> bool {
     label.eq_ignore_ascii_case(".gitignore")
 }
 
-/// Applies dimmed styling for `.gitignore` / ignored files and Git status tints for changes.
+/// Applies `base`-sized dimmed styling for `.gitignore` / ignored files and Git status tints.
+///
+/// Using the dedicated `explorer_git_*` styles prevents filenames from shrinking to the `xs`/`sm`
+/// font sizes reserved for compact trailing `M`/`U` badges and secondary metadata.
 pub(super) fn file_label_style(
     context: &RenderContext<'_>,
     label: &str,
     status: GitFileStatus,
 ) -> StyleId {
+    let text = &context.styles.text;
     if is_dimmed_filename(label) || status == GitFileStatus::Ignored {
-        return context.styles.text.dim;
+        return text.explorer_git_ignored;
     }
     match status {
-        GitFileStatus::Clean => context.styles.text.body,
-        _ => git_style(context, status),
+        GitFileStatus::Clean => text.body,
+        GitFileStatus::Added => text.explorer_git_added,
+        GitFileStatus::Modified => text.explorer_git_modified,
+        GitFileStatus::Deleted => text.explorer_git_deleted,
+        GitFileStatus::Untracked => text.explorer_git_untracked,
+        GitFileStatus::Ignored => text.explorer_git_ignored,
+        GitFileStatus::Conflict => text.explorer_git_conflict,
     }
 }
