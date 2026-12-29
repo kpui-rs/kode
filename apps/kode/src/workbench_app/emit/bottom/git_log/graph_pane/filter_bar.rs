@@ -1,101 +1,91 @@
 // @author kongweiguang
 
-//! Git Log filter bar: search box, regex/case toggles, 4 dropdown chips, and tabular hit count.
+//! 1:1 Winc aligned `36px` Git Log filter bar: search box, 4 dropdown pills, clear, and commit count.
 
-use crate::icons::KodeIcon;
 use kpui::prelude::{NodeKey, SlotWriter};
 
-use super::super::super::super::common::{RenderContext, command_action, g3_action, icon_button};
+use super::super::super::super::common::{RenderContext, command_action, g3_action, spacer};
+use super::super::LOG_HEADER_HEIGHT_PX;
 use super::super::graph_lanes_ui::truncate_width;
-use super::super::popups::GitLogW9Routes;
 use super::super::log_models::GitLogFilterDropdown;
+use super::super::popups::GitLogW9Routes;
+use super::super::winc_icons::{apply_fixed_h, apply_fixed_w};
+use super::super::winc_palette::format_commit_count;
+use crate::icons::KodeIcon;
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::{Command, G3Command};
 
-/// Emits the Git Log filter bar with `.*`, `Cc`, 4 dropdowns, and loaded match count.
+/// Winc search box responsive bounds matching `SEARCH_MIN..=SEARCH_MAX` in `parts.rs`.
+const SEARCH_MIN_PX: f32 = 120.0;
+const SEARCH_MAX_PX: f32 = 220.0;
+const SEARCH_ROOMY_PX: f32 = 760.0;
+const SEARCH_SPAN_PX: f32 = 240.0;
+
+/// Computes responsive Winc search box width (`120..=220px`) for `list_header_w`.
+pub(super) fn search_width_px(list_header_w: f32) -> f32 {
+    let t = ((list_header_w - (SEARCH_ROOMY_PX - SEARCH_SPAN_PX)) / SEARCH_SPAN_PX).clamp(0.0, 1.0);
+    (SEARCH_MIN_PX + (SEARCH_MAX_PX - SEARCH_MIN_PX) * t).round()
+}
+
+/// Emits Winc's `36px` list header bar: `[Search] [Branch ▾] [Author ▾] [Date ▾] [Path ▾] [Clear] ... [N commits]`.
 pub(super) fn emit_filter_bar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     routes: GitLogW9Routes,
+    list_header_w: f32,
 ) {
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
     let filter = &data.filter;
-    writer.container(node, styles.log_filter_bar, |writer| {
-        // Use `dock.input` (`grow()` width, text cursor, hover/focus border) so the search box stays wide.
-        let query_node = node.child(2);
-        writer.begin_container(query_node, context.styles.shell.dock.input);
-        writer.on_click(command_action(context, Command::FocusGitLogFilter));
-        writer.icon_source(
+    writer.begin_container(node, styles.log_filter_bar);
+    apply_fixed_h(writer, LOG_HEADER_HEIGHT_PX);
+
+    let search_w = search_width_px(list_header_w).min((list_header_w - 180.0).max(SEARCH_MIN_PX));
+    let query_node = node.child(2);
+    writer.begin_container(query_node, context.styles.shell.dock.input);
+    apply_fixed_w(writer, search_w);
+    writer.on_click(command_action(context, Command::FocusGitLogFilter));
+    writer.icon_source(
         query_node.child(1),
         KodeIcon::Search.source(),
         context.styles.text.muted,
     );
-        let live_query = if !context.shell.w6.git_log_query.is_empty() {
-            context.shell.w6.git_log_query.as_str()
-        } else {
-            filter.query.as_str()
-        };
-        let clipped: String = live_query.chars().take(120).collect();
-        let placeholder = tr("git-filter-query-hint");
-        let (query_label, query_style) = if live_query.trim().is_empty() {
-            (placeholder.as_str(), context.styles.text.dim)
-        } else {
-            (clipped.as_str(), context.styles.text.body)
-        };
-        writer.text_styled(query_node.child(2), query_style, query_label);
+    let live_query = if !context.shell.w6.git_log_query.is_empty() {
+        context.shell.w6.git_log_query.as_str()
+    } else {
+        filter.query.as_str()
+    };
+    let clipped: String = live_query.chars().take(120).collect();
+    let placeholder = tr("git-filter-query-hint");
+    let (query_label, query_style) = if live_query.trim().is_empty() {
+        (placeholder.as_str(), context.styles.text.dim)
+    } else {
+        (clipped.as_str(), context.styles.text.body)
+    };
+    writer.text_styled(query_node.child(2), query_style, query_label);
+    writer.end();
+
+    let compact = list_header_w < 540.0;
+    emit_filter_dropdown_chips(writer, context, node, routes, compact);
+
+    if data.active_filter_count > 0 {
+        let clear = node.child(9);
+        writer.begin_container(clear, styles.log_chip);
+        writer.on_click(g3_action(context, G3Command::GitLogClearFilters));
+        writer.text_styled(clear.child(1), context.styles.text.accent, "Clear filter");
         writer.end();
-        chip_toggle(
-            writer,
-            context,
-            node.child(3),
-            ".*",
-            filter.regex,
-            G3Command::GitLogToggleRegex,
-        );
-        chip_toggle(
-            writer,
-            context,
-            node.child(4),
-            "Cc",
-            filter.case_sensitive,
-            G3Command::GitLogToggleCase,
-        );
-        emit_filter_dropdown_chips(writer, context, node, routes);
-        if data.active_filter_count > 0 {
-            icon_button(
-                writer,
-                node.child(9),
-                styles.diff_icon_btn,
-                KodeIcon::Trash,
-                context.styles.text.accent,
-                g3_action(context, G3Command::GitLogClearFilters),
-            );
-        }
-        icon_button(
-            writer,
-            node.child(10),
-            styles.diff_icon_btn,
-            KodeIcon::Refresh,
-            context.styles.text.muted,
-            g3_action(context, G3Command::GitLogRefresh),
-        );
-        icon_button(
-            writer,
-            node.child(11),
-            styles.diff_icon_btn,
-            KodeIcon::Locate,
-            context.styles.text.muted,
-            g3_action(context, G3Command::GitLogLocateHead),
-        );
-        let total_label = if data.has_more {
-            format!("{}+", data.commits.len())
-        } else {
-            format!("{}", data.commits.len())
-        };
-        writer.text_styled(node.child(12), context.styles.text.dim, &total_label);
-    });
+    }
+
+    spacer(writer, context, node.child(10));
+
+    let count_text = if data.loading && data.commits.is_empty() {
+        "Loading…".to_owned()
+    } else {
+        format_commit_count(data.commits.len(), data.has_more)
+    };
+    writer.text_styled(node.child(12), context.styles.text.dim, &count_text);
+    writer.end();
 }
 
 fn emit_filter_dropdown_chips(
@@ -103,103 +93,73 @@ fn emit_filter_dropdown_chips(
     context: &RenderContext<'_>,
     node: NodeKey,
     routes: GitLogW9Routes,
+    compact: bool,
 ) {
     let data = &context.view.git_log;
     let filter = &data.filter;
-    let branch_lbl = tr("git-filter-branch");
-    dropdown_chip(
-        writer,
-        context,
-        node.child(5),
-        filter.branch.as_deref().unwrap_or(&branch_lbl),
-        filter.branch.is_some() || data.active_dropdown == GitLogFilterDropdown::Branch,
-        GitLogFilterDropdown::Branch,
-        routes,
-    );
-    let user_lbl = tr("git-filter-user");
-    dropdown_chip(
-        writer,
-        context,
-        node.child(6),
-        filter.author.as_deref().unwrap_or(&user_lbl),
-        filter.author.is_some() || data.active_dropdown == GitLogFilterDropdown::Author,
-        GitLogFilterDropdown::Author,
-        routes,
-    );
-    let date_lbl = tr("git-filter-date");
-    dropdown_chip(
-        writer,
-        context,
-        node.child(7),
-        filter.date_from.as_deref().unwrap_or(&date_lbl),
-        filter.date_from.is_some() || data.active_dropdown == GitLogFilterDropdown::Date,
-        GitLogFilterDropdown::Date,
-        routes,
-    );
-    let path_lbl = tr("git-filter-path");
-    dropdown_chip(
-        writer,
-        context,
-        node.child(8),
-        filter.path.as_deref().unwrap_or(&path_lbl),
-        filter.path.is_some() || data.active_dropdown == GitLogFilterDropdown::Path,
-        GitLogFilterDropdown::Path,
-        routes,
-    );
+    let items = [
+        (5_u64, tr("git-filter-branch"), filter.branch.as_deref(), GitLogFilterDropdown::Branch),
+        (6, tr("git-filter-author"), filter.author.as_deref(), GitLogFilterDropdown::Author),
+        (7, tr("git-filter-date"), filter.date_from.as_deref(), GitLogFilterDropdown::Date),
+        (8, tr("git-filter-path"), filter.path.as_deref(), GitLogFilterDropdown::Path),
+    ];
+    for (child_id, name, value, dropdown) in items {
+        let active = value.is_some() || data.active_dropdown == dropdown;
+        dropdown_chip(
+            writer,
+            context,
+            node.child(child_id),
+            FilterChipProps {
+                name: &name,
+                value,
+                active,
+                dropdown,
+                compact,
+            },
+            routes,
+        );
+    }
+}
+
+struct FilterChipProps<'a> {
+    name: &'a str,
+    value: Option<&'a str>,
+    active: bool,
+    dropdown: GitLogFilterDropdown,
+    compact: bool,
 }
 
 fn dropdown_chip(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    label: &str,
-    active: bool,
-    dropdown: GitLogFilterDropdown,
+    props: FilterChipProps<'_>,
     routes: GitLogW9Routes,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let short = format!("{} ▾", truncate_width(label, 10));
+    let label = if props.compact {
+        format!("{} \u{25be}", props.name)
+    } else if let Some(val) = props.value {
+        format!("{} {} \u{25be}", props.name, truncate_width(val, 12))
+    } else {
+        format!("{} All \u{25be}", props.name)
+    };
     writer.begin_container(
         node,
-        if active {
+        if props.active {
             styles.log_chip_active
         } else {
             styles.log_chip
         },
     );
     if let Some(route) = routes.toggle_dropdown {
-        writer.on_click(route.bind(dropdown.raw()));
+        writer.on_click(route.bind(props.dropdown.raw()));
     }
-    let fg = if active {
+    let fg = if props.active {
         context.styles.text.accent
     } else {
         context.styles.text.muted
     };
-    writer.text_styled(node.child(1), fg, &short);
-    writer.end();
-}
-
-fn chip_toggle(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    label: &str,
-    active: bool,
-    command: G3Command,
-) {
-    let styles = &context.styles.shell.git_diff;
-    let style = if active {
-        styles.log_chip_active
-    } else {
-        styles.log_chip
-    };
-    let fg = if active {
-        context.styles.text.accent
-    } else {
-        context.styles.text.muted
-    };
-    writer.begin_container(node, style);
-    writer.on_click(g3_action(context, command));
-    writer.text_styled(node.child(1), fg, label);
+    writer.text_styled(node.child(1), fg, &label);
     writer.end();
 }

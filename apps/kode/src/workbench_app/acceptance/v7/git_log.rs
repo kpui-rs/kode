@@ -72,11 +72,13 @@ fn git_log_bottom_panel_renders_three_panes_and_eight_icon_rail() {
     assert!(!root.is_empty(), "3-pane Git Log root must be emitted");
 
     let rail = subtree(&session, key("kode/git_log/root").child(1));
-    let rail_icons = icon_sources(&session, &rail);
+    let rail_buttons = rail
+        .iter()
+        .filter(|slot| slot.binding != kpui::prelude::Slot::NONE_INDEX)
+        .count();
     assert_eq!(
-        rail_icons.len(),
-        8,
-        "far-left 28px vertical rail must contain exactly 8 icons"
+        rail_buttons, 10,
+        "far-left 34px Winc vertical rail must render exactly 10 action buttons, found {rail_buttons}"
     );
 
     let all_text = texts(&session, &root);
@@ -86,15 +88,26 @@ fn git_log_bottom_panel_renders_three_panes_and_eight_icon_rail() {
     );
     let refs_prefix = refs_tpl.split("__N__").next().unwrap_or("");
     assert!(all_text.iter().any(|t| t.starts_with(refs_prefix)));
-    assert!(all_text.iter().any(|t| t == ".*"));
-    assert!(all_text.iter().any(|t| t == "Cc"));
+    assert!(!all_text.iter().any(|t| t == ".*"), "non-Winc .* chip must be removed");
+    assert!(!all_text.iter().any(|t| t == "Cc"), "non-Winc Cc chip must be removed");
+    assert!(!all_text.iter().any(|t| t.contains("HEAD (Current Branch)")), "HEAD section must be removed");
     assert!(all_text.iter().any(|t| t.contains("add diff_sample.rs")));
-    let files_tpl = crate::workbench_app::i18n::tr_args(
-        "git-details-files-changed",
-        &[("count", kode_core::i18n::ArgValue::Str("__N__"))],
+    assert!(
+        all_text.iter().any(|t| t.contains("file changed") || t.contains("files changed")),
+        "details pane must render Winc changed-files header"
     );
-    let files_suffix = files_tpl.split("__N__").nth(1).unwrap_or("");
-    assert!(all_text.iter().any(|t| t.contains(files_suffix)));
+    assert!(
+        all_text.iter().any(|t| t == "Click") && all_text.iter().any(|t| t == "Open diff"),
+        "details pane must render Winc 30px shortcut footer"
+    );
+
+    session
+        .dispatch_message(WorkbenchMsg::G3(G3Command::GitLogToggleDetails))
+        .unwrap_or_else(|error| panic!("GitLogToggleDetails failed: {error}"));
+    assert!(subtree(&session, key("kode/git_log/root").child(7)).is_empty());
+    session
+        .dispatch_message(WorkbenchMsg::G3(G3Command::GitLogToggleDetails))
+        .unwrap_or_else(|error| panic!("GitLogToggleDetails restore failed: {error}"));
 
     session
         .dispatch_message(WorkbenchMsg::GitConsole)

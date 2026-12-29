@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Registered layout and paint styles for the 3-pane bottom Git Log panel.
+//! Registered layout and paint styles for the 1:1 Winc bottom Git Log panel.
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
@@ -8,18 +8,26 @@ use kpui::prelude::{
     StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
 };
 use kpui::style::{
-    AlignItems, DisplayMode, JustifyContent, Overflow, OverflowAxes, ScrollGutterPolicy,
+    AlignItems, DisplayMode, Overflow, OverflowAxes, ScrollGutterPolicy,
 };
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::super::tokens::{self, CONTROL_GAP, FONT_STATUS};
+use super::super::super::tokens::{self, FONT_STATUS};
 use super::super::super::{
     card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row,
 };
-use super::{pad_row, tint};
+use super::pad_row;
 use crate::workbench_app::emit::bottom::git_log::GIT_LOG_COMMIT_ROW_HEIGHT_PX;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
+
+/// Winc fixed widths and heights shared across the 3-segment header and rail.
+const WINC_RAIL_W: f32 = 34.0;
+const WINC_HEADER_H: f32 = 36.0;
+const WINC_BRANCHES_W: f32 = 200.0;
+const WINC_DETAILS_W: f32 = 340.0;
+const WINC_RADIUS_ROW: f32 = 6.0;
+const WINC_DETAILS_PAD: f32 = 18.0;
 
 /// Grouped style handles for the 3-pane Git Log panel.
 pub(super) struct LogStyleGroup {
@@ -34,9 +42,6 @@ pub(super) struct LogStyleGroup {
     pub(super) row_selected: StyleId,
     pub(super) meta_box: StyleId,
     pub(super) files_box: StyleId,
-    pub(super) stat_add: StyleId,
-    pub(super) stat_del: StyleId,
-    pub(super) stat_empty: StyleId,
     pub(super) lane_colors: [StyleId; 6],
     pub(super) chip: StyleId,
     pub(super) chip_active: StyleId,
@@ -46,10 +51,9 @@ pub(super) struct LogStyleGroup {
     pub(super) ref_pill_remote: StyleId,
     pub(super) ref_pill_tag: StyleId,
     pub(super) ref_pill_overflow: StyleId,
-    pub(super) status_badge: StyleId,
 }
 
-/// Registers every Git Log style token for the active Dark or Light palette.
+/// Registers every Winc-proportioned Git Log style token for the active Dark or Light palette.
 #[allow(
     clippy::too_many_lines,
     reason = "Single flat table registering all Git Log style handles"
@@ -61,8 +65,8 @@ pub(super) fn register_log_styles(
     let rad = tokens::radii();
     let fs = tokens::font_scale();
     let lane_colors = register_lane_colors(setup, colors)?;
-    let rail = pad_col(fixed(28.0), grow_min_zero(), 4.0, 0.0, 2.0, true);
-    let refs = pad_col(fixed(164.0), grow_min_zero(), 4.0, 6.0, 2.0, false);
+    let rail = pad_col(fixed(WINC_RAIL_W), grow_min_zero(), 6.0, 0.0, 4.0, true);
+    let refs = pad_col(fixed(WINC_BRANCHES_W), grow_min_zero(), 0.0, 0.0, 0.0, false);
     let center = column(
         grow_min_zero(),
         grow_min_zero(),
@@ -70,29 +74,26 @@ pub(super) fn register_log_styles(
         AlignItems::Stretch,
     );
     let details = column(
-        fixed(300.0),
+        fixed(WINC_DETAILS_W),
         grow_min_zero(),
         no_padding(),
         AlignItems::Stretch,
     );
-    let filter = pad_row(grow(), 28.0, 6.0, 6.0, 4.0);
-    let options = pad_col(grow(), Sizing::FitContent, 6.0, 8.0, 4.0, false);
-    let meta = pad_col(grow(), Sizing::FitContent, 4.0, 8.0, 2.0, false);
-    let files = pad_col(grow(), grow_min_zero(), 4.0, 6.0, 1.0, false)
+    let filter = pad_row(grow(), WINC_HEADER_H, 8.0, 10.0, 6.0);
+    let options = pad_col(grow(), Sizing::FitContent, 8.0, 10.0, 4.0, false);
+    let meta = pad_col(grow(), Sizing::FitContent, 10.0, WINC_DETAILS_PAD, 5.0, false);
+    let files = pad_col(grow(), grow_min_zero(), 0.0, WINC_DETAILS_PAD, 1.0, false)
         .with_display(DisplayMode::Scroll)
         .with_scroll_gutter(ScrollGutterPolicy::Overlay)
         .with_overflow(OverflowAxes::all(Overflow::Clip));
     let root_l = row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch);
-    let badge_l =
-        pad_row(fixed(18.0), 18.0, 2.0, 2.0, 0.0).with_justify_content(JustifyContent::Center);
-    let pill_fill = super::extra_styles::pill_fill(colors);
     Ok(LogStyleGroup {
-        root: container(setup, root_l, colors.dock, colors.text_body, fs.sm())?,
+        root: container(setup, root_l, colors.card, colors.text_body, fs.sm())?,
         rail: container(setup, rail, colors.card, colors.text_muted, fs.sm())?,
-        refs_pane: container(setup, refs, colors.dock, colors.text_body, fs.sm())?,
+        refs_pane: container(setup, refs, colors.card, colors.text_body, fs.sm())?,
         center_pane: container(setup, center, colors.card, colors.text_body, fs.sm())?,
-        details_pane: container(setup, details, colors.dock, colors.text_body, fs.sm())?,
-        filter_bar: container(setup, filter, colors.dock, colors.text_muted, FONT_STATUS)?,
+        details_pane: container(setup, details, colors.card, colors.text_body, fs.sm())?,
+        filter_bar: container(setup, filter, colors.card, colors.text_muted, FONT_STATUS)?,
         options_bar: card(
             setup,
             options,
@@ -100,50 +101,40 @@ pub(super) fn register_log_styles(
             colors.text_body,
             FONT_STATUS,
             colors.divider,
-            rad.sm(),
+            rad.md(),
         )?,
         row: interactive_log_row(setup, colors, false)?,
         row_selected: interactive_log_row(setup, colors, true)?,
-        meta_box: container(setup, meta, colors.dock, colors.text_body, FONT_STATUS)?,
+        meta_box: container(setup, meta, colors.card, colors.text_body, FONT_STATUS)?,
         files_box: container(setup, files, colors.card, colors.text_body, FONT_STATUS)?,
-        stat_add: super::extra_styles::stat_block(setup, colors.git_a)?,
-        stat_del: super::extra_styles::stat_block(setup, colors.git_d)?,
-        stat_empty: super::extra_styles::stat_block(setup, tint(colors.text_dim, 60))?,
         lane_colors,
         chip: chip_style(setup, colors, false)?,
         chip_active: chip_style(setup, colors, true)?,
         group_header: group_header_style(setup, colors)?,
         ref_pill_head: super::extra_styles::ref_pill_style(
             setup,
-            pill_fill,
-            super::extra_styles::IDEA_PILL_HEAD_LOCAL,
+            colors.accent_fill,
+            Color::WHITE,
         )?,
         ref_pill_local: super::extra_styles::ref_pill_style(
             setup,
-            pill_fill,
-            super::extra_styles::IDEA_PILL_HEAD_LOCAL,
+            kpui::kit::with_alpha(colors.accent, 0.16),
+            colors.accent,
         )?,
         ref_pill_remote: super::extra_styles::ref_pill_style(
             setup,
-            pill_fill,
-            super::extra_styles::IDEA_PILL_REMOTE,
+            kpui::kit::with_alpha(colors.text_muted, 0.16),
+            colors.text_muted,
         )?,
         ref_pill_tag: super::extra_styles::ref_pill_style(
             setup,
-            pill_fill,
-            super::extra_styles::IDEA_PILL_TAG,
+            kpui::kit::with_alpha(colors.warn, 0.16),
+            colors.warn,
         )?,
         ref_pill_overflow: super::extra_styles::ref_pill_style(
             setup,
-            pill_fill,
+            kpui::kit::with_alpha(colors.text_muted, 0.16),
             colors.text_muted,
-        )?,
-        status_badge: container(
-            setup,
-            badge_l,
-            Color::TRANSPARENT,
-            colors.text_muted,
-            fs.xs(),
         )?,
     })
 }
@@ -170,7 +161,8 @@ fn pad_col(width: Sizing, height: Sizing, v: f32, h: f32, gap: f32, center: bool
     };
     column(width, height, Edges::new(Px(v), Px(h), Px(v), Px(h)), align).with_gap(Px(gap))
 }
-/// Registers one compact commit row while keeping selection and hover states theme-owned.
+
+/// Registers one Winc commit row with `r=6` rounded selection pill and crisp body contrast.
 fn interactive_log_row(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -186,19 +178,16 @@ fn interactive_log_row(
     } else {
         colors.hover_row
     };
-    let active_bg = if selected {
-        colors.accent_soft
-    } else {
-        colors.active_row
-    };
+    let active_bg = colors.active_row;
     intern(
         setup,
         StyleEntry::new()
-            .with_layout(pad_row(grow(), GIT_LOG_COMMIT_ROW_HEIGHT_PX, 4.0, 4.0, 4.0))
+            .with_layout(pad_row(grow(), GIT_LOG_COMMIT_ROW_HEIGHT_PX, 6.0, 8.0, 6.0))
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(base_bg))
                     .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_corner_radii(Corners::all(Px(WINC_RADIUS_ROW)))
                     .with_font_size(tokens::font_scale().sm()),
             )
             .with_variants(
@@ -217,32 +206,34 @@ fn interactive_log_row(
     )
 }
 
+/// Registers Winc borderless filter pills (`accent.alpha(0.14)` fill when active, `r=6`).
 fn chip_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
     active: bool,
 ) -> Result<StyleId, RegisterError> {
-    let (bg, fg, border) = if active {
-        (colors.accent_soft, colors.accent, colors.accent)
+    let (bg, fg) = if active {
+        (kpui::kit::with_alpha(colors.accent, 0.14), colors.accent)
     } else {
-        (Color::TRANSPARENT, colors.text_muted, colors.divider)
+        (Color::TRANSPARENT, colors.text_muted)
     };
     intern(
         setup,
         StyleEntry::new()
-            .with_layout(row(
-                Sizing::FitContent,
-                fixed(20.0),
-                Edges::new(Px(0.0), CONTROL_GAP, Px(0.0), CONTROL_GAP),
-                AlignItems::Center,
-            ))
+            .with_layout(
+                row(
+                    Sizing::FitContent,
+                    fixed(24.0),
+                    Edges::new(Px(0.0), Px(8.0), Px(0.0), Px(8.0)),
+                    AlignItems::Center,
+                )
+                .with_gap(Px(4.0)),
+            )
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(bg))
                     .with_foreground(ColorVal::literal(fg))
-                    .with_border_color(ColorVal::literal(border))
-                    .with_border_widths(Edges::all(Px(1.0)))
-                    .with_corner_radii(Corners::all(tokens::radii().sm()))
+                    .with_corner_radii(Corners::all(Px(WINC_RADIUS_ROW)))
                     .with_font_size(tokens::font_scale().xs()),
             )
             .with_variants(
@@ -251,7 +242,7 @@ fn chip_style(
                         StateMask::HOVER,
                         PaintOverride::new()
                             .with_background(ColorVal::literal(if active {
-                                colors.accent_soft
+                                kpui::kit::with_alpha(colors.accent, 0.20)
                             } else {
                                 colors.hover_row
                             }))
@@ -259,17 +250,12 @@ fn chip_style(
                                 colors.accent
                             } else {
                                 colors.text_body
-                            }))
-                            .with_border_color(ColorVal::literal(if active {
-                                colors.accent
-                            } else {
-                                colors.border_hover
                             })),
                     )
                     .with_rule(
                         StateMask::ACTIVE,
                         PaintOverride::new()
-                            .with_background(ColorVal::literal(colors.active_surface)),
+                            .with_background(ColorVal::literal(colors.active_row)),
                     ),
             )
             .with_cursor(CursorIcon::Pointer)
@@ -277,7 +263,7 @@ fn chip_style(
     )
 }
 
-/// Registers the non-interactive compact section header used above ref groups.
+/// Registers the compact branch-group header matching Winc's chevron + dim label + count pill.
 fn group_header_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -285,12 +271,18 @@ fn group_header_style(
     intern(
         setup,
         StyleEntry::new()
-            .with_layout(pad_row(grow(), GIT_LOG_COMMIT_ROW_HEIGHT_PX, 4.0, 4.0, 4.0))
+            .with_layout(pad_row(grow(), GIT_LOG_COMMIT_ROW_HEIGHT_PX, 6.0, 6.0, 5.0))
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(Color::TRANSPARENT))
                     .with_foreground(ColorVal::literal(colors.text_dim))
+                    .with_corner_radii(Corners::all(Px(WINC_RADIUS_ROW)))
                     .with_font_size(tokens::font_scale().xs()),
-            ),
+            )
+            .with_variants(VariantSet::new().with_rule(
+                StateMask::HOVER,
+                PaintOverride::new().with_background(ColorVal::literal(colors.hover_row)),
+            ))
+            .with_cursor(CursorIcon::Pointer),
     )
 }

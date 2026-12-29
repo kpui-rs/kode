@@ -3,7 +3,6 @@
 //! Wave 9 unit tests: Virtual Row 0 fencing, 8-lane graph, 4 filter dropdowns, rail, and commit menu.
 
 use kode_git::{DiffCompareMode, RepoOpState, StageCheckState};
-use crate::icons::KodeIcon;
 
 use super::super::context_menu::{CommitMenuExecution, validate_reset_guard};
 use super::TempRepo;
@@ -13,25 +12,27 @@ use crate::workbench_app::emit::bottom::git_log::log_models::{
     VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedFile, VirtualUncommittedRow,
 };
 use crate::workbench_app::emit::bottom::git_log::{RailActionTarget, rail_icon_specs};
-use crate::workbench_app::messages::{Command, G3Command};
+use crate::workbench_app::messages::G3Command;
 
 #[test]
-fn eight_icon_rail_has_zero_noop_and_wires_trash_to_clear_filters() {
+fn winc_ten_icon_rail_has_three_groups_and_live_details_toggle() {
     let specs = rail_icon_specs();
-    assert_eq!(specs.len(), 8);
+    assert_eq!(specs.len(), 10);
+    let groups: Vec<u8> = specs.iter().map(|s| s.group).collect();
+    assert_eq!(groups, vec![0, 0, 0, 0, 0, 1, 1, 2, 2, 2]);
     for (idx, spec) in specs.iter().enumerate() {
-        assert_ne!(
-            spec.target,
-            RailActionTarget::Shared(Command::Noop),
-            "rail slot {idx} must not bind Command::Noop"
-        );
         assert!(!spec.tooltip.is_empty(), "rail slot {idx} needs a tooltip");
     }
-    assert_eq!(specs[3].icon, KodeIcon::Trash);
-    assert_eq!(
-        specs[3].target,
-        RailActionTarget::G3(G3Command::GitLogClearFilters)
-    );
+    assert_eq!(specs[0].target, RailActionTarget::G3(G3Command::GitLogRefresh));
+    assert_eq!(specs[1].target, RailActionTarget::G3(G3Command::GitLogFetch));
+    assert_eq!(specs[2].target, RailActionTarget::CompareWorktree);
+    assert_eq!(specs[3].target, RailActionTarget::CherryPick);
+    assert_eq!(specs[4].target, RailActionTarget::G3(G3Command::GitLogToggleOptions));
+    assert_eq!(specs[5].target, RailActionTarget::G3(G3Command::GitLogToggleTreeCollapse));
+    assert_eq!(specs[6].target, RailActionTarget::DetailsToggle);
+    assert_eq!(specs[7].target, RailActionTarget::G3(G3Command::GitLogLocateHead));
+    assert_eq!(specs[8].target, RailActionTarget::G3(G3Command::GitLogExpandAll));
+    assert_eq!(specs[9].target, RailActionTarget::G3(G3Command::GitLogCollapseAll));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! IDEA outlined ref-pill and diffstat-block styles for the Git Log panel.
+//! Winc soft-tinted ref-pill, 6x6 diffstat-block, and Git Log header tab styles.
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
@@ -15,85 +15,43 @@ use super::super::super::{intern, no_padding, row};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
-/// Tinted 1px pill border for `HEAD` and local branches.
-pub(super) const IDEA_PILL_HEAD_LOCAL: Color =
-    Color::from_rgba8_unpremultiplied(0x5B, 0x8F, 0xF9, 0xFF);
-/// Tinted 1px pill border for remote branches.
-pub(super) const IDEA_PILL_REMOTE: Color =
-    Color::from_rgba8_unpremultiplied(0x9B, 0x7B, 0xF7, 0xFF);
-/// Tinted 1px pill border for tags.
-pub(super) const IDEA_PILL_TAG: Color = Color::from_rgba8_unpremultiplied(0xE0, 0xA4, 0x58, 0xFF);
-
-/// Returns the IDEA neutral pill fill matching the active dark or light theme.
-pub(super) fn pill_fill(colors: ThemeColors) -> Color {
-    if colors.dock.to_rgba8_premul()[0] < 128 {
-        Color::from_rgba8_unpremultiplied(0x2B, 0x2D, 0x30, 0xFF)
-    } else {
-        Color::from_rgba8_unpremultiplied(0xF0, 0xF2, 0xF5, 0xFF)
-    }
-}
-
-/// Registers a compact IDEA outlined ref pill: neutral fill plus crisp 1px tinted border.
+/// Registers a Winc soft-tinted borderless ref pill (`r=4`, `h=18`, leading icon gap `3px`).
 pub(super) fn ref_pill_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     fill: Color,
-    border_color: Color,
+    ink: Color,
 ) -> Result<StyleId, RegisterError> {
     intern(
         setup,
         StyleEntry::new()
-            .with_layout(row(
-                Sizing::FitContent,
-                fixed(18.0),
-                Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(4.0)),
-                AlignItems::Center,
-            ))
+            .with_layout(
+                row(
+                    Sizing::FitContent,
+                    fixed(18.0),
+                    Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)),
+                    AlignItems::Center,
+                )
+                .with_gap(Px(3.0)),
+            )
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(fill))
-                    .with_foreground(ColorVal::literal(border_color))
-                    .with_border_color(ColorVal::literal(border_color))
-                    .with_border_widths(Edges::all(Px(1.0)))
+                    .with_foreground(ColorVal::literal(ink))
                     .with_corner_radii(Corners::all(Px(4.0)))
-                    .with_font_size(FONT_STATUS),
+                    .with_font_size(Px(11.0)),
             )
             .with_variants(
                 VariantSet::new().with_rule(
                     StateMask::HOVER,
-                    PaintOverride::new()
-                        .with_background(ColorVal::literal(kpui::kit::with_alpha(
-                            border_color,
-                            0.16,
-                        )))
-                        .with_border_color(ColorVal::literal(border_color)),
+                    PaintOverride::new().with_background(ColorVal::literal(
+                        kpui::kit::with_alpha(ink, 0.22),
+                    )),
                 ),
             ),
     )
 }
 
-/// Registers one 5x8 proportional diffstat block.
-pub(super) fn stat_block(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    color: Color,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(row(
-                fixed(5.0),
-                fixed(8.0),
-                no_padding(),
-                AlignItems::Center,
-            ))
-            .with_paint(
-                PaintStyle::new()
-                    .with_background(ColorVal::literal(color))
-                    .with_corner_radii(Corners::all(Px(1.0))),
-            ),
-    )
-}
-
-/// Registers one 8x8 lane dot using the active theme radii.
+/// Registers one compact lane dot matching Winc's `6.5px` commit circle diameter.
 pub(super) fn lane_dot_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     color: Color,
@@ -102,15 +60,15 @@ pub(super) fn lane_dot_style(
         setup,
         StyleEntry::new()
             .with_layout(row(
-                fixed(8.0),
-                fixed(8.0),
+                fixed(7.0),
+                fixed(7.0),
                 no_padding(),
                 AlignItems::Center,
             ))
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(color))
-                    .with_corner_radii(Corners::all(super::super::super::tokens::radii().sm())),
+                    .with_corner_radii(Corners::all(Px(3.5))),
             ),
     )
 }
@@ -119,7 +77,7 @@ const fn fixed(px: f32) -> Sizing {
     Sizing::Fixed(Px(px))
 }
 
-/// Registers the subtle transparent inline parent link used in compact commit details.
+/// Registers the subtle transparent inline parent/child hash link inside commit details.
 pub(super) fn register_parent_link_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -137,6 +95,7 @@ pub(super) fn register_parent_link_style(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(Color::TRANSPARENT))
                     .with_foreground(ColorVal::literal(colors.accent))
+                    .with_corner_radii(Corners::all(Px(4.0)))
                     .with_font_size(FONT_STATUS),
             )
             .with_variants(

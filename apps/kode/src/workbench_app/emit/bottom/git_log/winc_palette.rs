@@ -1,0 +1,178 @@
+// @author kongweiguang
+
+//! Theme-derived Winc palette helpers for the 1:1 bottom Git Log panel.
+
+use kpui::types::Color;
+
+use crate::workbench_app::theme::ThemeColors;
+
+/// Alpha applied to non-selected commit graph lines so the active line stands out clearly.
+pub(crate) const GRAPH_FADED_ALPHA: f32 = 0.55;
+
+/// Resolved Winc color slots derived from the active Kode theme (`Dark` or `Light`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WincLogPalette {
+    pub(crate) is_dark: bool,
+    pub(crate) bg: Color,
+    pub(crate) selected_bg: Color,
+    pub(crate) separator: Color,
+    pub(crate) text: Color,
+    pub(crate) text_muted: Color,
+    pub(crate) text_dim: Color,
+    pub(crate) accent: Color,
+    pub(crate) text_on_accent: Color,
+    pub(crate) warning: Color,
+    pub(crate) added: Color,
+    pub(crate) deleted: Color,
+    pub(crate) badges: [(Color, Color); 8],
+}
+
+impl WincLogPalette {
+    /// Builds the palette directly from the active `ThemeColors` token table.
+    #[must_use]
+    pub(crate) const fn from_theme(colors: ThemeColors, is_dark: bool) -> Self {
+        Self {
+            is_dark,
+            bg: colors.card,
+            selected_bg: colors.active_row,
+            separator: colors.divider,
+            text: colors.text_body,
+            text_muted: colors.text_muted,
+            text_dim: colors.text_dim,
+            accent: colors.accent,
+            text_on_accent: Color::WHITE,
+            warning: colors.warn,
+            added: colors.git_a,
+            deleted: colors.git_d,
+            badges: colors.project_badges,
+        }
+    }
+
+    /// Returns the avatar `(fill, ink)` pair using djb2 email hashing.
+    #[must_use]
+    pub(crate) fn avatar_colors(&self, email: &str) -> (Color, Color) {
+        let hash = email
+            .bytes()
+            .fold(5381_u32, |acc, byte| acc.wrapping_mul(33) ^ u32::from(byte));
+        self.badges[(hash as usize) % self.badges.len()]
+    }
+}
+
+/// Premixes a translucent foreground color onto an opaque background so adjacent row segments
+/// never double-darken where their endpoints meet.
+#[must_use]
+pub(crate) fn blend_over(background: Color, foreground: Color) -> Color {
+    let [br, bg, bb, ba] = background.to_rgba8_premul();
+    let [fr, fg, fb, fa] = foreground.to_rgba8_premul();
+    let alpha = f32::from(fa) / 255.0;
+    let inv = 1.0 - alpha;
+    let mix = |f: u8, b: u8| ((f32::from(f) + f32::from(b) * inv).round().clamp(0.0, 255.0)) as u8;
+    let out_a = ((f32::from(fa) + f32::from(ba) * inv).round().clamp(0.0, 255.0)) as u8;
+    Color::from_rgba8_unpremultiplied(mix(fr, br), mix(fg, bg), mix(fb, bb), out_a)
+}
+
+/// Formats a Unicode minus sign (`U+2212`) count matching Winc's diffstat typography.
+#[must_use]
+pub(crate) fn format_removed(count: u64) -> String {
+    format!("\u{2212}{count}")
+}
+
+/// Formats a commit count with Winc's singular/plural phrasing.
+#[must_use]
+pub(crate) fn format_commit_count(count: usize, has_more: bool) -> String {
+    let suffix = if has_more { "+" } else { "" };
+    if count == 1 && !has_more {
+        "1 commit".to_owned()
+    } else {
+        format!("{count}{suffix} commits")
+    }
+}
+
+/// Computes a compact Winc-style relative timestamp hint when more informative than a raw date.
+#[must_use]
+pub(crate) fn relative_time_hint(author_date: &str, now_epoch_secs: i64) -> Option<String> {
+    let date_part = author_date.split_whitespace().next()?;
+    let mut parts = date_part.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: u32 = parts.next()?.parse().ok()?;
+    let day: u32 = parts.next()?.parse().ok()?;
+    let commit_days = days_from_civil(year, month, day);
+    let now_days = now_epoch_secs.div_euclid(86_400);
+    let diff = now_days - commit_days;
+    if diff < 0 {
+        None
+    } else if diff == 0 {
+        Some("Today".to_owned())
+    } else if diff == 1 {
+        Some("Yesterday".to_owned())
+    } else if diff < 30 {
+        Some(format!("{diff}d ago"))
+    } else if diff < 365 {
+        Some(format!("{}mo ago", diff / 30))
+    } else {
+        None
+    }
+}
+
+/// Formats a commit timestamp for Winc's right-aligned monospace Date column.
+#[must_use]
+pub(crate) fn format_list_time(raw_date: &str, now_epoch_secs: i64) -> String {
+    let mut tokens = raw_date.split_whitespace();
+    let date_part = tokens.next().unwrap_or(raw_date);
+    let time_part = tokens.next().unwrap_or("");
+    let hhmm = time_part.get(0..5).unwrap_or("");
+    let mut parts = date_part.split('-');
+    let (Some(y_s), Some(m_s), Some(d_s)) = (parts.next(), parts.next(), parts.next()) else {
+        return date_part.chars().take(10).collect();
+    };
+    let (Ok(year), Ok(month), Ok(day)) = (
+        y_s.parse::<i64>(),
+        m_s.parse::<u32>(),
+        d_s.parse::<u32>(),
+    ) else {
+        return date_part.chars().take(10).collect();
+    };
+    let commit_days = days_from_civil(year, month, day);
+    let now_days = now_epoch_secs.div_euclid(86_400);
+    let diff = now_days - commit_days;
+    if diff == 0 && !hhmm.is_empty() {
+        format!("Today {hhmm}")
+    } else if diff == 1 && !hhmm.is_empty() {
+        format!("Yest {hhmm}")
+    } else {
+        let now_year = civil_year_from_days(now_days);
+        if year == now_year && !hhmm.is_empty() {
+            format!("{month:02}-{day:02} {hhmm}")
+        } else {
+            format!("{year:04}-{month:02}-{day:02}")
+        }
+    }
+}
+
+/// Howard Hinnant's civil-date to Unix day conversion.
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = u64::from(month);
+    let d = u64::from(day);
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+/// Returns the UTC Gregorian year corresponding to Unix day count `days`.
+fn civil_year_from_days(days: i64) -> i64 {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let mut year = yoe as i64 + era * 400;
+    if month <= 2 {
+        year += 1;
+    }
+    year
+}

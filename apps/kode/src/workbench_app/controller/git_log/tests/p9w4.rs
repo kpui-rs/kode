@@ -167,11 +167,12 @@ fn graph_pane_steady_state_has_no_load_more_button_and_uses_outlined_ref_pills()
         .first()
         .map(|commit| commit.handle)
         .unwrap_or_else(|| panic!("missing first commit"));
+    // Winc renders right-aligned soft-tinted borderless ref pills (`child(4)`), solid accent for HEAD.
     let pill_key = NodeKey::from_str("kode/git_log/root")
         .child(5)
         .child(20)
         .child(100 + handle.raw())
-        .child(2)
+        .child(4)
         .child(1);
     let style = session
         .runtime
@@ -197,23 +198,18 @@ fn graph_pane_steady_state_has_no_load_more_button_and_uses_outlined_ref_pills()
         .style_table()
         .resolve(style, StateMask::NONE, &palette)
         .unwrap_or_else(|error| panic!("resolve ref pill failed: {error}"));
-    let expected_fill = if theme == UiTheme::Light {
-        kpui::types::Color::from_rgba8_unpremultiplied(0xF0, 0xF2, 0xF5, 0xFF)
-    } else {
-        kpui::types::Color::from_rgba8_unpremultiplied(0x2B, 0x2D, 0x30, 0xFF)
-    };
-    let expected_border = kpui::types::Color::from_rgba8_unpremultiplied(0x5B, 0x8F, 0xF9, 0xFF);
+    let expected_fill = theme.colors().accent_fill;
     assert_eq!(
         resolved.background(),
         expected_fill,
-        "subtle neutral pill fill"
+        "Winc HEAD pill uses solid accent_fill"
     );
     assert_eq!(
-        resolved.border_color(),
-        expected_border,
-        "crisp tinted 1px border"
+        resolved.border_widths().bottom,
+        Px(0.0),
+        "Winc ref pills are borderless"
     );
-    assert_eq!(resolved.border_widths().bottom, Px(1.0));
+    assert_eq!(resolved.corner_radii().top_left, Px(4.0));
 }
 
 #[test]

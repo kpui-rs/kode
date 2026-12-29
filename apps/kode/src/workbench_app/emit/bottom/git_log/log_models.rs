@@ -97,6 +97,7 @@ impl VirtualUncommittedRow {
     }
 
     /// Returns a compact live count badge (highlighting conflicts when present).
+    #[cfg(test)]
     pub(crate) fn count_badge(&self) -> String {
         if self.conflict_count > 0 {
             format!("{} ({}!)", self.total_files, self.conflict_count)

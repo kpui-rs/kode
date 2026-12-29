@@ -188,15 +188,6 @@ pub(crate) const BENCH_LOGICAL_W: f32 = 2560.0;
 pub(crate) const BENCH_LOGICAL_H: f32 = 1440.0;
 
 // --- Git graph, diff ribbon, scrollbar, gutter, and statusbar metrics ---
-pub(crate) const GRAPH_LANE_WIDTH_PX: f32 = 14.0;
-pub(crate) const GRAPH_NODE_RADIUS_PX: f32 = 4.0;
-pub(crate) const GRAPH_MERGE_NODE_RADIUS_PX: f32 = 5.0;
-pub(crate) const GRAPH_EDGE_STROKE_IDLE_PX: f32 = 1.0;
-pub(crate) const GRAPH_EDGE_STROKE_HOVER_PX: f32 = 2.2;
-pub(crate) const GRAPH_EDGE_STROKE_PX: Px = Px(1.5);
-pub(crate) const GRAPH_MERGE_RING_GAP_PX: f32 = 1.5;
-pub(crate) const GRAPH_MERGE_DOT_RADIUS_PX: Px = Px(2.0);
-pub(crate) const GRAPH_UNRELATED_EDGE_ALPHA: f32 = 0.35;
 pub(crate) const GIT_LOG_FILTER_TRIGGER_H: Px = Px(18.0);
 pub(crate) const GIT_LOG_POPUP_W: Px = Px(220.0);
 pub(crate) const GIT_LOG_POPUP_H: Px = Px(260.0);
@@ -308,7 +299,6 @@ pub(crate) const TERMINAL_COMMAND_BLOCK_GUTTER_PX: f32 = 14.0;
 // --- Consolidated component, overlay, pane, and view metrics ---
 pub(crate) const SEARCH_DIM_OPACITY: f32 = 0.45;
 pub(crate) const BUTTON_WIDTH_TIERS: [f32; 6] = [40.0, 52.0, 64.0, 76.0, 92.0, 118.0];
-pub(crate) const REF_ROW_HEIGHT_PX: f32 = 22.0;
 pub(crate) const COMBINED_STICKY_HEADER_PX: f32 = 28.0;
 pub(crate) const HEADER_ROW1_HEIGHT_PX: f32 = 30.0;
 pub(crate) const HEADER_ROW2_HEIGHT_PX: f32 = 28.0;

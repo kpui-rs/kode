@@ -293,24 +293,19 @@ fn diff_toolbar_and_rows_truncate_long_text_and_flat_details_separates_status_ba
         "expected unified line truncated to 108 chars with ellipsis"
     );
 
-    // Ensure the committed layout keeps the Git Log root anchored inside 1440x900.
+    // Winc details pane emits metadata above files and omits boxed A/M/D status badges.
     let slots = session
         .runtime
         .kernel()
         .committed_scope_slots(session.scopes.bottom)
         .unwrap_or(&[]);
-    let status_slot = slots.iter().find(|s| {
-        s.key
-            == NodeKey::from_str("kode/git_log/root")
-                .child(7)
-                .child(4)
-                .child(100)
-                .child(3)
-    });
-    assert!(
-        status_slot.is_some(),
-        "expected dedicated status badge slot in flat details pane"
-    );
+    let details_root = NodeKey::from_str("kode/git_log/root").child(7);
+    assert!(slots.iter().any(|s| s.key == details_root.child(3)), "metadata must emit at top");
+    assert!(slots.iter().any(|s| s.key == details_root.child(5)), "files must emit below metadata");
+    let boxed_status = slots
+        .iter()
+        .find(|s| s.key == details_root.child(5).child(100).child(3));
+    assert!(boxed_status.is_none(), "Winc file rows must omit boxed A/M/D status badges");
 }
 
 #[cfg(unix)]

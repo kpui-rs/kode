@@ -1,24 +1,27 @@
 // @author kongweiguang
 
-//! Compact refs tree for the 3-pane Git Log with live search, groups, and favorites.
+//! 1:1 Winc `200px` Branches pane: aligned `36px` search header, `Favorites`/`Recent`/`Other`/
+//! `Remote`/`Tags` groups with right count pills, no `HEAD` section, accent checkmark,
+//! `/`-split folder indentation (`14px`, no vertical guides), and amber favorite stars.
+
+mod rows;
 
 use kode_core::i18n::ArgValue;
 use kode_git::{GitRefEntry, GitRefKind};
 use kpui::prelude::{NodeKey, SlotWriter};
 
+use self::rows::{RefRow, collect_ref_rows_winc};
+#[cfg(test)]
+use self::rows::ref_matches;
 use super::super::super::common::{RenderContext, g3_action, spacer};
-use super::GIT_LOG_COMMIT_ROW_HEIGHT_PX;
 use super::graph_lanes_ui;
-use crate::icons::KodeIcon;
-use crate::workbench_app::chrome::tokens::REF_ROW_HEIGHT_PX;
-
-/// Refs list pitch: track the shared 24px commit pitch but never dip below the compact ref token
-/// so scrollbar math and rendered row heights stay in lockstep after the row height bump.
-const REFS_ROW_PITCH_PX: f32 = if GIT_LOG_COMMIT_ROW_HEIGHT_PX > REF_ROW_HEIGHT_PX {
-    GIT_LOG_COMMIT_ROW_HEIGHT_PX
-} else {
-    REF_ROW_HEIGHT_PX
+use super::winc_icons::{
+    WincRefMark, apply_fixed_h, apply_fixed_w, emit_check_mark, emit_ref_mark, emit_star_mark,
 };
+use super::{
+    GIT_LOG_COMMIT_ROW_HEIGHT_PX, LOG_BRANCHES_WIDTH_PX, LOG_HEADER_HEIGHT_PX, winc_palette,
+};
+use crate::icons::KodeIcon;
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::input::splitters::layout_override_fixed_w;
@@ -26,26 +29,20 @@ use crate::workbench_app::layout_prefs::GitPaneVisibility;
 use crate::workbench_app::messages::G3Command;
 use crate::workbench_app::shell_state::{DrawerMode, ListViewport, split_bottom_height};
 
-enum RefRow<'a> {
-    Header {
-        title_key: &'static str,
-        id: u64,
-        count: usize,
-        kind: GitRefKind,
-        collapsed: bool,
-    },
-    Entry {
-        index: usize,
-        entry: &'a GitRefEntry,
-    },
-}
+/// Winc compact folder indentation per `/` nesting level (logical pixels).
+const BRANCH_FOLDER_INDENT_PX: f32 = 14.0;
+/// Row pitch synchronized with `GIT_LOG_COMMIT_ROW_HEIGHT_PX`.
+const REFS_ROW_PITCH_PX: f32 = GIT_LOG_COMMIT_ROW_HEIGHT_PX;
 
-/// Emits the virtualized branch and tag tree with live filter, groups, and favorites.
+/// Emits the Winc `200px` Branches pane with aligned `36px` header and hierarchical ref groups.
 pub(super) fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
     let query = context.shell.w6.git_log_refs_filter.as_str();
-    let flat_rows = collect_ref_rows(&data.refs, query, data.collapsed_ref_groups);
+    let favorites = &context.shell.w6.branch_prefs.favorites;
+    let recent = &context.shell.w6.branch_prefs.recent;
+    let flat_rows =
+        collect_ref_rows_winc(&data.refs, query, data.collapsed_ref_groups, favorites, recent);
     let visible_rows = refs_visible_rows(context);
     let viewport = ListViewport::new(
         context.shell.w6.scroll.git_refs,
@@ -55,35 +52,32 @@ pub(super) fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_
     );
     let track_px = visible_rows as f32 * REFS_ROW_PITCH_PX;
     writer.begin_container(node, styles.log_refs_pane);
-    if let Some(w10) = context.w10 {
+    let width = if let Some(w10) = context.w10 {
         let panes = GitPaneVisibility {
             refs_visible: !context.shell.git_tree_collapsed,
-            details_visible: true,
+            details_visible: !context.shell.git_details_collapsed,
         };
-        let width = w10
-            .layout_prefs
-            .effective_git_refs_width(context.viewport.width.0, panes);
-        if let Some(override_layout) = layout_override_fixed_w(width) {
-            writer.set_layout_override(override_layout);
-        }
+        w10.layout_prefs
+            .effective_git_refs_width(context.viewport.width.0, panes)
+            .max(140.0)
+    } else {
+        LOG_BRANCHES_WIDTH_PX
+    };
+    if let Some(override_layout) = layout_override_fixed_w(width) {
+        writer.set_layout_override(override_layout);
     }
     emit_refs_search(writer, context, node.child(1), query);
+    writer.begin_container(node.child(4), styles.diff_divider_h);
+    writer.end();
     if context.shell.git_options_open {
         emit_options_popover(writer, context, node.child(2));
     }
     emit_accessible_ref_count(writer, context, node.child(9), data.refs.len());
-    emit_refs_body(
-        writer,
-        context,
-        node.child(3),
-        &flat_rows,
-        viewport,
-        track_px,
-    );
+    emit_refs_body(writer, context, node.child(3), &flat_rows, viewport, track_px);
     writer.end();
 }
 
-/// Emits the virtualized refs list and its proportional scrollbar thumb.
+/// Emits the virtualized refs list and proportional scrollbar thumb.
 fn emit_refs_body(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -96,10 +90,14 @@ fn emit_refs_body(
     writer.container(body, styles.diff_body_row, |writer| {
         let list = body.child(1);
         writer.container(list, styles.log_center_pane, |writer| {
+            let pad = list.child(1);
+            writer.begin_container(pad, context.styles.shell.frame.fit_row);
+            apply_fixed_h(writer, 4.0);
+            writer.end();
             for row in &flat_rows[viewport.visible_range()] {
                 match row {
                     RefRow::Header {
-                        title_key,
+                        title,
                         id,
                         count,
                         kind,
@@ -108,17 +106,31 @@ fn emit_refs_body(
                         writer,
                         context,
                         list.child(*id),
-                        title_key,
+                        title,
                         *count,
                         *kind,
                         *collapsed,
                     ),
-                    RefRow::Entry { index, entry } => emit_ref_entry(
+                    RefRow::Folder { label, depth, id } => {
+                        emit_folder_row(writer, context, list.child(*id), label, *depth);
+                    }
+                    RefRow::Entry {
+                        index,
+                        entry,
+                        label,
+                        depth,
+                        is_favorite,
+                    } => emit_ref_entry(
                         writer,
                         context,
                         list.child(100 + *index as u64),
-                        *index,
-                        entry,
+                        RefEntryProps {
+                            index: *index,
+                            entry,
+                            label,
+                            depth: *depth,
+                            is_favorite: *is_favorite,
+                        },
                     ),
                 }
             }
@@ -144,7 +156,7 @@ fn emit_refs_body(
     });
 }
 
-/// Emits the crisp search row at the top of the refs pane using live shell filter state.
+/// Emits the aligned `36px` branch search header matching `list_header` and `details_header`.
 fn emit_refs_search(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -152,25 +164,26 @@ fn emit_refs_search(
     query: &str,
 ) {
     let styles = &context.styles.shell.git_diff;
-    writer.container(node, styles.log_filter_bar, |writer| {
-        let input = node.child(1);
-        writer.container(input, context.styles.shell.dock.input, |writer| {
-            writer.icon_source(
-        input.child(1),
-        KodeIcon::Search.source(),
-        context.styles.text.muted,
-    );
-            let trimmed = query.trim();
-            let placeholder = tr("git-log-refs-search-placeholder");
-            let clipped: String = trimmed.chars().take(80).collect();
-            let (label, label_style) = if trimmed.is_empty() {
-                (placeholder.as_str(), context.styles.text.dim)
-            } else {
-                (clipped.as_str(), context.styles.text.body)
-            };
-            writer.text_styled(input.child(2), label_style, label);
-        });
+    writer.begin_container(node, styles.log_filter_bar);
+    apply_fixed_h(writer, LOG_HEADER_HEIGHT_PX);
+    let input = node.child(1);
+    writer.container(input, context.styles.shell.dock.input, |writer| {
+        writer.icon_source(
+            input.child(1),
+            KodeIcon::Search.source(),
+            context.styles.text.muted,
+        );
+        let trimmed = query.trim();
+        let placeholder = tr("git-log-refs-search-placeholder");
+        let clipped: String = trimmed.chars().take(80).collect();
+        let (label, label_style) = if trimmed.is_empty() {
+            (placeholder.as_str(), context.styles.text.dim)
+        } else {
+            (clipped.as_str(), context.styles.text.body)
+        };
+        writer.text_styled(input.child(2), label_style, label);
     });
+    writer.end();
 }
 
 /// Keeps an accessible ref-count summary without occupying a visual header banner.
@@ -193,29 +206,17 @@ fn emit_accessible_ref_count(
     );
 }
 
-/// Emits a clickable collapsible group header with chevron, label, and matched count.
+/// Emits a Winc collapsible group header: chevron + dim label + right-aligned count pill.
 fn emit_group_header(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    title_key: &str,
+    title: &str,
     count: usize,
     kind: GitRefKind,
     collapsed: bool,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let display_title = tr(title_key);
-    let label = if kind == GitRefKind::Head {
-        display_title
-    } else {
-        tr_args(
-            "git-log-ref-group-count",
-            &[
-                ("label", ArgValue::Str(&display_title)),
-                ("count", ArgValue::Int(count as i64)),
-            ],
-        )
-    };
     let chevron = if collapsed {
         KodeIcon::ChevronRight.source()
     } else {
@@ -229,120 +230,140 @@ fn emit_group_header(
             .bind(GitLogController::ref_group_collapse_payload(kind)),
     );
     writer.icon_source(node.child(1), chevron, context.styles.text.dim);
-    writer.text_styled(node.child(2), context.styles.text.dim, &label);
+    writer.text_styled(node.child(2), context.styles.text.dim, title);
+    spacer(writer, context, node.child(3));
+    let count_str = count.to_string();
+    writer.container(node.child(4), styles.log_ref_pill_overflow, |writer| {
+        writer.text_styled(node.child(4).child(1), context.styles.text.muted, &count_str);
+    });
     writer.end();
 }
 
-/// Collects visible rows in stable HEAD, local, remote, and tag group order.
-fn collect_ref_rows<'a>(
-    refs: &'a [GitRefEntry],
-    query: &str,
-    collapsed_mask: u8,
-) -> Vec<RefRow<'a>> {
-    let needle = query.trim().to_lowercase();
-    let groups = [
-        (GitRefKind::Head, "git-log-ref-head-current", 10_u64),
-        (GitRefKind::Local, "git-log-ref-local", 11_u64),
-        (GitRefKind::Remote, "git-log-ref-remote", 12_u64),
-        (GitRefKind::Tag, "git-log-ref-tag", 13_u64),
-    ];
-    let mut rows = Vec::new();
-    for (kind, title, id) in groups {
-        let matched: Vec<(usize, &GitRefEntry)> = refs
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| entry.kind == kind && ref_matches(entry, &needle))
-            .collect();
-        if matched.is_empty() {
-            continue;
-        }
-        let collapsed = collapsed_mask & GitLogController::ref_group_bit(kind) != 0;
-        rows.push(RefRow::Header {
-            title_key: title,
-            id,
-            count: matched.len(),
-            kind,
-            collapsed,
-        });
-        if !collapsed {
-            rows.extend(
-                matched
-                    .into_iter()
-                    .map(|(index, entry)| RefRow::Entry { index, entry }),
-            );
-        }
-    }
-    rows
+/// Emits a compact `/`-split folder row (`14px` indent per depth, NO vertical guides).
+fn emit_folder_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    depth: usize,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let indent_px = 14.0 + depth as f32 * BRANCH_FOLDER_INDENT_PX;
+    writer.begin_container(node, styles.log_row);
+    let pad = node.child(1);
+    writer.begin_container(pad, context.styles.shell.frame.fit_row);
+    apply_fixed_w(writer, indent_px);
+    writer.end();
+    writer.icon_source(
+        node.child(2),
+        KodeIcon::ChevronDown.source(),
+        context.styles.text.dim,
+    );
+    writer.icon_source(
+        node.child(3),
+        KodeIcon::FolderOpen.source(),
+        context.styles.text.muted,
+    );
+    let shown = graph_lanes_ui::truncate_width(label, 18);
+    writer.text_styled(node.child(4), context.styles.text.body, &shown);
+    writer.end();
 }
 
-/// Case-insensitive substring match across display name and full ref path.
-fn ref_matches(entry: &GitRefEntry, needle: &str) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
-    entry.name.to_lowercase().contains(needle) || entry.full_ref.to_lowercase().contains(needle)
+struct RefEntryProps<'a> {
+    index: usize,
+    entry: &'a GitRefEntry,
+    label: &'a str,
+    depth: usize,
+    is_favorite: bool,
 }
 
-/// Emits a filterable ref row with a warm favorite star and checked-out branch accent.
+/// Emits a Winc branch or tag row: accent checkmark on current branch, amber favorite star,
+/// `RefMark` glyph for non-current branches/tags, and optional ahead/behind counts.
 fn emit_ref_entry(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    index: usize,
-    entry: &GitRefEntry,
+    props: RefEntryProps<'_>,
 ) {
+    let (index, entry, label, depth, is_favorite) =
+        (props.index, props.entry, props.label, props.depth, props.is_favorite);
     let styles = &context.styles.shell.git_diff;
+    let palette = winc_palette(context);
     let data = &context.view.git_log;
-    let selected = data.filter.branch.as_deref() == Some(entry.name.as_str())
-        || (entry.kind == GitRefKind::Head && data.filter.branch.is_none());
-    let style = if selected {
-        styles.log_row_selected
-    } else {
-        styles.log_row
-    };
-    let favorite = context
-        .shell
-        .w6
-        .branch_prefs
-        .favorites
-        .contains(&entry.full_ref);
-    let has_diverge = entry.ahead > 0 || entry.behind > 0;
-    let max_cols = if has_diverge {
-        10
-    } else if favorite {
-        14
-    } else {
-        15
-    };
-    let label = graph_lanes_ui::truncate_width(&entry.name, max_cols);
-    writer.begin_container(node, style);
-    writer.on_click(context.routes.git_log_select_branch.bind(index as u64));
-    let icon = if entry.kind == GitRefKind::Tag {
-        KodeIcon::Tag.source()
-    } else {
-        KodeIcon::GitBranch.source()
-    };
-    writer.icon_source(node.child(1), icon, context.styles.text.muted);
-    if favorite {
-        writer.text_styled(node.child(4), context.styles.text.warn, "★");
-    }
-    writer.text_styled(
-        node.child(2),
-        if entry.is_current {
-            context.styles.text.accent
+    let selected = data.filter.branch.as_deref() == Some(entry.name.as_str());
+    writer.begin_container(
+        node,
+        if selected {
+            styles.log_row_selected
         } else {
-            context.styles.text.body
+            styles.log_row
         },
-        &label,
     );
+    writer.on_click(context.routes.git_log_select_branch.bind(index as u64));
+
+    let indent_px = 14.0 + depth as f32 * BRANCH_FOLDER_INDENT_PX;
+    let pad = node.child(1);
+    writer.begin_container(pad, context.styles.shell.frame.fit_row);
+    apply_fixed_w(writer, indent_px);
+    writer.end();
+
+    if entry.is_current && entry.kind != GitRefKind::Tag {
+        if is_favorite {
+            emit_star_mark(
+                writer,
+                node.child(2),
+                context.styles.shell.frame.fit_row,
+                true,
+                palette.warning,
+            );
+        }
+        emit_check_mark(
+            writer,
+            node.child(3),
+            context.styles.shell.frame.fit_row,
+            palette.accent,
+        );
+    } else if is_favorite {
+        emit_star_mark(
+            writer,
+            node.child(3),
+            context.styles.shell.frame.fit_row,
+            true,
+            palette.warning,
+        );
+    } else {
+        let mark = match entry.kind {
+            GitRefKind::Remote => WincRefMark::Remote,
+            GitRefKind::Tag => WincRefMark::Tag,
+            _ => WincRefMark::Branch,
+        };
+        emit_ref_mark(
+            writer,
+            node.child(3),
+            context.styles.shell.frame.fit_row,
+            mark,
+            palette.text_dim,
+        );
+    }
+
+    let has_diverge = entry.ahead > 0 || entry.behind > 0;
+    let max_cols = if has_diverge { 14 } else { 20 };
+    let shown = graph_lanes_ui::truncate_width(label, max_cols);
+    let label_style = if selected || entry.is_current {
+        context.styles.text.body
+    } else {
+        context.styles.text.muted
+    };
+    writer.text_styled(node.child(4), label_style, &shown);
     if has_diverge {
-        let diverge = format!("+{} -{}", entry.ahead, entry.behind);
-        writer.text_styled(node.child(3), context.styles.text.dim, &diverge);
+        spacer(writer, context, node.child(5));
+        let diverge = format!("\u{2191}{} \u{2193}{}", entry.ahead, entry.behind);
+        writer.text_styled(node.child(6), context.styles.text.dim, &diverge);
     }
     writer.end();
 }
 
-/// Renders the branch-view options popover when `git_options_open` is active.
+/// Renders the branch/column view options popover when `git_options_open` is active.
 fn emit_options_popover(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let styles = &context.styles.shell.git_diff;
     let tree_mode = context.view.git_log.tree_mode;
@@ -406,12 +427,13 @@ fn emit_options_popover(writer: &mut SlotWriter, context: &RenderContext<'_>, no
     });
 }
 
-/// Counts flattened refs rows including section headers using default unfiltered state.
+/// Counts flattened refs rows using default unfiltered Winc grouping.
 pub(crate) fn refs_row_count(refs: &[GitRefEntry]) -> usize {
-    collect_ref_rows(refs, "", 0).len()
+    let empty_favs = std::collections::BTreeSet::new();
+    let empty_recent = std::collections::VecDeque::new();
+    collect_ref_rows_winc(refs, "", 0, &empty_favs, &empty_recent).len()
 }
 
-/// Viewport inputs shared by refs emission and mouse-wheel clamping.
 #[derive(Clone, Copy, Debug)]
 struct RefsViewportMetrics {
     viewport_height: f32,
@@ -420,19 +442,17 @@ struct RefsViewportMetrics {
     options_open: bool,
 }
 
-/// Computes visible ref rows from viewport height, drawer mode, and options state.
 fn refs_visible_rows_for(metrics: RefsViewportMetrics) -> usize {
     let bottom_height = match metrics.drawer {
         DrawerMode::Hidden => 0.0,
         DrawerMode::Split => split_bottom_height(metrics.viewport_height, metrics.diff_toolbar),
     };
     let options_height = if metrics.options_open { 92.0 } else { 0.0 };
-    let available =
-        (bottom_height - 32.0 - 30.0 - 28.0 - options_height).max(REFS_ROW_PITCH_PX * 3.0);
+    let available = (bottom_height - LOG_HEADER_HEIGHT_PX - 30.0 - 28.0 - options_height)
+        .max(REFS_ROW_PITCH_PX * 3.0);
     (available / REFS_ROW_PITCH_PX).floor().max(3.0) as usize
 }
 
-/// Resolves the refs row budget from the active viewport and options state.
 fn refs_visible_rows(context: &RenderContext<'_>) -> usize {
     refs_visible_rows_for(RefsViewportMetrics {
         viewport_height: context.viewport.height.0,
