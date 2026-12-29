@@ -13,7 +13,7 @@
 use std::ops::Range;
 
 use crate::workbench_app::chrome::tokens::{
-    self, LEFT_DOCK, RIGHT_DOCK, SPLITTER_HIT_PX, STRIPE_W, TAB_FADE, TIGHT_GAP,
+    self, LEFT_DOCK, RIGHT_DOCK, SPLITTER_HIT_PX, STRIPE_W, TIGHT_GAP,
 };
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::font_metrics::text_width_px;
@@ -21,9 +21,11 @@ use crate::workbench_app::model::TabView;
 use crate::workbench_app::shell_state::SideDockVisibility;
 use crate::workbench_app::tabs_state::{TAB_MAX_WIDTH_PX, TAB_MIN_WIDTH_PX, clamped_tab_width};
 
-/// Non-text chrome absorbed by one tab: `20px` horizontal padding + `16px` icon +
-/// `16px` status slot + two `6px` gaps between icon/label/slot.
+/// Non-text chrome absorbed by one tab, derived from `chrome/layout/editor/tabs.rs`:
+/// `2 * PANEL_INSET (10px)` + `16px` icon + `16px` status slot + `2 * s6 (6px)` gaps = `64px`.
 const TAB_CHROME_PX: f32 = 64.0;
+/// Logical width of the `1px` divider emitted between adjacent non-active/non-hovered tabs.
+const TAB_DIVIDER_PX: f32 = 1.0;
 
 /// One resolved tab-rail window shared by emission, `hidden_tabs`, and the `[v]` trigger.
 ///
@@ -70,12 +72,27 @@ pub(super) fn hidden_tab_count(context: &RenderContext<'_>) -> usize {
     rail_window(context).hidden
 }
 
-/// Computes the single authoritative tab-rail window for the current frame.
+/// Computes the single authoritative tab-rail window using a clean 2-pass check.
+///
+/// Pass 1 tests all tabs against the full rail width without reserving `[v]`. Only when
+/// tabs genuinely overflow does Pass 2 reserve `[v]` and fill tightly up to `[v] [+] [split]`.
 pub(super) fn rail_window(context: &RenderContext<'_>) -> RailWindow {
     let tab_ui = &context.shell.w6.tabs_ui;
     let ordered = ordered_tabs(&context.view.tabs, &tab_ui.tab_order_override);
     let label_cap = max_tab_label_chars(context.viewport.width.0, ordered.len().max(1));
-    let available = tab_rail_budget_px(context);
+    let no_overflow_budget = tab_rail_budget_px(context);
+    let (full_range, full_hidden) =
+        visible_tab_window_with_offset(&ordered, no_overflow_budget, label_cap, None);
+    if full_hidden == 0 {
+        return RailWindow {
+            ordered,
+            range: full_range,
+            hidden: 0,
+            label_cap,
+            available: no_overflow_budget,
+        };
+    }
+    let available = tab_rail_budget_overflow_px(context);
     let offset = (tab_ui.scroll_offset > 0).then_some(tab_ui.scroll_offset);
     let (range, hidden) = visible_tab_window_with_offset(&ordered, available, label_cap, offset);
     RailWindow {
@@ -87,14 +104,31 @@ pub(super) fn rail_window(context: &RenderContext<'_>) -> RailWindow {
     }
 }
 
-/// Computes the real logical width available to the tab strip.
+/// Whether the tab rail currently reserves width for the `[v]` overflow trigger.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OverflowBtnSlot {
+    Hidden,
+    Reserved,
+}
+
+/// Computes the logical width available to the tab strip when NO overflow `[v]` button is shown.
 ///
 /// Reads the responsive side-dock widths the shell actually lays out (via `W10` prefs),
-/// subtracts the two activity stripes and the two 4px splitter hit handles, then removes
-/// the tabbar's `2 * 4px` horizontal padding and the trailing action cluster width. When
-/// `W10` is unavailable it falls back to the default dock metrics so the first frame before
-/// commit still produces a sane budget.
+/// subtracts the two activity stripes and splitter handles, then removes the tabbar's
+/// `2 * 4px` horizontal padding and the trailing `[+] [split]` (+ optional Markdown) cluster.
 pub(super) fn tab_rail_budget_px(context: &RenderContext<'_>) -> f32 {
+    tab_rail_budget_for_overflow(context, OverflowBtnSlot::Hidden)
+}
+
+/// Computes the logical width available when tabs truly overflow and `[v]` is reserved.
+pub(super) fn tab_rail_budget_overflow_px(context: &RenderContext<'_>) -> f32 {
+    tab_rail_budget_for_overflow(context, OverflowBtnSlot::Reserved)
+}
+
+fn tab_rail_budget_for_overflow(
+    context: &RenderContext<'_>,
+    overflow_slot: OverflowBtnSlot,
+) -> f32 {
     let editor_w = editor_column_width_px(context);
     if editor_w <= 0.0 {
         return TAB_MIN_WIDTH_PX;
@@ -106,7 +140,7 @@ pub(super) fn tab_rail_budget_px(context: &RenderContext<'_>) -> f32 {
         .iter()
         .any(|tab| tab.active && tab.markdown);
     let horizontal_padding = 2.0 * sp.s4().0;
-    let actions = tab_actions_width_px(has_md);
+    let actions = tab_actions_width_px(has_md, overflow_slot);
     (editor_w - horizontal_padding - actions).max(0.0)
 }
 
@@ -155,15 +189,15 @@ fn dock_block_px(width: f32, visible: bool) -> f32 {
     }
 }
 
-/// Computes the trailing `[v] [+] [split]` (+ optional 3-icon Markdown track) cluster width.
-///
-/// Always reserves the `[v]` overflow button so the budget is stable regardless of whether
-/// hidden tabs currently exist: deciding overflow with `[v]` already accounted for means a
-/// "nothing hidden" result is monotonic and can never be contradicted by showing the trigger.
-fn tab_actions_width_px(has_md: bool) -> f32 {
+/// Computes the trailing `[+] [split]` (plus `[v]` when overflowing and optional Markdown track).
+fn tab_actions_width_px(has_md: bool, overflow_slot: OverflowBtnSlot) -> f32 {
     let sp = tokens::spacing();
-    let mut width = 24.0 * 3.0; // overflow [v], new tab [+], split
-    let mut count = 3.0_f32;
+    let btn_count = match overflow_slot {
+        OverflowBtnSlot::Reserved => 3.0_f32,
+        OverflowBtnSlot::Hidden => 2.0_f32,
+    };
+    let mut width = 24.0 * btn_count;
+    let mut count = btn_count;
     if has_md {
         // 3 x 24px segments + two 1px inner gaps + 2px padding on each side of the track.
         width += 3.0 * 24.0 + 2.0 * 1.0 + 2.0 * TIGHT_GAP.0;
@@ -181,11 +215,19 @@ pub(crate) fn visible_tab_window(
     visible_tab_window_with_offset(tabs, available_width, label_cap, None)
 }
 
+/// Returns the `1px` divider cost between adjacent tabs (none adjacent to the active tab).
+fn divider_cost(prev: &TabView, next: &TabView) -> f32 {
+    if prev.active || next.active {
+        0.0
+    } else {
+        TAB_DIVIDER_PX
+    }
+}
+
 /// Computes a bounded visible tab range honoring an optional manual horizontal scroll offset.
 ///
-/// When every tab fits, all are shown with no edge fades. Otherwise the two 24px edge fades
-/// are reserved so the clamp fits the real rendered rail, and the window grows outward from
-/// the active tab (or the manual scroll offset) filling as many tabs as truly fit.
+/// Tabs fill cleanly to the right edge of `available_width` with no inline `<`/`>` arrow
+/// reservation; callers account for the `[v]` button width in `available_width` during Pass 2.
 pub(crate) fn visible_tab_window_with_offset(
     tabs: &[TabView],
     available_width: f32,
@@ -199,23 +241,39 @@ pub(crate) fn visible_tab_window_with_offset(
         .iter()
         .map(|tab| estimate_tab_width(&truncate_tab_label(&tab.label, label_cap), tab.dirty))
         .collect();
-    let total: f32 = widths.iter().sum();
+    let total_dividers: f32 = (1..tabs.len())
+        .map(|idx| divider_cost(&tabs[idx - 1], &tabs[idx]))
+        .sum();
+    let total = widths.iter().sum::<f32>() + total_dividers;
     if total <= available_width {
         return (0..tabs.len(), 0);
     }
-    // Overflow: both 24px edge fades occupy the rail, so reserve them before clamping tabs.
-    let budget = (available_width - 2.0 * TAB_FADE).max(TAB_MIN_WIDTH_PX);
+    let budget = available_width.max(TAB_MIN_WIDTH_PX);
     if let Some(offset) = scroll_offset {
         let mut start = offset.min(tabs.len() - 1);
         let mut end = start;
         let mut used = 0.0_f32;
-        while end < tabs.len() && (end == start || used + widths[end] <= budget) {
-            used += widths[end];
-            end += 1;
+        while end < tabs.len() {
+            let div = if end == start {
+                0.0
+            } else {
+                divider_cost(&tabs[end - 1], &tabs[end])
+            };
+            if end == start || used + div + widths[end] <= budget {
+                used += div + widths[end];
+                end += 1;
+            } else {
+                break;
+            }
         }
-        while start > 0 && used + widths[start - 1] <= budget {
-            start -= 1;
-            used += widths[start];
+        while start > 0 {
+            let div = divider_cost(&tabs[start - 1], &tabs[start]);
+            if used + div + widths[start - 1] <= budget {
+                start -= 1;
+                used += div + widths[start];
+            } else {
+                break;
+            }
         }
         return (start..end, tabs.len().saturating_sub(end - start));
     }
@@ -225,15 +283,21 @@ pub(crate) fn visible_tab_window_with_offset(
     let mut used = widths[active];
     loop {
         let mut expanded = false;
-        if end < tabs.len() && used + widths[end] <= budget {
-            used += widths[end];
-            end += 1;
-            expanded = true;
+        if end < tabs.len() {
+            let div = divider_cost(&tabs[end - 1], &tabs[end]);
+            if used + div + widths[end] <= budget {
+                used += div + widths[end];
+                end += 1;
+                expanded = true;
+            }
         }
-        if start > 0 && used + widths[start - 1] <= budget {
-            start -= 1;
-            used += widths[start];
-            expanded = true;
+        if start > 0 {
+            let div = divider_cost(&tabs[start - 1], &tabs[start]);
+            if used + div + widths[start - 1] <= budget {
+                start -= 1;
+                used += div + widths[start];
+                expanded = true;
+            }
         }
         if !expanded {
             break;
@@ -356,112 +420,4 @@ pub(super) fn truncate_tab_label(label: &str, max_chars: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use kode_core::services::ViewId;
-
-    fn tab(id: u64, label: &str, active: bool) -> TabView {
-        TabView {
-            view_id: ViewId::new(id),
-            label: label.to_string(),
-            path: label.to_string(),
-            active,
-            dirty: false,
-            markdown: false,
-        }
-    }
-
-    #[test]
-    fn tabs_clamp_within_bounds_and_preserve_unicode() {
-        assert!((TAB_MIN_WIDTH_PX..=TAB_MAX_WIDTH_PX).contains(&estimate_tab_width("a", false)));
-        assert!(
-            (TAB_MIN_WIDTH_PX..=TAB_MAX_WIDTH_PX).contains(&estimate_tab_width(
-                "extremely_long_filename_here_123456.rs",
-                true
-            ))
-        );
-        assert_eq!(truncate_tab_label("你好世界.rs", 4), "你好世…");
-        let tabs: Vec<TabView> = (0..15)
-            .map(|i| tab(i + 1, &format!("very_long_component_name_{i}.rs"), i == 7))
-            .collect();
-        let (range, hidden) = visible_tab_window(&tabs, 800.0, 24);
-        assert!(hidden > 0);
-        assert!(range.contains(&7));
-        assert!(range.start > 0 && range.end < tabs.len());
-    }
-
-    #[test]
-    fn rail_fills_completely_before_overflowing() {
-        // Six short tabs that comfortably fit a 900px rail must all be visible (zero hidden).
-        let tabs: Vec<TabView> = (1..=6)
-            .map(|i| tab(i, &format!("f{i}.rs"), i == 1))
-            .collect();
-        let (range, hidden) = visible_tab_window(&tabs, 900.0, 24);
-        assert_eq!(
-            hidden, 0,
-            "narrow tabs must not overflow while space remains"
-        );
-        assert_eq!(range, 0..6);
-        // As the rail contracts, the overflow count grows monotonically and never hides while
-        // an entire measured tab would still fit in the leftover space.
-        let mut prev_hidden = 0;
-        for width in [820.0_f32, 700.0, 500.0, 360.0, 220.0] {
-            let (range, hidden) = visible_tab_window(&tabs, width, 24);
-            assert!(hidden >= prev_hidden, "hidden count regressed at {width}px");
-            let visible_w: f32 = tabs[range.clone()]
-                .iter()
-                .map(|t| estimate_tab_width(&truncate_tab_label(&t.label, 24), t.dirty))
-                .sum();
-            let budget = (width - 2.0 * TAB_FADE).max(TAB_MIN_WIDTH_PX);
-            let next = range.end;
-            if let Some(next_tab) = tabs.get(next) {
-                let next_w =
-                    estimate_tab_width(&truncate_tab_label(&next_tab.label, 24), next_tab.dirty);
-                // Either the next tab genuinely does not fit, or there is no leftover slack.
-                assert!(
-                    visible_w + next_w > budget + 0.5,
-                    "hid a tab ({next}) that still fits within {width}px rail"
-                );
-            }
-            prev_hidden = hidden;
-        }
-    }
-
-    #[test]
-    fn manual_scroll_offset_and_drag_reorder_preserve_all_views() {
-        let tabs: Vec<TabView> = (1..=10)
-            .map(|i| tab(i, &format!("component_{i}.rs"), i == 1))
-            .collect();
-        let (shifted, hidden) = visible_tab_window_with_offset(&tabs, 560.0, 24, Some(5));
-        assert!(hidden > 0);
-        assert!(shifted.start >= 4 && shifted.contains(&5));
-
-        let mut shell = crate::workbench_app::tabs_state::TabShellState::default();
-        let live: Vec<u64> = (1..=5).collect();
-        assert!(shell.reorder_tab(4, 2, &live));
-        let reordered = ordered_tabs(&tabs[..5], &shell.tab_order_override);
-        let ids: Vec<u64> = reordered.iter().map(|t| t.view_id.raw()).collect();
-        assert_eq!(ids, vec![1, 4, 2, 3, 5]);
-
-        shell.scroll_tabs_by(2, 5);
-        assert_eq!(shell.scroll_offset, 2);
-        shell.scroll_tabs_by(-10, 5);
-        assert_eq!(shell.scroll_offset, 0);
-        shell.scroll_tabs_by(99, 5);
-        assert_eq!(shell.scroll_offset, 4);
-    }
-
-    #[test]
-    fn fifty_cjk_tabs_and_shrinking_width_keep_active_tab_readable() {
-        // 50 tabs with long CJK names: the active tab must always stay inside the window.
-        let mut tabs: Vec<TabView> = (0..50)
-            .map(|i| tab(i + 1, "文档组件序号很长的一个编辑标签.rs", i == 30))
-            .collect();
-        tabs[30].active = true;
-        for width in [1600.0_f32, 1200.0, 900.0, 700.0, 480.0] {
-            let (range, hidden) = visible_tab_window(&tabs, width, 24);
-            assert!(range.contains(&30), "active tab dropped at {width}px");
-            assert!(hidden > 0, "expected overflow at {width}px");
-        }
-    }
-}
+mod tests;

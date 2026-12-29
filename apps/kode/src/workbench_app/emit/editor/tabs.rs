@@ -29,8 +29,10 @@ use crate::workbench_app::tabs_state::PreviewMode;
 pub(crate) const TAB_UNDERLINE_CHILD: u64 = 1;
 /// Height of IDEA's solid active-tab bottom accent bar (shared `2px` underline token).
 pub(crate) const TAB_ACTIVE_INDICATOR_HEIGHT_PX: f32 = TAB_UNDERLINE;
-/// Semantic key prefix for the `24px` left/right edge fade slots.
+/// Semantic key prefixes kept for legacy acceptance tests; no inline `<`/`>` arrows are emitted.
+#[cfg(test)]
 pub(crate) const TAB_FADE_LEFT_KEY: u64 = 999_991;
+#[cfg(test)]
 pub(crate) const TAB_FADE_RIGHT_KEY: u64 = 999_992;
 /// Semantic key prefix for the Markdown 3-icon `[Source | Split | Preview]` segmented track.
 pub(crate) const PREVIEW_SEG_TRACK_KEY: u64 = 10;
@@ -51,7 +53,10 @@ pub(super) fn emit_tabbar_v5(writer: &mut SlotWriter, context: &RenderContext<'_
     writer.end();
 }
 
-/// Emits visible tabs separated by `1x16` dividers (hidden next to active/hovered) and edge fades.
+/// Emits visible tabs separated by `1x16` dividers (hidden next to active/hovered).
+///
+/// Inline `<` / `>` arrows are intentionally omitted so tabs fill cleanly to `[v] [+] [split]`;
+/// horizontal wheel scrolling remains active on the tab rail.
 fn emit_tab_rail(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -64,20 +69,6 @@ fn emit_tab_rail(
         |writer| {
             let tab_ui = &context.shell.w6.tabs_ui;
             let window = rail_window(context);
-            let left_fade = window.range.start > 0;
-            let right_fade = window.range.end < window.ordered.len();
-            if left_fade {
-                let lbl = tr("common-tabs-scroll-left");
-                icon_button_a11y(
-                    writer,
-                    rail_node.child(TAB_FADE_LEFT_KEY),
-                    context.styles.shell.editor.tab_fade_left,
-                    KodeIcon::ChevronLeft,
-                    context.styles.text.muted,
-                    context.routes.tab_rail_action.bind(TAB_RAIL_SCROLL_LEFT),
-                    (SemanticRole::Button, &lbl),
-                );
-            }
             let hovered = tab_ui.hovered_tab;
             let label_cap = window.label_cap;
             let available = window.available;
@@ -120,18 +111,6 @@ fn emit_tab_rail(
             }
             if let Some(diff) = &context.view.diff {
                 aux_tabs::emit_diff_tab(writer, context, diff, rail_node.child(998_000));
-            }
-            if right_fade || window.hidden > 0 {
-                let lbl = tr("common-tabs-scroll-right");
-                icon_button_a11y(
-                    writer,
-                    rail_node.child(TAB_FADE_RIGHT_KEY),
-                    context.styles.shell.editor.tab_fade_right,
-                    KodeIcon::ChevronRight,
-                    context.styles.text.muted,
-                    context.routes.tab_rail_action.bind(TAB_RAIL_SCROLL_RIGHT),
-                    (SemanticRole::Button, &lbl),
-                );
             }
         },
     );

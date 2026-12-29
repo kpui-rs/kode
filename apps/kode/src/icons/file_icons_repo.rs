@@ -1,11 +1,13 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Repository, config, media, generic layered file icons plus Explorer classification logic.
+//! `ExpUI` flat-vector repo, config, media, and generic file icons plus Explorer classification.
+//!
+//! Avoids bulky gray paper-sheet rectangles behind emblems so every file reads cleanly at 16px.
 
 use kpui::render::{IconLayer, LayeredIconDescriptor};
 
-use super::builder::{descriptor, fcircle, frect, poly, scircle, seg, sheet_base, srect};
+use super::builder::{descriptor, fcircle, frect, poly, scircle, seg, srect};
 use super::file_icons::{EntryKind, FileIconKind};
 use super::palette::IconPalette;
 
@@ -21,71 +23,63 @@ pub(super) fn repo_descriptor(
 /// SCM, package, license, environment, and Docker repository file emblems.
 fn scm_repo_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<IconLayer>> {
     let layers = match kind {
-        FileIconKind::Git => {
-            let mut l = sheet_base(palette);
-            l.push(poly(
-                &[[8.0, 5.0], [12.0, 9.0], [8.0, 13.0], [4.0, 9.0]],
+        FileIconKind::Git => vec![
+            // Classic rotated Git diamond with crisp branch graph nodes.
+            poly(
+                &[[8.0, 1.9], [14.1, 8.0], [8.0, 14.1], [1.9, 8.0]],
                 palette.git,
-            ));
-            l.push(fcircle(6.8, 7.4, 0.75, palette.glyph_light));
-            l.push(fcircle(6.8, 10.8, 0.75, palette.glyph_light));
-            l.push(fcircle(9.4, 8.4, 0.75, palette.glyph_light));
-            l.push(seg(6.8, 7.4, 6.8, 10.8, 0.9, palette.glyph_light));
-            l.push(seg(6.8, 9.4, 8.4, 8.6, 0.9, palette.glyph_light));
-            l.push(seg(8.4, 8.6, 9.4, 8.4, 0.9, palette.glyph_light));
-            l
-        }
-        FileIconKind::Cargo => {
-            let mut l = sheet_base(palette);
-            l.push(frect(4.0, 6.6, 8.0, 6.6, 1.1, palette.rust_hi));
-            l.push(frect(3.8, 6.2, 8.4, 1.8, 0.85, palette.rust));
-            l.push(seg(8.0, 6.4, 8.0, 13.0, 0.95, palette.rust));
-            l.push(seg(4.2, 9.2, 11.8, 9.2, 0.95, palette.rust));
-            l
-        }
-        FileIconKind::Lock => {
-            let mut l = sheet_base(palette);
-            l.push(frect(4.6, 8.0, 6.8, 4.6, 1.2, palette.lock));
-            l.push(srect(5.6, 4.6, 4.8, 5.6, 2.2, 1.15, palette.lock));
-            l.push(fcircle(8.0, 10.0, 0.85, palette.glyph_dark));
-            l.push(seg(8.0, 10.2, 8.0, 11.4, 0.95, palette.glyph_dark));
-            l
-        }
-        FileIconKind::License => {
-            let mut l = sheet_base(palette);
-            l.push(poly(
+            ),
+            seg(6.8, 4.9, 6.8, 11.0, 1.15, palette.glyph_dark),
+            seg(6.8, 7.6, 10.2, 6.5, 1.15, palette.glyph_dark),
+            fcircle(6.8, 5.0, 1.0, palette.glyph_dark),
+            fcircle(6.8, 11.0, 1.0, palette.glyph_dark),
+            fcircle(10.2, 6.5, 1.0, palette.glyph_dark),
+        ],
+        FileIconKind::Cargo => vec![
+            // Compact crate silhouette in warm Rust copper.
+            frect(2.4, 5.0, 11.2, 8.4, 1.5, palette.rust_hi),
+            frect(1.9, 3.3, 12.2, 2.5, 1.0, palette.rust),
+            seg(8.0, 3.6, 8.0, 13.0, 1.25, palette.rust),
+            seg(2.7, 8.8, 13.3, 8.8, 1.15, palette.rust),
+        ],
+        FileIconKind::Lock => vec![
+            // Clean padlock with rounded shackle.
+            srect(4.7, 2.1, 6.6, 6.8, 3.1, 1.45, palette.lock),
+            frect(3.0, 7.0, 10.0, 6.8, 1.8, palette.lock),
+            fcircle(8.0, 9.8, 1.05, palette.glyph_dark),
+            seg(8.0, 10.2, 8.0, 11.9, 1.15, palette.glyph_dark),
+        ],
+        FileIconKind::License => vec![
+            // Calm teal shield with check stroke.
+            poly(
                 &[
-                    [8.0, 4.0],
-                    [12.0, 5.6],
-                    [11.2, 10.2],
-                    [8.0, 12.6],
-                    [4.8, 10.2],
-                    [4.0, 5.6],
+                    [8.0, 2.0],
+                    [13.4, 4.1],
+                    [12.3, 10.4],
+                    [8.0, 14.0],
+                    [3.7, 10.4],
+                    [2.6, 4.1],
                 ],
                 palette.license,
-            ));
-            l.push(seg(6.1, 8.2, 7.3, 9.5, 1.05, palette.glyph_light));
-            l.push(seg(7.3, 9.5, 10.0, 6.6, 1.05, palette.glyph_light));
-            l
-        }
-        FileIconKind::Env => {
-            let mut l = sheet_base(palette);
-            l.push(fcircle(6.6, 9.2, 1.6, palette.env));
-            l.push(fcircle(6.6, 9.2, 0.65, palette.sheet));
-            l.push(seg(8.0, 9.2, 11.8, 9.2, 1.4, palette.env));
-            l.push(seg(10.4, 9.2, 10.4, 10.8, 1.2, palette.env));
-            l.push(seg(11.2, 9.2, 11.2, 10.4, 1.2, palette.env));
-            l
-        }
-        FileIconKind::Docker => {
-            let mut l = sheet_base(palette);
-            l.push(frect(3.8, 8.4, 8.4, 4.0, 1.8, palette.docker));
-            l.push(frect(5.2, 6.4, 2.0, 1.8, 0.3, palette.tsx));
-            l.push(frect(7.4, 6.4, 2.0, 1.8, 0.3, palette.tsx));
-            l.push(frect(7.4, 4.6, 2.0, 1.8, 0.3, palette.docker));
-            l.push(fcircle(10.2, 9.8, 0.5, palette.glyph_light));
-            l
-        }
+            ),
+            seg(5.4, 8.1, 7.2, 10.0, 1.35, palette.glyph_dark),
+            seg(7.2, 10.0, 10.8, 6.1, 1.35, palette.glyph_dark),
+        ],
+        FileIconKind::Env => vec![
+            // Clean violet key glyph.
+            scircle(5.2, 8.0, 2.8, 1.45, palette.env),
+            seg(8.0, 8.0, 13.9, 8.0, 1.5, palette.env),
+            seg(11.3, 8.0, 11.3, 11.0, 1.4, palette.env),
+            seg(13.4, 8.0, 13.4, 10.2, 1.4, palette.env),
+        ],
+        FileIconKind::Docker => vec![
+            // Clean whale hull + stacked container blocks.
+            frect(1.9, 8.4, 12.2, 4.8, 2.2, palette.docker),
+            frect(3.8, 5.5, 2.4, 2.2, 0.4, palette.tsx),
+            frect(6.8, 5.5, 2.4, 2.2, 0.4, palette.tsx),
+            frect(6.8, 2.9, 2.4, 2.2, 0.4, palette.docker),
+            fcircle(11.3, 10.2, 0.72, palette.glyph_dark),
+        ],
         _ => return None,
     };
     Some(layers)
@@ -94,55 +88,51 @@ fn scm_repo_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<Icon
 /// Config, image, archive, binary, and generic document emblems.
 fn misc_repo_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<IconLayer>> {
     let layers = match kind {
-        FileIconKind::Config => {
-            let mut l = sheet_base(palette);
-            l.push(seg(4.2, 6.6, 11.8, 6.6, 1.1, palette.config));
-            l.push(seg(4.2, 9.4, 11.8, 9.4, 1.1, palette.config));
-            l.push(seg(4.2, 12.2, 11.8, 12.2, 1.1, palette.config));
-            l.push(fcircle(6.2, 6.6, 1.0, palette.glyph_light));
-            l.push(fcircle(9.6, 9.4, 1.0, palette.glyph_light));
-            l.push(fcircle(7.4, 12.2, 1.0, palette.glyph_light));
-            l
-        }
-        FileIconKind::Image => {
-            let mut l = sheet_base(palette);
-            l.push(frect(3.4, 5.0, 9.2, 7.8, 1.2, palette.image));
-            l.push(frect(4.2, 5.8, 7.6, 5.4, 0.8, palette.docs));
-            l.push(fcircle(9.8, 7.6, 0.85, palette.archive));
-            l.push(poly(
-                &[[4.4, 11.2], [6.8, 8.4], [8.8, 11.2]],
+        FileIconKind::Config => vec![
+            // Minimal horizontal equalizer sliders.
+            seg(2.2, 4.2, 13.8, 4.2, 1.35, palette.config),
+            seg(2.2, 8.0, 13.8, 8.0, 1.35, palette.config),
+            seg(2.2, 11.8, 13.8, 11.8, 1.35, palette.config),
+            fcircle(5.4, 4.2, 1.5, palette.glyph_light),
+            fcircle(10.6, 8.0, 1.5, palette.glyph_light),
+            fcircle(6.8, 11.8, 1.5, palette.glyph_light),
+        ],
+        FileIconKind::Image => vec![
+            // Stroke frame with mountain ridge and warm sun dot.
+            srect(2.0, 2.8, 12.0, 10.4, 1.8, 1.3, palette.image),
+            fcircle(10.6, 5.8, 1.25, palette.archive),
+            poly(
+                &[[3.0, 11.8], [6.2, 7.2], [9.2, 11.8]],
                 palette.license,
-            ));
-            l.push(poly(
-                &[[7.4, 11.2], [9.4, 9.2], [11.6, 11.2]],
+            ),
+            poly(
+                &[[7.2, 11.8], [9.8, 8.6], [12.8, 11.8]],
                 palette.components,
-            ));
-            l
-        }
-        FileIconKind::Archive => {
-            let mut l = sheet_base(palette);
-            l.push(frect(4.0, 6.6, 8.0, 6.2, 1.1, palette.archive));
-            l.push(frect(3.6, 5.8, 8.8, 1.8, 0.8, palette.javascript));
-            l.push(seg(8.0, 7.8, 8.0, 11.8, 0.95, palette.glyph_dark));
-            l.push(seg(7.3, 9.0, 8.7, 9.0, 0.8, palette.glyph_dark));
-            l.push(seg(7.3, 10.8, 8.7, 10.8, 0.8, palette.glyph_dark));
-            l
-        }
-        FileIconKind::Binary => {
-            let mut l = sheet_base(palette);
-            l.push(frect(4.0, 5.4, 8.0, 7.8, 1.6, palette.binary));
-            l.push(scircle(6.2, 9.2, 1.35, 1.0, palette.glyph_light));
-            l.push(seg(9.8, 7.9, 9.8, 10.6, 1.15, palette.glyph_light));
-            l.push(seg(8.9, 8.2, 9.8, 7.7, 0.95, palette.glyph_light));
-            l
-        }
-        FileIconKind::GenericFile => {
-            let mut l = sheet_base(palette);
-            l.push(seg(4.6, 7.0, 11.4, 7.0, 1.0, palette.generic));
-            l.push(seg(4.6, 9.4, 10.0, 9.4, 1.0, palette.generic));
-            l.push(seg(4.6, 11.8, 8.6, 11.8, 1.0, palette.generic));
-            l
-        }
+            ),
+        ],
+        FileIconKind::Archive => vec![
+            // Boxed archive with central zipper ticks.
+            srect(2.6, 2.6, 10.8, 10.8, 1.8, 1.35, palette.archive),
+            seg(8.0, 2.9, 8.0, 13.1, 1.2, palette.archive),
+            seg(6.2, 5.4, 9.8, 5.4, 1.1, palette.javascript),
+            seg(6.2, 8.0, 9.8, 8.0, 1.1, palette.javascript),
+            seg(6.2, 10.6, 9.8, 10.6, 1.1, palette.javascript),
+        ],
+        FileIconKind::Binary => vec![
+            // Crisp `01` monospace emblem.
+            scircle(5.2, 8.0, 2.8, 1.35, palette.binary),
+            seg(10.8, 4.8, 10.8, 11.2, 1.4, palette.binary),
+            seg(9.2, 6.2, 10.8, 4.8, 1.3, palette.binary),
+            seg(9.2, 11.2, 12.4, 11.2, 1.3, palette.binary),
+        ],
+        FileIconKind::GenericFile => vec![
+            // Clean stroke-only folded-corner file outline (ExpUI standard).
+            srect(3.0, 1.8, 10.0, 12.4, 1.6, 1.25, palette.generic),
+            seg(9.2, 1.9, 9.2, 5.4, 1.15, palette.generic),
+            seg(9.2, 5.4, 12.9, 5.4, 1.15, palette.generic),
+            seg(5.0, 8.2, 10.8, 8.2, 1.1, palette.text),
+            seg(5.0, 10.8, 8.8, 10.8, 1.1, palette.text),
+        ],
         _ => return None,
     };
     Some(layers)

@@ -31,7 +31,7 @@ pub(super) fn collect_fold_ranges(context: &RenderContext<'_>) -> Vec<FoldRange>
     fold_ranges_from_map(&context.view.folding)
 }
 
-/// Input descriptor for emitting a `10.0px` SVG fold chevron button.
+/// Input descriptor for emitting a `16px`-slot SVG fold chevron button.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FoldChevronArgs {
     pub(crate) line_number: u64,
@@ -39,10 +39,11 @@ pub(crate) struct FoldChevronArgs {
     pub(crate) end_line: usize,
     pub(crate) fold_slot_style: StyleId,
     pub(crate) icon_style: StyleId,
+    pub(crate) row_height_px: f32,
     pub(crate) toggle_route: Route<u64>,
 }
 
-/// Emits a `10.0px` vector SVG chevron icon replacing ASCII `>`/`v` fold indicators.
+/// Emits a `10.0px` vector SVG chevron icon inside a fixed `16px` pointer slot.
 pub(crate) fn emit_fold_chevron_svg(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -55,8 +56,55 @@ pub(crate) fn emit_fold_chevron_svg(
     };
     let packed = (args.line_number << 32) | (args.end_line as u64 & 0xFFFF_FFFF); // TOKEN-ALLOW: 32-bit packed line range mask
     writer.begin_container(node, args.fold_slot_style);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        16.0,
+        args.row_height_px,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W | kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
     writer.on_click(args.toggle_route.bind(packed));
     writer.icon_source(node.child(1), icon.source(), args.icon_style);
+    writer.end();
+}
+
+/// Emits the reserved `7px` Git gutter slot using a pointer style only when clickable.
+pub(super) fn emit_gutter_git_slot(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    slot_node: NodeKey,
+    line_number: u64,
+    git_status: Option<super::gutter_bars::GitLineStatus>,
+    hl_styles: &super::highlight_styles::EditorHighlightStyles,
+) {
+    let act = git_status.and_then(|_| super::gutter_diff::gutter_bar_click_action(context, line_number));
+    let slot_style = if act.is_some() {
+        context.styles.shell.editor.tab_close
+    } else {
+        context.styles.shell.frame.fit_row
+    };
+    writer.begin_container(slot_node, slot_style);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        7.0,
+        context.editor_font_tier.row_height_px,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W | kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    if let Some(status) = git_status {
+        super::gutter_bars::emit_gutter_bar_clickable(
+            writer,
+            context,
+            slot_node.child(1),
+            status,
+            hl_styles,
+            act,
+        );
+    }
     writer.end();
 }
 

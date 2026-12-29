@@ -377,36 +377,11 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
         context.editor_font_tier.row
     };
     writer.begin_container(row.node, row_style);
-    // Gutter slot order is frozen: fold chevron -> line number -> 7px Git bar slot.
-    // The 7px Git slot is always reserved so a change bar never displaces the number,
-    // and the whole gutter is clipped to the active line background so it stays continuous.
+    // Gutter slot order: line number (right-aligned) -> fold chevron (16px) -> Git bar (7px).
     writer.begin_container(row.node.child(1), context.editor_font_tier.gutter);
     let gutter_w = guides::gutter_width_px(context.view.editor_total_lines, row.cell_w);
     if let Some(over) = layout_override_fixed_w(gutter_w) {
         writer.set_layout_override(over);
-    }
-    // Fold chevron: clearly visible only when collapsed; otherwise gently dimmed.
-    if let Some((collapsed, end_line)) = row.fold_chevron {
-        row_chrome::emit_fold_chevron_svg(
-            writer,
-            row.node.child(8),
-            row_chrome::FoldChevronArgs {
-                line_number: row.line_number,
-                collapsed,
-                end_line,
-                fold_slot_style: context.editor_font_tier.fold_slot,
-                icon_style: if collapsed {
-                    context.editor_font_tier.gutter_active
-                } else {
-                    context.editor_font_tier.gutter_dim
-                },
-                toggle_route: context.routes.w10.toggle_editor_fold,
-            },
-        );
-    } else {
-        // Reserve fixed chevron slot width so line numbers align vertically to the pixel.
-        writer.begin_container(row.node.child(8), context.editor_font_tier.fold_slot);
-        writer.end();
     }
     if row.show_number && context.shell.settings.line_numbers {
         let number = row.line_number.to_string();
@@ -417,23 +392,36 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
         };
         writer.text_styled(row.node.child(2), style, &number);
     }
-    // Reserve a fixed 7px slot for the Git bar; the 3px visual bar lives inside it.
-    writer.begin_container(row.node.child(7), context.styles.shell.frame.fit_row);
-    if let Some(over) = layout_override_fixed_w(7.0) {
-        writer.set_layout_override(over);
-    }
-    if let Some(status) = row.git_status {
-        let act = gutter_diff::gutter_bar_click_action(context, row.line_number);
-        gutter_bars::emit_gutter_bar_clickable(
+    if let Some((collapsed, end_line)) = row.fold_chevron {
+        row_chrome::emit_fold_chevron_svg(
             writer,
-            context,
-            row.node.child(7).child(1),
-            status,
-            row.hl_styles,
-            act,
+            row.node.child(8),
+            row_chrome::FoldChevronArgs {
+                line_number: row.line_number,
+                collapsed,
+                end_line,
+                fold_slot_style: context.styles.shell.editor.tab_close,
+                icon_style: if collapsed {
+                    context.editor_font_tier.gutter_active
+                } else {
+                    context.editor_font_tier.gutter_dim
+                },
+                row_height_px: context.editor_font_tier.row_height_px,
+                toggle_route: context.routes.w10.toggle_editor_fold,
+            },
         );
+    } else {
+        writer.begin_container(row.node.child(8), context.editor_font_tier.fold_slot);
+        writer.end();
     }
-    writer.end();
+    row_chrome::emit_gutter_git_slot(
+        writer,
+        context,
+        row.node.child(7),
+        row.line_number,
+        row.git_status,
+        row.hl_styles,
+    );
     writer.end();
     writer.container(row.node.child(3), context.editor_font_tier.code_layer, |writer| {
         emit_row_code_layer(writer, context, &row);

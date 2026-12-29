@@ -12,8 +12,8 @@
     reason = "Consumed by editor row guides and live overlay tests"
 )]
 pub(crate) const DEFAULT_RULER_COLUMN: usize = 80;
-/// Base gutter width that fits four-digit line numbers at the default code size.
-pub(crate) const GUTTER_BASE_WIDTH_PX: f32 = 59.0;
+/// Base gutter width fitting 4-digit line numbers + 16px fold slot + 7px Git bar + 4px inset.
+pub(crate) const GUTTER_BASE_WIDTH_PX: f32 = 61.0;
 
 /// Returns the line-number gutter width for `total_lines` and the measured cell width.
 ///

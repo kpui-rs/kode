@@ -279,7 +279,13 @@ fn emit_tab_overflow_popup(writer: &mut SlotWriter, context: &RenderContext<'_>,
         writer.begin_container(row, context.styles.shell.controls.menu_item);
         writer.on_click(context.routes.activate_tab.bind(tab.view_id.raw()));
         writer.a11y(SemanticRole::MenuItem, &label);
-        writer.icon_source(row.child(1), KodeIcon::File.source(), context.styles.text.muted);
+        let (icon_src, icon_style) = crate::icons::theme::resolve_entry_icon(
+            context.shell.settings.v5.icon_theme.as_str(),
+            context.styles,
+            &tab.label,
+            crate::icons::file_icons::EntryKind::File,
+        );
+        writer.icon_source(row.child(1), icon_src, icon_style);
         writer.text_styled(row.child(2), context.styles.text.body, &label);
         writer.end();
     }

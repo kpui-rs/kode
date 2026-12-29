@@ -375,6 +375,12 @@ fn emit_pane_lines(
                 highlights: &row_hl,
                 local_cursor,
                 git_status,
+                gutter_w: super::guides::gutter_width_px(
+                    pane.total_lines,
+                    crate::workbench_app::font_metrics::mono_cell_width_px(
+                        f32::from(context.shell.settings.font_size.max(8)),
+                    ),
+                ),
                 hl_styles,
             },
         );
@@ -390,6 +396,7 @@ struct PaneRowEmission<'a> {
     highlights: &'a [TextHighlight],
     local_cursor: Option<usize>,
     git_status: Option<GitLineStatus>,
+    gutter_w: f32,
     hl_styles: &'a EditorHighlightStyles,
 }
 
@@ -400,24 +407,27 @@ fn emit_pane_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Pane
         context.editor_font_tier.row
     };
     writer.begin_container(row.node, row_style);
-    writer.container(
-        row.node.child(1),
-        context.editor_font_tier.gutter,
-        |writer| {
-            if let Some(status) = row.git_status {
-                emit_gutter_bar(writer, row.node.child(7), status, row.hl_styles);
-            }
-            if context.shell.settings.line_numbers {
-                let number = row.line_number.to_string();
-                let style = if row.active {
-                    context.editor_font_tier.gutter_active
-                } else {
-                    context.editor_font_tier.gutter_dim
-                };
-                writer.text_styled(row.node.child(2), style, &number);
-            }
-        },
-    );
+    // Gutter slot order matches main editor: line number -> 16px fold slot -> 7px Git bar slot.
+    writer.begin_container(row.node.child(1), context.editor_font_tier.gutter);
+    apply_fixed_width(writer, row.gutter_w);
+    if context.shell.settings.line_numbers {
+        let number = row.line_number.to_string();
+        let style = if row.active {
+            context.editor_font_tier.gutter_active
+        } else {
+            context.editor_font_tier.gutter_dim
+        };
+        writer.text_styled(row.node.child(2), style, &number);
+    }
+    writer.begin_container(row.node.child(8), context.editor_font_tier.fold_slot);
+    writer.end();
+    writer.begin_container(row.node.child(7), context.styles.shell.frame.fit_row);
+    apply_fixed_width(writer, 7.0);
+    if let Some(status) = row.git_status {
+        emit_gutter_bar(writer, row.node.child(7).child(1), status, row.hl_styles);
+    }
+    writer.end();
+    writer.end();
     writer.container(
         row.node.child(3),
         context.editor_font_tier.code_layer,

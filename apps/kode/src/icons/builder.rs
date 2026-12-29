@@ -6,8 +6,6 @@
 use kpui::prelude::Color;
 use kpui::render::{IconLayer, LayeredIconDescriptor, LayeredPrimitive};
 
-use super::palette::IconPalette;
-
 /// Canonical layered icon viewbox edge length.
 pub(crate) const ICON_VIEWBOX_PX: f32 = 16.0;
 
@@ -112,16 +110,4 @@ pub(super) fn descriptor(layers: Vec<IconLayer>) -> LayeredIconDescriptor {
         }
         size = (size * 0.5).max(0.25);
     }
-}
-
-/// Shared three-layer folded-corner document sheet used by language and repo file icons.
-///
-/// Geometry keeps a uniform `1.5px` optical margin on the vertical axis and a calmer
-/// `2.6px` side margin so sheet icons never crowd the Explorer row bounds.
-pub(super) fn sheet_base(palette: &IconPalette) -> Vec<IconLayer> {
-    vec![
-        frect(2.6, 1.5, 10.8, 13.0, 1.8, palette.sheet),
-        srect(2.6, 1.5, 10.8, 13.0, 1.8, 0.75, palette.sheet_edge),
-        poly(&[[9.5, 1.5], [13.4, 5.4], [9.5, 5.4]], palette.sheet_fold),
-    ]
 }

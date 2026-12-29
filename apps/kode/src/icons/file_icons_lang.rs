@@ -1,11 +1,14 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Original multi-color layered vector icons for source languages and markup formats.
+//! Flat-vector `ExpUI`-style icons for source languages and markup formats.
+//!
+//! Each emblem sits centered inside a `16x16` viewBox with ~2px optical margin and no
+//! bulky background document sheet rectangle, keeping Explorer and Tab strips crisp.
 
 use kpui::render::{IconLayer, LayeredIconDescriptor};
 
-use super::builder::{descriptor, fcircle, frect, poly, scircle, seg, sheet_base};
+use super::builder::{descriptor, fcircle, frect, poly, scircle, seg, srect};
 use super::file_icons::FileIconKind;
 use super::palette::IconPalette;
 
@@ -22,74 +25,72 @@ pub(super) fn language_descriptor(
     Some(descriptor(layers))
 }
 
-/// System-programming language emblems: Rust, C, C++, Go, JVM, Shell, SQL.
+/// System-programming language emblems: Rust, C, C++, Go, JVM/Java, Shell, SQL.
 fn systems_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<IconLayer>> {
     let layers = match kind {
-        FileIconKind::Rust => {
-            let mut l = sheet_base(palette);
-            l.push(fcircle(8.0, 9.2, 3.5, palette.rust));
-            l.push(scircle(8.0, 9.2, 3.5, 0.8, palette.rust_hi));
-            l.push(seg(6.6, 7.2, 6.6, 11.4, 1.1, palette.glyph_light));
-            l.push(seg(6.6, 7.2, 8.8, 7.2, 1.0, palette.glyph_light));
-            l.push(seg(8.8, 7.2, 8.8, 9.1, 1.0, palette.glyph_light));
-            l.push(seg(6.6, 9.1, 8.8, 9.1, 1.0, palette.glyph_light));
-            l.push(seg(7.6, 9.1, 9.2, 11.4, 1.0, palette.glyph_light));
-            l
-        }
-        FileIconKind::C => {
-            let mut l = sheet_base(palette);
-            l.push(fcircle(8.0, 9.3, 3.5, palette.c_blue));
-            l.push(seg(9.6, 7.6, 6.6, 7.6, 1.15, palette.glyph_light));
-            l.push(seg(6.4, 7.8, 6.4, 10.8, 1.15, palette.glyph_light));
-            l.push(seg(6.6, 11.0, 9.6, 11.0, 1.15, palette.glyph_light));
-            l
-        }
-        FileIconKind::Cpp => {
-            let mut l = sheet_base(palette);
-            l.push(fcircle(7.2, 9.3, 3.2, palette.cpp_indigo));
-            l.push(seg(8.2, 7.7, 5.9, 7.7, 1.05, palette.glyph_light));
-            l.push(seg(5.9, 7.9, 5.9, 10.7, 1.05, palette.glyph_light));
-            l.push(seg(5.9, 10.9, 8.2, 10.9, 1.05, palette.glyph_light));
-            l.push(seg(10.4, 8.9, 12.8, 8.9, 1.05, palette.glyph_light));
-            l.push(seg(11.6, 7.7, 11.6, 10.1, 1.05, palette.glyph_light));
-            l
-        }
-        FileIconKind::Go => {
-            let mut l = sheet_base(palette);
-            l.push(seg(3.2, 7.2, 5.8, 7.2, 1.0, palette.go));
-            l.push(seg(2.8, 9.2, 5.4, 9.2, 1.0, palette.go));
-            l.push(seg(3.2, 11.2, 5.8, 11.2, 1.0, palette.go));
-            l.push(fcircle(9.6, 9.2, 2.7, palette.go));
-            l.push(fcircle(9.6, 9.2, 1.35, palette.sheet));
-            l.push(fcircle(10.6, 9.2, 0.75, palette.go));
-            l
-        }
-        FileIconKind::Jvm => {
-            let mut l = sheet_base(palette);
-            l.push(frect(4.8, 8.0, 6.4, 4.4, 1.4, palette.jvm));
-            l.push(frect(4.6, 7.3, 6.8, 1.5, 0.72, palette.kotlin));
-            l.push(seg(5.8, 6.2, 5.4, 4.8, 0.95, palette.kotlin));
-            l.push(seg(8.0, 6.2, 8.4, 4.4, 0.95, palette.kotlin));
-            l.push(seg(10.2, 6.2, 9.8, 4.9, 0.95, palette.kotlin));
-            l
-        }
-        FileIconKind::Shell => {
-            let mut l = sheet_base(palette);
-            l.push(frect(3.8, 6.6, 8.4, 5.8, 1.4, palette.shell));
-            l.push(seg(5.8, 8.5, 7.4, 9.7, 1.1, palette.glyph_dark));
-            l.push(seg(7.4, 9.7, 5.8, 10.9, 1.1, palette.glyph_dark));
-            l.push(seg(8.2, 10.9, 10.6, 10.9, 1.1, palette.glyph_dark));
-            l
-        }
-        FileIconKind::Sql => {
-            let mut l = sheet_base(palette);
-            l.push(frect(4.2, 6.6, 7.6, 1.8, 0.9, palette.sql));
-            l.push(frect(4.2, 8.8, 7.6, 1.8, 0.9, palette.sql));
-            l.push(frect(4.2, 11.0, 7.6, 1.5, 0.75, palette.sql));
-            l.push(frect(5.4, 7.05, 3.2, 0.45, 0.22, palette.glyph_light));
-            l.push(frect(5.4, 11.35, 2.0, 0.4, 0.2, palette.glyph_light));
-            l
-        }
+        FileIconKind::Rust => vec![
+            // Clean copper cog ring with four cardinal teeth around a sharp `R` emblem.
+            scircle(8.0, 8.0, 5.1, 1.45, palette.rust),
+            seg(8.0, 1.8, 8.0, 3.1, 1.7, palette.rust_hi),
+            seg(8.0, 12.9, 8.0, 14.2, 1.7, palette.rust_hi),
+            seg(1.8, 8.0, 3.1, 8.0, 1.7, palette.rust_hi),
+            seg(12.9, 8.0, 14.2, 8.0, 1.7, palette.rust_hi),
+            seg(6.1, 5.4, 6.1, 10.6, 1.35, palette.rust_hi),
+            seg(6.1, 5.4, 9.0, 5.4, 1.25, palette.rust_hi),
+            seg(9.0, 5.4, 9.8, 6.8, 1.2, palette.rust_hi),
+            seg(9.8, 6.8, 9.0, 8.1, 1.2, palette.rust_hi),
+            seg(6.1, 8.1, 9.0, 8.1, 1.2, palette.rust_hi),
+            seg(7.8, 8.1, 10.0, 10.6, 1.3, palette.rust_hi),
+        ],
+        FileIconKind::C => vec![
+            frect(2.1, 2.1, 11.8, 11.8, 3.0, palette.c_blue),
+            seg(10.0, 5.4, 6.4, 5.4, 1.5, palette.glyph_light),
+            seg(5.8, 6.0, 5.8, 10.0, 1.5, palette.glyph_light),
+            seg(6.4, 10.6, 10.0, 10.6, 1.5, palette.glyph_light),
+        ],
+        FileIconKind::Cpp => vec![
+            frect(2.0, 2.2, 12.0, 11.6, 3.0, palette.cpp_indigo),
+            seg(7.4, 5.6, 4.9, 5.6, 1.35, palette.glyph_light),
+            seg(4.4, 6.1, 4.4, 9.9, 1.35, palette.glyph_light),
+            seg(4.9, 10.4, 7.4, 10.4, 1.35, palette.glyph_light),
+            seg(8.7, 8.0, 10.5, 8.0, 1.15, palette.glyph_light),
+            seg(9.6, 7.1, 9.6, 8.9, 1.15, palette.glyph_light),
+            seg(11.1, 8.0, 12.9, 8.0, 1.15, palette.glyph_light),
+            seg(12.0, 7.1, 12.0, 8.9, 1.15, palette.glyph_light),
+        ],
+        FileIconKind::Go => vec![
+            // Minimal speed-lines + sleek rounded `G` / eye motif.
+            seg(2.1, 5.6, 5.2, 5.6, 1.3, palette.go),
+            seg(1.9, 8.0, 4.9, 8.0, 1.3, palette.go),
+            seg(2.4, 10.4, 5.3, 10.4, 1.3, palette.go),
+            scircle(10.0, 8.0, 3.7, 1.55, palette.go),
+            seg(10.0, 8.0, 13.7, 8.0, 1.45, palette.go),
+            fcircle(10.0, 8.0, 0.9, palette.go),
+        ],
+        FileIconKind::Jvm => vec![
+            // Warm terracotta Java coffee cup + handle + saucer + two subtle steam strokes.
+            seg(5.6, 4.4, 6.2, 2.3, 1.15, palette.docs),
+            seg(8.8, 4.4, 9.4, 2.3, 1.15, palette.docs),
+            frect(3.0, 6.2, 7.6, 5.4, 1.9, palette.jvm),
+            srect(9.3, 7.0, 3.0, 3.4, 1.3, 1.15, palette.jvm),
+            seg(2.5, 13.1, 12.4, 13.1, 1.35, palette.jvm),
+            seg(4.4, 6.9, 9.2, 6.9, 0.85, palette.rust_hi),
+        ],
+        FileIconKind::Shell => vec![
+            // Crisp teal `>_` terminal prompt with no surrounding document slab.
+            seg(2.8, 4.0, 7.4, 8.0, 1.65, palette.shell),
+            seg(7.4, 8.0, 2.8, 12.0, 1.65, palette.shell),
+            seg(8.4, 12.0, 13.2, 12.0, 1.65, palette.shell),
+        ],
+        FileIconKind::Sql => vec![
+            // Clean stacked database cylinder rings.
+            srect(3.1, 2.4, 9.8, 3.3, 1.65, 1.3, palette.sql),
+            seg(3.1, 4.1, 3.1, 11.8, 1.3, palette.sql),
+            seg(12.9, 4.1, 12.9, 11.8, 1.3, palette.sql),
+            seg(3.3, 7.9, 12.7, 7.9, 1.25, palette.sql),
+            seg(3.3, 11.8, 12.7, 11.8, 1.3, palette.sql),
+            frect(4.7, 3.4, 6.6, 1.2, 0.6, palette.sql),
+        ],
         _ => return None,
     };
     Some(layers)
@@ -98,183 +99,169 @@ fn systems_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<IconL
 /// Data and documentation emblems: TOML, JSON, YAML, Markdown.
 fn data_doc_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<IconLayer>> {
     let layers = match kind {
-        FileIconKind::Toml => {
-            let mut l = sheet_base(palette);
-            l.push(seg(6.0, 4.8, 4.8, 4.8, 1.1, palette.toml_slate));
-            l.push(seg(4.8, 4.8, 4.8, 11.2, 1.1, palette.toml_slate));
-            l.push(seg(4.8, 11.2, 6.0, 11.2, 1.1, palette.toml_slate));
-            l.push(seg(10.0, 4.8, 11.2, 4.8, 1.1, palette.toml_slate));
-            l.push(seg(11.2, 4.8, 11.2, 11.2, 1.1, palette.toml_slate));
-            l.push(seg(11.2, 11.2, 10.0, 11.2, 1.1, palette.toml_slate));
-            l.push(seg(6.2, 7.4, 9.8, 7.4, 1.1, palette.toml_blue));
-            l.push(seg(8.0, 7.4, 8.0, 10.6, 1.1, palette.toml_blue));
-            l
-        }
-        FileIconKind::Json => {
-            let mut l = sheet_base(palette);
-            l.push(frect(4.2, 6.6, 7.6, 6.2, 1.6, palette.json));
-            l.push(seg(6.6, 8.0, 5.9, 8.0, 1.0, palette.glyph_dark));
-            l.push(seg(5.9, 8.0, 5.9, 11.4, 1.0, palette.glyph_dark));
-            l.push(seg(5.9, 11.4, 6.6, 11.4, 1.0, palette.glyph_dark));
-            l.push(seg(9.4, 8.0, 10.1, 8.0, 1.0, palette.glyph_dark));
-            l.push(seg(10.1, 8.0, 10.1, 11.4, 1.0, palette.glyph_dark));
-            l.push(seg(10.1, 11.4, 9.4, 11.4, 1.0, palette.glyph_dark));
-            l.push(fcircle(8.0, 9.7, 0.55, palette.glyph_dark));
-            l
-        }
-        FileIconKind::Yaml => {
-            let mut l = sheet_base(palette);
-            l.push(seg(4.2, 5.6, 11.8, 5.6, 1.1, palette.yaml));
-            l.push(seg(5.2, 5.6, 5.2, 10.4, 1.0, palette.yaml));
-            l.push(seg(5.2, 7.9, 10.8, 7.9, 1.0, palette.yaml));
-            l.push(seg(10.8, 7.9, 10.8, 10.8, 1.0, palette.yaml));
-            l.push(seg(5.2, 10.4, 8.8, 10.4, 1.0, palette.yaml));
-            l.push(fcircle(5.2, 7.9, 0.55, palette.glyph_light));
-            l
-        }
-        FileIconKind::Markdown => {
-            let mut l = sheet_base(palette);
-            l.push(frect(4.0, 7.0, 8.0, 5.2, 1.4, palette.markdown));
-            l.push(seg(5.3, 10.9, 5.3, 8.3, 1.0, palette.glyph_dark));
-            l.push(seg(5.3, 8.3, 6.5, 9.7, 0.95, palette.glyph_dark));
-            l.push(seg(6.5, 9.7, 7.7, 8.3, 0.95, palette.glyph_dark));
-            l.push(seg(7.7, 8.3, 7.7, 10.9, 1.0, palette.glyph_dark));
-            l.push(seg(10.7, 8.2, 10.7, 11.0, 1.0, palette.glyph_dark));
-            l.push(seg(9.8, 10.1, 10.7, 11.0, 0.95, palette.glyph_dark));
-            l.push(seg(10.7, 11.0, 11.6, 10.1, 0.95, palette.glyph_dark));
-            l
-        }
+        FileIconKind::Toml => vec![
+            seg(4.6, 3.0, 2.6, 3.0, 1.45, palette.toml_slate),
+            seg(2.6, 3.0, 2.6, 13.0, 1.45, palette.toml_slate),
+            seg(2.6, 13.0, 4.6, 13.0, 1.45, palette.toml_slate),
+            seg(11.4, 3.0, 13.4, 3.0, 1.45, palette.toml_slate),
+            seg(13.4, 3.0, 13.4, 13.0, 1.45, palette.toml_slate),
+            seg(13.4, 13.0, 11.4, 13.0, 1.45, palette.toml_slate),
+            seg(5.4, 5.4, 10.6, 5.4, 1.55, palette.toml_blue),
+            seg(8.0, 5.4, 8.0, 11.0, 1.55, palette.toml_blue),
+        ],
+        FileIconKind::Json => vec![
+            // Warm amber curly braces `{ }` centered cleanly with no box.
+            seg(5.8, 2.8, 4.2, 3.6, 1.45, palette.json),
+            seg(4.2, 3.6, 4.2, 6.9, 1.45, palette.json),
+            seg(4.2, 6.9, 2.6, 8.0, 1.45, palette.json),
+            seg(2.6, 8.0, 4.2, 9.1, 1.45, palette.json),
+            seg(4.2, 9.1, 4.2, 12.4, 1.45, palette.json),
+            seg(4.2, 12.4, 5.8, 13.2, 1.45, palette.json),
+            seg(10.2, 2.8, 11.8, 3.6, 1.45, palette.json),
+            seg(11.8, 3.6, 11.8, 6.9, 1.45, palette.json),
+            seg(11.8, 6.9, 13.4, 8.0, 1.45, palette.json),
+            seg(13.4, 8.0, 11.8, 9.1, 1.45, palette.json),
+            seg(11.8, 9.1, 11.8, 12.4, 1.45, palette.json),
+            seg(11.8, 12.4, 10.2, 13.2, 1.45, palette.json),
+        ],
+        FileIconKind::Yaml => vec![
+            // Clean violet key-value indentation hierarchy marks.
+            fcircle(3.1, 4.0, 1.15, palette.yaml),
+            seg(5.8, 4.0, 13.2, 4.0, 1.45, palette.yaml),
+            fcircle(5.5, 8.0, 1.05, palette.yaml),
+            seg(8.2, 8.0, 13.2, 8.0, 1.45, palette.yaml),
+            fcircle(5.5, 12.0, 1.05, palette.yaml),
+            seg(8.2, 12.0, 11.4, 12.0, 1.45, palette.yaml),
+        ],
+        FileIconKind::Markdown => vec![
+            // Crisp blue/slate `M↓` glyph with zero clunky border box.
+            seg(2.2, 11.8, 2.2, 4.4, 1.45, palette.markdown),
+            seg(2.2, 4.4, 5.1, 8.1, 1.35, palette.markdown),
+            seg(5.1, 8.1, 8.0, 4.4, 1.35, palette.markdown),
+            seg(8.0, 4.4, 8.0, 11.8, 1.45, palette.markdown),
+            seg(12.1, 4.2, 12.1, 11.6, 1.45, palette.docs),
+            seg(10.1, 9.6, 12.1, 11.8, 1.4, palette.docs),
+            seg(12.1, 11.8, 14.1, 9.6, 1.4, palette.docs),
+        ],
         _ => return None,
     };
     Some(layers)
 }
 
-/// Scripting and web-language emblems: TS/TSX, JS/JSX, Python, Lua, Ruby, Vue.
+/// Scripting and web-language emblems: TS, TSX, JS, JSX, Python.
 fn scripting_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<IconLayer>> {
     let layers = match kind {
-        FileIconKind::TypeScript => {
-            let mut l = sheet_base(palette);
-            l.push(frect(3.8, 7.2, 8.4, 5.2, 1.3, palette.typescript));
-            l.push(seg(5.2, 8.5, 7.6, 8.5, 1.05, palette.glyph_light));
-            l.push(seg(6.4, 8.5, 6.4, 11.4, 1.05, palette.glyph_light));
-            l.push(seg(8.6, 8.5, 10.2, 8.5, 1.0, palette.glyph_light));
-            l.push(seg(8.6, 8.5, 8.6, 9.4, 1.0, palette.glyph_light));
-            l.push(seg(8.6, 9.4, 10.2, 9.4, 1.0, palette.glyph_light));
-            l.push(seg(10.2, 9.4, 10.2, 11.2, 1.0, palette.glyph_light));
-            l.push(seg(10.2, 11.2, 8.5, 11.2, 1.0, palette.glyph_light));
-            l
-        }
-        FileIconKind::TypeScriptReact => {
-            let mut l = sheet_base(palette);
-            l.push(fcircle(8.0, 9.4, 3.4, palette.tsx));
-            l.push(scircle(8.0, 9.4, 2.2, 0.8, palette.glyph_dark));
-            l.push(seg(4.8, 9.4, 11.2, 9.4, 0.85, palette.glyph_dark));
-            l.push(seg(6.1, 6.2, 9.9, 12.6, 0.85, palette.glyph_dark));
-            l.push(seg(9.9, 6.2, 6.1, 12.6, 0.85, palette.glyph_dark));
-            l.push(fcircle(8.0, 9.4, 0.9, palette.glyph_dark));
-            l
-        }
-        FileIconKind::JavaScript => {
-            let mut l = sheet_base(palette);
-            l.push(frect(3.8, 7.2, 8.4, 5.2, 1.3, palette.javascript));
-            l.push(seg(5.8, 8.5, 5.8, 10.8, 1.1, palette.glyph_dark));
-            l.push(seg(5.8, 10.8, 5.0, 11.1, 0.95, palette.glyph_dark));
-            l.push(seg(8.6, 8.6, 10.4, 8.6, 1.0, palette.glyph_dark));
-            l.push(seg(8.6, 8.6, 8.6, 9.4, 1.0, palette.glyph_dark));
-            l.push(seg(8.6, 9.4, 10.3, 9.4, 1.0, palette.glyph_dark));
-            l.push(seg(10.3, 9.4, 10.3, 11.0, 1.0, palette.glyph_dark));
-            l.push(seg(10.3, 11.0, 8.5, 11.2, 1.0, palette.glyph_dark));
-            l
-        }
-        FileIconKind::JavaScriptReact => {
-            let mut l = sheet_base(palette);
-            l.push(frect(3.8, 7.2, 8.4, 5.2, 1.3, palette.jsx));
-            l.push(seg(6.2, 8.4, 5.0, 9.8, 1.05, palette.glyph_dark));
-            l.push(seg(5.0, 9.8, 6.2, 11.2, 1.05, palette.glyph_dark));
-            l.push(seg(9.8, 8.4, 11.0, 9.8, 1.05, palette.glyph_dark));
-            l.push(seg(11.0, 9.8, 9.8, 11.2, 1.05, palette.glyph_dark));
-            l.push(seg(8.6, 8.2, 7.4, 11.4, 1.0, palette.glyph_dark));
-            l
-        }
-        FileIconKind::Python => {
-            let mut l = sheet_base(palette);
-            l.push(frect(5.4, 4.4, 5.4, 3.8, 1.7, palette.python_blue));
-            l.push(fcircle(6.8, 6.3, 0.62, palette.glyph_light));
-            l.push(frect(5.2, 7.8, 5.4, 3.8, 1.7, palette.python_yellow));
-            l.push(fcircle(9.2, 9.7, 0.62, palette.glyph_dark));
-            l
-        }
+        FileIconKind::TypeScript => vec![
+            // Sharp ExpUI rounded `TS` badge with high-contrast letterforms.
+            frect(2.0, 2.0, 12.0, 12.0, 2.6, palette.typescript),
+            seg(3.7, 5.4, 7.5, 5.4, 1.35, palette.glyph_dark),
+            seg(5.6, 5.4, 5.6, 11.2, 1.35, palette.glyph_dark),
+            seg(12.1, 5.6, 9.6, 5.6, 1.25, palette.glyph_dark),
+            seg(9.3, 5.8, 9.3, 8.0, 1.25, palette.glyph_dark),
+            seg(9.3, 8.0, 12.0, 8.4, 1.25, palette.glyph_dark),
+            seg(12.0, 8.4, 12.0, 10.9, 1.25, palette.glyph_dark),
+            seg(12.0, 10.9, 9.2, 10.9, 1.25, palette.glyph_dark),
+        ],
+        FileIconKind::TypeScriptReact => vec![
+            // Clean React-inspired crossed orbital rings + glowing center nucleus.
+            scircle(8.0, 8.0, 5.2, 1.15, palette.tsx),
+            seg(2.2, 8.0, 13.8, 8.0, 1.15, palette.tsx),
+            seg(4.8, 2.8, 11.2, 13.2, 1.15, palette.tsx),
+            seg(11.2, 2.8, 4.8, 13.2, 1.15, palette.tsx),
+            fcircle(8.0, 8.0, 1.75, palette.glyph_light),
+            fcircle(8.0, 8.0, 1.15, palette.tsx),
+        ],
+        FileIconKind::JavaScript => vec![
+            // Sharp ExpUI rounded `JS` badge with deep dark ink letterforms.
+            frect(2.0, 2.0, 12.0, 12.0, 2.6, palette.javascript),
+            seg(6.4, 5.3, 6.4, 10.2, 1.35, palette.glyph_dark),
+            seg(6.4, 10.2, 4.2, 10.9, 1.3, palette.glyph_dark),
+            seg(12.1, 5.6, 9.6, 5.6, 1.25, palette.glyph_dark),
+            seg(9.3, 5.8, 9.3, 8.0, 1.25, palette.glyph_dark),
+            seg(9.3, 8.0, 12.0, 8.4, 1.25, palette.glyph_dark),
+            seg(12.0, 8.4, 12.0, 10.9, 1.25, palette.glyph_dark),
+            seg(12.0, 10.9, 9.2, 10.9, 1.25, palette.glyph_dark),
+        ],
+        FileIconKind::JavaScriptReact => vec![
+            // Crisp amber orbital rings for JSX matching TSX silhouette.
+            scircle(8.0, 8.0, 5.2, 1.15, palette.jsx),
+            seg(2.2, 8.0, 13.8, 8.0, 1.15, palette.jsx),
+            seg(4.8, 2.8, 11.2, 13.2, 1.15, palette.jsx),
+            seg(11.2, 2.8, 4.8, 13.2, 1.15, palette.jsx),
+            fcircle(8.0, 8.0, 1.75, palette.glyph_dark),
+            fcircle(8.0, 8.0, 1.15, palette.jsx),
+        ],
+        FileIconKind::Python => vec![
+            // Interlocking blue + amber rounded S-motif with subtle eyes.
+            frect(4.6, 2.0, 6.2, 5.4, 2.0, palette.python_blue),
+            frect(2.1, 5.2, 6.0, 4.2, 1.8, palette.python_blue),
+            fcircle(6.2, 3.85, 0.72, palette.glyph_dark),
+            frect(5.2, 8.6, 6.2, 5.4, 2.0, palette.python_yellow),
+            frect(7.9, 6.6, 6.0, 4.2, 1.8, palette.python_yellow),
+            fcircle(9.8, 12.15, 0.72, palette.glyph_dark),
+        ],
         _ => return None,
     };
     Some(layers)
 }
 
-/// Markup emblems: HTML, CSS/SCSS, XML.
+/// Markup and schema emblems: HTML, CSS, XML, Text, Proto, `GraphQL`.
 fn markup_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<IconLayer>> {
     let layers = match kind {
-        FileIconKind::Html => {
-            let mut l = sheet_base(palette);
-            l.push(frect(3.8, 6.8, 8.4, 5.6, 1.4, palette.html));
-            l.push(seg(6.2, 8.4, 5.0, 9.6, 1.0, palette.glyph_dark));
-            l.push(seg(5.0, 9.6, 6.2, 10.9, 1.0, palette.glyph_dark));
-            l.push(seg(9.8, 8.4, 11.0, 9.6, 1.0, palette.glyph_dark));
-            l.push(seg(11.0, 9.6, 9.8, 10.9, 1.0, palette.glyph_dark));
-            l.push(seg(8.6, 8.2, 7.4, 11.1, 0.95, palette.glyph_dark));
-            l
-        }
-        FileIconKind::Css => {
-            let mut l = sheet_base(palette);
-            l.push(frect(3.8, 6.8, 8.4, 5.6, 1.4, palette.css));
-            l.push(seg(6.6, 8.2, 5.8, 11.4, 1.0, palette.scss));
-            l.push(seg(10.0, 8.2, 9.2, 11.4, 1.0, palette.scss));
-            l.push(seg(5.4, 9.2, 10.6, 9.2, 1.0, palette.scss));
-            l.push(seg(5.0, 10.5, 10.2, 10.5, 1.0, palette.scss));
-            l
-        }
-        FileIconKind::Xml => {
-            let mut l = sheet_base(palette);
-            l.push(frect(3.8, 6.8, 8.4, 5.6, 1.4, palette.xml));
-            l.push(seg(6.4, 8.4, 5.2, 9.6, 1.0, palette.glyph_dark));
-            l.push(seg(5.2, 9.6, 6.4, 10.8, 1.0, palette.glyph_dark));
-            l.push(seg(9.6, 8.4, 10.8, 9.6, 1.0, palette.glyph_dark));
-            l.push(seg(10.8, 9.6, 9.6, 10.8, 1.0, palette.glyph_dark));
-            l.push(seg(8.6, 8.3, 7.6, 10.9, 0.95, palette.glyph_dark));
-            l
-        }
-        FileIconKind::Text => {
-            let mut l = sheet_base(palette);
-            l.push(seg(4.4, 6.2, 11.6, 6.2, 1.05, palette.text));
-            l.push(seg(4.4, 8.4, 11.6, 8.4, 1.05, palette.text));
-            l.push(seg(4.4, 10.6, 9.4, 10.6, 1.05, palette.text));
-            l
-        }
-        FileIconKind::Proto => {
-            let mut l = sheet_base(palette);
-            l.push(frect(3.8, 6.6, 8.4, 5.8, 1.5, palette.proto));
-            l.push(seg(5.8, 8.5, 10.4, 8.5, 1.05, palette.glyph_dark));
-            l.push(seg(5.8, 9.7, 9.4, 9.7, 1.05, palette.glyph_dark));
-            l.push(seg(5.8, 10.9, 7.4, 10.9, 1.05, palette.glyph_dark));
-            l.push(fcircle(10.1, 10.9, 0.55, palette.glyph_dark));
-            l
-        }
-        FileIconKind::Graphql => {
-            let mut l = sheet_base(palette);
-            l.push(poly(
+        FileIconKind::Html => vec![
+            // Clean coral/orange `</>` angle brackets with slash.
+            seg(5.4, 4.4, 2.0, 8.0, 1.5, palette.html),
+            seg(2.0, 8.0, 5.4, 11.6, 1.5, palette.html),
+            seg(10.6, 4.4, 14.0, 8.0, 1.5, palette.html),
+            seg(14.0, 8.0, 10.6, 11.6, 1.5, palette.html),
+            seg(9.1, 3.1, 6.9, 12.9, 1.4, palette.html),
+        ],
+        FileIconKind::Css => vec![
+            // Crisp blue/indigo `#` hash emblem.
+            seg(6.4, 2.4, 4.8, 13.6, 1.55, palette.css),
+            seg(11.2, 2.4, 9.6, 13.6, 1.55, palette.css),
+            seg(2.6, 6.0, 13.8, 6.0, 1.45, palette.docs),
+            seg(2.2, 10.0, 13.4, 10.0, 1.45, palette.docs),
+        ],
+        FileIconKind::Xml => vec![
+            // Warm amber-coral `</>` brackets matching HTML family with tighter waist.
+            seg(5.2, 4.6, 2.0, 8.0, 1.45, palette.xml),
+            seg(2.0, 8.0, 5.2, 11.4, 1.45, palette.xml),
+            seg(10.8, 4.6, 14.0, 8.0, 1.45, palette.xml),
+            seg(14.0, 8.0, 10.8, 11.4, 1.45, palette.xml),
+            seg(9.0, 3.4, 7.0, 12.6, 1.35, palette.scss),
+        ],
+        FileIconKind::Text => vec![
+            // Clean stroke-only document lines without a filled box.
+            seg(2.8, 4.2, 13.2, 4.2, 1.4, palette.text),
+            seg(2.8, 8.0, 13.2, 8.0, 1.4, palette.text),
+            seg(2.8, 11.8, 9.6, 11.8, 1.4, palette.text),
+        ],
+        FileIconKind::Proto => vec![
+            // Structured teal message block with field ticks.
+            srect(2.4, 2.6, 11.2, 10.8, 2.2, 1.35, palette.proto),
+            seg(5.0, 5.8, 11.0, 5.8, 1.3, palette.proto),
+            seg(5.0, 8.2, 9.8, 8.2, 1.3, palette.proto),
+            seg(5.0, 10.6, 7.8, 10.6, 1.3, palette.proto),
+            fcircle(10.6, 10.6, 0.8, palette.proto),
+        ],
+        FileIconKind::Graphql => vec![
+            // Sharp hexagonal node graph emblem.
+            poly(
                 &[
-                    [11.4, 9.2],
-                    [9.7, 12.14],
-                    [6.3, 12.14],
-                    [4.6, 9.2],
-                    [6.3, 6.26],
-                    [9.7, 6.26],
+                    [8.0, 2.0],
+                    [13.2, 5.0],
+                    [13.2, 11.0],
+                    [8.0, 14.0],
+                    [2.8, 11.0],
+                    [2.8, 5.0],
                 ],
                 palette.graphql,
-            ));
-            l.push(fcircle(8.0, 9.2, 1.9, palette.sheet));
-            l.push(scircle(8.0, 9.2, 1.05, 0.75, palette.graphql));
-            l.push(fcircle(8.0, 9.2, 0.55, palette.graphql));
-            l
-        }
+            ),
+            fcircle(8.0, 8.0, 3.5, palette.sheet),
+            scircle(8.0, 8.0, 2.0, 1.1, palette.graphql),
+            fcircle(8.0, 8.0, 0.9, palette.graphql),
+        ],
         _ => return None,
     };
     Some(layers)
@@ -283,33 +270,26 @@ fn markup_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<IconLa
 /// Auxiliary language emblems: Lua, Ruby, Vue.
 fn misc_language_layers(palette: &IconPalette, kind: FileIconKind) -> Option<Vec<IconLayer>> {
     let layers = match kind {
-        FileIconKind::Lua => {
-            let mut l = sheet_base(palette);
-            l.push(fcircle(8.0, 9.2, 3.4, palette.lua));
-            l.push(seg(6.8, 7.3, 6.8, 11.0, 1.15, palette.glyph_light));
-            l.push(seg(6.8, 11.0, 9.8, 11.0, 1.15, palette.glyph_light));
-            l.push(fcircle(10.3, 7.4, 0.85, palette.glyph_light));
-            l
-        }
-        FileIconKind::Ruby => {
-            let mut l = sheet_base(palette);
-            l.push(poly(
-                &[[8.0, 4.4], [12.6, 8.0], [8.0, 13.0], [3.4, 8.0]],
+        FileIconKind::Lua => vec![
+            fcircle(7.6, 8.4, 5.1, palette.lua),
+            fcircle(12.8, 3.3, 1.5, palette.lua),
+            fcircle(9.4, 6.5, 1.4, palette.glyph_dark),
+        ],
+        FileIconKind::Ruby => vec![
+            poly(
+                &[[8.0, 2.4], [13.8, 6.6], [8.0, 13.8], [2.2, 6.6]],
                 palette.ruby,
-            ));
-            l.push(seg(8.0, 4.4, 6.0, 8.0, 0.9, palette.glyph_light));
-            l.push(seg(8.0, 4.4, 10.0, 8.0, 0.9, palette.glyph_light));
-            l.push(seg(6.0, 8.0, 10.0, 8.0, 0.9, palette.glyph_light));
-            l
-        }
-        FileIconKind::Vue => {
-            let mut l = sheet_base(palette);
-            l.push(seg(4.4, 5.8, 8.0, 12.2, 1.6, palette.vue));
-            l.push(seg(8.0, 12.2, 11.6, 5.8, 1.6, palette.vue));
-            l.push(seg(6.2, 5.8, 8.0, 9.4, 1.2, palette.lua));
-            l.push(seg(8.0, 9.4, 9.8, 5.8, 1.2, palette.lua));
-            l
-        }
+            ),
+            seg(8.0, 2.4, 5.2, 6.6, 1.0, palette.glyph_light),
+            seg(8.0, 2.4, 10.8, 6.6, 1.0, palette.glyph_light),
+            seg(2.5, 6.6, 13.5, 6.6, 1.0, palette.glyph_light),
+        ],
+        FileIconKind::Vue => vec![
+            seg(2.0, 3.2, 8.0, 13.2, 1.9, palette.vue),
+            seg(8.0, 13.2, 14.0, 3.2, 1.9, palette.vue),
+            seg(4.8, 3.2, 8.0, 8.8, 1.45, palette.lua),
+            seg(8.0, 8.8, 11.2, 3.2, 1.45, palette.lua),
+        ],
         _ => return None,
     };
     Some(layers)

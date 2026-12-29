@@ -431,8 +431,8 @@ mod tests {
     }
 
     #[test]
-    fn explorer_rows_use_idea_22px_compact_metrics() {
-        assert!((ROW_HEIGHT_PX - 22.0).abs() < f32::EPSILON);
+    fn explorer_rows_use_idea_24px_metrics() {
+        assert!((ROW_HEIGHT_PX - 24.0).abs() < f32::EPSILON);
         assert!((TREE_INDENT - 16.0).abs() < f32::EPSILON);
     }
 

@@ -146,21 +146,15 @@ fn register_surfaces(
         colors.text_body,
         fs.base(),
     )?;
-    let surface = text_surface(
+    let surface = default_surface(
         setup,
-        row(
-            grow_min_zero(),
-            grow_min_zero(),
-            no_padding(),
-            AlignItems::Stretch,
-        )
-        .with_overflow(clip),
+        row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip),
         colors.card,
         colors.text_body,
     )?;
     // Clip the code viewport to whole code_line_height_px rows so no partial line bleeds.
     let row_h = crate::theme::metrics::code_line_height_px(tokens::CODE_FONT);
-    let lines_col = text_surface(
+    let lines_col = default_surface(
         setup,
         column(
             grow_min_zero(),
@@ -172,27 +166,15 @@ fn register_surfaces(
         colors.card,
         colors.text_body,
     )?;
-    let row_style = text_surface(
+    let row_style = default_surface(
         setup,
-        row(
-            grow_min_zero(),
-            fixed(row_h),
-            no_padding(),
-            AlignItems::Center,
-        )
-        .with_overflow(clip),
+        row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
     )?;
-    let row_active = text_surface(
+    let row_active = default_surface(
         setup,
-        row(
-            grow_min_zero(),
-            fixed(row_h),
-            no_padding(),
-            AlignItems::Center,
-        )
-        .with_overflow(clip),
+        row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
         colors.active_line,
         colors.text_body,
     )?;
@@ -238,33 +220,23 @@ pub(crate) fn register_row_tier(
 ) -> Result<EditorRowTierStyles, RegisterError> {
     let sp = tokens::spacing();
     let clip = OverflowAxes::all(kpui::style::Overflow::Hidden);
-    let row_style = text_surface_sized(
+    let row_style = surface_sized(
         setup,
-        row(
-            grow_min_zero(),
-            fixed(row_h),
-            no_padding(),
-            AlignItems::Center,
-        )
-        .with_overflow(clip),
+        row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
         font_px,
+        CursorIcon::Default,
     )?;
-    let row_active = text_surface_sized(
+    let row_active = surface_sized(
         setup,
-        row(
-            grow_min_zero(),
-            fixed(row_h),
-            no_padding(),
-            AlignItems::Center,
-        )
-        .with_overflow(clip),
+        row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
         colors.active_line,
         colors.text_body,
         font_px,
+        CursorIcon::Default,
     )?;
-    let gutter = text_surface_sized(
+    let gutter = surface_sized(
         setup,
         row(
             fixed(54.0),
@@ -276,8 +248,9 @@ pub(crate) fn register_row_tier(
         Color::TRANSPARENT,
         colors.gutter_dim,
         font_px,
+        CursorIcon::Default,
     )?;
-    let code_layer = text_surface_sized(
+    let code_layer = surface_sized(
         setup,
         row(
             grow_min_zero(),
@@ -289,10 +262,11 @@ pub(crate) fn register_row_tier(
         Color::TRANSPARENT,
         colors.text_body,
         font_px,
+        CursorIcon::Text,
     )?;
     let fold_slot = container(
         setup,
-        row(fixed(14.0), fixed(row_h), no_padding(), AlignItems::Center)
+        row(fixed(16.0), fixed(row_h), no_padding(), AlignItems::Center)
             .with_justify_content(JustifyContent::Center),
         Color::TRANSPARENT,
         colors.gutter_dim,
@@ -340,23 +314,34 @@ pub(crate) fn register_row_tier(
     })
 }
 
-/// Registers an editor surface style with the declarative text I-beam cursor.
+/// Registers a non-text editor container style with the default arrow cursor.
+fn default_surface(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    layout: kpui::prelude::LayoutStyle,
+    background: Color,
+    foreground: Color,
+) -> Result<StyleId, RegisterError> {
+    surface_sized(setup, layout, background, foreground, Px(tokens::CODE_FONT), CursorIcon::Default)
+}
+
+/// Registers a code-layer style with the declarative text I-beam cursor.
 fn text_surface(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     layout: kpui::prelude::LayoutStyle,
     background: Color,
     foreground: Color,
 ) -> Result<StyleId, RegisterError> {
-    text_surface_sized(setup, layout, background, foreground, Px(tokens::CODE_FONT))
+    surface_sized(setup, layout, background, foreground, Px(tokens::CODE_FONT), CursorIcon::Text)
 }
 
-/// Registers an editor surface style with an explicit monospace font size and text I-beam cursor.
-fn text_surface_sized(
+/// Registers an editor surface style with an explicit monospace font size and cursor icon.
+fn surface_sized(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     layout: kpui::prelude::LayoutStyle,
     background: Color,
     foreground: Color,
     font_px: Px,
+    cursor: CursorIcon,
 ) -> Result<StyleId, RegisterError> {
     intern(
         setup,
@@ -370,7 +355,7 @@ fn text_surface_sized(
                     .with_font_size(font_px)
                     .with_font_family(crate::workbench_app::typography::code_font_family_spec()),
             )
-            .with_cursor(CursorIcon::Text),
+            .with_cursor(cursor),
     )
 }
 
@@ -404,7 +389,7 @@ fn register_extras(
     let row_h = crate::theme::metrics::code_line_height_px(tokens::CODE_FONT);
     let fold_slot = container(
         setup,
-        row(fixed(14.0), fixed(row_h), no_padding(), AlignItems::Center)
+        row(fixed(16.0), fixed(row_h), no_padding(), AlignItems::Center)
             .with_justify_content(JustifyContent::Center),
         Color::TRANSPARENT,
         colors.gutter_dim,

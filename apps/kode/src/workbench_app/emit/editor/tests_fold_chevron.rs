@@ -83,7 +83,7 @@ fn chevron_slot(session: &crate::fixture::WorkbenchSession<HeadlessHost>, line_n
     session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.editor)
         .and_then(|slots| slots.iter().find(|slot| slot.key == key).copied())
         .unwrap_or_else(|| panic!("fold chevron icon slot missing for line {line_number}"))
 }
@@ -113,7 +113,7 @@ fn expanded_fold_chevron_uses_dimmed_gutter_ink_not_indent_guide_hairline() {
         session
             .runtime
             .kernel()
-            .committed_icon_source(session.scope, &expanded),
+            .committed_icon_source(session.scopes.editor, &expanded),
         Some(KodeIcon::ChevronDown.source())
     );
     let expanded_style = resolve_style(&session, &expanded);
@@ -159,7 +159,7 @@ fn expanded_fold_chevron_uses_dimmed_gutter_ink_not_indent_guide_hairline() {
         session
             .runtime
             .kernel()
-            .committed_icon_source(session.scope, &collapsed),
+            .committed_icon_source(session.scopes.editor, &collapsed),
         Some(KodeIcon::ChevronRight.source())
     );
     let collapsed_style = resolve_style(&session, &collapsed);
@@ -170,6 +170,89 @@ fn expanded_fold_chevron_uses_dimmed_gutter_ink_not_indent_guide_hairline() {
         collapsed_style.foreground(),
         gutter_active,
         "collapsed fold chevron must stay bright with active gutter ink"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn find_slot(session: &crate::fixture::WorkbenchSession<HeadlessHost>, key: NodeKey) -> Slot {
+    session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.editor)
+        .and_then(|slots| slots.iter().find(|slot| slot.key == key).copied())
+        .unwrap_or_else(|| panic!("slot missing for key {key:?}"))
+}
+
+fn slot_cursor(
+    session: &crate::fixture::WorkbenchSession<HeadlessHost>,
+    chain: &[NodeKey],
+) -> kpui::prelude::CursorIcon {
+    for &key in chain {
+        let slot = find_slot(session, key);
+        if let Ok(entry) = session.runtime.style_table().get(slot.style)
+            && let Some(cursor) = entry.cursor()
+        {
+            return cursor;
+        }
+    }
+    kpui::prelude::CursorIcon::Default
+}
+
+#[test]
+fn gutter_orders_line_number_fold_chevron_git_bar_with_correct_cursors() {
+    use kpui::prelude::CursorIcon;
+    let dir = make_temp_dir("cursor-order");
+    let session = open_session(&dir);
+    let surface_key = NodeKey::from_str("kode/editor/surface");
+    let lines_root = surface_key.child(10);
+    let row1 = visual_row_node_key(lines_root, 1, 0);
+    let row2 = visual_row_node_key(lines_root, 2, 0);
+
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.editor)
+        .unwrap_or_else(|| panic!("missing committed slots"));
+    let pos = |k: NodeKey| {
+        slots
+            .iter()
+            .position(|slot| slot.key == k)
+            .unwrap_or_else(|| panic!("missing slot {k:?}"))
+    };
+    assert!(pos(row1.child(2)) < pos(row1.child(8)), "line number must precede fold chevron");
+    assert!(pos(row1.child(8)) < pos(row1.child(7)), "fold chevron must precede git bar slot");
+
+    let fold_ov = session
+        .runtime
+        .kernel()
+        .committed_layout_override(session.scopes.editor, kpui::prelude::LocalNodeKey::semantic(row1.child(8)))
+        .unwrap_or_else(|| panic!("active fold chevron must pin 16px width"));
+    assert!((fold_ov.width_px() - 16.0).abs() < f32::EPSILON);
+
+    assert_eq!(
+        slot_cursor(&session, &[row1.child(2), row1.child(1), row1, lines_root, surface_key]),
+        CursorIcon::Default,
+        "line number / gutter must resolve Default arrow cursor"
+    );
+    assert_eq!(
+        slot_cursor(&session, &[row2.child(8), row2.child(1), row2, lines_root, surface_key]),
+        CursorIcon::Default,
+        "blank fold slot must resolve Default arrow cursor"
+    );
+    assert_eq!(
+        slot_cursor(&session, &[row1.child(8), row1.child(1), row1, lines_root, surface_key]),
+        CursorIcon::Pointer,
+        "active clickable fold chevron must resolve Pointer cursor"
+    );
+    assert_eq!(
+        slot_cursor(&session, &[row1.child(4), row1.child(3), row1, lines_root, surface_key]),
+        CursorIcon::Text,
+        "code layer must resolve Text I-beam cursor"
+    );
+    assert_eq!(
+        slot_cursor(&session, &[surface_key]),
+        CursorIcon::Default,
+        "outer editor surface must resolve Default cursor"
     );
     let _ = fs::remove_dir_all(&dir);
 }
