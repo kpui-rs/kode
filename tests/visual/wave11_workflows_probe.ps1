@@ -455,12 +455,18 @@ try {
                             } | Select-Object -First 1
                         }
                         if ($null -ne $chkItem) {
-                            Click-Element -Hwnd $hwnd -El $chkItem -SettleMs 850
+                            Click-Element -Hwnd $hwnd -El $chkItem -SettleMs 250
                         } else {
                             $subDump = ($elsSub | Where-Object { -not $_.Rect.IsEmpty -and $_.Rect.Top -gt ($wr.Top + 150 * $scale) -and $_.Type -in @('MenuItem', 'ListItem', 'Button') -and $_.Name } | Select-Object -First 14 | ForEach-Object { "$($_.Type):$($_.Name)" }) -join ' | '
                             Write-Host "[BRANCH_SUBMENU] Checkout missing; sample: $subDump"
                         }
+                        # Poll up to 2.0s every 150ms for async git checkout to land on disk
+                        $pollSw = [System.Diagnostics.Stopwatch]::StartNew()
                         $cur2 = (& git -C $fixtureRoot branch --show-current 2>$null | Out-String).Trim()
+                        while ($cur2 -ne 'main' -and $pollSw.ElapsedMilliseconds -lt 2000) {
+                            Start-Sleep -Milliseconds 150
+                            $cur2 = (& git -C $fixtureRoot branch --show-current 2>$null | Out-String).Trim()
+                        }
                     }
                     $branchReturned = ($cur2 -eq 'main')
                 }
