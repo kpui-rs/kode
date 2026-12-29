@@ -5,6 +5,8 @@
 
 #[path = "git_branch.rs"]
 mod git_branch;
+#[path = "git_log_lsp/inline_conflict_action.rs"]
+mod inline_conflict_action;
 #[path = "git_log_lsp/lsp_actions.rs"]
 mod lsp_actions;
 
@@ -46,6 +48,8 @@ pub(crate) enum W9Msg {
     LspJumpPeek(usize),
     LspApplyCodeAction(usize),
     LspJumpWorkspaceSymbol(usize),
+    ProblemsQuickFix(u64),
+    InlineConflictAction(u64),
     CommitDiscardFile(u64),
     BranchMerge(u64),
     BranchDelete(u64),
@@ -80,6 +84,8 @@ pub(crate) struct LspW9Routes {
     pub(crate) jump_peek: Route<u64>,
     pub(crate) apply_code_action: Route<u64>,
     pub(crate) jump_workspace_symbol: Route<u64>,
+    pub(crate) problems_quick_fix: Route<u64>,
+    pub(crate) inline_conflict_action: Route<u64>,
 }
 
 /// Registers every Wave 9 Git Log filter dropdown, commit menu, reset guard, and repo-op route.
@@ -117,6 +123,10 @@ pub(super) fn register_lsp_w9_routes(
             .route(|r| WorkbenchMsg::W9(W9Msg::LspApplyCodeAction(r as usize)))?,
         jump_workspace_symbol: setup
             .route(|r| WorkbenchMsg::W9(W9Msg::LspJumpWorkspaceSymbol(r as usize)))?,
+        problems_quick_fix: setup
+            .route(|r| WorkbenchMsg::W9(W9Msg::ProblemsQuickFix(r)))?,
+        inline_conflict_action: setup
+            .route(|r| WorkbenchMsg::W9(W9Msg::InlineConflictAction(r)))?,
     })
 }
 
@@ -180,6 +190,10 @@ fn git_log_lsp(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), String> {
         W9Msg::LspApplyCodeAction(idx) => lsp_actions::reduce_lsp_apply_code_action(state, idx)?,
         W9Msg::LspJumpWorkspaceSymbol(idx) => {
             lsp_actions::reduce_lsp_jump_workspace_symbol(state, idx)?;
+        }
+        W9Msg::ProblemsQuickFix(loc_id) => lsp_actions::reduce_problems_quick_fix(state, loc_id)?,
+        W9Msg::InlineConflictAction(packed) => {
+            inline_conflict_action::reduce_inline_conflict_action(state, packed)?;
         }
         W9Msg::CommitDiscardFile(path_id) => reduce_commit_discard_file(state, path_id)?,
         W9Msg::BranchMerge(ref_id) => git_branch::reduce_branch_merge(state, ref_id)?,
@@ -385,24 +399,43 @@ fn apply_lsp_completion(state: &mut WorkbenchState, row_index: usize) -> Result<
         .ok()
         .and_then(|c| c.active_nav_location())
         .map(|(_, line, col)| kode_lsp::Utf8Position::new(line.saturating_sub(1) as usize, col.saturating_sub(1) as usize));
-    let outcome = match cursor {
-        Some(pos) => state
-            .lsp_bridge
-            .accept_completion_at_cursor(&source, version, pos, state.ime_composing, CompletionEditMode::Insert)
-            .map(|plan| plan.transaction),
-        None => state
-            .lsp_bridge
-            .accept_completion(&source, version, state.ime_composing, CompletionEditMode::Insert),
-    };
-    match outcome {
-        Ok(tx) => {
-            super::reduce::with_controller(state, |c| {
-                c.apply_lsp_text_edits(tx.document_version, &tx.edits)
-            })?;
-        }
-        Err(_) => {
-            state.shell.notice = Some(tr("dialog-lsp-completion-suppressed"));
-        }
+    match cursor {
+        Some(pos) => match state.lsp_bridge.accept_completion_at_cursor(
+            &source,
+            version,
+            pos,
+            state.ime_composing,
+            CompletionEditMode::Insert,
+        ) {
+            Ok(plan) => {
+                super::reduce::with_controller(state, |c| {
+                    c.apply_lsp_completion_plan(
+                        plan.transaction.document_version,
+                        plan.primary_edit.as_ref(),
+                        &plan.additional_edits,
+                        &plan.transaction.edits,
+                    )
+                })?;
+            }
+            Err(_) => {
+                state.shell.notice = Some(tr("dialog-lsp-completion-suppressed"));
+            }
+        },
+        None => match state.lsp_bridge.accept_completion(
+            &source,
+            version,
+            state.ime_composing,
+            CompletionEditMode::Insert,
+        ) {
+            Ok(tx) => {
+                super::reduce::with_controller(state, |c| {
+                    c.apply_lsp_text_edits(tx.document_version, &tx.edits)
+                })?;
+            }
+            Err(_) => {
+                state.shell.notice = Some(tr("dialog-lsp-completion-suppressed"));
+            }
+        },
     }
     Ok(())
 }

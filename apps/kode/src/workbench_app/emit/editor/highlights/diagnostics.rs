@@ -1,9 +1,5 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-#![allow(
-    dead_code,
-    reason = "Gate 3 wiring: exact DiagnosticsFanoutSnapshot squiggles and gutter dots"
-)]
 
 //! Exact diagnostic squiggle/underline projection and gutter dot helpers from `DiagnosticsFanoutSnapshot`.
 
@@ -11,11 +7,16 @@ use crate::workbench_app::lsp::sync::{
     DiagnosticSeverityKind, DiagnosticSquiggle, DiagnosticsFanoutSnapshot,
 };
 use crate::workbench_app::model::EditorLineView;
+#[cfg(test)]
 use kpui::prelude::{StyleId, TextHighlight, TextHighlightKind};
+#[cfg(test)]
 use kpui::types::text_span::compute_grapheme_boundaries;
 
+#[cfg(test)]
 use super::super::highlight_styles::EditorHighlightStyles;
-use super::{HighlightLayer, RawHighlightRange, snap_range_to_graphemes};
+use super::{HighlightLayer, RawHighlightRange};
+#[cfg(test)]
+use super::snap_range_to_graphemes;
 
 /// Maps a normalized diagnostic severity to its highlight priority layer.
 #[must_use]
@@ -86,6 +87,7 @@ pub(crate) fn exact_squiggle_ranges_for_slice(
 }
 
 /// Converts exact `DiagnosticSquiggle` spans directly into KPUI `TextHighlight` decorations.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn build_exact_diagnostic_highlights(
     line: &EditorLineView,
@@ -117,6 +119,7 @@ pub(crate) fn build_exact_diagnostic_highlights(
     out
 }
 
+#[cfg(test)]
 const fn kind_for_layer(layer: HighlightLayer) -> TextHighlightKind {
     match layer {
         HighlightLayer::DiagnosticError => TextHighlightKind::Squiggle,
@@ -127,6 +130,7 @@ const fn kind_for_layer(layer: HighlightLayer) -> TextHighlightKind {
     }
 }
 
+#[cfg(test)]
 const fn style_for_layer(layer: HighlightLayer, styles: &EditorHighlightStyles) -> StyleId {
     match layer {
         HighlightLayer::DiagnosticError => styles.diagnostic_error,

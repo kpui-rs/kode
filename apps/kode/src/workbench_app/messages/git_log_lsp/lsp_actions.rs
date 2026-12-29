@@ -112,3 +112,68 @@ pub(super) fn reduce_lsp_jump_workspace_symbol(
     }
     Ok(())
 }
+
+/// Jumps to a Problems panel diagnostic location and triggers LSP `textDocument/codeAction`.
+pub(super) fn reduce_problems_quick_fix(
+    state: &mut WorkbenchState,
+    location_id: u64,
+) -> Result<(), String> {
+    super::super::reduce_tools::open_location(state, location_id)?;
+    state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Editor;
+    let _ = crate::workbench_app::input::diff_lsp_events::handle_code_actions(state);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn problems_quick_fix_jumps_to_diagnostic_location_and_handles_missing_lsp() {
+        let dir = std::env::temp_dir().join(format!(
+            "kode-problems-qf-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("sample.rs");
+        let _ = std::fs::write(&file, "fn a() {}\nfn b() {}\n");
+        let mut session = crate::fixture::create_workbench_runtime_with_settings(
+            &kode_core::WorkbenchSettings::new(),
+            crate::workbench_app::shell_state::SettingsState::default(),
+            kpui::prelude::HeadlessHost::new(kpui::prelude::Size::new(
+                kpui::prelude::Px(1280.0),
+                kpui::prelude::Px(820.0),
+            )),
+            &dir,
+            kpui::prelude::WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime failed: {e}"));
+        let loc_id = session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .0
+            .paths
+            .borrow_mut()
+            .intern_location("sample.rs", 2, 1);
+        session
+            .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::W9(
+                crate::workbench_app::messages::git_log_lsp::W9Msg::ProblemsQuickFix(loc_id),
+            ))
+            .unwrap_or_else(|e| panic!("quick fix dispatch failed: {e}"));
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            st.0.shell.active_input,
+            crate::workbench_app::shell_state::ActiveInput::Editor
+        );
+        let loc = st
+            .0
+            .controller
+            .borrow()
+            .active_nav_location()
+            .unwrap_or_else(|| panic!("expected active location"));
+        assert_eq!(loc.1, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

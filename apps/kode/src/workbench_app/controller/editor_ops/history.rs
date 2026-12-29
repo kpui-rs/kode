@@ -57,6 +57,7 @@ pub(crate) struct DocumentUndoState {
     grouped: GroupedHistory,
     undo_cursors: Vec<CursorHistoryEntry>,
     redo_cursors: Vec<CursorHistoryEntry>,
+    provisional_cursors: Option<(Vec<CursorHistoryEntry>, Vec<CursorHistoryEntry>)>,
     pub(super) multicursor: BTreeMap<ViewId, ViewMultiCursor>,
 }
 
@@ -68,6 +69,7 @@ impl Default for DocumentUndoState {
             grouped: GroupedHistory::new(DEFAULT_MERGE_WINDOW, MAX_UNDO_BYTES),
             undo_cursors: Vec::new(),
             redo_cursors: Vec::new(),
+            provisional_cursors: None,
             multicursor: BTreeMap::new(),
         }
     }
@@ -161,6 +163,79 @@ impl DocumentUndoState {
             last.edit_new_end = step.edit_new_end;
             last.deltas.extend(step.deltas);
         }
+    }
+
+    /// Enters a provisional undo scope so subsequent edits can be discarded with zero residue.
+    pub(crate) fn begin_provisional(&mut self) {
+        if self.provisional_cursors.is_some() {
+            return;
+        }
+        self.provisional_cursors = Some((self.undo_cursors.clone(), self.redo_cursors.clone()));
+        self.tree.begin_provisional();
+    }
+
+    /// Reports whether a provisional undo scope is currently active.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn in_provisional(&self) -> bool {
+        self.tree.in_provisional()
+    }
+
+    /// Finalizes a provisional undo scope, keeping applied edits as ordinary undo history.
+    pub(crate) fn commit_provisional(&mut self) {
+        self.provisional_cursors = None;
+        self.tree.commit_provisional();
+    }
+
+    /// Reverts every edit applied since `begin_provisional` and restores cursor snapshots.
+    pub(crate) fn rollback_provisional(
+        &mut self,
+        buffer: &mut kode_buffer::TextBuffer,
+    ) -> Result<bool, String> {
+        let rolled = self
+            .tree
+            .rollback_provisional(buffer)
+            .map_err(|error| format!("provisional rollback rejected: {error}"))?;
+        if let Some((undo, redo)) = self.provisional_cursors.take() {
+            self.undo_cursors = undo;
+            self.redo_cursors = redo;
+        }
+        Ok(rolled)
+    }
+
+    /// Applies `primary` and folds `additional` edit batches into the same undo step via
+    /// `UndoTree::amend_last_transaction` so a single `Ctrl+Z` reverts both cleanly.
+    pub(crate) fn apply_and_amend_transaction(
+        &mut self,
+        buffer: &mut kode_buffer::TextBuffer,
+        primary: kode_buffer::EditTransaction,
+        additional: Vec<Vec<kode_buffer::Edit>>,
+    ) -> Result<bool, String> {
+        self.tree.break_coalescing();
+        self.seal_merge();
+        let reset_history = match self.tree.apply(buffer, primary.clone()) {
+            Ok(()) => false,
+            Err(kode_buffer::BufferError::StaleHistory) => {
+                let mut fresh = UndoTree::new();
+                fresh
+                    .apply(buffer, primary)
+                    .map_err(|e| format!("primary completion edit rejected: {e}"))?;
+                self.tree = fresh;
+                true
+            }
+            Err(error) => return Err(format!("primary completion edit rejected: {error}")),
+        };
+        for edits in additional {
+            let synced = kode_buffer::EditTransaction::new(buffer.revision(), edits, None, None);
+            self.tree
+                .amend_last_transaction(buffer, synced)
+                .map_err(|e| format!("additional completion edit rejected: {e}"))?;
+        }
+        if reset_history {
+            self.undo_cursors.clear();
+        }
+        self.redo_cursors.clear();
+        Ok(reset_history)
     }
 
     /// Marks the active document version as saved and seals the `1000ms` merge window.
@@ -372,3 +447,7 @@ fn map_offset(offset: u64, start: u64, from_end: u64, to_end: u64) -> u64 {
         to_end
     }
 }
+
+#[cfg(test)]
+#[path = "history_tests.rs"]
+mod tests;

@@ -396,6 +396,11 @@ impl KodeWorkbench {
         self.lsp.problem_items(project_scope)
     }
 
+    /// Builds the atomic 6-way diagnostics fan-out snapshot for editor squiggles and gutter dots.
+    pub(crate) fn diagnostics_fanout(&self) -> crate::workbench_app::lsp::DiagnosticsFanoutSnapshot {
+        self.lsp.diagnostics_fanout()
+    }
+
     /// Returns the live preview snapshot if any preview tab is active.
     pub(super) fn preview_snapshot(
         &self,

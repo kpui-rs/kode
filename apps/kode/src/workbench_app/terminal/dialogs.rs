@@ -138,11 +138,31 @@ impl TerminalRenameState {
 }
 
 /// Confirmation state for closing a single terminal tab under `TerminalConfirmClose`.
+///
+/// Defaults keyboard focus to `Cancel` so an accidental `Enter` never kills a busy session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PendingCloseConfirm {
     pub(crate) session_id: TerminalSessionId,
     pub(crate) label: String,
     pub(crate) has_foreground_child: bool,
+    pub(crate) focus_cancel: bool,
+}
+
+impl PendingCloseConfirm {
+    /// Creates a close confirmation modal with safe default focus on `Cancel`.
+    #[must_use]
+    pub(crate) const fn new(
+        session_id: TerminalSessionId,
+        label: String,
+        has_foreground_child: bool,
+    ) -> Self {
+        Self {
+            session_id,
+            label,
+            has_foreground_child,
+            focus_cancel: true,
+        }
+    }
 }
 
 /// Confirmation state for pasting multiline text into a non-bracketed terminal session.

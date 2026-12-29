@@ -168,6 +168,9 @@ fn build_pane_overlays<'a>(
             })
             .flatten(),
         diagnostics: &context.view.problems_current,
+        exact_squiggles: context
+            .diagnostics_fanout
+            .map_or(&[], |f| f.editor_squiggles.as_slice()),
         active_path: pane.active_path,
     }
 }

@@ -21,9 +21,7 @@ pub(crate) enum HighlightLayer {
     FindActive = 2,
     BracketMatch = 3,
     Selection = 4,
-    #[cfg_attr(not(test), allow(dead_code, reason = "Gate 3: exact diagnostic squiggles"))]
     DiagnosticHint = 5,
-    #[cfg_attr(not(test), allow(dead_code, reason = "Gate 3: exact diagnostic squiggles"))]
     DiagnosticInfo = 6,
     DiagnosticWarning = 7,
     DiagnosticError = 8,
@@ -109,6 +107,7 @@ pub(crate) struct LineOverlayRanges<'a> {
     pub(crate) bracket_pair: Option<(u64, u64)>,
     pub(crate) hover_link: Option<(u64, u64)>,
     pub(crate) diagnostics: &'a [ProblemItemView],
+    pub(crate) exact_squiggles: &'a [crate::workbench_app::lsp::sync::DiagnosticSquiggle],
     pub(crate) active_path: &'a str,
 }
 impl LineOverlayRanges<'_> {
@@ -209,9 +208,8 @@ pub(crate) fn compute_slice_highlights(
     let doc_slice_end = doc_slice_start.saturating_add(slice_text.len() as u64);
     let mut raw = Vec::new();
     if let Some(word) = overlays.word_occurrence {
-        for (start, end) in super::word_highlight::find_visible_word_occurrences(
-            slice_text,
-            word,
+        for (start, end) in super::word_highlight::find_visible_identifier_occurrences_in_slice(
+            slice_text, &line.spans, local_byte_start, word,
             super::word_highlight::MAX_MATCHES_PER_LINE,
         ) {
             raw.push(RawHighlightRange {
@@ -281,21 +279,17 @@ pub(crate) fn compute_slice_highlights(
             HighlightLayer::Selection,
         );
     }
-    for diag in overlays.diagnostics {
-        if diag.line != line.number || !paths_match(&diag.path, overlays.active_path) {
-            continue;
-        }
-        let layer = if diag.is_error {
-            HighlightLayer::DiagnosticError
-        } else {
-            HighlightLayer::DiagnosticWarning
-        };
-        if let Some((start, end)) = diagnostic_span_in_slice(slice_text, diag.column) {
-            raw.push(RawHighlightRange {
-                start_byte: start,
-                end_byte: end,
-                layer,
-            });
+    if !overlays.exact_squiggles.is_empty() {
+        raw.extend(diagnostics::exact_squiggle_ranges_for_slice(
+            line, slice_text, local_byte_start, overlays.exact_squiggles,
+        ));
+    } else {
+        for diag in overlays.diagnostics {
+            if diag.line != line.number || !paths_match(&diag.path, overlays.active_path) { continue; }
+            let layer = if diag.is_error { HighlightLayer::DiagnosticError } else { HighlightLayer::DiagnosticWarning };
+            if let Some((start, end)) = diagnostic_span_in_slice(slice_text, diag.column) {
+                raw.push(RawHighlightRange { start_byte: start, end_byte: end, layer });
+            }
         }
     }
     let effective_styles = overlays.effective_styles(styles);

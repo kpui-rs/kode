@@ -7,14 +7,113 @@
 //! edits so callers apply them through the buffer's `UndoTree` as a single undoable transaction.
 
 #[cfg(test)]
-use kode_git::{InlineConflictSpan, MergeConflictAction, find_inline_conflicts};
+use kode_git::InlineConflictSpan;
+use kode_git::{MergeConflictAction, find_inline_conflicts};
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 use super::merge_3pane::emit_inline_conflict_strip;
 use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::model::EditorLineView;
+
+/// Visual role of a visible editor line belonging to an inline Git conflict block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InlineConflictLineRole {
+    /// Marker line (`<<<<<<<`, `=======`, or `>>>>>>>`).
+    Marker,
+    /// Line inside the `Current` (`HEAD`) hunk.
+    Current,
+    /// Line inside the `Incoming` hunk.
+    Incoming,
+}
+
+/// Per-line inline conflict metadata derived from visible editor rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct VisibleConflictRow {
+    pub(crate) role: InlineConflictLineRole,
+    /// Present only on the `<<<<<<<` header line, carrying the 0-based conflict block index.
+    pub(crate) header_block_index: Option<usize>,
+}
+
+/// Classifies visible lines inside inline conflict blocks (`<<<<<<<` / `=======` / `>>>>>>>`).
+///
+/// Fast-paths normal files by returning an empty `Vec` immediately when no conflict marker
+/// appears among the visible rows.
+#[must_use]
+pub(crate) fn classify_visible_conflict_lines(
+    lines: &[EditorLineView],
+) -> Vec<Option<VisibleConflictRow>> {
+    let has_marker = lines.iter().any(|l| {
+        l.text.starts_with("<<<<<<<")
+            || l.text.starts_with("=======")
+            || l.text.starts_with(">>>>>>>")
+    });
+    if !has_marker {
+        return Vec::new();
+    }
+    let mut out = vec![None; lines.len()];
+    let mut in_current = false;
+    let mut in_incoming = false;
+    let mut block_index = 0_usize;
+    for (idx, line) in lines.iter().enumerate() {
+        if line.text.starts_with("<<<<<<<") {
+            out[idx] = Some(VisibleConflictRow {
+                role: InlineConflictLineRole::Marker,
+                header_block_index: Some(block_index),
+            });
+            block_index += 1;
+            in_current = true;
+            in_incoming = false;
+        } else if line.text.starts_with("=======") && in_current {
+            out[idx] = Some(VisibleConflictRow {
+                role: InlineConflictLineRole::Marker,
+                header_block_index: None,
+            });
+            in_current = false;
+            in_incoming = true;
+        } else if line.text.starts_with(">>>>>>>") && (in_current || in_incoming) {
+            out[idx] = Some(VisibleConflictRow {
+                role: InlineConflictLineRole::Marker,
+                header_block_index: None,
+            });
+            in_current = false;
+            in_incoming = false;
+        } else if in_current {
+            out[idx] = Some(VisibleConflictRow {
+                role: InlineConflictLineRole::Current,
+                header_block_index: None,
+            });
+        } else if in_incoming {
+            out[idx] = Some(VisibleConflictRow {
+                role: InlineConflictLineRole::Incoming,
+                header_block_index: None,
+            });
+        }
+    }
+    out
+}
+
+/// Counts conflict header markers present in the visible slice for the inline action badge.
+#[must_use]
+pub(crate) fn count_visible_conflict_headers(roles: &[Option<VisibleConflictRow>]) -> usize {
+    roles
+        .iter()
+        .filter(|r| r.is_some_and(|info| info.header_block_index.is_some()))
+        .count()
+}
+
+/// Packs `(block_index, action_code)` into one `Route<u64>` payload (`0=cur, 1=inc, 2=both, 3=compare`).
+#[must_use]
+pub(crate) const fn pack_inline_conflict_action(block_index: usize, action_code: u64) -> u64 {
+    ((block_index as u64) << 2) | (action_code & 0b11)
+}
+
+/// Unpacks `(block_index, action_code)` produced by `pack_inline_conflict_action`.
+#[must_use]
+pub(crate) const fn unpack_inline_conflict_action(packed: u64) -> (usize, u64) {
+    ((packed >> 2) as usize, packed & 0b11)
+}
 
 /// Computed single-transaction replacement resolving one inline Git conflict block.
-#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InlineConflictReplacement {
     /// Byte offset of the `<<<<<<<` marker line start in the source buffer.
@@ -36,7 +135,6 @@ pub(crate) fn find_conflict_blocks(text: &str) -> Vec<InlineConflictSpan> {
 ///
 /// Preserves the surrounding line endings and produces a single replacement slice suitable for
 /// pushing through `UndoTree` so one `Ctrl+Z` restores the original conflict markers verbatim.
-#[cfg(test)]
 #[must_use]
 pub(crate) fn resolve_inline_conflict_edit(
     text: &str,
@@ -99,7 +197,6 @@ pub(crate) fn emit_editor_inline_conflict_bar(
 }
 
 /// Returns `(start_byte, end_byte)` for every line, retaining trailing `\n` / `\r\n`.
-#[cfg(test)]
 fn split_line_byte_ranges(text: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut start = 0_usize;

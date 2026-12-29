@@ -73,29 +73,37 @@ fn sticky_scroll_stacks_vertically_above_scrolled_code_rows() {
 
     let colors = crate::workbench_app::theme::theme_colors_for_preset(crate::theme::KodeThemeId::Dark);
     let row_h = crate::theme::metrics::code_line_height_px(13.0);
-    let sticky_rows: Vec<[f32; 4]> = session
+    // Sticky headers render on the elevated `sticky_root` surface with a 1px bottom border,
+    // stacked vertically above scrolled code rows (never mimicking the active caret line).
+    let sticky_panel: Vec<[f32; 4]> = session
         .runtime
         .frame_plan()
         .quads()
         .iter()
         .filter(|q| {
-            q.bg_color_a == colors.active_line.0
+            q.bg_color_a == colors.card_elevated.0
                 && q.bounds[2] >= 400.0
-                && (q.bounds[3] - row_h).abs() <= 1.0
+                && q.bounds[3] >= row_h * 2.0 - 1.0
         })
         .map(|q| q.bounds)
         .collect();
     assert!(
-        sticky_rows.len() >= 2,
-        "expected >= 2 sticky active-row quads at 13px (Winc 20px row height), got {sticky_rows:?}"
+        !sticky_panel.is_empty(),
+        "expected elevated sticky_root panel covering >= 2 rows at 13px"
     );
+    let sticky_root = kpui::prelude::NodeKey::from_str("kode/editor/surface")
+        .child(10)
+        .child(9);
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.editor)
+        .unwrap_or_else(|| panic!("missing editor slots"));
+    assert!(slots.iter().any(|s| s.key == sticky_root.child(1)));
+    assert!(slots.iter().any(|s| s.key == sticky_root.child(2)));
     assert!(
-        (sticky_rows[0][0] - sticky_rows[1][0]).abs() < 1.0,
-        "sticky rows must share left X (vertical stack): {sticky_rows:?}"
-    );
-    assert!(
-        sticky_rows[1][1] >= sticky_rows[0][1] + sticky_rows[0][3] - 0.5,
-        "sticky rows must stack top-to-bottom: {sticky_rows:?}"
+        slots.iter().any(|s| s.key == sticky_root.child(99)),
+        "expected crisp 1px bottom divider beneath sticky scope headers"
     );
     let _ = fs::remove_dir_all(&dir);
 }

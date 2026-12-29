@@ -214,7 +214,7 @@ fn apply_minimal_diff_to_active(
         byte_to_utf8_pos(&source, end),
     )
     .map_err(|err| format!("invalid format range: {err:?}"))?;
-    controller.apply_lsp_text_edits(rev, &[kode_lsp::TextEdit::new(range, replacement)])
+    controller.apply_provisional_format_edits(rev, &[kode_lsp::TextEdit::new(range, replacement)])
 }
 
 fn byte_to_utf8_pos(source: &str, byte: usize) -> kode_lsp::Utf8Position {
