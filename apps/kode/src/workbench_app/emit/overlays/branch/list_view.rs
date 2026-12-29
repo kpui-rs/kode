@@ -206,7 +206,14 @@ pub(super) fn emit_branch_list(
                     label_key,
                     remote_state,
                 } => {
-                    emit_section_header(writer, context, row_key, &tr(label_key), gutter, *remote_state);
+                    emit_section_header(
+                        writer,
+                        context,
+                        row_key,
+                        &tr(label_key),
+                        gutter,
+                        *remote_state,
+                    );
                 }
                 BranchRow::Entry { branch, is_local } => {
                     emit_branch_row(writer, context, row_key, branch, *is_local, gutter);
@@ -329,16 +336,17 @@ fn emit_branch_row(
     }
     writer.a11y(SemanticRole::ListItem, branch.name());
     let has_sync = branch.ahead() > 0 || branch.behind() > 0;
+    let sync_label = has_sync.then(|| format!("↑{} ↓{}", branch.ahead(), branch.behind()));
     let has_upstream = branch.upstream().is_some();
     let has_worktree = branch.occupied_by_other_worktree();
     let show_local_ops = is_local && !branch.is_current() && !has_worktree && !busy;
-    let max_name_chars = if show_local_ops || (has_sync && has_worktree) {
-        14
-    } else if has_sync || has_upstream || has_worktree {
-        20
-    } else {
-        30
-    };
+    let max_name_chars = branch_name_max_chars(BranchRowBudget {
+        upstream: branch.upstream(),
+        sync_label: sync_label.as_deref(),
+        has_worktree,
+        show_local_ops,
+        has_scrollbar_gutter: matches!(gutter, ScrollbarGutter::Visible),
+    });
     let display_name = truncate_branch_name(branch.name(), max_name_chars);
     let marker = if branch.is_current() {
         KodeIcon::Tag
@@ -353,9 +361,8 @@ fn emit_branch_row(
     if let Some(upstream) = branch.upstream() {
         writer.text_styled(row.child(4), context.styles.text.dim, upstream);
     }
-    if has_sync {
-        let sync = format!("↑{} ↓{}", branch.ahead(), branch.behind());
-        writer.text_styled(row.child(5), context.styles.text.muted, &sync);
+    if let Some(sync) = sync_label.as_deref() {
+        writer.text_styled(row.child(5), context.styles.text.muted, sync);
     }
     if has_worktree {
         writer.text_static(row.child(6), context.styles.text.warn, "WT");
@@ -365,6 +372,48 @@ fn emit_branch_row(
     }
     emit_scrollbar_gutter(writer, context, row, gutter);
     writer.end();
+}
+
+/// Row trailing content descriptors used to compute available branch-name width.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BranchRowBudget<'a> {
+    pub(crate) upstream: Option<&'a str>,
+    pub(crate) sync_label: Option<&'a str>,
+    pub(crate) has_worktree: bool,
+    pub(crate) show_local_ops: bool,
+    pub(crate) has_scrollbar_gutter: bool,
+}
+
+/// Computes how many characters fit in the branch name column from live row width.
+///
+/// Reserves width only for trailing badges and action icons that are actually emitted,
+/// matching the `menu_item` 10px horizontal padding and 8px sibling gap.
+pub(crate) fn branch_name_max_chars(budget: BranchRowBudget<'_>) -> usize {
+    let font_px = crate::workbench_app::chrome::tokens::font_scale().sm().0;
+    let has_trailing = budget.upstream.is_some()
+        || budget.sync_label.is_some()
+        || budget.has_worktree
+        || budget.show_local_ops;
+    let mut used_px = if has_trailing { 52.0 } else { 44.0 };
+    if budget.has_scrollbar_gutter {
+        used_px += BRANCH_SCROLLBAR_GUTTER_PX;
+    }
+    if budget.show_local_ops {
+        // Three 22px action buttons with 8px menu_item gaps between siblings.
+        used_px += 3.0 * 22.0 + 3.0 * 8.0;
+    }
+    if let Some(up) = budget.upstream {
+        used_px += crate::workbench_app::font_metrics::text_width_px(up, font_px).min(96.0) + 8.0;
+    }
+    if let Some(sync) = budget.sync_label {
+        used_px += crate::workbench_app::font_metrics::text_width_px(sync, font_px) + 8.0;
+    }
+    if budget.has_worktree {
+        used_px += 26.0;
+    }
+    let avail_px = (BRANCH_LIST_WIDTH_PX - used_px).max(60.0);
+    let char_px = crate::workbench_app::font_metrics::ui_char_width_px(font_px, true).max(1.0);
+    (avail_px / char_px).floor().clamp(12.0, 44.0) as usize
 }
 
 /// Formats a detached `HEAD` label via Fluent with a 7-character short OID.

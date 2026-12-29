@@ -185,7 +185,8 @@ pub(super) fn dispatch(state: &mut WorkbenchState, message: WorkbenchMsg) {
 
 /// Pumps async Git services and branch completion hooks until all work settles.
 pub(super) fn pump(controller: &Rc<RefCell<KodeWorkbench>>, state: &mut WorkbenchState) {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    // Allow headroom for parallel git subprocess contention on Windows CI/dev machines.
+    let deadline = Instant::now() + Duration::from_secs(60);
     loop {
         {
             let mut c = controller

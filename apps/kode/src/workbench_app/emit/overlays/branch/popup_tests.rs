@@ -3,8 +3,8 @@
 
 //! Committed-slot regression tests for the pager-free virtualized Branch Picker popup.
 
-use kode_core::WorkbenchSettings;
 use crate::fixture::create_workbench_runtime_with_settings;
+use kode_core::WorkbenchSettings;
 use kpui::prelude::{
     AppRuntime, AppSetup, Application, HeadlessHost, NodeKey, Px, Size, SlotWriter, ValueState,
     WindowId,
@@ -190,7 +190,35 @@ fn branch_popup_renders_the_slice_starting_at_persisted_scroll() {
         "rows before branch_popup_scroll must not be emitted"
     );
     assert!(
-        slots.iter().any(|slot| slot.key == list_node.child(900_000)),
+        slots
+            .iter()
+            .any(|slot| slot.key == list_node.child(900_000)),
         "scrolled overflow list must keep its overlay scrollbar"
     );
+}
+
+#[test]
+fn feature_visual_baseline_is_not_truncated_with_local_ops() {
+    let name = "feature/visual-baseline";
+    let max_no_gutter = branch_name_max_chars(BranchRowBudget {
+        show_local_ops: true,
+        ..BranchRowBudget::default()
+    });
+    let max_with_gutter = branch_name_max_chars(BranchRowBudget {
+        show_local_ops: true,
+        has_scrollbar_gutter: true,
+        ..BranchRowBudget::default()
+    });
+    assert!(
+        max_no_gutter >= name.chars().count(),
+        "expected >= {} chars without gutter, got {max_no_gutter}",
+        name.chars().count()
+    );
+    assert!(
+        max_with_gutter >= name.chars().count(),
+        "expected >= {} chars with gutter, got {max_with_gutter}",
+        name.chars().count()
+    );
+    assert_eq!(truncate_branch_name(name, max_no_gutter), name);
+    assert_eq!(truncate_branch_name(name, max_with_gutter), name);
 }

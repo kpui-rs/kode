@@ -7,7 +7,9 @@ use kpui::prelude::{
     AppSetup, ColorVal, CursorIcon, Edges, LayoutStyle, PaintOverride, PaintStyle, Px, Sizing,
     StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
 };
-use kpui::style::{AlignItems, JustifyContent};
+use kpui::style::{
+    AlignItems, DisplayMode, JustifyContent, Overflow, OverflowAxes, ScrollGutterPolicy,
+};
 use kpui::types::{Color, Corners, StateMask};
 
 use super::super::super::tokens::{self, CONTROL_GAP, FONT_STATUS};
@@ -75,8 +77,11 @@ pub(super) fn register_log_styles(
     );
     let filter = pad_row(grow(), 28.0, 6.0, 6.0, 4.0);
     let options = pad_col(grow(), Sizing::FitContent, 6.0, 8.0, 4.0, false);
-    let meta = pad_col(grow(), Sizing::FitContent, 6.0, 8.0, 3.0, false);
-    let files = pad_col(grow(), grow_min_zero(), 4.0, 6.0, 1.0, false);
+    let meta = pad_col(grow(), Sizing::FitContent, 4.0, 8.0, 2.0, false);
+    let files = pad_col(grow(), grow_min_zero(), 4.0, 6.0, 1.0, false)
+        .with_display(DisplayMode::Scroll)
+        .with_scroll_gutter(ScrollGutterPolicy::Overlay)
+        .with_overflow(OverflowAxes::all(Overflow::Clip));
     let root_l = row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch);
     let badge_l =
         pad_row(fixed(18.0), 18.0, 2.0, 2.0, 0.0).with_justify_content(JustifyContent::Center);

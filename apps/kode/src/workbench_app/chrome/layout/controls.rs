@@ -3,6 +3,9 @@
 //! Modal, Settings, popup-anchor, and button style registration.
 
 mod buttons;
+mod dialogs;
+
+use self::dialogs::elevated_card;
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
@@ -12,17 +15,15 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::tokens::{self, DIALOG_MAX_H, MENU_MAX_W, MENU_MIN_W, TIGHT_GAP};
+use super::super::tokens::{self, MENU_MAX_W, MENU_MIN_W, TIGHT_GAP};
 use super::super::{
-    centered, column, container, fixed, grow, grow_max, grow_min_zero, intern, no_padding, padding,
-    row,
+    column, container, fixed, grow, grow_max, grow_min_zero, intern, no_padding, padding, row,
 };
 use super::ControlStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
 type StyleTuple2 = (StyleId, StyleId);
-type StyleTuple3 = (StyleId, StyleId, StyleId);
 type StyleTuple8 = (
     StyleId,
     StyleId,
@@ -40,7 +41,7 @@ pub(crate) fn register(
     colors: ThemeColors,
 ) -> Result<ControlStyles, RegisterError> {
     let (settings_card, settings_body) = register_settings(setup, colors)?;
-    let (scrim, dialog, menu) = register_overlays(setup, colors)?;
+    let overlays = dialogs::register_overlays(setup, colors)?;
     let toast_card = register_toast_card(setup, colors)?;
     let (
         popup_scrim,
@@ -79,7 +80,7 @@ pub(crate) fn register(
         tokens::font_scale().sm(),
     )?;
     Ok(ControlStyles {
-        scrim,
+        scrim: overlays.scrim,
         popup_scrim,
         popup_anchor_menu,
         popup_anchor_project,
@@ -91,8 +92,9 @@ pub(crate) fn register(
         toast_card,
         settings_card,
         settings_body,
-        dialog,
-        menu,
+        dialog: overlays.dialog,
+        quick_open_dialog: overlays.quick_open_dialog,
+        menu: overlays.menu,
         button,
         button_tiers,
         button_primary_tiers,
@@ -252,69 +254,6 @@ fn register_settings(
     ))
 }
 
-/// Registers full-viewport scrims and clamped close/overflow surfaces.
-fn register_overlays(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<StyleTuple3, RegisterError> {
-    let sp = tokens::spacing();
-    let rad = tokens::radii();
-    let fs = tokens::font_scale();
-    Ok((
-        container(
-            setup,
-            centered(column(
-                grow(),
-                grow(),
-                padding(sp.s12().0),
-                AlignItems::Center,
-            )),
-            kpui::kit::with_alpha(Color::BLACK, 120.0 / 255.0),
-            colors.text_body,
-            fs.base(),
-        )?,
-        elevated_card(
-            setup,
-            column(
-                grow_max(420.0),
-                Sizing::MinMax {
-                    min: Px(0.0),
-                    max: DIALOG_MAX_H,
-                },
-                padding(18.0),
-                AlignItems::Stretch,
-            )
-            .with_gap(sp.s12())
-            .with_overflow(kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip)),
-            colors.popup,
-            colors.text_body,
-            fs.base(),
-            colors.popup_border,
-            rad.xl(),
-            kpui::style::Elevation::Modal,
-        )?,
-        elevated_card(
-            setup,
-            column(
-                Sizing::MinMax {
-                    min: MENU_MIN_W,
-                    max: MENU_MAX_W,
-                },
-                Sizing::FitContent,
-                padding(sp.s6().0),
-                AlignItems::Stretch,
-            )
-            .with_gap(TIGHT_GAP),
-            colors.popup,
-            colors.text_body,
-            fs.sm(),
-            colors.popup_border,
-            rad.lg(),
-            kpui::style::Elevation::Medium,
-        )?,
-    ))
-}
-
 /// Registers the elevated Toast card surface with subtle hover border feedback and clipping.
 ///
 /// The card is a compact horizontal row (severity icon, text column, close button) so nested
@@ -444,36 +383,6 @@ fn anchored_menu_card(
         rad.lg(),
         kpui::style::Elevation::Medium,
     )
-}
-
-/// Registers a rounded bordered card carrying a live GPU `Elevation` drop shadow.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "Mirrors chrome::card with an explicit Elevation token for shadow.hlsl"
-)]
-fn elevated_card(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    layout: LayoutStyle,
-    bg: Color,
-    fg: Color,
-    font_size: Px,
-    border: Color,
-    radius: Px,
-    elevation: kpui::style::Elevation,
-) -> Result<StyleId, RegisterError> {
-    let entry = StyleEntry::new().with_layout(layout).with_paint(
-        PaintStyle::new()
-            .with_background(ColorVal::literal(bg))
-            .with_foreground(ColorVal::literal(fg))
-            .with_font_size(font_size)
-            .with_border_color(ColorVal::literal(border))
-            .with_border_widths(Edges::all(Px(1.0)))
-            .with_corner_radii(Corners::all(radius))
-            .with_elevation(elevation),
-    );
-    setup
-        .intern_style(entry)
-        .map_err(|_| RegisterError::RegistryFull)
 }
 
 /// Builds a transparent full-viewport wrapper aligned to the right edge at any window width.

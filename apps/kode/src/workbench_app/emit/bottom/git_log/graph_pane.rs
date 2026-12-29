@@ -319,10 +319,11 @@ fn emit_commit_row(
         emit_row_lane_fallback(writer, context, commit, graph_layout, lanes, node.child(1));
     }
     let ref_budget = emit_ref_pills(writer, context, &ref_summary.visible, node.child(2));
-    let subject_cols = commit_subject_budget_cols(context, lanes, ref_budget);
-    let short_subject = truncate_width(&commit.subject, subject_cols);
-    let short_author = truncate_width(&commit.author, 10);
+    let short_author = truncate_width(&commit.author, 20);
     let short_date = compact_date(&commit.date);
+    let subject_cols =
+        commit_subject_budget_cols(context, lanes, ref_budget, display_width(&short_author));
+    let short_subject = truncate_width(&commit.subject, subject_cols);
     let subject_style = if commit.parents.len() > 1 {
         context.styles.text.dim
     } else {
@@ -345,7 +346,7 @@ fn emit_ref_pills(
     let styles = &context.styles.shell.git_diff;
     let mut width_px = 0.0_f32;
     for (index, badge) in badges.iter().enumerate() {
-        let label = truncate_width(&badge.label, 16);
+        let label = truncate_width(&badge.label, 28);
         let pill_width = display_width(&label) as f32;
         let style = match badge.kind {
             RefBadgeKind::HeadBranch => styles.log_ref_pill_head,
@@ -363,7 +364,7 @@ fn emit_ref_pills(
         writer.container(pill, style, |writer| {
             writer.text_styled(pill.child(1), foreground, &label);
         });
-        width_px += pill_width * 7.0 + 14.0;
+        width_px += pill_width * 6.24 + 12.0;
     }
     width_px
 }
@@ -405,15 +406,37 @@ fn emit_row_lane_fallback(
 }
 
 /// Computes responsive display-column budget for the commit subject so author and date never overlap.
-fn commit_subject_budget_cols(context: &RenderContext<'_>, lanes: usize, ref_px: f32) -> usize {
-    let rail_and_refs = if context.shell.git_tree_collapsed {
-        28.0 + 1.0
-    } else {
-        28.0 + 164.0 + 2.0
+fn commit_subject_budget_cols(
+    context: &RenderContext<'_>,
+    lanes: usize,
+    ref_px: f32,
+    author_cols: usize,
+) -> usize {
+    let panes = crate::workbench_app::layout_prefs::GitPaneVisibility {
+        refs_visible: !context.shell.git_tree_collapsed,
+        details_visible: true,
     };
-    let center_w =
-        (context.viewport.width.0 - 76.0 - 18.0 - rail_and_refs - 300.0 - 1.0).max(240.0);
-    let reserved = lanes as f32 * 12.0 + ref_px + 76.0 + 76.0 + 40.0;
+    let (refs_w, details_w) = if let Some(w10) = context.w10 {
+        let r = if panes.refs_visible {
+            w10.layout_prefs
+                .effective_git_refs_width(context.viewport.width.0, panes)
+        } else {
+            0.0
+        };
+        let d = w10
+            .layout_prefs
+            .effective_git_details_width(context.viewport.width.0, panes);
+        (r, d)
+    } else if panes.refs_visible {
+        (164.0, 300.0)
+    } else {
+        (0.0, 300.0)
+    };
+    let rail_and_refs = 28.0 + refs_w + if panes.refs_visible { 2.0 } else { 1.0 };
+    let center_w = (context.viewport.width.0 - 80.0 - rail_and_refs - details_w - 1.0).max(240.0);
+    let author_px = author_cols as f32 * 6.24 + 8.0;
+    let date_px = 68.0;
+    let reserved = lanes as f32 * 12.0 + ref_px + author_px + date_px + 28.0;
     let usable = (center_w - reserved).max(110.0);
-    (usable / 7.2).floor().clamp(16.0, 46.0) as usize
+    (usable / 6.24).floor().clamp(16.0, 46.0) as usize
 }

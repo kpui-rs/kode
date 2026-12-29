@@ -15,7 +15,7 @@ use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::G3Command;
 
 const MAX_VISIBLE_DETAIL_ROWS: usize = GitLogController::MAX_VISIBLE_DETAIL_ROWS;
-const META_MAX_COLS: usize = 36;
+const META_MAX_COLS: usize = 44;
 const PARENTS_PER_ROW: usize = 3;
 const MAX_DISPLAYED_PARENTS: usize = 6;
 
@@ -125,23 +125,23 @@ fn emit_metadata_top(
         writer.text_styled(node.child(1), context.styles.text.title, &details.subject);
         let body = details.body.trim();
         if !body.is_empty() {
-            writer.text_styled(node.child(2), context.styles.text.muted, body);
+            let compact = compact_commit_body(body);
+            writer.text_styled(node.child(2), context.styles.text.muted, &compact);
         }
         let date_short = details
             .author_date
             .split_whitespace()
             .next()
             .unwrap_or(&details.author_date);
-        let author_line = truncate_width(
-            &format!("{} · {}", details.author, date_short),
-            META_MAX_COLS,
-        );
-        writer.text_styled(node.child(3), context.styles.text.dim, &author_line);
         let short_hash = tr_args(
             "git-details-hash",
             &[("short", ArgValue::Str(&details.short_oid))],
         );
-        writer.text_styled(node.child(4), context.styles.text.dim, &short_hash);
+        let meta_line = truncate_width(
+            &format!("{short_hash} · {} · {date_short}", details.author),
+            META_MAX_COLS,
+        );
+        writer.text_styled(node.child(3), context.styles.text.dim, &meta_line);
         if !details.parents.is_empty() {
             emit_parent_links_inline(writer, context, details, node.child(6));
         }
@@ -219,7 +219,7 @@ fn emit_branch_badges_wrapped(
     writer.container(node, context.styles.shell.frame.fit_row, |writer| {
         for (idx, branch) in branches[..shown].iter().enumerate() {
             let chip = node.child(idx as u64 + 1);
-            let short = truncate_width(branch, 12);
+            let short = truncate_width(branch, 24);
             writer.container(chip, styles.log_chip, |writer| {
                 writer.text_styled(chip.child(1), context.styles.text.accent, &short);
             });
@@ -377,6 +377,24 @@ fn emit_file_tree_row(
         emit_diffstat_bars(writer, context, item.bars, node.child(8));
     }
     writer.end();
+}
+
+/// Condenses multi-line commit bodies to at most two compact lines so the file list keeps height.
+fn compact_commit_body(raw: &str) -> String {
+    let mut lines = raw.lines().map(str::trim).filter(|line| !line.is_empty());
+    let first = lines.next().unwrap_or_default();
+    let second = lines.next();
+    let has_more = lines.next().is_some();
+    let combined = match second {
+        Some(line) => format!("{first} {line}"),
+        None => first.to_owned(),
+    };
+    let max_cols = META_MAX_COLS * 2;
+    if has_more && combined.chars().count() < max_cols {
+        format!("{}…", truncate_width(&combined, max_cols.saturating_sub(1)))
+    } else {
+        truncate_width(&combined, max_cols)
+    }
 }
 
 /// Truncates long directory chains or flat paths from the left while preserving the trailing segment.

@@ -71,10 +71,26 @@ pub(crate) fn plan_pills(
     let project_font = fs.base().0;
     let branch_font = fs.sm().0;
     let project_overhead = PROJECT_BADGE_PX + TOPBAR_ICON_PX + pad + 2.0 * gap;
-    let branch_overhead = 2.0 * TOPBAR_ICON_PX + pad + 2.0 * gap;
-    let branch_aux_overhead = branch_overhead + gap;
     let available = pill_budget_px(viewport_width);
     let project_natural = text_width_px(project_label, project_font);
+    if branch_label.trim().is_empty() {
+        let project_budget = (available - project_overhead).max(0.0).min(project_natural);
+        let project_text =
+            truncate_prefix_with_ellipsis(project_label, project_budget, project_font);
+        let project_width = project_overhead + text_width_px(&project_text, project_font);
+        return PillPlan {
+            project_text,
+            branch_text: String::new(),
+            show_branch: false,
+            show_aux: false,
+            show_git_actions: false,
+            project_width,
+            branch_width: 0.0,
+            total_width: project_width,
+        };
+    }
+    let branch_overhead = 2.0 * TOPBAR_ICON_PX + pad + 2.0 * gap;
+    let branch_aux_overhead = branch_overhead + gap;
     let branch_natural = text_width_px(branch_label, branch_font);
     let aux_natural = text_width_px(aux_label, branch_font);
     let project_ellipsis = ui_char_width_px(project_font, false);
@@ -92,8 +108,7 @@ pub(crate) fn plan_pills(
     if full_width <= available {
         let project_width = project_overhead + project_natural;
         let branch_width = branch_fixed + branch_natural;
-        let show_git_actions =
-            has_git_repo && full_width + TOPBAR_GIT_ACTIONS_PX <= available;
+        let show_git_actions = has_git_repo && full_width + TOPBAR_GIT_ACTIONS_PX <= available;
         return PillPlan {
             project_text: project_label.to_owned(),
             branch_text: branch_label.to_owned(),
@@ -292,6 +307,17 @@ mod tests {
             repo_op_label_key(RepoOpState::ApplyMailbox),
             Some("git-op-am-name")
         );
+    }
+
+    #[test]
+    fn blank_branch_hides_branch_pill_and_git_actions() {
+        let plan = plan_pills(1280.0, "kode", "   ", "", false);
+        assert!(!plan.show_branch);
+        assert!(!plan.show_aux);
+        assert!(!plan.show_git_actions);
+        assert_eq!(plan.branch_width, 0.0);
+        assert!(plan.branch_text.is_empty());
+        assert_eq!(plan.project_text, "kode");
     }
 
     #[test]

@@ -12,13 +12,16 @@ use kpui::prelude::{
 use super::super::common::{
     RenderContext, command_action, icon_button_a11y, key, spacer, text_button,
 };
+use crate::workbench_app::chrome::tokens::SCRIM_PAD_PX;
 use crate::workbench_app::input::splitters::layout_override_fixed_w;
 use crate::workbench_app::messages::Command;
-use crate::workbench_app::quick_open::{QuickOpenItem, QuickOpenMode, QuickOpenState};
+use crate::workbench_app::quick_open::{
+    QuickOpenItem, QuickOpenItemKind, QuickOpenMode, QuickOpenState,
+};
 
 /// Preferred modal width for Quick Open / Command Palette, clamped for narrow windows.
 const QUICK_OPEN_WIDTH_PX: f32 = 620.0;
-/// Inner horizontal padding on both sides of `controls.dialog` (`padding(18.0)`).
+/// Inner horizontal padding on both sides of `controls.quick_open_dialog` (`padding(18.0)`).
 const DIALOG_INNER_PAD_TOTAL_PX: f32 = 36.0;
 
 /// Computes the clamped Quick Open modal width for a given viewport width.
@@ -27,6 +30,14 @@ pub(crate) fn quick_open_width_for(viewport_width: f32) -> f32 {
         return QUICK_OPEN_WIDTH_PX;
     }
     QUICK_OPEN_WIDTH_PX.min((viewport_width - 32.0).max(320.0))
+}
+
+/// Computes the scrim-relative X offset so Quick Open centers dead-on inside the viewport.
+///
+/// `controls.scrim` applies `SCRIM_PAD_PX` (`12.0`) on all sides, and KPUI adds `padding.left`
+/// to `OVERLAY_OFFSET`, so we subtract `SCRIM_PAD_PX` to keep the card center at `vw / 2`.
+pub(crate) fn quick_open_offset_x_for(viewport_width: f32, width: f32) -> f32 {
+    ((viewport_width - width) * 0.5 - SCRIM_PAD_PX).max(0.0)
 }
 
 /// Optional route bindings enabling mouse clicks on rows, mode pills, and scrim dismissal.
@@ -69,9 +80,9 @@ pub(crate) fn emit(
         context.viewport.height.0.max(1.0),
     );
     writer.on_click(dismiss);
-    writer.begin_container(card, context.styles.shell.controls.dialog);
+    writer.begin_container(card, context.styles.shell.controls.quick_open_dialog);
     let width = quick_open_width_for(context.viewport.width.0);
-    let offset_x = ((context.viewport.width.0 - width) * 0.5).max(8.0);
+    let offset_x = quick_open_offset_x_for(context.viewport.width.0, width);
     let _ = kpui::kit::Anchored::apply_fixed_width(
         writer,
         offset_x,
@@ -285,7 +296,16 @@ fn emit_result_row(
     if let Some(bound) = action {
         writer.on_click(bound);
     }
-    writer.icon_source(row.child(1), item.icon, title_fg);
+    let (icon_source, icon_style) = match &item.kind {
+        QuickOpenItemKind::File { .. } => crate::icons::theme::resolve_entry_icon(
+            context.shell.settings.v5.icon_theme.as_str(),
+            context.styles,
+            &item.title,
+            crate::icons::file_icons::EntryKind::File,
+        ),
+        _ => (item.icon, title_fg),
+    };
+    writer.icon_source(row.child(1), icon_source, icon_style);
 
     let (title_display, highlights) =
         build_truncated_highlights(&item.title, &item.match_positions, 42, highlight_style);
@@ -396,43 +416,5 @@ fn truncate_middle(text: &str, max_chars: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unicode_truncation_never_splits_multibyte_chars() {
-        let cjk = "crates/核心模块/文件索引/超级长的目录名称.rs";
-        let end = truncate_end(cjk, 12);
-        assert!(end.ends_with('…'));
-        assert!(end.chars().count() <= 12);
-
-        let mid = truncate_middle(cjk, 14);
-        assert!(mid.contains('…'));
-        assert!(mid.chars().count() <= 14);
-    }
-
-    #[test]
-    fn truncated_highlights_stay_within_valid_utf8_boundaries() {
-        let title = "保存当前文件到磁盘非常长标题";
-        let positions = vec![0_usize, 6, 30];
-        let (display, highlights) = build_truncated_highlights(title, &positions, 8, StyleId(42));
-        for hl in &highlights {
-            let start = hl.start_byte() as usize;
-            let end = hl.end_byte() as usize;
-            assert!(start < end);
-            assert!(end <= display.len());
-            assert!(display.is_char_boundary(start));
-            assert!(display.is_char_boundary(end));
-            assert_eq!(hl.kind(), TextHighlightKind::Background);
-        }
-        assert_eq!(highlights.len(), 2);
-    }
-
-    #[test]
-    fn quick_open_width_clamps_for_narrow_and_wide_viewports() {
-        assert_eq!(quick_open_width_for(1280.0), 620.0);
-        assert_eq!(quick_open_width_for(500.0), 468.0);
-        assert_eq!(quick_open_width_for(300.0), 320.0);
-        assert_eq!(quick_open_width_for(f32::NAN), 620.0);
-    }
-}
+#[path = "quick_open/tests.rs"]
+mod tests;

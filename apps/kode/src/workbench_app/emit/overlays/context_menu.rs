@@ -2,10 +2,16 @@
 
 //! Reusable anchored popup and context-menu helpers backed by `kpui::platform::solve_popup_placement`.
 
+mod editor_menu;
+
+pub(crate) use self::editor_menu::{EditorContextAction, emit_editor_menu};
+
 use crate::icons::KodeIcon;
 use kpui::kit::Anchored;
 use kpui::platform::{MonitorWorkArea, solve_popup_placement};
-use kpui::prelude::{BoundAction, DevicePx, NodeKey, Point, Px, Rect, ScaleFactor, Size, SlotWriter, StyleId};
+use kpui::prelude::{
+    BoundAction, DevicePx, NodeKey, Point, Px, Rect, ScaleFactor, Size, SlotWriter, StyleId,
+};
 
 use super::super::common::{RenderContext, command_action, spacer};
 use crate::workbench_app::chrome::tokens;
@@ -179,15 +185,19 @@ pub(crate) fn popup_anchor_slot(context: &RenderContext<'_>, popup: PopupKind) -
                 POPUP_TRIGGER_GAP,
             ),
         },
-        PopupKind::Branch => AnchorSlot::AnchoredCard {
-            style: controls.popup_anchor_branch,
-            offset: popup_origin_below(
-                trigger_rect(126.0, 6.0, 96.0, 34.0),
-                BRANCH_POPUP_SIZE,
-                context.viewport,
-                POPUP_TRIGGER_GAP,
-            ),
-        },
+        PopupKind::Branch => {
+            let (branch_x, branch_w) =
+                crate::workbench_app::emit::topbar::branch_pill_trigger_rect(context);
+            AnchorSlot::AnchoredCard {
+                style: controls.popup_anchor_branch,
+                offset: popup_origin_below(
+                    trigger_rect(branch_x, 6.0, branch_w.max(64.0), 34.0),
+                    BRANCH_POPUP_SIZE,
+                    context.viewport,
+                    POPUP_TRIGGER_GAP,
+                ),
+            }
+        }
         PopupKind::ExplorerMore => {
             let resolved = solve_anchor_point(
                 trigger_rect(220.0, 42.0, 24.0, 30.0),
@@ -364,96 +374,6 @@ fn clamp_logical_origin(
         Px(origin.x.0.clamp(0.0, max_x)),
         Px(origin.y.0.clamp(0.0, max_y)),
     )
-}
-
-/// Compact actions exposed by the editor right-click context menu (`MS-08`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u64)]
-pub(crate) enum EditorContextAction {
-    Dismiss = 0,
-    Cut = 1,
-    Copy = 2,
-    Paste = 3,
-    SelectAll = 4,
-    GoToDefinition = 5,
-}
-
-impl EditorContextAction {
-    /// Decodes a `Route<u64>` payload into an editor context action.
-    #[must_use]
-    pub(crate) const fn decode(raw: u64) -> Self {
-        match raw {
-            1 => Self::Cut,
-            2 => Self::Copy,
-            3 => Self::Paste,
-            4 => Self::SelectAll,
-            5 => Self::GoToDefinition,
-            _ => Self::Dismiss,
-        }
-    }
-}
-
-/// Emits the editor right-click context menu (`Cut`, `Copy`, `Paste`, `Select All`, `Go to Definition`).
-pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<'_>) {
-    let Some((x, y)) = context.shell.w6.editor_context_menu else {
-        return;
-    };
-    // Anchor the card exactly at the right-click point: `solve_anchor_point` clamps and flips
-    // against the viewport so the menu is never shoved back to the top-left Explorer corner.
-    let anchor = solve_anchor_point(
-        trigger_rect(x, y, 0.0, 0.0),
-        Size::new(tokens::MENU_MAX_W, tokens::POPUP_MENU_ANCHOR_H),
-        context.viewport,
-        context.shell.scale_factor,
-    );
-    let slot = AnchorSlot::AnchoredCard {
-        style: context.styles.shell.controls.menu,
-        offset: anchor,
-    };
-    let scrim = super::super::common::key("kode/editor_menu/scrim");
-    let menu = super::super::common::key("kode/editor_menu/menu");
-    let route = context.routes.editor_context_action;
-    let dismiss = route.bind(EditorContextAction::Dismiss as u64);
-    let cut_lbl = crate::workbench_app::i18n::tr("editor-menu-cut");
-    let copy_lbl = crate::workbench_app::i18n::tr("editor-menu-copy");
-    let paste_lbl = crate::workbench_app::i18n::tr("editor-menu-paste");
-    let select_all_lbl = crate::workbench_app::i18n::tr("editor-menu-select-all");
-    let goto_lbl = crate::workbench_app::i18n::tr("cmd-lsp-goto-definition");
-    let items = [
-        ContextMenuItem::new(
-            KodeIcon::File,
-            &cut_lbl,
-            "Ctrl+X",
-            route.bind(EditorContextAction::Cut as u64),
-        ),
-        ContextMenuItem::new(
-            KodeIcon::File,
-            &copy_lbl,
-            "Ctrl+C",
-            route.bind(EditorContextAction::Copy as u64),
-        ),
-        ContextMenuItem::new(
-            KodeIcon::File,
-            &paste_lbl,
-            "Ctrl+V",
-            route.bind(EditorContextAction::Paste as u64),
-        ),
-        ContextMenuItem::new(
-            KodeIcon::File,
-            &select_all_lbl,
-            "Ctrl+A",
-            route.bind(EditorContextAction::SelectAll as u64),
-        ),
-        ContextMenuItem::new(
-            KodeIcon::File,
-            &goto_lbl,
-            "F12",
-            route.bind(EditorContextAction::GoToDefinition as u64),
-        ),
-    ];
-    emit_anchored_popup(writer, context, scrim, menu, slot, dismiss, |writer| {
-        emit_menu_items(writer, context, menu, &items);
-    });
 }
 
 #[cfg(test)]

@@ -14,7 +14,9 @@ use crate::workbench_app::emit::common::RenderContext;
 #[cfg(test)]
 pub(crate) use self::actions_view::branch_action_matches;
 #[cfg(test)]
-pub(crate) use self::list_view::{format_detached_head, truncate_branch_name};
+pub(crate) use self::list_view::{
+    BranchRowBudget, branch_name_max_chars, format_detached_head, truncate_branch_name,
+};
 #[cfg(test)]
 pub(crate) use super::branch_actions::{
     branch_virtual_slice, branch_visible_rows, clamp_branch_popup_scroll,

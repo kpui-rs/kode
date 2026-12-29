@@ -149,6 +149,104 @@ fn editor_context_menu_anchors_at_click_point_not_explorer_corner() {
         x >= 400.0 && y >= 250.0,
         "menu anchored near Explorer corner: ({x}, {y})"
     );
+    // Verify distinct icons, separator before Go to Definition, and disabled LSP state.
+    let slots = runtime
+        .kernel()
+        .committed_scope_slots(scope)
+        .unwrap_or_else(|| panic!("missing editor menu slots"));
+    let menu = NodeKey::from_str("kode/editor_menu/menu");
+    assert!(
+        slots.iter().any(|slot| slot.key == menu.child(99)),
+        "expected divider before Go to Definition"
+    );
+    let icons: Vec<_> = (1..=5_u64)
+        .map(|idx| {
+            let icon_key = menu.child(idx).child(1);
+            let slot = slots
+                .iter()
+                .find(|s| s.key == icon_key)
+                .unwrap_or_else(|| panic!("missing icon for row {idx}"));
+            runtime.kernel().committed_icon_source(scope, slot)
+        })
+        .collect();
+    let unique: std::collections::HashSet<_> = icons.iter().flatten().collect();
+    assert_eq!(unique.len(), 5, "all 5 editor menu icons must be distinct");
+    let goto_slot = slots
+        .iter()
+        .find(|s| s.key == menu.child(5))
+        .unwrap_or_else(|| panic!("missing Go to Definition row"));
+    assert_eq!(
+        goto_slot.binding,
+        kpui::prelude::Slot::NONE_INDEX,
+        "Go to Definition must be disabled (no click binding) when LSP is not ready"
+    );
+}
+
+/// Branch popup aligns flush with the live measured branch pill x-origin on wide viewports.
+#[test]
+fn branch_popup_aligns_with_live_branch_pill_trigger() {
+    let root = tiny_workspace("kode-visual-baseline-branch-align");
+    let init = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["init", "-q", "-b", "main"])
+        .output()
+        .unwrap_or_else(|e| panic!("git init: {e}"));
+    assert!(init.status.success(), "git init failed");
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &WorkbenchSettings::new(),
+        host,
+        &root,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::TogglePopup(PopupKind::Branch))
+        .unwrap_or_else(|e| panic!("open branch popup: {e}"));
+    let over = session
+        .runtime
+        .kernel()
+        .committed_layout_override(
+            session.scopes.overlay,
+            LocalNodeKey::semantic(NodeKey::from_str("kode/popup/menu")),
+        )
+        .unwrap_or_else(|| panic!("missing branch popup override"));
+    let state = session
+        .runtime
+        .state()
+        .unwrap_or_else(|e| panic!("missing state: {e}"));
+    let (title, branch) = {
+        let controller = state.0.controller.borrow();
+        let branches = controller.git_branches_arc();
+        let current = branches
+            .local()
+            .iter()
+            .find(|b| b.is_current())
+            .map(|b| b.name().to_owned())
+            .unwrap_or_else(|| "main".to_owned());
+        (controller.workspace_title(), current)
+    };
+    let gap = crate::workbench_app::chrome::tokens::spacing().s4().0;
+    let plan = crate::workbench_app::emit::topbar::plan_pills_for_test(
+        1280.0,
+        &title,
+        &branch,
+        "",
+        !branch.trim().is_empty() && branch != "No repository",
+    );
+    let expected_x = crate::workbench_app::geometry::STRIPE_W + gap + plan.project_width + gap;
+    assert!(
+        expected_x > 160.0,
+        "test workspace name should place branch pill well past legacy 126px: {expected_x}"
+    );
+    assert!(
+        (over.offset_x_px() - expected_x).abs() < 0.5,
+        "branch popup x={} expected live trigger x={expected_x}",
+        over.offset_x_px()
+    );
+    drop(session);
+    let _ = fs::remove_dir_all(&root);
 }
 
 /// Builds a real runtime at the requested logical width and DPI, opens `popup`, and returns the

@@ -23,10 +23,35 @@ use crate::workbench_app::geometry::{LEFT_CONTROLS_COMPACT_MAX, LEFT_CONTROLS_WI
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::{Command, WindowAction};
 
+/// Returns the live `(x, width)` logical bounds of the topbar Branch pill trigger.
+///
+/// Reuses [`plan_pills`] so anchored popups align flush with the rendered pill across
+/// arbitrary project names without duplicating width arithmetic.
+#[must_use]
+pub(crate) fn branch_pill_trigger_rect(context: &RenderContext<'_>) -> (f32, f32) {
+    let branch_trimmed = context.view.branch.trim();
+    let has_branch = !branch_trimmed.is_empty();
+    let has_git_repo = has_branch && branch_trimmed != "No repository";
+    let branch = branch_display_label(&context.view.branch);
+    let aux = branch_aux_label(&context.view.branches, context.view.repo_op_state);
+    let plan = plan_pills(
+        context.viewport.width.0,
+        &context.view.title,
+        &branch,
+        &aux,
+        has_git_repo,
+    );
+    let gap = crate::workbench_app::chrome::tokens::spacing().s4().0;
+    let x = crate::workbench_app::geometry::STRIPE_W + gap + plan.project_width + gap;
+    (x, plan.branch_width)
+}
+
 /// Emits the leading and trailing v5 topbar groups (no theme toggle button in top bar).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
-    let has_git_repo = !context.view.branch.is_empty() && context.view.branch != "No repository";
+    let branch_trimmed = context.view.branch.trim();
+    let has_branch = !branch_trimmed.is_empty();
+    let has_git_repo = has_branch && branch_trimmed != "No repository";
     let pill_plan = (!context.shell.menu_bar.expanded).then(|| {
         let branch = branch_display_label(&context.view.branch);
         let aux = branch_aux_label(&context.view.branches, context.view.repo_op_state);
@@ -68,7 +93,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     super::topbar_menu::emit_topbar_bar(writer, context);
                 } else if let Some((plan, aux)) = pill_plan.as_ref() {
                     emit_project_pill(writer, context, plan);
-                    if plan.show_branch {
+                    if plan.show_branch && has_branch {
                         emit_branch_pill(writer, context, plan, aux);
                         if plan.show_git_actions {
                             emit_git_quick_actions(writer, context);
@@ -96,7 +121,11 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
 /// Emits the IDEA-style divider and three VCS quick actions directly after the Branch pill.
 fn emit_git_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
-    writer.container(key("kode/topbar/git-divider"), styles.frame.topbar_divider, |_| {});
+    writer.container(
+        key("kode/topbar/git-divider"),
+        styles.frame.topbar_divider,
+        |_| {},
+    );
     for (node_key, icon, command, label_key) in [
         (
             "kode/topbar/git-update",
@@ -384,6 +413,9 @@ fn emit_branch_pill(
     apply_square_size(writer, TOPBAR_ICON_SIDE_PX);
     writer.end();
 }
+
+#[cfg(test)]
+pub(crate) use self::topbar_layout::plan_pills as plan_pills_for_test;
 
 #[cfg(test)]
 #[path = "topbar_tests.rs"]
