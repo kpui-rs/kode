@@ -192,6 +192,20 @@ pub(crate) fn resolve_doc_byte_for_view(
     }
 }
 
+/// Switches active split-group focus to `pane_id` when it is not already focused.
+pub(crate) fn focus_pane_group(state: &mut WorkbenchState, pane_id: u32) -> bool {
+    let Some(target_group) = EditorGroupId::from_raw(u64::from(pane_id)) else {
+        return false;
+    };
+    let Ok(mut controller) = state.controller.try_borrow_mut() else {
+        return false;
+    };
+    if controller.split_layout().active_group == target_group {
+        return false;
+    }
+    controller.focus_split_group(target_group).is_ok()
+}
+
 /// Focuses the clicked split pane and routes pointer-down into that pane's active view.
 pub(crate) fn handle_pane_pointer_down(
     state: &mut WorkbenchState,
@@ -201,20 +215,29 @@ pub(crate) fn handle_pane_pointer_down(
     mods: PointerGestureModifiers,
     hit: PaneHitResult,
 ) -> CaptureRequest {
-    if let Some(target_group) = EditorGroupId::from_raw(u64::from(hit.pane_id))
-        && let Ok(mut controller) = state.controller.try_borrow_mut()
-        && controller.split_layout().active_group != target_group
-    {
-        let _ = controller.focus_split_group(target_group);
-    }
+    let _ = focus_pane_group(state, hit.pane_id);
     handle_pointer_down_with_mods(state, pointer, now_ms, pt, mods, hit.target)
 }
 
 /// Scrolls the hovered split pane independently without transferring active focus.
+#[cfg(test)]
 pub(crate) fn handle_pane_wheel(
     state: &mut WorkbenchState,
     pane_id: u32,
     delta_lines: f64,
+) -> bool {
+    handle_pane_wheel_with_visible(state, pane_id, delta_lines, None)
+}
+
+/// Scrolls the hovered split pane independently using `visible_override` when known from layout.
+///
+/// Using the pane's committed surface height prevents vertical (`Split Down`) panes from clamping
+/// scroll prematurely to the full unsplit editor height.
+pub(crate) fn handle_pane_wheel_with_visible(
+    state: &mut WorkbenchState,
+    pane_id: u32,
+    delta_lines: f64,
+    visible_override: Option<usize>,
 ) -> bool {
     let Some(group) = EditorGroupId::from_raw(u64::from(pane_id)) else {
         return false;
@@ -222,10 +245,16 @@ pub(crate) fn handle_pane_wheel(
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
         return false;
     };
-    let visible = controller.visible_lines_count().max(1) as usize;
+    let visible = visible_override
+        .unwrap_or_else(|| controller.visible_lines_count().max(1) as usize)
+        .max(1);
     controller.scroll_pane_by_lines(group, delta_lines, visible)
 }
 
 #[cfg(test)]
 #[path = "pane_hit_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "pane_parity_tests.rs"]
+mod parity_tests;

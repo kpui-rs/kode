@@ -290,15 +290,64 @@ fn point_in_rect(pt: Point<Px>, rect: kpui::prelude::Rect<Px>) -> bool {
         && pt.y.0 < rect.origin.y.0 + rect.size.height.0
 }
 
-/// Opens the editor right-click context menu when secondary-clicking inside the editor surface.
+/// Opens the editor right-click context menu when secondary-clicking inside a single or split pane.
 pub(super) fn handle_editor_secondary_down(
     state: &mut WorkbenchState,
     ctx: &EventCtx<'_>,
     position: Point<Px>,
     visible_lines: &[u64],
 ) -> bool {
+    if state
+        .controller
+        .try_borrow()
+        .is_ok_and(|c| c.split_layout().split_active)
+    {
+        return handle_split_editor_secondary_down(state, ctx, position);
+    }
     let target = super::editor::pointer::resolve_pointer_target(ctx, position, visible_lines);
     handle_editor_secondary_target(state, target, position)
+}
+
+/// Focuses the right-clicked split pane and opens the editor context menu anchored at `position`.
+///
+/// Split panes emit per-pane surface keys (`kode/editor/split/{primary,secondary}/surface`) rather
+/// than the single-pane `kode/editor/surface`, so secondary clicks must hit-test both panes and
+/// activate the clicked group before opening the menu so actions target that pane's document.
+fn handle_split_editor_secondary_down(
+    state: &mut WorkbenchState,
+    ctx: &EventCtx<'_>,
+    position: Point<Px>,
+) -> bool {
+    use crate::workbench_app::controller::split_groups::EditorGroupId;
+    use super::editor::pointer::pane_hit;
+    let (p0, p1) = match state.controller.try_borrow() {
+        Ok(c) => (
+            c.visible_line_numbers_for_group(EditorGroupId::Primary),
+            c.visible_line_numbers_for_group(EditorGroupId::Secondary),
+        ),
+        Err(_) => return false,
+    };
+    let Some(hit) = pane_hit::resolve_pane_pointer_target(ctx, position, &[(0, &p0), (1, &p1)])
+    else {
+        return false;
+    };
+    let has_doc = EditorGroupId::from_raw(u64::from(hit.pane_id)).is_some_and(|group| {
+        state
+            .controller
+            .try_borrow()
+            .is_ok_and(|c| c.split_layout().active_view_in(group).is_some())
+    });
+    if !has_doc {
+        return false;
+    }
+    let _ = pane_hit::focus_pane_group(state, hit.pane_id);
+    if !super::focus::editor_document_active(state) {
+        return false;
+    }
+    state.shell.focus_editor();
+    state.shell.close_popup();
+    state.shell.w6.editor_context_menu = Some((position.x.0, position.y.0));
+    true
 }
 
 /// Applies an already-resolved secondary-click target.
