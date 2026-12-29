@@ -11,6 +11,7 @@
 mod branch;
 mod handlers;
 mod load_more;
+mod routing;
 mod state;
 
 use std::collections::BTreeSet;
@@ -47,6 +48,8 @@ pub(crate) struct CachedHeadMeta {
 
 /// Payload returned by the non-blocking initial Git Log load when opening the panel lazily.
 pub(super) struct InitialLoadPayload {
+    pub(super) req_gen: u64,
+    pub(super) repo_root: std::path::PathBuf,
     pub(super) started: Instant,
     pub(super) repo: Option<kode_git::GitCliRepo>,
     pub(super) refs: Vec<kode_git::GitRefEntry>,
@@ -60,6 +63,7 @@ pub(super) struct InitialLoadPayload {
 pub(super) enum AsyncGitEvent {
     InitialLoad(Box<InitialLoadPayload>),
     BranchLogReload(Box<InitialLoadPayload>),
+    CommitDetails(Box<routing::CommitDetailsPayload>),
     MenuOp {
         label: &'static str,
         success_notice: String,
@@ -205,6 +209,10 @@ impl GitLogController {
         if self.async_git.initial_load_in_flight {
             return;
         }
+        self.async_git.latest_log_gen = self.async_git.latest_log_gen.wrapping_add(1);
+        let req_gen = self.async_git.latest_log_gen;
+        self.async_git.log_cancel_gen.store(req_gen, std::sync::atomic::Ordering::Release);
+        let cancel_gen = std::sync::Arc::clone(&self.async_git.log_cancel_gen);
         self.async_git.initial_load_in_flight = true;
         self.async_git.active_jobs = self.async_git.active_jobs.saturating_add(1);
         let root = self.root.clone();
@@ -215,6 +223,9 @@ impl GitLogController {
             .name("kode-git-log-init".to_owned())
             .spawn(move || {
                 let started = Instant::now();
+                if cancel_gen.load(std::sync::atomic::Ordering::Acquire) != req_gen {
+                    return;
+                }
                 let (repo, mut error) = match kode_git::GitCliRepo::open(&root) {
                     Ok(opened) => (Some(opened), None),
                     Err(e) => (None, Some(e.to_string())),
@@ -246,6 +257,8 @@ impl GitLogController {
                     &tx,
                     wake.as_ref(),
                     AsyncGitEvent::InitialLoad(Box::new(InitialLoadPayload {
+                        req_gen,
+                        repo_root: root,
                         started,
                         repo,
                         refs,
@@ -477,14 +490,7 @@ impl GitLogController {
             combined.changed |= step.changed;
             combined.refresh_panel |= step.refresh_panel;
             let g = &self.async_git;
-            let outstanding = g.active_jobs > 0
-                || g.initial_load_in_flight
-                || g.head_msg_in_flight
-                || g.merged_in_flight
-                || g.fetch_in_flight
-                || g.load_more_in_flight.is_some()
-                || g.diff_extras_in_flight.is_some()
-                || g.branch_active();
+            let outstanding = g.active_jobs > 0 || g.initial_load_in_flight || g.head_msg_in_flight || g.merged_in_flight || g.fetch_in_flight || g.load_more_in_flight.is_some() || g.diff_extras_in_flight.is_some() || g.branch_active();
             if !outstanding || Instant::now() >= deadline {
                 return combined;
             }

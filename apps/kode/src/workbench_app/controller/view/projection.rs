@@ -218,10 +218,10 @@ impl KodeWorkbench {
         }
     }
 
-    /// Projects Git Log view data while reporting loading during startup hydration.
-    pub(super) fn git_log_view_data(&self) -> crate::workbench_app::controller::GitLogViewData {
+    /// Projects Git Log view data while reporting loading only while discovery is actually running.
+    pub(crate) fn git_log_view_data(&self) -> crate::workbench_app::controller::GitLogViewData {
         let mut data = self.git_log.git_log_projection();
-        if self.is_startup_hydrating() && !data.available {
+        if self.git_multi.scanning && !data.available {
             data.loading = true;
         }
         data

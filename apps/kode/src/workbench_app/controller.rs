@@ -14,6 +14,7 @@ pub(crate) mod fold_layout;
 pub(crate) mod fs_helpers;
 pub(crate) mod git_commit;
 mod git_log;
+pub(crate) mod git_multi_repo;
 mod lsp_auto;
 mod multi_root;
 mod p1_services;
@@ -103,6 +104,7 @@ pub(crate) struct KodeWorkbench {
     terminal: TerminalSlot,
     git: GitPanel,
     git_service: Option<Arc<kode_git::SharedGitService>>,
+    git_multi: git_multi_repo::GitMultiRepoState,
     explorer_cache: std::cell::RefCell<view::ExplorerProjectionCache>,
     git_log: GitLogController,
     preview: PreviewRouter,
@@ -170,9 +172,8 @@ impl KodeWorkbench {
         let file_ops = FileOpLifecycle::new(root.clone());
         let (git_service, git, git_log, w8, startup) = Self::build_startup_parts(&root, eager_sync);
         let mut workbench = Self {
-            git,
-            git_log,
-            git_service,
+            git, git_log, git_service,
+            git_multi: git_multi_repo::GitMultiRepoState::new(!eager_sync),
             w8,
             startup,
             root,
@@ -448,10 +449,7 @@ impl KodeWorkbench {
     }
 
     /// Executes a registered command from the native palette or keybinding host.
-    #[allow(
-        dead_code,
-        reason = "The interactive command palette and keymap host dispatch through this method."
-    )]
+    #[allow(dead_code, reason = "The interactive command palette and keymap host dispatch through this method.")]
     pub(crate) fn execute_command(&mut self, id: &str) -> Result<(), String> {
         let command_id = CommandId::new(id);
         let target = self.command_target();

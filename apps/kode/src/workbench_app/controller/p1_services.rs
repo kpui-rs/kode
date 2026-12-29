@@ -195,11 +195,13 @@ impl KodeWorkbench {
         let terminal_changed = self.terminal.poll_deltas();
         let now = std::time::Instant::now();
         let mut git_watcher_changed = self.git.poll_async_refresh();
-        // Keep repainting while a background snapshot is in flight so the "updating" marker stays live.
-        git_watcher_changed |= self.git.is_updating();
+        git_watcher_changed |= self.poll_git_multi_repo();
         let async_git = self.git_log.poll_async_git();
         if async_git.refresh_panel {
-            self.refresh_git_state();
+            self.request_git_async_refresh();
+            if self.git_multi.repos.len() > 1 {
+                self.spawn_multi_repo_summaries();
+            }
         }
         git_watcher_changed |= async_git.changed;
         let now_ms = std::time::SystemTime::now()

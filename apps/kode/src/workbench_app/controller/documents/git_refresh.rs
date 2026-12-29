@@ -37,15 +37,29 @@ impl KodeWorkbench {
     /// errors are surfaced synchronously, while subprocess failures arrive through the frame poll.
     pub(crate) fn schedule_git_refresh(&mut self, document_id: DocumentId) {
         let mut warnings = Vec::new();
+        let active_abs = self
+            .registry
+            .document(document_id)
+            .and_then(|tab| tab.buffer().metadata().path().map(std::path::Path::to_path_buf));
+        if let Some(ref abs_path) = active_abs {
+            self.follow_repo_for_path(abs_path);
+        }
+        let repo_root = self.active_git_repo_root();
         match self.registry.document(document_id) {
             Some(tab)
                 if tab
                     .buffer()
                     .metadata()
                     .path()
-                    .is_some_and(|path| path.starts_with(&self.root)) =>
+                    .is_some_and(|path| path.starts_with(&repo_root)) =>
             {
-                let label = tab.display_path().to_string();
+                let label = tab
+                    .buffer()
+                    .metadata()
+                    .path()
+                    .and_then(|p| p.strip_prefix(&repo_root).ok())
+                    .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+                    .unwrap_or_else(|| tab.display_path().to_string());
                 if let Err(warning) = self.git.request_async_diff(&label, tab.buffer()) {
                     warnings.push(warning);
                 }

@@ -141,8 +141,8 @@ impl GitPanel {
         service: Option<Arc<SharedGitService>>,
     ) {
         self.service = service;
-        if repo.is_none() && self.branch.is_empty() {
-            self.branch = String::from("No repository");
+        if repo.is_none() {
+            self.branch.clear();
         }
         self.repo = repo;
         // Replay a Commit metadata load requested before background `.git` discovery finished.
@@ -166,8 +166,6 @@ impl GitPanel {
     pub(crate) fn ensure_commit_metadata_loaded(&mut self) {
         if self.repo.is_none() {
             self.deferred_commit_metadata = true;
-        } else if self.reviewed_preflight.is_none() && self.branches.local().is_empty() {
-            self.refresh_commit_metadata();
         }
     }
 

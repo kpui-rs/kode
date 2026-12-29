@@ -161,6 +161,18 @@ pub(super) fn emit_branch_list(
 ) {
     let _legacy_pager_route = context.routes.extra_w9.branch_scroll_page;
     let query = context.shell.branch_filter.trim();
+    let multi = &context.shell.w6.git_multi;
+    let has_any_repo = !multi.repos.is_empty()
+        || !context.view.branches.local().is_empty()
+        || !context.view.branches.remote().is_empty()
+        || (!context.view.branch.trim().is_empty() && context.view.branch != "No repository");
+    if !has_any_repo {
+        super::multi_repo::emit_no_repos_empty_state(writer, context, node.child(65_000));
+        return;
+    }
+    if multi.is_multi_repo() {
+        super::multi_repo::emit_multi_repo_section(writer, context, node.child(70_000));
+    }
     if let Some(oid) = context.view.branches.detached_head_oid() {
         let label = format_detached_head(oid.as_str());
         writer.text_styled(node.child(5), context.styles.text.accent, &label);

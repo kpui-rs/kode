@@ -4,6 +4,7 @@
 //! `Remote`/`Tags` groups with right count pills, no `HEAD` section, accent checkmark,
 //! `/`-split folder indentation (`14px`, no vertical guides), and amber favorite stars.
 
+mod repos;
 mod rows;
 
 use kode_core::i18n::ArgValue;
@@ -69,6 +70,9 @@ pub(super) fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_
     emit_refs_search(writer, context, node.child(1), query);
     writer.begin_container(node.child(4), styles.diff_divider_h);
     writer.end();
+    if context.shell.w6.git_multi.is_multi_repo() {
+        repos::emit_repo_selector(writer, context, node.child(5));
+    }
     if context.shell.git_options_open {
         emit_options_popover(writer, context, node.child(2));
     }

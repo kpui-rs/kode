@@ -57,6 +57,13 @@ pub(super) fn emit_branch_flow_banner(
         );
     }
     if let Some(error) = &flow.error {
+        // Never render a jarring red error box on genuinely non-Git directories.
+        let no_repos = context.shell.w6.git_multi.repos.is_empty()
+            && context.view.branches.local().is_empty()
+            && context.view.branches.remote().is_empty();
+        if no_repos && error.message == tr("git-repo-unavailable") {
+            return;
+        }
         writer.container(
             node.child(30),
             context.styles.shell.dock.commit_footer,

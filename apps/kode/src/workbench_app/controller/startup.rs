@@ -13,7 +13,10 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 use std::time::Instant;
 
-use kode_git::{GitCliRepo, RepoId, SharedGitService, resolve_git_dirs_in_ancestors};
+use kode_git::{
+    DEFAULT_REPO_SCAN_DEPTH, DiscoveredRepo, GitCliRepo, RepoId, SharedGitService,
+    discover_workspace_repos, repo_owning_path, resolve_git_dirs_in_ancestors,
+};
 
 use super::KodeWorkbench;
 
@@ -35,10 +38,17 @@ pub(crate) fn warn_if_slow(stage: &str, started: Instant) {
     }
 }
 
+/// Resolves the absolute path of a discovered startup entry file for repo matching.
+fn entry_path_for_match(root: &std::path::Path, entry: &Option<String>) -> Option<PathBuf> {
+    entry.as_deref().map(|rel| root.join(rel))
+}
+
 /// Completed background startup probes delivered non-blockingly to the UI thread.
 pub(super) enum StartupHydrationEvent {
     EntryFile(Option<String>),
-    GitRepoReady {
+    GitReposReady {
+        repos: Vec<DiscoveredRepo>,
+        active_index: Option<usize>,
         repo: Option<GitCliRepo>,
         service: Option<Arc<SharedGitService>>,
     },
@@ -78,6 +88,7 @@ impl StartupHydrationState {
 
 impl KodeWorkbench {
     /// Returns whether initial background workspace hydration is still in flight.
+    #[cfg(test)]
     pub(crate) const fn is_startup_hydrating(&self) -> bool {
         self.startup.in_flight
     }
@@ -99,20 +110,48 @@ impl KodeWorkbench {
             .name("kode-startup-hydration".to_owned())
             .spawn(move || {
                 let entry = super::super::util::startup_entry_file(&root).map(str::to_owned);
+                let entry_for_git = entry.clone();
                 let _ = tx.send(StartupHydrationEvent::EntryFile(entry));
                 if let Some(handle) = wake.as_ref() {
                     handle.notify();
                 }
 
-                // Walk upward to resolve `.git` metadata and open `GitCliRepo` at the repo root so
-                // opening a subdirectory inside a repository still powers Git, branch, and diff.
-                let service = resolve_git_dirs_in_ancestors(&root)
-                    .ok()
-                    .map(|dirs| Arc::new(SharedGitService::new(RepoId::new(1), dirs)));
-                let repo = service
-                    .as_deref()
-                    .and_then(|svc| GitCliRepo::open(&svc.dirs().worktree_root).ok());
-                let _ = tx.send(StartupHydrationEvent::GitRepoReady { repo, service });
+                // Bounded recursive discovery resolves enclosing repos (subdirectory opens) AND
+                // nested multi-repo layouts (such as `kpui/code/{kpui,kode,kpui-docs}`) without
+                // spawning Git subprocesses or walking `target/`, `node_modules/`, `ref/`, `.wt-*`.
+                let repos = discover_workspace_repos(&root, DEFAULT_REPO_SCAN_DEPTH);
+                let active_index = if repos.is_empty() {
+                    None
+                } else {
+                    let entry_abs = entry_path_for_match(&root, &entry_for_git);
+                    entry_abs
+                        .as_deref()
+                        .and_then(|path| {
+                            repo_owning_path(&repos, path).and_then(|owner| {
+                                repos
+                                    .iter()
+                                    .position(|r| r.dirs.worktree_root == owner.dirs.worktree_root)
+                            })
+                        })
+                        .or(Some(0))
+                };
+                let (repo, service) = match active_index.and_then(|i| repos.get(i)) {
+                    Some(active) => {
+                        let svc = Arc::new(SharedGitService::new(
+                            RepoId::new((active_index.unwrap_or(0) as u64).saturating_add(1)),
+                            active.dirs.clone(),
+                        ));
+                        let opened = GitCliRepo::open(&svc.dirs().worktree_root).ok();
+                        (opened, Some(svc))
+                    }
+                    None => (None, None),
+                };
+                let _ = tx.send(StartupHydrationEvent::GitReposReady {
+                    repos,
+                    active_index,
+                    repo,
+                    service,
+                });
                 if let Some(handle) = wake.as_ref() {
                     handle.notify();
                 }
@@ -149,18 +188,13 @@ impl KodeWorkbench {
                         }
                     }
                 }
-                StartupHydrationEvent::GitRepoReady { repo, service } => {
-                    self.git_service = service.clone();
-                    self.git.set_repo_and_service(repo, service.clone());
-                    self.git_log.set_repo_and_service(None, service);
-                    if self.git.has_repo() {
-                        let wake = self.wake.clone();
-                        let _ = self.git.request_async_refresh(move || {
-                            if let Some(handle) = wake.as_ref() {
-                                handle.notify();
-                            }
-                        });
-                    }
+                StartupHydrationEvent::GitReposReady {
+                    repos,
+                    active_index,
+                    repo,
+                    service,
+                } => {
+                    self.apply_discovered_repos(repos, active_index, repo, service);
                     changed = true;
                 }
                 StartupHydrationEvent::Done => {

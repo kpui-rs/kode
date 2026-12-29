@@ -150,6 +150,29 @@ fn append_bucket_rows<'a>(
 
 /// Emits the live dual-root tri-state change tree in bounded `O(viewport)` time.
 pub(super) fn emit_tree(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    if emit_special_tree_states(writer, context, node) {
+        return;
+    }
+    emit_single_repo_tree(writer, context, node);
+}
+
+fn emit_special_tree_states(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) -> bool {
+    let multi = &context.shell.w6.git_multi;
+    let has_any_repo = !multi.repos.is_empty()
+        || !context.view.commit_entries.is_empty()
+        || (!context.view.branch.trim().is_empty() && context.view.branch != "No repository");
+    if !has_any_repo {
+        super::multi_repo_tree::emit_no_repos_commit_state(writer, context, node.child(1));
+        return true;
+    }
+    if multi.is_multi_repo() {
+        super::multi_repo_tree::emit_multi_repo_commit_groups(writer, context, node.child(2));
+        return true;
+    }
+    false
+}
+
+fn emit_single_repo_tree(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let entries = &context.view.commit_entries;
     if entries.is_empty() {
         let empty = tr("git-commit-no-changes");

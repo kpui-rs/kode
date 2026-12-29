@@ -22,10 +22,11 @@ use crate::workbench_app::messages::WorkbenchState;
 
 /// Applies completed background commit and branch work to shell state on the UI thread.
 pub(crate) fn apply_pending_commit(state: &mut WorkbenchState) -> bool {
+    let multi_changed = super::git_multi_repo::sync_git_multi_ui(state);
     let branch_changed = branch_ops::apply_pending_branch_flow(state);
     let commit_changed = apply::apply_pending_commit(state);
     let resumed = branch_ops::resume_checkout_after_commit(state);
-    branch_changed || commit_changed || resumed
+    multi_changed || branch_changed || commit_changed || resumed
 }
 
 use kode_buffer::SaveOutcome;
@@ -385,24 +386,25 @@ impl KodeWorkbench {
         Ok(self.git.branch().to_owned())
     }
 
+    /// Triggers a single-flight non-blocking Git snapshot refresh on the background worker.
+    pub(crate) fn request_git_async_refresh(&mut self) {
+        if !self.git.has_repo() {
+            return;
+        }
+        let wake = self.wake.clone();
+        let _ = self.git.request_async_refresh(move || {
+            if let Some(handle) = wake.as_ref() {
+                handle.notify();
+            }
+        });
+    }
+
     /// Ensures the branch picker shows cached branches immediately and refreshes in background.
     pub(crate) fn ensure_branch_inventory_loaded(&mut self) {
         if let Some(repo) = self.git.repo() {
             let root = repo.worktree_dir().to_path_buf();
-            if self.git.branches().local().is_empty() && self.git.branches().remote().is_empty() {
-                // No cached inventory exists yet (empty/unborn repo or first open): do one bounded
-                // synchronous capture so the picker is never empty, then keep the async path for
-                // subsequent opens where cached branches render instantly.
-                self.git.refresh_commit_metadata();
-                return;
-            }
             self.git_log_mut().begin_branch_list_refresh(root);
-            let wake = self.wake.clone();
-            let _ = self.git.request_async_refresh(move || {
-                if let Some(handle) = wake.as_ref() {
-                    handle.notify();
-                }
-            });
+            self.request_git_async_refresh();
         } else {
             self.git.ensure_commit_metadata_loaded();
         }

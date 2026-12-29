@@ -90,6 +90,11 @@ pub(crate) enum CommitE2Msg {
     ToggleUnversionedRoot,
     ToggleStageChangesRoot,
     ToggleStageUnversionedRoot,
+    SwitchGitRepo(u64),
+    ToggleBranchRepoExpand(u64),
+    ToggleCommitRepoCollapse(u64),
+    SelectGitLogRepo(u64),
+    InitWorkspaceRepo,
     Noop,
 }
 
@@ -159,6 +164,11 @@ impl CommitE2Msg {
             Self::ToggleUnversionedRoot => 60,
             Self::ToggleStageChangesRoot => 61,
             Self::ToggleStageUnversionedRoot => 62,
+            Self::SwitchGitRepo(idx) => 63 | (idx << 8),
+            Self::ToggleBranchRepoExpand(idx) => 64 | (idx << 8),
+            Self::ToggleCommitRepoCollapse(idx) => 65 | (idx << 8),
+            Self::SelectGitLogRepo(idx) => 66 | (idx << 8),
+            Self::InitWorkspaceRepo => 67,
             Self::Noop => 0,
         }
     }
@@ -230,6 +240,11 @@ impl CommitE2Msg {
             60 => Self::ToggleUnversionedRoot,
             61 => Self::ToggleStageChangesRoot,
             62 => Self::ToggleStageUnversionedRoot,
+            63 => Self::SwitchGitRepo(arg),
+            64 => Self::ToggleBranchRepoExpand(arg),
+            65 => Self::ToggleCommitRepoCollapse(arg),
+            66 => Self::SelectGitLogRepo(arg),
+            67 => Self::InitWorkspaceRepo,
             _ => Self::Noop,
         }
     }
@@ -373,42 +388,29 @@ fn reduce_dd14_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<(), S
 
 /// Dispatches Wave 6 menu, rollback, selected-diff, and dual-root bucket actions.
 fn reduce_w6_menu_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<(), String> {
+    if let Some(handled) = try_reduce_multi_repo_msg(state, msg) {
+        return handled;
+    }
     match msg {
         CommitE2Msg::ToggleGroupMenu => {
-            let next = if state.shell.commit_drawers.active_menu == CommitMenuKind::GroupBy {
+            state.shell.commit_drawers.active_menu = if state.shell.commit_drawers.active_menu == CommitMenuKind::GroupBy {
                 CommitMenuKind::None
             } else {
                 CommitMenuKind::GroupBy
             };
-            state.shell.commit_drawers.active_menu = next;
             Ok(())
         }
         CommitE2Msg::ToggleMoreMenu => {
-            let next = if state.shell.commit_drawers.active_menu == CommitMenuKind::More {
+            state.shell.commit_drawers.active_menu = if state.shell.commit_drawers.active_menu == CommitMenuKind::More {
                 CommitMenuKind::None
             } else {
                 CommitMenuKind::More
             };
-            state.shell.commit_drawers.active_menu = next;
             Ok(())
         }
-        CommitE2Msg::CloseMenu => {
-            state.shell.commit_drawers.active_menu = CommitMenuKind::None;
-            Ok(())
-        }
+        CommitE2Msg::CloseMenu => { state.shell.commit_drawers.active_menu = CommitMenuKind::None; Ok(()) }
         CommitE2Msg::SetGroupBy(raw) => {
-            use crate::workbench_app::messages::Command;
-            use crate::workbench_app::shell_state::CommitGroup;
-            let cmd = match raw {
-                0 => Command::GroupByStatus,
-                2 => Command::GroupByFlat,
-                _ => Command::GroupByDir,
-            };
-            state.shell.commit_group = match cmd {
-                Command::GroupByStatus => CommitGroup::Status,
-                Command::GroupByFlat => CommitGroup::Flat,
-                _ => CommitGroup::Directory,
-            };
+            state.shell.commit_group = commit_group_for_raw(raw);
             state.shell.commit_drawers.active_menu = CommitMenuKind::None;
             Ok(())
         }
@@ -416,66 +418,65 @@ fn reduce_w6_menu_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<()
             if let Some(path) = state.paths.try_borrow().ok().and_then(|p| p.get(path_id).map(str::to_owned)) {
                 state.shell.commit_drawers.tree_nav.select_path(&path);
                 let target = CommitMenuKind::Row { path };
-                state.shell.commit_drawers.active_menu = if state.shell.commit_drawers.active_menu == target {
-                    CommitMenuKind::None
-                } else {
-                    target
-                };
+                state.shell.commit_drawers.active_menu = if state.shell.commit_drawers.active_menu == target { CommitMenuKind::None } else { target };
             }
             Ok(())
         }
         CommitE2Msg::OpenStashContextMenu(idx) => {
             let target = CommitMenuKind::StashRow { index: idx as usize };
-            state.shell.commit_drawers.active_menu = if state.shell.commit_drawers.active_menu == target {
-                CommitMenuKind::None
-            } else {
-                target
-            };
+            state.shell.commit_drawers.active_menu = if state.shell.commit_drawers.active_menu == target { CommitMenuKind::None } else { target };
             Ok(())
         }
         CommitE2Msg::RequestDiscardPath(path_id) => request_discard_path(state, path_id),
         CommitE2Msg::RollbackSelected => rollback_selected_file(state),
         CommitE2Msg::OpenSelectedDiff => open_selected_file_diff(state),
-        CommitE2Msg::ToggleChangesRoot => {
-            state.shell.commit_drawers.changes_root_collapsed = !state.shell.commit_drawers.changes_root_collapsed;
-            Ok(())
-        }
-        CommitE2Msg::ToggleUnversionedRoot => {
-            state.shell.commit_drawers.unversioned_root_collapsed = !state.shell.commit_drawers.unversioned_root_collapsed;
-            Ok(())
-        }
+        CommitE2Msg::ToggleChangesRoot => { state.shell.commit_drawers.changes_root_collapsed = !state.shell.commit_drawers.changes_root_collapsed; Ok(()) }
+        CommitE2Msg::ToggleUnversionedRoot => { state.shell.commit_drawers.unversioned_root_collapsed = !state.shell.commit_drawers.unversioned_root_collapsed; Ok(()) }
         CommitE2Msg::ToggleStageChangesRoot => toggle_stage_bucket(state, false),
         CommitE2Msg::ToggleStageUnversionedRoot => toggle_stage_bucket(state, true),
         other => reduce_merge_msg(state, other),
     }
 }
 
+fn commit_group_for_raw(raw: u64) -> crate::workbench_app::shell_state::CommitGroup {
+    use crate::workbench_app::messages::Command;
+    use crate::workbench_app::shell_state::CommitGroup;
+    match match raw {
+        0 => Command::GroupByStatus,
+        2 => Command::GroupByFlat,
+        _ => Command::GroupByDir,
+    } {
+        Command::GroupByStatus => CommitGroup::Status,
+        Command::GroupByFlat => CommitGroup::Flat,
+        _ => CommitGroup::Directory,
+    }
+}
+
+fn try_reduce_multi_repo_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Option<Result<(), String>> {
+    match msg {
+        CommitE2Msg::SwitchGitRepo(idx) | CommitE2Msg::ToggleBranchRepoExpand(idx)
+        | CommitE2Msg::ToggleCommitRepoCollapse(idx) | CommitE2Msg::SelectGitLogRepo(idx) => {
+            crate::workbench_app::controller::git_multi_repo::dispatch_multi_repo_action(state, msg, idx as usize);
+            Some(Ok(()))
+        }
+        CommitE2Msg::InitWorkspaceRepo => {
+            crate::workbench_app::controller::git_multi_repo::dispatch_multi_repo_action(state, msg, 0);
+            Some(Ok(()))
+        }
+        _ => None,
+    }
+}
 fn reduce_merge_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<(), String> {
     match msg {
         CommitE2Msg::MergeAcceptCurrent(id) => merge_resolve_id(state, id as usize, MergeConflictAction::AcceptCurrent),
         CommitE2Msg::MergeAcceptIncoming(id) => merge_resolve_id(state, id as usize, MergeConflictAction::AcceptIncoming),
         CommitE2Msg::MergeAcceptBoth(id) => merge_resolve_id(state, id as usize, MergeConflictAction::AcceptBoth { current_first: true }),
         CommitE2Msg::MergeUndo(id) => merge_undo_id(state, id as usize),
-        CommitE2Msg::MergePrevConflict => {
-            if let Ok(mut c) = state.controller.try_borrow_mut() { c.git_log_mut().step_merge_conflict(-1); c.sync_diff_active(); }
-            Ok(())
-        }
-        CommitE2Msg::MergeNextConflict => {
-            if let Ok(mut c) = state.controller.try_borrow_mut() { c.git_log_mut().step_merge_conflict(1); c.sync_diff_active(); }
-            Ok(())
-        }
-        CommitE2Msg::MergeAcceptAllCurrent => {
-            if let Ok(mut c) = state.controller.try_borrow_mut() { c.git_log_mut().resolve_all_merge_conflicts(MergeConflictAction::AcceptCurrent); c.sync_diff_active(); }
-            Ok(())
-        }
-        CommitE2Msg::MergeAcceptAllIncoming => {
-            if let Ok(mut c) = state.controller.try_borrow_mut() { c.git_log_mut().resolve_all_merge_conflicts(MergeConflictAction::AcceptIncoming); c.sync_diff_active(); }
-            Ok(())
-        }
-        CommitE2Msg::MergeOpen3Pane => {
-            if let Ok(mut c) = state.controller.try_borrow_mut() { c.git_log_mut().sync_active_merge_session(); c.sync_diff_active(); }
-            Ok(())
-        }
+        CommitE2Msg::MergePrevConflict => { if let Ok(mut c) = state.controller.try_borrow_mut() { c.git_log_mut().step_merge_conflict(-1); c.sync_diff_active(); } Ok(()) }
+        CommitE2Msg::MergeNextConflict => { if let Ok(mut c) = state.controller.try_borrow_mut() { c.git_log_mut().step_merge_conflict(1); c.sync_diff_active(); } Ok(()) }
+        CommitE2Msg::MergeAcceptAllCurrent => { if let Ok(mut c) = state.controller.try_borrow_mut() { c.git_log_mut().resolve_all_merge_conflicts(MergeConflictAction::AcceptCurrent); c.sync_diff_active(); } Ok(()) }
+        CommitE2Msg::MergeAcceptAllIncoming => { if let Ok(mut c) = state.controller.try_borrow_mut() { c.git_log_mut().resolve_all_merge_conflicts(MergeConflictAction::AcceptIncoming); c.sync_diff_active(); } Ok(()) }
+        CommitE2Msg::MergeOpen3Pane => { if let Ok(mut c) = state.controller.try_borrow_mut() { c.git_log_mut().sync_active_merge_session(); c.sync_diff_active(); } Ok(()) }
         CommitE2Msg::MergeApplyResolved => merge_apply_resolved(state),
         _ => Ok(()),
     }

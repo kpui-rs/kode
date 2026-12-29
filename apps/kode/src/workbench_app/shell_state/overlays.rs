@@ -126,6 +126,7 @@ pub(crate) struct Wave6ShellState {
     pub(crate) blame_visible: bool,
     pub(crate) blame_lines: Vec<(u64, kode_git::BlameLineInfo, i64)>,
     pub(crate) gutter_popup_hunk: Option<usize>,
+    pub(crate) git_multi: crate::workbench_app::controller::git_multi_repo::GitMultiRepoUi,
 }
 
 impl Wave6ShellState {

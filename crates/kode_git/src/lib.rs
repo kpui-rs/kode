@@ -156,8 +156,9 @@ pub use git::isolation::{
 };
 pub use kode_buffer::DocumentRevision;
 pub use multi_repo::{
-    MultiRepoRegistry, ResolvedGitDirs, discover_repos, resolve_git_dirs,
-    resolve_git_dirs_in_ancestors,
+    DEFAULT_REPO_SCAN_DEPTH, DiscoveredRepo, MultiRepoRegistry, ResolvedGitDirs, discover_repos,
+    discover_workspace_repos, init_repository, read_head_branch_fast, repo_owning_path,
+    resolve_git_dirs, resolve_git_dirs_in_ancestors,
 };
 pub use redact::{redact_argv, redact_text};
 pub use service::{

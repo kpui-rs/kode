@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use kode_git::CancelToken;
 
-use super::{AsyncGitEvent, AsyncGitPollResult, InitialLoadPayload};
+use super::{AsyncGitEvent, AsyncGitPollResult};
 use crate::workbench_app::controller::git_commit::branch_ops::types::{
     BranchOpKind, BranchOpRequest, BranchOpResult, BranchOpResultRecord, BranchOpSnapshot,
     BranchOpStage,
@@ -226,101 +226,6 @@ impl GitLogController {
         ))
     }
 
-    /// Spawns a non-blocking full Git Log reload after a branch/worktree change.
-    pub(crate) fn spawn_log_reload_async(&mut self) {
-        if self.async_git.initial_load_in_flight {
-            return;
-        }
-        self.async_git.initial_load_in_flight = true;
-        self.async_git.active_jobs = self.async_git.active_jobs.saturating_add(1);
-        let root = self.root.clone();
-        let filter = self.paginator.filter().clone();
-        let tx = self.async_git.tx.clone();
-        let wake = self.async_git.wake.clone();
-        let spawn = std::thread::Builder::new()
-            .name("kode-branch-log-reload".to_owned())
-            .spawn(move || {
-                let started = Instant::now();
-                let (repo, mut error) = match kode_git::GitCliRepo::open(&root) {
-                    Ok(opened) => (Some(opened), None),
-                    Err(err) => (None, Some(err.to_string())),
-                };
-                let mut paginator =
-                    kode_git::GraphPaginator::new(filter, super::super::DEFAULT_PAGE_SIZE);
-                let (mut refs, mut selected_handle, mut selected_details) =
-                    (Vec::new(), None, None);
-                if let Some(repo) = repo.as_ref() {
-                    match kode_git::load_refs(repo) {
-                        Ok(loaded) => refs = loaded,
-                        Err(err) => error = Some(err.to_string()),
-                    }
-                    if error.is_none() {
-                        match paginator.load_next_page(repo) {
-                            Ok(_) => {
-                                if let Some(first) = paginator.commits().first() {
-                                    selected_handle = Some(first.handle);
-                                    if let Some(oid) = paginator.handles().resolve(first.handle) {
-                                        selected_details =
-                                            kode_git::load_commit_details(repo, oid, 0).ok();
-                                    }
-                                }
-                            }
-                            Err(err) => error = Some(err.to_string()),
-                        }
-                    }
-                }
-                super::AsyncGitState::send_and_wake(
-                    &tx,
-                    wake.as_ref(),
-                    AsyncGitEvent::BranchLogReload(Box::new(InitialLoadPayload {
-                        started,
-                        repo,
-                        refs,
-                        paginator,
-                        selected_handle,
-                        selected_details,
-                        error,
-                    })),
-                );
-            });
-        if spawn.is_err() {
-            self.async_git.initial_load_in_flight = false;
-            self.async_git.active_jobs = self.async_git.active_jobs.saturating_sub(1);
-        }
-    }
-
-    pub(super) fn finish_branch_log_reload(
-        &mut self,
-        payload: InitialLoadPayload,
-    ) -> AsyncGitPollResult {
-        self.async_git.initial_load_in_flight = false;
-        if let Some(repo) = payload.repo {
-            self.repo = Some(repo);
-        }
-        if let Some(error) = payload.error {
-            self.last_error = Some(error);
-            return AsyncGitPollResult {
-                changed: true,
-                refresh_panel: false,
-            };
-        }
-        self.refs = payload.refs;
-        self.paginator = payload.paginator;
-        self.graph_scroll_offset = 0;
-        self.details_scroll_offset = 0;
-        self.selected_handle = payload.selected_handle;
-        self.selected_details = payload.selected_details;
-        self.last_error = None;
-        self.sync_w9_snapshot();
-        self.sync_head_meta_from_commits();
-        self.spawn_head_metadata_refresh();
-        self.spawn_merged_refs_refresh();
-        AsyncGitPollResult {
-            changed: true,
-            refresh_panel: false,
-        }
-    }
-
     pub(crate) fn note_commit_outcome(&mut self, succeeded: bool) {
         self.async_git.branch.commit_succeeded = succeeded;
     }
@@ -477,24 +382,15 @@ impl GitLogController {
             self.async_git.fetch_in_flight = false;
         }
         let record = BranchOpResultRecord {
-            id: active.id,
-            repo_root: active.repo_root.to_string_lossy().into_owned(),
-            kind: active.kind,
-            target: active.target,
-            initial_stage: active.initial_stage,
-            stage,
-            result,
+            id: active.id, repo_root: active.repo_root.to_string_lossy().into_owned(),
+            kind: active.kind, target: active.target,
+            initial_stage: active.initial_stage, stage, result,
         };
         if fetch_succeeded {
-            self.async_git
-                .pending_notices
-                .push_back(tr("git-fetch-done"));
+            self.async_git.pending_notices.push_back(tr("git-fetch-done"));
         }
         self.async_git.branch.last = Some(record.clone());
         self.async_git.branch.results.push_back(record);
-        AsyncGitPollResult {
-            changed: true,
-            refresh_panel: false,
-        }
+        AsyncGitPollResult { changed: true, refresh_panel: false }
     }
 }
