@@ -4,12 +4,14 @@
 //! Flat IDEA `36px` tab bar emission with a `2px` active accent indicator, edge fades, and toggles.
 
 mod aux_tabs;
+mod measure;
 mod window;
 
 pub(crate) use self::window::{
     TAB_RAIL_DRAG_BEGIN_TAG, TAB_RAIL_DRAG_END, TAB_RAIL_DRAG_OVER_TAG, TAB_RAIL_SCROLL_LEFT,
     TAB_RAIL_SCROLL_RIGHT, fit_tab_label_chars, hidden_tabs,
-    pack_tab_rail_action, visible_tab_window,
+    pack_tab_rail_action, split_overflow_badge_width_px, split_tab_actions_width_px,
+    visible_tab_window,
 };
 use self::window::{hidden_tab_count, rail_window, truncate_tab_label};
 use crate::workbench_app::chrome::tokens::TAB_UNDERLINE;
@@ -68,6 +70,11 @@ fn emit_tab_rail(
             let label_cap = window.label_cap;
             let available = window.available;
             let slice = &window.ordered[window.range.clone()];
+            let locked_cap = window::clamped_locked_tab_width(
+                tab_ui.scroll.locked_tab_width_px,
+                slice.len(),
+                available,
+            );
             for (idx, tab) in slice.iter().enumerate() {
                 if idx > 0 {
                     let prev = &slice[idx - 1];
@@ -83,12 +90,14 @@ fn emit_tab_rail(
                         writer.end();
                     }
                 }
+                let localized =
+                    crate::workbench_app::i18n::display_tab_label(&tab.path, &tab.label);
                 let per_tab_cap = if tab.active {
-                    fit_tab_label_chars(&tab.label, label_cap, available)
+                    fit_tab_label_chars(&localized, label_cap, available)
                 } else {
                     label_cap
                 };
-                emit_tab_in_pane(
+                emit_tab_in_pane_with_lock(
                     writer,
                     context,
                     tab,
@@ -96,6 +105,7 @@ fn emit_tab_rail(
                     per_tab_cap,
                     pane_focused,
                     Some(context.routes.open_tab_menu.bind(tab.view_id.raw())),
+                    locked_cap,
                 );
             }
             if context.shell.preview_active
@@ -257,6 +267,29 @@ pub(super) fn emit_tab_in_pane(
     pane_focused: bool,
     secondary_action: Option<BoundAction>,
 ) {
+    emit_tab_in_pane_with_lock(
+        writer,
+        context,
+        tab,
+        parent,
+        label_cap,
+        pane_focused,
+        secondary_action,
+        context.shell.w6.tabs_ui.scroll.locked_tab_width_px,
+    );
+}
+
+#[allow(clippy::too_many_arguments, reason = "Internal tab emitter with bounded lock override")]
+fn emit_tab_in_pane_with_lock(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    tab: &TabView,
+    parent: NodeKey,
+    label_cap: usize,
+    pane_focused: bool,
+    secondary_action: Option<BoundAction>,
+    locked_width_px: Option<f32>,
+) {
     let node = parent.child(tab.view_id.raw());
     let tab_ui = &context.shell.w6.tabs_ui;
     let preview_tab_active =
@@ -279,7 +312,7 @@ pub(super) fn emit_tab_in_pane(
     let localized_label = crate::workbench_app::i18n::display_tab_label(&tab.path, &tab.label);
     let display_label = truncate_tab_label(&localized_label, label_cap);
     writer.begin_container(node, style);
-    window::apply_locked_tab_width(writer, tab_ui.scroll.locked_tab_width_px);
+    window::apply_locked_tab_width(writer, locked_width_px);
     writer.on_click(context.routes.activate_tab.bind(tab.view_id.raw()));
     attach_tab_drag_routes(writer, context, tab.view_id.raw());
     writer.a11y(SemanticRole::TabItem, &localized_label);

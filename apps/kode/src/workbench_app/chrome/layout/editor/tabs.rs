@@ -10,7 +10,9 @@ use kpui::prelude::{
     AppSetup, ColorVal, CursorIcon, Edges, PaintOverride, PaintStyle, Px, Sizing, StyleEntry,
     StyleId, TransitionSpec, ValueState, VariantSet,
 };
-use kpui::style::{AlignItems, ConstraintBounds, FontStyle, JustifyContent, TextOverflow};
+use kpui::style::{
+    AlignItems, ConstraintBounds, FontStyle, JustifyContent, Overflow, OverflowAxes, TextOverflow,
+};
 use kpui::types::{Color, Corners, StateMask};
 
 use super::super::super::tokens::{self, FONT_TITLE, PANEL_INSET};
@@ -123,6 +125,10 @@ fn register_tab_shell(
     tab_fill_focused: Color,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
     let sp = tokens::spacing();
+    let clip = OverflowAxes::all(Overflow::Clip);
+    // Keep Overflow::Clip on `tabs_scroll` (the parent strip) ONLY — in kpui's current
+    // clip emitter, a nested Overflow::Clip child replaces its parent clip without
+    // intersecting, which would let an overflowing tab escape `tabs_scroll.right`.
     let tab_layout = column(
         Sizing::FitContent,
         grow(),
@@ -156,7 +162,8 @@ fn register_tab_shell(
                 grow_min_zero(),
                 no_padding(),
                 AlignItems::Stretch,
-            ),
+            )
+            .with_overflow(clip),
             colors.dock,
             colors.text_body,
             FONT_TITLE,

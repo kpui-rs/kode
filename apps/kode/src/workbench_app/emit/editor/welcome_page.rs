@@ -1,11 +1,12 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Minimalist centered Welcome page showing only two clean columns: Start and Recent.
+//! Minimalist centered Welcome page showing two clean columns (Start and Recent) plus a subtle
+//! shortcut hint line.
 //!
 //! Layout positions the two columns comfortably inside the editor surface with generous
 //! margins and collapses cleanly to a single column below `620px`. Only real wired actions
-//! are emitted; brand-banner, setup-footer, and shortcut-hint clutter are intentionally omitted.
+//! are emitted; brand-banner and setup-footer clutter are intentionally omitted.
 
 #[cfg(test)]
 mod tests;
@@ -30,8 +31,17 @@ use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::{DrawerMode, split_bottom_height};
 use crate::workbench_app::startup_view::WelcomeRouteAction;
 
-/// Reports whether the active center tab is Kode's dedicated non-text Welcome page.
+/// Reports whether the center editor should display Kode's centered Welcome / Empty view.
+///
+/// Covers both the explicit synthetic Welcome tab and any empty zero-tab state (initial empty
+/// workspace or right after closing the last tab) so stray top-left prompts can never appear.
 pub(crate) fn is_active(context: &RenderContext<'_>) -> bool {
+    if context.view.tabs.is_empty() {
+        return true;
+    }
+    if !context.view.has_active_document && context.view.editor_error.is_none() {
+        return true;
+    }
     context
         .view
         .tabs
@@ -55,6 +65,17 @@ fn compute_editor_surface_height(context: &RenderContext<'_>) -> f32 {
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let editor_w = compute_editor_surface_width(context);
     let editor_h = compute_editor_surface_height(context);
+    emit_sized(writer, context, key("kode/welcome"), editor_w, editor_h);
+}
+
+/// Emits the centered Welcome / Empty view sized for an explicit surface (single or split pane).
+pub(crate) fn emit_sized(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    root: NodeKey,
+    editor_w: f32,
+    editor_h: f32,
+) {
     let styles = WelcomeStyles::new(
         context.styles,
         editor_w,
@@ -62,7 +83,6 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         context.recent_workspaces.len(),
     );
     let metrics = styles.metrics;
-    let root = key("kode/welcome");
 
     writer.begin_container(root, styles.page());
     writer.a11y(SemanticRole::Pane, &tr("welcome-pane-a11y"));
@@ -91,6 +111,12 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             );
             emit_recent_section(writer, context, content.child(4), &styles, None);
         }
+        vertical_gap(writer, content.child(5), 24.0, styles.spacer());
+        writer.text_styled(
+            content.child(6),
+            styles.dim(),
+            "Double Shift  ·  Ctrl+Shift+N  ·  Ctrl+Alt+S",
+        );
         writer.end();
     });
     writer.end();

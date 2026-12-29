@@ -12,18 +12,21 @@
 
 use std::ops::Range;
 
+use super::measure::measure_tab_text_px;
 use crate::workbench_app::chrome::tokens::{
     self, LEFT_DOCK, RIGHT_DOCK, SPLITTER_HIT_PX, STRIPE_W, TIGHT_GAP,
 };
 use crate::workbench_app::emit::common::RenderContext;
-use crate::workbench_app::font_metrics::ui_char_width_px;
+use crate::workbench_app::i18n::{display_tab_label, tr_args};
 use crate::workbench_app::model::TabView;
-use crate::workbench_app::shell_state::SideDockVisibility;
+use crate::workbench_app::shell_state::{SideDockVisibility, effective_side_docks};
 use crate::workbench_app::tabs_state::{TAB_MAX_WIDTH_PX, TAB_MIN_WIDTH_PX, clamped_tab_width};
 
 /// Non-text chrome absorbed by one tab, derived from `chrome/layout/editor/tabs.rs`:
 /// `2 * PANEL_INSET (10px)` + `16px` icon + `16px` status slot + `2 * s6 (6px)` gaps = `64px`.
 const TAB_CHROME_PX: f32 = 64.0;
+/// Sub-pixel shaping, hinting, and DPI rounding cushion added to each measured tab width.
+const TAB_WIDTH_SAFETY_PX: f32 = 2.0;
 /// Logical width of the `1px` divider emitted between adjacent non-active/non-hovered tabs.
 const TAB_DIVIDER_PX: f32 = 1.0;
 
@@ -134,14 +137,36 @@ fn tab_rail_budget_for_overflow(
         return TAB_MIN_WIDTH_PX;
     }
     let sp = tokens::spacing();
-    let has_md = context
-        .view
-        .tabs
-        .iter()
-        .any(|tab| tab.active && tab.markdown);
+    let has_md = context.view.diff.is_none()
+        && context
+            .view
+            .tabs
+            .iter()
+            .any(|tab| tab.active && tab.markdown);
     let horizontal_padding = 2.0 * sp.s4().0;
     let actions = tab_actions_width_px(has_md, overflow_slot);
-    (editor_w - horizontal_padding - actions).max(0.0)
+    let aux_w = aux_tabs_width_px(context);
+    (editor_w - horizontal_padding - actions - aux_w).max(0.0)
+}
+
+/// Reserves width for active non-registry Diff or Preview tabs emitted on the same rail.
+fn aux_tabs_width_px(context: &RenderContext<'_>) -> f32 {
+    let mut reserved = 0.0_f32;
+    if context.shell.preview_active
+        && context.view.diff.is_none()
+        && let Some(label) = context.view.preview_tab_label.as_deref()
+    {
+        reserved += estimate_tab_width(&truncate_tab_label(label, 28), false) + TAB_DIVIDER_PX;
+    }
+    if let Some(diff) = &context.view.diff {
+        let file_name = diff.path.rsplit(['/', '\\']).next().unwrap_or(&diff.path);
+        let raw = tr_args(
+            "editor-diff-tab-label",
+            &[("name", kode_core::i18n::ArgValue::Str(file_name))],
+        );
+        reserved += estimate_tab_width(&truncate_tab_label(&raw, 28), false) + TAB_DIVIDER_PX;
+    }
+    reserved
 }
 
 /// Computes the real editor column width from the responsive side-dock metrics.
@@ -151,26 +176,29 @@ fn editor_column_width_px(context: &RenderContext<'_>) -> f32 {
         return 0.0;
     }
     let body = (viewport - 2.0 * STRIPE_W).max(0.0);
-    let visibility = SideDockVisibility {
-        left: context.left_visible,
-        right: context.right_visible,
-    };
+    let visibility = effective_side_docks(
+        viewport,
+        SideDockVisibility {
+            left: context.left_visible,
+            right: context.right_visible,
+        },
+    );
     let (left_block, right_block) = match context.w10 {
         Some(w10) => {
             let left = w10.layout_prefs.effective_left_width(viewport, visibility);
             let right = w10.layout_prefs.effective_right_width(viewport, visibility);
             (
-                dock_block_px(left, context.left_visible),
-                dock_block_px(right, context.right_visible),
+                dock_block_px(left, visibility.left),
+                dock_block_px(right, visibility.right),
             )
         }
         None => (
-            if context.left_visible {
+            if visibility.left {
                 LEFT_DOCK + SPLITTER_HIT_PX
             } else {
                 0.0
             },
-            if context.right_visible {
+            if visibility.right {
                 RIGHT_DOCK + SPLITTER_HIT_PX
             } else {
                 0.0
@@ -199,11 +227,36 @@ fn tab_actions_width_px(has_md: bool, overflow_slot: OverflowBtnSlot) -> f32 {
     let mut width = 24.0 * btn_count;
     let mut count = btn_count;
     if has_md {
-        // 3 x 24px segments + two 1px inner gaps + 2px padding on each side of the track.
-        width += 3.0 * 24.0 + 2.0 * 1.0 + 2.0 * TIGHT_GAP.0;
+        // 3 x 24px segments + 2 x 1px inner gaps + 2 x 2px padding + 2 x 1px borders = 80px.
+        width += 3.0 * 24.0 + 2.0 * 1.0 + 2.0 * TIGHT_GAP.0 + 2.0;
         count += 1.0;
     }
     width + TIGHT_GAP.0 * (count - 1.0) + sp.s4().0
+}
+
+/// Computes trailing chrome width reserved inside a split-pane tab bar.
+///
+/// Accounts for `tabbar` padding (`2 * 4px`), `tab_actions` left padding (`4px`), `26px`
+/// `controls.icon_button` entries separated by `2px` gaps, and a small rounding cushion.
+pub(crate) fn split_tab_actions_width_px(is_secondary: bool) -> f32 {
+    let sp = tokens::spacing();
+    let tabbar_pad = 2.0 * sp.s4().0;
+    let actions_pad = sp.s4().0;
+    let buttons = if is_secondary {
+        26.0 * 2.0 + TIGHT_GAP.0
+    } else {
+        26.0
+    };
+    tabbar_pad + actions_pad + buttons + TAB_WIDTH_SAFETY_PX
+}
+
+/// Returns the reserved width of the split-pane `+N` overflow badge pill (`controls.button`).
+pub(crate) fn split_overflow_badge_width_px(hidden_count: usize) -> f32 {
+    let sp = tokens::spacing();
+    let label = format!("+{hidden_count}");
+    let text_w = measure_tab_text_px(&label, tokens::FONT_TITLE.0).ceil();
+    // `controls.button` applies 12px left and 16px right padding plus a 1px border on each side.
+    sp.s12().0 + sp.s16().0 + 2.0 + text_w + TAB_WIDTH_SAFETY_PX
 }
 
 /// Computes a bounded visible tab range anchored on the active tab.
@@ -239,7 +292,10 @@ pub(crate) fn visible_tab_window_with_offset(
     }
     let widths: Vec<f32> = tabs
         .iter()
-        .map(|tab| estimate_tab_width(&truncate_tab_label(&tab.label, label_cap), tab.dirty))
+        .map(|tab| {
+            let localized = display_tab_label(&tab.path, &tab.label);
+            estimate_tab_width(&truncate_tab_label(&localized, label_cap), tab.dirty)
+        })
         .collect();
     let total_dividers: f32 = (1..tabs.len())
         .map(|idx| divider_cost(&tabs[idx - 1], &tabs[idx]))
@@ -306,40 +362,14 @@ pub(crate) fn visible_tab_window_with_offset(
     (start..end, tabs.len().saturating_sub(end - start))
 }
 
-/// Measures proportional UI tab-label width so narrow ASCII glyphs never over-reserve space.
-///
-/// `ui_char_width_px` calibrates on lowercase `"abcdefghij"`, which slightly overestimates
-/// filenames containing narrow glyphs like `l`, `.`, `_`, `r`, `i`, and digits (e.g. `sample_09.rs`).
-fn measure_tab_text_px(text: &str, font_px: f32) -> f32 {
-    let ascii = ui_char_width_px(font_px, true);
-    let cjk = ui_char_width_px(font_px, false);
-    text.chars()
-        .map(|ch| {
-            if !ch.is_ascii() {
-                cjk
-            } else if matches!(ch, 'M' | 'W') {
-                ascii * 1.35
-            } else if ch.is_ascii_uppercase() {
-                ascii * 1.15
-            } else if matches!(ch, 'i' | 'l' | 'j' | 't' | 'f' | 'r' | '.' | ',' | ':' | ';' | '!' | '|' | '-' | ' ') {
-                ascii * 0.58
-            } else if ch.is_ascii_digit() || ch == '_' {
-                ascii * 0.88
-            } else {
-                ascii * 0.94
-            }
-        })
-        .sum()
-}
-
 /// Measures one tab's clamped width inside `[TAB_MIN_WIDTH_PX, TAB_MAX_WIDTH_PX]`.
 ///
-/// Uses proportional glyph advances at the title font size so ASCII and CJK labels are budgeted
-/// accurately and the rail fills cleanly before overflowing. The dirty dot and close `×` share the
-/// same `16px` status slot, so dirty state never changes tab width.
+/// Uses cached DirectWrite shaping on Windows (calibrated proportional fallback elsewhere) plus
+/// a small rounding cushion so tabs spill into `[v]` overflow cleanly before hitting the clip
+/// edge. The dirty dot and close `×` share the same `16px` status slot.
 pub(super) fn estimate_tab_width(display_label: &str, _dirty: bool) -> f32 {
-    let text = measure_tab_text_px(display_label, tokens::FONT_TITLE.0);
-    let raw = TAB_CHROME_PX + text;
+    let text = measure_tab_text_px(display_label, tokens::FONT_TITLE.0).ceil();
+    let raw = TAB_CHROME_PX + text + TAB_WIDTH_SAFETY_PX;
     let clamped = clamped_tab_width(raw);
     // Guard against a NaN from an uncalibrated backend so layout never collapses the tab.
     if clamped.is_finite() {
@@ -367,7 +397,7 @@ pub(crate) fn fit_tab_label_chars(label: &str, max_chars: usize, max_tab_width_p
     if full_width <= capped {
         return max_chars;
     }
-    let usable = (capped - TAB_CHROME_PX - 12.5).max(0.0);
+    let usable = (capped - TAB_CHROME_PX - TAB_WIDTH_SAFETY_PX - 12.5).max(0.0);
     let mut used = 0.0_f32;
     let mut fit = 0_usize;
     for ch in label.chars().take(max_chars.saturating_sub(1)) {
@@ -380,6 +410,24 @@ pub(crate) fn fit_tab_label_chars(label: &str, max_chars: usize, max_tab_width_p
         fit += 1;
     }
     fit.saturating_add(1).max(2).min(max_chars)
+}
+
+/// Clamps `locked_width_px` so locking close-button width never forces visible tabs past the rail.
+pub(super) fn clamped_locked_tab_width(
+    locked_width_px: Option<f32>,
+    visible_count: usize,
+    available_px: f32,
+) -> Option<f32> {
+    let width = locked_width_px?;
+    if !width.is_finite() || visible_count == 0 || !available_px.is_finite() {
+        return None;
+    }
+    let dividers = visible_count.saturating_sub(1) as f32 * TAB_DIVIDER_PX;
+    let per_tab_max = ((available_px - dividers) / visible_count as f32).max(0.0);
+    if per_tab_max < TAB_MIN_WIDTH_PX {
+        return None;
+    }
+    Some(width.min(per_tab_max).min(TAB_MAX_WIDTH_PX))
 }
 
 /// Applies `locked_tab_width_px` when consecutive tab closes lock rail widths against jumping.

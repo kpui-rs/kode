@@ -50,7 +50,8 @@ pub(super) fn register_controls_and_mru(
         StyleEntry::new()
             .with_layout(
                 row(fixed(24.0), fixed(24.0), no_padding(), AlignItems::Center)
-                    .with_justify_content(JustifyContent::Center),
+                    .with_justify_content(JustifyContent::Center)
+                    .with_flex_shrink(0.0),
             )
             .with_paint(
                 PaintStyle::new()
@@ -75,7 +76,9 @@ pub(super) fn register_controls_and_mru(
             Edges::new(Px(0.0), Px(0.0), Px(0.0), sp.s4()),
             AlignItems::Center,
         )
-        .with_gap(TIGHT_GAP),
+        .with_gap(TIGHT_GAP)
+        .with_flex_shrink(0.0)
+        .with_overflow(OverflowAxes::all(Overflow::Clip)),
         Color::TRANSPARENT,
         colors.text_muted,
         fs.sm(),
@@ -90,7 +93,8 @@ pub(super) fn register_controls_and_mru(
                     Edges::all(TIGHT_GAP),
                     AlignItems::Center,
                 )
-                .with_gap(Px(1.0)),
+                .with_gap(Px(1.0))
+                .with_flex_shrink(0.0),
             )
             .with_paint(
                 PaintStyle::new()

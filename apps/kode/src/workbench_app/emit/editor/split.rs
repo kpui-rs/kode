@@ -29,7 +29,10 @@ use super::super::common::{
 use super::gutter_bars::GitGutterSnapshot;
 use super::highlight_styles::EditorHighlightStyles;
 use super::highlights::HighlightBudget;
-use super::tabs::{emit_tab_in_pane, fit_tab_label_chars, visible_tab_window};
+use super::tabs::{
+    emit_tab_in_pane, fit_tab_label_chars, split_overflow_badge_width_px,
+    split_tab_actions_width_px, visible_tab_window,
+};
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::split_groups::{
     DEFAULT_SPLIT_RATIO, EditorGroupId, MAX_SPLIT_RATIO, MIN_EDITOR_PANE_PX, MIN_SPLIT_RATIO,
@@ -317,25 +320,26 @@ fn emit_pane_tabbar(
         node.child(1),
         context.styles.shell.editor.tabs_scroll,
         |writer| {
-            // Reserve only the trailing buttons emitted for this pane so tabs share the same
-            // proportional width/truncation rules across left and right split tab bars.
-            let actions_w = if pane.group_id == EditorGroupId::Secondary {
-                60.0
-            } else {
-                34.0
-            };
+            // Reserve exact trailing tabbar padding and icon buttons, then do a 2-pass check
+            // so the `+N` badge only steals rail width when tabs genuinely overflow.
+            let actions_w = split_tab_actions_width_px(pane.group_id == EditorGroupId::Secondary);
             let available = (pane_width_px - actions_w).max(56.0);
             let base_cap = 24_usize;
-            let (range, hidden) = visible_tab_window(pane.tabs, available, base_cap);
-            let active_rail = if hidden > 0 {
-                (available - 30.0).max(56.0)
+            let (full_range, full_hidden) = visible_tab_window(pane.tabs, available, base_cap);
+            let (range, hidden, active_rail) = if full_hidden == 0 {
+                (full_range, 0, available)
             } else {
-                available
+                let badge_w = split_overflow_badge_width_px(full_hidden);
+                let rail_w = (available - badge_w).max(56.0);
+                let (r, h) = visible_tab_window(pane.tabs, rail_w, base_cap);
+                (r, h, rail_w)
             };
             let visible_count = range.len().max(1) as f32;
             let per_tab_budget = (active_rail / visible_count).max(76.0);
             for tab in &pane.tabs[range] {
-                let cap = fit_tab_label_chars(&tab.label, base_cap, per_tab_budget);
+                let localized =
+                    crate::workbench_app::i18n::display_tab_label(&tab.path, &tab.label);
+                let cap = fit_tab_label_chars(&localized, base_cap, per_tab_budget);
                 let ctx_action = pane
                     .tab_context_route
                     .as_ref()
@@ -414,35 +418,42 @@ fn emit_pane_surface(
     writer.begin_container(surface_key, context.styles.shell.editor.surface);
     writer.on_click(focus_action);
     let lines_node = pane_lines_key(pane.pane_id);
-    writer.container(
-        lines_node,
-        context.styles.shell.editor.lines_col,
-        |writer| {
-            if !pane.has_document {
-                let msg = crate::workbench_app::i18n::tr("editor-empty-open-file");
-                writer.text_styled(lines_node.child(1), context.styles.text.dim, &msg);
-            } else if let Some(error) = pane.error {
-                writer.text_styled(lines_node.child(2), context.styles.text.error, error);
-            } else if pane.lines.is_empty() {
-                let msg = crate::workbench_app::i18n::tr("editor-empty-file");
-                writer.text_styled(lines_node.child(3), context.styles.text.dim, &msg);
-            } else {
-                pane_rows::emit_pane_lines(
-                    writer,
-                    context,
-                    pane,
-                    pane_rows::PaneLinesArgs {
-                        lines_node,
-                        pane_width_px,
-                        row_budget,
-                        cell_w,
-                        hl_styles,
-                    },
-                    &mut hl_budget,
-                );
-            }
-        },
-    );
+    if !pane.has_document && pane.error.is_none() {
+        super::welcome_page::emit_sized(
+            writer,
+            context,
+            lines_node,
+            pane_width_px,
+            (pane_height_px - 36.0).max(160.0),
+        );
+    } else {
+        writer.container(
+            lines_node,
+            context.styles.shell.editor.lines_col,
+            |writer| {
+                if let Some(error) = pane.error {
+                    writer.text_styled(lines_node.child(2), context.styles.text.error, error);
+                } else if pane.lines.is_empty() {
+                    let msg = crate::workbench_app::i18n::tr("editor-empty-file");
+                    writer.text_styled(lines_node.child(3), context.styles.text.dim, &msg);
+                } else {
+                    pane_rows::emit_pane_lines(
+                        writer,
+                        context,
+                        pane,
+                        pane_rows::PaneLinesArgs {
+                            lines_node,
+                            pane_width_px,
+                            row_budget,
+                            cell_w,
+                            hl_styles,
+                        },
+                        &mut hl_budget,
+                    );
+                }
+            },
+        );
+    }
     let surface_h = (row_budget as f32 * row_h).max(0.0);
     pane_chrome::emit_pane_column_ruler(
         writer,
