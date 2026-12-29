@@ -8,8 +8,13 @@ use kode_git::StashEntry;
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
 use super::actions::CommitE2Msg;
+use super::menus::CommitMenuKind;
 use super::tree::nav::CommitTreeNav;
-use crate::workbench_app::emit::common::{RenderContext, text_button};
+use super::widgets::{
+    FIXED_ICON_PX, emit_compact_icon_action, emit_fixed_icon, emit_rollback_button,
+};
+use crate::icons::KodeIcon;
+use crate::workbench_app::emit::common::{RenderContext, spacer, text_button};
 use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Hover card slide-in delay matching `git/02` §4.3.
@@ -36,6 +41,9 @@ pub(crate) struct CommitDrawersState {
     pub(crate) tree_nav: CommitTreeNav,
     pub(crate) file_history_entries: Vec<String>,
     pub(crate) file_history_oids: Vec<String>,
+    pub(crate) active_menu: CommitMenuKind,
+    pub(crate) changes_root_collapsed: bool,
+    pub(crate) unversioned_root_collapsed: bool,
 }
 
 impl CommitDrawersState {
@@ -156,22 +164,26 @@ fn emit_stash_drawer_body(writer: &mut SlotWriter, context: &RenderContext<'_>, 
     let save_lbl = tr("git-stash-save");
     let pop_lbl = tr("git-stash-pop");
     writer.container(node, context.styles.shell.dock.body, |writer| {
-        writer.container(node.child(1), context.styles.shell.frame.fit_row, |writer| {
-            text_button(
+        writer.container(node.child(1), context.styles.shell.dock.tree_row, |writer| {
+            writer.text_styled(node.child(2), context.styles.text.dim, &save_lbl);
+            spacer(writer, context, node.child(3));
+            emit_compact_icon_action(
                 writer,
-                node.child(2),
-                context.styles.shell.controls.button_for(&save_lbl, false),
-                &save_lbl,
-                context.styles.text.body,
+                context,
+                node.child(4),
+                KodeIcon::Plus,
+                context.styles.text.muted,
                 e2.bind(CommitE2Msg::StashSave.encode()),
+                &save_lbl,
             );
-            text_button(
+            emit_compact_icon_action(
                 writer,
-                node.child(3),
-                context.styles.shell.controls.button_for(&pop_lbl, false),
-                &pop_lbl,
-                context.styles.text.body,
+                context,
+                node.child(5),
+                KodeIcon::Refresh,
+                context.styles.text.muted,
                 e2.bind(CommitE2Msg::StashPop.encode()),
+                &pop_lbl,
             );
         });
         if drawers.stash_items.is_empty() {
@@ -212,68 +224,74 @@ fn emit_stash_row(
     let e2 = &context.routes.commit_e2;
     let pending_drop = context.shell.commit_drawers.pending_drop_stash == Some(idx);
     let idx_u64 = idx as u64;
-    writer.container(row, context.styles.shell.dock.body, |writer| {
-        writer.text_styled(row.child(1), context.styles.text.body, label);
-        writer.container(row.child(2), context.styles.shell.frame.fit_row, |writer| {
-            let apply_lbl = tr("git-stash-apply");
-            let pop_lbl = tr("git-stash-pop");
-            let diff_lbl = tr("git-stash-diff");
-            let drop_lbl = tr("git-stash-drop");
-            text_button(
-                writer,
-                row.child(3),
-                context.styles.shell.controls.button_for(&apply_lbl, false),
-                &apply_lbl,
-                context.styles.text.body,
-                e2.bind(CommitE2Msg::StashApply(idx_u64).encode()),
-            );
-            text_button(
-                writer,
-                row.child(4),
-                context.styles.shell.controls.button_for(&pop_lbl, false),
-                &pop_lbl,
-                context.styles.text.body,
-                e2.bind(CommitE2Msg::StashPopAt(idx_u64).encode()),
-            );
-            text_button(
-                writer,
-                row.child(5),
-                context.styles.shell.controls.button_for(&diff_lbl, false),
-                &diff_lbl,
-                context.styles.text.body,
-                e2.bind(CommitE2Msg::StashDiff(idx_u64).encode()),
-            );
-            if pending_drop {
-                let confirm_lbl = tr("common-confirm");
-                let cancel_lbl = tr("common-cancel");
-                text_button(
-                    writer,
-                    row.child(6),
-                    context.styles.shell.controls.button_for(&confirm_lbl, true),
-                    &confirm_lbl,
-                    context.styles.text.white,
-                    e2.bind(CommitE2Msg::StashDropConfirm(idx_u64).encode()),
-                );
-                text_button(
-                    writer,
-                    row.child(7),
-                    context.styles.shell.controls.button_for(&cancel_lbl, false),
-                    &cancel_lbl,
-                    context.styles.text.body,
-                    e2.bind(CommitE2Msg::StashDropCancel.encode()),
-                );
-            } else {
-                text_button(
-                    writer,
-                    row.child(6),
-                    context.styles.shell.controls.button_for(&drop_lbl, false),
-                    &drop_lbl,
-                    context.styles.text.error,
-                    e2.bind(CommitE2Msg::StashDropPrompt(idx_u64).encode()),
-                );
-            }
-        });
-    });
+    let apply_lbl = tr("git-stash-apply");
+    let pop_lbl = tr("git-stash-pop");
+    let diff_lbl = tr("git-stash-diff");
+    let drop_lbl = tr("git-stash-drop");
+    writer.begin_container(row, context.styles.shell.dock.tree_row);
+    writer.on_secondary_click(e2.bind(CommitE2Msg::OpenStashContextMenu(idx_u64).encode()));
+    writer.text_styled(row.child(1), context.styles.text.body, label);
+    spacer(writer, context, row.child(2));
+    emit_compact_icon_action(
+        writer,
+        context,
+        row.child(3),
+        KodeIcon::DiffSideBySide,
+        context.styles.text.muted,
+        e2.bind(CommitE2Msg::StashDiff(idx_u64).encode()),
+        &diff_lbl,
+    );
+    emit_compact_icon_action(
+        writer,
+        context,
+        row.child(4),
+        KodeIcon::Check,
+        context.styles.text.muted,
+        e2.bind(CommitE2Msg::StashApply(idx_u64).encode()),
+        &apply_lbl,
+    );
+    emit_compact_icon_action(
+        writer,
+        context,
+        row.child(5),
+        KodeIcon::Refresh,
+        context.styles.text.muted,
+        e2.bind(CommitE2Msg::StashPopAt(idx_u64).encode()),
+        &pop_lbl,
+    );
+    if pending_drop {
+        let confirm_lbl = tr("common-confirm");
+        let cancel_lbl = tr("common-cancel");
+        emit_compact_icon_action(
+            writer,
+            context,
+            row.child(6),
+            KodeIcon::Check,
+            context.styles.text.error,
+            e2.bind(CommitE2Msg::StashDropConfirm(idx_u64).encode()),
+            &confirm_lbl,
+        );
+        emit_compact_icon_action(
+            writer,
+            context,
+            row.child(7),
+            KodeIcon::Close,
+            context.styles.text.muted,
+            e2.bind(CommitE2Msg::StashDropCancel.encode()),
+            &cancel_lbl,
+        );
+    } else {
+        emit_compact_icon_action(
+            writer,
+            context,
+            row.child(6),
+            KodeIcon::Trash,
+            context.styles.text.error,
+            e2.bind(CommitE2Msg::StashDropPrompt(idx_u64).encode()),
+            &drop_lbl,
+        );
+    }
+    writer.end();
 }
 
 fn emit_history_drawer_body(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
@@ -283,40 +301,43 @@ fn emit_history_drawer_body(writer: &mut SlotWriter, context: &RenderContext<'_>
     let rev_lbl = tr("git-revert-commit-btn");
     let cmp_lbl = tr("git-compare-branches-btn");
     writer.container(node, context.styles.shell.dock.body, |writer| {
-        writer.container(node.child(1), context.styles.shell.frame.fit_row, |writer| {
-            text_button(
+        writer.container(node.child(1), context.styles.shell.dock.tree_row, |writer| {
+            writer.text_styled(node.child(2), context.styles.text.dim, &hist_lbl);
+            spacer(writer, context, node.child(3));
+            emit_compact_icon_action(
                 writer,
-                node.child(2),
-                context.styles.shell.controls.button_for(&hist_lbl, false),
-                &hist_lbl,
-                context.styles.text.body,
-                e2.bind(CommitE2Msg::FileHistory.encode()),
-            );
-            text_button(
-                writer,
-                node.child(3),
-                context.styles.shell.controls.button_for(&cmp_lbl, false),
-                &cmp_lbl,
-                context.styles.text.body,
-                e2.bind(CommitE2Msg::CompareBranches.encode()),
-            );
-        });
-        writer.container(node.child(6), context.styles.shell.frame.fit_row, |writer| {
-            text_button(
-                writer,
+                context,
                 node.child(4),
-                context.styles.shell.controls.button_for(&cp_lbl, false),
-                &cp_lbl,
-                context.styles.text.body,
-                e2.bind(CommitE2Msg::CherryPickLatest.encode()),
+                KodeIcon::Refresh,
+                context.styles.text.muted,
+                e2.bind(CommitE2Msg::FileHistory.encode()),
+                &hist_lbl,
             );
-            text_button(
+            emit_compact_icon_action(
                 writer,
+                context,
                 node.child(5),
-                context.styles.shell.controls.button_for(&rev_lbl, false),
-                &rev_lbl,
-                context.styles.text.body,
+                KodeIcon::DiffSideBySide,
+                context.styles.text.muted,
+                e2.bind(CommitE2Msg::CompareBranches.encode()),
+                &cmp_lbl,
+            );
+            emit_compact_icon_action(
+                writer,
+                context,
+                node.child(6),
+                KodeIcon::GitCommit,
+                context.styles.text.muted,
+                e2.bind(CommitE2Msg::CherryPickLatest.encode()),
+                &cp_lbl,
+            );
+            emit_rollback_button(
+                writer,
+                context,
+                node.child(7),
+                !context.shell.commit_drawers.file_history_oids.is_empty(),
                 e2.bind(CommitE2Msg::RevertLatest.encode()),
+                &rev_lbl,
             );
         });
         for (idx, line) in context
@@ -340,11 +361,22 @@ fn emit_drawer_header(
     open: bool,
     action: BoundAction,
 ) {
-    let arrow = if open { "▾" } else { "▸" };
-    let text = format!("{arrow} {label}");
+    let chevron = if open {
+        KodeIcon::ChevronDown
+    } else {
+        KodeIcon::ChevronRight
+    };
     writer.begin_container(row, context.styles.shell.dock.tree_row);
     writer.on_click(action);
     writer.a11y(SemanticRole::Button, label);
-    writer.text_styled(row.child(1), context.styles.text.dim, &text);
+    emit_fixed_icon(
+        writer,
+        context,
+        row.child(1),
+        chevron.source(),
+        context.styles.text.muted,
+        FIXED_ICON_PX,
+    );
+    writer.text_styled(row.child(2), context.styles.text.dim, label);
     writer.end();
 }

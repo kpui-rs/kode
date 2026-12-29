@@ -1,0 +1,333 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Wave 6 unit and integration tests for the 1:1 IDEA Commit panel polish.
+
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::num::NonZeroU32;
+use std::path::PathBuf;
+use std::process::Command;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use kode_git::{ChangeTreeEntry, GitCliRepo, StageCheckState, build_change_entries};
+use kpui::prelude::WindowId;
+use kpui::types::{Color, VectorCommand};
+
+use super::actions::{CommitE2Msg, reduce_commit_e2};
+use super::menus::CommitMenuKind;
+use super::tree::commit_tree_row_count;
+use super::widgets::{
+    BucketSummary, checkbox_commands, group_icon, rollback_icon_commands, split_parent_and_name,
+};
+use crate::icons::KodeIcon;
+use crate::workbench_app::controller::KodeWorkbench;
+use crate::workbench_app::messages::WorkbenchState;
+use crate::workbench_app::shell_state::CommitGroup;
+use crate::workbench_app::theme::UiTheme;
+
+static NEXT_W6_ID: AtomicU64 = AtomicU64::new(1);
+
+struct TempRepo(PathBuf);
+
+impl TempRepo {
+    fn new(tag: &str) -> Self {
+        let id = NEXT_W6_ID.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "kode-w6-commit-{tag}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let repo = Self(dir);
+        repo.git(&["init", "--quiet", "-b", "main"]);
+        repo.git(&["config", "user.name", "Kode W6"]);
+        repo.git(&["config", "user.email", "w6@kode.local"]);
+        repo.git(&["config", "core.autocrlf", "false"]);
+        repo
+    }
+
+    fn write(&self, rel: &str, content: &str) {
+        let path = self.0.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("mkdir parent: {e}"));
+        }
+        std::fs::write(path, content).unwrap_or_else(|e| panic!("write {rel}: {e}"));
+    }
+
+    fn git(&self, args: &[&str]) {
+        let out = Command::new("git")
+            .current_dir(&self.0)
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn entries(&self) -> Vec<ChangeTreeEntry> {
+        let repo = GitCliRepo::open(&self.0).unwrap_or_else(|e| panic!("open: {e}"));
+        build_change_entries(
+            repo.status()
+                .unwrap_or_else(|e| panic!("status: {e}"))
+                .entries(),
+        )
+    }
+}
+
+impl Drop for TempRepo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn commit_toolbar_removes_wrong_icons_and_keeps_seven_idea_controls() {
+    let commit_src = include_str!("../commit.rs");
+    assert!(!commit_src.contains("emit_toolbar_git_ops"));
+    assert!(!commit_src.contains("KodeIcon::ArrowDown"));
+    assert!(!commit_src.contains("KodeIcon::ArrowUp"));
+    assert!(!commit_src.contains("KodeIcon::ArrowRight"));
+    assert!(!commit_src.contains("KodeIcon::Info"));
+
+    for expected in [
+        "KodeIcon::Refresh",
+        "emit_rollback_button",
+        "KodeIcon::DiffSideBySide",
+        "emit_group_by_button",
+        "KodeIcon::ExpandAll",
+        "KodeIcon::CollapseAll",
+        "KodeIcon::MoreVertical",
+    ] {
+        assert!(
+            commit_src.contains(expected),
+            "toolbar missing expected IDEA control: {expected}"
+        );
+    }
+    assert_eq!(group_icon(CommitGroup::Status), KodeIcon::GroupByStatus);
+    assert_eq!(group_icon(CommitGroup::Directory), KodeIcon::GroupByDir);
+    assert_eq!(group_icon(CommitGroup::Flat), KodeIcon::ListFlat);
+}
+
+#[test]
+fn commit_panel_replaces_raw_unicode_glyphs_and_row_button_clutter() {
+    let files = [
+        ("composer.rs", include_str!("composer.rs")),
+        ("drawers.rs", include_str!("drawers.rs")),
+        ("tree.rs", include_str!("tree.rs")),
+        ("tree_rows.rs", include_str!("tree_rows.rs")),
+        ("widgets.rs", include_str!("widgets.rs")),
+        ("menus.rs", include_str!("menus.rs")),
+    ];
+    for (name, src) in files {
+        for forbidden in ["\u{2611}", "\u{2610}", "\u{25B8}", "\u{25BE}"] {
+            assert!(
+                !src.contains(forbidden),
+                "{name} must not contain raw Unicode glyph {forbidden:?}"
+            );
+        }
+    }
+
+    // Permanent per-row File/Plus/Trash buttons must be gone from tree_rows.rs.
+    let tree_rows_src = include_str!("tree_rows.rs");
+    assert!(!tree_rows_src.contains("KodeIcon::Trash"));
+    assert!(!tree_rows_src.contains("KodeIcon::Plus"));
+    assert!(tree_rows_src.contains("on_double_click"));
+    assert!(tree_rows_src.contains("on_secondary_click"));
+
+    // All displaced actions remain reachable inside menus.rs.
+    let menus_src = include_str!("menus.rs");
+    for action in [
+        "CommitE2Msg::OpenDiff",
+        "context.routes.open_file",
+        "context.routes.toggle_stage_file",
+        "CommitE2Msg::AddToGitignore",
+        "context.routes.extra_w9.commit_discard_file",
+        "CommitE2Msg::StashApply",
+        "CommitE2Msg::StashPopAt",
+        "CommitE2Msg::StashDiff",
+        "CommitE2Msg::StashDropPrompt",
+        "CommitE2Msg::StashSave",
+        "CommitE2Msg::StashPop",
+        "CommitE2Msg::ToggleBlame",
+        "CommitE2Msg::ToggleMode",
+        "Command::UpdateProject",
+        "CommitE2Msg::OpenPushPreview",
+        "G3Command::GitLogFetch",
+        "CommitE2Msg::SetGroupBy",
+    ] {
+        assert!(
+            menus_src.contains(action),
+            "menus.rs lost reachable action: {action}"
+        );
+    }
+
+    // Composer keeps flex spacer between Amend checkbox and subject counter.
+    let composer_src = include_str!("composer.rs");
+    assert!(composer_src.contains("emit_checkbox"));
+    assert!(composer_src.contains("spacer(writer, context"));
+}
+
+#[test]
+fn vector_checkbox_and_rollback_icon_are_distinct_in_dark_and_light() {
+    for theme in [UiTheme::Dark, UiTheme::Light] {
+        let colors = theme.colors();
+
+        let unchecked = checkbox_commands(StageCheckState::Unstaged, colors);
+        assert_eq!(unchecked.len(), 1);
+        assert!(matches!(unchecked[0], VectorCommand::StrokePolyline { .. }));
+        if let VectorCommand::StrokePolyline { color, .. } = unchecked[0] {
+            assert_ne!(
+                color, colors.dock,
+                "unchecked border must remain visible in {theme:?}"
+            );
+        }
+
+        let checked = checkbox_commands(StageCheckState::FullyStaged, colors);
+        assert_eq!(checked.len(), 2);
+        assert!(matches!(
+            checked[0],
+            VectorCommand::FillPolygon { color, .. } if color == colors.accent_fill
+        ));
+        assert!(matches!(
+            checked[1],
+            VectorCommand::StrokePolyline { ref points, color, .. }
+                if points.len() == 3 && color == Color::WHITE
+        ));
+
+        let partial = checkbox_commands(StageCheckState::PartiallyStaged, colors);
+        assert_eq!(partial.len(), 2);
+        assert!(matches!(
+            partial[0],
+            VectorCommand::FillPolygon { color, .. } if color == colors.accent_fill
+        ));
+        assert!(matches!(
+            partial[1],
+            VectorCommand::Line { color, .. } if color == Color::WHITE
+        ));
+
+        let conflict = checkbox_commands(StageCheckState::Conflict, colors);
+        assert_eq!(conflict.len(), 3);
+        assert!(matches!(
+            conflict[0],
+            VectorCommand::FillPolygon { color, .. } if color == colors.err
+        ));
+
+        let rollback = rollback_icon_commands(colors.text_muted);
+        assert_eq!(rollback.len(), 2);
+        for cmd in rollback {
+            if let VectorCommand::StrokePolyline { points, .. } = cmd {
+                for pt in points {
+                    assert!((0.0..=16.0).contains(&pt.x.0) && (0.0..=16.0).contains(&pt.y.0));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn dual_root_buckets_partition_and_stage_independently() {
+    let repo = TempRepo::new("dual-roots");
+    repo.write("src/tracked.rs", "fn a() {}\n");
+    repo.git(&["add", "src/tracked.rs"]);
+    repo.git(&["commit", "--quiet", "-m", "init"]);
+
+    repo.write("src/tracked.rs", "fn a() { 1; }\n");
+    repo.write("notes/todo.txt", "todo\n");
+
+    let entries = repo.entries();
+    assert_eq!(entries.len(), 2);
+    // Flat: Changes root + tracked.rs + Unversioned Files root + todo.txt = 4 rows.
+    assert_eq!(
+        commit_tree_row_count(&entries, CommitGroup::Flat, &BTreeSet::new()),
+        4
+    );
+    // Directory: Changes root + src/ + tracked.rs + Unversioned Files root + notes/ + todo.txt = 6.
+    assert_eq!(
+        commit_tree_row_count(&entries, CommitGroup::Directory, &BTreeSet::new()),
+        6
+    );
+    // Status: Changes root + Unstaged header + tracked.rs + Unversioned Files root + todo.txt = 5.
+    assert_eq!(
+        commit_tree_row_count(&entries, CommitGroup::Status, &BTreeSet::new()),
+        5
+    );
+
+    let tracked_refs: Vec<&ChangeTreeEntry> = entries.iter().filter(|e| !e.is_untracked()).collect();
+    let untracked_refs: Vec<&ChangeTreeEntry> = entries.iter().filter(|e| e.is_untracked()).collect();
+    assert_eq!(
+        BucketSummary::from_entries(&tracked_refs),
+        BucketSummary {
+            total: 1,
+            state: StageCheckState::Unstaged,
+        }
+    );
+    assert_eq!(
+        BucketSummary::from_entries(&untracked_refs),
+        BucketSummary {
+            total: 1,
+            state: StageCheckState::Unstaged,
+        }
+    );
+
+    let wb = KodeWorkbench::new(&repo.0).unwrap_or_else(|e| panic!("wb: {e}"));
+    let mut state = WorkbenchState::new(
+        Rc::new(RefCell::new(wb)),
+        WindowId::new(1, NonZeroU32::MIN),
+    );
+    // Staging Unversioned Files must NOT touch tracked Changes.
+    reduce_commit_e2(&mut state, CommitE2Msg::ToggleStageUnversionedRoot)
+        .unwrap_or_else(|e| panic!("stage unversioned: {e}"));
+    {
+        let ctrl = state.controller.borrow();
+        assert_eq!(
+            ctrl.stage_state_for("notes/todo.txt"),
+            Some(StageCheckState::FullyStaged)
+        );
+        assert_eq!(
+            ctrl.stage_state_for("src/tracked.rs"),
+            Some(StageCheckState::Unstaged)
+        );
+    }
+
+    // Group menu toggles and sets commit_group cleanly.
+    reduce_commit_e2(&mut state, CommitE2Msg::ToggleGroupMenu).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(state.shell.commit_drawers.active_menu, CommitMenuKind::GroupBy);
+    reduce_commit_e2(&mut state, CommitE2Msg::SetGroupBy(2)).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(state.shell.commit_group, CommitGroup::Flat);
+    assert_eq!(state.shell.commit_drawers.active_menu, CommitMenuKind::None);
+}
+
+#[test]
+fn new_commit_e2_messages_round_trip_and_split_paths() {
+    for msg in [
+        CommitE2Msg::ToggleGroupMenu,
+        CommitE2Msg::ToggleMoreMenu,
+        CommitE2Msg::CloseMenu,
+        CommitE2Msg::SetGroupBy(0),
+        CommitE2Msg::SetGroupBy(1),
+        CommitE2Msg::SetGroupBy(2),
+        CommitE2Msg::OpenRowContextMenu(17),
+        CommitE2Msg::OpenStashContextMenu(3),
+        CommitE2Msg::RequestDiscardPath(9),
+        CommitE2Msg::RollbackSelected,
+        CommitE2Msg::OpenSelectedDiff,
+        CommitE2Msg::ToggleChangesRoot,
+        CommitE2Msg::ToggleUnversionedRoot,
+        CommitE2Msg::ToggleStageChangesRoot,
+        CommitE2Msg::ToggleStageUnversionedRoot,
+    ] {
+        assert_eq!(CommitE2Msg::decode(msg.encode()), msg);
+    }
+
+    assert_eq!(split_parent_and_name("Cargo.toml"), ("", "Cargo.toml"));
+    assert_eq!(split_parent_and_name("src/main.rs"), ("src", "main.rs"));
+    assert_eq!(
+        split_parent_and_name("apps/kode/src/ui/commit.rs"),
+        ("apps/kode/src/ui", "commit.rs")
+    );
+}

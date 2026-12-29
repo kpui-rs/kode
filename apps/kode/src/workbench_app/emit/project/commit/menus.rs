@@ -1,0 +1,247 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Compact inline dropdown and context menus for the IDEA Commit panel toolbar, rows, and stashes.
+
+use kode_git::StageCheckState;
+use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
+
+use super::actions::CommitE2Msg;
+use super::widgets::{FIXED_ICON_PX, MINI_CHEVRON_PX, emit_fixed_icon};
+use crate::icons::KodeIcon;
+use crate::workbench_app::emit::common::{RenderContext, command_action, g3_action, spacer};
+use crate::workbench_app::i18n::tr;
+use crate::workbench_app::messages::{Command, G3Command};
+use crate::workbench_app::shell_state::CommitGroup;
+
+/// Active Commit-local dropdown or context menu rendered cleanly inside the sidebar bounds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum CommitMenuKind {
+    #[default]
+    None,
+    GroupBy,
+    More,
+    Row {
+        path: String,
+    },
+    StashRow {
+        index: usize,
+    },
+}
+
+/// Emits the active toolbar menu (`GroupBy` or `More`) directly below the Commit toolbar.
+pub(crate) fn emit_toolbar_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    match &context.shell.commit_drawers.active_menu {
+        CommitMenuKind::GroupBy => emit_group_by_menu(writer, context, node),
+        CommitMenuKind::More => emit_more_menu(writer, context, node),
+        _ => {}
+    }
+}
+
+/// Emits the active row context menu (`Row` or `StashRow`) cleanly inside the panel.
+pub(crate) fn emit_context_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    if context.shell.commit_drawers.pending_discard_path.is_some() {
+        return;
+    }
+    match &context.shell.commit_drawers.active_menu {
+        CommitMenuKind::Row { path } => emit_file_row_menu(writer, context, node, path),
+        CommitMenuKind::StashRow { index } => emit_stash_row_menu(writer, context, node, *index),
+        _ => {}
+    }
+}
+
+/// Visual emphasis state for a menu row without colliding boolean parameters.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MenuRowTone {
+    Normal,
+    Checked,
+    Danger,
+}
+
+/// Emits the compact `Group By` checkmark menu (`Status`, `Directory`, `Flat`).
+fn emit_group_by_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let e2 = &context.routes.commit_e2;
+    let active = context.shell.commit_group;
+    let options = [
+        (CommitGroup::Status, KodeIcon::GroupByStatus, tr("git-commit-group-by-status"), 0_u64),
+        (CommitGroup::Directory, KodeIcon::GroupByDir, tr("git-commit-group-by-dir"), 1_u64),
+        (CommitGroup::Flat, KodeIcon::ListFlat, tr("git-commit-group-by-flat"), 2_u64),
+    ];
+    writer.container(node, context.styles.shell.controls.menu, |writer| {
+        for (idx, (group, icon, label, mode_raw)) in options.into_iter().enumerate() {
+            let tone = if active == group { MenuRowTone::Checked } else { MenuRowTone::Normal };
+            emit_menu_row(
+                writer, context, node.child(1 + idx as u64), icon, &label, tone,
+                e2.bind(CommitE2Msg::SetGroupBy(mode_raw).encode()),
+            );
+        }
+    });
+}
+
+/// Emits the `[⋮]` overflow menu keeping Stash, Blame, Mode, Pull, Push, and Fetch reachable.
+fn emit_more_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let e2 = &context.routes.commit_e2;
+    let blame_tone = if context.shell.w6.blame_visible {
+        MenuRowTone::Checked
+    } else {
+        MenuRowTone::Normal
+    };
+    let mode_lbl = match context.shell.commit_composer.mode {
+        kode_git::CommitPanelMode::Changelist => "Switch to Staging Mode", // I18N-ALLOW: compact menu label
+        kode_git::CommitPanelMode::Staging => "Switch to Changelist Mode", // I18N-ALLOW: compact menu label
+    };
+    let rows = [
+        (1, KodeIcon::Plus, tr("git-stash-save"), MenuRowTone::Normal, e2.bind(CommitE2Msg::StashSave.encode())),
+        (2, KodeIcon::Refresh, tr("git-stash-pop"), MenuRowTone::Normal, e2.bind(CommitE2Msg::StashPop.encode())),
+        (4, KodeIcon::Info, tr("git-toolbar-blame"), blame_tone, e2.bind(CommitE2Msg::ToggleBlame.encode())),
+        (5, KodeIcon::Sliders, mode_lbl.to_owned(), MenuRowTone::Normal, e2.bind(CommitE2Msg::ToggleMode.encode())),
+        (7, KodeIcon::GitPull, tr("git-branch-pull"), MenuRowTone::Normal, command_action(context, Command::UpdateProject)),
+        (8, KodeIcon::GitPush, tr("git-branch-push"), MenuRowTone::Normal, e2.bind(CommitE2Msg::OpenPushPreview.encode())),
+        (9, KodeIcon::Refresh, tr("git-branch-fetch"), MenuRowTone::Normal, g3_action(context, G3Command::GitLogFetch)),
+    ];
+    writer.container(node, context.styles.shell.controls.menu, |writer| {
+        for (idx, (child_id, icon, label, tone, action)) in rows.into_iter().enumerate() {
+            if idx == 2 || idx == 4 {
+                emit_menu_sep(writer, context, node.child(child_id - 1));
+            }
+            emit_menu_row(writer, context, node.child(child_id), icon, &label, tone, action);
+        }
+    });
+}
+
+/// Emits the right-click context menu for one Commit file row with zero lost actions.
+fn emit_file_row_menu(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    path: &str,
+) {
+    let Some(entry) = context
+        .view
+        .commit_entries
+        .iter()
+        .find(|item| item.path() == path)
+    else {
+        return;
+    };
+    let e2 = &context.routes.commit_e2;
+    let path_id = context.intern(path);
+    let diff_lbl = tr("git-diff-title");
+    let open_lbl = tr("git-tree-open-file");
+    let stage_lbl = tr("git-tree-stage-toggle");
+    let gitignore_lbl = tr("git-tree-gitignore");
+    let rollback_lbl = tr("git-tree-discard");
+    let close_lbl = tr("git-commit-close");
+    let state = entry.stage_state();
+    let stage_tone = if state == StageCheckState::FullyStaged {
+        MenuRowTone::Checked
+    } else {
+        MenuRowTone::Normal
+    };
+    writer.container(node, context.styles.shell.controls.menu, |writer| {
+        emit_menu_header(writer, context, node.child(1), path, e2.bind(CommitE2Msg::CloseMenu.encode()), &close_lbl);
+        emit_menu_row(writer, context, node.child(2), KodeIcon::DiffSideBySide, &diff_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::OpenDiff(path_id).encode()));
+        emit_menu_row(writer, context, node.child(3), KodeIcon::File, &open_lbl, MenuRowTone::Normal, context.routes.open_file.bind(path_id));
+        emit_menu_sep(writer, context, node.child(4));
+        emit_menu_row(writer, context, node.child(5), KodeIcon::Check, &stage_lbl, stage_tone, context.routes.toggle_stage_file.bind(path_id));
+        if entry.is_untracked() {
+            emit_menu_row(writer, context, node.child(6), KodeIcon::Plus, &gitignore_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::AddToGitignore(path_id).encode()));
+        }
+        if state != StageCheckState::Conflict {
+            emit_menu_sep(writer, context, node.child(7));
+            emit_menu_row(writer, context, node.child(8), KodeIcon::Trash, &rollback_lbl, MenuRowTone::Danger, context.routes.extra_w9.commit_discard_file.bind(path_id));
+        }
+    });
+}
+
+/// Emits the right-click context menu for one Stash entry row.
+fn emit_stash_row_menu(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    index: usize,
+) {
+    let e2 = &context.routes.commit_e2;
+    let idx = index as u64;
+    let title = format!("stash@{{{index}}}");
+    let apply_lbl = tr("git-stash-apply");
+    let pop_lbl = tr("git-stash-pop");
+    let diff_lbl = tr("git-stash-diff");
+    let drop_lbl = tr("git-stash-drop");
+    let close_lbl = tr("git-commit-close");
+    writer.container(node, context.styles.shell.controls.menu, |writer| {
+        emit_menu_header(
+            writer,
+            context,
+            node.child(1),
+            &title,
+            e2.bind(CommitE2Msg::CloseMenu.encode()),
+            &close_lbl,
+        );
+        emit_menu_row(writer, context, node.child(2), KodeIcon::Check, &apply_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::StashApply(idx).encode()));
+        emit_menu_row(writer, context, node.child(3), KodeIcon::Refresh, &pop_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::StashPopAt(idx).encode()));
+        emit_menu_row(writer, context, node.child(4), KodeIcon::DiffSideBySide, &diff_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::StashDiff(idx).encode()));
+        emit_menu_sep(writer, context, node.child(5));
+        emit_menu_row(writer, context, node.child(6), KodeIcon::Trash, &drop_lbl, MenuRowTone::Danger, e2.bind(CommitE2Msg::StashDropPrompt(idx).encode()));
+    });
+}
+
+fn emit_menu_header(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    title: &str,
+    close_action: BoundAction,
+    close_label: &str,
+) {
+    writer.container(node, context.styles.shell.frame.fit_row, |writer| {
+        let (_, short_name) = super::widgets::split_parent_and_name(title);
+        writer.text_styled(node.child(1), context.styles.text.dim, short_name);
+        spacer(writer, context, node.child(2));
+        super::widgets::emit_compact_icon_action(
+            writer,
+            context,
+            node.child(3),
+            KodeIcon::Close,
+            context.styles.text.dim,
+            close_action,
+            close_label,
+        );
+    });
+}
+
+fn emit_menu_sep(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    writer.begin_container(node, context.styles.shell.controls.menu_separator);
+    writer.end();
+}
+
+fn emit_menu_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    icon: KodeIcon,
+    label: &str,
+    tone: MenuRowTone,
+    action: BoundAction,
+) {
+    let fg = match tone {
+        MenuRowTone::Danger => context.styles.text.error,
+        MenuRowTone::Checked => context.styles.text.accent,
+        MenuRowTone::Normal => context.styles.text.body,
+    };
+    let icon_fg = match tone {
+        MenuRowTone::Danger => context.styles.text.error,
+        MenuRowTone::Checked => context.styles.text.accent,
+        MenuRowTone::Normal => context.styles.text.muted,
+    };
+    writer.begin_container(node, context.styles.shell.controls.menu_item);
+    writer.on_click(action);
+    writer.a11y(SemanticRole::MenuItem, label);
+    emit_fixed_icon(writer, context, node.child(1), icon.source(), icon_fg, FIXED_ICON_PX);
+    writer.text_styled(node.child(2), fg, label);
+    spacer(writer, context, node.child(3));
+    if tone == MenuRowTone::Checked {
+        emit_fixed_icon(writer, context, node.child(4), KodeIcon::Check.source(), context.styles.text.accent, MINI_CHEVRON_PX);
+    }
+    writer.end();
+}
