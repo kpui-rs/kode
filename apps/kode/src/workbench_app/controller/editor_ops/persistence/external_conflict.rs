@@ -140,6 +140,11 @@ impl KodeWorkbench {
                 .registry
                 .document_mut(doc_id)
                 .ok_or_else(|| "conflict document is unavailable".to_string())?;
+            // Adopt the new on-disk baseline before applying the reload transaction so
+            // `ensure_recovery()` never fails with BaselineMismatch if the stream was retired.
+            tab.buffer_mut()
+                .adopt_external_write_baseline(&conflict.path)
+                .map_err(|e| format!("external baseline adopt failed: {e}"))?;
             let end = ByteOffset(tab.buffer().len());
             let tx = EditTransaction::single(
                 tab.buffer().revision(),

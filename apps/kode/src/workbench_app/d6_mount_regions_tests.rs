@@ -121,6 +121,7 @@ fn message_impact_matrix_emits_exact_regions() {
 
 #[test]
 fn message_impact_matrix_covers_overlay_git_terminal_and_panel_moves() {
+    let _locale_guard = crate::workbench_app::i18n::test_locale_guard();
     let scratch = Scratch::new("impact-matrix-extra");
     scratch.init_git();
     let mut session = scratch.session();
@@ -131,8 +132,11 @@ fn message_impact_matrix_covers_overlay_git_terminal_and_panel_moves() {
     let popup_close = dispatch_and_count(&mut session, WorkbenchMsg::CloseOverlays);
     assert!(popup_close.overlay >= 1 && popup_close.editor + popup_close.left == 0);
     let commit_refresh = dispatch_and_count(&mut session, WorkbenchMsg::CommitRefresh);
-    assert!(commit_refresh.topbar >= 1 && commit_refresh.left >= 1 && commit_refresh.editor >= 1);
-    assert_eq!(commit_refresh.bottom, 0);
+    assert!(
+        commit_refresh.topbar >= 1 && commit_refresh.left >= 1 && commit_refresh.editor >= 1,
+        "commit_refresh={commit_refresh:?}"
+    );
+    assert_eq!(commit_refresh.bottom, 0, "commit_refresh={commit_refresh:?}");
     open_loopback_terminal(&mut session);
     let term_switch = dispatch_and_count(&mut session, WorkbenchMsg::SwitchTerminalSession(1));
     assert!(term_switch.bottom >= 1, "term_switch={term_switch:?}");

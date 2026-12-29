@@ -93,7 +93,7 @@ fn settings_modal_binds_eight_swatches_and_seven_tree_categories() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.overlay)
         .unwrap_or(&[]);
     let card_key = NodeKey::from_str("kode/settings/card");
     let grid_root = card_key.child(2).child(2).child(3).child(11);

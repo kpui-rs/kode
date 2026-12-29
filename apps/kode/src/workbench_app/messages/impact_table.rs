@@ -161,12 +161,12 @@ pub(super) fn static_message_mask(
         | M::SetSettingsCategory(_)
         | M::SettingsClearSearch
         | M::SettingsFocusSearch
-        | M::SettingsH3(_) => RegionMask::OVERLAY,
+        | M::SettingsH3(_)
+        | M::TabOverflowPrev
+        | M::TabOverflowNext => RegionMask::OVERLAY,
         M::TopMenuAction(_) => RegionMask::TOPBAR.union(RegionMask::OVERLAY),
         M::WindowAction(_) => RegionMask::NONE,
-        M::TabOverflowPrev
-        | M::TabOverflowNext
-        | M::TabRailAction(_)
+        M::TabRailAction(_)
         | M::TabContextAction(_)
         | M::EditorContextAction(_)
         | M::FindToggleCase
@@ -200,14 +200,69 @@ pub(super) fn static_message_mask(
         | M::SettingsToggleGitAutoRefresh
         | M::SettingsToggleLspEnabled
         | M::SettingsTogglePluginsAutoActivate
-        | M::SettingsToggleAutoSave => RegionMask::NONE,
+        | M::SettingsToggleAutoSave => {
+            // Settings edits mutate draft state inside the open modal overlay (enabling Apply).
+            RegionMask::OVERLAY
+        }
         M::OpenFolderDialog | M::SelectRecentWorkspace(_) => RegionMask::OVERLAY,
-        M::G3(_) | M::W9(_) => RegionMask::NONE,
+        M::G3(cmd) => static_g3_mask(*cmd, after),
+        M::W9(_) => RegionMask::NONE,
         M::W10(w10) => static_w10_mask(*w10),
         M::Statusbar(_) => RegionMask::STATUS.union(RegionMask::OVERLAY),
         M::Feedback(_) => RegionMask::OVERLAY
             .union(after.visible_dock_for(PanelId::Output))
             .union(RegionMask::ROOT),
+    }
+}
+
+/// Maps every `G3Command` variant explicitly so diff navigation/layout and Git Log actions
+/// re-emit only their owning regions under D6.
+fn static_g3_mask(cmd: super::super::g3::G3Command, after: &ImpactSnapshot) -> RegionMask {
+    use super::super::g3::G3Command as G;
+    match cmd {
+        G::DiffClose => RegionMask::EDITOR.union(RegionMask::ROOT),
+        G::DiffLayoutSideBySide
+        | G::DiffLayoutTopBottom
+        | G::DiffLayoutUnified
+        | G::DiffToggleIgnoreWhitespace
+        | G::DiffPrevHunk
+        | G::DiffNextHunk
+        | G::DiffPrevFile
+        | G::DiffNextFile
+        | G::DiffModeIndexVsWorktree
+        | G::DiffModeHeadVsIndex
+        | G::DiffModeHeadVsWorktree
+        | G::DiffScrollUp
+        | G::DiffScrollDown
+        | G::DiffPageUp
+        | G::DiffPageDown
+        | G::DiffToggleWordWrap => RegionMask::EDITOR,
+        G::DiffStageActiveHunk | G::DiffRevertActiveHunk => RegionMask::EDITOR
+            .union(RegionMask::TOPBAR)
+            .union(RegionMask::LEFT)
+            .union(after.visible_dock_for(PanelId::Commit))
+            .union(after.visible_dock_for(PanelId::Git)),
+        G::DiffJumpToSource => RegionMask::EDITOR.union(RegionMask::STATUS),
+        G::GitLogRefresh
+        | G::GitLogFetch
+        | G::GitLogLocateHead
+        | G::GitLogLoadMore
+        | G::GitLogToggleTreeCollapse
+        | G::GitLogExpandAll
+        | G::GitLogCollapseAll
+        | G::GitLogToggleRegex
+        | G::GitLogToggleCase
+        | G::GitLogToggleTreeFlat
+        | G::GitLogToggleFilterBar
+        | G::GitLogToggleOptions
+        | G::GitLogClearFilters
+        | G::GitLogClearConsole
+        | G::GitLogGraphScrollUp
+        | G::GitLogGraphScrollDown
+        | G::GitLogGraphPageUp
+        | G::GitLogGraphPageDown
+        | G::GitLogDetailsScrollUp
+        | G::GitLogDetailsScrollDown => after.visible_dock_for(PanelId::Git),
     }
 }
 

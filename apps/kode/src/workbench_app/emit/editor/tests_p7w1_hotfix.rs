@@ -150,10 +150,10 @@ fn font_size_16_scales_editor_row_height_to_25px_and_selection_emits_focus_aware
     let palette =
         crate::workbench_app::theme::palette_for_preset(crate::theme::KodeThemeId::Dark);
     let kernel = session.runtime.kernel();
-    let slots = kernel.committed_scope_slots(session.scope).unwrap_or(&[]);
+    let slots = kernel.committed_scope_slots(session.scopes.editor).unwrap_or(&[]);
     let mut bg_colors = Vec::new();
     for idx in 0..slots.len() {
-        if let Some(hls) = kernel.committed_text_highlights(session.scope, idx as u32) {
+        if let Some(hls) = kernel.committed_text_highlights(session.scopes.editor, idx as u32) {
             for hl in hls {
                 if hl.kind() == kpui::prelude::TextHighlightKind::Background
                     && let Ok(res) = session.runtime.style_table().resolve(

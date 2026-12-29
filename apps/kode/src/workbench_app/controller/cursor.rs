@@ -206,7 +206,7 @@ impl KodeWorkbench {
             + state.scroll_sub_line_px.max(0.0)
             + (delta as f64) * row_h;
         let visible = self.visible_lines.max(1);
-        let (changed, _) = self.scroll_active_to_top_px(target_px, visible, 0.0);
+        let (changed, _) = self.scroll_active_to_top_px(target_px, visible);
         changed
     }
 

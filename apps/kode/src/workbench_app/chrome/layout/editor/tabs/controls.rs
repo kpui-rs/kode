@@ -20,7 +20,6 @@ use crate::workbench_app::theme::ThemeColors;
 /// Bundled trailing control, rename input, and MRU overlay styles.
 pub(super) struct ControlMruStyles {
     pub(super) tab_nav_btn: StyleId,
-    pub(super) tab_nav_btn_disabled: StyleId,
     pub(super) tab_actions: StyleId,
     pub(super) seg_track: StyleId,
     pub(super) seg_btn: StyleId,
@@ -67,15 +66,6 @@ pub(super) fn register_controls_and_mru(
                 ),
             )
             .with_cursor(CursorIcon::Pointer),
-    )?;
-    let tab_nav_btn_disabled = intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(
-                row(fixed(24.0), fixed(24.0), no_padding(), AlignItems::Center)
-                    .with_justify_content(JustifyContent::Center),
-            )
-            .with_paint(PaintStyle::new().with_foreground(ColorVal::literal(nav_dim))),
     )?;
     let tab_actions = container(
         setup,
@@ -158,7 +148,6 @@ pub(super) fn register_controls_and_mru(
     let mru_row_selected = mru_item(setup, mru_sel, colors.text_body)?;
     Ok(ControlMruStyles {
         tab_nav_btn,
-        tab_nav_btn_disabled,
         tab_actions,
         seg_track,
         seg_btn,

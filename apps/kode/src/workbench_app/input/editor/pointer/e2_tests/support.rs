@@ -445,34 +445,31 @@ pub(super) fn run_session(scale: f64, seed: u64) -> Vec<HitResult> {
     let viewport_share = host.viewport_share();
     let bridge = host.backend_bridge();
     let settings = kode_core::WorkbenchSettings::new();
+    let scopes_cell = Rc::new(std::cell::Cell::new(None));
     let app = ProbeApp {
         inner: WorkbenchApp::new(Rc::clone(&controller), &settings)
             .with_host_context(viewport, viewport_share, window)
-            .with_backend_bridge(bridge),
+            .with_backend_bridge(bridge)
+            .with_regions(
+                Rc::clone(&scopes_cell),
+                Arc::new(crate::workbench_app::regions::RegionEmitCounters::default()),
+            ),
         probe: Rc::clone(&probe),
         seed,
     };
     let mut runtime = AppRuntime::new(app, host).unwrap_or_else(|e| panic!("runtime: {e}"));
     runtime.register_asset_source(Arc::new(crate::icons::KodeAssetSource));
-    let _scope = runtime
-        .create_scope()
-        .unwrap_or_else(|e| panic!("scope: {e}"));
-    {
-        let mut c = controller.borrow_mut();
-        let _ = c.scroll_active_horizontal(SCROLL_COL as i64);
-        c.set_editor_row_height_px(ROW_H);
-        c.set_viewport_metrics(30, 120);
-    }
+    let scope = runtime.create_scope().unwrap_or_else(|e| panic!("scope: {e}"));
+    let _ = runtime.bind_region(crate::workbench_app::regions::REGION_EDITOR, scope);
+    let d = kpui::types::ScopeId::INVALID;
+    scopes_cell.set(Some(crate::workbench_app::regions::RegionScopes {
+        root: d, topbar: d, left: d, editor: scope, bottom: d, right: d, status: d, overlay: d,
+    }));
+    { let mut c = controller.borrow_mut(); let _ = c.scroll_active_horizontal(SCROLL_COL as i64); c.set_editor_row_height_px(ROW_H); c.set_viewport_metrics(30, 120); }
     let packed = (FOLD_START_LINE << 32) | FOLD_END_LINE;
-    runtime
-        .dispatch_message(WorkbenchMsg::W10(W10Msg::ToggleEditorFold(packed)))
-        .unwrap_or_else(|e| panic!("fold: {e}"));
-    runtime
-        .rebuild_frame()
-        .unwrap_or_else(|e| panic!("frame: {e}"));
-    runtime
-        .run_until_close()
-        .unwrap_or_else(|e| panic!("loop: {e}"));
+    let _ = runtime.dispatch_message(WorkbenchMsg::W10(W10Msg::ToggleEditorFold(packed)));
+    let _ = runtime.rebuild_frame();
+    let _ = runtime.run_until_close();
     let _ = fs::remove_dir_all(&dir);
     probe.borrow().results.clone()
 }

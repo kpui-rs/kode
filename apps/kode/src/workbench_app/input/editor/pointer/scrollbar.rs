@@ -178,11 +178,7 @@ fn apply_scroll_top_px(
     visible_lines: u64,
 ) {
     if let Ok(mut controller) = state.controller.try_borrow_mut() {
-        let (_, sub_px) = controller.scroll_active_to_top_px(
-            target_px,
-            visible_lines,
-            pointer.scroll_sub_line_px,
-        );
+        let (_, sub_px) = controller.scroll_active_to_top_px(target_px, visible_lines);
         pointer.scroll_sub_line_px = sub_px;
         state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
         state.shell.w6.editor_scroll_sub_line_px = sub_px;

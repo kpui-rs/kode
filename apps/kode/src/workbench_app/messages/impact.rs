@@ -188,8 +188,7 @@ impl ImpactSnapshot {
                 ^ (u64::from(shell.search_whole_word) << 1)
                 ^ (u64::from(shell.search_regex) << 2)
                 ^ (shell.w6.scroll.search as u64).rotate_left(19),
-            tab_ui_sig: (shell.tab_overflow_page as u64)
-                ^ ((shell.w6.tabs_ui.scroll_offset as u64) << 16)
+            tab_ui_sig: ((shell.w6.tabs_ui.scroll_offset as u64) << 16)
                 ^ (u64::from(shell.w6.tabs_ui.mru_overlay_open) << 48),
             settings_cat: shell.settings_category,
             git_ui_sig: u64::from(shell.git_tree_collapsed)
@@ -463,6 +462,7 @@ fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
     h = h.rotate_left(3) ^ hash_bytes(s.branch_filter.as_bytes());
     h = h.rotate_left(3) ^ hash_bytes(s.new_branch_name.as_bytes());
     h = h.rotate_left(3) ^ hash_bytes(s.w6.quick_open.query.as_bytes());
+    h = h.rotate_left(3) ^ (s.tab_overflow_page as u64);
     h = h.rotate_left(3) ^ (u64::from(state.lsp_bridge.active_hover().is_some()) << 48);
     h = h.rotate_left(3) ^ (u64::from(state.lsp_bridge.completion().is_open()) << 49);
     h = h.rotate_left(3) ^ (u64::from(state.lsp_bridge.signature_help().open) << 50);

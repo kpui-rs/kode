@@ -156,7 +156,7 @@ fn wp_p5_topbar_menu_point_is_htclient_across_dpi_scales_and_bound() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.topbar)
         .unwrap_or(&[]);
     let menu_key = NodeKey::from_str("kode/topbar/menu");
     assert!(
@@ -410,7 +410,7 @@ fn wp_p5_splitter_grab_band_covers_rendered_and_layout_geometry_seams() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.root)
         .unwrap_or_else(|| panic!("missing root scope slots"));
     assert!(
         slots.iter().any(|s| s.key == SplitterId::LeftDock.key()),
@@ -440,7 +440,7 @@ fn wp_p5_editor_click_to_caret_hits_exact_lines_and_keys_match_hit_rs() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.editor)
         .unwrap_or(&[]);
     let lines_root = NodeKey::from_str("kode/editor/surface").child(10);
     let mut state = WorkbenchState::new(Rc::clone(&session.controller), WindowId::INVALID);

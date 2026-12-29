@@ -34,6 +34,13 @@ pub(crate) fn app_locale() -> LocaleId {
     i18n::current_locale()
 }
 
+/// Serializes unit tests that mutate or assert on global locale revision stability.
+#[cfg(test)]
+pub(crate) fn test_locale_guard() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Switches the active UI locale atomically, bumping `app_locale_revision()` on change.
 pub(crate) fn set_app_locale(locale: LocaleId) {
     i18n::set_locale(locale);

@@ -94,6 +94,9 @@ fn editor_menu_runtime(click: (f32, f32)) -> (AppRuntime<EditorMenuApp, Headless
     let scope = runtime
         .create_scope()
         .unwrap_or_else(|e| panic!("scope: {e}"));
+    runtime
+        .bind_region(crate::workbench_app::regions::REGION_OVERLAY, scope)
+        .unwrap_or_else(|e| panic!("bind overlay: {e}"));
     let dummy = ScopeId::INVALID;
     scopes_cell.set(Some(crate::workbench_app::regions::RegionScopes {
         root: dummy,
@@ -168,7 +171,7 @@ fn popup_offset_at(width: f32, scale: f64, popup: PopupKind) -> (f32, f32) {
     let over = session
         .runtime
         .kernel()
-        .committed_layout_override(session.scope, LocalNodeKey::semantic(key))
+        .committed_layout_override(session.scopes.overlay, LocalNodeKey::semantic(key))
         .unwrap_or_else(|| panic!("missing popup layout override"));
     assert!(
         over.is_overlay(),

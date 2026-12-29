@@ -261,7 +261,7 @@ fn scroll_anchor_and_scrollbar_virtualize_100k_lines_in_f64() {
     let (changed, sub_px) = state
         .controller
         .borrow_mut()
-        .scroll_active_to_top_px(mid_px, visible, 0.0);
+        .scroll_active_to_top_px(mid_px, visible);
     assert!(changed);
     assert!((sub_px - 7.5).abs() < 0.01);
     let win = state

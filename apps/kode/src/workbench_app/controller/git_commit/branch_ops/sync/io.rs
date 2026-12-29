@@ -113,6 +113,12 @@ impl KodeWorkbench {
                         .registry
                         .document_mut(doc_id)
                         .ok_or_else(|| "document state is unavailable".to_owned())?;
+                    // Adopt the new on-disk baseline before applying the reload transaction.
+                    if let Some(path) = path.as_deref() {
+                        tab.buffer_mut()
+                            .adopt_external_write_baseline(path)
+                            .map_err(|e| format!("external baseline adopt failed: {e}"))?;
+                    }
                     let eof = ByteOffset(tab.buffer().len());
                     let tx = EditTransaction::single(tab.buffer().revision(), eof, eof, tail);
                     let entry = self.undo_history.entry(doc_id).or_default();
@@ -132,6 +138,12 @@ impl KodeWorkbench {
                         .registry
                         .document_mut(doc_id)
                         .ok_or_else(|| "document state is unavailable".to_owned())?;
+                    // Adopt the new on-disk baseline before applying the reload transaction.
+                    if let Some(path) = path.as_deref() {
+                        tab.buffer_mut()
+                            .adopt_external_write_baseline(path)
+                            .map_err(|e| format!("external baseline adopt failed: {e}"))?;
+                    }
                     let end = ByteOffset(tab.buffer().len());
                     let tx = EditTransaction::single(
                         tab.buffer().revision(),

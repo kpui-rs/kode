@@ -33,7 +33,7 @@ fn expanded_menu_backdrop_starts_below_topbar_so_headers_stay_clickable() {
     let over = session
         .runtime
         .kernel()
-        .committed_layout_override(session.scope, LocalNodeKey::semantic(scrim))
+        .committed_layout_override(session.scopes.overlay, LocalNodeKey::semantic(scrim))
         .unwrap_or_else(|| panic!("missing menu backdrop override"));
     assert!(over.is_overlay());
     assert!(over.offset_y_px() >= 39.5 && over.offset_y_px() <= 40.5);
@@ -51,13 +51,13 @@ fn expanded_bar_header_activation_switches_menus_without_closing() {
         let index = session
             .runtime
             .kernel()
-            .committed_scope_slots(session.scope)
+            .committed_scope_slots(session.scopes.topbar)
             .unwrap()
             .iter()
             .position(|slot| slot.key == key && slot.binding != Slot::NONE_INDEX)
             .unwrap_or_else(|| panic!("missing clickable header {menu:?}"));
         session
-            .activate(index)
+            .activate_in(session.scopes.topbar, index)
             .unwrap_or_else(|error| panic!("activate {menu:?}: {error}"));
         let state = session.runtime.state().unwrap();
         assert!(
@@ -78,7 +78,7 @@ fn expanded_bar_headers_bind_pointer_enter_for_hover_switching() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.topbar)
         .unwrap();
     for menu in TopLevelMenu::ALL {
         let key = NodeKey::from_str("kode/topbar/menu-bar").child(u64::from(menu.index()));
@@ -87,7 +87,11 @@ fn expanded_bar_headers_bind_pointer_enter_for_hover_switching() {
             session
                 .runtime
                 .kernel()
-                .committed_node_event(session.scope, index as u32, NodeEventKind::PointerEnter)
+                .committed_node_event(
+                    session.scopes.topbar,
+                    index as u32,
+                    NodeEventKind::PointerEnter
+                )
                 .is_some(),
             "missing hover switch binding for {menu:?}"
         );
@@ -110,7 +114,7 @@ fn every_rendered_menu_row_is_wired_or_explicitly_disabled() {
         let slots = session
             .runtime
             .kernel()
-            .committed_scope_slots(session.scope)
+            .committed_scope_slots(session.scopes.overlay)
             .unwrap();
         for (index, entry) in menu_items(menu).iter().enumerate() {
             assert!(!matches!(

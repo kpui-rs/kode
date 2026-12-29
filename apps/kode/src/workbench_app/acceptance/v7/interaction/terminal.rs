@@ -86,7 +86,8 @@ fn terminal_menu_card_absorbs_clicks_on_chrome() {
         controller.terminal_slot_mut().set_menu_open(true);
     }
     session
-        .dispatch_message(WorkbenchMsg::Noop)
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|error| panic!("menu refresh failed: {error}"));
 
     let card = key("kode/overlay/terminal_menu");

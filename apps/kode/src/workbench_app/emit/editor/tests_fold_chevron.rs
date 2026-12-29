@@ -152,7 +152,8 @@ fn expanded_fold_chevron_uses_dimmed_gutter_ink_not_indent_guide_hairline() {
         state.0.controller.borrow_mut().set_fold_anchor_collapsed(0, true);
     }
     session
-        .dispatch_message(WorkbenchMsg::Noop)
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|error| panic!("fold refresh failed: {error}"));
     let collapsed = chevron_slot(&session, 1);
     assert_eq!(

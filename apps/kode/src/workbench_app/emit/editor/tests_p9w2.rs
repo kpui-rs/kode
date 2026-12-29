@@ -70,7 +70,7 @@ fn slot_by_key(
     session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.editor)
         .and_then(|slots| slots.iter().find(|slot| slot.key == key).copied())
 }
 
@@ -110,7 +110,7 @@ fn idea_tabbar_is_flat_36px_with_3px_accent_indicator_and_zero_back_forward_clut
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.editor)
         .unwrap_or(&[]);
     assert!(
         !slots
@@ -204,10 +204,11 @@ fn long_file_scrolled_to_last_line_displays_it_fully_inside_clipped_viewport() {
                 crate::theme::metrics::code_line_height_px(CODE_FONT),
             );
         controller.set_viewport_metrics(visible, 80);
-        controller.scroll_active_to_top_px(1_000_000.0, visible, 0.0);
+        controller.scroll_active_to_top_px(1_000_000.0, visible);
     }
     session
-        .dispatch_message(WorkbenchMsg::Noop)
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|e| panic!("{e}"));
     let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
     let controller = st.0.controller.borrow();

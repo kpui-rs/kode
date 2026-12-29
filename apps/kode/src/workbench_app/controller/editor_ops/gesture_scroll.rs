@@ -126,14 +126,12 @@ impl KodeWorkbench {
 
     /// Scrolls the active view to an exact `f64` vertical pixel offset via `ScrollController`.
     ///
-    /// `scroll_line + scroll_sub_line_px` is the single per-view scroll source of truth; the
-    /// legacy third argument is retained only for caller compatibility and is ignored.
+    /// `scroll_line + scroll_sub_line_px` is the single per-view scroll source of truth.
     /// Returns `(line_or_subline_changed, clamped_sub_line_offset_px)`.
     pub(crate) fn scroll_active_to_top_px(
         &mut self,
         y_px: f64,
         visible_lines: u64,
-        _legacy_sub_line_px: f64,
     ) -> (bool, f64) {
         let Some(view_id) = self.registry.active_view() else {
             return (false, 0.0);
@@ -158,7 +156,7 @@ impl KodeWorkbench {
     pub(crate) fn scroll_active_by_px(&mut self, dy_px: f64, visible_lines: u64) -> (bool, f64) {
         let mut ctrl = self.active_scroll_controller(visible_lines);
         ctrl.scroll_by(0.0, dy_px);
-        self.scroll_active_to_top_px(ctrl.scroll_top_px(), visible_lines, 0.0)
+        self.scroll_active_to_top_px(ctrl.scroll_top_px(), visible_lines)
     }
 
     /// Scrolls the active view by fractional lines using the same unified scroll value as wheel
@@ -174,7 +172,7 @@ impl KodeWorkbench {
         let row_h = f64::from(self.editor_row_height_px());
         let mut ctrl = self.active_scroll_controller(visible_lines);
         ctrl.scroll_by(0.0, delta_lines * row_h);
-        self.scroll_active_to_top_px(ctrl.scroll_top_px(), visible_lines, 0.0)
+        self.scroll_active_to_top_px(ctrl.scroll_top_px(), visible_lines)
     }
 
     /// Computes the strictly bounded `O(viewport)` visible row slice for the active document.

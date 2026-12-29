@@ -29,11 +29,6 @@ use crate::workbench_app::tabs_state::PreviewMode;
 pub(crate) const TAB_UNDERLINE_CHILD: u64 = 1;
 /// Height of IDEA's solid active-tab bottom accent bar (shared `2px` underline token).
 pub(crate) const TAB_ACTIVE_INDICATOR_HEIGHT_PX: f32 = TAB_UNDERLINE;
-/// Semantic key prefixes kept for legacy acceptance tests; no inline `<`/`>` arrows are emitted.
-#[cfg(test)]
-pub(crate) const TAB_FADE_LEFT_KEY: u64 = 999_991;
-#[cfg(test)]
-pub(crate) const TAB_FADE_RIGHT_KEY: u64 = 999_992;
 /// Semantic key prefix for the Markdown 3-icon `[Source | Split | Preview]` segmented track.
 pub(crate) const PREVIEW_SEG_TRACK_KEY: u64 = 10;
 

@@ -176,7 +176,8 @@ fn diff_toolbar_slots_drive_mode_switch_stage_and_revert() {
         c.sync_diff_active();
     }
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|e| panic!("sync failed: {e}"));
 
     // Stage hunk 1 via the real committed UI slot binding.
@@ -261,7 +262,8 @@ fn top_bottom_paging_steps_100_rows_without_skipping_and_emits_connectors() {
         c.sync_diff_active();
     }
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|e| panic!("sync failed: {e}"));
 
     let expected_offsets = [0_usize, 17, 34, 51];

@@ -18,8 +18,6 @@ fn forbidden_chrome_actions_are_absent_from_real_subtrees() {
     let topbar_sources = icon_sources(&session, &topbar);
     assert!(!topbar_sources.contains(&KodeIcon::Palette.source()));
     for forbidden in [
-        KodeIcon::GitPull,
-        KodeIcon::GitPush,
         KodeIcon::DiffSideBySide,
         KodeIcon::DiffTopBottom,
         KodeIcon::DiffUnified,
@@ -188,7 +186,7 @@ fn syntax_spans_are_real_and_unknown_files_are_plain_text() {
             session
                 .runtime
                 .kernel()
-                .committed_text_spans(session.scope, slot)
+                .committed_text_spans(session.scopes.editor, slot)
                 .map(<[kpui::prelude::TextPaintSpan]>::len)
         })
         .collect();
@@ -200,7 +198,8 @@ fn syntax_spans_are_real_and_unknown_files_are_plain_text() {
         .open_file("notes.xyz")
         .unwrap_or_else(|error| panic!("plain file open failed: {error}"));
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|error| panic!("plain frame rebuild failed: {error}"));
     let language = session.controller.borrow_mut().view().language;
     assert_eq!(language, "Plain Text");
@@ -210,7 +209,7 @@ fn syntax_spans_are_real_and_unknown_files_are_plain_text() {
             session
                 .runtime
                 .kernel()
-                .committed_text_spans(session.scope, slot)
+                .committed_text_spans(session.scopes.editor, slot)
                 .map(<[kpui::prelude::TextPaintSpan]>::len)
         })
         .collect();

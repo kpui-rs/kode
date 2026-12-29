@@ -61,7 +61,7 @@ fn wp_h10a_find_card_stays_strictly_inside_editor_card_at_1280x820() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.editor)
         .unwrap_or(&[]);
     assert!(
         slots.iter().any(|s| s.key == FIND_CARD_KEY),

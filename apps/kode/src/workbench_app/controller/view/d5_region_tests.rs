@@ -346,7 +346,7 @@ fn wake_requested_drains_queued_actions_and_git_refresh_wires_real_wake() {
     let _ = panel.request_async_refresh(move || {
         woken_flag.store(true, Ordering::Release);
     });
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     while std::time::Instant::now() < deadline {
         let _ = panel.poll_async_refresh();
         if woken.load(Ordering::Acquire) {

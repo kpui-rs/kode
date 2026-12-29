@@ -61,7 +61,12 @@ fn emit_seeded_texts(tmp: &UiTempRepo, seed: fn(&mut WorkbenchState)) -> Vec<Str
             .unwrap_or_else(|error| panic!("open workbench: {error}")),
     ));
     controller.borrow_mut().ensure_branch_inventory_loaded();
-    let inner = WorkbenchApp::new(std::rc::Rc::clone(&controller), &WorkbenchSettings::new());
+    let scopes_cell = std::rc::Rc::new(std::cell::Cell::new(None));
+    let inner = WorkbenchApp::new(std::rc::Rc::clone(&controller), &WorkbenchSettings::new())
+        .with_regions(
+            std::rc::Rc::clone(&scopes_cell),
+            std::sync::Arc::new(crate::workbench_app::regions::RegionEmitCounters::default()),
+        );
     let app = SeededBranchApp { inner, seed };
     let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
     let mut runtime =
@@ -70,8 +75,19 @@ fn emit_seeded_texts(tmp: &UiTempRepo, seed: fn(&mut WorkbenchState)) -> Vec<Str
         .create_scope()
         .unwrap_or_else(|error| panic!("scope: {error}"));
     runtime
-        .dispatch_message(WorkbenchMsg::Noop)
-        .unwrap_or_else(|error| panic!("noop: {error}"));
+        .bind_region(crate::workbench_app::regions::REGION_OVERLAY, scope)
+        .unwrap_or_else(|error| panic!("bind overlay: {error}"));
+    let dummy = ScopeId::INVALID;
+    scopes_cell.set(Some(crate::workbench_app::regions::RegionScopes {
+        root: dummy,
+        topbar: dummy,
+        left: dummy,
+        editor: dummy,
+        bottom: dummy,
+        right: dummy,
+        status: dummy,
+        overlay: scope,
+    }));
     runtime
         .rebuild_frame()
         .unwrap_or_else(|error| panic!("frame: {error}"));

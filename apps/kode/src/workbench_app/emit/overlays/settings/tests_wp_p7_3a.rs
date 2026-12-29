@@ -362,7 +362,7 @@ fn assert_keymap_controls(session: &crate::fixture::WorkbenchSession<HeadlessHos
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.overlay)
         .unwrap_or(&[]);
     let content = NodeKey::from_str("kode/settings/card")
         .child(2)
@@ -398,7 +398,7 @@ fn assert_keymap_recorder_layer(session: &crate::fixture::WorkbenchSession<Headl
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.overlay)
         .unwrap_or(&[]);
     let settings = slots
         .iter()

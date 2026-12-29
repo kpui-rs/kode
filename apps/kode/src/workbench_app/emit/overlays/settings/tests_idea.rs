@@ -31,7 +31,7 @@ fn assert_apply_binding(app: &crate::fixture::WorkbenchSession<HeadlessHost>, en
     let slots = app
         .runtime
         .kernel()
-        .committed_scope_slots(app.scope)
+        .committed_scope_slots(app.scopes.overlay)
         .unwrap_or(&[]);
     assert!(
         slots

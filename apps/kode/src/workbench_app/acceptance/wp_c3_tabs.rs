@@ -11,12 +11,10 @@ use kpui::prelude::{NodeKey, Slot, WindowId};
 use super::TempWorkspace;
 use super::v7::support::{Session, key, new_session, slots, subtree, texts};
 use crate::icons::KodeIcon;
-use crate::workbench_app::emit::editor::tabs::{
-    PREVIEW_SEG_TRACK_KEY, TAB_FADE_LEFT_KEY, TAB_FADE_RIGHT_KEY, TAB_UNDERLINE_CHILD,
-};
+use crate::workbench_app::emit::editor::tabs::{PREVIEW_SEG_TRACK_KEY, TAB_UNDERLINE_CHILD};
 use crate::workbench_app::emit::overlays::mru_switcher::MRU_CARD_KEY;
 use crate::workbench_app::input::handle_platform_event;
-use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
+use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::tabs_state::TAB_HEIGHT;
 
 const MOD_CONTROL: u16 = 2;
@@ -32,7 +30,7 @@ fn slot_icon_sources(session: &Session, nodes: &[Slot]) -> Vec<kpui::render::Ico
             session
                 .runtime
                 .kernel()
-                .committed_icon_source(session.scope, slot)
+                .committed_icon_source(session.scopes.editor, slot)
         })
         .collect()
 }
@@ -51,7 +49,8 @@ fn tabbar_emits_32px_height_2px_underline_and_markdown_three_pure_icons() {
         .open_file("README.md")
         .unwrap_or_else(|e| panic!("{e}"));
     session
-        .dispatch_message(WorkbenchMsg::Noop)
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|e| panic!("{e}"));
 
     let tabbar_key = key("kode/editor/tabbar");
@@ -138,18 +137,73 @@ fn tabbar_emits_edge_fade_slots_with_15_long_tabs() {
             .unwrap_or_else(|e| panic!("{e}"));
     }
     session
-        .dispatch_message(WorkbenchMsg::Noop)
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|e| panic!("{e}"));
 
-    let rail = key("kode/editor/tabbar").child(1);
+    let tabbar_key = key("kode/editor/tabbar");
+    let rail = tabbar_key.child(1);
+    let rail_slots = subtree(&session, rail);
+    let rail_icons = slot_icon_sources(&session, &rail_slots);
     assert!(
-        find_slot(&session, rail.child(TAB_FADE_LEFT_KEY)).is_some(),
-        "expected left 24px edge fade when middle tab is active"
+        !rail_icons.contains(&KodeIcon::ChevronLeft.source())
+            && !rail_icons.contains(&KodeIcon::ChevronRight.source()),
+        "tab rail must not emit inline < or > arrow buttons"
     );
     assert!(
-        find_slot(&session, rail.child(TAB_FADE_RIGHT_KEY)).is_some(),
-        "expected right 24px edge fade when middle tab is active"
+        !slots(&session).iter().any(|s| s.key == tabbar_key.child(20)),
+        "tab bar must not emit Back/Forward arrow clutter"
     );
+    assert!(
+        find_slot(&session, tabbar_key.child(2).child(1)).is_some(),
+        "expected [v] overflow trigger when 15 long tabs exceed rail width"
+    );
+    let action_slots = subtree(&session, tabbar_key.child(2));
+    let action_icons = slot_icon_sources(&session, &action_slots);
+    assert!(
+        !action_icons.contains(&KodeIcon::ChevronLeft.source())
+            && !action_icons.contains(&KodeIcon::ChevronRight.source()),
+        "tab actions must not emit inline < or > arrow buttons"
+    );
+    let rail_children = rail_slots.iter().filter(|s| s.key != rail).count();
+    assert!(rail_children > 0, "expected visible tabs inside rail");
+    let rail_slot = find_slot(&session, rail).unwrap_or_else(|| panic!("rail slot missing"));
+    let rail_width = session
+        .runtime
+        .style_table()
+        .get(rail_slot.style)
+        .map(|entry| entry.layout().width());
+    assert!(
+        matches!(rail_width, Ok(kpui::style::Sizing::Grow { .. })),
+        "tab rail must grow cleanly to the right edge before [v], got {rail_width:?}"
+    );
+    let tabbar_slot = find_slot(&session, tabbar_key).unwrap_or_else(|| panic!("tabbar missing"));
+    assert_eq!(
+        direct_child_keys(&session, tabbar_slot),
+        vec![rail, tabbar_key.child(2)],
+        "tab bar must contain only the growing rail followed directly by actions with no arrow spacers"
+    );
+}
+
+fn direct_child_keys(session: &Session, parent: Slot) -> Vec<NodeKey> {
+    let ed_slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.editor)
+        .unwrap_or(&[]);
+    let mut out = Vec::new();
+    let mut child_idx = parent.first_child;
+    while child_idx != Slot::NONE_INDEX {
+        let Ok(idx) = usize::try_from(child_idx) else {
+            break;
+        };
+        let Some(child) = ed_slots.get(idx) else {
+            break;
+        };
+        out.push(child.key);
+        child_idx = child.next_sibling;
+    }
+    out
 }
 
 #[test]

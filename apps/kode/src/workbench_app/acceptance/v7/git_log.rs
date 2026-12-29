@@ -129,7 +129,8 @@ fn diff_viewer_triggers_546_drawer_threshold_below_boundary() {
         .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Git))
         .unwrap_or_else(|error| panic!("Git open failed: {error}"));
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|error| panic!("frame sync failed: {error}"));
     let mode = session
         .runtime
@@ -176,7 +177,8 @@ fn diff_viewer_has_icon_only_toolbar_and_rejects_head_worktree_stage() {
         controller.sync_diff_active();
     }
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|error| panic!("frame sync failed: {error}"));
 
     let toolbar = subtree(&session, key("kode/diff/toolbar"));

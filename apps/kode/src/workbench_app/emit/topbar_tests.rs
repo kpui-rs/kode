@@ -40,7 +40,7 @@ fn drag_space_declares_native_drag_without_marking_interactive_controls() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.topbar)
         .unwrap_or_else(|| panic!("missing scope"));
     let slot_style = |name: kpui::types::NodeKey| {
         let slot = slots
@@ -83,7 +83,7 @@ fn drag_space_declares_native_drag_without_marking_interactive_controls() {
         let over = session
             .runtime
             .kernel()
-            .committed_layout_override(session.scope, kpui::types::LocalNodeKey::semantic(pill))
+            .committed_layout_override(session.scopes.topbar, kpui::types::LocalNodeKey::semantic(pill))
             .unwrap_or_else(|| panic!("missing 28px pill override for {pill:?}"));
         assert!(over.has_fixed_h());
         assert_eq!(over.height_px(), TOPBAR_PILL_HEIGHT_PX);
@@ -124,7 +124,7 @@ fn assert_caption_buttons(
                 .runtime
                 .kernel()
                 .committed_layout_override(
-                    session.scope,
+                    session.scopes.topbar,
                     kpui::types::LocalNodeKey::semantic(target),
                 )
                 .is_none(),
@@ -153,7 +153,7 @@ fn topbar_control_logical_metrics_hold_at_100_125_150_dpi() {
         let slots = session
             .runtime
             .kernel()
-            .committed_scope_slots(session.scope)
+            .committed_scope_slots(session.scopes.topbar)
             .unwrap();
         for index in 0..3 {
             let slot = slots
@@ -176,7 +176,7 @@ fn topbar_control_logical_metrics_hold_at_100_125_150_dpi() {
             let over = session
                 .runtime
                 .kernel()
-                .committed_layout_override(session.scope, kpui::types::LocalNodeKey::semantic(key))
+                .committed_layout_override(session.scopes.topbar, kpui::types::LocalNodeKey::semantic(key))
                 .unwrap();
             assert!(over.has_fixed_w() && over.has_fixed_h());
             assert_eq!(over.width_px(), 28.0);
@@ -185,7 +185,7 @@ fn topbar_control_logical_metrics_hold_at_100_125_150_dpi() {
             let icon_over = session
                 .runtime
                 .kernel()
-                .committed_layout_override(session.scope, kpui::types::LocalNodeKey::semantic(icon))
+                .committed_layout_override(session.scopes.topbar, kpui::types::LocalNodeKey::semantic(icon))
                 .unwrap();
             assert_eq!(icon_over.width_px(), 16.0);
             assert_eq!(icon_over.height_px(), 16.0);
@@ -207,10 +207,10 @@ fn maximize_swaps_caption_icon_to_restore_and_back() {
     .unwrap_or_else(|error| panic!("runtime init failed: {error}"));
     let icon_source = |session: &crate::fixture::WorkbenchSession<_>| {
         let kernel = session.runtime.kernel();
-        let slots = kernel.committed_scope_slots(session.scope).unwrap();
+        let slots = kernel.committed_scope_slots(session.scopes.topbar).unwrap();
         let key = key("kode/topbar/window").child(1).child(1);
         let index = slots.iter().position(|slot| slot.key == key).unwrap();
-        kernel.committed_icon_source(session.scope, &slots[index])
+        kernel.committed_icon_source(session.scopes.topbar, &slots[index])
     };
     assert_eq!(
         icon_source(&session),

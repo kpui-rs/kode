@@ -20,7 +20,6 @@ pub mod grammars;
 pub mod idea_ops;
 pub mod ime_clipboard;
 pub mod layout_map;
-pub mod minimap;
 pub mod modal;
 pub mod multicursor;
 pub mod navigation;
@@ -80,7 +79,6 @@ pub use layout_map::{
     GutterLayoutConfig, PRIMARY_CARET_WIDTH_PX, VisualHit, VisualLayoutMap, VisualLayoutParams,
     VisualRowEntry, bottom_overscroll_lines, compute_max_scroll_top, visual_row_node_key,
 };
-pub use minimap::{DEFAULT_MINIMAP_BLOCK_LIMIT, MiniBlock, MiniColor, MinimapSnapshot};
 pub use multicursor::{
     AtomicTextEdit, CursorId, CursorRange, CursorSnapshot, MAX_CURSOR_HISTORY, MAX_MULTI_CURSORS,
     MultiCursorEditOutcome, SelectionSet,
@@ -450,9 +448,6 @@ mod host_acceptance;
 #[cfg(test)]
 #[path = "tests/ime_multicursor.rs"]
 mod ime_multicursor_acceptance;
-#[cfg(test)]
-#[path = "tests/minimap.rs"]
-mod minimap_acceptance;
 #[cfg(test)]
 #[path = "tests/syntax.rs"]
 mod syntax_acceptance;

@@ -99,7 +99,8 @@ fn push_theme_toast(session: &mut WorkbenchSession<TestHost>, preset: u8) {
         SettingsH3Action::SetThemePreset(preset).encode(),
     ));
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|error| panic!("sync frame failed: {error}"));
 }
 
@@ -142,7 +143,8 @@ fn toast_card_body_click_absorbs_hit_and_click_outside_reaches_editor() {
         .open_file("main.rs")
         .unwrap_or_else(|error| panic!("open failed: {error}"));
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|error| panic!("sync failed: {error}"));
     push_theme_toast(&mut session, 1);
     let layout = current_toast_layout(&session);
@@ -179,7 +181,8 @@ fn click_outside_toast_stack_reaches_editor_caret() {
         .open_file("main.rs")
         .unwrap_or_else(|error| panic!("open failed: {error}"));
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|error| panic!("sync failed: {error}"));
     push_theme_toast(&mut session, 1);
     let window = session
@@ -258,7 +261,7 @@ fn overflow_stack_renders_four_cards_and_accurate_overflow_label() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.overlay)
         .unwrap_or(&[]);
     let overflow_label = crate::workbench_app::i18n::tr_args(
         "common-toast-overflow",
@@ -268,7 +271,7 @@ fn overflow_stack_renders_four_cards_and_accurate_overflow_label() {
         session
             .runtime
             .kernel()
-            .committed_text(session.scope, slot)
+            .committed_text(session.scopes.overlay, slot)
             .is_some_and(|text| text == overflow_label)
     });
     assert!(has_label, "overflow label must report +2 notifications");
@@ -359,7 +362,8 @@ fn notifications_drawer_esc_and_close_button_dismiss_cleanly() {
         FeedbackMsg::ToggleNotificationsDrawer,
     ));
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|error| panic!("sync failed: {error}"));
     let window = session
         .runtime
@@ -393,7 +397,8 @@ fn notifications_drawer_close_button_and_outside_click_dismiss() {
         FeedbackMsg::ToggleNotificationsDrawer,
     ));
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|error| panic!("sync failed: {error}"));
     let window = session
         .runtime
@@ -450,7 +455,7 @@ fn notification_slots_expose_close_button_binding() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.overlay)
         .unwrap_or(&[]);
     let close_key: NodeKey = TOAST_ROOT_KEY.child(10).child(3);
     assert!(

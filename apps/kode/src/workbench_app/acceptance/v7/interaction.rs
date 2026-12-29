@@ -330,7 +330,8 @@ fn close_veto_emits_four_categories_and_cancel_preserves_domains() {
         .unwrap_or_else(|error| panic!("close negotiation failed: {error}"));
     assert_eq!(decision, CloseDecision::Veto);
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|error| panic!("close overlay frame failed: {error}"));
     let dialog = texts(&session, &subtree(&session, key("kode/close/dialog")));
     for key in [
@@ -371,7 +372,8 @@ fn save_and_approve_saves_all_dirty_file_backed_documents() {
         .unwrap_or_else(|error| panic!("close negotiation failed: {error}"));
     assert_eq!(decision, CloseDecision::Veto);
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|error| panic!("close overlay frame failed: {error}"));
 
     assert!(

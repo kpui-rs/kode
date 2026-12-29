@@ -284,7 +284,7 @@ fn wp_h4_open_file_routed_opens_bmp_without_utf8_error() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.editor)
         .unwrap_or_else(|| panic!("missing scope slots"));
     assert!(
         slots.iter().any(|slot| slot.key == preview_tab),

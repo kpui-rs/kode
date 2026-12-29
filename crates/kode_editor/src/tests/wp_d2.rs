@@ -1,15 +1,10 @@
 // @author kongweiguang
 
-//! WP-D2 deterministic tests: 24 OKLCH tokens, incremental convergence, folding, sticky scroll, minimap tiles, overview ruler, and color literals.
+//! WP-D2 deterministic tests: 24 OKLCH tokens, incremental convergence, folding, sticky scroll, and color literals.
 
 use kode_buffer::{ByteOffset, DocumentRevision, TextBuffer};
 
 use crate::folding::{FOLD_ANIMATION_MS, FoldAnimationState, FoldLevel, FoldingMap, MAX_STICKY_SCOPES};
-use crate::minimap::{
-    MINIMAP_THROTTLE_MS, MinimapTile, MinimapTileCache, MinimapTileRow, MiniColor,
-    OverviewRulerKind, OverviewRulerMarks, OverviewRulerMode, SCROLLBAR_HIT_PX,
-    should_show_minimap,
-};
 use crate::syntax::{
     ColorFormat, ColorPickerState, FastLexer, HighlightCache, Language, MAX_MINIFIED_LINE_CHARS,
     MIN_CODE_CONTRAST, MIN_COMMENT_CONTRAST, RgbColor, SemanticTokenKind, SemanticTokenOverlay,
@@ -266,56 +261,6 @@ fn off_viewport_fold_persists_guards_raw_strings_and_tracks_sticky_scopes() {
     assert!(active && mid > 0.0 && mid < 1.0);
     let (done, still_active) = anim.sample(0, 100.0 + FOLD_ANIMATION_MS, true);
     assert!(!still_active && done == 0.0);
-}
-
-#[test]
-fn minimap_tile_cache_throttles_evicts_and_enforces_auto_hide_width() {
-    assert!(!should_show_minimap(479.0));
-    assert!(should_show_minimap(480.0));
-
-    let mut cache = MinimapTileCache::with_limits(2, 1024 * 1024);
-    let mk = |rev| MinimapTile {
-        doc_rev: rev,
-        rows: vec![
-            MinimapTileRow {
-                color: MiniColor::Code,
-                density: 120,
-                changed: false,
-            };
-            8
-        ],
-    };
-    cache.mark_dirty_lines(1, 0, 64);
-    cache.mark_dirty_lines(1, 64, 128);
-    assert_eq!(cache.flush_dirty(100, false, |k| mk(k.tile_idx)), 2);
-    cache.mark_dirty_lines(1, 128, 192);
-    // Throttled inside 120ms window.
-    assert_eq!(cache.flush_dirty(100 + MINIMAP_THROTTLE_MS - 1, false, |k| mk(k.tile_idx)), 0);
-    // Flushes once interval elapses and evicts LRU tile beyond cap=2.
-    assert_eq!(cache.flush_dirty(100 + MINIMAP_THROTTLE_MS, false, |k| mk(k.tile_idx)), 1);
-    assert_eq!(cache.tile_count(), 2);
-    assert!(cache.peek_tile(1, 0).is_none());
-    assert!(cache.peek_tile(1, 2).is_some());
-}
-
-#[test]
-fn overview_ruler_stays_strictly_inside_12px_in_both_modes() {
-    let mut marks = OverviewRulerMarks::new();
-    marks.push(0, OverviewRulerKind::GitAdd);
-    marks.push(50, OverviewRulerKind::GitMod);
-    marks.push(99, OverviewRulerKind::Error);
-    marks.push(25, OverviewRulerKind::Warning);
-    marks.push(75, OverviewRulerKind::SearchHit);
-
-    for mode in [OverviewRulerMode::Editor, OverviewRulerMode::Diff] {
-        let rects = marks.layout(100, 200.0, mode);
-        assert_eq!(rects.len(), 5);
-        for rect in rects {
-            assert!(rect.x_px >= 0.0);
-            assert!(rect.x_px + rect.w_px <= SCROLLBAR_HIT_PX);
-            assert!(rect.y_px >= 0.0 && rect.y_px + rect.h_px <= 200.0);
-        }
-    }
 }
 
 #[test]

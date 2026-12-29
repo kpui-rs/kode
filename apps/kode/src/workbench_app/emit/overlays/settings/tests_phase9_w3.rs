@@ -97,7 +97,7 @@ fn slot_style(session: &crate::fixture::WorkbenchSession<HeadlessHost>, key: Nod
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.overlay)
         .unwrap_or(&[]);
     slots
         .iter()
@@ -113,7 +113,7 @@ fn slots_text_contains(
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.overlay)
         .unwrap_or(&[]);
     let Some(start) = slots.iter().position(|slot| slot.key == root) else {
         return false;
@@ -126,7 +126,7 @@ fn slots_text_contains(
         if session
             .runtime
             .kernel()
-            .committed_text(session.scope, slot)
+            .committed_text(session.scopes.overlay, slot)
             .is_some_and(|text| text == needle)
         {
             return true;
@@ -168,6 +168,7 @@ fn assert_fit_content(session: &crate::fixture::WorkbenchSession<HeadlessHost>, 
     reason = "Checks all localized Settings controls in one fixture"
 )]
 fn en_and_zh_settings_labels_fit_without_fixed_width_clipping() {
+    let _locale_guard = crate::workbench_app::i18n::test_locale_guard();
     let dir = TempDir::new("fit");
     let settings_path = dir.0.join("settings.jsonc");
     fs::write(&settings_path, "{}\n").unwrap_or_else(|e| panic!("write: {e}"));
@@ -185,13 +186,13 @@ fn en_and_zh_settings_labels_fit_without_fixed_width_clipping() {
         let slots = session
             .runtime
             .kernel()
-            .committed_scope_slots(session.scope)
+            .committed_scope_slots(session.scopes.overlay)
             .unwrap_or(&[]);
         let label_of = |key: NodeKey| {
             slots
                 .iter()
                 .find(|s| s.key == key)
-                .and_then(|s| session.runtime.kernel().committed_text(session.scope, s))
+                .and_then(|s| session.runtime.kernel().committed_text(session.scopes.overlay, s))
                 .unwrap_or("")
                 .to_owned()
         };
@@ -259,7 +260,7 @@ fn en_and_zh_settings_labels_fit_without_fixed_width_clipping() {
                 session
                     .runtime
                     .kernel()
-                    .committed_text(session.scope, slot)
+                    .committed_text(session.scopes.overlay, slot)
                     .map(str::to_owned)
             })
             .collect();
@@ -310,7 +311,7 @@ fn idea_settings_anatomy_and_body_scroll_emit_cleanly() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.overlay)
         .unwrap_or(&[]);
     let bound = |key: NodeKey| {
         slots
@@ -457,7 +458,7 @@ fn settings_body_scroll_slices_overflow_content_without_clipping_controls() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.overlay)
         .unwrap_or(&[]);
     assert!(slots.iter().any(|s| s.key == content));
 }

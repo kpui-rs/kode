@@ -263,7 +263,8 @@ fn diff_toolbar_and_rows_truncate_long_text_and_flat_details_separates_status_ba
         c.sync_diff_active();
     }
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|e| panic!("sync failed: {e}"));
 
     let toolbar_texts = subtree_texts(&session, NodeKey::from_str("kode/diff/toolbar"));

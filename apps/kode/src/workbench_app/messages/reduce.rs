@@ -22,11 +22,11 @@ pub(crate) fn reduce_workbench(
 ) -> Result<(), ReduceError> {
     hydrate_startup_settings(&mut state.0);
     let _ = crate::workbench_app::input::explorer_view::reconcile(&mut state.0);
+    let impact_before = super::impact::ImpactSnapshot::capture(&state.0);
     super::menu_bar::sync_for_message(&mut state.0, &message);
     let persist = crate::workbench_app::controller::msg_affects_session(&message);
     super::explorer_click::blur_for_message(&mut state.0, &message);
     let geom_before = crate::workbench_app::region_frame::capture_geometry_key_for_state(&state.0);
-    let impact_before = super::impact::ImpactSnapshot::capture(&state.0);
     let impact_msg = message.clone();
     let result = match message {
         message @ (WorkbenchMsg::ToggleLeftPanel(_)

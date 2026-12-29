@@ -164,12 +164,19 @@ fn r4_p1_08_tab_overflow_badge_opens_hidden_tab_popup_and_clamps_active() {
             .document_registry()
             .active_view()
             .unwrap_or_else(|| panic!("first untitled view missing"));
-        controller.new_untitled().unwrap_or_else(|e| panic!("{e}"));
-        controller.new_untitled().unwrap_or_else(|e| panic!("{e}"));
+        // With inline `<`/`>` arrows removed, open enough tabs to genuinely overflow 960x600.
+        for _ in 0..8 {
+            controller.new_untitled().unwrap_or_else(|e| panic!("{e}"));
+        }
         first_untitled
     };
     session
         .dispatch_message(WorkbenchMsg::ToggleRightPanel(PanelId::Outline))
+        .unwrap_or_else(|e| panic!("{e}"));
+    // Direct controller `new_untitled()` edits bypass reducer impact classification; rebuild once.
+    session
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|e| panic!("{e}"));
     let overflow_btn_key = key("kode/editor/tabbar").child(2).child(1);
     assert!(

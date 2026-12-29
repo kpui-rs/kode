@@ -17,8 +17,8 @@ use super::super::super::tokens::{self, FONT_TITLE, PANEL_INSET};
 use super::super::super::{column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::tabs_state::{
-    TAB_DIRTY_DOT_PX, TAB_DIVIDER_HEIGHT_PX, TAB_EDGE_FADE_PX, TAB_HEIGHT, TAB_ICON_SLOT_PX,
-    TAB_MAX_WIDTH_PX, TAB_MIN_WIDTH_PX,
+    TAB_DIRTY_DOT_PX, TAB_DIVIDER_HEIGHT_PX, TAB_HEIGHT, TAB_ICON_SLOT_PX, TAB_MAX_WIDTH_PX,
+    TAB_MIN_WIDTH_PX,
 };
 use crate::workbench_app::theme::ThemeColors;
 
@@ -39,10 +39,7 @@ pub(crate) struct TabBarStyles {
     pub(crate) tab_close: StyleId,
     pub(crate) tab_dirty_dot: StyleId,
     pub(crate) tab_divider: StyleId,
-    pub(crate) tab_fade_left: StyleId,
-    pub(crate) tab_fade_right: StyleId,
     pub(crate) tab_nav_btn: StyleId,
-    pub(crate) tab_nav_btn_disabled: StyleId,
     pub(crate) tab_actions: StyleId,
     pub(crate) seg_track: StyleId,
     pub(crate) seg_btn: StyleId,
@@ -84,8 +81,6 @@ pub(super) fn register_tabs(
         tab_close,
         tab_dirty_dot,
         tab_divider,
-        tab_fade_left,
-        tab_fade_right,
     ) = register_tab_items(setup, colors, tab_accent_dim)?;
     let ctrl = controls::register_controls_and_mru(setup, colors)?;
 
@@ -104,10 +99,7 @@ pub(super) fn register_tabs(
         tab_close,
         tab_dirty_dot,
         tab_divider,
-        tab_fade_left,
-        tab_fade_right,
         tab_nav_btn: ctrl.tab_nav_btn,
-        tab_nav_btn_disabled: ctrl.tab_nav_btn_disabled,
         tab_actions: ctrl.tab_actions,
         seg_track: ctrl.seg_track,
         seg_btn: ctrl.seg_btn,
@@ -246,8 +238,6 @@ fn register_tab_items(
         StyleId,
         StyleId,
         StyleId,
-        StyleId,
-        StyleId,
     ),
     RegisterError,
 > {
@@ -261,7 +251,6 @@ fn register_tab_items(
         no_padding(),
         AlignItems::Stretch,
     );
-    let fade_transparent = with_alpha_factor(colors.dock, 0.0);
     Ok((
         container(
             setup,
@@ -403,34 +392,6 @@ fn register_tab_items(
             colors.divider,
             colors.divider,
             Px(1.0),
-        )?,
-        intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(row(
-                    fixed(TAB_EDGE_FADE_PX),
-                    grow(),
-                    no_padding(),
-                    AlignItems::Stretch,
-                ))
-                .with_paint(PaintStyle::new().with_vertical_gradient(
-                    ColorVal::literal(colors.dock),
-                    ColorVal::literal(fade_transparent),
-                )),
-        )?,
-        intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(row(
-                    fixed(TAB_EDGE_FADE_PX),
-                    grow(),
-                    no_padding(),
-                    AlignItems::Stretch,
-                ))
-                .with_paint(PaintStyle::new().with_vertical_gradient(
-                    ColorVal::literal(fade_transparent),
-                    ColorVal::literal(colors.dock),
-                )),
         )?,
     ))
 }

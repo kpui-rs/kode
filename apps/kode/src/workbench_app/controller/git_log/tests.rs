@@ -89,14 +89,10 @@ fn new_session(root: &Path) -> WorkbenchSession<HeadlessHost> {
 }
 
 fn subtree_texts(session: &WorkbenchSession<HeadlessHost>, root: NodeKey) -> Vec<String> {
-    let Some(slots) = session
-        .runtime
-        .kernel()
-        .committed_scope_slots(session.scope)
-    else {
+    let Some((scope, root_idx, _)) = session.find_slot_across_scopes(root) else {
         return Vec::new();
     };
-    let Some(root_idx) = slots.iter().position(|slot| slot.key == root) else {
+    let Some(slots) = session.runtime.kernel().committed_scope_slots(scope) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -105,11 +101,7 @@ fn subtree_texts(session: &WorkbenchSession<HeadlessHost>, root: NodeKey) -> Vec
         let Some(slot) = slots.get(idx).copied() else {
             continue;
         };
-        if let Some(text) = session
-            .runtime
-            .kernel()
-            .committed_text(session.scope, &slot)
-        {
+        if let Some(text) = session.runtime.kernel().committed_text(scope, &slot) {
             out.push(text.to_owned());
         }
         let mut child = slot.first_child;
@@ -239,7 +231,8 @@ fn step_hunk_updates_scroll_row_and_large_diff_exposes_rows_past_200() {
         c.sync_diff_active();
     }
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|e| panic!("sync failed: {e}"));
 
     // At scroll row 0, rows past 200 are outside the first window; right-side line numbers shifted by +2.
@@ -383,7 +376,8 @@ fn git_log_async_prefetch_exposes_page_two_and_pins_against_concurrent_commit() 
         c.git_log_mut().graph_scroll_offset = last;
     }
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|e| panic!("sync failed: {e}"));
     let page2_texts = subtree_texts(&session, NodeKey::from_str("kode/git_log/root"));
     assert!(
@@ -424,7 +418,8 @@ fn git_log_async_prefetch_exposes_page_two_and_pins_against_concurrent_commit() 
         assert!(c.git_log().paginator.has_more());
     }
     session
-        .sync_palette()
+        .runtime
+        .rebuild_frame()
         .unwrap_or_else(|e| panic!("sync failed: {e}"));
     let filtered_texts = subtree_texts(&session, NodeKey::from_str("kode/git_log/root"));
     assert!(

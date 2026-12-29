@@ -229,73 +229,65 @@ impl KodeWorkbench {
             ExternalReloadKind::MissingOnDisk => {
                 Err("document was deleted or moved on disk".to_string())
             }
+            ExternalReloadKind::AppendedTail(tail) if tail.is_empty() => Ok(false),
             ExternalReloadKind::AppendedTail(tail) => {
-                if tail.is_empty() {
-                    return Ok(false);
-                }
-                let doc_id = self
-                    .registry
-                    .active_document_id()
-                    .ok_or_else(|| "no active document id".to_string())?;
-                let path = self
-                    .registry
-                    .document(doc_id)
-                    .and_then(|t| t.buffer().metadata().path().map(Path::to_path_buf));
-                {
-                    let tab = self
-                        .registry
-                        .document_mut(doc_id)
-                        .ok_or_else(|| "active document unavailable".to_string())?;
-                    let eof = ByteOffset(tab.buffer().len());
-                    let tx = EditTransaction::single(tab.buffer().revision(), eof, eof, tail);
-                    let entry = self.undo_history.entry(doc_id).or_default();
-                    entry.apply_external_transaction(tab.buffer_mut(), tx)?;
-                    let _ = tab.buffer_mut().mark_saved_current();
-                    if let Some(path) = path.as_deref() {
-                        let _ = tab.buffer_mut().adopt_external_write_baseline(path);
-                    }
-                    entry.mark_saved();
-                }
-                self.replace_active_document_analysis()?;
-                self.sync_cursor_from_active_view();
+                self.apply_active_reload_edit(tail, None)?;
                 Ok(true)
             }
             ExternalReloadKind::FullReload(content, spec) => {
-                let doc_id = self
-                    .registry
-                    .active_document_id()
-                    .ok_or_else(|| "no active document id".to_string())?;
-                let path = self
-                    .registry
-                    .document(doc_id)
-                    .and_then(|t| t.buffer().metadata().path().map(Path::to_path_buf));
-                {
-                    let tab = self
-                        .registry
-                        .document_mut(doc_id)
-                        .ok_or_else(|| "active document unavailable".to_string())?;
-                    let end = ByteOffset(tab.buffer().len());
-                    let tx = EditTransaction::single(
-                        tab.buffer().revision(),
-                        ByteOffset::ZERO,
-                        end,
-                        content,
-                    );
-                    let entry = self.undo_history.entry(doc_id).or_default();
-                    entry.apply_external_transaction(tab.buffer_mut(), tx)?;
-                    tab.buffer_mut().set_encoding(spec.encoding);
-                    tab.buffer_mut().set_line_ending(spec.line_ending);
-                    let _ = tab.buffer_mut().mark_saved_current();
-                    if let Some(path) = path.as_deref() {
-                        let _ = tab.buffer_mut().adopt_external_write_baseline(path);
-                    }
-                    entry.mark_saved();
-                }
-                self.replace_active_document_analysis()?;
-                self.sync_cursor_from_active_view();
+                self.apply_active_reload_edit(content, Some(*spec))?;
                 Ok(true)
             }
         }
+    }
+
+    /// Re-baselines the active document on disk before applying an external reload transaction so
+    /// `ensure_recovery()` never rejects a retired stream with `BaselineMismatch`.
+    fn apply_active_reload_edit(
+        &mut self,
+        text: &str,
+        full_spec: Option<EncodingSpec>,
+    ) -> Result<(), String> {
+        let doc_id = self
+            .registry
+            .active_document_id()
+            .ok_or_else(|| "no active document id".to_string())?;
+        let path = self
+            .registry
+            .document(doc_id)
+            .and_then(|t| t.buffer().metadata().path().map(Path::to_path_buf));
+        {
+            let tab = self
+                .registry
+                .document_mut(doc_id)
+                .ok_or_else(|| "active document unavailable".to_string())?;
+            if let Some(path) = path.as_deref() {
+                tab.buffer_mut()
+                    .adopt_external_write_baseline(path)
+                    .map_err(|e| format!("external baseline adopt failed: {e}"))?;
+            }
+            let end = ByteOffset(tab.buffer().len());
+            let start = if full_spec.is_some() {
+                ByteOffset::ZERO
+            } else {
+                end
+            };
+            let tx = EditTransaction::single(tab.buffer().revision(), start, end, text);
+            let entry = self.undo_history.entry(doc_id).or_default();
+            entry.apply_external_transaction(tab.buffer_mut(), tx)?;
+            if let Some(spec) = full_spec {
+                tab.buffer_mut().set_encoding(spec.encoding);
+                tab.buffer_mut().set_line_ending(spec.line_ending);
+            }
+            let _ = tab.buffer_mut().mark_saved_current();
+            if let Some(path) = path.as_deref() {
+                let _ = tab.buffer_mut().adopt_external_write_baseline(path);
+            }
+            entry.mark_saved();
+        }
+        self.replace_active_document_analysis()?;
+        self.sync_cursor_from_active_view();
+        Ok(())
     }
 
     /// Saves dirty file-backed documents silently, refreshing or invalidating LSP on publish only.

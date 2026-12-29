@@ -39,19 +39,36 @@ fn scrolled_branch_runtime(
             .unwrap_or_else(|e| panic!("open workbench: {e}")),
     ));
     controller.borrow_mut().ensure_branch_inventory_loaded();
-    let inner = WorkbenchApp::new(
-        std::rc::Rc::clone(&controller),
-        &WorkbenchSettings::new(),
-    );
+    let scopes_cell = std::rc::Rc::new(std::cell::Cell::new(None));
+    let inner = WorkbenchApp::new(std::rc::Rc::clone(&controller), &WorkbenchSettings::new())
+        .with_regions(
+            std::rc::Rc::clone(&scopes_cell),
+            std::sync::Arc::new(crate::workbench_app::regions::RegionEmitCounters::default()),
+        );
     let app = ScrolledBranchApp { inner, scroll };
     let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
-    let mut runtime = AppRuntime::new(app, host)
-        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
-    let scope = runtime.create_scope().unwrap_or_else(|e| panic!("scope: {e}"));
+    let mut runtime =
+        AppRuntime::new(app, host).unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    let scope = runtime
+        .create_scope()
+        .unwrap_or_else(|e| panic!("scope: {e}"));
     runtime
-        .dispatch_message(WorkbenchMsg::Noop)
-        .unwrap_or_else(|e| panic!("noop: {e}"));
-    runtime.rebuild_frame().unwrap_or_else(|e| panic!("frame: {e}"));
+        .bind_region(crate::workbench_app::regions::REGION_OVERLAY, scope)
+        .unwrap_or_else(|e| panic!("bind overlay: {e}"));
+    let dummy = ScopeId::INVALID;
+    scopes_cell.set(Some(crate::workbench_app::regions::RegionScopes {
+        root: dummy,
+        topbar: dummy,
+        left: dummy,
+        editor: dummy,
+        bottom: dummy,
+        right: dummy,
+        status: dummy,
+        overlay: scope,
+    }));
+    runtime
+        .rebuild_frame()
+        .unwrap_or_else(|e| panic!("frame: {e}"));
     (runtime, scope)
 }
 
@@ -114,7 +131,7 @@ fn branch_popup_has_no_arrow_pager_and_renders_only_the_visible_window() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.overlay)
         .unwrap_or_else(|| panic!("missing slots"));
     let texts: Vec<String> = slots
         .iter()
@@ -122,7 +139,7 @@ fn branch_popup_has_no_arrow_pager_and_renders_only_the_visible_window() {
             session
                 .runtime
                 .kernel()
-                .committed_text(session.scope, slot)
+                .committed_text(session.scopes.overlay, slot)
                 .map(str::to_string)
         })
         .collect();
