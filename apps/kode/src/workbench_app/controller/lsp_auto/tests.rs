@@ -4,6 +4,7 @@
 //! Auto-start regression tests kept out of the production module for size limits.
 
 use super::*;
+use std::path::Path;
 use kode_core::workbench::workspace_settings_path;
 
 #[test]
@@ -211,5 +212,53 @@ fn user_settings_take_precedence_over_project_config() {
         resolved.resolved_path,
         std::fs::canonicalize(&user_stub).unwrap_or_else(|e| panic!("{e}"))
     );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Enabling LSP (`false -> true`) must return immediately without synchronous PATH discovery or spawn.
+#[test]
+fn enabling_lsp_returns_immediately_without_blocking_ui_thread() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_nanos());
+    let root =
+        std::env::temp_dir().join(format!("kode-w10-async-enable-{}-{nonce}", std::process::id()));
+    std::fs::create_dir_all(root.join("src")).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    std::fs::write(root.join("src/main.rs"), "fn main() {}\n")
+        .unwrap_or_else(|e| panic!("source: {e}"));
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='0.1.0'\nedition='2021'\n",
+    )
+    .unwrap_or_else(|e| panic!("manifest: {e}"));
+
+    let mut workbench = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb: {e}"));
+    workbench
+        .open_file("src/main.rs")
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    workbench.lsp_auto.test_enabled = true;
+    workbench.set_wake_handle(crate::fixture::host::AsyncWakeHandle::default());
+    assert!(!workbench.is_lsp_auto_enabled());
+
+    let started = Instant::now();
+    workbench.set_lsp_enabled(true);
+    let elapsed = started.elapsed();
+
+    assert!(
+        elapsed < Duration::from_millis(50),
+        "set_lsp_enabled(true) blocked UI thread for {elapsed:?} (budget < 50ms)"
+    );
+    assert!(
+        workbench.lsp_auto.pending.is_some(),
+        "discovery and launch must be queued onto background worker"
+    );
+
+    workbench.set_lsp_enabled(false);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while workbench.lsp_auto.pending.is_some() && Instant::now() < deadline {
+        let _ = workbench.poll_async_services();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drop(workbench);
     let _ = std::fs::remove_dir_all(root);
 }

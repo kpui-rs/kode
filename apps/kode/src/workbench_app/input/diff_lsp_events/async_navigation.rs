@@ -107,7 +107,16 @@ pub(crate) fn handle_wake(state: &mut WorkbenchState) -> bool {
     let breadcrumbs = crate::workbench_app::emit::statusbar::actions::dd11::poll_breadcrumb_loads(state);
     let navigation = poll_interactions(state);
     let auxiliary = super::async_aux::poll(state);
-    changed || feedback || hover_due || triggers || breadcrumbs || navigation || auxiliary
+    let ext_format =
+        crate::workbench_app::messages::reduce_tools::format_save::poll_external_format(state);
+    changed
+        || feedback
+        || hover_due
+        || triggers
+        || breadcrumbs
+        || navigation
+        || auxiliary
+        || ext_format
 }
 
 /// Drains worker completions on a host wake and rejects stale view or pointer identities.

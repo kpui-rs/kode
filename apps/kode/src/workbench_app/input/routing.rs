@@ -475,7 +475,7 @@ fn try_dispatch_live_keymap(state: &mut WorkbenchState, virtual_key: u32, exact:
             Some(true)
         }
         ResolvedKeyAction::FormatDocument => {
-            Some(super::diff_lsp_events::handle_format_document(state))
+            Some(crate::workbench_app::messages::reduce_tools::format_save::format_selection_or_document(state))
         }
         ResolvedKeyAction::Rename => Some(super::diff_lsp_events::handle_rename_preview(state)),
         ResolvedKeyAction::GotoDefinition => {

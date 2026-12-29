@@ -141,7 +141,8 @@ fn spawn_pipe_threads(
     (stdin_handle, out_rx, err_rx)
 }
 
-fn execute_formatter_process(
+/// Executes an external formatter binary directly on the caller's worker thread with timeout.
+pub(crate) fn execute_formatter_process(
     program: &str,
     args: &[String],
     cwd: Option<&Path>,

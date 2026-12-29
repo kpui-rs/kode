@@ -120,6 +120,12 @@ pub(crate) fn poll(state: &mut WorkbenchState) -> bool {
                         | AuxSlot::WorkspaceSymbols
                 ) =>
             {
+                if matches!(completion.slot, AuxSlot::Formatting)
+                    && crate::workbench_app::messages::reduce_tools::format_save::try_start_external_format_async(state)
+                {
+                    changed = true;
+                    continue;
+                }
                 state.shell.notice = Some(error);
                 changed = true;
             }

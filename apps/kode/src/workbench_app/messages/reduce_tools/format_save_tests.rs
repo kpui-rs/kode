@@ -152,3 +152,133 @@ fn external_formatter_handles_large_input_and_enforces_timeout() {
         "formatter timeout must return promptly without blocking on stdin.write_all"
     );
 }
+
+#[test]
+fn format_document_with_lsp_off_runs_async_external_formatter_and_preserves_undo() {
+    let unformatted = "pub fn   compute_value(a:i32,b:i32)->i32{let alpha=a+b;alpha*2}\n";
+    let (root, mut state) = setup_state("async-lsp-off", "lib.rs", unformatted);
+    assert!(!state.controller.borrow().lsp_is_running());
+    state
+        .controller
+        .borrow_mut()
+        .set_active_cursor_offset_for_wrap(6, None, None, 4);
+
+    let started = std::time::Instant::now();
+    let handled = super::format_selection_or_document(&mut state);
+    let dispatch_elapsed = started.elapsed();
+    assert!(handled, "Format Document must handle active Rust file with LSP off");
+    assert!(
+        dispatch_elapsed < Duration::from_millis(50),
+        "Format Document must return immediately off UI thread, took {dispatch_elapsed:?}"
+    );
+    assert!(
+        state
+            .shell
+            .notice
+            .as_deref()
+            .is_none_or(|n| !n.contains("No language server")),
+        "must not complain about missing LSP: {:?}",
+        state.shell.notice
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut applied = false;
+    while std::time::Instant::now() < deadline {
+        if super::poll_external_format(&mut state) {
+            applied = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(applied, "async rustfmt did not complete within 5s");
+    let (after_text, _) = state
+        .controller
+        .borrow()
+        .active_document_snapshot()
+        .unwrap_or_else(|| panic!("missing snapshot"));
+    assert!(
+        after_text.contains("pub fn compute_value(a: i32, b: i32) -> i32"),
+        "expected rustfmt output, got: {after_text:?}"
+    );
+    assert_eq!(
+        state.controller.borrow().active_view_state().offset,
+        6,
+        "cursor before minimal diff must be preserved"
+    );
+    assert!(
+        state.shell.notice.is_none(),
+        "successful format must stay quiet, got notice {:?}",
+        state.shell.notice
+    );
+
+    let undone = state
+        .controller
+        .borrow_mut()
+        .undo_active()
+        .unwrap_or_else(|e| panic!("undo failed: {e}"));
+    assert!(undone, "expected undo step for external formatter edit");
+    let (undone_text, _) = state
+        .controller
+        .borrow()
+        .active_document_snapshot()
+        .unwrap_or_else(|| panic!("missing snapshot after undo"));
+    assert_eq!(undone_text, unformatted, "undo must revert formatted edit cleanly");
+
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn async_external_format_rejects_stale_revision_after_user_typing() {
+    let (root, mut state) = setup_state("stale-rev", "lib.rs", "fn a(){let x=1;}\n");
+    assert!(super::format_selection_or_document(&mut state));
+    // Simulate typing while the background formatter is still running.
+    let typed = state
+        .controller
+        .borrow_mut()
+        .apply_tracked_edit_non_coalescing(
+            kode_buffer::ByteOffset(0),
+            kode_buffer::ByteOffset(0),
+            "// typed\n",
+            None,
+        );
+    assert!(typed.is_ok(), "typing failed: {typed:?}");
+    let (expected_text, _) = state
+        .controller
+        .borrow()
+        .active_document_snapshot()
+        .unwrap_or_else(|| panic!("missing snapshot"));
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        let _ = super::poll_external_format(&mut state);
+        if !state.controller.borrow().is_external_format_pending() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let (final_text, _) = state
+        .controller
+        .borrow()
+        .active_document_snapshot()
+        .unwrap_or_else(|| panic!("missing final snapshot"));
+    assert_eq!(
+        final_text, expected_text,
+        "stale formatter output must never overwrite newer buffer edits"
+    );
+
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn format_document_with_lsp_off_reports_notice_when_no_formatter_configured() {
+    let (root, mut state) = setup_state("no-fmt", "notes.txt", "hello world\n");
+    assert!(super::format_selection_or_document(&mut state));
+    assert_eq!(
+        state.shell.notice.as_deref(),
+        Some("No formatter configured for this language")
+    );
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}

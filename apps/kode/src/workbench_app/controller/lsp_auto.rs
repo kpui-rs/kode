@@ -6,8 +6,8 @@
 mod control;
 mod discovery;
 
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{
     Arc,
@@ -19,13 +19,15 @@ use kode_lsp::LspLifecycleState;
 
 use super::KodeWorkbench;
 use crate::workbench_app::lsp::hub_bridge::{LspHubPool, LspPoolKey};
-use crate::workbench_app::lsp::{LspIntegration, LspServerStatus};
+use crate::workbench_app::lsp::LspIntegration;
+use control::discover_and_start_worker;
 #[cfg(test)]
-use discovery::parse_server_settings;
-use discovery::{resolve_language_server, resolve_project_root};
+use control::launch_for_language;
+#[cfg(test)]
+use discovery::{parse_server_settings, resolve_language_server};
 
 /// Identity captured for one active document's language server launch or pool checkout.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct LaunchIdentity {
     workspace_root: PathBuf,
     doc_path: PathBuf,
@@ -41,6 +43,8 @@ pub(super) struct AutoLspState {
     pool: LspHubPool,
     attempted_failed: BTreeSet<LspPoolKey>,
     attempted_missing: BTreeSet<(PathBuf, String)>,
+    identity_to_key: BTreeMap<LaunchIdentity, LspPoolKey>,
+    last_failed_identities: BTreeSet<LaunchIdentity>,
     pending: Option<PendingLaunch>,
     pub(super) manager: crate::workbench_app::services::lsp_manager::LspProbeService,
     pub(super) formatter: crate::workbench_app::services::format_service::FormatterProbeService,
@@ -58,11 +62,23 @@ struct PendingLaunch {
     cancelled: Arc<AtomicBool>,
 }
 
+/// Outcome computed strictly on the background discovery and launch worker thread.
+#[derive(Debug)]
+enum LaunchOutcome {
+    MissingServer,
+    AlreadyActive(LspPoolKey),
+    SkippedFailed(LspPoolKey),
+    UseParked(LspPoolKey),
+    Started {
+        pool_key: LspPoolKey,
+        outcome: Result<Option<Box<LspIntegration>>, String>,
+    },
+}
+
 #[derive(Debug)]
 struct LaunchResult {
     identity: LaunchIdentity,
-    pool_key: Option<LspPoolKey>,
-    outcome: Result<Option<LspIntegration>, String>,
+    outcome: LaunchOutcome,
 }
 
 impl Default for AutoLspState {
@@ -75,6 +91,8 @@ impl Default for AutoLspState {
             pool: LspHubPool::new(),
             attempted_failed: BTreeSet::new(),
             attempted_missing: BTreeSet::new(),
+            identity_to_key: BTreeMap::new(),
+            last_failed_identities: BTreeSet::new(),
             pending: None,
             manager: crate::workbench_app::services::lsp_manager::LspProbeService::new(),
             formatter: crate::workbench_app::services::format_service::FormatterProbeService::new(),
@@ -105,17 +123,23 @@ impl KodeWorkbench {
         self.lsp_auto.enabled = enabled;
         self.sync_lsp_catalog_for_settings(enabled, &source);
         self.lsp_auto.user_settings = source;
-        self.lsp_auto.attempted_failed.clear();
-        self.lsp_auto.attempted_missing.clear();
+        self.clear_lsp_discovery_caches();
         self.lsp_auto.crash_attempts = 0;
         self.lsp_auto.retry_at = None;
+    }
+
+    /// Clears cached resolution/failure sets so subsequent auto-start ticks re-probe cleanly.
+    pub(super) fn clear_lsp_discovery_caches(&mut self) {
+        self.lsp_auto.attempted_failed.clear();
+        self.lsp_auto.attempted_missing.clear();
+        self.lsp_auto.identity_to_key.clear();
+        self.lsp_auto.last_failed_identities.clear();
     }
 
     /// Applies the current enabled preference and stops all pooled servers when disabled.
     pub(super) fn set_lsp_auto_enabled(&mut self, enabled: bool) {
         self.lsp_auto.enabled = enabled;
-        self.lsp_auto.attempted_failed.clear();
-        self.lsp_auto.attempted_missing.clear();
+        self.clear_lsp_discovery_caches();
         self.lsp_auto.crash_attempts = 0;
         self.lsp_auto.retry_at = None;
         self.refresh_lsp_catalog_probes(enabled);
@@ -132,8 +156,7 @@ impl KodeWorkbench {
     pub(crate) fn restart_lsp(&mut self) {
         self.lsp_auto.crash_attempts = 0;
         self.lsp_auto.retry_at = None;
-        self.lsp_auto.attempted_failed.clear();
-        self.lsp_auto.attempted_missing.clear();
+        self.clear_lsp_discovery_caches();
         if let Some(active_key) = self.lsp_auto.pool.active_key().cloned() {
             self.lsp_auto.pool.set_active_key(None);
             let _ = self.lsp_auto.pool.take_parked(&active_key);
@@ -212,38 +235,25 @@ impl KodeWorkbench {
             .lsp_auto
             .attempted_missing
             .contains(&(identity.workspace_root.clone(), identity.language.clone()))
+            || self.lsp_auto.last_failed_identities.contains(&identity)
         {
             return;
         }
-        let Some(server) = resolve_language_server(
-            &identity.workspace_root,
-            &identity.language,
-            &self.lsp_auto.user_settings,
-        ) else {
-            self.lsp_auto
-                .attempted_missing
-                .insert((identity.workspace_root, identity.language.clone()));
-            self.lsp.note_missing(&identity.language);
-            return;
-        };
-        let project_root = resolve_project_root(
-            &identity.workspace_root,
-            Some(&identity.doc_path),
-            &server.root_markers,
-        );
-        let target_key = LspPoolKey::new(&server.server_name, &project_root);
-        if self.lsp_auto.pool.active_key() == Some(&target_key) && self.lsp.is_external_running() {
-            return;
+        // Fast in-memory cache path: avoid disk/PATH probing on repeated UI poll ticks.
+        if let Some(target_key) = self.lsp_auto.identity_to_key.get(&identity).cloned() {
+            if self.lsp_auto.pool.active_key() == Some(&target_key) && self.lsp.is_external_running()
+            {
+                return;
+            }
+            if self.lsp_auto.attempted_failed.contains(&target_key) {
+                return;
+            }
+            if self.lsp_auto.pool.has_running(&target_key) {
+                self.switch_to_pooled_server(&target_key);
+                return;
+            }
         }
-        if self.lsp_auto.attempted_failed.contains(&target_key) {
-            return;
-        }
-        // Instant zero-restart switch when the target server is already parked and ready.
-        if self.lsp_auto.pool.has_running(&target_key) {
-            self.switch_to_pooled_server(&target_key);
-            return;
-        }
-        self.spawn_concurrent_launch(identity, server, target_key);
+        self.spawn_concurrent_launch(identity);
     }
 
     /// Parks the active server and activates a ready server already running in the pool.
@@ -264,32 +274,35 @@ impl KodeWorkbench {
         }
     }
 
-    /// Spawns a background handshake for `target_key` without stopping any other live server.
-    fn spawn_concurrent_launch(
-        &mut self,
-        identity: LaunchIdentity,
-        server: kode_lsp::DiscoveredServer,
-        target_key: LspPoolKey,
-    ) {
+    /// Runs workspace discovery, root-marker probing, and server handshake off the UI thread.
+    fn spawn_concurrent_launch(&mut self, identity: LaunchIdentity) {
         let wake = self.wake.clone();
         let (sender, receiver) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let worker_identity = identity.clone();
-        let worker_key = target_key.clone();
+        let user_settings = self.lsp_auto.user_settings.clone();
+        let attempted_failed = self.lsp_auto.attempted_failed.clone();
+        let parked_keys = self.lsp_auto.pool.running_keys();
+        let active_key = self
+            .lsp_auto
+            .pool
+            .active_key()
+            .filter(|_| self.lsp.is_external_running())
+            .cloned();
         let spawned = std::thread::Builder::new()
             .name("kode-lsp-start".to_owned())
             .spawn(move || {
-                let outcome = start_resolved_server(
-                    &server,
-                    &worker_identity.workspace_root,
-                    Some(&worker_identity.doc_path),
-                    &worker_identity.language,
+                let outcome = discover_and_start_worker(
+                    &worker_identity,
+                    &user_settings,
+                    &attempted_failed,
+                    &parked_keys,
+                    active_key.as_ref(),
                     &worker_cancelled,
                 );
                 let _ = sender.send(LaunchResult {
                     identity: worker_identity,
-                    pool_key: Some(worker_key),
                     outcome,
                 });
                 if let Some(wake) = wake {
@@ -305,7 +318,7 @@ impl KodeWorkbench {
                 });
             }
             Err(error) => {
-                self.lsp_auto.attempted_failed.insert(target_key);
+                self.lsp_auto.last_failed_identities.insert(identity);
                 self.push_service_error(format!("LSP worker could not start: {error}"));
             }
         }
@@ -365,34 +378,66 @@ impl KodeWorkbench {
             || self.lsp_identity().as_ref() != Some(&result.identity)
         {
             if self.lsp_auto.enabled
-                && let (Ok(Some(integration)), Some(key)) = (result.outcome, result.pool_key)
+                && let LaunchOutcome::Started {
+                    pool_key,
+                    outcome: Ok(Some(integration)),
+                } = result.outcome
             {
-                self.lsp_auto.pool.insert_parked(key, integration);
+                self.lsp_auto.pool.insert_parked(pool_key, *integration);
             }
             self.request_lsp_auto_start();
             return false;
         }
         match result.outcome {
-            Ok(Some(mut integration)) => {
-                if let Some(wake) = self.wake.clone() {
-                    integration.set_wake_handle(wake);
-                }
-                let previous = std::mem::replace(&mut self.lsp, integration);
-                self.lsp_auto.pool.park_if_running(previous);
-                self.lsp_auto.pool.set_active_key(result.pool_key);
-                self.lsp_auto.crash_attempts = 0;
-                self.lsp_auto.retry_at = None;
-                self.sync_active_doc_to_lsp();
-            }
-            Ok(None) => {
+            LaunchOutcome::MissingServer => {
+                self.lsp_auto
+                    .attempted_missing
+                    .insert((result.identity.workspace_root, result.identity.language.clone()));
                 self.lsp.note_missing(&result.identity.language);
             }
-            Err(error) => {
-                if let Some(key) = result.pool_key {
-                    self.lsp_auto.attempted_failed.insert(key);
+            LaunchOutcome::AlreadyActive(key) => {
+                self.lsp_auto.identity_to_key.insert(result.identity, key);
+                return false;
+            }
+            LaunchOutcome::SkippedFailed(key) => {
+                self.lsp_auto.last_failed_identities.insert(result.identity.clone());
+                self.lsp_auto.identity_to_key.insert(result.identity, key);
+                return false;
+            }
+            LaunchOutcome::UseParked(key) => {
+                self.lsp_auto.identity_to_key.insert(result.identity, key.clone());
+                if self.lsp_auto.pool.has_running(&key) {
+                    self.switch_to_pooled_server(&key);
+                } else {
+                    self.request_lsp_auto_start();
                 }
-                self.lsp.note_failure(&result.identity.language, &error);
-                self.push_service_error(error);
+            }
+            LaunchOutcome::Started { pool_key, outcome } => {
+                self.lsp_auto
+                    .identity_to_key
+                    .insert(result.identity.clone(), pool_key.clone());
+                match outcome {
+                    Ok(Some(mut integration)) => {
+                        if let Some(wake) = self.wake.clone() {
+                            integration.set_wake_handle(wake);
+                        }
+                        let previous = std::mem::replace(&mut self.lsp, *integration);
+                        self.lsp_auto.pool.park_if_running(previous);
+                        self.lsp_auto.pool.set_active_key(Some(pool_key));
+                        self.lsp_auto.crash_attempts = 0;
+                        self.lsp_auto.retry_at = None;
+                        self.sync_active_doc_to_lsp();
+                    }
+                    Ok(None) => {
+                        self.lsp.note_missing(&result.identity.language);
+                    }
+                    Err(error) => {
+                        self.lsp_auto.attempted_failed.insert(pool_key);
+                        self.lsp_auto.last_failed_identities.insert(result.identity.clone());
+                        self.lsp.note_failure(&result.identity.language, &error);
+                        self.push_service_error(error);
+                    }
+                }
             }
         }
         true
@@ -416,51 +461,7 @@ impl KodeWorkbench {
     pub(crate) fn parked_lsp_server_count(&self) -> usize {
         self.lsp_auto.pool.parked_len()
     }
-}
 
-/// Starts an already-discovered server rooted from `active_doc_path`'s manifest markers.
-fn start_resolved_server(
-    server: &kode_lsp::DiscoveredServer,
-    workspace_root: &Path,
-    active_doc_path: Option<&Path>,
-    language: &str,
-    cancelled: &AtomicBool,
-) -> Result<Option<LspIntegration>, String> {
-    if cancelled.load(Ordering::Acquire) {
-        return Ok(None);
-    }
-    let mut integration = LspIntegration::new()?;
-    integration.set_language(language);
-    integration.start_external_server_in_dir_with_markers_for_doc(
-        &server.resolved_path.to_string_lossy(),
-        &server.args,
-        &server.root_markers,
-        Some(workspace_root),
-        active_doc_path,
-    )?;
-    if cancelled.load(Ordering::Acquire) {
-        integration.stop_external_server();
-        return Ok(None);
-    }
-    integration.status = LspServerStatus::Running(server.server_name.clone());
-    Ok(Some(integration))
-}
-
-/// Resolves and launches a matching server for tests without using a shell.
-#[cfg(test)]
-fn launch_for_language(
-    root: &Path,
-    language: &str,
-    user_source: &str,
-    cancelled: &AtomicBool,
-) -> Result<Option<LspIntegration>, String> {
-    let Some(server) = resolve_language_server(root, language, user_source) else {
-        return Ok(None);
-    };
-    start_resolved_server(&server, root, None, language, cancelled)
-}
-
-impl KodeWorkbench {
     /// Returns negotiated `(completion_triggers, signature_triggers)` for the active LSP server.
     #[must_use]
     pub(crate) fn lsp_server_triggers(&self) -> (Vec<char>, Vec<char>) {

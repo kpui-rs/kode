@@ -119,6 +119,7 @@ pub fn discover_lsp_servers_in_path_with_pathext(
 ) -> Vec<DiscoveredServer> {
     let mut results = Vec::new();
     let mut seen_names = BTreeSet::new();
+    let path_index = PathIndex::build(path_var, pathext_var);
 
     // Custom config entries take priority so users can pin a specific binary path.
     for cfg in custom_servers {
@@ -127,7 +128,7 @@ pub fn discover_lsp_servers_in_path_with_pathext(
         if name.is_empty() || exe.is_empty() {
             continue;
         }
-        if let Some(resolved) = resolve_executable(exe, path_var, pathext_var) {
+        if let Some(resolved) = path_index.resolve(exe) {
             seen_names.insert(name.to_owned());
             results.push(DiscoveredServer {
                 server_name: name.to_owned(),
@@ -141,7 +142,7 @@ pub fn discover_lsp_servers_in_path_with_pathext(
     }
 
     if !seen_names.contains("rust-analyzer")
-        && let Some(resolved) = resolve_executable("rust-analyzer", path_var, pathext_var)
+        && let Some(resolved) = path_index.resolve("rust-analyzer")
     {
         results.push(DiscoveredServer {
             server_name: "rust-analyzer".to_owned(),
@@ -160,7 +161,7 @@ pub fn discover_lsp_servers_in_path_with_pathext(
             continue;
         }
         for executable in spec.executables {
-            if let Some(resolved) = resolve_executable(executable, path_var, pathext_var) {
+            if let Some(resolved) = path_index.resolve(executable) {
                 seen_names.insert(spec.server_name.to_owned());
                 results.push(DiscoveredServer {
                     server_name: spec.server_name.to_owned(),
