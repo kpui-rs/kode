@@ -27,40 +27,37 @@ pub(super) fn emit_font_size_field(
     } else {
         format!("{} px", view.font_size)
     };
-    writer.container(node, context.styles.shell.settings.grid_col, |writer| {
-        writer.container(
-            node.child(1),
-            context.styles.shell.settings.grid_row,
-            |writer| {
-                text_button(
-                    writer,
-                    node.child(1).child(1),
-                    context.styles.shell.settings.segment_btn,
-                    "-",
-                    context.styles.text.body,
-                    command_action(context, Command::SettingsFontSizeDec),
-                );
-                let field = node.child(1).child(2);
-                let field_style = if editing {
-                    context.styles.shell.settings.search_box_active
-                } else {
-                    context.styles.shell.settings.search_box
-                };
-                writer.begin_container(field, field_style);
-                writer.on_click(super::route(context, actions::FOCUS_FONT_SIZE));
-                writer.a11y(SemanticRole::TextBox, &tr("common-settings-fontsize-title"));
-                writer.text_styled(field.child(1), context.styles.text.body, &value);
-                writer.end();
-                text_button(
-                    writer,
-                    node.child(1).child(3),
-                    context.styles.shell.settings.segment_btn,
-                    "+",
-                    context.styles.text.body,
-                    command_action(context, Command::SettingsFontSizeInc),
-                );
-            },
-        );
+    writer.container(node, context.styles.shell.settings.control_col, |writer| {
+        let stepper = &context.styles.shell.settings.stepper;
+        writer.container(node.child(1), stepper.row, |writer| {
+            text_button(
+                writer,
+                node.child(1).child(1),
+                stepper.btn,
+                "-",
+                context.styles.text.body,
+                command_action(context, Command::SettingsFontSizeDec),
+            );
+            let field = node.child(1).child(2);
+            let field_style = if editing {
+                stepper.input_active
+            } else {
+                stepper.input
+            };
+            writer.begin_container(field, field_style);
+            writer.on_click(super::route(context, actions::FOCUS_FONT_SIZE));
+            writer.a11y(SemanticRole::TextBox, &tr("common-settings-fontsize-title"));
+            writer.text_styled(field.child(1), context.styles.text.body, &value);
+            writer.end();
+            text_button(
+                writer,
+                node.child(1).child(3),
+                stepper.btn,
+                "+",
+                context.styles.text.body,
+                command_action(context, Command::SettingsFontSizeInc),
+            );
+        });
         if settings.font_size_show_range {
             let range = format!(
                 "{}\u{2013}{} px",

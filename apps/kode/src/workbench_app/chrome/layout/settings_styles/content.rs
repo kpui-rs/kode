@@ -27,6 +27,7 @@ pub(super) struct ContentStyles {
     pub(super) setting_desc: StyleId,
     pub(super) grid_col: StyleId,
     pub(super) grid_row: StyleId,
+    pub(super) control_col: StyleId,
     pub(super) compact_btn: StyleId,
     pub(super) compact_btn_active: StyleId,
     pub(super) quota_row: StyleId,
@@ -71,6 +72,7 @@ pub(super) fn register_content_for_metrics(
     )?;
     let (setting_row, setting_text_col, grid_col, grid_row, quota_row) =
         register_row_containers(setup, colors, metrics)?;
+    let control_col = register_control_col(setup, colors, metrics)?;
     let desc_px = if metrics.ui_font_px == 13 { fs.sm() } else { Px((f32::from(metrics.ui_font_px) - 1.0).max(10.0)) };
     let setting_desc = intern(
         setup,
@@ -100,6 +102,7 @@ pub(super) fn register_content_for_metrics(
         setting_desc,
         grid_col,
         grid_row,
+        control_col,
         compact_btn,
         compact_btn_active,
         quota_row,
@@ -230,6 +233,35 @@ fn register_row_containers(
         label_px,
     )?;
     Ok((setting_row, setting_text_col, grid_col, grid_row, quota_row))
+}
+
+/// Registers a right-aligned shrink-to-fit column for trailing Settings controls.
+fn register_control_col(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    metrics: tokens::UiScaleMetrics,
+) -> Result<StyleId, RegisterError> {
+    let sp = tokens::spacing();
+    let fs = tokens::font_scale();
+    let label_px = if metrics.ui_font_px == 13 {
+        fs.sm()
+    } else {
+        Px(f32::from(metrics.ui_font_px))
+    };
+    clipped_box(
+        setup,
+        column(
+            Sizing::FitContent,
+            Sizing::FitContent,
+            no_padding(),
+            AlignItems::End,
+        )
+        .with_gap(sp.s6())
+        .with_overflow(OverflowAxes::all(Overflow::Clip)),
+        Color::TRANSPARENT,
+        colors.text_body,
+        label_px,
+    )
 }
 
 /// Builds a clipped flexible button style for header actions and compact bars.

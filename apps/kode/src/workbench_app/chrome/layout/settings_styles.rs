@@ -8,9 +8,15 @@ mod content;
 mod dropdown;
 mod frame;
 mod scroll;
+mod stepper;
 mod switches;
 
 pub(crate) use self::dropdown::DropdownStyles;
+pub(crate) use self::stepper::StepperStyles;
+#[cfg(test)]
+pub(crate) use self::stepper::{
+    STEPPER_BTN_WIDTH_PX, STEPPER_GAP_PX, STEPPER_INPUT_WIDTH_PX,
+};
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
@@ -87,6 +93,7 @@ pub(crate) struct SettingsStyles {
     pub(crate) setting_desc: StyleId,
     pub(crate) grid_col: StyleId,
     pub(crate) grid_row: StyleId,
+    pub(crate) control_col: StyleId,
     pub(crate) compact_btn: StyleId,
     pub(crate) compact_btn_active: StyleId,
     pub(crate) switch_track_off: StyleId,
@@ -95,6 +102,7 @@ pub(crate) struct SettingsStyles {
     pub(crate) segmented_group: StyleId,
     pub(crate) quota_row: StyleId,
     pub(crate) dropdown: DropdownStyles,
+    pub(crate) stepper: StepperStyles,
 }
 
 struct SidebarStyles {
@@ -133,6 +141,7 @@ pub(crate) fn register_for_ui_font(
     let (switch_track_off, switch_track_on, switch_knob, segmented_group) =
         register_controls(setup, colors)?;
     let dropdown = dropdown::register_for_metrics(setup, colors, metrics)?;
+    let stepper = stepper::register_for_metrics(setup, colors, metrics)?;
     Ok(SettingsStyles {
         dialog: shell.dialog,
         right_pane: shell.right_pane,
@@ -183,6 +192,7 @@ pub(crate) fn register_for_ui_font(
         setting_desc: body.setting_desc,
         grid_col: body.grid_col,
         grid_row: body.grid_row,
+        control_col: body.control_col,
         compact_btn: body.compact_btn,
         compact_btn_active: body.compact_btn_active,
         switch_track_off,
@@ -191,6 +201,7 @@ pub(crate) fn register_for_ui_font(
         segmented_group,
         quota_row: body.quota_row,
         dropdown,
+        stepper,
     })
 }
 
