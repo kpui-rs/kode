@@ -13,7 +13,7 @@ use crate::workbench_app::messages::{Command, G3Command};
 
 use super::super::super::common::RenderContext;
 
-/// Emits the IDEA-style branch filter row with an inline Fetch icon button.
+/// Emits the IDEA-style branch filter row with inline Fetch and Settings icon buttons.
 pub(super) fn emit_filter_input(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -22,6 +22,7 @@ pub(super) fn emit_filter_input(
     let a11y_lbl = tr("git-branch-filter-a11y");
     let placeholder = tr("git-branch-filter-placeholder");
     let fetch_lbl = tr("git-branch-fetch");
+    let settings_lbl = tr("topbar-a11y-settings");
     let busy = context.shell.branch_flow.is_busy();
     writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
         writer.begin_container(node.child(1), context.styles.shell.dock.input);
@@ -56,7 +57,42 @@ pub(super) fn emit_filter_input(
             fetch_action,
             (SemanticRole::Button, &fetch_lbl),
         );
+        crate::workbench_app::emit::common::icon_source_button_a11y(
+            writer,
+            node.child(5),
+            context.styles.shell.controls.icon_button,
+            KodeIcon::Settings.source(),
+            context.styles.text.muted,
+            command_action(context, Command::ToggleSettings),
+            (SemanticRole::Button, &settings_lbl),
+        );
     });
+}
+
+/// Builds the IDEA-style branch popup quick-action rows (Group 1 + Group 2).
+fn quick_action_rows(
+    context: &RenderContext<'_>,
+) -> [(KodeIcon, String, &'static str, kpui::prelude::BoundAction, bool); 5] {
+    let busy = context.shell.branch_flow.is_busy();
+    let noop = command_action(context, Command::Noop);
+    let act = |cmd| if busy { noop } else { command_action(context, cmd) };
+    let update_lbl = if context.shell.w6.branch_alt_held {
+        tr("git-branch-pull-rebase")
+    } else {
+        tr("git-branch-action-update")
+    };
+    let checkout_tag = if busy {
+        noop
+    } else {
+        context.routes.extra_w9.branch_checkout_tag.bind(0)
+    };
+    [
+        (KodeIcon::GitPull, update_lbl, "Ctrl+T", act(Command::UpdateProject), false),
+        (KodeIcon::GitCommit, tr("git-branch-action-commit"), "Ctrl+K", act(Command::OpenCommit), false),
+        (KodeIcon::GitPush, tr("git-branch-action-push"), "Ctrl+Shift+K", act(Command::PushCurrentBranch), false),
+        (KodeIcon::Plus, tr("git-branch-action-new"), "Ctrl+Alt+N", act(Command::ToggleNewBranchInput), true),
+        (KodeIcon::Tag, "Checkout Tag or Revision…".to_owned(), "", checkout_tag, false), // I18N-ALLOW: pending shared FTL key
+    ]
 }
 
 /// Emits the IDEA-style vertical Git actions and filters them with the branch search query.
@@ -65,53 +101,10 @@ pub(super) fn emit_quick_actions(
     context: &RenderContext<'_>,
     node: NodeKey,
 ) {
-    let actions = [
-        (
-            KodeIcon::GitPull,
-            "git-branch-action-update",
-            "Ctrl+T",
-            Command::UpdateProject,
-            false,
-        ),
-        (
-            KodeIcon::GitCommit,
-            "git-branch-action-commit",
-            "Ctrl+K",
-            Command::OpenCommit,
-            false,
-        ),
-        (
-            KodeIcon::GitPush,
-            "git-branch-action-push",
-            "Ctrl+Shift+K",
-            Command::PushCurrentBranch,
-            false,
-        ),
-        (
-            KodeIcon::Plus,
-            "git-branch-action-new",
-            "Ctrl+Alt+N",
-            Command::ToggleNewBranchInput,
-            true,
-        ),
-        (
-            KodeIcon::GitCommit,
-            "git-branch-action-log",
-            "Alt+9",
-            Command::OpenGitLog,
-            false,
-        ),
-    ];
-    let busy = context.shell.branch_flow.is_busy();
     let mut emitted = 0_u64;
-    for (index, (icon, label_key, shortcut, command, separator_before)) in
-        actions.into_iter().enumerate()
+    for (index, (icon, label, shortcut, bound, separator_before)) in
+        quick_action_rows(context).into_iter().enumerate()
     {
-        let label = if index == 0 && context.shell.w6.branch_alt_held {
-            tr("git-branch-pull-rebase")
-        } else {
-            tr(label_key)
-        };
         if !branch_action_matches(&context.shell.branch_filter, &label, shortcut) {
             continue;
         }
@@ -119,18 +112,15 @@ pub(super) fn emit_quick_actions(
         if separator_before && emitted > 0 {
             emit_separator(writer, context, row.child(10));
         }
-        let bound = if busy {
-            command_action(context, Command::Noop)
-        } else {
-            command_action(context, command)
-        };
         writer.begin_container(row, context.styles.shell.controls.menu_item);
         writer.on_click(bound);
         writer.a11y(SemanticRole::MenuItem, &label);
         writer.icon_source(row.child(1), icon.source(), context.styles.text.muted);
         writer.text_styled(row.child(2), context.styles.text.body, &label);
-        spacer(writer, context, row.child(3));
-        writer.text_static(row.child(4), context.styles.text.dim, shortcut);
+        if !shortcut.is_empty() {
+            spacer(writer, context, row.child(3));
+            writer.text_static(row.child(4), context.styles.text.dim, shortcut);
+        }
         writer.end();
         emitted = emitted.saturating_add(1);
     }

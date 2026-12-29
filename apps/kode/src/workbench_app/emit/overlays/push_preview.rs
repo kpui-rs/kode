@@ -45,7 +45,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             .bind(CommitE2Msg::ClosePushPreview.encode()),
     );
     let card = root.child(1);
-    writer.begin_container(card, context.styles.shell.dock.commit_footer);
+    writer.begin_container(card, context.styles.shell.controls.dialog);
     if let Some(ov) = layout_override_fixed_w(width) {
         writer.set_layout_override(ov);
     }

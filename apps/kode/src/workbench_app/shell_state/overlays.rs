@@ -103,6 +103,7 @@ pub(crate) struct Wave6ShellState {
     pub(crate) lsp_picker_scroll: usize,
     pub(crate) branch_alt_held: bool,
     pub(crate) branch_remote_collapsed: bool,
+    pub(crate) branch_menu_ref: Option<String>,
     pub(crate) branch_prefs: kode_git::BranchPrefs,
     pub(crate) telemetry: crate::workbench_app::telemetry::KodeTelemetryHub,
     pub(crate) double_shift: crate::workbench_app::picker::double_shift::DoubleShiftDetector,
@@ -149,6 +150,7 @@ impl Wave6ShellState {
     )]
     pub(crate) fn close_branch_popup(&mut self) {
         self.branch_popup_scroll = 0;
+        self.branch_menu_ref = None;
     }
 
     /// Resets project popup paging when its overlay closes.

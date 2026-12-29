@@ -1,7 +1,7 @@
 // @author kongweiguang
 
-//! Compact 40px topbar with a 28px menu slot, measured project/branch pills,
-//! optional Git quick actions, 28px search/settings hits, 16px icon glyphs, and 40x40 caption controls.
+//! Compact 40px IDEA topbar with a 28px menu slot, measured project/branch pills,
+//! 28px search/settings hits, 16px icon glyphs, and 40x40 caption controls.
 
 #[path = "topbar_layout.rs"]
 mod topbar_layout;
@@ -29,40 +29,23 @@ use crate::workbench_app::messages::{Command, WindowAction};
 /// arbitrary project names without duplicating width arithmetic.
 #[must_use]
 pub(crate) fn branch_pill_trigger_rect(context: &RenderContext<'_>) -> (f32, f32) {
-    let branch_trimmed = context.view.branch.trim();
-    let has_branch = !branch_trimmed.is_empty();
-    let has_git_repo = has_branch && branch_trimmed != "No repository";
     let branch = branch_display_label(&context.view.branch);
     let aux = branch_aux_label(&context.view.branches, context.view.repo_op_state);
-    let plan = plan_pills(
-        context.viewport.width.0,
-        &context.view.title,
-        &branch,
-        &aux,
-        has_git_repo,
-    );
+    let plan = plan_pills(context.viewport.width.0, &context.view.title, &branch, &aux);
     let gap = crate::workbench_app::chrome::tokens::spacing().s4().0;
     let x = crate::workbench_app::geometry::STRIPE_W + gap + plan.project_width + gap;
     (x, plan.branch_width)
 }
 
-/// Emits the leading and trailing v5 topbar groups (no theme toggle button in top bar).
+/// Emits the leading and trailing IDEA topbar groups (menu, project, branch | search, settings, captions).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
-    let branch_trimmed = context.view.branch.trim();
-    let has_branch = !branch_trimmed.is_empty();
-    let has_git_repo = has_branch && branch_trimmed != "No repository";
+    let has_branch = !context.view.branch.trim().is_empty();
     let pill_plan = (!context.shell.menu_bar.expanded).then(|| {
         let branch = branch_display_label(&context.view.branch);
         let aux = branch_aux_label(&context.view.branches, context.view.repo_op_state);
         (
-            plan_pills(
-                context.viewport.width.0,
-                &context.view.title,
-                &branch,
-                &aux,
-                has_git_repo,
-            ),
+            plan_pills(context.viewport.width.0, &context.view.title, &branch, &aux),
             aux,
         )
     });
@@ -95,9 +78,6 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     emit_project_pill(writer, context, plan);
                     if plan.show_branch && has_branch {
                         emit_branch_pill(writer, context, plan, aux);
-                        if plan.show_git_actions {
-                            emit_git_quick_actions(writer, context);
-                        }
                     }
                 }
             },
@@ -116,47 +96,6 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         emit_trailing_controls(writer, context);
     }
     writer.end();
-}
-
-/// Emits the IDEA-style divider and three VCS quick actions directly after the Branch pill.
-fn emit_git_quick_actions(writer: &mut SlotWriter, context: &RenderContext<'_>) {
-    let styles = &context.styles.shell;
-    writer.container(
-        key("kode/topbar/git-divider"),
-        styles.frame.topbar_divider,
-        |_| {},
-    );
-    for (node_key, icon, command, label_key) in [
-        (
-            "kode/topbar/git-update",
-            KodeIcon::GitPull,
-            Command::UpdateProject,
-            "topbar-a11y-git-update",
-        ),
-        (
-            "kode/topbar/git-commit",
-            KodeIcon::GitCommit,
-            Command::OpenCommit,
-            "topbar-a11y-git-commit",
-        ),
-        (
-            "kode/topbar/git-push",
-            KodeIcon::GitPush,
-            Command::PushCurrentBranch,
-            "topbar-a11y-git-push",
-        ),
-    ] {
-        let label = tr(label_key);
-        topbar_icon_button(
-            writer,
-            key(node_key),
-            styles.controls.icon_button,
-            icon,
-            context.styles.text.inherit,
-            command_action(context, command),
-            (SemanticRole::Button, &label),
-        );
-    }
 }
 
 /// Emits trailing Search/Settings (28x28, 4px gap), 8px spacer, and flush 40x40 caption controls.

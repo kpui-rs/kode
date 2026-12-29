@@ -128,12 +128,12 @@ impl TabContextMenuAction {
             Self::CloseToLeft => KodeIcon::ArrowLeft.source(),
             Self::CloseSaved => KodeIcon::File.source(),
             Self::CloseAll => KodeIcon::Trash.source(),
-            Self::TogglePin => KodeIcon::Tag.source(),
-            Self::Rename => KodeIcon::Code.source(),
+            Self::TogglePin => KodeIcon::Pin.source(),
+            Self::Rename => KodeIcon::Rename.source(),
             Self::OpenInSecondarySplit => KodeIcon::DiffSideBySide.source(),
             Self::SplitDown => KodeIcon::DiffTopBottom.source(),
             Self::MoveToNewWindow => KodeIcon::Project.source(),
-            Self::CopyPath | Self::CopyRelativePath => KodeIcon::File.source(),
+            Self::CopyPath | Self::CopyRelativePath => KodeIcon::CopyPath.source(),
             Self::RevealInExplorer => KodeIcon::FolderOpen.source(),
         }
     }

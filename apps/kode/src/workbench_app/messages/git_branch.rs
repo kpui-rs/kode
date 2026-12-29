@@ -36,6 +36,7 @@ pub(super) fn reduce_branch_merge(state: &mut WorkbenchState, ref_id: u64) -> Re
         ),
     };
     let _ = reduce::with_controller(state, |c| c.git_log_mut().refresh());
+    state.shell.w6.branch_menu_ref = None;
     state.shell.notice = Some(notice);
     Ok(())
 }
@@ -67,6 +68,7 @@ pub(super) fn reduce_branch_delete(
     }
     let name = reduce::controller_mut(state)?.delete_branch_checked(&full_ref, force)?;
     let _ = reduce::with_controller(state, |c| c.git_log_mut().refresh());
+    state.shell.w6.branch_menu_ref = None;
     state.shell.notice = Some(if force {
         tr_args("git-branch-deleted-force", &[("name", ArgValue::Str(&name))])
     } else {
@@ -140,6 +142,7 @@ pub(super) fn reduce_branch_rebase(state: &mut WorkbenchState, ref_id: u64) -> R
         return Err(format!("Cannot rebase '{current}' onto itself")); // I18N-ALLOW: pending Gate 4 shared FTL key
     }
     let outcome = kode_git::rebase_branch_onto(&repo, &target).map_err(|err| err.to_string())?;
+    state.shell.w6.branch_menu_ref = None;
     state.shell.close_popup();
     match outcome {
         kode_git::RebaseOntoOutcome::UpToDate => {
@@ -171,6 +174,43 @@ pub(super) fn reduce_branch_rebase(state: &mut WorkbenchState, ref_id: u64) -> R
             ));
         }
     }
+    Ok(())
+}
+
+/// Toggles the expanded IDEA-style submenu for one branch row inside the Branch popup.
+pub(super) fn reduce_branch_toggle_menu(state: &mut WorkbenchState, ref_id: u64) {
+    let Some(full_ref) = lookup_interned(state, ref_id) else {
+        return;
+    };
+    if state.shell.w6.branch_menu_ref.as_deref() == Some(full_ref.as_str()) {
+        state.shell.w6.branch_menu_ref = None;
+    } else {
+        state.shell.w6.branch_menu_ref = Some(full_ref);
+    }
+}
+
+/// Checks out a tag/revision entered in the Branch filter, or focuses the filter for input.
+pub(super) fn reduce_branch_checkout_tag(state: &mut WorkbenchState) -> Result<(), String> {
+    let query = state.shell.branch_filter.trim().to_owned();
+    if query.is_empty() {
+        state.shell.new_branch_open = false;
+        state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::BranchFilter;
+        state.shell.notice = Some("Type a tag, branch, or commit OID in the search box".to_owned()); // I18N-ALLOW: pending shared FTL key
+        return Ok(());
+    }
+    let root = reduce::controller_mut(state)?.workspace_root_str();
+    let repo =
+        kode_git::GitCliRepo::open(std::path::Path::new(&root)).map_err(|err| err.to_string())?;
+    kode_git::commit_flow::checkout_branch(&repo, &query)
+        .map_err(|err| format!("checkout failed: {err}"))?;
+    let mut c = reduce::controller_mut(state)?;
+    c.refresh_git_state();
+    let _ = c.git_log_mut().refresh();
+    drop(c);
+    state.shell.w6.branch_menu_ref = None;
+    state.shell.branch_filter.clear();
+    state.shell.close_popup();
+    state.shell.notice = Some(format!("Checked out {query}")); // I18N-ALLOW: pending shared FTL key
     Ok(())
 }
 

@@ -23,6 +23,22 @@ pub(super) fn apply_fixed_h(writer: &mut SlotWriter, height_px: f32) {
     }
 }
 
+/// Applies an in-flow fixed width override so measured labels never spill into siblings.
+pub(super) fn apply_fixed_w(writer: &mut SlotWriter, width_px: f32) {
+    if let Ok(ov) =
+        LayoutOverride::new_checked(width_px, 0.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_W)
+    {
+        writer.set_layout_override(ov);
+    }
+}
+
+/// Computes the horizontal pixel width needed for a scope pill or footer button label.
+pub(super) fn measured_pill_width(label: &str, pad_total_px: f32, min_px: f32) -> f32 {
+    let font_px = crate::workbench_app::chrome::tokens::font_scale().sm().0;
+    let text_w = crate::workbench_app::font_metrics::text_width_px(label, font_px);
+    (text_w + pad_total_px).ceil().max(min_px)
+}
+
 /// Emits the 4-way scope pill bar (`Project` / `Directory` / `Open Files` / `Current File`).
 pub(super) fn emit_scope_pills(
     writer: &mut SlotWriter,
@@ -44,14 +60,16 @@ pub(super) fn emit_scope_pills(
             } else {
                 context.styles.text.muted
             };
+            let label = scope.label();
+            let width = measured_pill_width(label, 18.0, 48.0);
             let pill_node = node.child(idx as u64);
+            sw.begin_container(pill_node, style);
+            apply_fixed_w(sw, width);
             if let Some(action) = scope_actions[idx] {
-                text_button(sw, pill_node, style, scope.label(), fg, action);
-            } else {
-                sw.container(pill_node, style, |pw| {
-                    pw.text_static(pill_node.child(1), fg, scope.label());
-                });
+                sw.on_click(action);
             }
+            sw.text_static(pill_node.child(1), fg, label);
+            sw.end();
         }
     });
 }
@@ -254,5 +272,73 @@ fn emit_editable_text(
         }
     } else {
         writer.text_styled(node, context.styles.text.body, active_text);
+    }
+}
+
+/// Emits a footer button sized to its measured label width so long strings never overlap.
+pub(super) fn emit_measured_btn(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    controls: &crate::workbench_app::chrome::layout::ControlStyles,
+    label_key: &str,
+    fg: kpui::prelude::StyleId,
+    action: BoundAction,
+    primary: bool,
+) {
+    let label = crate::workbench_app::i18n::tr(label_key);
+    writer.begin_container(node, controls.button_for(&label, primary));
+    apply_fixed_w(writer, measured_pill_width(&label, 28.0, 68.0));
+    writer.on_click(action);
+    writer.text_styled(node.child(1), fg, &label);
+    writer.end();
+}
+
+/// Emits the primary `Replace All` footer button with a measured width override.
+pub(super) fn emit_footer_replace_button(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    can_replace: bool,
+    replace_all: Option<BoundAction>,
+) {
+    let controls = &context.styles.shell.controls;
+    if can_replace && let Some(act) = replace_all {
+        emit_measured_btn(
+            writer,
+            node,
+            controls,
+            "common-find-replace-all",
+            context.styles.text.white,
+            act,
+            true,
+        );
+    } else {
+        let label = crate::workbench_app::i18n::tr("common-find-replace-all");
+        writer.begin_container(node, controls.button_for(&label, false));
+        apply_fixed_w(writer, measured_pill_width(&label, 28.0, 68.0));
+        writer.text_styled(node.child(1), context.styles.text.dim, &label);
+        writer.end();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scope_pills_and_footer_buttons_get_non_overlapping_measured_widths() {
+        let project = measured_pill_width("Project", 18.0, 48.0);
+        let directory = measured_pill_width("Directory", 18.0, 48.0);
+        let open_files = measured_pill_width("Open Files", 18.0, 48.0);
+        let current = measured_pill_width("Current File", 18.0, 48.0);
+        assert!(project >= 48.0 && directory > project && current > project);
+        assert!(open_files + directory + project + current + 12.0 < 460.0);
+
+        let dock_btn = measured_pill_width("Open in Find Window", 28.0, 68.0);
+        let tab_btn = measured_pill_width("Open in Editor Tab", 28.0, 68.0);
+        let close_btn = measured_pill_width("Close", 28.0, 68.0);
+        assert!(dock_btn > 118.0, "must exceed 118px button tier cap: {dock_btn}");
+        assert!(tab_btn > 118.0, "must exceed 118px button tier cap: {tab_btn}");
+        assert!(dock_btn + tab_btn + close_btn + 16.0 < 600.0);
     }
 }

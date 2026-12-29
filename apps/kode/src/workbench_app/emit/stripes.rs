@@ -6,6 +6,7 @@ use crate::icons::KodeIcon;
 use kpui::prelude::{SemanticRole, SlotWriter};
 
 use super::common::{RenderContext, icon_button_a11y, key, panel_action};
+use crate::workbench_app::chrome::tokens::TAB_DIRTY_DOT_PX;
 use crate::workbench_app::geometry::{PANEL_GAP, STATUS_HEIGHT, STRIPE_BTN, TOP_BAR};
 use crate::workbench_app::shell_state::{PanelId, StripeZone};
 
@@ -81,12 +82,20 @@ fn emit_zone(writer: &mut SlotWriter, context: &RenderContext<'_>, zone: StripeZ
                 writer.a11y(SemanticRole::ToggleButton, &panel_label);
                 writer.icon_source(btn_key.child(1), panel.icon_source(), icon_style);
                 if panel_has_status_dot(context, panel) {
-                    // Subtle dot only; never a number badge covering the icon.
-                    writer.container(
+                    // Overlay the status dot at top-right so it never shifts the centered icon.
+                    writer.begin_container(
                         btn_key.child(2),
                         context.styles.shell.editor.tab_dirty_dot,
-                        |_writer| {},
                     );
+                    let dot_x = (STRIPE_BTN - TAB_DIRTY_DOT_PX - 3.0).max(0.0);
+                    let _ = kpui::kit::Anchored::apply_box(
+                        writer,
+                        dot_x,
+                        3.0,
+                        TAB_DIRTY_DOT_PX,
+                        TAB_DIRTY_DOT_PX,
+                    );
+                    writer.end();
                 }
                 writer.end();
             }
