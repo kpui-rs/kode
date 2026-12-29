@@ -79,6 +79,9 @@ impl TerminalSlot {
         }
 
         self.manager.finish_drain(false);
+        if changed {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+        }
         changed
     }
 

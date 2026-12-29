@@ -2,7 +2,20 @@
 
 //! Redacted semantic snapshots and bounded v7 presentation projections.
 
+mod region_versions;
+mod regions;
+
+pub(crate) use self::region_versions::{
+    BottomPanelVersion, EditorAreaVersion, LeftPanelVersion, OverlayVersion, RegionVersions,
+    RightPanelVersion, StatusVersion, TopbarVersion,
+};
+pub(crate) use self::regions::{
+    BottomPanelView, DockedToolView, EditorAreaView, LeftPanelView, OverlayView, RegionalViews,
+    RightPanelView, StatusView, TopbarView,
+};
+
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use kode_buffer::{SavePhase, TextEncoding};
 use kode_core::services::{CloseNegotiationReport, ViewId};
@@ -114,7 +127,7 @@ pub(crate) struct SearchHitView {
     pub(crate) line: u64,
     pub(crate) column: u64,
     pub(crate) matched_text: String,
-    pub(crate) snippet: std::sync::Arc<str>,
+    pub(crate) snippet: Arc<str>,
     pub(crate) snippet_match_bytes: std::ops::Range<usize>,
 }
 
@@ -238,9 +251,9 @@ pub(crate) struct WorkbenchView {
     pub(crate) search: SearchView,
     pub(crate) outline: Vec<OutlineRow>,
     pub(crate) outline_total: usize,
-    pub(crate) commit_entries: Vec<ChangeTreeEntry>,
-    pub(crate) commit_folders: BTreeMap<String, FolderStateSummary>,
-    pub(crate) branches: BranchList,
+    pub(crate) commit_entries: Arc<[ChangeTreeEntry]>,
+    pub(crate) commit_folders: Arc<BTreeMap<String, FolderStateSummary>>,
+    pub(crate) branches: Arc<BranchList>,
     pub(crate) repo_op_state: RepoOpState,
     pub(crate) diagnostics: DiagnosticCounts,
     pub(crate) project_diagnostics: DiagnosticCounts,

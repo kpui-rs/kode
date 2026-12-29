@@ -10,7 +10,7 @@ use kpui::prelude::{BoundAction, NodeKey, Px, Size, SlotWriter, StyleId};
 
 use crate::workbench_app::chrome::ChromeStyles;
 use crate::workbench_app::messages::{Command, WorkbenchRoutes};
-use crate::workbench_app::model::WorkbenchView;
+use crate::workbench_app::model::{RegionalViews, WorkbenchView};
 use crate::workbench_app::shell_state::{DockArea, DrawerMode, PanelId, PathInterner, ShellState};
 
 /// Short-lived read-only emission inputs; no application declaration inherits these lifetimes.
@@ -20,6 +20,11 @@ pub(crate) struct RenderContext<'a> {
     pub(crate) editor_font_tier: &'a crate::workbench_app::chrome::EditorFontTier,
     pub(crate) routes: &'a WorkbenchRoutes,
     pub(crate) view: &'a WorkbenchView,
+    #[allow(
+        dead_code,
+        reason = "D6 reads context.regions directly across the seven independent ScopeId mounts"
+    )]
+    pub(crate) regions: &'a RegionalViews,
     pub(crate) shell: &'a ShellState,
     pub(crate) paths: &'a RefCell<PathInterner>,
     pub(crate) viewport: Size<Px>,

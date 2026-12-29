@@ -3,11 +3,9 @@
 
 //! Wheel routing for the topmost overlay so scroll never leaks to Editor or Explorer.
 
-use kpui::prelude::{Px, Size};
-
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::picker::PICKER_MAX_VISIBLE_ROWS;
-use crate::workbench_app::shell_state::{DrawerMode, PaneScrollOffsets};
+use crate::workbench_app::shell_state::PaneScrollOffsets;
 
 use super::resolve::TopmostOverlay;
 
@@ -193,13 +191,10 @@ fn scroll_project_popup(state: &mut WorkbenchState, step: i64) -> bool {
 
 /// Counts local and remote branches exactly as the Branch popup list projects them.
 fn branch_count(state: &WorkbenchState) -> usize {
-    state.controller.try_borrow().map_or(0, |c| {
-        let view = c.view_for_viewport(
-            Size::new(Px(state.shell.viewport_width), Px(state.shell.viewport_height)),
-            DrawerMode::Hidden,
-        );
-        view.branches.local().len() + view.branches.remote().len()
-    })
+    state
+        .controller
+        .try_borrow()
+        .map_or(0, |c| c.git_branch_count())
 }
 
 /// Scrolls one LSP picker/palette overlay and mirrors the offset into shared picker state.

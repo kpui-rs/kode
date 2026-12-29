@@ -97,3 +97,58 @@ pub(crate) struct GitLogViewData {
     pub(crate) load_more_failed: bool,
     pub(crate) collapsed_ref_groups: u8,
 }
+
+impl GitLogViewData {
+    /// Returns an empty placeholder used when a hidden/inactive dock skips Git Log projection.
+    pub(crate) fn empty() -> Self {
+        Self {
+            available: false,
+            loading: false,
+            refs: Vec::new(),
+            filter: GitLogFilter::default(),
+            commits: Vec::new(),
+            graph_rows: Vec::new(),
+            has_more: false,
+            max_lanes: 0,
+            graph_scroll_offset: 0,
+            details_scroll_offset: 0,
+            selected_handle: None,
+            selected_details: None,
+            tree_mode: true,
+            file_nodes: Vec::new(),
+            console_entries: Vec::new(),
+            repo_gen: 0,
+            virtual_uncommitted: None,
+            virtual_row_selected: false,
+            active_dropdown: GitLogFilterDropdown::None,
+            active_filter_count: 0,
+            filter_candidates: FilterCandidates::default(),
+            repo_op_state: RepoOpState::Normal,
+            repo_op_banner: None,
+            commit_menu: None,
+            destructive_guard: None,
+            placement: LogPlacement::BottomPanel,
+            hovered_edge: None,
+            overflow_ref_popover: None,
+            head_branch: None,
+            loading_more: false,
+            load_more_failed: false,
+            collapsed_ref_groups: 0,
+        }
+    }
+}
+
+impl super::GitLogController {
+    /// Returns monotonic version components `(repo_gen, filter_gen, diff_seq)` for cache fencing.
+    pub(crate) const fn version_stamp(&self) -> (u64, u64, u64) {
+        (self.w9.repo_gen, self.filter_generation, self.diff_snapshot_seq)
+    }
+
+    /// Returns whether any Git Log popup or dropdown overlay is currently open.
+    pub(crate) fn has_active_popup(&self) -> bool {
+        self.w9.active_dropdown != GitLogFilterDropdown::None
+            || self.w9.commit_menu.is_some()
+            || self.w9.destructive_guard.is_some()
+            || self.e4.overflow_ref_popover.is_some()
+    }
+}

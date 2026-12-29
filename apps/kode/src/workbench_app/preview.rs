@@ -135,10 +135,10 @@ impl PreviewRouter {
     pub(crate) fn open_markdown(&mut self, source: &str) -> Result<(), String> {
         let preview = parse_markdown(source).map_err(|e| preview_err("editor-err-md-preview-parse", e))?;
         let doc = build_rich_markdown(&preview);
-        self.handle.kind = ActivePreviewKind::Markdown;
+        self.handle.kind = ActivePreviewKind::Markdown; self.handle.bump_content_gen();
         self.handle.scroll_y = 0.0;
         self.handle.release_scroll_lock();
-        self.active = Some(PreviewContent::Markdown { doc: Box::new(doc) });
+        self.active = Some(PreviewContent::Markdown { doc: Box::new(doc) }); self.handle.bump_content_gen();
         Ok(())
     }
 
@@ -153,7 +153,7 @@ impl PreviewRouter {
         self.handle.kind = ActivePreviewKind::Csv;
         self.handle.csv_row_offset = 0;
         self.handle.csv_filter.clear();
-        self.active = Some(PreviewContent::Csv(view));
+        self.active = Some(PreviewContent::Csv(view)); self.handle.bump_content_gen();
         Ok(())
     }
 
@@ -170,7 +170,7 @@ impl PreviewRouter {
         self.handle.kind = ActivePreviewKind::Csv;
         self.handle.csv_row_offset = 0;
         self.handle.csv_filter.clear();
-        self.active = Some(PreviewContent::Csv(view));
+        self.active = Some(PreviewContent::Csv(view)); self.handle.bump_content_gen();
         Ok(())
     }
 
@@ -182,7 +182,7 @@ impl PreviewRouter {
             .map_err(|error| format!("hex preview source failed: {error}"))?;
         self.handle.kind = ActivePreviewKind::Hex;
         self.handle.hex_byte_offset = 0;
-        self.active = Some(PreviewContent::Hex(std::sync::Mutex::new(PagedHexCache::new(viewer))));
+        self.active = Some(PreviewContent::Hex(std::sync::Mutex::new(PagedHexCache::new(viewer)))); self.handle.bump_content_gen();
         Ok(())
     }
 
@@ -197,7 +197,7 @@ impl PreviewRouter {
             .map_err(|error| format!("hex preview source failed: {error}"))?;
         self.handle.kind = ActivePreviewKind::Hex;
         self.handle.hex_byte_offset = 0;
-        self.active = Some(PreviewContent::Hex(std::sync::Mutex::new(PagedHexCache::new(viewer))));
+        self.active = Some(PreviewContent::Hex(std::sync::Mutex::new(PagedHexCache::new(viewer)))); self.handle.bump_content_gen();
         Ok(())
     }
 
@@ -230,7 +230,7 @@ impl PreviewRouter {
             rgba_bytes_resident: premul.len(),
             ..ImageViewportState::default()
         };
-        self.handle.kind = ActivePreviewKind::Image;
+        self.handle.kind = ActivePreviewKind::Image; self.handle.bump_content_gen();
         self.active = Some(PreviewContent::Image {
             width: decoded.width,
             height: decoded.height,
@@ -276,7 +276,7 @@ impl PreviewRouter {
             }
         };
         let primitives = extract_svg_primitives(svg).unwrap_or_default();
-        self.handle.kind = ActivePreviewKind::Svg;
+        self.handle.kind = ActivePreviewKind::Svg; self.handle.bump_content_gen();
         self.active = Some(PreviewContent::Svg {
             validation,
             primitives,
@@ -287,7 +287,7 @@ impl PreviewRouter {
 
     /// Clears the active preview tab and drops resident bitmaps / LRU pages immediately.
     pub(crate) fn clear(&mut self) {
-        self.active = None; self.source_path = None;
+        self.active = None; self.source_path = None; self.handle.bump_content_gen();
     }
 
     /// Releases decoded RGBA bitmaps when an image tab is offscreen longer than `max_idle_frames`.
@@ -458,6 +458,8 @@ impl PreviewRouter {
         }
     }
 
+    /// Returns the monotonic generation bumped on preview content or scroll transitions.
+    pub(crate) const fn content_gen(&self) -> u64 { self.handle.content_gen }
     /// Returns the active tab's stable product label for chrome and semantic inspection.
     pub(crate) fn active_label(&self) -> &'static str {
         match self.active.as_ref() {

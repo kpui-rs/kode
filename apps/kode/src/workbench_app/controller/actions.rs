@@ -13,6 +13,12 @@ use kode_buffer::SaveOutcome;
 impl KodeWorkbench {
     /// Executes target-bound commands, cancelling only explicit dependents of failures.
     pub(crate) fn apply_queued_actions(&mut self) -> Result<(), String> {
+        self.apply_queued_actions_tracked().1
+    }
+
+    /// Executes target-bound commands and reports whether at least one queued action was drained.
+    pub(crate) fn apply_queued_actions_tracked(&mut self) -> (bool, Result<(), String>) {
+        let mut drained = false;
         let mut first_error = None;
         let mut cancelled = BTreeSet::new();
         loop {
@@ -23,6 +29,7 @@ impl KodeWorkbench {
             let Some(command) = command else {
                 break;
             };
+            drained = true;
             if command
                 .depends_on()
                 .iter()
@@ -38,10 +45,11 @@ impl KodeWorkbench {
                 }
             }
         }
-        match first_error {
+        let result = match first_error {
             Some(error) => Err(error),
             None => Ok(()),
-        }
+        };
+        (drained, result)
     }
 
     /// Executes one dequeued action against its captured target rather than the active view.

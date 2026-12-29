@@ -153,9 +153,15 @@ pub(crate) struct PreviewRenderHandle {
     pub(crate) csv_filter: String,
     pub(crate) hex_byte_offset: u64,
     pub(crate) hex_jump_input: String,
+    pub(crate) content_gen: u64,
 }
 
 impl PreviewRenderHandle {
+    /// Advances the monotonic preview content/scroll generation.
+    pub(crate) fn bump_content_gen(&mut self) {
+        self.content_gen = self.content_gen.saturating_add(1);
+    }
+
     /// Applies a scroll update from `origin` only if no opposite origin lock blocks it.
     pub(crate) fn sync_scroll_with_lock(
         &mut self,

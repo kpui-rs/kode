@@ -4,7 +4,7 @@
 //! Pointer-hover tracking and committed-bounds per-pane mouse-wheel scroll routing.
 
 use kpui::platform::PlatformEvent;
-use kpui::prelude::{EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect, Size};
+use kpui::prelude::{EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect};
 
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::{
@@ -369,13 +369,8 @@ fn scroll_panel(
             visible_rows,
         ),
         PanelId::Commit => {
-            let drawer = shell.drawer_mode_with_diff(shell.viewport_height, diff_active);
-            let view = controller.view_for_viewport(
-                Size::new(Px(shell.viewport_width), Px(shell.viewport_height)),
-                drawer,
-            );
             let total = crate::workbench_app::emit::project::commit::tree::commit_tree_row_count(
-                &view.commit_entries,
+                controller.git_commit_entries(),
                 shell.commit_group,
                 &shell.commit_collapsed_folders,
             );

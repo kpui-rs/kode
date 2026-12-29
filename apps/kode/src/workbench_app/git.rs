@@ -47,10 +47,10 @@ pub(crate) struct GitPanel {
     service: Option<Arc<SharedGitService>>,
     branch: String,
     changed_files: Vec<GitChangedFile>,
-    commit_entries: Vec<ChangeTreeEntry>,
-    folder_summaries: BTreeMap<String, FolderStateSummary>,
+    commit_entries: Arc<[ChangeTreeEntry]>,
+    folder_summaries: Arc<BTreeMap<String, FolderStateSummary>>,
     reviewed_preflight: Option<CommitPreflightSnapshot>,
-    branches: BranchList,
+    branches: Arc<BranchList>,
     repo_op_state: RepoOpState,
     diff: Option<GitDiffSnapshot>,
     diff_rows: u64,
@@ -113,10 +113,10 @@ impl GitPanel {
             service,
             branch: String::new(),
             changed_files: Vec::new(),
-            commit_entries: Vec::new(),
-            folder_summaries: BTreeMap::new(),
+            commit_entries: Arc::from(Vec::new()),
+            folder_summaries: Arc::new(BTreeMap::new()),
             reviewed_preflight: None,
-            branches: BranchList::default(),
+            branches: Arc::new(BranchList::default()),
             repo_op_state: RepoOpState::Normal,
             diff: None,
             diff_rows: 0,
@@ -206,14 +206,15 @@ impl GitPanel {
 
     /// Publishes one cohesive commit-metadata capture into the live panel.
     fn apply_commit_metadata(&mut self, metadata: CommitMetadata) {
-        self.folder_summaries = metadata.summaries;
-        self.commit_entries = metadata.entries;
+        self.folder_summaries = Arc::new(metadata.summaries);
+        self.commit_entries = Arc::from(metadata.entries);
         self.reviewed_preflight = metadata.preflight;
-        self.branches = metadata.branches;
+        self.branches = Arc::new(metadata.branches);
         self.repo_op_state = metadata.repo_op_state;
         if let Some(branch) = metadata.branch_label {
             self.branch = branch;
         }
+        self.git_gen = self.git_gen.saturating_add(1);
     }
 
     /// Returns the number of changed paths that currently have staged content (fully or partially).
@@ -244,9 +245,19 @@ impl GitPanel {
         &self.commit_entries
     }
 
+    /// Returns an O(1) shared handle to the tri-state commit entries.
+    pub(crate) fn commit_entries_arc(&self) -> Arc<[ChangeTreeEntry]> {
+        Arc::clone(&self.commit_entries)
+    }
+
     /// Returns aggregated tri-state folder summaries (including collapsed subtrees).
-    pub(crate) const fn folder_summaries(&self) -> &BTreeMap<String, FolderStateSummary> {
+    pub(crate) fn folder_summaries(&self) -> &BTreeMap<String, FolderStateSummary> {
         &self.folder_summaries
+    }
+
+    /// Returns an O(1) shared handle to the tri-state folder summaries.
+    pub(crate) fn folder_summaries_arc(&self) -> Arc<BTreeMap<String, FolderStateSummary>> {
+        Arc::clone(&self.folder_summaries)
     }
 
     /// Returns the commit preflight snapshot captured alongside the displayed commit model.
@@ -255,8 +266,13 @@ impl GitPanel {
     }
 
     /// Returns the live local/remote branch inventory for the Branch popup.
-    pub(crate) const fn branches(&self) -> &BranchList {
+    pub(crate) fn branches(&self) -> &BranchList {
         &self.branches
+    }
+
+    /// Returns an O(1) shared handle to the live branch list.
+    pub(crate) fn branches_arc(&self) -> Arc<BranchList> {
+        Arc::clone(&self.branches)
     }
 
     /// Returns the active repository multi-step operation state.

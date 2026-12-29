@@ -14,6 +14,7 @@ use crate::workbench_app::controller::KodeWorkbench;
 use crate::workbench_app::shell_state::{ActiveInput, DockArea, PanelId};
 
 /// Applies one typed action and preserves active notices until dismissed or superseded.
+#[allow(clippy::too_many_lines, reason = "Top-level workbench message dispatch")]
 pub(crate) fn reduce_workbench(
     state: &mut ValueState<WorkbenchState>,
     message: WorkbenchMsg,
@@ -24,6 +25,7 @@ pub(crate) fn reduce_workbench(
     super::menu_bar::sync_for_message(&mut state.0, &message);
     let persist = crate::workbench_app::controller::msg_affects_session(&message);
     super::explorer_click::blur_for_message(&mut state.0, &message);
+    let geom_before = crate::workbench_app::region_frame::capture_geometry_key_for_state(&state.0);
     let result = match message {
         message @ (WorkbenchMsg::ToggleLeftPanel(_)
         | WorkbenchMsg::ToggleRightPanel(_)
@@ -94,6 +96,7 @@ pub(crate) fn reduce_workbench(
     if let Err(error) = result { state.0.shell.notice = Some(error); } else if persist { crate::workbench_app::controller::persist_default_session(&state.0); }
     super::git_log_lsp::sync_lsp_active_doc(&mut state.0);
     state.0.shell.notifications.bridge_legacy_notice(state.0.shell.notice.as_deref(), super::feedback::current_epoch_ms());
+    crate::workbench_app::region_frame::sync_geometry_if_changed_for_state(&state.0, geom_before);
     let diff_toolbar = state.0.controller.try_borrow().is_ok_and(|c| c.is_diff_toolbar_active());
     state.0.shell.reconcile_active_input_with_diff(diff_toolbar);
     let _ = crate::workbench_app::input::explorer_view::reconcile(&mut state.0);

@@ -64,6 +64,10 @@ impl KodeWorkbench {
     }
 
     /// Polls completed explorer, search, Git status, LSP, and analysis work on the frame boundary.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Retained for synchronous test helpers")
+    )]
     pub(crate) fn poll_services(&mut self) -> (usize, usize) {
         let _ = self.lsp.poll_diagnostics();
         let _ = self.git.poll_async_refresh();
@@ -236,6 +240,10 @@ impl KodeWorkbench {
     }
 
     /// Polls only ready search batches and returns the newly accepted result count.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Retained for synchronous test helpers")
+    )]
     pub(crate) fn poll_search(&mut self) -> usize {
         self.search.poll_updates()
     }

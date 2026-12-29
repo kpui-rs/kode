@@ -67,6 +67,7 @@ impl KodeWorkbench {
         self.request_lsp_auto_start();
         self.refresh_active_document_with_git(sync_git)?;
         self.sync_cursor_from_active_view();
+        self.bump_tabs_gen();
         Ok(opened)
     }
 
@@ -184,6 +185,7 @@ impl KodeWorkbench {
         self.request_lsp_auto_start();
         self.refresh_active_document()?;
         self.sync_cursor_from_active_view();
+        self.bump_tabs_gen();
         Ok(())
     }
     /// Opens a fresh untitled view through the registry's independent resource namespace.
@@ -194,6 +196,7 @@ impl KodeWorkbench {
             .map_err(|error| format!("untitled document could not be created: {error}"))?;
         self.refresh_active_document()?;
         self.reset_active_view_state();
+        self.bump_tabs_gen();
         Ok(())
     }
 
@@ -478,6 +481,7 @@ impl KodeWorkbench {
             self.refresh_active_document()?;
         }
         self.sync_cursor_from_active_view();
+        self.bump_tabs_gen();
         Ok(())
     }
 }

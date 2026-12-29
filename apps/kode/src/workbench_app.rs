@@ -25,6 +25,7 @@ pub(crate) mod navigation;
 pub(crate) mod picker;
 mod preview;
 pub(crate) mod quick_open;
+pub(crate) mod region_frame;
 pub(crate) mod services;
 pub(crate) mod shell_state;
 pub(crate) mod startup_view;
@@ -32,14 +33,14 @@ mod syntax;
 pub(crate) mod tabs_state;
 pub(crate) mod telemetry;
 mod terminal;
-pub(crate) mod theme;
-mod toast_wake; pub(crate) mod typography;
 mod terminal_geometry;
+pub(crate) mod theme;
+mod toast_wake;
+pub(crate) mod typography;
 mod util;
 pub(crate) mod window_domain;
 
 pub(crate) use self::terminal_geometry::sync_terminal_geometry_for_state;
-use self::terminal_geometry::sync_terminal_geometry;
 
 #[cfg(test)]
 mod acceptance;
@@ -60,6 +61,7 @@ use self::chrome::ThemeStyleSets;
 pub(crate) use self::controller::KodeWorkbench;
 use self::emit::RenderContext;
 use self::messages::{WorkbenchMsg, WorkbenchRoutes, WorkbenchState, reduce_workbench};
+use self::region_frame::{WorkbenchGeometryKey, collect_emit_regions, sync_workbench_geometry};
 use self::shell_state::{DrawerMode, SideDockVisibility, effective_side_docks};
 pub(crate) use self::util::{current_workspace_root, inspect_summary_json};
 
@@ -76,6 +78,7 @@ pub(crate) struct WorkbenchApp {
     viewport: ViewportShare,
     window_id: WindowId,
     last_viewport_key: Option<(i32, i32, u32, DrawerMode, bool)>,
+    last_geometry_key: Option<WorkbenchGeometryKey>,
     last_window_title: Option<String>,
     last_window_backdrop: Option<window_domain::WindowBackdropMode>,
     pointer: input::PointerBridgeState,
@@ -103,6 +106,7 @@ impl WorkbenchApp {
             ))),
             window_id: WindowId::INVALID,
             last_viewport_key: None,
+            last_geometry_key: None,
             last_window_title: None,
             last_window_backdrop: None,
             pointer: input::PointerBridgeState::new(),
@@ -152,10 +156,13 @@ impl Application for WorkbenchApp {
         if let Ok(mut controller) = self.controller.try_borrow_mut() {
             state.shell.settings.lsp_status_label = controller.lsp_status_label();
             let _ = controller.restore_default_session(&mut state.shell, &mut state.w10);
-            controller.auto_load_restored_git_log(state.shell.bottom.active == shell_state::PanelId::Git);
+            controller
+                .auto_load_restored_git_log(state.shell.bottom.active == shell_state::PanelId::Git);
+            let _ = sync_workbench_geometry(&mut controller, &state.shell, viewport);
         }
         ValueState(state)
     }
+
     /// Registers both literal theme sets and every closure-free interactive route.
     fn register(
         &mut self,
@@ -165,7 +172,7 @@ impl Application for WorkbenchApp {
         WorkbenchRoutes::register(setup)
     }
 
-    /// Emits one bounded semantic view from the exact controller used by automation.
+    /// Emits one pure read-only regional frame using only an immutable controller borrow.
     fn emit(
         &self,
         state: &Self::State,
@@ -173,9 +180,10 @@ impl Application for WorkbenchApp {
         _scope: ScopeId,
         writer: &mut SlotWriter,
     ) {
-        let Some(style_sets) = &self.styles else { return; };
+        let Some(style_sets) = &self.styles else {
+            return;
+        };
         let viewport = self.viewport.get();
-        if let Some(bridge) = &self.backend_bridge { bridge.recovery().capture_popup(state.0.shell.open_popup); }
         let docks = effective_side_docks(
             viewport.width.0,
             SideDockVisibility {
@@ -183,7 +191,15 @@ impl Application for WorkbenchApp {
                 right: state.0.shell.right.open,
             },
         );
-        let Some(frame) = collect_emit_frame(&self.controller, &state.0.shell, viewport, docks) else { return; };
+        let Some(frame) = collect_emit_regions(
+            &self.controller,
+            &state.0.shell,
+            viewport,
+            docks,
+            &state.0.lsp_bridge,
+        ) else {
+            return;
+        };
         let backend_notice = self
             .backend_bridge
             .as_ref()
@@ -191,13 +207,17 @@ impl Application for WorkbenchApp {
         let notice = backend_notice
             .as_deref()
             .or(state.0.shell.notice.as_deref())
-            .or(frame.service_error.as_deref());
-        let active_preset = crate::theme::KodeThemeId::from_id(&state.0.shell.settings.v5.selected_theme_id).unwrap_or_else(|| state.0.shell.theme.preset());
+            .or(frame.regions.status.service_error.as_deref());
+        let active_preset =
+            crate::theme::KodeThemeId::from_id(&state.0.shell.settings.v5.selected_theme_id)
+                .unwrap_or_else(|| state.0.shell.theme.preset());
         let context = RenderContext {
             styles: style_sets.get_preset(active_preset),
-            editor_font_tier: style_sets.editor_font_tier_preset(active_preset, state.0.shell.settings.font_size),
+            editor_font_tier: style_sets
+                .editor_font_tier_preset(active_preset, state.0.shell.settings.font_size),
             routes,
-            view: &frame.view,
+            view: &frame.compat_view,
+            regions: &frame.regions,
             shell: &state.0.shell,
             paths: state.0.paths.as_ref(),
             viewport,
@@ -207,19 +227,18 @@ impl Application for WorkbenchApp {
             right_visible: docks.right,
             notice,
             tab_spaces: state.0.shell.settings.tab_size,
-            editor_selection: frame.editor_selection,
-            editor_bracket_pair: frame.editor_bracket_pair,
-            editor_find_matches: &frame.editor_find_matches,
-            editor_active_find: frame.editor_active_find,
-            terminal_selection: frame.terminal_selection.as_ref(),
-            recent_workspaces: &frame.recent_workspaces,
-            workspace_root: &frame.workspace_root,
-            split_secondary: frame.split_secondary.as_ref(),
+            editor_selection: frame.regions.editor.editor_selection,
+            editor_bracket_pair: frame.regions.editor.editor_bracket_pair,
+            editor_find_matches: &frame.regions.editor.editor_find_matches,
+            editor_active_find: frame.regions.editor.editor_active_find,
+            terminal_selection: frame.regions.bottom.terminal_selection.as_ref(),
+            recent_workspaces: &frame.regions.editor.recent_workspaces,
+            workspace_root: &frame.regions.editor.workspace_root,
+            split_secondary: frame.regions.editor.split_secondary.as_ref(),
             lsp_bridge: Some(&state.0.lsp_bridge),
             w10: Some(&state.0.w10),
             ime_composition: state.0.ime_composition.as_ref(),
         };
-        toast_wake::arm_toast_expiry_wake(self.window_id, &state.0, &self.toast_wake_deadline);
         emit::emit_workbench(writer, context);
     }
 
@@ -232,7 +251,11 @@ impl Application for WorkbenchApp {
     fn on_close_requested(&mut self, state: &mut Self::State, window: WindowId) -> CloseDecision {
         state.0.window_id = window;
         self.window_id = window;
-        let decision = state.0.controller.try_borrow_mut().map_or(CloseDecision::Veto, |mut c| c.resolve_close(false));
+        let decision = state
+            .0
+            .controller
+            .try_borrow_mut()
+            .map_or(CloseDecision::Veto, |mut c| c.resolve_close(false));
         if matches!(decision, CloseDecision::Allow)
             && let Ok(c) = state.0.controller.try_borrow()
         {
@@ -252,24 +275,34 @@ impl Application for WorkbenchApp {
         state.0.shell.scale_factor = scale_factor.value();
         state.0.shell.viewport_width = viewport.width.0;
         state.0.shell.viewport_height = viewport.height.0;
-        let docks = effective_side_docks(viewport.width.0, SideDockVisibility { left: state.0.shell.left.open, right: state.0.shell.right.open });
-        let diff_toolbar = state.0.controller.try_borrow().is_ok_and(|c| c.is_diff_toolbar_active());
-        let drawer = state.0.shell.drawer_mode_with_diff(viewport.height.0, diff_toolbar);
+        let (drawer, diff_toolbar, diff_layout) =
+            if let Ok(mut controller) = state.0.controller.try_borrow_mut() {
+                let (drawer, diff_toolbar, _) =
+                    sync_workbench_geometry(&mut controller, &state.0.shell, viewport);
+                (drawer, diff_toolbar, controller.git_log().diff_layout())
+            } else {
+                (
+                    state.0.shell.drawer_mode_with_diff(viewport.height.0, false),
+                    false,
+                    kode_git::DiffViewLayout::default(),
+                )
+            };
         state.0.shell.reconcile_active_input_with_diff(diff_toolbar);
-        if let Ok(mut controller) = state.0.controller.try_borrow_mut() {
-            let cols = emit::editor_columns_for(viewport.width.0, docks);
-            let row_h = f32::from(shell_state::code_font_line_height_px(state.0.shell.settings.font_size));
-            controller.set_editor_row_height_px(row_h);
-            let lines = controller.pane_heights().editor_visible_lines_with_row_height(viewport.height.0, drawer, diff_toolbar, row_h).max(1);
-            controller.set_viewport_metrics(lines, cols);
-            let diff_layout = controller.git_log().diff_layout();
-            let diff_rows = controller::GitLogController::visible_diff_rows(viewport.height.0, drawer, diff_layout);
-            controller.git_log_mut().set_diff_viewport_rows(diff_rows);
-            let _ = sync_terminal_geometry(&mut controller, &state.0.shell, viewport, drawer, diff_toolbar);
-        }
+        self.last_geometry_key = Some(WorkbenchGeometryKey::capture(
+            &state.0.shell,
+            viewport,
+            diff_toolbar,
+            diff_layout,
+        ));
         let compact = viewport.width.0 < 680.0;
         let scale_bits = (scale_factor.value() * 100.0).round().max(0.0) as u32;
-        let next_key = (viewport.width.0.round() as i32, viewport.height.0.round() as i32, scale_bits, drawer, compact);
+        let next_key = (
+            viewport.width.0.round() as i32,
+            viewport.height.0.round() as i32,
+            scale_bits,
+            drawer,
+            compact,
+        );
         let changed = self.last_viewport_key != Some(next_key);
         self.last_viewport_key = Some(next_key);
         changed
@@ -280,7 +313,10 @@ impl Application for WorkbenchApp {
         if let Some(bridge) = &self.backend_bridge {
             bridge.set_desired(state.0.shell.settings.v5.render_backend_preference());
         }
-        Some(theme::palette_for_preset(crate::theme::KodeThemeId::from_id(&state.0.shell.settings.v5.selected_theme_id).unwrap_or_else(|| state.0.shell.theme.preset())))
+        Some(theme::palette_for_preset(
+            crate::theme::KodeThemeId::from_id(&state.0.shell.settings.v5.selected_theme_id)
+                .unwrap_or_else(|| state.0.shell.theme.preset()),
+        ))
     }
 
     /// Routes native keyboard shortcuts, wheel scrolling, text edits, and single-commit IME text.
@@ -295,10 +331,25 @@ impl Application for WorkbenchApp {
         event: &PlatformEvent,
         ctx: &EventCtx<'_>,
     ) -> kpui::Invalidation {
-        let recovered = self.backend_bridge.as_ref().is_some_and(|bridge| bridge.recovery().apply(&mut state.0));
-        let notice = self.backend_bridge.as_ref().and_then(|bridge| bridge.take_pending_notice());
-        if let Some(text) = notice.as_deref() { state.0.shell.notifications.bridge_legacy_notice(Some(text), messages::feedback::current_epoch_ms()); }
-        let reset = matches!(event, PlatformEvent::WakeRequested | PlatformEvent::IdleTimeout);
+        let recovered = self
+            .backend_bridge
+            .as_ref()
+            .is_some_and(|bridge| bridge.recovery().apply(&mut state.0));
+        let notice = self
+            .backend_bridge
+            .as_ref()
+            .and_then(|bridge| bridge.take_pending_notice());
+        if let Some(text) = notice.as_deref() {
+            state
+                .0
+                .shell
+                .notifications
+                .bridge_legacy_notice(Some(text), messages::feedback::current_epoch_ms());
+        }
+        let reset = matches!(
+            event,
+            PlatformEvent::WakeRequested | PlatformEvent::IdleTimeout
+        );
         let expired = toast_wake::tick_toasts(&mut state.0, reset, &self.toast_wake_deadline);
         let now_ms = self
             .clock_origin
@@ -313,10 +364,32 @@ impl Application for WorkbenchApp {
             ctx,
             now_ms,
         );
-        let heights_changed = state.0.controller.try_borrow_mut().is_ok_and(|mut c| c.sync_pane_heights_from_ctx(ctx));
+        let viewport = self.viewport.get();
+        let (heights_changed, diff_toolbar) = state
+            .0
+            .controller
+            .try_borrow_mut()
+            .map_or((false, false), |mut c| {
+                let changed = c.sync_pane_heights_from_ctx(ctx);
+                let diff = c.is_diff_toolbar_active();
+                let diff_layout = c.git_log().diff_layout();
+                let next_key =
+                    WorkbenchGeometryKey::capture(&state.0.shell, viewport, diff, diff_layout);
+                if changed || self.last_geometry_key != Some(next_key) {
+                    let _ = sync_workbench_geometry(&mut c, &state.0.shell, viewport);
+                    self.last_geometry_key = Some(next_key);
+                }
+                (changed, diff)
+            });
+        let _ = diff_toolbar;
         self.pending_capture = capture;
         let commit_applied = controller::git_commit::apply_pending_commit(&mut state.0);
-        (rebuild || heights_changed || recovered || notice.is_some() || expired || commit_applied).into()
+        if let Some(bridge) = &self.backend_bridge {
+            bridge.recovery().capture_popup(state.0.shell.open_popup);
+        }
+        toast_wake::arm_toast_expiry_wake(self.window_id, &state.0, &self.toast_wake_deadline);
+        (rebuild || heights_changed || recovered || notice.is_some() || expired || commit_applied)
+            .into()
     }
 
     /// Publishes explicit pointer capture requests computed by `on_platform_event_with_ctx`.
@@ -330,8 +403,13 @@ impl Application for WorkbenchApp {
     }
 
     fn drain_image_updates(&mut self, state: &mut Self::State) -> Vec<kpui::prelude::ImageUpdate> {
-        state.0.controller.try_borrow_mut().map_or_else(|_| Vec::new(), |mut c| c.drain_preview_image_updates())
+        state
+            .0
+            .controller
+            .try_borrow_mut()
+            .map_or_else(|_| Vec::new(), |mut c| c.drain_preview_image_updates())
     }
+
     /// Drains queued native window commands and updates window title on workspace changes.
     fn take_platform_commands(
         &mut self,
@@ -357,99 +435,17 @@ impl Application for WorkbenchApp {
                     });
                 }
             }
-            window_domain::sync_window_backdrop(&mut self.last_window_backdrop, &state.0.shell.settings.v5.window_backdrop, window, &mut commands);
+            window_domain::sync_window_backdrop(
+                &mut self.last_window_backdrop,
+                &state.0.shell.settings.v5.window_backdrop,
+                window,
+                &mut commands,
+            );
         }
+        if let Some(bridge) = &self.backend_bridge {
+            bridge.recovery().capture_popup(state.0.shell.open_popup);
+        }
+        toast_wake::arm_toast_expiry_wake(self.window_id, &state.0, &self.toast_wake_deadline);
         commands
     }
-}
-
-/// Snapshot assembled for one `WorkbenchApp::emit` pass.
-struct EmitFrame {
-    view: model::WorkbenchView,
-    drawer: DrawerMode,
-    diff_toolbar: bool,
-    service_error: Option<String>,
-    editor_selection: Option<(u64, u64)>,
-    editor_bracket_pair: Option<(u64, u64)>,
-    editor_find_matches: Vec<(u64, u64)>,
-    editor_active_find: Option<(u64, u64)>,
-    terminal_selection: Option<terminal::TerminalSelection>,
-    recent_workspaces: Vec<kode_core::RecentWorkspaceEntry>,
-    workspace_root: String,
-    split_secondary: Option<controller::SecondaryPaneView>,
-}
-
-/// Polls services, syncs viewport geometry, and snapshots overlays for one frame emit.
-fn collect_emit_frame(
-    controller_cell: &RefCell<KodeWorkbench>,
-    shell: &shell_state::ShellState,
-    viewport: Size<Px>,
-    docks: SideDockVisibility,
-) -> Option<EmitFrame> {
-    let mut controller = controller_cell.try_borrow_mut().ok()?;
-    controller.poll_services();
-    let _ = controller.apply_queued_actions();
-    let service_error = controller.oldest_service_error().map(str::to_string);
-    let diff_toolbar = controller.is_diff_toolbar_active();
-    let drawer = shell.drawer_mode_with_diff(viewport.height.0, diff_toolbar);
-    let cols = emit::editor_columns_for(viewport.width.0, docks);
-    let row_h = f32::from(shell_state::code_font_line_height_px(shell.settings.font_size));
-    controller.set_editor_row_height_px(row_h);
-    let lines = controller.pane_heights().editor_visible_lines_with_row_height(viewport.height.0, drawer, diff_toolbar, row_h).max(1);
-    controller.set_viewport_metrics(lines, cols);
-    let diff_layout = controller.git_log().diff_layout();
-    let diff_rows =
-        controller::GitLogController::visible_diff_rows(viewport.height.0, drawer, diff_layout);
-    controller.git_log_mut().set_diff_viewport_rows(diff_rows);
-    let term_rows = sync_terminal_geometry(&mut controller, shell, viewport, drawer, diff_toolbar);
-    controller.set_terminal_visible_rows(term_rows);
-    let view = controller.view_for_viewport_with_terminal_rows(
-        viewport,
-        drawer,
-        &shell.w6.scroll,
-        shell.w6.explorer_filter_open.then_some(shell.w6.active_explorer_filter()), Some(&shell.w6.explorer_scroll_anchor),
-        term_rows,
-    );
-    let editor_selection = controller.active_view_state().selection_range();
-    let find_state = &shell.w6.find_replace;
-    let editor_find_matches = visible_find_matches(&controller, &view, find_state);
-    let editor_active_find = (find_state.open && !find_state.query.is_empty())
-        .then_some(editor_selection)
-        .flatten();
-    let split_secondary =
-        controller.build_secondary_pane_view(viewport, drawer, diff_toolbar, &view.tabs);
-    Some(EmitFrame {
-        view,
-        drawer,
-        diff_toolbar,
-        service_error,
-        editor_selection,
-        editor_bracket_pair: controller.matching_bracket_for_active(),
-        editor_find_matches,
-        editor_active_find,
-        terminal_selection: controller.terminal_slot().active_selection().cloned(),
-        recent_workspaces: controller.explorer_ops().recent().entries().to_vec(),
-        workspace_root: controller.workspace_root_str(),
-        split_secondary,
-    })
-}
-
-/// Computes bounded visible Find match byte ranges for highlight projection.
-fn visible_find_matches(controller: &KodeWorkbench, view: &model::WorkbenchView, find_state: &input::FindReplaceState) -> Vec<(u64, u64)> {
-    if !find_state.open || find_state.query.is_empty() { return Vec::new(); }
-    let (Some(first), Some(last)) = (view.editor_lines.first(), view.editor_lines.last()) else { return Vec::new(); };
-    let start = controller
-        .line_byte_range_for_view(first.number)
-        .map_or(0, |(s, _)| s);
-    let end = controller
-        .line_byte_range_for_view(last.number)
-        .map_or(0, |(_, e)| e);
-    controller
-        .visible_find_matches_with_flags(
-            &find_state.query,
-            find_state.option_bits(),
-            (start, end),
-            512,
-        )
-        .unwrap_or_default()
 }

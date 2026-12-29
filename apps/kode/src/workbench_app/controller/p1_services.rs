@@ -180,6 +180,10 @@ impl KodeWorkbench {
     pub(crate) fn poll_async_services(&mut self) -> bool {
         let poll_started = std::time::Instant::now();
         let had_error = self.oldest_service_error().is_some();
+        let (queued_ran, queued_res) = self.apply_queued_actions_tracked();
+        if let Err(error) = queued_res {
+            self.push_service_error(error);
+        }
         let startup_changed = self.poll_startup_hydration();
         let lsp_started = self.poll_lsp_auto_start();
         self.request_lsp_auto_start();
@@ -207,7 +211,12 @@ impl KodeWorkbench {
         if let Some(svc) = self.git_service.clone() {
             let actions = svc.poll_watcher(now);
             if actions.refresh_status {
-                let _ = self.git.request_async_refresh(|| {});
+                let wake = self.wake.clone();
+                let _ = self.git.request_async_refresh(move || {
+                    if let Some(handle) = wake.as_ref() {
+                        handle.notify();
+                    }
+                });
                 git_watcher_changed = true;
             }
             if actions.reload_log {
@@ -220,6 +229,7 @@ impl KodeWorkbench {
         let ipc_changed = self.drain_ipc_requests();
         super::startup::warn_if_slow("poll_async_services", poll_started);
         startup_changed
+            || queued_ran
             || lsp_started
             || ipc_changed
             || diagnostics_applied > 0

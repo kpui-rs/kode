@@ -171,6 +171,8 @@ pub struct SearchPanelController {
     results_stale: bool,
     /// False while the last query is invalid, so Replace cannot act on stale results.
     replace_enabled: bool,
+    /// Monotonic generation bumped whenever hits, metadata, or lifecycle state changes.
+    result_gen: u64,
 }
 
 impl std::fmt::Debug for SearchPanelController {
@@ -201,6 +203,7 @@ impl SearchPanelController {
             regex_error: None,
             results_stale: false,
             replace_enabled: false,
+            result_gen: 1,
         }
     }
 
@@ -251,10 +254,15 @@ impl SearchPanelController {
         self.regex_error = None;
         self.results_stale = false;
         self.replace_enabled = true;
+        self.result_gen = self.result_gen.saturating_add(1);
         Ok(generation)
     }
 
     /// Drains ready batches and accepts only the controller's latest generation and hard budget.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Retained for SearchPanelController unit tests")
+    )]
     pub fn poll_updates(&mut self) -> usize {
         self.poll_outcome().accepted_hits
     }
@@ -330,6 +338,9 @@ impl SearchPanelController {
             }
         }
         let changed = accepted > 0 || self.state != prev_state || self.metadata != prev_metadata;
+        if changed {
+            self.result_gen = self.result_gen.saturating_add(1);
+        }
         SearchPollOutcome {
             accepted_hits: accepted,
             changed,
@@ -340,7 +351,14 @@ impl SearchPanelController {
     pub(crate) fn append_extra_hits(&mut self, mut extra: Vec<SearchHit>) {
         if !extra.is_empty() {
             self.hits.append(&mut extra);
+            self.result_gen = self.result_gen.saturating_add(1);
         }
+    }
+
+    /// Returns the monotonic generation bumped whenever search hits or state change.
+    #[must_use]
+    pub(crate) const fn result_gen(&self) -> u64 {
+        self.result_gen
     }
 
     /// Returns the typed regex error from the most recent rejected query, if any.
@@ -425,6 +443,7 @@ impl SearchPanelController {
         self.regex_error = None;
         self.results_stale = false;
         self.replace_enabled = false;
+        self.result_gen = self.result_gen.saturating_add(1);
         Ok(())
     }
 

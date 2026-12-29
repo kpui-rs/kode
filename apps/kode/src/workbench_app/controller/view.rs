@@ -7,10 +7,19 @@ mod explorer_projection;
 mod fold_slice;
 mod pane_heights;
 mod projection;
+mod region_versions;
+mod regions;
+mod regions_docks;
 mod tabs;
+
+#[cfg(test)]
+mod d5_region_tests;
 
 pub(crate) use self::explorer_cache::{ExplorerProjectionCache, ExplorerProjectionKey};
 pub(crate) use self::pane_heights::CommittedPaneHeights;
+#[cfg(test)]
+pub(crate) use self::region_versions::RegionBuildCounters;
+pub(crate) use self::regions::RegionFrameParams;
 
 use super::super::editor::DocumentTab;
 use super::super::model::InspectSummary;
@@ -63,6 +72,21 @@ impl KodeWorkbench {
     /// Returns the last committed pane heights synced from `EventCtx`.
     pub(crate) const fn pane_heights(&self) -> CommittedPaneHeights {
         self.pane_heights
+    }
+
+    /// Returns direct read-only access to tri-state commit entries without building a snapshot.
+    pub(crate) fn git_commit_entries(&self) -> &[kode_git::ChangeTreeEntry] {
+        self.git.commit_entries()
+    }
+
+    /// Returns the total local and remote branch count without building a full snapshot.
+    pub(crate) fn git_branch_count(&self) -> usize {
+        self.git.branches().local().len() + self.git.branches().remote().len()
+    }
+
+    /// Advances the monotonic tab/registry generation after open, close, activate, or rename.
+    pub(super) fn bump_tabs_gen(&mut self) {
+        self.tabs_gen = self.tabs_gen.saturating_add(1);
     }
 
     /// Updates cached pane heights from `EventCtx`, returning `true` if any pane changed.

@@ -4,6 +4,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use kode_core::{RecentWorkspaceEntry, RecentWorkspaces, RecentWorkspacesError};
 
@@ -12,39 +13,44 @@ use kode_core::{RecentWorkspaceEntry, RecentWorkspaces, RecentWorkspacesError};
 pub(crate) struct RecentProjectsService {
     store_path: Option<PathBuf>,
     history: RecentWorkspaces,
+    entries_arc: Arc<[RecentWorkspaceEntry]>,
+    recent_gen: u64,
 }
 
 impl RecentProjectsService {
+    fn from_parts(store_path: Option<PathBuf>, history: RecentWorkspaces) -> Self {
+        let entries_arc = Arc::from(history.entries().to_vec());
+        Self {
+            store_path,
+            history,
+            entries_arc,
+            recent_gen: 1,
+        }
+    }
+
+    fn refresh_arc(&mut self) {
+        self.entries_arc = Arc::from(self.history.entries().to_vec());
+        self.recent_gen = self.recent_gen.saturating_add(1);
+    }
+
     /// Creates an in-memory service without disk persistence.
     #[must_use]
-    pub(crate) const fn in_memory() -> Self {
-        Self {
-            store_path: None,
-            history: RecentWorkspaces::new(),
-        }
+    pub(crate) fn in_memory() -> Self {
+        Self::from_parts(None, RecentWorkspaces::new())
     }
 
     /// Creates a service bound to `store_path` starting from an empty history.
     #[must_use]
     pub(crate) fn with_store_path(store_path: PathBuf) -> Self {
-        Self {
-            store_path: Some(store_path),
-            history: RecentWorkspaces::new(),
-        }
+        Self::from_parts(Some(store_path), RecentWorkspaces::new())
     }
 
     /// Loads history from `store_path`, returning an empty list only when the file does not exist.
     pub(crate) fn load_checked(store_path: PathBuf) -> Result<Self, RecentWorkspacesError> {
         match RecentWorkspaces::load_from_path(&store_path) {
-            Ok(history) => Ok(Self {
-                store_path: Some(store_path),
-                history,
-            }),
+            Ok(history) => Ok(Self::from_parts(Some(store_path), history)),
             Err(RecentWorkspacesError::Io(err)) if err.kind() == io::ErrorKind::NotFound => {
-                Ok(Self {
-                    store_path: Some(store_path),
-                    history: RecentWorkspaces::new(),
-                })
+                Ok(Self::from_parts(Some(store_path), RecentWorkspaces::new()))
             }
             Err(error) => Err(error),
         }
@@ -59,7 +65,19 @@ impl RecentProjectsService {
     /// Returns stored entries ordered from most recently opened to oldest.
     #[must_use]
     pub(crate) fn entries(&self) -> &[RecentWorkspaceEntry] {
-        self.history.entries()
+        &self.entries_arc
+    }
+
+    /// Returns an O(1) shared slice handle for zero-clone regional projection.
+    #[must_use]
+    pub(crate) fn entries_arc(&self) -> Arc<[RecentWorkspaceEntry]> {
+        Arc::clone(&self.entries_arc)
+    }
+
+    /// Returns the monotonic generation bumped whenever recent entries change.
+    #[must_use]
+    pub(crate) const fn recent_gen(&self) -> u64 {
+        self.recent_gen
     }
 
     /// Records `path` in MRU order (capped at 12) and saves atomically when bound to a file.
@@ -69,6 +87,7 @@ impl RecentProjectsService {
         now_secs: u64,
     ) -> Result<(), RecentWorkspacesError> {
         self.history.record_open(path, now_secs);
+        self.refresh_arc();
         self.save()
     }
 
@@ -76,6 +95,7 @@ impl RecentProjectsService {
     pub(crate) fn remove(&mut self, path: &str) -> Result<bool, RecentWorkspacesError> {
         let removed = self.history.remove(path);
         if removed {
+            self.refresh_arc();
             self.save()?;
         }
         Ok(removed)
@@ -84,6 +104,7 @@ impl RecentProjectsService {
     /// Toggles pinned status for `path`, keeps pinned items on top, and saves atomically.
     pub(crate) fn toggle_pin(&mut self, path: &str) -> Result<bool, RecentWorkspacesError> {
         let pinned = self.history.toggle_pin(path);
+        self.refresh_arc();
         self.save()?;
         Ok(pinned)
     }
@@ -92,6 +113,7 @@ impl RecentProjectsService {
     pub(crate) fn prune_missing(&mut self) -> Result<Vec<String>, RecentWorkspacesError> {
         let removed = self.history.prune_missing();
         if !removed.is_empty() {
+            self.refresh_arc();
             self.save()?;
         }
         Ok(removed)

@@ -108,6 +108,7 @@ pub(crate) struct LspIntegration {
     wake: Option<crate::fixture::host::AsyncWakeHandle>,
     pending_intel: Option<std::sync::mpsc::Receiver<intel_worker::IntelBatch>>,
     intel_requested_for: Option<(u64, u64)>,
+    diagnostics_gen: u64,
 }
 
 impl LspIntegration {
@@ -149,6 +150,7 @@ impl LspIntegration {
             wake: None,
             pending_intel: None,
             intel_requested_for: None,
+            diagnostics_gen: 1,
         })
     }
 
@@ -234,6 +236,7 @@ impl LspIntegration {
         self.pending_intel = None;
         self.intel_requested_for = None;
         self.status = LspServerStatus::Running(server_name.to_string());
+        self.diagnostics_gen = self.diagnostics_gen.saturating_add(1);
         Ok(())
     }
 
@@ -275,6 +278,7 @@ impl LspIntegration {
         } else {
             LspServerStatus::Disabled
         };
+        self.diagnostics_gen = self.diagnostics_gen.saturating_add(1);
         self.notify_wake();
     }
 
@@ -322,13 +326,13 @@ impl LspIntegration {
 
     /// Emits `textDocument/didClose` and clears stale tracked diagnostics for `doc_id_raw`.
     pub(crate) fn invalidate_document_diagnostics(&mut self, doc_id_raw: u64) {
-        if let Some(doc) = self.tracked.remove(&LspDocId::new(doc_id_raw))
-            && self.initialized
-            && doc.opened_on_server
-        {
-            let _ = self
-                .session
-                .did_close(doc.stamp, DidCloseParams { uri: doc.uri });
+        if let Some(doc) = self.tracked.remove(&LspDocId::new(doc_id_raw)) {
+            if self.initialized && doc.opened_on_server {
+                let _ = self
+                    .session
+                    .did_close(doc.stamp, DidCloseParams { uri: doc.uri });
+            }
+            self.diagnostics_gen = self.diagnostics_gen.saturating_add(1);
         }
     }
 
@@ -343,8 +347,14 @@ impl LspIntegration {
                     .publish(&notification, doc.stamp, &doc.uri, doc.version, &doc.source)
                     .unwrap_or(false)
             {
-                accepted = accepted.saturating_add(1);
+                if accepted > 0 {
+            self.diagnostics_gen = self.diagnostics_gen.saturating_add(1);
+        }
+        accepted = accepted.saturating_add(1);
             }
+        }
+        if accepted > 0 {
+            self.diagnostics_gen = self.diagnostics_gen.saturating_add(1);
         }
         accepted
     }
@@ -397,6 +407,12 @@ impl LspIntegration {
 
     pub(crate) fn clear_stamp(&mut self) {
         self.active_stamp = None;
+        self.diagnostics_gen = self.diagnostics_gen.saturating_add(1);
+    }
+
+    /// Returns the monotonic generation bumped when diagnostics or LSP status change.
+    pub(crate) const fn diagnostics_gen(&self) -> u64 {
+        self.diagnostics_gen
     }
 
     #[cfg(test)]

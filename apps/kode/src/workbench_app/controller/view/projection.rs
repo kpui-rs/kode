@@ -58,6 +58,10 @@ impl KodeWorkbench {
     }
 
     /// Builds chrome from visible slices only; no whole-document read is needed for emission.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Retained for D5 parity and acceptance tests")
+    )]
     pub(crate) fn view_for_viewport(
         &self,
         viewport: Size<Px>,
@@ -68,6 +72,10 @@ impl KodeWorkbench {
     }
 
     /// Builds chrome with explicit per-pane viewport scroll offsets so long lists stay reachable.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Retained for D5 parity and acceptance tests")
+    )]
     pub(crate) fn view_for_viewport_with_panes(
         &self,
         viewport: Size<Px>,
@@ -90,6 +98,10 @@ impl KodeWorkbench {
     }
 
     /// Builds chrome with an explicit terminal row budget derived from the terminal's actual dock.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Retained for D5 parity and acceptance tests")
+    )]
     #[allow(
         clippy::too_many_lines,
         reason = "The workbench snapshot aggregates many independent pane fields"
@@ -191,9 +203,9 @@ impl KodeWorkbench {
             search: self.search_projection(viewport.height.0, drawer, diff_toolbar, panes.search),
             outline,
             outline_total,
-            commit_entries: self.git.commit_entries().to_vec(),
-            commit_folders: self.git.folder_summaries().clone(),
-            branches: self.git.branches().clone(),
+            commit_entries: self.git.commit_entries_arc(),
+            commit_folders: self.git.folder_summaries_arc(),
+            branches: self.git.branches_arc(),
             repo_op_state: self.git.repo_op_state(),
             diagnostics: DiagnosticCounts { errors, warnings },
             project_diagnostics: DiagnosticCounts {
@@ -210,7 +222,7 @@ impl KodeWorkbench {
     }
 
     /// Projects Git Log view data while reporting loading during startup hydration.
-    fn git_log_view_data(&self) -> crate::workbench_app::controller::GitLogViewData {
+    pub(super) fn git_log_view_data(&self) -> crate::workbench_app::controller::GitLogViewData {
         let mut data = self.git_log.git_log_projection();
         if self.is_startup_hydrating() && !data.available {
             data.loading = true;
@@ -219,7 +231,7 @@ impl KodeWorkbench {
     }
 
     /// Applies live Git badges via generation-gated cache and slices only visible rows.
-    fn explorer_projection(
+    pub(super) fn explorer_projection(
         &self,
         viewport_height: f32,
         drawer: DrawerMode,
@@ -268,7 +280,7 @@ impl KodeWorkbench {
     }
 
     /// Projects only the viewport-bounded search rows directly from the full retained hit list.
-    fn search_projection(
+    pub(super) fn search_projection(
         &self,
         viewport_height: f32,
         drawer: DrawerMode,
@@ -312,7 +324,7 @@ impl KodeWorkbench {
     }
 
     /// Projects viewport-bounded declarations directly from the full indexed symbol list.
-    fn outline_projection(
+    pub(super) fn outline_projection(
         &self,
         viewport_height: f32,
         drawer: DrawerMode,
@@ -367,7 +379,7 @@ fn symbol_kind_label(kind: SymbolKind) -> &'static str {
 }
 
 /// Maps the active buffer's encoding metadata to its status bar label.
-fn active_encoding(active: Option<&DocumentTab>) -> &'static str {
+pub(super) fn active_encoding(active: Option<&DocumentTab>) -> &'static str {
     active.map_or("UTF-8", |tab| {
         let meta = tab.buffer().metadata();
         encoding_label(meta.encoding(), meta.has_bom())
@@ -375,7 +387,7 @@ fn active_encoding(active: Option<&DocumentTab>) -> &'static str {
 }
 
 /// Maps the active buffer's line ending metadata to its status bar label.
-fn active_eol(active: Option<&DocumentTab>) -> &'static str {
+pub(super) fn active_eol(active: Option<&DocumentTab>) -> &'static str {
     active.map_or("LF", |tab| match tab.buffer().metadata().line_ending() {
         LineEnding::Lf => "LF",
         LineEnding::CrLf => "CRLF",

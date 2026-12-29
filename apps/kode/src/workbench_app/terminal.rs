@@ -75,6 +75,7 @@ pub(crate) struct TerminalSlot {
     pub(self) selection_session: Option<TerminalSessionId>,
     pub(self) snap_pending_session: AtomicU64,
     pub(self) extras: layout_state::TerminalExtras,
+    pub(self) delta_gen: u64,
 }
 
 impl TerminalSlot {
@@ -104,6 +105,7 @@ impl TerminalSlot {
             selection_session: None,
             snap_pending_session: AtomicU64::new(0),
             extras: layout_state::TerminalExtras::default(),
+            delta_gen: 1,
         }
     }
 
@@ -126,6 +128,11 @@ impl TerminalSlot {
     )]
     pub(crate) const fn workspace_gen(&self) -> u64 {
         self.workspace_gen
+    }
+
+    /// Returns the monotonic generation bumped whenever terminal output or session state changes.
+    pub(crate) const fn delta_gen(&self) -> u64 {
+        self.delta_gen
     }
 
     /// Updates the close-confirmation policy applied during window close negotiation.
@@ -197,6 +204,7 @@ impl TerminalSlot {
         self.mirrors
             .entry(id)
             .or_insert_with(|| TermScreenMirror::new(cols, rows));
+        self.delta_gen = self.delta_gen.saturating_add(1);
         Ok(id)
     }
 
@@ -278,6 +286,7 @@ impl TerminalSlot {
             {
                 self.last_synced_resize = Some((next_id, self.desired_size.0, self.desired_size.1));
             }
+            self.delta_gen = self.delta_gen.saturating_add(1);
         }
         closed
     }
@@ -333,6 +342,7 @@ impl TerminalSlot {
             && session.resize(next.0, next.1).is_ok()
         {
             self.last_synced_resize = Some((active, next.0, next.1));
+            self.delta_gen = self.delta_gen.saturating_add(1);
         }
     }
 

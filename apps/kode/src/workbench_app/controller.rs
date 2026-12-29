@@ -53,7 +53,7 @@ pub(crate) use self::git_log::{
 };
 pub(crate) use self::split_view::SecondaryPaneView;
 use self::split_view::{first_expandable_directory, lock_recover, mount_workspace_projections};
-pub(crate) use self::view::CommittedPaneHeights;
+pub(crate) use self::view::{CommittedPaneHeights, RegionFrameParams};
 use super::clipboard::FileClipboard;
 #[cfg(test)]
 use super::commands::CommandDispatchState;
@@ -118,6 +118,9 @@ pub(crate) struct KodeWorkbench {
     last_terminal_rows: usize,
     editor_row_height_px: f32,
     pane_heights: CommittedPaneHeights,
+    tabs_gen: u64,
+    #[cfg(test)]
+    region_build_counters: view::RegionBuildCounters,
     w8: workspace_dialog_state::Wave8ControllerState,
     startup: startup::StartupHydrationState,
 }
@@ -133,6 +136,7 @@ impl KodeWorkbench {
         Self::new_with_mode(root, false)
     }
 
+    #[allow(clippy::too_many_lines, reason = "Initializes all controller subsystems in one constructor")]
     fn new_with_mode(root: impl AsRef<Path>, eager_sync: bool) -> Result<Self, String> {
         let root = Self::canonical_root(root.as_ref())?;
         let (explorer, search) = mount_workspace_projections(&root, eager_sync)?;
@@ -209,6 +213,9 @@ impl KodeWorkbench {
             last_terminal_rows: 24,
             editor_row_height_px: crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX,
             pane_heights: CommittedPaneHeights::default(),
+            tabs_gen: 1,
+            #[cfg(test)]
+            region_build_counters: view::RegionBuildCounters::default(),
         };
         if eager_sync {
             Self::finish_init(&mut workbench, initial_directory)?;
