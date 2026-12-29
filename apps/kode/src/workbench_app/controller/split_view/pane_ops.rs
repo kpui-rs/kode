@@ -3,10 +3,14 @@
 
 //! Split pane commands, divider ratio management, independent wheel scroll, and per-view lookups.
 
+#[cfg(test)]
 use kode_core::services::ViewId;
 
 use super::KodeWorkbench;
-use super::super::split_groups::{EditorGroupId, MIN_EDITOR_PANE_PX, SplitAxisKind};
+use super::super::split_groups::EditorGroupId;
+#[cfg(test)]
+use super::super::split_groups::MIN_EDITOR_PANE_PX;
+use super::super::split_groups::SplitAxisKind;
 
 impl KodeWorkbench {
     /// Splits horizontally (Left/Right) opening the active document in the Secondary pane.
@@ -104,6 +108,7 @@ impl KodeWorkbench {
     }
 
     /// Updates the editor split divider ratio while keeping both panes at least `160 px`.
+    #[cfg(test)]
     pub(crate) fn set_split_ratio_for_span(&mut self, ratio: f32, span_px: f32) -> f32 {
         self.w8
             .split
@@ -111,6 +116,7 @@ impl KodeWorkbench {
     }
 
     /// Resets the editor split divider ratio to `0.5` (double-click behavior).
+    #[cfg(test)]
     pub(crate) fn reset_split_ratio(&mut self) -> f32 {
         self.w8.split.reset_ratio()
     }
@@ -154,6 +160,7 @@ impl KodeWorkbench {
 
     /// Resolves `[line_start, line_end]` byte bounds for a specific `ViewId`'s document.
     #[must_use]
+    #[cfg(test)]
     pub(crate) fn line_byte_range_for_specific_view(
         &self,
         view_id: ViewId,
@@ -194,6 +201,7 @@ impl KodeWorkbench {
 
     /// Returns the horizontal scroll byte offset for `line_number` in `view_id`.
     #[must_use]
+    #[cfg(test)]
     pub(crate) fn line_scroll_byte_offset_for_specific_view(
         &self,
         view_id: ViewId,

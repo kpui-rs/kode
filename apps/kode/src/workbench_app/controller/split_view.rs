@@ -3,7 +3,6 @@
 
 //! Secondary split-pane view projection keeping `controller/workspace_dialog_state.rs` and `emit/editor.rs` compact.
 
-#[cfg(test)]
 #[path = "split_view/pane_ops.rs"]
 mod pane_ops;
 #[path = "split_view/pane_slice.rs"]

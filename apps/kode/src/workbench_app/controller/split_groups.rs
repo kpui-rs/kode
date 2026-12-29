@@ -178,7 +178,6 @@ impl SplitLayoutState {
             ratio: DEFAULT_SPLIT_RATIO,
         }
     }
-    #[cfg(test)]
     pub(crate) const fn axis(&self) -> SplitAxisKind {
         self.axis
     }
@@ -188,7 +187,6 @@ impl SplitLayoutState {
             SplitAxisKind::Vertical => kpui::dock::SplitAxis::Vertical,
         }
     }
-    #[cfg(test)]
     pub(crate) fn set_axis(&mut self, axis: SplitAxisKind) {
         self.axis = axis;
     }
@@ -233,7 +231,6 @@ impl SplitLayoutState {
         self.ratio
     }
     /// Cycles focus to the next/previous active split pane.
-    #[cfg(test)]
     pub(crate) fn cycle_group(&mut self) -> bool {
         if !self.split_active || self.secondary.is_empty() {
             return false;
@@ -242,7 +239,6 @@ impl SplitLayoutState {
         true
     }
     /// Moves the active view from the focused pane into the opposite pane, collapsing empty splits.
-    #[cfg(test)]
     pub(crate) fn move_active_tab_to_other_group(&mut self) -> Option<(EditorGroupId, ViewId)> {
         if !self.split_active {
             return None;
@@ -257,7 +253,6 @@ impl SplitLayoutState {
         Some((to, view_id))
     }
     /// Merges all Secondary tabs into Primary and collapses the split cleanly.
-    #[cfg(test)]
     pub(crate) fn close_split(&mut self) -> bool {
         if !self.split_active && self.secondary.is_empty() {
             return false;

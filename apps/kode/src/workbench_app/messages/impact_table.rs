@@ -35,6 +35,12 @@ pub(super) fn static_message_mask(
         | M::CloseTab(_)
         | M::NewTab
         | M::SplitEditor
+        | M::SplitRight
+        | M::SplitDown
+        | M::CloseSplit
+        | M::MoveTabToOtherPane
+        | M::FocusNextPane
+        | M::FocusPrevPane
         | M::TogglePreview
         | M::ClosePreview
         | M::TabHistoryBack

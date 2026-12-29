@@ -191,7 +191,6 @@ impl KodeWorkbench {
     /// `wrap_columns` is `Some` (locking `scroll_col = 0`).
     ///
     /// Wired from `input/editor/pointer/session.rs` at Gate 2 after DD-07 lands.
-    #[cfg(test)]
     pub(crate) fn scroll_active_by_px_for_wrap(
         &mut self,
         dy_px: f64,

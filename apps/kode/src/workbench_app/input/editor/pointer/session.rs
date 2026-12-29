@@ -55,19 +55,20 @@ pub(crate) fn toggle_alt_click_caret(
     pointer: &mut PointerSelectionState,
     byte_offset: u64,
 ) {
-    let primary_offset = state
-        .controller
-        .try_borrow()
-        .ok()
-        .map_or(0, |c| c.active_view_state().offset);
-    if byte_offset == primary_offset {
+    let mc_proj = state.controller.try_borrow_mut().ok().and_then(|mut c| {
+        c.ensure_active_selection_set(&pointer.secondary_carets, &state.shell.w6.editor_extra_selections);
+        c.toggle_cursor_mc(byte_offset).ok()
+    });
+    if let Some(proj) = mc_proj {
+        pointer.secondary_carets = proj.extra_carets.clone();
+        state.shell.w6.multi_cursor_count = proj.count.max(1);
+        state.shell.w6.editor_extra_carets = proj.extra_carets;
+        state.shell.w6.editor_extra_selections = proj.extra_selections;
         return;
     }
-    if let Some(pos) = pointer
-        .secondary_carets
-        .iter()
-        .position(|&off| off == byte_offset)
-    {
+    let primary_offset = state.controller.try_borrow().ok().map_or(0, |c| c.active_view_state().offset);
+    if byte_offset == primary_offset { return; }
+    if let Some(pos) = pointer.secondary_carets.iter().position(|&off| off == byte_offset) {
         pointer.secondary_carets.remove(pos);
     } else {
         pointer.secondary_carets.push(byte_offset);
@@ -316,17 +317,30 @@ pub(crate) fn try_smooth_editor_wheel(
         }
         pointer.inertia.add_impulse(dy_px, now_ms);
     }
-    let Ok(mut controller) = state.controller.try_borrow_mut() else {
-        return Some(false);
-    };
-    let visible = controller.visible_lines_count().max(1);
-    let (changed, _) = controller.scroll_active_by_px(dy_px, visible);
+    let visible = state.controller.try_borrow().ok().map_or(1, |c| c.visible_lines_count().max(1));
+    let (changed, _) = scroll_active_for_mode(state, dy_px, visible);
     if !changed {
         pointer.inertia.cancel();
     }
-    drop(controller);
     sync_scroll_mirrors(state, pointer);
     Some(changed)
+}
+
+/// Scrolls using visual row metrics when `word_wrap` is enabled, or physical rows otherwise.
+fn scroll_active_for_mode(state: &WorkbenchState, dy_px: f64, visible: u64) -> (bool, f64) {
+    let wrap_cols = state.shell.settings.word_wrap.then(|| {
+        crate::workbench_app::emit::editor_columns_for(
+            state.shell.viewport_width,
+            crate::workbench_app::shell_state::SideDockVisibility {
+                left: state.shell.left.open,
+                right: state.shell.right.open,
+            },
+        )
+    });
+    let tab_width = usize::from(state.shell.settings.tab_size.max(1));
+    let Ok(mut c) = state.controller.try_borrow_mut() else { return (false, 0.0); };
+    if wrap_cols.is_some() { c.scroll_active_by_px_for_wrap(dy_px, visible, wrap_cols, tab_width) }
+    else { c.scroll_active_by_px(dy_px, visible) }
 }
 
 /// Advances inertial editor wheel scrolling on `IdleTimeout` ticks, stopping cleanly at EOF/BOF.

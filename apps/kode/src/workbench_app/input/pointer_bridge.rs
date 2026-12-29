@@ -326,6 +326,9 @@ fn handle_primary_down(
             *capture = sb_cap;
             return true;
         }
+        if let Some(sp_cap) = wheel_route::try_handle_split_pane_down(state, bridge, ctx, now_ms, position) {
+            *capture = sp_cap; return true;
+        }
         let visible = visible_editor_line_numbers(state);
         let target = resolve_pointer_target(ctx, position, &visible);
         return try_editor_primary_target(state, bridge, now_ms, position, target, capture);

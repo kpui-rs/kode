@@ -156,6 +156,7 @@ pub(crate) fn resolve_pane_ime_cursor_area(
 }
 
 /// Resolves a document byte offset for a specific `ViewId` (never assuming `active_view()`).
+#[cfg(test)]
 #[must_use]
 pub(crate) fn resolve_doc_byte_for_view(
     state: &WorkbenchState,

@@ -45,7 +45,9 @@ pub(crate) fn reduce_workbench(
         | WorkbenchMsg::RefreshExplorer
         | WorkbenchMsg::LocateActiveFile
         | WorkbenchMsg::NewTab
-        | WorkbenchMsg::SplitEditor
+        | WorkbenchMsg::SplitEditor | WorkbenchMsg::SplitRight | WorkbenchMsg::SplitDown
+        | WorkbenchMsg::CloseSplit | WorkbenchMsg::MoveTabToOtherPane
+        | WorkbenchMsg::FocusNextPane | WorkbenchMsg::FocusPrevPane
         | WorkbenchMsg::TogglePreview) => {
             if matches!(message, WorkbenchMsg::OpenFile(_) | WorkbenchMsg::OpenLocation(_)) { super::search_quick_open::record_current_nav_origin(&mut state.0); }
             reduce_document_message(&mut state.0, message)
@@ -220,6 +222,7 @@ fn reduce_document_message(
             state.shell.active_input = ActiveInput::Editor;
             with_controller(state, KodeWorkbench::open_active_in_secondary_split)
         }
+        WorkbenchMsg::SplitRight | WorkbenchMsg::SplitDown | WorkbenchMsg::CloseSplit | WorkbenchMsg::MoveTabToOtherPane | WorkbenchMsg::FocusNextPane | WorkbenchMsg::FocusPrevPane => reduce_split_message(state, message),
         WorkbenchMsg::TogglePreview => {
             if state.shell.preview_active {
                 state.shell.preview_active = false;
@@ -475,18 +478,19 @@ fn approve_close(state: &WorkbenchState, transaction: &mut Tx) -> Result<(), Str
 }
 
 /// Emits a full-fidelity window identity as an effect payload after validation.
-fn queue_close_if_allowed(
-    window: WindowId,
-    decision: CloseDecision,
-    action: WindowAction,
-    transaction: &mut Tx,
-) -> Result<(), String> {
-    if decision == CloseDecision::Veto {
-        return Ok(());
-    }
-    if !window.is_defined() {
-        return Err("native window handle is unavailable".to_string());
-    }
+fn queue_close_if_allowed(window: WindowId, decision: CloseDecision, action: WindowAction, transaction: &mut Tx) -> Result<(), String> {
+    if decision == CloseDecision::Veto { return Ok(()); }
+    if !window.is_defined() { return Err("native window handle is unavailable".to_string()); }
     transaction.effect(Effect::new(action.effect_tag(), window.raw()));
     Ok(())
+}
+
+/// Dispatches split-pane commands to `KodeWorkbench` while keeping editor focus active.
+fn reduce_split_message(state: &mut WorkbenchState, message: WorkbenchMsg) -> Result<(), String> {
+    state.shell.active_input = ActiveInput::Editor;
+    match message {
+        WorkbenchMsg::SplitRight => with_controller(state, KodeWorkbench::split_right), WorkbenchMsg::SplitDown => with_controller(state, KodeWorkbench::split_down),
+        WorkbenchMsg::CloseSplit => with_controller(state, KodeWorkbench::close_split), WorkbenchMsg::MoveTabToOtherPane => with_controller(state, KodeWorkbench::move_active_tab_to_other_pane),
+        WorkbenchMsg::FocusNextPane => with_controller(state, KodeWorkbench::focus_next_pane), WorkbenchMsg::FocusPrevPane => with_controller(state, KodeWorkbench::focus_prev_pane), _ => Ok(()),
+    }
 }

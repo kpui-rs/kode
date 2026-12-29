@@ -121,7 +121,7 @@ impl KodeWorkbench {
                 });
             snap.split = Some(SplitLayoutSnapshot {
                 split_ratio: f64::from(self.w8.split.ratio()),
-                vertical: true,
+                vertical: self.w8.split.axis() == super::split_groups::SplitAxisKind::Horizontal,
                 secondary_tab_index: sec_tab,
             });
         }
@@ -225,6 +225,11 @@ impl KodeWorkbench {
             }
             if let Some(split) = snap.split {
                 self.w8.split.set_ratio(split.split_ratio as f32);
+                self.w8.split.set_axis(if split.vertical {
+                    super::split_groups::SplitAxisKind::Horizontal
+                } else {
+                    super::split_groups::SplitAxisKind::Vertical
+                });
                 if let Some(sec_idx) = split.secondary_tab_index
                     && let Some(Some(sec_vid)) = restored_views.get(sec_idx).copied()
                 {
@@ -469,6 +474,10 @@ pub(crate) const fn msg_affects_session(
             | WorkbenchMsg::CloseTab(_)
             | WorkbenchMsg::NewTab
             | WorkbenchMsg::SplitEditor
+            | WorkbenchMsg::SplitRight
+            | WorkbenchMsg::SplitDown
+            | WorkbenchMsg::CloseSplit
+            | WorkbenchMsg::MoveTabToOtherPane
             | WorkbenchMsg::TogglePreview
             | WorkbenchMsg::TabRailAction(_)
             | WorkbenchMsg::ToggleLeftPanel(_)

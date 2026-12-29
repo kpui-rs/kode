@@ -212,6 +212,18 @@ pub(super) fn editor_caret_area(state: &WorkbenchState, ctx: &EventCtx<'_>) -> O
         )
     });
     let tab_width = usize::from(state.shell.settings.tab_size.max(1));
+    let split_active_pane = state.controller.try_borrow().ok().and_then(|c| {
+        if !c.split_layout().split_active { return None; }
+        let (line_no, slice_byte) = c.active_cursor_line_and_slice_byte()?;
+        Some((c.split_layout().active_group.raw() as u32, line_no, slice_byte))
+    });
+    if let Some((pane_id, line_no, slice_byte)) = split_active_pane
+        && let Some(rect) = super::super::editor::pointer::pane_hit::resolve_pane_ime_cursor_area(
+            ctx, pane_id, line_no, slice_byte,
+        )
+    {
+        return Some(rect);
+    }
     let (line_number, seg_idx, cursor_in_seg) = state.controller.try_borrow().ok().and_then(|c| {
         let (line_no, slice_byte) = c.active_cursor_line_and_slice_byte()?;
         if let Some(cols) = wrap_cols {

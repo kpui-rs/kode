@@ -479,6 +479,9 @@ impl Command {
             214 => WorkbenchMsg::PreviewModeSet(crate::workbench_app::tabs_state::PreviewMode::Preview),
             215 => WorkbenchMsg::ImageFitReset,
             216 => WorkbenchMsg::OpenActiveAsHex,
+            217 => WorkbenchMsg::SplitRight, 218 => WorkbenchMsg::SplitDown,
+            219 => WorkbenchMsg::CloseSplit, 220 => WorkbenchMsg::MoveTabToOtherPane,
+            221 => WorkbenchMsg::FocusNextPane, 222 => WorkbenchMsg::FocusPrevPane,
             _ => WorkbenchMsg::Noop,
         }
     }

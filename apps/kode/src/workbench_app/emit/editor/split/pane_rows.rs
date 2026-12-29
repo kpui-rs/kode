@@ -266,7 +266,7 @@ fn emit_wrapped_segments(
     git_status: Option<GitLineStatus>,
     active: bool,
 ) -> usize {
-    let segments = wrap_line_window_with_bounds(&line.text, &line.spans, max_cols);
+    let segments = wrap_line_window_with_bounds(&line.text, &line.spans, max_cols, context.tab_spaces as usize);
     let count = segments.len().min(max_rows.max(1));
     for (seg_idx, seg) in segments.into_iter().take(count).enumerate() {
         let local_cursor = line

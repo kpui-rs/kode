@@ -42,6 +42,12 @@ pub(super) fn blur_for_message(state: &mut WorkbenchState, message: &super::Work
             | super::WorkbenchMsg::ActivateTab(_)
             | super::WorkbenchMsg::NewTab
             | super::WorkbenchMsg::SplitEditor
+            | super::WorkbenchMsg::SplitRight
+            | super::WorkbenchMsg::SplitDown
+            | super::WorkbenchMsg::CloseSplit
+            | super::WorkbenchMsg::MoveTabToOtherPane
+            | super::WorkbenchMsg::FocusNextPane
+            | super::WorkbenchMsg::FocusPrevPane
             | super::WorkbenchMsg::ReturnToEditor
             | super::WorkbenchMsg::FocusEditor
             | super::WorkbenchMsg::FocusSplitGroup(_)

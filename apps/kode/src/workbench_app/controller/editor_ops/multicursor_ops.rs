@@ -18,7 +18,6 @@ use kode_editor::multicursor::{
     CursorMemory, CursorSnapshot, MultiCursorCommand, MultiCursorEditOptions, SelectionSet,
 };
 
-#[cfg(test)]
 use super::super::super::util::floor_utf8_boundary;
 use super::super::KodeWorkbench;
 use super::history::CursorHistoryEntry;
@@ -373,7 +372,6 @@ impl KodeWorkbench {
     /// `Alt+Click`: toggles a cursor at `byte_offset` inside the authoritative `SelectionSet`.
     ///
     /// Wired from `input/editor/pointer/session.rs` at Gate 2 after DD-07 lands.
-    #[cfg(test)]
     pub(crate) fn toggle_cursor_mc(&mut self, byte_offset: u64) -> Result<MultiCursorProjection, String> {
         let (doc_id, view_id, rev, _) = self.active_mc_doc_context()?;
         let doc_len = self.active_tab().map_or(0, |t| t.buffer().len());
@@ -381,10 +379,19 @@ impl KodeWorkbench {
             .active_tab()
             .and_then(|t| floor_utf8_boundary(t.buffer(), byte_offset.min(doc_len)))
             .unwrap_or(0);
+        let target = usize::try_from(safe).unwrap_or(0);
         let entry = self.undo_history.entry(doc_id).or_default();
         let slot = entry.multicursor.entry(view_id).or_default();
+        let prev_primary = (slot.set.primary().anchor, slot.set.primary().head);
         slot.memory.record(slot.set.snapshot(), rev);
-        let _ = slot.set.toggle_cursor(usize::try_from(safe).unwrap_or(0));
+        let already_present = slot.set.selections().iter().any(|r| r.start() <= target && target <= r.end());
+        let _ = slot.set.toggle_cursor(target);
+        // Preserve the existing primary caret when adding a secondary caret via Alt+Click.
+        if !already_present {
+            let ranges: Vec<(usize, usize)> = slot.set.selections().iter().map(|r| (r.anchor, r.head)).collect();
+            let primary_idx = ranges.iter().position(|&r| r == prev_primary).unwrap_or(0);
+            slot.set = SelectionSet::from_ranges(ranges, primary_idx);
+        }
         Ok(self.sync_active_primary_from_mc(doc_id, view_id))
     }
 

@@ -12,6 +12,45 @@ use crate::workbench_app::shell_state::ScrollRegion;
 
 use super::PointerBridgeState;
 
+/// Routes a primary press across all split panes when split mode is active.
+pub(super) fn try_handle_split_pane_down(
+    state: &mut WorkbenchState,
+    bridge: &mut PointerBridgeState,
+    ctx: &EventCtx<'_>,
+    now_ms: u64,
+    pos: Point<Px>,
+) -> Option<kpui::prelude::CaptureRequest> {
+    use crate::workbench_app::controller::split_groups::EditorGroupId;
+    use crate::workbench_app::input::editor::pointer::pane_hit;
+    let (p0, p1) = {
+        let c = state.controller.try_borrow().ok()?;
+        if !c.split_layout().split_active {
+            return None;
+        }
+        (
+            c.visible_line_numbers_for_group(EditorGroupId::Primary),
+            c.visible_line_numbers_for_group(EditorGroupId::Secondary),
+        )
+    };
+    let hit = pane_hit::resolve_pane_pointer_target(ctx, pos, &[(0, &p0), (1, &p1)])?;
+    if matches!(hit.target, editor::EditorPointerTarget::Outside) {
+        return None;
+    }
+    state.shell.focus_editor();
+    let mods = kode_editor::selection_gesture::PointerGestureModifiers {
+        shift: bridge.shift_held,
+        alt: bridge.alt_held,
+    };
+    Some(pane_hit::handle_pane_pointer_down(
+        state,
+        &mut bridge.editor,
+        now_ms,
+        pos,
+        mods,
+        hit,
+    ))
+}
+
 /// Routes overlays first, then `Shift+Wheel`, horizontal wheel, smooth editor wheel, or panes.
 pub(super) fn handle_wheel(
     state: &mut WorkbenchState,
@@ -41,7 +80,21 @@ pub(super) fn handle_wheel(
             wheel::resolve_scroll_region_from_ctx(&state.shell, ctx, pos, diff_active)
         });
     let pointer_over_editor = hovered_region == ScrollRegion::Editor;
-    let changed = if pointer_over_editor && bridge.shift_held && delta_y != 0.0 {
+    let split_wheel = if pointer_over_editor && !bridge.shift_held && delta_y != 0.0 {
+        let hovered_pane = state.controller.try_borrow().ok().filter(|c| c.split_layout().split_active).and_then(|_| {
+            let pos = ctx.last_pointer_position().or(state.shell.w6.last_pointer_pos)?;
+            editor::pointer::pane_hit::resolve_hovered_pane_id(ctx, pos, &[0, 1])
+        });
+        hovered_pane.map(|pane_id| {
+            let lines = -f64::from(delta_y) * 3.0;
+            editor::pointer::pane_hit::handle_pane_wheel(state, pane_id, lines)
+        })
+    } else {
+        None
+    };
+    let changed = if let Some(handled) = split_wheel {
+        handled
+    } else if pointer_over_editor && bridge.shift_held && delta_y != 0.0 {
         editor::handle_horizontal_wheel(state, delta_y)
     } else if pointer_over_editor
         && delta_x != 0.0

@@ -281,7 +281,7 @@ fn ctrl_d_duplicates_ctrl_y_deletes_and_alt_j_multi_cursor_esc_collapses() {
 
     assert!(handle_platform_event(
         &mut state,
-        &key_down(VK_D, MOD_CONTROL)
+        &key_down(VK_D, MOD_CONTROL | MOD_SHIFT)
     ));
     let after_dup = state
         .controller
@@ -306,6 +306,7 @@ fn ctrl_d_duplicates_ctrl_y_deletes_and_alt_j_multi_cursor_esc_collapses() {
     if let Ok(mut c) = state.controller.try_borrow_mut() {
         c.jump_to_line_col(0, 1);
     }
+    assert!(handle_platform_event(&mut state, &key_down(VK_J, MOD_ALT)));
     assert!(handle_platform_event(&mut state, &key_down(VK_J, MOD_ALT)));
     assert!(state.shell.w6.multi_cursor_count >= 2);
     assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
