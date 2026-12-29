@@ -18,6 +18,7 @@ mod p9w4;
 mod r2;
 mod r3;
 mod w13;
+mod w15_details_tabs;
 mod w9;
 mod wp_e4;
 

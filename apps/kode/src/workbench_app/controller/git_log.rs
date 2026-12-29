@@ -25,6 +25,7 @@ pub(crate) use self::context_menu::CommitMenuExecution;
 use self::diff::DEFAULT_DIFF_VISIBLE_ROWS;
 pub(crate) use self::diff::DIFF_HORIZONTAL_SCROLL_COLS;
 use self::filter_and_actions::Wave9GitLogState;
+pub(crate) use self::lane_navigation::GitDetailsTab;
 #[allow(unused_imports, reason = "Re-exported for UI placement toggle and debounce tests")]
 pub(crate) use self::lane_navigation::LogPlacement;
 use self::lane_navigation::WpE4State;
@@ -438,6 +439,7 @@ impl GitLogController {
             loading_more: self.async_git.load_more_in_flight.is_some(),
             load_more_failed: self.async_git.load_more_failed,
             collapsed_ref_groups: self.collapsed_ref_groups(),
+            details_tab: self.e4.details_tab,
         }
     }
 

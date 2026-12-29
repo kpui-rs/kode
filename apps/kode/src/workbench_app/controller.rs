@@ -51,8 +51,8 @@ use kode_terminal::driver::TerminalTransport;
 
 use self::cursor::ViewCursorState;
 pub(crate) use self::git_log::{
-    CommitMenuExecution, DIFF_HORIZONTAL_SCROLL_COLS, DiffViewData, GitLogController,
-    GitLogViewData,
+    CommitMenuExecution, DIFF_HORIZONTAL_SCROLL_COLS, DiffViewData, GitDetailsTab,
+    GitLogController, GitLogViewData,
 };
 pub(crate) use self::split_view::SecondaryPaneView;
 use self::split_view::{first_expandable_directory, lock_recover, mount_workspace_projections};

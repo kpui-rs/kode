@@ -48,6 +48,8 @@ pub(crate) enum G3Command {
     GitLogGraphPageDown,
     GitLogDetailsScrollUp,
     GitLogDetailsScrollDown,
+    GitLogDetailsTabDetails,
+    GitLogDetailsTabFiles,
 }
 
 impl G3Command {
@@ -95,6 +97,8 @@ impl G3Command {
             Self::GitLogGraphPageDown => 176,
             Self::GitLogDetailsScrollUp => 177,
             Self::GitLogDetailsScrollDown => 178,
+            Self::GitLogDetailsTabDetails => 261,
+            Self::GitLogDetailsTabFiles => 262,
         }
     }
 
@@ -142,6 +146,8 @@ impl G3Command {
             176 => Self::GitLogGraphPageDown,
             177 => Self::GitLogDetailsScrollUp,
             178 => Self::GitLogDetailsScrollDown,
+            261 => Self::GitLogDetailsTabDetails,
+            262 => Self::GitLogDetailsTabFiles,
             _ => return None,
         };
         Some(WorkbenchMsg::G3(cmd))
@@ -356,36 +362,41 @@ fn reduce_git_log_command(state: &mut super::WorkbenchState, cmd: G3Command) -> 
             c.git_log_mut().clear_console();
             Ok(())
         }),
-        G3Command::GitLogGraphScrollUp => super::reduce::with_controller(state, |c| {
-            c.git_log_mut().scroll_graph(-5);
-            Ok(())
-        }),
-        G3Command::GitLogGraphScrollDown => super::reduce::with_controller(state, |c| {
-            c.git_log_mut().scroll_graph(5);
-            Ok(())
-        }),
-        G3Command::GitLogGraphPageUp => super::reduce::with_controller(state, |c| {
-            let page =
-                crate::workbench_app::controller::GitLogController::default_page_rows() as isize;
-            c.git_log_mut().scroll_graph(-page);
-            Ok(())
-        }),
-        G3Command::GitLogGraphPageDown => super::reduce::with_controller(state, |c| {
-            let page =
-                crate::workbench_app::controller::GitLogController::default_page_rows() as isize;
-            c.git_log_mut().scroll_graph(page);
-            Ok(())
-        }),
-        G3Command::GitLogDetailsScrollUp => super::reduce::with_controller(state, |c| {
-            c.git_log_mut().scroll_details(-10);
-            Ok(())
-        }),
-        G3Command::GitLogDetailsScrollDown => super::reduce::with_controller(state, |c| {
-            c.git_log_mut().scroll_details(10);
-            Ok(())
-        }),
+        G3Command::GitLogGraphScrollUp
+        | G3Command::GitLogGraphScrollDown
+        | G3Command::GitLogGraphPageUp
+        | G3Command::GitLogGraphPageDown
+        | G3Command::GitLogDetailsScrollUp
+        | G3Command::GitLogDetailsScrollDown
+        | G3Command::GitLogDetailsTabDetails
+        | G3Command::GitLogDetailsTabFiles => reduce_git_log_view_command(state, cmd),
         _ => Ok(()),
     }
+}
+
+fn reduce_git_log_view_command(
+    state: &mut super::WorkbenchState,
+    cmd: G3Command,
+) -> Result<(), String> {
+    use crate::workbench_app::controller::{GitDetailsTab, GitLogController};
+    super::reduce::with_controller(state, |c| {
+        match cmd {
+            G3Command::GitLogGraphScrollUp => c.git_log_mut().scroll_graph(-5),
+            G3Command::GitLogGraphScrollDown => c.git_log_mut().scroll_graph(5),
+            G3Command::GitLogGraphPageUp => {
+                c.git_log_mut().scroll_graph(-(GitLogController::default_page_rows() as isize));
+            }
+            G3Command::GitLogGraphPageDown => {
+                c.git_log_mut().scroll_graph(GitLogController::default_page_rows() as isize);
+            }
+            G3Command::GitLogDetailsScrollUp => c.git_log_mut().scroll_details(-10),
+            G3Command::GitLogDetailsScrollDown => c.git_log_mut().scroll_details(10),
+            G3Command::GitLogDetailsTabDetails => c.git_log_mut().set_details_tab(GitDetailsTab::Details),
+            G3Command::GitLogDetailsTabFiles => c.git_log_mut().set_details_tab(GitDetailsTab::Files),
+            _ => {}
+        }
+        Ok(())
+    })
 }
 
 fn toggle_git_log_shell_flag(shell: &mut super::ShellState, cmd: G3Command) {

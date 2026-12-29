@@ -30,6 +30,27 @@ pub(crate) enum LogPlacement {
     EditorTab,
 }
 
+/// Active view mode inside the Git Log right-hand commit details pane.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum GitDetailsTab {
+    /// Scrollable commit metadata followed by the changed-files list.
+    #[default]
+    Details,
+    /// Dedicated changed-files list pinned directly beneath the details header.
+    Files,
+}
+
+impl GitDetailsTab {
+    /// Switches between `Details` and `Files`.
+    #[must_use]
+    pub(crate) const fn toggled(self) -> Self {
+        match self {
+            Self::Details => Self::Files,
+            Self::Files => Self::Details,
+        }
+    }
+}
+
 impl LogPlacement {
     /// Toggles between `BottomPanel` and `EditorTab`.
     #[cfg_attr(
@@ -55,6 +76,7 @@ pub(super) struct WpE4State {
     pub(super) overflow_ref_popover: Option<(CommitHandle, Vec<String>)>,
     pub(super) standalone_diff_sides: Option<(String, String)>,
     pub(super) collapsed_ref_groups: u8,
+    pub(super) details_tab: GitDetailsTab,
     pub(super) dd14: super::dd14_state::GitDd14State,
 }
 
@@ -68,6 +90,7 @@ impl Default for WpE4State {
             overflow_ref_popover: None,
             standalone_diff_sides: None,
             collapsed_ref_groups: 0,
+            details_tab: GitDetailsTab::Details,
             dd14: super::dd14_state::GitDd14State::default(),
         }
     }
@@ -176,6 +199,28 @@ impl GitLogController {
     /// Returns the bitmask of collapsed ref groups.
     pub(crate) const fn collapsed_ref_groups(&self) -> u8 {
         self.e4.collapsed_ref_groups
+    }
+
+    /// Returns the active right-pane commit details tab (`Details` or `Files`).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn details_tab(&self) -> GitDetailsTab {
+        self.e4.details_tab
+    }
+
+    /// Sets the active right-pane commit details tab and resets its scroll offset.
+    pub(crate) fn set_details_tab(&mut self, tab: GitDetailsTab) {
+        if self.e4.details_tab != tab {
+            self.e4.details_tab = tab;
+            self.details_scroll_offset = 0;
+        }
+    }
+
+    /// Toggles the right-pane commit details tab between `Details` and `Files`.
+    pub(crate) fn toggle_details_tab(&mut self) -> GitDetailsTab {
+        let next = self.e4.details_tab.toggled();
+        self.set_details_tab(next);
+        next
     }
 
     /// Records the hovered graph edge for `1.0 -> 2.2px` highlighting and `0.35` dim fade.

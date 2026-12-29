@@ -328,9 +328,22 @@ pub(super) fn handle_aux_text_input(state: &mut WorkbenchState, text: &str) -> O
     }
 }
 
-/// Handles Backspace/Escape/Enter while the Git Log message/hash filter input is focused.
+/// Toggles the Git Log right-pane commit details pane between `Details` and `Files`.
+pub(super) fn toggle_git_details_tab(state: &mut WorkbenchState) -> bool {
+    with_notice(state, |c| {
+        let _ = c.git_log_mut().toggle_details_tab();
+        Ok(())
+    })
+}
+
+/// Handles Backspace/Escape/Enter/Tab while the Git Log message/hash filter input is focused.
 pub(super) fn handle_git_log_filter_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
     match virtual_key {
+        super::VK_TAB
+            if (state.shell.held_mods & (MOD_CONTROL | MOD_ALT | super::MOD_META)) == 0 =>
+        {
+            toggle_git_details_tab(state)
+        }
         VK_ESCAPE => {
             state.shell.active_input = ActiveInput::Editor;
             true

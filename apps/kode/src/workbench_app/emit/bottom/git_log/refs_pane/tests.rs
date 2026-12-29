@@ -143,6 +143,16 @@ fn git_log_zh_cn_localizes_refs_counts_details_and_hints() {
     assert_eq!(zh("git-details-hint-menu"), "菜单");
     assert_eq!(zh("git-details-hint-tab"), "Tab");
     assert_eq!(zh("git-details-hint-files"), "文件");
+    assert_eq!(zh("git-details-tab-details"), "详情");
+    assert_eq!(
+        tr_args_in(LocaleId::ZhCn, "git-details-tab-files", &[("count", ArgValue::Int(1))]),
+        "文件 (1)"
+    );
+    assert_eq!(tr_in(LocaleId::EnUs, "git-details-tab-details"), "Details");
+    assert_eq!(
+        tr_args_in(LocaleId::EnUs, "git-details-tab-files", &[("count", ArgValue::Int(1))]),
+        "Files (1)"
+    );
 }
 
 #[test]
