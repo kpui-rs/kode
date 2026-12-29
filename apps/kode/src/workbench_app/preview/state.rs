@@ -1,11 +1,11 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-#![cfg_attr(not(test), allow(dead_code, reason = "Preview lifecycle state machine wired across WP-G2/G3"))]
 
 //! Preview state machine, scroll origin lock, bitmap lifecycle, and async ticket fencing.
 
 use kode_preview::PreviewSyncAnchor;
 
+#[cfg(test)]
 use crate::workbench_app::tabs_state::PreviewMode;
 
 pub(crate) use crate::workbench_app::chrome::tokens::{
@@ -15,6 +15,7 @@ pub(crate) use crate::workbench_app::chrome::tokens::{
 #[cfg(test)]
 pub(crate) const IMAGE_OFFSCREEN_RELEASE_FRAMES: u64 = 300;
 /// Hover dwell delay before unfolding the `220px` Markdown TOC rail.
+#[cfg(test)]
 pub(crate) const TOC_HOVER_DELAY_MS: u64 = 200;
 /// Exact number of pure-icon buttons in the `[Source | Split | Preview]` switcher.
 #[cfg(test)]
@@ -85,6 +86,7 @@ pub(crate) struct ImageViewportState {
     pub(crate) fit_mode: bool,
     pub(crate) pan_px: (f32, f32),
     pub(crate) backdrop: ImageBackdrop,
+    #[cfg(test)]
     pub(crate) last_visible_frame: u64,
     pub(crate) pixel_grid: bool,
     pub(crate) bitmaps_released: bool,
@@ -98,6 +100,7 @@ impl Default for ImageViewportState {
             fit_mode: true,
             pan_px: (0.0, 0.0),
             backdrop: ImageBackdrop::Checkerboard,
+            #[cfg(test)]
             last_visible_frame: 0,
             pixel_grid: false,
             bitmaps_released: false,
@@ -107,6 +110,7 @@ impl Default for ImageViewportState {
 
 impl ImageViewportState {
     /// Clamps zoom to `0.25x..=4.0x` and enables pixel-grid flag when `zoom > 2.0`.
+    #[cfg(test)]
     pub(crate) fn set_zoom(&mut self, zoom: f32) {
         if zoom.is_finite() {
             self.zoom = zoom.clamp(IMAGE_ZOOM_MIN, IMAGE_ZOOM_MAX);
@@ -124,6 +128,7 @@ impl ImageViewportState {
     }
 
     /// Marks resident RGBA bytes as released when offscreen or minimized.
+    #[cfg(test)]
     pub(crate) fn mark_released(&mut self) {
         self.rgba_bytes_resident = 0;
         self.bitmaps_released = true;
@@ -145,13 +150,16 @@ pub(crate) struct PreviewRenderHandle {
     pub(crate) kind: ActivePreviewKind,
     pub(crate) scroll_y: f32,
     pub(crate) scroll_origin_lock: Option<ScrollOrigin>,
+    pub(crate) last_source_line: Option<f64>,
     pub(crate) toc_pinned: bool,
     pub(crate) toc_expanded: bool,
+    #[cfg(test)]
     pub(crate) toc_hover_timer_ms: Option<u64>,
     pub(crate) copy_feedback_active: bool,
     pub(crate) csv_row_offset: u64,
     pub(crate) csv_filter: String,
     pub(crate) hex_byte_offset: u64,
+    #[cfg(test)]
     pub(crate) hex_jump_input: String,
     pub(crate) content_gen: u64,
 }
@@ -177,13 +185,16 @@ impl PreviewRenderHandle {
         self.scroll_origin_lock = Some(origin);
         match origin {
             ScrollOrigin::Source => {
-                let y = kode_preview::interpolate_preview_y(anchors, target_line_or_y.max(1.0) as u64);
+                let line = target_line_or_y.max(1.0);
+                let y = kode_preview::interpolate_preview_y(anchors, line as u64);
+                self.last_source_line = Some(f64::from(line));
                 self.scroll_y = y;
                 Some(y)
             }
             ScrollOrigin::Preview => {
                 self.scroll_y = target_line_or_y.max(0.0);
                 let line = kode_preview::interpolate_source_line(anchors, self.scroll_y);
+                self.last_source_line = Some(line as f64);
                 Some(line as f32)
             }
         }
@@ -195,6 +206,7 @@ impl PreviewRenderHandle {
     }
 
     /// Advances the `200ms` TOC hover dwell timer; expands once elapsed.
+    #[cfg(test)]
     pub(crate) fn poll_toc_hover(&mut self, elapsed_ms: u64) {
         if self.toc_pinned {
             self.toc_expanded = true;
@@ -209,11 +221,13 @@ impl PreviewRenderHandle {
 }
 
 /// Monotonic ticket tracker ensuring stale background preview decodes are dropped cleanly.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PreviewTicketTracker {
     current_gen: u64,
 }
 
+#[cfg(test)]
 impl PreviewTicketTracker {
     /// Allocates a new generation, invalidating every previous in-flight preview task.
     pub(crate) fn next_ticket(&mut self) -> u64 {
@@ -254,6 +268,7 @@ pub(crate) fn detect_preview_kind_for_path(path: &str, head_bytes: &[u8]) -> Opt
 }
 
 /// Returns the default `PreviewMode` for newly opened files (`Split` for `.md`, `Preview` for media/CSV).
+#[cfg(test)]
 #[must_use]
 pub(crate) fn default_mode_for_path(path: &str, editor_width: f32) -> PreviewMode {
     match detect_preview_kind_for_path(path, &[]) {

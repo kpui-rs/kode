@@ -145,7 +145,10 @@ fn fitted_image_size(draw_op: &ImageDrawOp, avail_w: f32, avail_h: f32) -> (f32,
     let scale = if draw_op.fit_mode {
         (avail_w / raw_w).min(avail_h / raw_h).min(1.0)
     } else {
-        draw_op.zoom.clamp(0.25, 4.0)
+        draw_op.zoom.clamp(
+            crate::workbench_app::preview::state::IMAGE_ZOOM_MIN,
+            crate::workbench_app::preview::state::IMAGE_ZOOM_MAX,
+        )
     };
     ((raw_w * scale).max(1.0), (raw_h * scale).max(1.0))
 }

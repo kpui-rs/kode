@@ -3,6 +3,7 @@
 //! Bounded offline raster header inspection, SVG structure checks, and canvas transforms.
 
 mod decode;
+mod resolve;
 mod sniff;
 mod svg;
 mod transform;
@@ -11,6 +12,10 @@ mod transform;
 mod tests;
 
 pub use decode::{DecodedImage, decode_image};
+pub use resolve::{
+    DecodedLocalAsset, LocalPathError, MAX_LOCAL_IMAGE_FILE_BYTES, MAX_LOCAL_SVG_FILE_BYTES,
+    decode_local_image_file, resolve_local_image_path, resolve_local_markdown_link,
+};
 pub use sniff::{ImageDimensions, ImageFormat, sniff_image_dimensions};
 pub use svg::{SvgPrimitive, SvgValidation, extract_svg_primitives, validate_svg};
 pub use transform::PreviewTransform;

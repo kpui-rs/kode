@@ -7,19 +7,37 @@ use core::ops::Range;
 use kpui::layout::{RowSource, VirtualIndex, VirtualIndexError};
 use kpui::types::{DocPx, Revision, RowKey};
 
+pub mod inline;
+pub mod mermaid;
 mod parse;
 mod render;
 mod rich;
+mod rich_blocks;
+pub mod sync;
 mod tokenizer;
 
 #[cfg(test)]
+mod dd09_tests;
+#[cfg(test)]
 mod tests;
 
+pub use inline::{
+    INLINE_BOLD, INLINE_CODE, INLINE_IMAGE, INLINE_ITALIC, INLINE_LINK, INLINE_STRIKE,
+    InlineImageRef, InlineLink, InlineSpan, LinkKind, RichInline, TableColumnAlign, heading_slug,
+    parse_inline, parse_table_alignment, slice_rich_inline,
+};
+pub use mermaid::{
+    MAX_MERMAID_EDGES, MAX_MERMAID_NODES, MermaidDiagram, MermaidEdge, MermaidKind, MermaidNode,
+    parse_mermaid,
+};
 use parse::parse_blocks;
 pub use render::render_markdown_html;
 pub use rich::{
-    PreviewSyncAnchor, RichMarkdownBlock, RichMarkdownDoc, TocItem, build_rich_markdown,
-    interpolate_preview_y, interpolate_source_line, toggle_task_checkbox_line,
+    PreviewSyncAnchor, RichMarkdownBlock, RichMarkdownDoc, TocItem, active_toc_index,
+    build_rich_markdown, interpolate_preview_y, interpolate_source_line, toggle_task_checkbox_line,
+};
+pub use sync::{
+    AdaptiveParseBudget, COALESCE_DEBOUNCE_MS, INLINE_PARSE_BUDGET_MS, SplitScroll, SyncLatch,
 };
 pub use tokenizer::{
     CodeSpan, CodeSpanKind, PlainSyntaxProvider, PreviewCodeTokenizer, PreviewSyntaxProvider,

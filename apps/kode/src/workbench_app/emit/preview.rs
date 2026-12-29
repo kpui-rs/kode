@@ -31,15 +31,27 @@ pub(crate) fn emit(
 #[inline(never)]
 fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, body: NodeKey, snapshot: &PreviewSnapshot) {
     match snapshot {
-        PreviewSnapshot::Markdown { doc, scroll_y, toc_expanded, copy_feedback_active, .. } => {
+        PreviewSnapshot::Markdown {
+            doc,
+            scroll_y,
+            active_toc,
+            toc_expanded,
+            copy_feedback_active,
+            local_images,
+            local_svgs,
+            ..
+        } => {
             markdown::emit_markdown(writer, context, body, &markdown::MarkdownEmitProps {
                 block_count: doc.blocks.len(),
                 blocks: &doc.blocks,
                 toc: &doc.toc,
+                active_toc: *active_toc,
                 scroll_y: *scroll_y,
                 total_height_px: doc.total_height_px,
                 toc_expanded: *toc_expanded,
                 copy_feedback_active: *copy_feedback_active,
+                local_images,
+                local_svgs,
             });
         }
         PreviewSnapshot::Csv { row_count, row_offset, headers, rows, filter } => {

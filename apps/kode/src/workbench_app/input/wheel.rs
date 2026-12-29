@@ -18,7 +18,13 @@ const TERMINAL_ROOT_KEY: NodeKey = NodeKey::from_str("kode/terminal/root");
 const GIT_LOG_ROOT_KEY: NodeKey = NodeKey::from_str("kode/git_log/root");
 const GIT_CONSOLE_ROOT_KEY: NodeKey = NodeKey::from_str("kode/git_console/root");
 const DIFF_ROOT_KEY: NodeKey = NodeKey::from_str("kode/diff/root");
+const PREVIEW_SURFACE_KEY: NodeKey = NodeKey::from_str("kode/preview/surface");
 const FALLBACK_PANEL_ROWS: usize = 12;
+
+/// Returns whether `pointer` lies inside the committed Markdown/media preview surface bounds.
+pub(super) fn is_pointer_over_preview(ctx: &EventCtx<'_>, pointer: Point<Px>) -> bool {
+    contains_key(ctx, PREVIEW_SURFACE_KEY, pointer)
+}
 use crate::workbench_app::chrome::tokens::LIST_ROW_HEIGHT_PX;
 
 /// Tracks pointer hover position and clears stale hover/drag state on leave or blur.
@@ -105,9 +111,11 @@ pub(super) fn handle_wheel_delta_with_ctx(
         diff_active,
         has_preview_snapshot: has_preview,
     };
-    let region = ctx
+    let hovered_pos = ctx
         .last_pointer_position()
-        .or(state.shell.w6.last_pointer_pos)
+        .or(state.shell.w6.last_pointer_pos);
+    let over_preview = hovered_pos.is_some_and(|pos| is_pointer_over_preview(ctx, pos));
+    let region = hovered_pos
         .map(|pos| resolve_scroll_region_from_ctx(&state.shell, ctx, pos, diff_active))
         .unwrap_or_else(|| center_region(&state.shell, surface_inputs));
     state.shell.w6.last_scroll_region = Some(region);
@@ -116,8 +124,8 @@ pub(super) fn handle_wheel_delta_with_ctx(
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
         return false;
     };
-    let preview_active =
-        state.shell.active_center_surface(surface_inputs) == ActiveCenterSurface::Preview;
+    let preview_active = over_preview
+        || state.shell.active_center_surface(surface_inputs) == ActiveCenterSurface::Preview;
     let changed = dispatch_wheel(
         &mut state.shell,
         &mut controller,

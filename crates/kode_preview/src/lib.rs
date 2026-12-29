@@ -23,15 +23,22 @@ pub use hex::{
     parse_hex_offset,
 };
 pub use markdown::{
-    CodeSpan, CodeSpanKind, MarkdownBlock, MarkdownBlockKind, MarkdownError, MarkdownLine,
-    MarkdownParser, MarkdownPreview, PlainSyntaxProvider, PreviewCodeTokenizer,
-    PreviewSyntaxProvider, PreviewSyncAnchor, RichMarkdownBlock, RichMarkdownDoc,
-    SimpleCodeTokenizer, TocItem, build_rich_markdown, interpolate_preview_y,
-    interpolate_source_line, parse_markdown, render_markdown_html, toggle_task_checkbox_line,
+    AdaptiveParseBudget, COALESCE_DEBOUNCE_MS, CodeSpan, CodeSpanKind, INLINE_BOLD, INLINE_CODE,
+    INLINE_IMAGE, INLINE_ITALIC, INLINE_LINK, INLINE_PARSE_BUDGET_MS, INLINE_STRIKE,
+    InlineImageRef, InlineLink, InlineSpan, LinkKind, MAX_MERMAID_EDGES, MAX_MERMAID_NODES,
+    MarkdownBlock, MarkdownBlockKind, MarkdownError, MarkdownLine, MarkdownParser,
+    MarkdownPreview, MermaidDiagram, MermaidEdge, MermaidKind, MermaidNode, PlainSyntaxProvider,
+    PreviewCodeTokenizer, PreviewSyntaxProvider, PreviewSyncAnchor, RichInline, RichMarkdownBlock,
+    RichMarkdownDoc, SimpleCodeTokenizer, SplitScroll, SyncLatch, TableColumnAlign, TocItem,
+    active_toc_index, build_rich_markdown, heading_slug, interpolate_preview_y,
+    interpolate_source_line, parse_inline, parse_markdown, parse_mermaid, parse_table_alignment,
+    render_markdown_html, slice_rich_inline, toggle_task_checkbox_line,
 };
 pub use media::{
-    DecodedImage, ImageDimensions, ImageFormat, MediaError, PreviewTransform, SvgPrimitive,
-    SvgValidation, decode_image, extract_svg_primitives, sniff_image_dimensions, validate_svg,
+    DecodedImage, DecodedLocalAsset, ImageDimensions, ImageFormat, LocalPathError,
+    MAX_LOCAL_IMAGE_FILE_BYTES, MAX_LOCAL_SVG_FILE_BYTES, MediaError, PreviewTransform,
+    SvgPrimitive, SvgValidation, decode_image, decode_local_image_file, extract_svg_primitives,
+    resolve_local_image_path, resolve_local_markdown_link, sniff_image_dimensions, validate_svg,
 };
 
 /// Largest decoded raster dimension on either axis.

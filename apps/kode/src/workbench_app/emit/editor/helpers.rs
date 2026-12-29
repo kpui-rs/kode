@@ -166,7 +166,7 @@ pub(crate) fn emit_styled_text_with_selection(
     }
 }
 /// Computes the live editor surface width from viewport and active docks (using v5 metrics).
-pub(super) fn compute_editor_surface_width(context: &RenderContext<'_>) -> f32 {
+pub(crate) fn compute_editor_surface_width(context: &RenderContext<'_>) -> f32 {
     use crate::theme::metrics::{LEFT_DOCK, PANEL_GAP, RIGHT_DOCK, STRIPE_W};
     let vw = context.viewport.width.0;
     let docks = crate::workbench_app::shell_state::effective_side_docks(
@@ -205,6 +205,9 @@ pub(super) fn compute_editor_surface_width(context: &RenderContext<'_>) -> f32 {
 }
 /// Emits a proportional overlay scrollbar using `f64` `kode_editor::scroll_anchor` math when
 /// content overflows so million-line files preserve smooth, exact thumb positioning.
+///
+/// When `split_width_px` is supplied (for example in Markdown Split mode), the scrollbar track
+/// is clamped inside the left pane so it never overlaps the right preview's `Back to Source` button.
 pub(crate) fn emit_scrollbar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -212,6 +215,7 @@ pub(crate) fn emit_scrollbar(
     first_line: usize,
     visible_lines: usize,
     total_lines: usize,
+    split_width_px: Option<f32>,
 ) {
     let row_h = f64::from(context.editor_font_tier.row_height_px.max(12.0));
     let track_h_f64 = (visible_lines.max(1) as f64 * row_h).max(24.0);
@@ -235,7 +239,7 @@ pub(crate) fn emit_scrollbar(
         max_offset: total_lines.saturating_sub(visible_lines.max(1)),
         max_travel_px: thumb_f64.scrollable_track_px as f32,
     };
-    let surface_w = compute_editor_surface_width(context);
+    let surface_w = split_width_px.unwrap_or_else(|| compute_editor_surface_width(context));
     let track_x = (surface_w - super::super::scrollbar::SCROLLBAR_TRACK_WIDTH_PX - 2.0).max(0.0);
     let ticks = if context.shell.w6.find_replace.open {
         super::decorations::find_tick_offsets_px(

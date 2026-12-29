@@ -48,7 +48,9 @@ use self::helpers::{
     clip_line_window_with_bounds, emit_styled_text_with_selection, visible_editor_columns,
     wrap_line_window_with_bounds,
 };
-pub(crate) use self::helpers::{editor_columns_for, resolve_line_scroll_col};
+pub(crate) use self::helpers::{
+    compute_editor_surface_width, editor_columns_for, resolve_line_scroll_col,
+};
 pub(crate) use self::highlight_styles::EditorHighlightStyles;
 use self::highlights::{HighlightBudget, LineOverlayRanges, compute_slice_highlights};
 use self::decorations::emit_column_ruler;
@@ -115,7 +117,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                                 .flatten()
                         });
                     if let Some(snapshot) = md_split {
-                        let split_half_w = ((helpers::compute_editor_surface_width(context) - 4.0) * 0.5).max(160.0);
+                        let split_half_w = ((compute_editor_surface_width(context) - 4.0) * 0.5).max(160.0);
                         writer.container(key("kode/editor/md-split"), context.styles.shell.editor.surface, |writer| {
                             emit_code_with_width(writer, context, Some(split_half_w));
                             writer.begin_container(key("kode/editor/md-split-gap"), context.styles.shell.git_diff.diff_divider_v);
@@ -250,7 +252,7 @@ pub(crate) fn emit_code_with_overlays(
         cell_w,
         overlay.split_width_px.unwrap_or(0.0),
     );
-    emit_editor_chrome_strips(writer, context, node);
+    emit_editor_chrome_strips(writer, context, node, overlay.split_width_px);
     emit_editor_overlays_after_strips(writer, context, node, overlay);
     writer.end();
 }

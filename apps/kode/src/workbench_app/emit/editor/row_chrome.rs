@@ -137,11 +137,12 @@ pub(crate) fn emit_collapsed_pill(
     writer.end();
 }
 
-/// Emits the proportional overlay scrollbar beside editor lines.
+/// Emits the proportional overlay scrollbar beside editor lines, bounded by `split_width_px`.
 pub(super) fn emit_editor_chrome_strips(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
+    split_width_px: Option<f32>,
 ) {
     if !context.view.has_active_document
         || context.view.editor_error.is_some()
@@ -170,6 +171,7 @@ pub(super) fn emit_editor_chrome_strips(
             first_row,
             visible_lines,
             total_rows,
+            split_width_px,
         );
     }
 }

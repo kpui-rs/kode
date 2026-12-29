@@ -264,37 +264,22 @@ pub(crate) fn try_smooth_editor_wheel(
         .controller
         .try_borrow()
         .is_ok_and(|c| c.has_preview_snapshot());
-    let region = ctx
+    let hovered_pos = ctx
         .last_pointer_position()
-        .or(state.shell.w6.last_pointer_pos)
-        .map(|pos| {
-            crate::workbench_app::input::wheel::resolve_scroll_region_from_ctx(
-                &state.shell,
-                ctx,
-                pos,
-                diff_active,
-            )
-        })
-        .unwrap_or_else(|| {
-            match state.shell.active_center_surface(
-                crate::workbench_app::shell_state::CenterSurfaceInputs {
-                    diff_active,
-                    has_preview_snapshot: has_preview,
-                },
-            ) {
-                crate::workbench_app::shell_state::ActiveCenterSurface::Diff => {
-                    crate::workbench_app::shell_state::ScrollRegion::Diff
-                }
-                _ => crate::workbench_app::shell_state::ScrollRegion::Editor,
-            }
+        .or(state.shell.w6.last_pointer_pos);
+    // In Markdown Split mode, hovering the right preview pane must scroll Preview, not Source.
+    if hovered_pos.is_some_and(|p| crate::workbench_app::input::wheel::is_pointer_over_preview(ctx, p)) {
+        return None;
+    }
+    let region = hovered_pos
+        .map(|pos| crate::workbench_app::input::wheel::resolve_scroll_region_from_ctx(&state.shell, ctx, pos, diff_active))
+        .unwrap_or_else(|| match state.shell.active_center_surface(crate::workbench_app::shell_state::CenterSurfaceInputs { diff_active, has_preview_snapshot: has_preview }) {
+            crate::workbench_app::shell_state::ActiveCenterSurface::Diff => crate::workbench_app::shell_state::ScrollRegion::Diff,
+            _ => crate::workbench_app::shell_state::ScrollRegion::Editor,
         });
     if region != crate::workbench_app::shell_state::ScrollRegion::Editor
-        || state.shell.active_center_surface(
-            crate::workbench_app::shell_state::CenterSurfaceInputs {
-                diff_active,
-                has_preview_snapshot: has_preview,
-            },
-        ) == crate::workbench_app::shell_state::ActiveCenterSurface::Preview
+        || state.shell.active_center_surface(crate::workbench_app::shell_state::CenterSurfaceInputs { diff_active, has_preview_snapshot: has_preview })
+            == crate::workbench_app::shell_state::ActiveCenterSurface::Preview
     {
         return None;
     }

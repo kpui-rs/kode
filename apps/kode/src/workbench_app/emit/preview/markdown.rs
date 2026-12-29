@@ -1,30 +1,43 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Rich GFM Markdown preview emitter (`760px` column, code Copy pill, task checkboxes, `220px` TOC).
+//! Rich GFM Markdown preview emitter (`H1..H6`, inline spans, real grid tables, Mermaid cards,
+//! local images, ordered numbering, overlay scrollbar, and clickable active-highlighting TOC).
 
-use kode_editor::LexerState;
-use kode_preview::{RichMarkdownBlock, TocItem};
-use kpui::prelude::{NodeKey, SlotWriter, TextPaintSpan, validate_text_paint_spans};
-use kpui::types::text_span::compute_grapheme_boundaries;
+mod blocks;
+mod inline_emit;
 
-use crate::workbench_app::chrome::text::SyntaxStyles;
-use crate::workbench_app::emit::common::{RenderContext, command_action, text_button};
-use crate::workbench_app::messages::Command;
-use crate::workbench_app::syntax::syntax_line;
+use std::collections::BTreeMap;
+
+use kode_preview::{LinkKind, RichInline, RichMarkdownBlock, SvgValidation, TocItem};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
+use kpui::types::ImageKey;
+
+use self::blocks::{
+    emit_code_copy_chip, emit_grid_table, emit_highlighted_code_block, emit_markdown_image,
+    emit_mermaid_card,
+};
+use self::inline_emit::emit_rich_inline;
+use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::emit::scrollbar::{
+    SCROLLBAR_TRACK_WIDTH_PX, compute_thumb, emit_overlay_scrollbar,
+};
 
 /// Input bundle for emitting the rich GFM Markdown preview pane.
 pub(crate) struct MarkdownEmitProps<'a> {
     pub(crate) block_count: usize,
     pub(crate) blocks: &'a [RichMarkdownBlock],
     pub(crate) toc: &'a [TocItem],
+    pub(crate) active_toc: Option<usize>,
     pub(crate) scroll_y: f32,
     pub(crate) total_height_px: f32,
     pub(crate) toc_expanded: bool,
     pub(crate) copy_feedback_active: bool,
+    pub(crate) local_images: &'a BTreeMap<String, ImageKey>,
+    pub(crate) local_svgs: &'a BTreeMap<String, SvgValidation>,
 }
 
-/// Emits the centered GFM Markdown stream (no 128-row cap) alongside the collapsible TOC rail.
+/// Emits the rich Markdown stream with proportional overlay scrollbar and clickable TOC rail.
 pub(crate) fn emit_markdown(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -38,21 +51,27 @@ pub(crate) fn emit_markdown(
         props.total_height_px,
         props.toc.len()
     );
-    let preview_styles = &context.styles.shell.preview;
-    writer.container(node, preview_styles.surface, |writer| {
-        writer.container(node.child(1), preview_styles.summary_bar, |writer| {
+    let ps = &context.styles.shell.preview;
+    writer.container(node, ps.surface, |writer| {
+        writer.container(node.child(1), ps.summary_bar, |writer| {
             writer.text_styled(node.child(1).child(1), context.styles.text.dim, &summary);
         });
         let body_row = node.child(4);
-        writer.container(body_row, preview_styles.body_row, |writer| {
+        writer.container(body_row, ps.body_row, |writer| {
             let col = node.child(2);
-            writer.container(col, preview_styles.stream, |writer| {
-                // Window visible blocks around `scroll_y` so 1,000+ line docs stay silky smooth.
+            writer.container(col, ps.stream, |writer| {
+                // Window blocks by full vertical span so tall code/table/Mermaid blocks stay
+                // visible while their top edge has scrolled past `scroll_y`.
                 let view_top = (props.scroll_y - 120.0).max(0.0);
                 let view_bottom = props.scroll_y + 1_200.0;
                 for (idx, block) in props.blocks.iter().enumerate() {
                     let block_y = block_y_offset(block);
-                    if block_y < view_top || block_y > view_bottom {
+                    let block_bottom = props
+                        .blocks
+                        .get(idx + 1)
+                        .map_or(props.total_height_px, block_y_offset)
+                        .max(block_y);
+                    if !block_intersects_viewport(block_y, block_bottom, view_top, view_bottom) {
                         continue;
                     }
                     emit_block(
@@ -60,15 +79,45 @@ pub(crate) fn emit_markdown(
                         context,
                         col.child(10 + idx as u64),
                         block,
-                        props.copy_feedback_active,
+                        props,
                     );
                 }
             });
+            emit_preview_scrollbar(writer, context, body_row.child(50), props);
             if props.toc_expanded && !props.toc.is_empty() {
-                emit_toc_rail(writer, context, node.child(3), props.toc);
+                emit_toc_rail(writer, context, node.child(3), props.toc, props.active_toc);
             }
         });
     });
+}
+
+fn emit_preview_scrollbar(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    props: &MarkdownEmitProps<'_>,
+) {
+    let view_h = (context.viewport.height.0 - 160.0).max(120.0);
+    let total = props.total_height_px.max(view_h);
+    if total <= view_h + 1.0 {
+        return;
+    }
+    let Some(thumb) = compute_thumb(
+        props.scroll_y.max(0.0) as usize,
+        view_h as usize,
+        total as usize,
+        view_h,
+    ) else {
+        return;
+    };
+    let full_w = crate::workbench_app::emit::editor::compute_editor_surface_width(context);
+    let pane_w = if context.shell.preview_active {
+        full_w
+    } else {
+        ((full_w - 4.0) * 0.5).max(160.0)
+    };
+    let track_x = (pane_w - SCROLLBAR_TRACK_WIDTH_PX - 2.0).max(0.0);
+    emit_overlay_scrollbar(writer, &context.styles.scrollbar, node, thumb, track_x, view_h);
 }
 
 fn emit_block(
@@ -76,322 +125,205 @@ fn emit_block(
     context: &RenderContext<'_>,
     node: NodeKey,
     block: &RichMarkdownBlock,
-    copy_active: bool,
+    props: &MarkdownEmitProps<'_>,
 ) {
     let preview_styles = &context.styles.shell.preview;
     match block {
-        RichMarkdownBlock::Heading { level, text, .. } => {
-            let clean = strip_inline_md(text);
-            let (style, label) = match level {
-                1 => (preview_styles.heading1, format!("▌ {clean}")),
-                2 => (preview_styles.heading2, clean),
-                _ => (preview_styles.heading3, format!("· {clean}")),
-            };
-            writer.text_styled(node, style, &label);
+        RichMarkdownBlock::Heading {
+            level,
+            inline,
+            source_line,
+            ..
+        } => {
+            if *level == 1 {
+                writer.begin_container(node, preview_styles.list_row);
+                writer.on_click(context.routes.jump_to_line.bind(*source_line));
+                writer.text_styled(node.child(1), context.styles.text.accent, "▌");
+                emit_rich_inline(
+                    writer,
+                    node.child(2),
+                    inline,
+                    preview_styles.heading1,
+                    preview_styles,
+                );
+                writer.end();
+            } else {
+                emit_rich_inline(writer, node, inline, preview_styles.heading(*level), preview_styles);
+            }
         }
-        RichMarkdownBlock::Paragraph { text, .. } => {
-            let clean = strip_inline_md(text);
-            writer.text_styled(node, preview_styles.paragraph, &clean);
+        RichMarkdownBlock::Paragraph { inline, .. } => {
+            emit_clickable_inline_block(
+                writer,
+                context,
+                node,
+                inline,
+                preview_styles.paragraph,
+                preview_styles,
+            );
         }
         RichMarkdownBlock::ListItem {
             ordered,
-            text,
+            order_index,
+            depth,
+            inline,
             task,
+            source_line,
             ..
-        } => emit_list_item(writer, context, node, *ordered, text, *task),
-        RichMarkdownBlock::Blockquote { text, .. } => {
-            let clean = strip_inline_md(text);
+        } => emit_list_item(
+            writer,
+            context,
+            node,
+            (*ordered, *order_index, *depth, *task, *source_line),
+            inline,
+        ),
+        RichMarkdownBlock::Blockquote { inline, .. } => {
             writer.container(node, preview_styles.blockquote_box, |writer| {
-                writer.text_styled(node.child(1), preview_styles.blockquote_text, &clean);
+                emit_rich_inline(
+                    writer,
+                    node.child(1),
+                    inline,
+                    preview_styles.blockquote_text,
+                    preview_styles,
+                );
             });
         }
         RichMarkdownBlock::CodeBlock { language, code, .. } => {
-            writer.container(node, preview_styles.code_card, |writer| {
-                let header = node.child(1);
-                writer.container(header, preview_styles.code_header, |writer| {
-                    let lang_label = if language.is_empty() {
-                        "text"
-                    } else {
-                        language.as_str()
-                    };
-                    writer.text_styled(header.child(1), context.styles.text.dim, lang_label);
-                    let copy_label = if copy_active { "Copied" } else { "Copy" };
-                    text_button(
-                        writer,
-                        header.child(2),
-                        context.styles.shell.git_diff.log_chip,
-                        copy_label,
-                        context.styles.text.inherit_sm,
-                        command_action(context, Command::Noop),
-                    );
-                });
-                writer.container(node.child(2), preview_styles.code_body, |writer| {
-                    emit_highlighted_code_block(
-                        writer,
-                        node.child(2),
-                        language,
-                        code,
-                        &context.styles.syntax,
-                    );
-                });
-            });
+            emit_code_block_card(writer, context, node, language, code, props.copy_feedback_active);
         }
-        RichMarkdownBlock::Table { headers, rows, .. } => {
-            emit_aligned_table(writer, context, node, headers, rows);
+        RichMarkdownBlock::Mermaid { raw, diagram, .. } => {
+            emit_mermaid_card(writer, context, node, raw, diagram);
+        }
+        RichMarkdownBlock::Table {
+            alignments,
+            header_inlines,
+            row_inlines,
+            ..
+        } => {
+            emit_grid_table(writer, context, node, alignments, header_inlines, row_inlines);
         }
         RichMarkdownBlock::Image { alt, src, .. } => {
-            let label = crate::workbench_app::i18n::tr_args(
-                "editor-preview-image-alt",
-                &[
-                    ("alt", kode_core::i18n::ArgValue::Str(alt)),
-                    ("src", kode_core::i18n::ArgValue::Str(src)),
-                ],
-            );
-            writer.text_styled(node, context.styles.text.accent, &label);
+            emit_markdown_image(writer, context, node, alt, src, props.local_images, props.local_svgs);
         }
     }
 }
 
-/// Emits a fenced Markdown code block with stateful `FastLexer` syntax highlighting (`SY-03`).
-fn emit_highlighted_code_block(
+fn emit_code_block_card(
     writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
     node: NodeKey,
     language: &str,
     code: &str,
-    styles: &SyntaxStyles,
+    copy_active: bool,
 ) {
-    let lower = language.trim().to_ascii_lowercase();
-    let ext = match lower.as_str() {
-        "rust" | "rs" => "rs",
-        "typescript" | "ts" | "tsx" => "ts",
-        "javascript" | "js" | "jsx" => "js",
-        "python" | "py" => "py",
-        "json" | "jsonc" => "json",
-        "toml" => "toml",
-        "markdown" | "md" => "md",
-        "yaml" | "yml" => "yaml",
-        "html" => "html",
-        "css" => "css",
-        "sh" | "bash" | "shell" | "ps1" | "pwsh" => "sh",
-        other if !other.is_empty() && other.bytes().all(|b| b.is_ascii_alphanumeric()) => other,
-        _ => "",
-    };
-    if ext.is_empty() {
-        writer.text_styled(node, styles.body, code);
-        return;
-    }
-    let pseudo_path = format!("fence.{ext}");
-    let mut lexer_state = LexerState::INITIAL;
-    for (idx, line) in code.lines().take(256).enumerate() {
-        let row_node = node.child(idx as u64);
-        if line.is_empty() {
-            writer.text_static(row_node, styles.body, "");
-            continue;
-        }
-        let spans_opt = syntax_line(&pseudo_path, line, &mut lexer_state)
-            .ok()
-            .and_then(|raw| {
-                if raw.is_empty() {
-                    return None;
-                }
-                let mapped: Vec<TextPaintSpan> = raw
-                    .iter()
-                    .map(|s| TextPaintSpan::new(s.start_byte, s.end_byte, styles.get(s.kind)))
-                    .collect();
-                let bounds = compute_grapheme_boundaries(line);
-                validate_text_paint_spans(line, &mapped, &bounds)
-                    .ok()
-                    .map(|()| mapped)
-            });
-        if let Some(spans) = spans_opt {
-            writer.text_spans(row_node, line, &spans, styles.body);
-        } else {
-            writer.text_styled(row_node, styles.body, line);
-        }
-    }
+    let preview_styles = &context.styles.shell.preview;
+    writer.container(node, preview_styles.code_card, |writer| {
+        let header = node.child(1);
+        writer.container(header, preview_styles.code_header, |writer| {
+            let lang_label = if language.is_empty() {
+                "text"
+            } else {
+                language
+            };
+            writer.text_styled(header.child(1), context.styles.text.dim, lang_label);
+            emit_code_copy_chip(writer, context, header.child(2), copy_active);
+        });
+        writer.container(node.child(2), preview_styles.code_body, |writer| {
+            emit_highlighted_code_block(
+                writer,
+                node.child(2),
+                language,
+                code,
+                &context.styles.syntax,
+            );
+        });
+    });
 }
 
-/// Emits a list or GFM task item without duplicating checkbox or bullet markers.
+/// Emits a list or task item preserving real ordered numbers (`1.`, `2.`, `3.`) and nesting depth.
 fn emit_list_item(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    ordered: bool,
-    text: &str,
-    task: Option<bool>,
+    meta: (bool, u64, u8, Option<bool>, u64),
+    inline: &RichInline,
 ) {
-    let clean = clean_list_item_text(text, task.is_some());
-    if clean.is_empty() && task.is_none() {
-        return;
-    }
+    let (ordered, order_index, depth, task, source_line) = meta;
+    let ps = &context.styles.shell.preview;
+    let indent = "  ".repeat(usize::from(depth) + 1);
     let marker = match task {
-        Some(true) => "☑",
-        Some(false) => "☐",
-        None if ordered => "1.",
-        None => "•",
+        Some(true) => format!("{indent}☑"),
+        Some(false) => format!("{indent}☐"),
+        None if ordered => format!("{indent}{}.", order_index.max(1)),
+        None => format!("{indent}•"),
     };
-    let label = format!("  {marker} {clean}");
-    writer.text_styled(node, context.styles.shell.preview.paragraph, &label);
-}
-
-/// Emits a compact Markdown table with padded column alignment and subtle divider rule.
-fn emit_aligned_table(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    headers: &[String],
-    rows: &[Vec<String>],
-) {
-    let clean_headers: Vec<String> = headers.iter().map(|c| strip_inline_md(c)).collect();
-    let clean_rows: Vec<Vec<String>> = rows
-        .iter()
-        .take(64)
-        .map(|row| row.iter().map(|c| strip_inline_md(c)).collect())
-        .collect();
-    let col_count = clean_headers
-        .len()
-        .max(clean_rows.iter().map(Vec::len).max().unwrap_or(0));
-    let mut widths = vec![0_usize; col_count];
-    for (i, cell) in clean_headers.iter().enumerate() {
-        widths[i] = widths[i].max(display_cols(cell));
-    }
-    for row in &clean_rows {
-        for (i, cell) in row.iter().enumerate() {
-            widths[i] = widths[i].max(display_cols(cell));
-        }
-    }
-    let fmt_row = |cells: &[String]| -> String {
-        (0..col_count)
-            .map(|i| {
-                let text = cells.get(i).map_or("", String::as_str);
-                let pad = widths[i].saturating_sub(display_cols(text));
-                format!("{text}{}", " ".repeat(pad))
-            })
-            .collect::<Vec<_>>()
-            .join(" │ ")
+    let marker_style = match task {
+        Some(true) => context.styles.text.accent,
+        Some(false) => context.styles.text.muted,
+        None => context.styles.text.dim,
     };
-    writer.container(node, context.styles.shell.preview.table_card, |writer| {
-        if !clean_headers.is_empty() {
-            writer.text_styled(
-                node.child(1),
-                context.styles.text.title,
-                &fmt_row(&clean_headers),
-            );
-            let sep = widths
-                .iter()
-                .map(|w| "─".repeat((*w).max(3)))
-                .collect::<Vec<_>>()
-                .join("─┼─");
-            writer.text_styled(node.child(2), context.styles.text.dim, &sep);
+    writer.container(node, ps.list_row, |writer| {
+        if task.is_some() {
+            // Jump-to-line locates the task item immediately until Gate 3 binds checkbox toggle.
+            writer.begin_container(node.child(1), context.styles.shell.editor.tab_close);
+            writer.a11y(SemanticRole::CheckBox, &marker);
+            writer.on_click(context.routes.jump_to_line.bind(source_line));
+            writer.text_styled(node.child(1).child(1), marker_style, &marker);
+            writer.end();
+        } else {
+            writer.text_styled(node.child(1), marker_style, &marker);
         }
-        for (r_idx, row) in clean_rows.iter().enumerate() {
-            writer.text_styled(
-                node.child(10 + r_idx as u64),
-                context.styles.text.body,
-                &fmt_row(row),
-            );
-        }
+        emit_clickable_inline_block(writer, context, node.child(2), inline, ps.paragraph, ps);
     });
 }
 
-fn display_cols(text: &str) -> usize {
-    text.chars()
-        .map(|ch| if ch.is_ascii() { 1 } else { 2 })
-        .sum()
-}
-
-/// Strips inline Markdown emphasis, code ticks, nested badge links, images, and raw URLs.
-fn strip_inline_md(input: &str) -> String {
-    let delinked = strip_md_links_and_badges(input);
-    delinked
-        .replace("**", "")
-        .replace("__", "")
-        .replace('`', "")
-        .trim_start_matches('#')
-        .trim()
-        .to_owned()
-}
-
-/// Rewrites `[![alt](img)](url)` -> `[alt]`, `![alt](img)` -> `[alt]`, and `[text](url)` -> `text`.
-fn strip_md_links_and_badges(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let mut rest = input;
-    while !rest.is_empty() {
-        if let Some(after) = rest.strip_prefix("[![")
-            && let Some(end_alt) = after.find("](")
-            && let Some(after_img) = after[end_alt + 2..].find(")](")
-        {
-            let img_tail = &after[end_alt + 2 + after_img + 3..];
-            if let Some(end_link) = img_tail.find(')') {
-                let alt = &after[..end_alt];
-                out.push('[');
-                out.push_str(alt);
-                out.push(']');
-                rest = &img_tail[end_link + 1..];
-                continue;
-            }
-        }
-        if let Some(after) = rest.strip_prefix("![")
-            && let Some(end_alt) = after.find("](")
-            && let Some(end_url) = after[end_alt + 2..].find(')')
-        {
-            let alt = &after[..end_alt];
-            out.push('[');
-            out.push_str(alt);
-            out.push(']');
-            rest = &after[end_alt + 2 + end_url + 1..];
-            continue;
-        }
-        if let Some(after) = rest.strip_prefix('[')
-            && let Some(end_txt) = after.find("](")
-            && let Some(end_url) = after[end_txt + 2..].find(')')
-        {
-            out.push_str(&after[..end_txt]);
-            rest = &after[end_txt + 2 + end_url + 1..];
-            continue;
-        }
-        if let Some(ch) = rest.chars().next() {
-            out.push(ch);
-            rest = &rest[ch.len_utf8()..];
-        } else {
-            break;
-        }
+/// Resolves a relative Markdown link against the active document's directory inside the workspace.
+pub(super) fn resolve_relative_link_target(
+    workspace_root: &str,
+    active_path: &str,
+    href: &str,
+) -> Option<String> {
+    use std::path::Path;
+    if workspace_root.is_empty() {
+        return None;
     }
-    out
+    let root = Path::new(workspace_root);
+    let md_dir = if active_path.is_empty() {
+        root.to_path_buf()
+    } else {
+        let active = Path::new(active_path);
+        let full = if active.is_absolute() {
+            active.to_path_buf()
+        } else {
+            root.join(active)
+        };
+        full.parent().unwrap_or(root).to_path_buf()
+    };
+    kode_preview::resolve_local_markdown_link(root, &md_dir, href).map(|(rel, _)| rel)
 }
 
-/// Strips redundant Markdown list markers and task checkboxes so icons never double up.
-fn clean_list_item_text(raw: &str, is_task: bool) -> String {
-    let trimmed = raw.trim_start();
-    let without_bullet = if let Some(rest) = trimmed
-        .strip_prefix("- ")
-        .or_else(|| trimmed.strip_prefix("* "))
-        .or_else(|| trimmed.strip_prefix("+ "))
+/// Wires relative `.md` links through `open_file` (resolved from the active doc's directory)
+/// and preserves rich inline span formatting.
+fn emit_clickable_inline_block(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    inline: &RichInline,
+    base_style: kpui::prelude::StyleId,
+    ps: &crate::workbench_app::chrome::layout::PreviewStyles,
+) {
+    if let Some(link) = inline.primary_link()
+        && link.kind == LinkKind::LocalFile
+        && let Some(resolved_rel) =
+            resolve_relative_link_target(context.workspace_root, &context.view.active_path, &link.url)
     {
-        rest
-    } else if matches!(trimmed, "-" | "*" | "+") {
-        ""
-    } else {
-        let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
-        if digits > 0
-            && matches!(trimmed.as_bytes().get(digits), Some(b'.' | b')'))
-            && let Some(rest) = trimmed.get(digits + 1..)
-        {
-            rest.trim_start()
-        } else {
-            trimmed
-        }
-    };
-    let without_task = if is_task {
-        without_bullet
-            .strip_prefix("[x]")
-            .or_else(|| without_bullet.strip_prefix("[X]"))
-            .or_else(|| without_bullet.strip_prefix("[ ]"))
-            .map_or(without_bullet, str::trim_start)
-    } else {
-        without_bullet
-    };
-    strip_inline_md(without_task)
+        let path_id = context.intern(&resolved_rel);
+        writer.begin_container(node, ps.list_row);
+        writer.on_click(context.routes.open_file.bind(path_id));
+        emit_rich_inline(writer, node.child(1), inline, base_style, ps);
+        writer.end();
+        return;
+    }
+    emit_rich_inline(writer, node, inline, base_style, ps);
 }
 
 fn emit_toc_rail(
@@ -399,20 +331,43 @@ fn emit_toc_rail(
     context: &RenderContext<'_>,
     node: NodeKey,
     toc: &[TocItem],
+    active_toc: Option<usize>,
 ) {
-    writer.container(node, context.styles.shell.preview.toc_rail, |writer| {
+    let ps = &context.styles.shell.preview;
+    writer.container(node, ps.toc_rail, |writer| {
         let toc_title = crate::workbench_app::i18n::tr("editor-preview-toc");
         writer.text_styled(node.child(1), context.styles.text.title, &toc_title);
         for (idx, item) in toc.iter().take(64).enumerate() {
             let indent = "  ".repeat(usize::from(item.level.saturating_sub(1)));
             let label = format!("{indent}{}", item.title);
-            writer.text_styled(
-                node.child(10 + idx as u64),
-                context.styles.text.muted,
-                &label,
-            );
+            let is_active = active_toc == Some(idx);
+            let row_style = if is_active {
+                ps.toc_item_active
+            } else {
+                ps.toc_item
+            };
+            let text_style = if is_active {
+                context.styles.text.accent
+            } else {
+                context.styles.text.muted
+            };
+            let row_node = node.child(10 + idx as u64);
+            writer.begin_container(row_node, row_style);
+            writer.a11y(SemanticRole::Button, &item.title);
+            writer.on_click(context.routes.jump_to_line.bind(item.source_line));
+            writer.text_styled(row_node.child(1), text_style, &label);
+            writer.end();
         }
     });
+}
+
+fn block_intersects_viewport(
+    block_y: f32,
+    block_bottom: f32,
+    view_top: f32,
+    view_bottom: f32,
+) -> bool {
+    block_bottom >= view_top && block_y <= view_bottom
 }
 
 fn block_y_offset(block: &RichMarkdownBlock) -> f32 {
@@ -422,6 +377,7 @@ fn block_y_offset(block: &RichMarkdownBlock) -> f32 {
         | RichMarkdownBlock::ListItem { y, .. }
         | RichMarkdownBlock::Blockquote { y, .. }
         | RichMarkdownBlock::CodeBlock { y, .. }
+        | RichMarkdownBlock::Mermaid { y, .. }
         | RichMarkdownBlock::Table { y, .. }
         | RichMarkdownBlock::Image { y, .. } => *y,
     }
