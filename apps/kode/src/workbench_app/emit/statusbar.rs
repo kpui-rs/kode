@@ -6,6 +6,8 @@
 //! Redlines strictly enforced: zero Branch/Worktree pills and zero Left/Bottom/Right dock toggles.
 
 pub(crate) mod actions;
+#[path = "overlays/breadcrumb_popup.rs"]
+pub(crate) mod breadcrumb_popup;
 pub(crate) mod breadcrumbs;
 mod language_picker;
 mod lsp_badge;
@@ -26,8 +28,7 @@ use self::breadcrumbs::{
     CollapsedSegment, collapse_breadcrumb_segments, parse_breadcrumb_segments,
 };
 use self::types::{
-    EmptyStatusDataSource, LspBadgeState, NoticeBadge, StatusDataSource, StatusSnapshot,
-    compute_statusbar_layout,
+    LspBadgeState, NoticeBadge, StatusDataSource, StatusSnapshot, compute_statusbar_layout,
 };
 use super::common::{RenderContext, key};
 use crate::workbench_app::i18n::{tr, tr_args};
@@ -69,6 +70,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         });
     }
     writer.end();
+    breadcrumb_popup::emit(writer, context);
 }
 
 /// Emits the left-side `18px` Vim mode pill, pending keyseq, and inline Ex bar (`kode/15` §4.1).
@@ -127,9 +129,29 @@ fn resolve_document_readout(
     }
 }
 
-/// Builds a `StatusSnapshot` from the live `RenderContext` with graceful Wave C fallbacks.
+/// Live statusbar data source extracting enclosing symbol chains from LSP or local Outline.
+struct LiveStatusDataSource<'a> {
+    lsp_symbols: &'a [kode_lsp::LspDocumentSymbol],
+    local_outline: &'a [crate::workbench_app::model::OutlineRow],
+    cursor_line: u64,
+}
+
+impl StatusDataSource for LiveStatusDataSource<'_> {
+    fn symbol_tail(&self) -> Vec<types::BreadcrumbSegment> {
+        actions::dd11::resolve_symbol_chain(self.lsp_symbols, self.local_outline, self.cursor_line)
+    }
+}
+
+/// Builds a `StatusSnapshot` from the live `RenderContext` with real LSP/AST symbol breadcrumbs.
 fn build_snapshot(context: &RenderContext<'_>) -> StatusSnapshot {
-    let source = EmptyStatusDataSource;
+    let lsp_symbols = context
+        .lsp_bridge
+        .map_or(&[][..], |bridge| bridge.intel().document_symbols.as_slice());
+    let source = LiveStatusDataSource {
+        lsp_symbols,
+        local_outline: &context.view.outline,
+        cursor_line: context.view.cursor_line,
+    };
     let symbols = source.symbol_tail();
     let (breadcrumbs, language, has_active_document) = resolve_document_readout(
         context.view.diff_path.as_deref(),

@@ -1,11 +1,19 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Thin controller facade delegating live LSP feature queries to `lsp::real_ops`.
+//! Thin controller facade delegating live LSP feature queries and safe cross-file renames.
 
-use kode_lsp::{InlayHintItem, LspDocumentSymbol, TextEdit};
+#[path = "lsp_rename.rs"]
+pub(crate) mod lsp_rename;
+
+use std::collections::BTreeMap;
+
+use kode_lsp::{InlayHintItem, LspDocumentSymbol};
 
 use super::super::KodeWorkbench;
+#[cfg(test)]
+pub(crate) use self::lsp_rename::RenamePreviewSummary;
+pub(crate) use self::lsp_rename::PrepareRenameSnapshot;
 use crate::workbench_app::lsp::real_ops::PendingRenamePlan;
 
 impl KodeWorkbench {
@@ -35,34 +43,47 @@ impl KodeWorkbench {
         Some((batch.rev, batch.hints, batch.symbols))
     }
 
-    /// Applies an explicitly confirmed multi-file rename plan through `UndoTree` / disk write.
+    /// Applies an explicitly confirmed multi-file rename plan safely across open and closed files.
+    ///
+    /// Both active and background open tabs are updated through `DocumentRegistry` + `UndoTree`
+    /// provisional transactions; closed files verify disk fingerprints before atomic replacement.
     pub(crate) fn lsp_apply_pending_rename(
         &mut self,
         plan: &PendingRenamePlan,
     ) -> Result<usize, String> {
-        let mut applied_files = 0_usize;
-        let active_path = self.active_display_path().unwrap_or_default();
-        let active_norm = active_path.replace('\\', "/");
-        for (path, edits) in &plan.files {
-            if edits.is_empty() {
-                continue;
-            }
-            let norm = path.replace('\\', "/");
-            if norm.eq_ignore_ascii_case(&active_norm) {
-                let Some((_, rev)) = self.active_document_snapshot() else {
-                    continue;
-                };
-                self.apply_lsp_text_edits(rev, edits)?;
-                applied_files = applied_files.saturating_add(1);
-            } else {
-                let source = std::fs::read_to_string(path)
-                    .map_err(|e| format!("failed to read {path}: {e}"))?;
-                let updated = apply_edits_to_string(&source, edits)?;
-                write_file_atomic(std::path::Path::new(path), &updated)?;
-                applied_files = applied_files.saturating_add(1);
-            }
+        lsp_rename::apply_pending_rename_safe(self, plan, &BTreeMap::new())
+    }
+
+    /// Summarizes affected open buffers and closed disk files for the rename confirmation preview.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn lsp_rename_preview_summary(
+        &self,
+        plan: &PendingRenamePlan,
+    ) -> RenamePreviewSummary {
+        lsp_rename::summarize_plan(self, plan)
+    }
+
+    /// Validates that the active cursor sits on a renameable identifier before opening preview.
+    pub(crate) fn lsp_prepare_rename_snapshot(&self) -> Result<PrepareRenameSnapshot, String> {
+        let (path, line, col) = self
+            .active_nav_location()
+            .ok_or_else(|| "no active document for rename".to_owned())?;
+        if let Some(tab) = self.active_tab()
+            && tab.buffer().metadata().source_policy()
+                == kode_buffer::SourceConsistencyPolicy::LiveReadOnly
+        {
+            return Err("cannot rename symbol in a read-only file".to_owned());
         }
-        Ok(applied_files)
+        let symbol = self
+            .active_word_at_cursor()
+            .ok_or_else(|| "place the cursor on a symbol to rename".to_owned())?;
+        Ok(PrepareRenameSnapshot {
+            symbol,
+            line,
+            col,
+            path,
+        })
     }
 
     /// Extracts the identifier word currently under the active editor cursor.
@@ -84,37 +105,4 @@ impl KodeWorkbench {
         let word = line_text[start..end].trim();
         (!word.is_empty()).then(|| word.to_owned())
     }
-}
-
-fn write_file_atomic(path: &std::path::Path, content: &str) -> Result<(), String> {
-    let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
-    let tmp = parent.join(format!(
-        ".kode-rename-tmp-{}",
-        std::process::id()
-    ));
-    std::fs::write(&tmp, content)
-        .map_err(|e| format!("failed to stage {}: {e}", path.display()))?;
-    if let Err(err) = std::fs::rename(&tmp, path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("failed to replace {}: {err}", path.display()));
-    }
-    Ok(())
-}
-
-fn apply_edits_to_string(source: &str, edits: &[TextEdit]) -> Result<String, String> {
-    let mut resolved = Vec::with_capacity(edits.len());
-    for edit in edits {
-        let s = super::utf8_pos_to_byte_offset(source, edit.range().start())?;
-        let e = super::utf8_pos_to_byte_offset(source, edit.range().end())?;
-        if s > e {
-            return Err("invalid rename edit range".to_owned());
-        }
-        resolved.push((s, e, edit.new_text()));
-    }
-    resolved.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-    let mut out = source.to_owned();
-    for (s, e, text) in resolved {
-        out.replace_range(s..e, text);
-    }
-    Ok(out)
 }

@@ -3,6 +3,9 @@
 
 //! `IntelliJ` IDEA Windows tab keybindings (`Ctrl+F4`, `Ctrl+Tab` MRU, `Alt+Left/Right`, `Ctrl+Alt+Left/Right`).
 
+#[path = "tabs/nav.rs"]
+pub(crate) mod nav;
+
 use kode_core::services::ViewId;
 
 use super::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB};
@@ -11,9 +14,11 @@ use crate::workbench_app::quick_open::QuickOpenMode;
 use crate::workbench_app::shell_state::ActiveInput;
 
 pub(super) const VK_CONTROL: u32 = 0x11;
+const VK_B: u32 = 0x42;
+const VK_E: u32 = 0x45;
+const VK_L: u32 = 0x4C;
 const VK_F4: u32 = 0x73;
 const VK_F6: u32 = 0x75;
-const VK_E: u32 = 0x45;
 
 /// Handles tab-bar key-up events (commits `Ctrl+Tab` MRU overlay on `Ctrl` release).
 pub(super) fn handle_tab_key_up(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {
@@ -96,11 +101,27 @@ pub(super) fn handle_tab_key_down(
         return Some(close_active_tab(state));
     }
 
-    // Alt+Left / Alt+Right and Ctrl+Alt+Left / Ctrl+Alt+Right: cross-file NavigationHistory back / forward.
+    // Alt+Left / Alt+Right and Ctrl+Alt+Left / Ctrl+Alt+Right: unified NavigationHistory back / forward.
     if (exact_mods == MOD_ALT || exact_mods == (MOD_CONTROL | MOD_ALT))
         && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT)
     {
-        return Some(navigate_history(state, virtual_key == VK_RIGHT));
+        return Some(nav::navigate_unified_history(state, virtual_key == VK_RIGHT));
+    }
+
+    // Ctrl+Shift+B: Go to Type Definition.
+    if exact_mods == (MOD_CONTROL | MOD_SHIFT)
+        && virtual_key == VK_B
+        && nav::editor_has_rename_focus(state)
+    {
+        return Some(nav::trigger_type_definition(state));
+    }
+
+    // Ctrl+Alt+L: Format document or active selection (alongside Shift+Alt+F).
+    if exact_mods == (MOD_CONTROL | MOD_ALT)
+        && virtual_key == VK_L
+        && nav::editor_has_rename_focus(state)
+    {
+        return Some(nav::trigger_format_shortcut(state));
     }
 
     // Ctrl+PageUp / Ctrl+PageDown: switch previous / next tab in the active pane.
@@ -120,8 +141,11 @@ pub(super) fn handle_tab_key_down(
         return Some(true);
     }
 
-    // Shift+F6: begin inline rename on the active tab when invoked outside blocking modals.
+    // Shift+F6: route to LSP Rename Symbol when editor is focused; keep file/tab rename otherwise.
     if exact_mods == MOD_SHIFT && virtual_key == VK_F6 && !super::has_blocking_overlay(state) {
+        if nav::editor_has_rename_focus(state) {
+            return Some(nav::trigger_editor_rename_symbol(state));
+        }
         let target = state.controller.try_borrow().ok().and_then(|c| {
             let vid = c.active_view_id()?;
             let path = c.display_path_for_view(vid)?;
@@ -263,27 +287,6 @@ fn jump_to_last_edit(state: &mut WorkbenchState) -> bool {
         return true;
     }
     false
-}
-
-fn navigate_history(state: &mut WorkbenchState, forward: bool) -> bool {
-    let current = state.controller.try_borrow().ok().and_then(|c| {
-        let vid = c.active_view_id()?;
-        let path = c.display_path_for_view(vid)?;
-        let vs = c.active_view_state();
-        Some((std::path::PathBuf::from(path), vs.scroll_line as u32, vs.scroll_col as u32))
-    });
-    let target = if forward {
-        state.shell.w6.tabs_ui.nav_history.go_forward(current)
-    } else {
-        state.shell.w6.tabs_ui.nav_history.go_back(current)
-    };
-    let Some((path, line, col)) = target else {
-        return false;
-    };
-    if let Ok(mut c) = state.controller.try_borrow_mut() {
-        let _ = c.open_file_at(&path.to_string_lossy(), u64::from(line) + 1, u64::from(col) + 1);
-    }
-    true
 }
 
 /// Validates a single replacement filename component before touching disk.

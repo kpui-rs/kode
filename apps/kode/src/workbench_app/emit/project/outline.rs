@@ -22,6 +22,7 @@ use crate::workbench_app::i18n::tr;
 use crate::workbench_app::shell_state::ListViewport;
 
 use crate::workbench_app::chrome::tokens::OUTLINE_HEADER_OVERHEAD_PX;
+use crate::workbench_app::emit::statusbar::actions::{StatusbarMsg, dd11 as outline_actions};
 
 /// Dynamically formats `(kind_with_gap, truncated_name, line_suffix)` from live dock width.
 #[must_use]
@@ -61,12 +62,25 @@ pub(crate) const fn symbol_kind_icon(kind: &str) -> KodeIcon {
 }
 
 /// Converts a decoded hierarchical LSP symbol tree into persistent `OutlineNode` entries.
+///
+/// Uses stable symbol-path IDs without line numbers so collapsed state survives edits above the
+/// symbol; duplicate sibling names are disambiguated with an ordinal suffix only when needed.
 fn convert_lsp_symbols(symbols: &[kode_lsp::LspDocumentSymbol], prefix: &str) -> Vec<OutlineNode> {
+    let mut name_counts: std::collections::BTreeMap<(&str, &str), usize> =
+        std::collections::BTreeMap::new();
     symbols
         .iter()
-        .enumerate()
-        .map(|(idx, sym)| {
-            let id = format!("{prefix}/{}::{}@{}:{}", sym.kind, sym.name, sym.line, idx);
+        .map(|sym| {
+            let entry = name_counts
+                .entry((sym.kind.as_str(), sym.name.as_str()))
+                .or_insert(0);
+            let occ = *entry;
+            *entry += 1;
+            let id = if occ == 0 {
+                format!("{prefix}/{}::{}", sym.kind, sym.name)
+            } else {
+                format!("{prefix}/{}::{}#{occ}", sym.kind, sym.name)
+            };
             let children = convert_lsp_symbols(&sym.children, &id);
             OutlineNode {
                 id,
@@ -78,6 +92,35 @@ fn convert_lsp_symbols(symbols: &[kode_lsp::LspDocumentSymbol], prefix: &str) ->
             }
         })
         .collect()
+}
+
+/// Selects the symbol list for `Ctrl+F12` File Structure, preferring live LSP `documentSymbol`
+/// over the local lexical AST fallback when available.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn select_ctrl_f12_symbols(
+    lsp_symbols: &[kode_lsp::LspDocumentSymbol],
+    local_symbols: &[crate::workbench_app::model::OutlineRow],
+) -> (OutlineSourceKind, Vec<OutlineNode>) {
+    if !lsp_symbols.is_empty() {
+        return (
+            OutlineSourceKind::Lsp,
+            convert_lsp_symbols(lsp_symbols, "lsp"),
+        );
+    }
+    let nodes = local_symbols
+        .iter()
+        .enumerate()
+        .map(|(idx, sym)| OutlineNode {
+            id: format!("ast/{}::{}#{idx}", sym.kind, sym.name),
+            name: sym.name.clone(),
+            kind: sym.kind.to_owned(),
+            line: sym.line,
+            col: 1,
+            children: Vec::new(),
+        })
+        .collect();
+    (OutlineSourceKind::Ast, nodes)
 }
 
 /// Emits the live Structure/Outline dock using `OutlineState`, dynamic width ellipsis, and `LSP`/`AST` badge.
@@ -135,16 +178,7 @@ pub(crate) fn emit_outline(writer: &mut SlotWriter, context: &RenderContext<'_>)
     });
 
     writer.container(node, context.styles.shell.dock.body, |writer| {
-        writer.container(node.child(2), context.styles.shell.frame.fit_row, |writer| {
-            writer.text_static(
-                node.child(2).child(1),
-                context.styles.text.dim,
-                state.source.badge(),
-            );
-            spacer(writer, context, node.child(2).child(2));
-            let count = format!("{}", context.view.outline_total);
-            writer.text_styled(node.child(2).child(3), context.styles.text.dim, &count);
-        });
+        emit_outline_header(writer, context, node.child(2), &state, rows.len());
         if rows.is_empty() {
             writer.text_styled(node.child(1), context.styles.text.dim, &tr("explorer-outline-empty"));
         }
@@ -157,6 +191,59 @@ pub(crate) fn emit_outline(writer: &mut SlotWriter, context: &RenderContext<'_>)
             writer.end();
             writer.end();
         }
+    });
+}
+
+fn emit_outline_header(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    header: NodeKey,
+    state: &OutlineState,
+    visible_count: usize,
+) {
+    writer.container(header, context.styles.shell.frame.fit_row, |writer| {
+        writer.text_static(header.child(1), context.styles.text.dim, state.source.badge());
+        if !state.filter_query.is_empty() {
+            let chip = format!(" /{} x", state.filter_query);
+            writer.begin_container(header.child(4), context.styles.shell.dock.tree_row);
+            writer.on_click(
+                context
+                    .routes
+                    .statusbar
+                    .bind(StatusbarMsg::OutlineClearFilter.encode()),
+            );
+            writer.text_styled(header.child(4).child(1), context.styles.text.accent, &chip);
+            writer.end();
+        }
+        spacer(writer, context, header.child(2));
+        writer.begin_container(header.child(5), context.styles.shell.dock.tree_row);
+        writer.on_click(
+            context
+                .routes
+                .statusbar
+                .bind(StatusbarMsg::OutlineExpandAll.encode()),
+        );
+        writer.icon_source(
+            header.child(5).child(1),
+            KodeIcon::ChevronDown.source(),
+            context.styles.text.dim,
+        );
+        writer.end();
+        writer.begin_container(header.child(6), context.styles.shell.dock.tree_row);
+        writer.on_click(
+            context
+                .routes
+                .statusbar
+                .bind(StatusbarMsg::OutlineCollapseAll.encode()),
+        );
+        writer.icon_source(
+            header.child(6).child(1),
+            KodeIcon::CollapseAll.source(),
+            context.styles.text.dim,
+        );
+        writer.end();
+        let count = format!("{visible_count}");
+        writer.text_styled(header.child(3), context.styles.text.dim, &count);
     });
 }
 
@@ -193,7 +280,16 @@ fn emit_outline_row(
         } else {
             KodeIcon::ChevronDown
         };
+        let hash = outline_actions::register_outline_id(&symbol.id);
+        writer.begin_container(row.child(50), context.styles.shell.dock.tree_row);
+        writer.on_click(
+            context
+                .routes
+                .statusbar
+                .bind(StatusbarMsg::OutlineToggleNode(hash).encode()),
+        );
         writer.icon_source(row.child(5), chevron.source(), context.styles.text.dim);
+        writer.end();
     }
     writer.icon_source(
         row.child(6),

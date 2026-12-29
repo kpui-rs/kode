@@ -103,3 +103,75 @@ fn outline_symbol_kind_icons_map_distinct_categories() {
     assert_eq!(symbol_kind_icon("mod"), KodeIcon::Folder);
     assert_eq!(symbol_kind_icon("unknown"), KodeIcon::File);
 }
+
+#[test]
+fn outline_stable_path_ids_persist_collapse_across_line_edits_and_prefer_lsp_for_ctrl_f12() {
+    use kode_lsp::LspDocumentSymbol;
+    let before = vec![LspDocumentSymbol {
+        name: "Server".to_owned(),
+        kind: "struct".to_owned(),
+        line: 10,
+        col: 1,
+        children: vec![LspDocumentSymbol {
+            name: "start".to_owned(),
+            kind: "fn".to_owned(),
+            line: 15,
+            col: 5,
+            children: Vec::new(),
+        }],
+    }];
+    let after_edit = vec![LspDocumentSymbol {
+        name: "Server".to_owned(),
+        kind: "struct".to_owned(),
+        line: 42,
+        col: 1,
+        children: vec![LspDocumentSymbol {
+            name: "start".to_owned(),
+            kind: "fn".to_owned(),
+            line: 47,
+            col: 5,
+            children: Vec::new(),
+        }],
+    }];
+    let local = vec![crate::workbench_app::model::OutlineRow {
+        name: "fallback_fn".to_owned(),
+        kind: "fn",
+        line: 1,
+    }];
+
+    // Ctrl+F12 prefers LSP documentSymbol over local AST fallback.
+    let (src_kind, nodes_before) = select_ctrl_f12_symbols(&before, &local);
+    assert_eq!(src_kind, OutlineSourceKind::Lsp);
+    let (_, nodes_after) = select_ctrl_f12_symbols(&after_edit, &local);
+    assert_eq!(nodes_before[0].id, nodes_after[0].id);
+    assert_eq!(nodes_before[0].children[0].id, nodes_after[0].children[0].id);
+
+    // Collapsed state survives line-number shifts.
+    let mut state = OutlineState {
+        follow_cursor: false,
+        ..OutlineState::default()
+    };
+    state.apply_lsp_symbols(1, nodes_before);
+    let server_id = state.nodes[0].id.clone();
+    state.toggle_collapsed(&server_id);
+    state.apply_lsp_symbols(2, nodes_after);
+    assert!(state.collapsed_ids.contains(&server_id));
+    let rows = state.flatten_visible(None);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].collapsed);
+
+    // Falls back to local AST when LSP symbols are empty.
+    let (fallback_kind, fallback_nodes) = select_ctrl_f12_symbols(&[], &local);
+    assert_eq!(fallback_kind, OutlineSourceKind::Ast);
+    assert_eq!(fallback_nodes[0].name, "fallback_fn");
+
+    // Live breadcrumb symbol chain resolves nested Type > Fn.
+    let chain = crate::workbench_app::emit::statusbar::actions::dd11::resolve_symbol_chain(
+        &after_edit,
+        &local,
+        49,
+    );
+    assert_eq!(chain.len(), 2);
+    assert_eq!(chain[0].label, "Server");
+    assert_eq!(chain[1].label, "start");
+}

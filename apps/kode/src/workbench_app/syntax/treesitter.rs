@@ -375,12 +375,74 @@ pub(crate) const fn treesitter_lang_id(lang: Language) -> Option<&'static str> {
         Language::Json => Some("json"),
         Language::Markdown => Some("markdown"),
         Language::TypeScript => Some("typescript"),
+        Language::Tsx => Some("tsx"),
+        Language::JavaScript | Language::Jsx => Some("javascript"),
         Language::Python => Some("python"),
         Language::Java => Some("java"),
         Language::C => Some("c"),
+        Language::Cpp => Some("cpp"),
         Language::Shell => Some("bash"),
         Language::Yaml => Some("yaml"),
         Language::Html => Some("html"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod dd11_tests {
+    use super::treesitter_lang_id;
+    use super::super::syntax_engine_status;
+    use super::publish_ts_ready;
+    use kode_editor::{Language, TsGrammarRegistry};
+
+    #[test]
+    fn treesitter_maps_java_js_jsx_tsx_cpp_and_gracefully_falls_back() {
+        assert_eq!(treesitter_lang_id(Language::Java), Some("java"));
+        assert_eq!(treesitter_lang_id(Language::JavaScript), Some("javascript"));
+        assert_eq!(treesitter_lang_id(Language::Jsx), Some("javascript"));
+        assert_eq!(treesitter_lang_id(Language::Tsx), Some("tsx"));
+        assert_eq!(treesitter_lang_id(Language::Cpp), Some("cpp"));
+
+        // Verify absent DLL reports built-in fallback status cleanly.
+        publish_ts_ready(Language::Cpp, false);
+        assert_eq!(syntax_engine_status("C++"), "Built-in fallback");
+        publish_ts_ready(Language::Cpp, true);
+        assert_eq!(syntax_engine_status("C++"), "Tree-sitter");
+        publish_ts_ready(Language::Cpp, false);
+
+        // Verify all 4 new highlight query bundles exist on disk and compile against built DLLs.
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let queries_dir = manifest.join("assets/queries");
+        let grammars_dir = manifest.join("../../target/debug/grammars");
+        let samples = [
+            ("java", "class App { public static void main(String[] args) { String s = \"hi\"; } }\n"),
+            ("javascript", "const App = () => <div className=\"x\">{\"hi\"}</div>;\n"),
+            ("tsx", "interface Props { title: string; } export const Card = (p: Props) => <span>{p.title}</span>;\n"),
+            ("cpp", "#include <string>\nnamespace Core { constexpr int N = 1; auto s = \"ok\"; }\n"),
+        ];
+        for (lang, sample) in samples {
+            let path = queries_dir.join(lang).join("highlights.scm");
+            let content = std::fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("missing {}: {err}", path.display()));
+            assert!(
+                content.contains("@keyword") && content.contains("@string"),
+                "query {lang}/highlights.scm is incomplete"
+            );
+            if grammars_dir.join(format!("{lang}.dll")).is_file() {
+                let mut registry = TsGrammarRegistry::new(&grammars_dir, &queries_dir);
+                let status = registry.ensure_loaded(lang).clone();
+                assert!(
+                    matches!(status, kode_editor::GrammarStatus::Ready { .. }),
+                    "expected {lang}.dll + highlights.scm to compile cleanly, got {status:?}"
+                );
+                let mut doc = registry
+                    .grammar(lang)
+                    .and_then(|g| g.new_document())
+                    .unwrap_or_else(|| panic!("new_document failed for {lang}"));
+                assert!(doc.parse(sample), "parse failed for {lang}");
+                let spans = registry.query_spans_with_injections(lang, &doc, sample, 0, sample.len());
+                assert!(!spans.is_empty(), "expected non-empty highlight spans for {lang}");
+            }
+        }
     }
 }
