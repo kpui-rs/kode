@@ -288,6 +288,15 @@ impl DocumentRegistry {
             .collect()
     }
 
+    /// Returns the first view owning `document_id` without allocating.
+    #[must_use]
+    pub fn first_view_for_document(&self, document_id: DocumentId) -> Option<ViewId> {
+        self.views
+            .values()
+            .find(|view| view.document_id() == document_id)
+            .map(ViewEntry::view_id)
+    }
+
     /// Resolves a document identity to its authoritative entry.
     #[must_use]
     pub fn document(&self, document_id: DocumentId) -> Option<&DocumentEntry> {

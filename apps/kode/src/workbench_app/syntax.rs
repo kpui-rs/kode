@@ -217,9 +217,13 @@ pub(crate) fn read_line_slice(
     let start = buffer
         .line_to_offset(index)
         .map_err(|error| format!("line {} offset failed: {error}", index + 1))?;
-    let end = buffer
-        .line_to_offset(index.saturating_add(1))
-        .unwrap_or(ByteOffset(buffer.len()));
+    let end = match buffer.line_to_offset(index.saturating_add(1)) {
+        Ok(offset) => offset,
+        Err(kode_buffer::BufferError::IndexPending) => {
+            return Err(format!("line {} end offset pending", index + 1));
+        }
+        Err(_) => ByteOffset(buffer.len()),
+    };
     let line_bytes = end.0.saturating_sub(start.0);
     if line_bytes <= MAX_LINE_SLICE_BYTES as u64 {
         let bytes = buffer

@@ -2,7 +2,7 @@
 
 //! Progressive sparse UTF-8 summaries with fixed resident-memory limits.
 
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::PieceSummary;
@@ -222,6 +222,7 @@ pub struct ProgressiveSparseIndex {
     total_bytes: u64,
     state: Mutex<IndexState>,
     epoch: AtomicU64,
+    head_line_breaks: OnceLock<u64>,
 }
 
 impl ProgressiveSparseIndex {
@@ -270,6 +271,7 @@ impl ProgressiveSparseIndex {
                 micro_cache: MicroCache::default(),
             }),
             epoch: AtomicU64::new(0),
+            head_line_breaks: OnceLock::new(),
         })
     }
 
@@ -304,11 +306,11 @@ impl ProgressiveSparseIndex {
                     indexed_total_bytes: self.total_bytes,
                 });
             }
-            let index = state.next_block;
-            set_publish_state(&mut state.publish_bits, index, 1);
-            let start = state.indexed_prefix_bytes;
-            let amount = (self.total_bytes - start).min(COARSE_STRIDE_BYTES) as usize;
-            (index, start, amount)
+        let index = state.next_block;
+        set_publish_state(&mut state.publish_bits, index, 1);
+        let start = state.indexed_prefix_bytes;
+        let amount = (self.total_bytes - start).min(COARSE_STRIDE_BYTES) as usize;
+        (index, start, amount)
         };
         let bytes = read_block(source, start, amount, self.total_bytes)?;
         let text = std::str::from_utf8(&bytes).map_err(|_| SourceError::InvalidUtf8)?;
@@ -392,10 +394,7 @@ impl ProgressiveSparseIndex {
 
     /// Returns the byte allocation of the fixed 64-ary line aggregation tree.
     pub fn aggregation_bytes(&self) -> std::io::Result<usize> {
-        self.state
-            .lock()
-            .map(|state| state.aggregation_tree.len() * size_of::<AggregationSummary>())
-            .map_err(|_| std::io::Error::other("sparse index lock poisoned"))
+        self.state.lock().map(|s| s.aggregation_tree.len() * size_of::<AggregationSummary>()).map_err(|_| std::io::Error::other("sparse index lock poisoned"))
     }
 
     /// Returns the exact total line-break count after every coarse block is published.

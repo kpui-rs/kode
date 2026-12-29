@@ -5,7 +5,10 @@
 
 use std::sync::Arc;
 
-use super::{IndexProgress, MAX_POSITIONAL_READ_BYTES, ProgressiveSparseIndex, SourceError};
+use super::{
+    COARSE_STRIDE_BYTES, IndexProgress, MAX_POSITIONAL_READ_BYTES, ProgressiveSparseIndex,
+    SourceError,
+};
 use crate::buffer::source::BackingSource;
 
 /// Shareable handle for advancing a source's progressive sparse index off the UI thread.
@@ -73,9 +76,26 @@ impl ProgressiveSparseIndex {
             .fold(0_u64, u64::saturating_add)
     }
 
+    /// Returns published line breaks, or caches a single `<= 256 KiB` head-window scan while
+    /// block 0 is still pending so frame 1 immediately displays visible viewport lines.
+    #[must_use]
+    pub(crate) fn indexed_or_head_line_breaks(&self, source: &dyn BackingSource) -> u64 {
+        let has_published = self
+            .state
+            .lock()
+            .is_ok_and(|state| state.next_block > 0);
+        if has_published {
+            return self.indexed_line_breaks();
+        }
+        *self
+            .head_line_breaks
+            .get_or_init(|| count_head_line_breaks(source, self.total_bytes))
+    }
+
     /// Resolves the byte offset of zero-based `target_line` using published coarse blocks.
     ///
-    /// Returns `Ok(None)` when `target_line` lies beyond the indexed prefix or total line count.
+    /// While block 0 is still pending, falls back to scanning the bounded `<= 256 KiB` head window
+    /// so visible lines render immediately on frame 1 without waiting for background indexing.
     /// Only the single target coarse block is read from `source`, in bounded `<= 256 KiB` chunks.
     pub(crate) fn line_to_offset_in_source(
         &self,
@@ -87,26 +107,72 @@ impl ProgressiveSparseIndex {
         }
         let target_block = {
             let state = self.state.lock().map_err(|_| SourceError::Io)?;
-            let mut cursor = 0_u64;
-            let mut lines_before = 0_u64;
-            let mut found = None;
-            for block in state.blocks.iter().take(state.next_block) {
-                let block_len = u64::from(block.utf8_bytes());
-                let block_lines = u64::from(block.line_breaks());
-                if lines_before.saturating_add(block_lines) >= target_line {
-                    found = Some((cursor, cursor.saturating_add(block_len), lines_before));
-                    break;
+            if state.next_block == 0 {
+                let head_end = self.total_bytes.min(COARSE_STRIDE_BYTES);
+                Some((0_u64, head_end, 0_u64))
+            } else {
+                let mut cursor = 0_u64;
+                let mut lines_before = 0_u64;
+                let mut found = None;
+                for block in state.blocks.iter().take(state.next_block) {
+                    let block_len = u64::from(block.utf8_bytes());
+                    let block_lines = u64::from(block.line_breaks());
+                    if lines_before.saturating_add(block_lines) >= target_line {
+                        found = Some((cursor, cursor.saturating_add(block_len), lines_before));
+                        break;
+                    }
+                    cursor = cursor.saturating_add(block_len);
+                    lines_before = lines_before.saturating_add(block_lines);
                 }
-                cursor = cursor.saturating_add(block_len);
-                lines_before = lines_before.saturating_add(block_lines);
+                found
             }
-            found
         };
         let Some((block_start, block_end, mut current_line)) = target_block else {
             return Ok(None);
         };
         scan_block_for_line(source, block_start, block_end, &mut current_line, target_line)
     }
+}
+
+/// Scans `[block_start, block_end)` in `<= 256 KiB` chunks until `target_line` starts.
+fn count_head_line_breaks(source: &dyn BackingSource, total_bytes: u64) -> u64 {
+    let want = usize::try_from(total_bytes.min(COARSE_STRIDE_BYTES)).unwrap_or(MAX_POSITIONAL_READ_BYTES);
+    if want == 0 {
+        return 0;
+    }
+    let mut buf = vec![0_u8; want];
+    let mut filled = 0_usize;
+    while filled < want {
+        match source.read_at(filled as u64, &mut buf[filled..]) {
+            Ok(0) | Err(_) => break,
+            Ok(got) => filled += got,
+        }
+    }
+    let slice = &buf[..filled];
+    let mut breaks = 0_u64;
+    let mut i = 0_usize;
+    while i < slice.len() {
+        match slice[i] {
+            b'\r' => {
+                if i + 1 == slice.len() && (filled as u64) < total_bytes {
+                    // Defer a trailing CR right at the head boundary to avoid splitting CRLF.
+                    break;
+                }
+                breaks = breaks.saturating_add(1);
+                if i + 1 < slice.len() && slice[i + 1] == b'\n' {
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            b'\n' => {
+                breaks = breaks.saturating_add(1);
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    breaks
 }
 
 /// Scans `[block_start, block_end)` in `<= 256 KiB` chunks until `target_line` starts.

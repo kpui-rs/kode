@@ -213,14 +213,17 @@ pub(super) fn emit_commit_hints_for_context(
         &context.shell.w6.git_multi,
         context.view.commit_entries.len(),
     );
-    if matches!(blocker, Some(CommitBlocker::NothingStaged))
-        && let Some(summary) = dirty_summary
-    {
-        if amend_pushed {
-            let warn_text = tr("git-undo-hidden");
-            writer.text_styled(node.child(1), context.styles.text.warn, &warn_text);
+    if matches!(blocker, Some(CommitBlocker::NothingStaged)) {
+        if let Some(summary) = dirty_summary {
+            if amend_pushed {
+                let warn_text = tr("git-undo-hidden");
+                writer.text_styled(node.child(1), context.styles.text.warn, &warn_text);
+            }
+            writer.text_styled(node.child(2), context.styles.text.dim, &summary);
+        } else {
+            // The empty changes tree already displays "No changes"; avoid repeating it above Commit (0).
+            emit_commit_hints(writer, context, node, None, amend_pushed);
         }
-        writer.text_styled(node.child(2), context.styles.text.dim, &summary);
         return;
     }
     emit_commit_hints(writer, context, node, blocker.as_ref(), amend_pushed);

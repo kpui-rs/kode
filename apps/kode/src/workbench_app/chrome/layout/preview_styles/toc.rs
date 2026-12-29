@@ -70,8 +70,7 @@ fn register_toc_floating(
     )
     .with_gap(Px(2.0))
     .with_overflow(clip);
-    let [pr, pg, pb, _] = colors.popup.to_rgba8_premul();
-    let opaque_popup = Color::from_rgba8_unpremultiplied(pr, pg, pb, 255);
+    let opaque_popup = opaque_rgb(colors.popup);
     intern(
         setup,
         StyleEntry::new().with_layout(float_layout).with_paint(
@@ -85,6 +84,23 @@ fn register_toc_floating(
                 .with_font_size(fs.sm()),
         ),
     )
+}
+
+/// Returns an opaque copy of `color` by inverting premultiplication when `alpha` is in `1..255`.
+///
+/// Prevents darkening RGB channels when a theme supplies a translucent popup surface.
+fn opaque_rgb(color: Color) -> Color {
+    let [pr, pg, pb, a] = color.to_rgba8_premul();
+    if a == 255 {
+        return color;
+    }
+    if a == 0 {
+        return Color::from_rgba8_unpremultiplied(0, 0, 0, 255);
+    }
+    let unpremul = |c: u8| -> u8 {
+        (((u32::from(c) * 255) + (u32::from(a) / 2)) / u32::from(a)).min(255) as u8
+    };
+    Color::from_rgba8_unpremultiplied(unpremul(pr), unpremul(pg), unpremul(pb), 255)
 }
 
 fn toc_text_style(
@@ -104,4 +120,24 @@ fn toc_text_style(
                 .with_white_space(WhiteSpace::NoWrap),
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opaque_rgb_preserves_straight_channels_for_translucent_and_opaque_popups() {
+        let opaque = Color::from_rgba8_unpremultiplied(30, 34, 42, 255);
+        assert_eq!(opaque_rgb(opaque), opaque);
+
+        let translucent = Color::from_rgba8_unpremultiplied(200, 100, 50, 128);
+        let [r, g, b, a] = opaque_rgb(translucent).to_rgba8_premul();
+        assert_eq!(a, 255);
+        assert!(r.abs_diff(200) <= 1, "expected r≈200, got {r}");
+        assert!(g.abs_diff(100) <= 1, "expected g≈100, got {g}");
+        assert!(b.abs_diff(50) <= 1, "expected b≈50, got {b}");
+
+        assert_eq!(opaque_rgb(Color::TRANSPARENT), Color::BLACK);
+    }
 }

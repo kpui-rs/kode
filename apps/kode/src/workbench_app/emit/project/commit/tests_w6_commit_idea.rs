@@ -465,3 +465,34 @@ fn single_repo_dirty_footer_summarizes_changes_instead_of_no_changes() {
         "2 个仓库共 3 处更改"
     );
 }
+
+#[test]
+fn clean_commit_panel_does_not_duplicate_no_changes_in_footer() {
+    use kpui::platform::{MockPlatformHost, PlatformHost, WindowConfig};
+    use kpui::prelude::{Px, Size};
+    use crate::fixture::create_workbench_runtime_with_settings;
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use crate::workbench_app::shell_state::SettingsState;
+
+    let repo = TempRepo::new("clean-footer");
+    repo.write("tracked.txt", "clean\n");
+    repo.git(&["add", "tracked.txt"]);
+    repo.git(&["commit", "--quiet", "-m", "initial"]);
+
+    let viewport = Size::new(Px(1280.0), Px(820.0));
+    let mut platform = MockPlatformHost::new();
+    let window_id = platform.create_window(WindowConfig::new("clean-commit", viewport)).unwrap_or_else(|e| panic!("{e}"));
+    let host = MrCommitHost { window_id, viewport, platform };
+    let mut session = create_workbench_runtime_with_settings(&crate::workbench_app::WorkbenchSettings::new(), SettingsState::default(), host, &repo.0, window_id).unwrap_or_else(|e| panic!("runtime init: {e}"));
+    let repos = kode_git::discover_workspace_repos(&repo.0, kode_git::DEFAULT_REPO_SCAN_DEPTH);
+    session.controller.borrow_mut().apply_discovered_repos(repos, Some(0), None, None);
+    let dl = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while std::time::Instant::now() < dl && session.controller.borrow().git_multi_status_rev() == 0 { let _ = session.controller.borrow_mut().poll_async_services(); std::thread::sleep(std::time::Duration::from_millis(5)); }
+    let _ = session.dispatch_message(WorkbenchMsg::CommitE2(CommitE2Msg::SelectGitLogRepo(0)));
+    let _ = session.dispatch_message(WorkbenchMsg::OpenCommit);
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild failed: {e}"));
+    let slots = session.runtime.kernel().committed_scope_slots(session.scopes.left).unwrap_or(&[]);
+    let texts: Vec<&str> = slots.iter().filter_map(|s| session.runtime.kernel().committed_text(session.scopes.left, s)).collect();
+    assert_eq!(texts.iter().filter(|&&t| t == "No changes").count(), 1, "texts={texts:?}");
+    assert!(texts.contains(&"Commit (0)"), "texts={texts:?}");
+}

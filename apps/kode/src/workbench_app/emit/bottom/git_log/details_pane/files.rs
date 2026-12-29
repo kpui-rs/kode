@@ -4,7 +4,7 @@
 //! `"N file(s) changed +A −D"`, `[Expand/Collapse][List/Tree]`, `6x6 r=1.5` diffstat blocks).
 
 use kode_git::{CommitDetails, CommitFileTreeNode};
-use kpui::prelude::{NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use super::super::super::super::common::{RenderContext, g3_action, icon_source_button, spacer};
 use super::super::winc_icons::{
@@ -184,6 +184,12 @@ fn emit_file_tree_row(
     writer.begin_container(node, styles.log_row);
     apply_fixed_h(writer, LOG_FILE_ROW_HEIGHT_PX);
     bind_file_row_click(writer, context, details, item, is_virtual);
+    let a11y_role = if item.is_dir {
+        SemanticRole::ListItem
+    } else {
+        SemanticRole::Button
+    };
+    writer.a11y(a11y_role, &item.path);
     let depth = item.depth.min(5);
     if depth > 0 {
         let pad = node.child(1);

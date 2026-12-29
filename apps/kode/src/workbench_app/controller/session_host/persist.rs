@@ -49,9 +49,7 @@ impl SessionPersistKey {
             tab_hash = mix_u64(tab_hash, doc.document_id().raw());
             if let Some(vid) = controller
                 .registry
-                .views_for_document(doc.document_id())
-                .into_iter()
-                .next()
+                .first_view_for_document(doc.document_id())
                 && state.shell.w6.tabs_ui.is_pinned(vid.raw())
             {
                 pinned_hash = mix_u64(pinned_hash, vid.raw());
@@ -145,5 +143,26 @@ pub(crate) fn persist_if_session_changed(
     };
     if force || changed {
         persist_default_session(state);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kode_core::services::DocumentRegistry;
+
+    #[test]
+    fn first_view_for_document_matches_allocating_views_for_document() {
+        let mut registry = DocumentRegistry::new();
+        let opened = registry
+            .open_untitled(1, "hello\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let doc_id = opened.document_id();
+        assert_eq!(
+            registry.first_view_for_document(doc_id),
+            registry.views_for_document(doc_id).into_iter().next()
+        );
+        assert_eq!(registry.first_view_for_document(doc_id), Some(opened.view_id()));
+        let missing = kode_core::services::DocumentId::new(999_999);
+        assert_eq!(registry.first_view_for_document(missing), None);
     }
 }

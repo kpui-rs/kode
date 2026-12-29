@@ -365,6 +365,31 @@ impl EditorComposition {
         }
     }
 
+    /// Expands placeholder folding for large files as background sparse indexing advances.
+    ///
+    /// Leaves completed or pending Tree-sitter analyses untouched (`symbols.is_some()` or `stale`).
+    pub(crate) fn update_sparse_line_count(&mut self, document_id: DocumentId, line_count: u64) {
+        if let Some(state) = self.analyses.get_mut(&document_id)
+            && !state.stale
+            && state.symbols.is_none()
+            && state.line_count != line_count
+        {
+            state.line_count = line_count;
+            state.folding = FoldingMap::new(line_count);
+        }
+        for state in self
+            .view_folds
+            .values_mut()
+            .filter(|state| state.document_id == document_id)
+        {
+            if state.folding.physical_line_count() != line_count
+                && state.folding.regions().is_empty()
+            {
+                state.folding = FoldingMap::new(line_count);
+            }
+        }
+    }
+
     /// Degrades every document to empty folds and outline after a worker failure.
     pub(super) fn degrade_all_analysis(&mut self) {
         self.highlight_cache.borrow_mut().clear();

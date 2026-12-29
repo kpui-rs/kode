@@ -135,12 +135,14 @@ impl PieceTable {
         self.index.as_ref().map_or(0, |index| index.epoch())
     }
 
-    /// Returns the line-break count covered by published sparse blocks when still incomplete.
+    /// Returns the line-break count covered by published sparse blocks, or the cached head window.
     #[must_use]
     pub(crate) fn indexed_line_breaks(&self) -> Option<u64> {
-        self.index
-            .as_ref()
-            .map(|index| index.indexed_line_breaks())
+        let index = self.index.as_ref()?;
+        Some(match self.index_source.as_ref() {
+            Some(source) => index.indexed_or_head_line_breaks(source.as_ref()),
+            None => index.indexed_line_breaks(),
+        })
     }
 
     /// Returns a thread-safe job handle when this table still has pending sparse-index blocks.

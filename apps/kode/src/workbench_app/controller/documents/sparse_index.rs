@@ -84,23 +84,30 @@ impl SparseIndexCoordinator {
     }
 
     /// Drains worker progress events, returning `true` when any document epoch advanced.
+    #[cfg(test)]
     pub(crate) fn poll(&mut self) -> bool {
-        let mut changed = false;
+        !self.poll_changed_docs().is_empty()
+    }
+
+    /// Drains worker progress events, returning document IDs whose sparse index epoch advanced.
+    pub(crate) fn poll_changed_docs(&mut self) -> Vec<DocumentId> {
+        let mut changed = Vec::new();
         let mut finished = Vec::new();
         for (&doc_id, entry) in &mut self.jobs {
+            let mut doc_changed = false;
             loop {
                 match entry.rx.try_recv() {
                     Ok(IndexEvent::Progressed { epoch }) => {
                         if epoch != entry.last_epoch {
                             entry.last_epoch = epoch;
-                            changed = true;
+                            doc_changed = true;
                         }
                     }
                     Ok(IndexEvent::Finished { epoch }) => {
                         if epoch != entry.last_epoch {
                             entry.last_epoch = epoch;
                         }
-                        changed = true;
+                        doc_changed = true;
                         finished.push(doc_id);
                         break;
                     }
@@ -110,6 +117,9 @@ impl SparseIndexCoordinator {
                     }
                     Err(TryRecvError::Empty) => break,
                 }
+            }
+            if doc_changed {
+                changed.push(doc_id);
             }
         }
         for doc_id in finished {
@@ -186,13 +196,20 @@ impl KodeWorkbench {
             .ensure_started(doc_id, doc.buffer(), wake);
     }
 
-    /// Polls background sparse-index jobs and returns `true` when editor UI must repaint.
+    /// Polls background sparse-index jobs, refreshes placeholder folds, and requests repaint.
     pub(crate) fn poll_sparse_indexing(&mut self) -> bool {
-        if self.w8.sparse_indexer.poll() {
-            self.bump_tabs_gen();
-            return true;
+        let changed_docs = self.w8.sparse_indexer.poll_changed_docs();
+        if changed_docs.is_empty() {
+            return false;
         }
-        false
+        for doc_id in changed_docs {
+            if let Some(doc) = self.registry.document(doc_id) {
+                let line_count = doc.buffer().line_count();
+                self.editor.update_sparse_line_count(doc_id, line_count);
+            }
+        }
+        self.bump_tabs_gen();
+        true
     }
 }
 
@@ -231,10 +248,17 @@ mod tests {
         let buffer = TextBuffer::open(&path).unwrap_or_else(|e| panic!("open: {e}"));
         assert!(!buffer.index_progress().is_complete());
 
-        // Head lines must render cleanly with zero `pending sparse indexing` error before indexing.
+        // Frame 1 must expose head-window lines (>= 40) and render 1..=40 immediately before
+        // any background sparse-index advance runs.
+        assert!(
+            buffer.line_count() >= 40,
+            "head window must immediately expose >= 40 lines, got {}",
+            buffer.line_count()
+        );
+        let head_count = buffer.line_count();
         let win = LineWindow {
             start_line: 0,
-            max_lines: 20,
+            max_lines: 40,
             start_col: 0,
             max_cols: 120,
             cursor_offset: None,
@@ -242,9 +266,19 @@ mod tests {
         let initial_lines =
             visible_editor_lines_window_with_spans(&buffer, "trace_32mb.log", None, win, None)
                 .unwrap_or_else(|e| panic!("head lines failed while pending: {e}"));
-        assert_eq!(initial_lines.len(), 20);
-        assert!(initial_lines[0].text.contains("trace_row_payload"));
+        assert_eq!(initial_lines.len(), 40);
+        for (idx, line) in initial_lines.iter().enumerate() {
+            assert_eq!(line.number, idx as u64 + 1);
+            assert!(
+                line.text.contains("trace_row_payload"),
+                "line {} missing payload: {:?}",
+                line.number,
+                line.text
+            );
+        }
         assert_eq!(buffer.line_to_offset(0), Ok(kode_buffer::ByteOffset::ZERO));
+        assert!(buffer.line_to_offset(39).is_ok());
+        assert!(head_count < 100_000, "head count must grow once full index finishes");
 
         // Background worker must publish all blocks, fire AsyncWakeHandle, and refresh line count.
         let wake = AsyncWakeHandle::default();
