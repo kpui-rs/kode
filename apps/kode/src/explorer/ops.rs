@@ -173,6 +173,12 @@ impl ExplorerOpsState {
         Ok(())
     }
 
+    /// Returns the workspace root bound to this Explorer controller.
+    #[must_use]
+    pub(crate) fn workspace_root(&self) -> &Path {
+        &self.workspace_root
+    }
+
     /// Closes any open Explorer context menu without modifying other dialogs.
     pub(crate) fn close_context_menu(&mut self) {
         self.context_menu = None;

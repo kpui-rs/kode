@@ -41,6 +41,10 @@ impl Drop for TempDirGuard {
 #[test]
 fn normalize_workspace_path_dedups_windows_variants_and_keeps_roots() {
     assert_eq!(normalize_workspace_path(r"\\?\C:\kong\repo\"), "c:/kong/repo");
+    assert_eq!(
+        normalize_workspace_path(r"\\?\UNC\srv\share\repo\"),
+        "//srv/share/repo"
+    );
     assert_eq!(normalize_workspace_path("C:/kong/repo///"), "c:/kong/repo");
     assert_eq!(normalize_workspace_path(r"C:\"), "c:/");
     assert_eq!(normalize_workspace_path("/"), "/");

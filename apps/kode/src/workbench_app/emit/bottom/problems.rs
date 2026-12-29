@@ -74,11 +74,13 @@ impl ProblemsPanelState {
 /// Splits a file path into `(basename, optional_parent_dir)` for crisp header display.
 #[must_use]
 pub(crate) fn split_display_path<'a>(full_path: &'a str, workspace_root: &str) -> (&'a str, String) {
-    let norm_root = workspace_root
+    let clean_root = kode_core::strip_verbatim_prefix(workspace_root);
+    let clean_full = kode_core::strip_verbatim_prefix(full_path);
+    let norm_root = clean_root
         .replace('\\', "/")
         .trim_end_matches('/')
         .to_owned();
-    let normalized = full_path.replace('\\', "/");
+    let normalized = clean_full.replace('\\', "/");
     let rel = if !norm_root.is_empty() {
         let prefix = format!("{norm_root}/");
         if normalized.len() >= prefix.len()
@@ -96,7 +98,8 @@ pub(crate) fn split_display_path<'a>(full_path: &'a str, workspace_root: &str) -
         let base_slice = full_path.rsplit(['/', '\\']).next().unwrap_or(full_path);
         (base_slice, dir.to_owned())
     } else {
-        (full_path, String::new())
+        let base_slice = full_path.rsplit(['/', '\\']).next().unwrap_or(full_path);
+        (base_slice, String::new())
     }
 }
 
@@ -225,6 +228,15 @@ mod tests {
         let (base, dir) = split_display_path("C:/repo/src/sub/demo.rs", "C:/repo");
         assert_eq!(base, "demo.rs");
         assert_eq!(dir, "src/sub");
+        let (base_v, dir_v) = split_display_path(r"\\?\C:\repo\src\sub\demo.rs", r"\\?\C:\repo");
+        assert_eq!(base_v, "demo.rs");
+        assert_eq!(dir_v, "src/sub");
+        let (base_m, dir_m) = split_display_path(r"C:\repo\src\demo.rs", r"\\?\C:\repo");
+        assert_eq!(base_m, "demo.rs");
+        assert_eq!(dir_m, "src");
+        let (base_s, dir_s) = split_display_path("//?/C:/repo/src/broken.rs", r"\\?\C:\repo");
+        assert_eq!(base_s, "broken.rs");
+        assert_eq!(dir_s, "src");
     }
 
     #[test]

@@ -166,10 +166,12 @@ impl KodeWorkbench {
 fn relative_or_absolute_label(root: &Path, path: &Path) -> String {
     let abs_root = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let abs_path = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    if let Ok(rel) = abs_path.strip_prefix(&abs_root) {
-        return rel.to_string_lossy().replace('\\', "/");
+    if let Some(rel) = kode_core::format_relative_display_path(&abs_root, &abs_path)
+        && !rel.is_empty()
+    {
+        return rel;
     }
-    path.to_string_lossy().to_string()
+    kode_core::format_display_path(path)
 }
 
 #[cfg(test)]

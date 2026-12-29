@@ -309,10 +309,8 @@ pub fn normalize_workspace_path(raw: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    let mut s = trimmed.replace('\\', "/");
-    if let Some(rest) = s.strip_prefix("//?/") {
-        s = rest.to_owned();
-    }
+    let stripped = crate::strip_verbatim_prefix(trimmed);
+    let mut s = stripped.replace('\\', "/");
     let bytes = s.as_bytes();
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
         let lower = bytes[0].to_ascii_lowercase() as char;

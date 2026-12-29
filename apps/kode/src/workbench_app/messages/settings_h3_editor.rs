@@ -75,7 +75,7 @@ pub(super) fn export_settings_snapshot(state: &mut WorkbenchState) -> Result<(),
         let export_path = path.with_file_name("settings.export.jsonc");
         std::fs::write(&export_path, bytes)
             .map_err(|err| format!("settings export failed: {err}"))?;
-        let path_s = export_path.display().to_string();
+        let path_s = kode_core::format_display_path(&export_path);
         state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
             "common-settings-exported-path",
             &[("path", kode_core::i18n::ArgValue::Str(&path_s))],

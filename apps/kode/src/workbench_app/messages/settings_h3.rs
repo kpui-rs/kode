@@ -489,7 +489,7 @@ fn import_settings_or_theme(state: &mut WorkbenchState) -> Result<(), String> {
         ));
         return Ok(());
     }
-    let path_s = theme_path.display().to_string();
+    let path_s = kode_core::format_display_path(&theme_path);
     state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
         "common-settings-theme-place-hint",
         &[("path", kode_core::i18n::ArgValue::Str(&path_s))],

@@ -338,13 +338,14 @@ fn parse_entry(value: &JsonValue) -> Result<RecentWorkspaceEntry, RecentWorkspac
     })
 }
 
-/// Normalizes stored separators while preserving drive and root prefixes.
+/// Normalizes stored separators and strips Windows verbatim prefixes while preserving roots.
 fn normalize_stored_path(raw: &str) -> String {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return String::new();
     }
-    let mut normalized = trimmed.replace('\\', "/");
+    let stripped = crate::strip_verbatim_prefix(trimmed);
+    let mut normalized = stripped.replace('\\', "/");
     while normalized.len() > 1 && normalized.ends_with('/') {
         let bytes = normalized.as_bytes();
         // Preserve Windows drive roots such as `C:/`.

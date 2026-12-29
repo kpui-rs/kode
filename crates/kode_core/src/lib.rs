@@ -14,6 +14,7 @@ pub mod contributions;
 pub mod file_index;
 pub mod i18n;
 pub mod keymap;
+mod path_display;
 pub mod recent_workspaces;
 pub mod search;
 pub mod search_groups;
@@ -41,6 +42,9 @@ pub use contributions::{
     WorkbenchContributions,
 };
 pub use file_index::{FileIndexMatch, MAX_INDEX_FILES, WorkspaceFileIndex};
+pub use path_display::{
+    format_display_path, format_relative_display_path, strip_verbatim_prefix,
+};
 pub use recent_workspaces::{
     MAX_RECENT_WORKSPACES, RECENT_WORKSPACES_VERSION, RecentWorkspaceEntry, RecentWorkspaces,
     RecentWorkspacesError,

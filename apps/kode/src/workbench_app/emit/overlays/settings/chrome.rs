@@ -257,7 +257,8 @@ fn history_button(
 
 /// Derives the project display name from the active workspace root without allocations upstream.
 fn project_name(root: &str) -> String {
-    let trimmed = root.trim_end_matches(['/', '\\']);
+    let cleaned = kode_core::strip_verbatim_prefix(root);
+    let trimmed = cleaned.trim_end_matches(['/', '\\']);
     trimmed
         .rsplit(['/', '\\'])
         .next()

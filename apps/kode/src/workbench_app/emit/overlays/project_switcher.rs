@@ -3,7 +3,6 @@
 
 //! IDEA-style Project Switcher backed by recent workspaces and the native folder picker.
 
-use std::borrow::Cow;
 
 use kode_core::recent_workspaces::RecentWorkspaceEntry;
 use kpui::platform::PlatformCommand;
@@ -305,7 +304,7 @@ fn emit_separator(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
 
 /// Normalizes separators, verbatim prefixes, and trailing slashes for workspace deduplication.
 fn normalize_workspace_key(path: &str) -> String {
-    let stripped = strip_windows_verbatim_prefix(path);
+    let stripped = kode_core::strip_verbatim_prefix(path);
     let mut normalized = String::with_capacity(stripped.len());
     let mut prev_slash = false;
     for ch in stripped.chars() {
@@ -334,8 +333,8 @@ fn is_active_workspace(path: &str, active_root: &str) -> bool {
         return false;
     }
     match (
-        std::fs::canonicalize(strip_windows_verbatim_prefix(path).as_ref()),
-        std::fs::canonicalize(strip_windows_verbatim_prefix(active_root).as_ref()),
+        std::fs::canonicalize(kode_core::strip_verbatim_prefix(path).as_ref()),
+        std::fs::canonicalize(kode_core::strip_verbatim_prefix(active_root).as_ref()),
     ) {
         (Ok(left), Ok(right)) => normalize_workspace_key(&left.to_string_lossy())
             .eq_ignore_ascii_case(&normalize_workspace_key(&right.to_string_lossy())),
@@ -347,7 +346,7 @@ fn is_active_workspace(path: &str, active_root: &str) -> bool {
 ///
 /// Only a read-only `exists()` probe is performed; a stale entry is dimmed, never deleted.
 fn path_missing(path: &str) -> bool {
-    let display = strip_windows_verbatim_prefix(path);
+    let display = kode_core::strip_verbatim_prefix(path);
     !std::path::Path::new(display.as_ref()).exists()
 }
 
@@ -394,52 +393,25 @@ fn truncate_to_px(text: &str, max_px: f32, font_px: f32, keep_left: bool) -> Str
 
 /// Truncates a long project path from the left after stripping any Windows verbatim prefix.
 fn truncate_path_from_left(path: &str, max_px: f32, font_px: f32) -> String {
-    let display_path = strip_windows_verbatim_prefix(path);
+    let display_path = kode_core::strip_verbatim_prefix(path);
     truncate_to_px(display_path.as_ref(), max_px, font_px, true)
-}
-
-/// Removes Windows verbatim path syntax without changing the stored or opened path.
-fn strip_windows_verbatim_prefix(path: &str) -> Cow<'_, str> {
-    if let Some(rest) = strip_ascii_prefix(path, r"\\?\UNC\") {
-        return Cow::Owned(format!(r"\\{rest}"));
-    }
-    if let Some(rest) = strip_ascii_prefix(path, "//?/UNC/") {
-        return Cow::Owned(format!("//{rest}"));
-    }
-    if let Some(rest) = path.strip_prefix(r"\\?\") {
-        return Cow::Borrowed(rest);
-    }
-    if let Some(rest) = path.strip_prefix("//?/") {
-        return Cow::Borrowed(rest);
-    }
-    Cow::Borrowed(path)
-}
-
-/// Matches an ASCII prefix without treating UNC casing as significant.
-fn strip_ascii_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
-    let head = path.get(..prefix.len())?;
-    if head.eq_ignore_ascii_case(prefix) {
-        path.get(prefix.len()..)
-    } else {
-        None
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         clamp_project_popup_scroll, is_active_workspace, path_missing, project_list_height,
-        project_virtual_slice, project_visible_rows, strip_windows_verbatim_prefix,
-        truncate_path_from_left,
+        project_virtual_slice, project_visible_rows, truncate_path_from_left,
     };
+    use kode_core::strip_verbatim_prefix;
 
     /// Keeps display paths readable while leaving ordinary and UNC roots intact.
     #[test]
     fn strips_windows_verbatim_prefix_for_display() {
-        assert_eq!(strip_windows_verbatim_prefix(r"\\?\C:\repo"), r"C:\repo");
-        assert_eq!(strip_windows_verbatim_prefix("//?/C:/repo"), "C:/repo");
+        assert_eq!(strip_verbatim_prefix(r"\\?\C:\repo"), r"C:\repo");
+        assert_eq!(strip_verbatim_prefix("//?/C:/repo"), "C:/repo");
         assert_eq!(
-            strip_windows_verbatim_prefix(r"\\?\UNC\server\share"),
+            strip_verbatim_prefix(r"\\?\UNC\server\share"),
             r"\\server\share"
         );
     }
