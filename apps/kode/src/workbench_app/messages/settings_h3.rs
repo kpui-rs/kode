@@ -99,7 +99,7 @@ impl SettingsH3Action {
             0x1400 if val < 4 => Some(Self::SetWindowBackdrop(val)),
             0x1500 if val < 3 => Some(Self::SetRenderWhitespace(val)),
             0x1500 if val >= 0x10 && val <= 0x12 => Some(Self::SetCursorStyle(val - 0x10)),
-            0x1600 if val < 6 => Some(Self::SetUiZoom(val)),
+            0x1600 if val < 8 => Some(Self::SetUiZoom(val)),
             0x1600 if val >= 0x10 && val < 0x15 => Some(Self::SetUiFontSize(val - 0x10)),
             _ => None,
         }
@@ -295,16 +295,16 @@ fn toggle_follow_system(state: &mut WorkbenchState) -> Result<(), String> {
 }
 
 fn apply_font_family(state: &mut WorkbenchState, idx: u8) -> Result<(), String> {
-    let family = MONO_FONT_PRESETS
-        .get(idx as usize)
-        .copied()
-        .unwrap_or("Custom Mono");
+    let Some(family) = MONO_FONT_PRESETS.get(idx as usize).copied() else {
+        return Ok(());
+    };
     let lit = format!("\"{family}\"");
     state
         .shell
         .settings
         .apply_jsonc_update("editor.fontFamily", &lit)?;
     state.shell.settings.v5.font_config.family = family.to_owned();
+    crate::workbench_app::typography::install_family(family);
     state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
         "common-settings-font-switched",
         &[("family", kode_core::i18n::ArgValue::Str(family))],

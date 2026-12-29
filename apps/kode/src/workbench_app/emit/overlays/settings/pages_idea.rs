@@ -8,7 +8,7 @@ use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 use super::dropdown::{SettingsDropdownId, emit_trigger};
 use super::schema::SettingsPageId;
 use super::widgets::{
-    self, SwitchState, info_row, pill_switch, section_card, segmented_selector, setting_row,
+    self, SwitchState, pill_switch, section_card, segmented_selector, setting_row,
 };
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::tr;
@@ -169,13 +169,14 @@ pub(super) fn draft_locale(settings: &crate::workbench_app::shell_state::Setting
         })
 }
 
-const KEYMAP_ROWS: [(&str, &str); 6] = [
+const KEYMAP_ROWS: [(&str, &str); 7] = [
     ("common-settings-sc-everywhere", "search.everywhere"),
     ("common-settings-sc-actions", "quickopen.actions"),
     ("common-settings-sc-files", "quickopen.files"),
     ("common-settings-sc-settings", "view.settings"),
     ("common-settings-sc-close-tab", "file.close_tab"),
     ("common-settings-sc-docks", "view.toggle_left_dock"),
+    ("cmd-git-log", "git.log"),
 ];
 
 /// Shows editable draft shortcuts, preset selection, conflicts, and live search results.
@@ -222,30 +223,26 @@ fn keymap(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
                     || (!matches_rows && SettingsPageId::KeymapOverview.matches(&query))
                 {
                     let row = node.child(20 + index as u64);
-                    if index < 5 {
-                        let overridden = keymap
-                            .overrides
-                            .iter()
-                            .any(|binding| binding.action_id == command);
-                        let clear = overridden.then(|| {
-                            context
-                                .routes
-                                .settings_h3
-                                .bind(draft_actions::CLEAR_KEYMAP_BINDING | index as u64)
-                        });
-                        emit_recordable_shortcut_row(
-                            writer,
-                            context,
-                            row,
-                            &label,
-                            &chord,
-                            command,
-                            context.routes.w10.open_key_recorder.bind(index as u64),
-                            clear,
-                        );
-                    } else {
-                        info_row(writer, context, row, &label, &chord);
-                    }
+                    let overridden = keymap
+                        .overrides
+                        .iter()
+                        .any(|binding| binding.action_id == command);
+                    let clear = overridden.then(|| {
+                        context
+                            .routes
+                            .settings_h3
+                            .bind(draft_actions::CLEAR_KEYMAP_BINDING | index as u64)
+                    });
+                    emit_recordable_shortcut_row(
+                        writer,
+                        context,
+                        row,
+                        &label,
+                        &chord,
+                        command,
+                        context.routes.w10.open_key_recorder.bind(index as u64),
+                        clear,
+                    );
                 }
             }
         },
@@ -282,17 +279,11 @@ fn draft_keymap(
 /// Resolves a user override before falling back to the selected preset.
 fn effective_chord(context: &RenderContext<'_>, command: &str) -> String {
     let keymap = draft_keymap(context);
-    keymap
-        .overrides
-        .iter()
-        .find(|binding| binding.action_id == command)
-        .map(|binding| binding.chord.clone())
-        .unwrap_or_else(|| {
-            crate::workbench_app::quick_open::commands_catalog::preset_shortcut_for_command(
-                keymap.preset,
-                command,
-            )
-        })
+    draft_actions::keymap::keymap_resolver::effective_chord_label(
+        keymap.preset,
+        &keymap.overrides,
+        command,
+    )
 }
 
 /// Matches the displayed shortcut label, effective chord, or stable command ID.

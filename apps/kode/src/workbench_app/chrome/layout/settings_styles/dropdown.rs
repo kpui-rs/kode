@@ -19,12 +19,6 @@ use super::super::super::{column, fixed, grow, intern, no_padding, row};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
-/// Shared comfortable dropdown width matching IDEA New UI combo boxes (`190..=220 px`).
-pub(crate) const DROPDOWN_WIDTH_PX: f32 = 208.0;
-/// Shared dropdown trigger height (`28 px`).
-pub(crate) const DROPDOWN_HEIGHT_PX: f32 = 28.0;
-/// Shared dropdown option row height (`26 px`).
-pub(crate) const DROPDOWN_OPTION_H_PX: f32 = 26.0;
 /// Fixed leading chevron slot width reserved on every top-level Settings category.
 pub(crate) const NAV_CHEVRON_SLOT_PX: f32 = 16.0;
 /// Fixed child indent width applied uniformly to nested Settings tree pages.
@@ -47,17 +41,18 @@ pub(crate) struct DropdownStyles {
     pub(crate) option_check: StyleId,
 }
 
-/// Registers sidebar alignment slots and reusable IDEA-grade dropdown styles.
-pub(super) fn register(
+/// Registers dropdown trigger/option styles scaled to one `UiScaleMetrics` tier (`12..=16 px`).
+pub(super) fn register_for_metrics(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    metrics: tokens::UiScaleMetrics,
 ) -> Result<DropdownStyles, RegisterError> {
     let (chevron_slot, chevron_spacer, child_indent) = register_nav_slots(setup, colors)?;
     let (trigger, trigger_open, trigger_label, trigger_chevron) =
-        register_trigger_group(setup, colors)?;
-    let (popup_scrim, popup_card) = register_popup_chrome(setup, colors)?;
-    let option_row = register_option(setup, colors, false)?;
-    let option_row_active = register_option(setup, colors, true)?;
+        register_trigger_group(setup, colors, metrics)?;
+    let (popup_scrim, popup_card) = register_popup_chrome(setup, colors, metrics)?;
+    let option_row = register_option(setup, colors, false, metrics)?;
+    let option_row_active = register_option(setup, colors, true, metrics)?;
     Ok(DropdownStyles {
         chevron_slot,
         chevron_spacer,
@@ -136,20 +131,22 @@ fn register_nav_slots(
 fn register_trigger_group(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    metrics: tokens::UiScaleMetrics,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId), RegisterError> {
     let sp = tokens::spacing();
     let clip = OverflowAxes::all(Overflow::Clip);
+    let label_px = Px(f32::from(metrics.ui_font_px));
     let trigger_layout = row(
-        fixed(DROPDOWN_WIDTH_PX),
-        fixed(DROPDOWN_HEIGHT_PX),
+        fixed(metrics.dropdown_width_px),
+        fixed(metrics.dropdown_trigger_height_px),
         Edges::new(Px(0.0), sp.s8(), Px(0.0), Px(10.0)),
         AlignItems::Center,
     )
     .with_justify_content(JustifyContent::SpaceBetween)
     .with_gap(sp.s6())
     .with_overflow(clip);
-    let trigger = register_trigger(setup, colors, trigger_layout, false)?;
-    let trigger_open = register_trigger(setup, colors, trigger_layout, true)?;
+    let trigger = register_trigger(setup, colors, trigger_layout, false, label_px)?;
+    let trigger_open = register_trigger(setup, colors, trigger_layout, true, label_px)?;
     let trigger_label = intern(
         setup,
         StyleEntry::new()
@@ -169,7 +166,7 @@ fn register_trigger_group(
             .with_paint(
                 PaintStyle::new()
                     .with_foreground(ColorVal::literal(colors.text_body))
-                    .with_font_size(tokens::font_scale().sm()),
+                    .with_font_size(label_px),
             ),
     )?;
     let trigger_chevron = intern(
@@ -188,6 +185,7 @@ fn register_trigger_group(
 fn register_popup_chrome(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    metrics: tokens::UiScaleMetrics,
 ) -> Result<(StyleId, StyleId), RegisterError> {
     let sp = tokens::spacing();
     let rad = tokens::radii();
@@ -211,7 +209,7 @@ fn register_popup_chrome(
         StyleEntry::new()
             .with_layout(
                 column(
-                    fixed(DROPDOWN_WIDTH_PX),
+                    fixed(metrics.dropdown_width_px),
                     Sizing::FitContent,
                     Edges::all(sp.s4()),
                     AlignItems::Stretch,
@@ -227,7 +225,7 @@ fn register_popup_chrome(
                     .with_border_widths(Edges::all(Px(1.0)))
                     .with_corner_radii(Corners::all(rad.md()))
                     .with_elevation(Elevation::Medium)
-                    .with_font_size(tokens::font_scale().sm()),
+                    .with_font_size(Px(f32::from(metrics.ui_font_px))),
             ),
     )?;
     Ok((popup_scrim, popup_card))
@@ -238,6 +236,7 @@ fn register_trigger(
     colors: ThemeColors,
     layout: kpui::prelude::LayoutStyle,
     open: bool,
+    font_px: Px,
 ) -> Result<StyleId, RegisterError> {
     let border = if open {
         colors.accent_fill
@@ -260,7 +259,7 @@ fn register_trigger(
                     .with_border_color(ColorVal::literal(border))
                     .with_border_widths(Edges::all(Px(1.0)))
                     .with_corner_radii(Corners::all(tokens::radii().md()))
-                    .with_font_size(FONT_STATUS),
+                    .with_font_size(if (font_px.0 - 13.0).abs() < 0.01 { FONT_STATUS } else { font_px }),
             )
             .with_variants(
                 VariantSet::new()
@@ -285,6 +284,7 @@ fn register_option(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
     selected: bool,
+    metrics: tokens::UiScaleMetrics,
 ) -> Result<StyleId, RegisterError> {
     let sp = tokens::spacing();
     let bg = if selected {
@@ -298,7 +298,7 @@ fn register_option(
             .with_layout(
                 row(
                     grow(),
-                    fixed(DROPDOWN_OPTION_H_PX),
+                    fixed(metrics.dropdown_option_height_px),
                     Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s6()),
                     AlignItems::Center,
                 )
@@ -310,7 +310,7 @@ fn register_option(
                     .with_background(ColorVal::literal(bg))
                     .with_foreground(ColorVal::literal(colors.text_body))
                     .with_corner_radii(Corners::all(tokens::radii().sm()))
-                    .with_font_size(tokens::font_scale().sm()),
+                    .with_font_size(Px(f32::from(metrics.ui_font_px))),
             )
             .with_variants(
                 VariantSet::new()

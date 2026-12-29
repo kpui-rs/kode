@@ -148,6 +148,7 @@ impl SettingsPageId {
                 "common-settings-sc-settings",
                 "common-settings-sc-close-tab",
                 "common-settings-sc-docks",
+                "cmd-git-log",
             ],
             Self::EditorGeneral => &[
                 "common-settings-wrap-title",

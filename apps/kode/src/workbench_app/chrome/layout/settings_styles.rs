@@ -11,9 +11,7 @@ mod scroll;
 mod switches;
 
 pub(crate) use self::content::ThemeSwatchStyles;
-pub(crate) use self::dropdown::{
-    DROPDOWN_HEIGHT_PX, DROPDOWN_OPTION_H_PX, DROPDOWN_WIDTH_PX, DropdownStyles,
-};
+pub(crate) use self::dropdown::DropdownStyles;
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
@@ -114,14 +112,24 @@ pub(crate) fn register(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<SettingsStyles, RegisterError> {
-    let nav = register_sidebar(setup, colors)?;
+    register_for_ui_font(setup, colors, 13)
+}
+
+/// Registers Settings styles scaled to one `ui_font_size` tier (`12..=16 px`).
+pub(crate) fn register_for_ui_font(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    ui_font_size: u8,
+) -> Result<SettingsStyles, RegisterError> {
+    let metrics = tokens::ui_scale_metrics(ui_font_size);
+    let nav = register_sidebar(setup, colors, metrics)?;
     let shell = frame::register(setup, colors)?;
-    let body = content::register_content(setup, colors)?;
+    let body = content::register_content_for_metrics(setup, colors, metrics)?;
     let scroll = scroll::register(setup, colors)?;
-    let buttons = buttons::register(setup, colors)?;
+    let buttons = buttons::register_for_metrics(setup, colors, metrics)?;
     let (switch_track_off, switch_track_on, switch_knob, segmented_group) =
         register_controls(setup, colors)?;
-    let dropdown = dropdown::register(setup, colors)?;
+    let dropdown = dropdown::register_for_metrics(setup, colors, metrics)?;
     Ok(SettingsStyles {
         dialog: shell.dialog,
         right_pane: shell.right_pane,
@@ -183,6 +191,7 @@ pub(crate) fn register(
 fn register_sidebar(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    metrics: tokens::UiScaleMetrics,
 ) -> Result<SidebarStyles, RegisterError> {
     let sp = tokens::spacing();
     let fs = tokens::font_scale();
@@ -206,7 +215,7 @@ fn register_sidebar(
         colors.text_body,
         fs.sm(),
     )?;
-    let (search_box, search_box_active) = register_search_boxes(setup, colors)?;
+    let (search_box, search_box_active) = register_search_boxes(setup, colors, metrics)?;
     let group_label = intern(
         setup,
         StyleEntry::new()
@@ -225,7 +234,7 @@ fn register_sidebar(
                     .with_font_size(FONT_SUB_XS),
             ),
     )?;
-    let (nav_item, nav_item_active) = register_nav_items(setup, colors)?;
+    let (nav_item, nav_item_active) = register_nav_items(setup, colors, metrics)?;
     Ok(SidebarStyles {
         header,
         header_group,
@@ -298,16 +307,18 @@ fn register_header(
     Ok((header, header_group, header_title, header_btn))
 }
 
-/// Registers idle and focused compact sidebar search input styles (`26px`).
+/// Registers idle and focused compact sidebar search input styles.
 fn register_search_boxes(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    metrics: tokens::UiScaleMetrics,
 ) -> Result<(StyleId, StyleId), RegisterError> {
     let sp = tokens::spacing();
     let rad = tokens::radii();
+    let font_px = if metrics.ui_font_px == 13 { FONT_STATUS } else { Px(f32::from(metrics.ui_font_px)) };
     let search_layout = row(
         grow(),
-        fixed(26.0),
+        fixed(metrics.settings_search_height_px),
         Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s8()),
         AlignItems::Center,
     )
@@ -325,7 +336,7 @@ fn register_search_boxes(
                         .with_border_color(ColorVal::literal(colors.input_border))
                         .with_border_widths(Edges::all(Px(1.0)))
                         .with_corner_radii(Corners::all(rad.md()))
-                        .with_font_size(FONT_STATUS),
+                        .with_font_size(font_px),
                 )
                 .with_variants(VariantSet::new().with_rule(
                     StateMask::HOVER,
@@ -345,7 +356,7 @@ fn register_search_boxes(
                         .with_border_color(ColorVal::literal(colors.accent))
                         .with_border_widths(Edges::all(Px(1.0)))
                         .with_corner_radii(Corners::all(rad.md()))
-                        .with_font_size(FONT_STATUS),
+                        .with_font_size(font_px),
                 )
                 .with_cursor(CursorIcon::Text)
                 .with_transition(TransitionSpec::fast()),
@@ -353,16 +364,18 @@ fn register_search_boxes(
     ))
 }
 
-/// Registers compact `22px` sidebar navigation rows so all 16 categories fit inside `516px`.
+/// Registers sidebar navigation rows scaled to `metrics` (`12..=16 px`).
 fn register_nav_items(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    metrics: tokens::UiScaleMetrics,
 ) -> Result<(StyleId, StyleId), RegisterError> {
     let sp = tokens::spacing();
     let fs = tokens::font_scale();
+    let font_px = if metrics.ui_font_px == 13 { fs.sm() } else { Px(f32::from(metrics.ui_font_px)) };
     let nav_layout = row(
         grow(),
-        fixed(28.0),
+        fixed(metrics.settings_nav_item_height_px),
         Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()),
         AlignItems::Center,
     )
@@ -378,7 +391,7 @@ fn register_nav_items(
                         .with_background(ColorVal::literal(Color::TRANSPARENT))
                         .with_foreground(ColorVal::literal(colors.text_muted))
                         .with_corner_radii(Corners::all(CONTROL_GAP))
-                        .with_font_size(fs.sm()),
+                        .with_font_size(font_px),
                 )
                 .with_variants(
                     VariantSet::new()
@@ -409,7 +422,7 @@ fn register_nav_items(
                         .with_border_color(ColorVal::literal(colors.accent_fill))
                         .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(2.0)))
                         .with_corner_radii(Corners::all(CONTROL_GAP))
-                        .with_font_size(fs.sm()),
+                        .with_font_size(font_px),
                 )
                 .with_variants(
                     VariantSet::new()

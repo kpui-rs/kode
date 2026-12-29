@@ -17,10 +17,8 @@ const SETTINGS_CARD_MAX_W_PX: f32 = 960.0;
 const SETTINGS_CARD_MAX_H_PX: f32 = 640.0;
 /// Scrim padding applied by the shared centered full-viewport scrim style.
 const SETTINGS_SCRIM_PAD_PX: f32 = 12.0;
-/// Upper bound used for the Settings category/tree scroll position.
-const SETTINGS_TREE_MAX_SCROLL: usize = 14;
-/// Upper bound used for the Settings content body scroll position.
-const SETTINGS_BODY_MAX_SCROLL: usize = 256;
+/// Upper bound fallback for the Settings category/tree scroll position.
+const SETTINGS_TREE_VISIBLE_ROWS: usize = 8;
 /// Rows assumed visible in the floating Find in Files result list.
 const FIND_IN_FILES_VISIBLE_ROWS: usize = 8;
 
@@ -92,16 +90,32 @@ fn scroll_context_menu(state: &mut WorkbenchState, step: i64) -> bool {
 
 /// Settings sidebar (`240px`) scrolls the tree; the body scrolls the content, scrim is inert.
 fn scroll_settings(state: &mut WorkbenchState, step: i64) -> bool {
+    use crate::workbench_app::emit::overlays::settings::schema::SettingsPageId;
+    use kpui::prelude::{Px, Size};
+
     let viewport_w = state.shell.viewport_width;
     let viewport_h = state.shell.viewport_height;
+    let viewport = Size::new(Px(viewport_w), Px(viewport_h));
+    let ui_px = state.shell.settings.settings_view().v5.ui_font_size;
+    let page = state.shell.settings.draft_session.as_ref().map_or_else(
+        || SettingsPageId::from_legacy(state.shell.settings_category),
+        |session| session.navigation.current(),
+    );
+    let max_body = crate::workbench_app::emit::overlays::settings::scroll::max_body_scroll_lines(
+        page, viewport, ui_px,
+    );
+    let max_tree = crate::workbench_app::emit::overlays::settings::scroll::max_tree_scroll_lines(
+        SETTINGS_TREE_VISIBLE_ROWS + 1,
+        viewport,
+        ui_px,
+    );
     let card_w = (viewport_w - SETTINGS_SCRIM_PAD_PX * 2.0).clamp(0.0, SETTINGS_CARD_MAX_W_PX);
     let card_h = (viewport_h - SETTINGS_SCRIM_PAD_PX * 2.0).clamp(0.0, SETTINGS_CARD_MAX_H_PX);
     let left = (viewport_w - card_w) * 0.5;
     let top = (viewport_h - card_h) * 0.5;
     let Some(pointer) = state.shell.w6.last_pointer_pos else {
         let before = state.shell.w6.settings_body_scroll;
-        state.shell.w6.settings_body_scroll =
-            stepped_scroll(before, step, SETTINGS_BODY_MAX_SCROLL);
+        state.shell.w6.settings_body_scroll = stepped_scroll(before, step, max_body);
         return state.shell.w6.settings_body_scroll != before;
     };
     // The Settings scrim is a full-viewport centered overlay: outside its card consume inertly.
@@ -115,13 +129,11 @@ fn scroll_settings(state: &mut WorkbenchState, step: i64) -> bool {
         && pointer.y.0 < top + card_h;
     if in_sidebar {
         let before = state.shell.w6.settings_tree_scroll;
-        state.shell.w6.settings_tree_scroll =
-            stepped_scroll(before, step, SETTINGS_TREE_MAX_SCROLL);
+        state.shell.w6.settings_tree_scroll = stepped_scroll(before, step, max_tree);
         state.shell.w6.settings_tree_scroll != before
     } else if in_body {
         let before = state.shell.w6.settings_body_scroll;
-        state.shell.w6.settings_body_scroll =
-            stepped_scroll(before, step, SETTINGS_BODY_MAX_SCROLL);
+        state.shell.w6.settings_body_scroll = stepped_scroll(before, step, max_body);
         state.shell.w6.settings_body_scroll != before
     } else {
         false
