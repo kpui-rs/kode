@@ -43,8 +43,10 @@ pub use edit_core::{
     surround_selection_with_delimiter, toggle_block_comment, transform_case,
 };
 pub use editing_helpers::{
-    auto_indent_after_newline, closing_pair_for, comment_prefix_for, find_matching_bracket,
-    toggle_line_comments, word_bounds_at,
+    AutoPairDecision, CJK_PAIRS, auto_indent_after_newline, before_gap, closing_pair_for,
+    closing_pair_for_language, comment_prefix_for, find_matching_bracket, follows_word_or_quote,
+    inside_empty_pair, newline_between_brackets, plan_pair_insert, should_auto_close,
+    should_skip_close, toggle_line_comments, word_bounds_at,
 };
 pub use find::{
     ASYNC_STREAM_THRESHOLD_BYTES, BACKTRACK_LIMIT, BACKTRACK_TIMEOUT_MS, CompiledMatcher,
@@ -80,8 +82,9 @@ pub use layout_map::{
     VisualRowEntry, bottom_overscroll_lines, compute_max_scroll_top, visual_row_node_key,
 };
 pub use multicursor::{
-    AtomicTextEdit, CursorId, CursorRange, CursorSnapshot, MAX_CURSOR_HISTORY, MAX_MULTI_CURSORS,
-    MultiCursorEditOutcome, SelectionSet,
+    AtomicTextEdit, CURSOR_MEMORY_LIMIT, CursorId, CursorMemory, CursorRange, CursorSnapshot,
+    EditScope, MAX_CURSOR_HISTORY, MAX_MULTI_CURSORS, MultiCursorCommand, MultiCursorEditOptions,
+    MultiCursorEditOutcome, SelectionSet, scope_of,
 };
 pub use navigation::{ByteSpan, NavigationIndex, NavigationTarget, ReferenceCandidate, SymbolKind};
 pub use scroll_anchor::{
@@ -109,8 +112,8 @@ pub use syntax::{
 pub use view::{
     AnchorAffinity, AnchorEdit, EditorDocument, EditorTextSource, LineWindow, SelectionAnchor,
     ViewAnchor, ViewError, VisualPosition, VisualProjection, VisualRowSource, WrapMode,
-    byte_at_display_column, display_column_at_byte, remap_line_number, remap_offset,
-    snap_grapheme_boundary,
+    WrappedLineBreaks, byte_at_display_column, display_column_at_byte, remap_line_number,
+    remap_offset, snap_grapheme_boundary, word_wrap,
 };
 
 /// Line-relative syntax highlight span record (exact 12 bytes; offsets are relative to the owning `LineHighlight::line_base`).
@@ -439,6 +442,9 @@ mod tests {
 #[cfg(test)]
 #[path = "tests/commands.rs"]
 mod command_acceptance;
+#[cfg(test)]
+#[path = "tests/dd03_tests.rs"]
+mod dd03_tests;
 #[cfg(test)]
 #[path = "tests/editing_and_languages.rs"]
 mod editing_and_languages_tests;

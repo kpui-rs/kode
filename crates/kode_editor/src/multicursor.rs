@@ -3,7 +3,13 @@
 
 //! Multi-cursor `SelectionSet`, bounded cursor undo/redo ring, and reverse-order atomic edits.
 
+mod cursor_memory;
+mod edit_each;
+mod navigation;
 mod ops;
+
+pub use cursor_memory::{CURSOR_MEMORY_LIMIT, CursorMemory};
+pub use edit_each::{EditScope, MultiCursorCommand, MultiCursorEditOptions, scope_of};
 
 use std::collections::VecDeque;
 

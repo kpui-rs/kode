@@ -3,11 +3,15 @@
 
 //! Atomic multi-edit transactions and a coalescing undo/redo tree.
 
+mod provisional;
+
 use std::time::{Duration, Instant};
 
+use provisional::ProvisionalState;
+
 use crate::{
-    BufferError, ByteOffset, DocumentId, DocumentRevision, HistoryStateId, SelectionSet,
-    SourceGeneration, TextBuffer,
+    BufferError, ByteOffset, DocumentId, DocumentRevision, HistoryStateId, LineEnding,
+    SelectionSet, SourceGeneration, TextBuffer,
 };
 
 /// One replacement in a transaction's original document coordinate space.
@@ -108,16 +112,22 @@ impl EditTransaction {
 }
 
 #[derive(Clone, Debug)]
+struct HistoryStep {
+    forward: Vec<Edit>,
+    inverse: Vec<Edit>,
+}
+
+#[derive(Clone, Debug)]
 struct HistoryEntry {
     doc_id: DocumentId,
     source_generation: SourceGeneration,
     expected_rev: DocumentRevision,
-    forward: Vec<Edit>,
-    inverse: Vec<Edit>,
+    steps: Vec<HistoryStep>,
     before: Option<SelectionSet>,
     after: Option<SelectionSet>,
     before_state: HistoryStateId,
     after_state: HistoryStateId,
+    line_ending: Option<(LineEnding, LineEnding)>,
     committed_at: Instant,
 }
 
@@ -131,6 +141,7 @@ pub struct UndoTree {
     coalescing_window: Duration,
     coalescing_barrier: bool,
     pinned_state: Option<HistoryStateId>,
+    provisional: Option<ProvisionalState>,
 }
 
 impl UndoTree {
@@ -145,6 +156,7 @@ impl UndoTree {
             coalescing_window: Duration::from_millis(500),
             coalescing_barrier: false,
             pinned_state: None,
+            provisional: None,
         }
     }
 
@@ -216,12 +228,15 @@ impl UndoTree {
             doc_id: buffer.id(),
             source_generation: buffer.history_epoch(),
             expected_rev: buffer.revision(),
-            forward: transaction.edits,
-            inverse,
+            steps: vec![HistoryStep {
+                forward: transaction.edits,
+                inverse,
+            }],
             before: transaction.before,
             after: transaction.after,
             before_state,
             after_state,
+            line_ending: None,
             committed_at: Instant::now(),
         };
         self.doc_id = Some(buffer.id());
@@ -239,6 +254,10 @@ impl UndoTree {
 
     /// Applies the newest inverse transaction, if any, without side effects on failure.
     pub fn undo(&mut self, buffer: &mut TextBuffer) -> Result<bool, BufferError> {
+        let floor = self.provisional.as_ref().map_or(0, |p| p.undo_len);
+        if self.undo.len() <= floor {
+            return Ok(false);
+        }
         let Some(mut entry) = self.undo.last().cloned() else {
             return Ok(false);
         };
@@ -250,13 +269,7 @@ impl UndoTree {
         {
             return Err(BufferError::StaleHistory);
         }
-        let transaction = EditTransaction::new(
-            buffer.revision(),
-            entry.inverse.clone(),
-            entry.after.clone(),
-            entry.before.clone(),
-        );
-        let _ = buffer.apply_history_transaction(&transaction, entry.before_state)?;
+        self.revert_entry_steps(&entry, buffer)?;
         let _ = self.undo.pop();
         self.redo.push(entry);
         self.advance_history(buffer);
@@ -277,13 +290,7 @@ impl UndoTree {
         {
             return Err(BufferError::StaleHistory);
         }
-        let transaction = EditTransaction::new(
-            buffer.revision(),
-            entry.forward.clone(),
-            entry.before.clone(),
-            entry.after.clone(),
-        );
-        let _ = buffer.apply_history_transaction(&transaction, entry.after_state)?;
+        self.apply_entry_steps(&entry, buffer)?;
         let _ = self.redo.pop();
         self.undo.push(entry);
         self.advance_history(buffer);
@@ -324,12 +331,12 @@ impl UndoTree {
             doc_id: buffer.id(),
             source_generation: buffer.history_epoch(),
             expected_rev,
-            forward,
-            inverse,
+            steps: vec![HistoryStep { forward, inverse }],
             before: None,
             after: None,
             before_state,
             after_state,
+            line_ending: None,
             committed_at: Instant::now(),
         };
         let old_doc = self.doc_id;
@@ -362,14 +369,16 @@ impl UndoTree {
         pinned_state: Option<HistoryStateId>,
         buffer: &TextBuffer,
     ) -> bool {
-        if self.coalescing_barrier {
+        let floor = self.provisional.as_ref().map_or(0, |p| p.undo_len);
+        if self.coalescing_barrier || self.undo.len() <= floor {
             return false;
         }
         let Some(previous) = self.undo.last_mut() else {
             return false;
         };
-        // Merging retains the previous before-state but removes its after-state, so only the
-        // removed intermediate node and the incoming boundaries need savepoint protection.
+        if previous.steps.len() != 1 || next.steps.len() != 1 || previous.line_ending.is_some() {
+            return false;
+        }
         let is_pinned = |state| {
             saved_state == Some(state)
                 || pinned_state == Some(state)
@@ -382,13 +391,13 @@ impl UndoTree {
             return false;
         }
         if next.committed_at.duration_since(previous.committed_at) > self.coalescing_window
-            || previous.forward.len() != 1
-            || next.forward.len() != 1
+            || previous.steps[0].forward.len() != 1
+            || next.steps[0].forward.len() != 1
         {
             return false;
         }
-        let old = previous.forward[0].clone();
-        let new = next.forward[0].clone();
+        let old = previous.steps[0].forward[0].clone();
+        let new = next.steps[0].forward[0].clone();
         if old.start != old.end
             || new.start != new.end
             || old.start.0 + old.replacement.len() as u64 != new.start.0
@@ -397,8 +406,8 @@ impl UndoTree {
         }
         let mut combined = old.replacement;
         combined.push_str(&new.replacement);
-        previous.forward[0] = Edit::new(old.start, old.start, combined.clone());
-        previous.inverse[0] = Edit::new(
+        previous.steps[0].forward[0] = Edit::new(old.start, old.start, combined.clone());
+        previous.steps[0].inverse[0] = Edit::new(
             old.start,
             ByteOffset(old.start.0 + combined.len() as u64),
             String::new(),

@@ -2,8 +2,12 @@
 
 //! Sparse fold and shaped soft-wrap projection with persistent logical row keys.
 
+mod mapping;
+pub mod word_wrap;
 mod wrap;
 
+pub use word_wrap::WrappedLineBreaks;
+pub(super) use word_wrap::{compute_word_wrap_breaks, doc_byte_to_visual, visual_to_doc_byte};
 pub use wrap::WrapMode;
 
 use super::EditorDocument;
@@ -103,6 +107,32 @@ impl VisualProjection {
             wrap_mode: WrapMode::SoftWrap {
                 viewport_width_px,
                 column_width_px,
+            },
+            measured: Vec::new(),
+            row_count: 0,
+            row_keys: Arc::new(Mutex::new(RowKeyRegistry::new())),
+        };
+        projection.rebuild_wrap_index();
+        projection.measure_lines(document, 0..line_count.min(INITIAL_MEASURE_LINES))?;
+        Ok(projection)
+    }
+
+    /// Creates a word/CJK-kinsoku-aware soft-wrap projection using `WrapMode::Word`.
+    pub fn word(
+        document: &EditorDocument,
+        folding: FoldingMap,
+        viewport_width_px: f32,
+        column_width_px: f32,
+        tab_width: usize,
+    ) -> Result<Self, crate::ViewError> {
+        let line_count = document.line_count();
+        let mut projection = Self {
+            line_count,
+            folding,
+            wrap_mode: WrapMode::Word {
+                viewport_width_px,
+                column_width_px,
+                tab_width: tab_width.max(1),
             },
             measured: Vec::new(),
             row_count: 0,
@@ -302,7 +332,12 @@ impl VisualProjection {
             if self.folding.display_row(line).is_none() {
                 continue;
             }
-            let measured = wrap::measure_line(document, line, u64::from(columns), column_width)?;
+            let measured = match self.wrap_mode {
+                WrapMode::Word { tab_width, .. } => {
+                    wrap::measure_word_line(document, line, u64::from(columns), tab_width)?
+                }
+                _ => wrap::measure_line(document, line, u64::from(columns), column_width)?,
+            };
             if let Some(existing) = self
                 .measured
                 .iter_mut()

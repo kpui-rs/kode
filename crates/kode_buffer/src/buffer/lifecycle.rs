@@ -4,6 +4,7 @@
 //! Document construction, recovery, and editable snapshot lifecycle.
 
 mod dirty;
+mod reopen;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
