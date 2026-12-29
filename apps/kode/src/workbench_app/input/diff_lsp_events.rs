@@ -394,10 +394,8 @@ pub(crate) fn handle_rename_preview(state: &mut WorkbenchState) -> bool {
             return true;
         }
     };
-    let new_name = crate::workbench_app::i18n::tr_args(
-        "dialog-lsp-default-rename",
-        &[("symbol", kode_core::i18n::ArgValue::Str(&symbol))],
-    );
+    // Query preview edits with a distinct ASCII probe identifier; the modal still prefills `symbol`.
+    let new_name = format!("{symbol}_renamed");
     let request = AuxRequest::Rename { symbol, new_name, apply: false };
     if let Err(error) = async_aux::begin(state, request) {
         state.shell.notice = Some(error);

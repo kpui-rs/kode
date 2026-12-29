@@ -308,6 +308,7 @@ impl LspBridge {
     }
 
     /// Opens Rename preview modal with an in-memory plan (no disk writes until confirmed).
+    #[cfg(test)]
     pub(crate) fn open_rename_preview(
         &mut self,
         symbol: String,
@@ -316,6 +317,56 @@ impl LspBridge {
     ) {
         self.intel
             .open_rename_preview(&mut self.rename_preview, symbol, new_name, plan);
+    }
+
+    /// Opens Rename preview modal prefilled with the selected original symbol for instant replace.
+    pub(crate) fn open_rename_preview_for_edit(
+        &mut self,
+        symbol: String,
+        query_name: String,
+        plan: crate::workbench_app::lsp::real_ops::PendingRenamePlan,
+    ) {
+        let initial_input = symbol.clone();
+        self.intel.open_rename_preview_selected(
+            &mut self.rename_preview,
+            symbol,
+            initial_input,
+            query_name,
+            plan,
+        );
+    }
+
+    /// Computes a lightweight hash covering every transient LSP overlay field that affects paint.
+    #[must_use]
+    pub(crate) fn overlay_impact_hash(&self) -> u64 {
+        let mut h = 0_u64;
+        h ^= u64::from(self.active_hover().is_some()) << 48;
+        h ^= u64::from(self.completion().is_open()) << 49;
+        h ^= u64::from(self.signature_help().open) << 50;
+        h ^= u64::from(self.peek().open) << 51;
+        h ^= u64::from(self.rename_preview().open) << 52;
+        h ^= u64::from(self.intel().code_actions.open) << 53;
+        h ^= u64::from(self.intel().workspace_symbols.open) << 54;
+        if self.peek().open {
+            h = h.rotate_left(7) ^ (self.peek().locations.len() as u64);
+            h = h.rotate_left(5) ^ (self.peek().selected as u64);
+            for &b in self.peek().title.as_bytes() {
+                h = h.wrapping_mul(0x0100_0000_01b3) ^ u64::from(b);
+            }
+        }
+        if self.rename_preview().open {
+            let rp = self.rename_preview();
+            h = h.rotate_left(7) ^ (rp.cursor as u64);
+            h = h.rotate_left(3) ^ u64::from(rp.select_all);
+            h = h.rotate_left(5) ^ (rp.files.len() as u64);
+            for &b in rp.new_name.as_bytes() {
+                h = h.wrapping_mul(0x0100_0000_01b3) ^ u64::from(b);
+            }
+            for &b in rp.symbol.as_bytes() {
+                h = h.wrapping_mul(0x0100_0000_01b3) ^ u64::from(b);
+            }
+        }
+        h
     }
 
     /// Exposes multi-file Rename preview state for `DiffPreviewDialog` emission.

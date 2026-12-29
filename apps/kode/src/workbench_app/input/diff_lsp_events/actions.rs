@@ -9,8 +9,15 @@ use crate::workbench_app::messages::git_log_lsp::W9Msg;
 const VK_BACK: u32 = 0x08;
 const VK_TAB: u32 = 0x09;
 const VK_RETURN: u32 = 0x0D;
+const VK_END: u32 = 0x23;
+const VK_HOME: u32 = 0x24;
+const VK_LEFT: u32 = 0x25;
 const VK_UP: u32 = 0x26;
+const VK_RIGHT: u32 = 0x27;
 const VK_DOWN: u32 = 0x28;
+const VK_DELETE: u32 = 0x2E;
+const VK_A: u32 = 0x41;
+const MOD_CONTROL: u16 = 2;
 
 /// Executes a selected code action's `workspace/executeCommand` payload when no edit is present.
 #[allow(dead_code, reason = "Gate 3 1-line dispatch in messages/git_log_lsp/lsp_actions.rs")]
@@ -93,6 +100,9 @@ pub(super) fn try_handle_popup_key(
     virtual_key: u32,
     exact_mods: u16,
 ) -> Option<bool> {
+    if state.lsp_bridge.rename_preview().open {
+        return handle_rename_key(state, virtual_key, exact_mods);
+    }
     if exact_mods != 0 {
         return None;
     }
@@ -100,9 +110,6 @@ pub(super) fn try_handle_popup_key(
         && let Some(handled) = handle_completion_key(state, virtual_key)
     {
         return Some(handled);
-    }
-    if state.lsp_bridge.rename_preview().open {
-        return handle_rename_key(state, virtual_key);
     }
     if state.lsp_bridge.intel().workspace_symbols.open {
         return handle_ws_symbols_key(state, virtual_key);
@@ -122,12 +129,7 @@ pub(super) fn try_handle_popup_text(state: &mut WorkbenchState, text: &str) -> O
         return None;
     }
     if state.lsp_bridge.rename_preview().open {
-        let name = &mut state.lsp_bridge.rename_preview_mut().new_name;
-        for ch in text.chars() {
-            if !ch.is_control() && (ch.is_alphanumeric() || ch == '_') {
-                name.push(ch);
-            }
-        }
+        state.lsp_bridge.rename_preview_mut().insert_ident_text(text);
         return Some(true);
     }
     if state.lsp_bridge.intel().workspace_symbols.open {
@@ -178,10 +180,39 @@ pub(super) fn handle_completion_key(state: &mut WorkbenchState, vk: u32) -> Opti
     }
 }
 
-fn handle_rename_key(state: &mut WorkbenchState, vk: u32) -> Option<bool> {
+fn handle_rename_key(state: &mut WorkbenchState, vk: u32, exact_mods: u16) -> Option<bool> {
+    if exact_mods == MOD_CONTROL {
+        if vk == VK_A {
+            state.lsp_bridge.rename_preview_mut().select_all_text();
+        }
+        return Some(true);
+    }
+    if exact_mods != 0 {
+        return Some(true);
+    }
     match vk {
         VK_BACK => {
-            state.lsp_bridge.rename_preview_mut().new_name.pop();
+            state.lsp_bridge.rename_preview_mut().backspace();
+            Some(true)
+        }
+        VK_DELETE => {
+            state.lsp_bridge.rename_preview_mut().delete_forward();
+            Some(true)
+        }
+        VK_HOME => {
+            state.lsp_bridge.rename_preview_mut().move_home();
+            Some(true)
+        }
+        VK_END => {
+            state.lsp_bridge.rename_preview_mut().move_end();
+            Some(true)
+        }
+        VK_LEFT => {
+            state.lsp_bridge.rename_preview_mut().move_left();
+            Some(true)
+        }
+        VK_RIGHT => {
+            state.lsp_bridge.rename_preview_mut().move_right();
             Some(true)
         }
         VK_RETURN => {

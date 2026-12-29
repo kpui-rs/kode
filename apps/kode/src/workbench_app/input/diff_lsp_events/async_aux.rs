@@ -102,9 +102,12 @@ pub(crate) fn poll(state: &mut WorkbenchState) -> bool {
         let Some(completion) = completion else {
             return changed;
         };
+        // Explicit user-initiated rename requests must not be discarded by pointer hover churn.
+        let hover_matches = completion.slot == AuxSlot::Rename
+            || completion.pointer_hover_gen == state.lsp_bridge.pointer_hover_gen();
         if live.as_ref() != Some(&completion.context)
             || completion.symbol_offset != offset
-            || completion.pointer_hover_gen != state.lsp_bridge.pointer_hover_gen()
+            || !hover_matches
         {
             continue;
         }
@@ -215,7 +218,9 @@ fn apply(state: &mut WorkbenchState, value: AuxValue) -> bool {
                 state.shell.notice = Some(tr("dialog-lsp-no-rename"));
             } else {
                 state.lsp_bridge.close_popups();
-                state.lsp_bridge.open_rename_preview(symbol, new_name, plan);
+                state
+                    .lsp_bridge
+                    .open_rename_preview_for_edit(symbol, new_name, plan);
             }
         }
         AuxValue::Formatting { revision, edits } => apply_formatting(state, revision, &edits),

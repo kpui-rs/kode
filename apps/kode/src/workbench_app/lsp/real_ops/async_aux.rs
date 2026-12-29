@@ -441,10 +441,13 @@ fn query_rename(
     apply: bool,
     cancel: CancellationToken,
 ) -> Result<AuxValue, QueryFailure> {
-    let req = client
-        .rename(doc, pos, &new_name, cancel)
-        .map_err(query_failure)?;
-    let edit = receive(req, doc)?;
+    let edit = super::async_navigation::retry_on_content_modified(&cancel, || {
+        client
+            .rename(doc, pos, &new_name, cancel.clone())?
+            .recv_timeout(QUERY_TIMEOUT)?
+            .into_value_for(doc.stamp())
+    })
+    .map_err(query_failure)?;
     let files = edit
         .documents()
         .iter()

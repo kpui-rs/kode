@@ -216,6 +216,10 @@ pub(crate) struct RenamePreviewState {
     pub(crate) open: bool,
     pub(crate) symbol: String,
     pub(crate) new_name: String,
+    /// Byte offset of the editing caret inside `new_name` (always on a UTF-8 char boundary).
+    pub(crate) cursor: usize,
+    /// When true, the entire `new_name` is selected so typing or Backspace/Delete replaces it.
+    pub(crate) select_all: bool,
     pub(crate) files: Vec<(String, usize)>,
 }
 
@@ -227,5 +231,113 @@ impl RenamePreviewState {
     )]
     pub(crate) fn should_open_dialog(affected_file_count: usize) -> bool {
         affected_file_count >= 2
+    }
+
+    /// Initializes the input text fully selected so the first typed char replaces the symbol.
+    pub(crate) fn set_text_selected(&mut self, text: String) {
+        self.cursor = text.len();
+        self.new_name = text;
+        self.select_all = !self.new_name.is_empty();
+    }
+
+    /// Returns a char-boundary-safe byte offset for the current caret inside `new_name`.
+    #[must_use]
+    pub(crate) fn clamped_cursor(&self) -> usize {
+        let mut idx = self.cursor.min(self.new_name.len());
+        while idx > 0 && !self.new_name.is_char_boundary(idx) {
+            idx -= 1;
+        }
+        idx
+    }
+
+    /// Inserts valid identifier text at the caret, replacing the whole draft when selected.
+    pub(crate) fn insert_ident_text(&mut self, text: &str) {
+        let filtered: String = text
+            .chars()
+            .filter(|ch| !ch.is_control() && (ch.is_alphanumeric() || *ch == '_'))
+            .collect();
+        if filtered.is_empty() {
+            return;
+        }
+        if self.select_all {
+            self.new_name.clear();
+            self.cursor = 0;
+            self.select_all = false;
+        }
+        let pos = self.clamped_cursor();
+        self.new_name.insert_str(pos, &filtered);
+        self.cursor = pos + filtered.len();
+    }
+
+    /// Deletes the selected draft or the single UTF-8 scalar immediately before the caret.
+    pub(crate) fn backspace(&mut self) {
+        if self.select_all {
+            self.new_name.clear();
+            self.cursor = 0;
+            self.select_all = false;
+            return;
+        }
+        let pos = self.clamped_cursor();
+        if let Some((prev, _)) = self.new_name[..pos].char_indices().next_back() {
+            self.new_name.replace_range(prev..pos, "");
+            self.cursor = prev;
+        }
+    }
+
+    /// Deletes the selected draft or the single UTF-8 scalar immediately after the caret.
+    pub(crate) fn delete_forward(&mut self) {
+        if self.select_all {
+            self.new_name.clear();
+            self.cursor = 0;
+            self.select_all = false;
+            return;
+        }
+        let pos = self.clamped_cursor();
+        if let Some(ch) = self.new_name[pos..].chars().next() {
+            self.new_name.replace_range(pos..pos + ch.len_utf8(), "");
+            self.cursor = pos;
+        }
+    }
+
+    /// Selects the entire draft text (`Ctrl+A`).
+    pub(crate) fn select_all_text(&mut self) {
+        self.cursor = self.new_name.len();
+        self.select_all = !self.new_name.is_empty();
+    }
+
+    /// Moves the caret to the start of the draft and clears selection.
+    pub(crate) fn move_home(&mut self) {
+        self.cursor = 0;
+        self.select_all = false;
+    }
+
+    /// Moves the caret to the end of the draft and clears selection.
+    pub(crate) fn move_end(&mut self) {
+        self.cursor = self.new_name.len();
+        self.select_all = false;
+    }
+
+    /// Steps the caret left by one scalar (or collapses full selection to the start).
+    pub(crate) fn move_left(&mut self) {
+        if self.select_all {
+            self.move_home();
+            return;
+        }
+        let pos = self.clamped_cursor();
+        if let Some((prev, _)) = self.new_name[..pos].char_indices().next_back() {
+            self.cursor = prev;
+        }
+    }
+
+    /// Steps the caret right by one scalar (or collapses full selection to the end).
+    pub(crate) fn move_right(&mut self) {
+        if self.select_all {
+            self.move_end();
+            return;
+        }
+        let pos = self.clamped_cursor();
+        if let Some(ch) = self.new_name[pos..].chars().next() {
+            self.cursor = pos + ch.len_utf8();
+        }
     }
 }

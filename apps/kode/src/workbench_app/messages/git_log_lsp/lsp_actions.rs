@@ -37,7 +37,10 @@ pub(super) fn reduce_lsp_confirm_rename(state: &mut WorkbenchState) -> Result<()
     let cached_name = state.lsp_bridge.intel().active_rename_query_name.trim().to_owned();
     let cached_plan = state.lsp_bridge.intel_mut().take_pending_rename();
     state.lsp_bridge.close_popups();
-    if !edited_name.is_empty() && edited_name != cached_name {
+    if edited_name.is_empty() || edited_name == symbol {
+        return Ok(());
+    }
+    if edited_name != cached_name {
         let request = crate::workbench_app::lsp::real_ops::async_aux::AuxRequest::Rename {
             symbol, new_name: edited_name, apply: true,
         };

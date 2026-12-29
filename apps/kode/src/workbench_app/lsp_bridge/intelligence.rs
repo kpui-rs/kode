@@ -186,6 +186,7 @@ impl LspIntelligenceCache {
     }
 
     /// Opens the Rename preview modal strictly without mutating any file on disk.
+    #[cfg(test)]
     pub(crate) fn open_rename_preview(
         &mut self,
         preview: &mut super::RenamePreviewState,
@@ -193,12 +194,24 @@ impl LspIntelligenceCache {
         new_name: String,
         plan: PendingRenamePlan,
     ) {
+        self.open_rename_preview_selected(preview, symbol, new_name.clone(), new_name, plan);
+    }
+
+    /// Opens the Rename preview modal with an editable initial draft distinct from the probe name.
+    pub(crate) fn open_rename_preview_selected(
+        &mut self,
+        preview: &mut super::RenamePreviewState,
+        symbol: String,
+        initial_input: String,
+        query_name: String,
+        plan: PendingRenamePlan,
+    ) {
         let rows = plan.summary_rows();
-        self.active_rename_query_name = new_name.clone();
+        self.active_rename_query_name = query_name;
         self.set_pending_rename(plan);
         preview.open = !rows.is_empty();
         preview.symbol = symbol;
-        preview.new_name = new_name;
+        preview.set_text_selected(initial_input);
         preview.files = rows;
     }
 }
