@@ -2,6 +2,9 @@
 
 //! Tool-panel, popup, focus, and inline new-entry prompt reducer helpers.
 
+#[path = "reduce_tools/format_save.rs"]
+pub(crate) mod format_save;
+
 use super::reduce::{controller_mut, with_controller};
 use super::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::shell_state::{ActiveInput, CommitGroup, NewEntryPrompt, PanelId};
@@ -14,19 +17,7 @@ pub(super) fn reduce_tool_message(
     match message {
         WorkbenchMsg::NewFile => open_new_entry_prompt(state, false),
         WorkbenchMsg::NewFolder => open_new_entry_prompt(state, true),
-        WorkbenchMsg::SaveActive => {
-            state.shell.close_popup();
-            if crate::workbench_app::lsp::real_ops::format_on_save_enabled(
-                &state.shell.settings.jsonc_source,
-            ) && state
-                .controller
-                .try_borrow()
-                .is_ok_and(|c| c.lsp_is_running())
-            {
-                let _ = crate::workbench_app::input::diff_lsp_events::handle_format_document(state);
-            }
-            with_controller(state, |controller| controller.execute_command("kode.save"))
-        }
+        WorkbenchMsg::SaveActive => format_save::save_active_with_optional_format(state),
         WorkbenchMsg::TogglePopup(popup) => super::menu_bar::toggle_popup(state, popup),
         WorkbenchMsg::TabOverflowPrev => {
             if state.shell.open_popup

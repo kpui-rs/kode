@@ -7,8 +7,12 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use kode_editor::{Language, LanguageResolution};
 
-const TS_STATUS_LANGS: usize = 11;
+const TS_STATUS_LANGS: usize = 15;
 static TS_STATUS: [AtomicU8; TS_STATUS_LANGS] = [
+    AtomicU8::new(0),
+    AtomicU8::new(0),
+    AtomicU8::new(0),
+    AtomicU8::new(0),
     AtomicU8::new(0),
     AtomicU8::new(0),
     AtomicU8::new(0),
@@ -79,6 +83,10 @@ fn ts_status_index(language: Language) -> Option<usize> {
         Language::Yaml => Some(8),
         Language::Html => Some(9),
         Language::Java => Some(10),
+        Language::JavaScript => Some(11),
+        Language::Jsx => Some(12),
+        Language::Tsx => Some(13),
+        Language::Cpp => Some(14),
         _ => None,
     }
 }

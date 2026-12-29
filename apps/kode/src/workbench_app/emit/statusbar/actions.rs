@@ -4,6 +4,7 @@
 //! Statusbar messages, lossless route encoding, and reducer handlers.
 
 mod dd08;
+pub(crate) mod dd11;
 
 pub(crate) use self::dd08::sync_conflict_banner;
 
@@ -50,6 +51,13 @@ pub(crate) enum StatusbarMsg {
     ToggleVisibility(StatusItemId),
     ResetVisibility,
     BreadcrumbClick(usize),
+    BreadcrumbAccept(usize),
+    BreadcrumbMove(i8),
+    BreadcrumbClose,
+    OutlineToggleNode(u64),
+    OutlineExpandAll,
+    OutlineCollapseAll,
+    OutlineClearFilter,
     DismissNotice,
     Noop,
 }
@@ -91,6 +99,16 @@ impl StatusbarMsg {
             Self::ToggleVisibility(item) => 103 | ((item as u64) << 8),
             Self::ResetVisibility => 6,
             Self::BreadcrumbClick(idx) => 104 | ((idx as u64) << 8),
+            Self::BreadcrumbAccept(idx) => 130 | ((idx as u64) << 8),
+            Self::BreadcrumbMove(delta) => 131 | ((if delta < 0 { 0_u64 } else { 1_u64 }) << 8),
+            Self::BreadcrumbClose => 132,
+            Self::OutlineToggleNode(hash) => {
+                // Pack 56 high bits of the stable path hash alongside tag 133.
+                133 | ((hash & 0x00ff_ffff_ffff_ffff) << 8)
+            }
+            Self::OutlineExpandAll => 134,
+            Self::OutlineCollapseAll => 135,
+            Self::OutlineClearFilter => 136,
             Self::DismissNotice => 7,
             Self::Noop => 0,
         }
@@ -119,6 +137,13 @@ impl StatusbarMsg {
                 None => Self::Noop,
             },
             104 => Self::BreadcrumbClick(arg as usize),
+            130 => Self::BreadcrumbAccept(arg as usize),
+            131 => Self::BreadcrumbMove(if arg == 0 { -1 } else { 1 }),
+            132 => Self::BreadcrumbClose,
+            133 => Self::OutlineToggleNode(arg),
+            134 => Self::OutlineExpandAll,
+            135 => Self::OutlineCollapseAll,
+            136 => Self::OutlineClearFilter,
             105 => Self::SetEol(arg as u8),
             106 => Self::SetEncoding(arg as u8),
             107 => Self::SetLanguage(arg as u8),
@@ -225,9 +250,9 @@ pub(crate) fn reduce_statusbar(
                 .settings
                 .apply_jsonc_update("workbench.statusBar.hidden", "0");
         }
-        StatusbarMsg::BreadcrumbClick(idx) => open_breadcrumb_dropdown(state, idx),
         StatusbarMsg::DismissNotice => state.shell.notice = None,
         StatusbarMsg::Noop => {}
+        other => dd11::reduce_dd11_statusbar(state, other),
     }
     Ok(())
 }
@@ -266,31 +291,6 @@ fn apply_tab_size(state: &mut WorkbenchState, size: u8) -> Result<(), String> {
     state.shell.settings.tab_size = clamped;
     state.shell.statusbar_picker.close();
     Ok(())
-}
-
-/// Starts an async generation-gated sibling listing for the clicked breadcrumb segment.
-fn open_breadcrumb_dropdown(state: &mut WorkbenchState, idx: usize) {
-    state.shell.statusbar_picker.close();
-    if let Ok(c) = state.controller.try_borrow() {
-        let segments = super::breadcrumbs::parse_breadcrumb_segments(&c.active_relative_path(), &[]);
-        let target_dir = segments
-            .get(idx)
-            .map(|seg| match &seg.kind {
-                super::types::SegmentKind::Dir(rel) => c.workspace_root_path().join(rel),
-                super::types::SegmentKind::File(rel) => {
-                    let full = c.workspace_root_path().join(rel);
-                    full.parent().map_or_else(
-                        || c.workspace_root_path().to_path_buf(),
-                        std::path::Path::to_path_buf,
-                    )
-                }
-                super::types::SegmentKind::Symbol { .. } => {
-                    std::path::PathBuf::from(c.active_entry_base_dir())
-                }
-            })
-            .unwrap_or_else(|| std::path::PathBuf::from(c.active_entry_base_dir()));
-        let _ = state.shell.breadcrumb_dropdown.begin_load(idx, target_dir);
-    }
 }
 
 /// Applies and persists a new editor code font size while coalescing rebuilds for the frame.
