@@ -54,6 +54,12 @@ pub(crate) struct SettingsStyles {
     pub(crate) scroll_content: StyleId,
     pub(crate) scroll_track: StyleId,
     pub(crate) scroll_thumb: StyleId,
+    pub(crate) sidebar_tree_viewport: StyleId,
+    pub(crate) scroll_row: StyleId,
+    pub(crate) keymap_row: StyleId,
+    pub(crate) provenance_badge: StyleId,
+    pub(crate) provenance_badge_override: StyleId,
+    pub(crate) title_badge_group: StyleId,
     pub(crate) segment_btn: StyleId,
     pub(crate) segment_btn_active: StyleId,
     pub(crate) action_btn: StyleId,
@@ -146,6 +152,12 @@ pub(crate) fn register_for_ui_font(
         scroll_content: scroll.content,
         scroll_track: scroll.track,
         scroll_thumb: scroll.thumb,
+        sidebar_tree_viewport: scroll.sidebar_tree_viewport,
+        scroll_row: scroll.scroll_row,
+        keymap_row: buttons.keymap_row,
+        provenance_badge: buttons.provenance_badge,
+        provenance_badge_override: buttons.provenance_badge_override,
+        title_badge_group: buttons.title_badge_group,
         segment_btn: buttons.segment,
         segment_btn_active: buttons.segment_active,
         action_btn: buttons.action,
@@ -201,16 +213,17 @@ fn register_sidebar(
     let nav_width = Sizing::Fixed(Px(
         240.0_f32.max(SETTINGS_SIDEBAR_MAX_W.0.max(SETTINGS_SIDEBAR_MIN_W.0))
     ));
+    // Keep the search box pinned outside the clipped scrollable tree viewport below it.
     let sidebar = container(
         setup,
         column(
             nav_width,
             grow_min_zero(),
-            Edges::all(sp.s6()),
+            Edges::all(sp.s8()),
             AlignItems::Stretch,
         )
-        .with_gap(Px(1.0))
-        .with_overflow(OverflowAxes::new(Overflow::Clip, Overflow::Auto)),
+        .with_gap(sp.s8())
+        .with_overflow(OverflowAxes::all(Overflow::Clip)),
         colors.dock,
         colors.text_body,
         fs.sm(),

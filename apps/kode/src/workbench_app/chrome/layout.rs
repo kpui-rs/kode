@@ -3,7 +3,7 @@
 //! Exact v7 layout-style types and independent registration entry points.
 
 mod controls;
-mod docks;
+pub(crate) mod docks;
 mod editor;
 mod frame;
 mod frame_mounts;

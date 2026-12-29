@@ -3,7 +3,6 @@
 
 //! Clamped Settings body and sidebar scroll offsets plus proportional 6px overlay scrollbars.
 
-use kpui::kit::Anchored;
 use kpui::prelude::{NodeKey, Px, Size, SlotWriter};
 
 use super::super::super::common::RenderContext;
@@ -38,7 +37,6 @@ pub(super) const SECTION_SEP_H: f32 = 1.0;
 pub(super) const GAP: f32 = 10.0;
 const PRESET_H: f32 = 28.0;
 const SCROLLBAR_TRACK_W: f32 = 6.0;
-const SCROLLBAR_RIGHT_INSET: f32 = 2.0;
 
 /// Resolved scroll geometry for one frame's settings pane.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,7 +85,10 @@ pub(super) fn resolve(scroll_lines: usize, total_h: f32, viewport_h: f32) -> Set
     }
 }
 
-/// Emits the padded body under a translated, clipped viewport and a slim proportional bar.
+/// Emits the padded body strictly in-flow inside a clipped viewport plus an optional slim bar.
+///
+/// Scrolling uses in-flow row slicing rather than `OVERLAY_OFFSET` so body text can never
+/// escape the viewport clip or defer above dialogs and dropdowns.
 pub(super) fn emit_body(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -96,77 +97,107 @@ pub(super) fn emit_body(
 ) {
     let ui_px = context.shell.settings.settings_view().v5.ui_font_size;
     let viewport_h = content_viewport_height(context.viewport);
-    let right_w = right_pane_width(context.viewport);
-    let metrics = resolve(
-        context.shell.w6.settings_body_scroll,
-        page_height_for_ui(page, ui_px),
-        viewport_h,
-    );
+    let total_h = if page == SettingsPageId::KeymapOverview {
+        let count = super::pages_idea::visible_keymap_row_count(context);
+        keymap_page_height_for_rows(count, ui_px)
+    } else {
+        page_height_for_ui(page, ui_px)
+    };
+    let metrics = resolve(context.shell.w6.settings_body_scroll, total_h, viewport_h);
+    let scroll_row = context.shell.w6.settings_body_scroll;
 
-    let content = node.child(SCROLL_CONTENT_STEP);
-    writer.begin_container(content, context.styles.shell.settings.scroll_content);
-    let _ = Anchored::apply_offset(writer, 0.0, -metrics.offset_px);
-    super::pages_idea::emit(writer, context, node, page);
-    writer.end();
+    writer.container(node.child(SCROLL_CONTENT_STEP - 1), context.styles.shell.settings.scroll_row, |writer| {
+        let content = node.child(SCROLL_CONTENT_STEP);
+        writer.begin_container(content, context.styles.shell.settings.scroll_content);
+        super::pages_idea::emit_with_scroll(writer, context, node, page, scroll_row);
+        writer.end();
 
-    if !metrics.overflow || viewport_h <= 0.0 || right_w <= 0.0 {
-        return;
-    }
-    let track_x = (right_w - SCROLLBAR_RIGHT_INSET - SCROLLBAR_TRACK_W).max(0.0);
-    emit_scrollbar(writer, context, node.child(SCROLL_TRACK_STEP), track_x, viewport_h, metrics);
+        if metrics.overflow && viewport_h > 0.0 {
+            emit_scrollbar(
+                writer,
+                context,
+                node.child(SCROLL_TRACK_STEP),
+                metrics,
+            );
+        }
+    });
 }
 
-/// Emits the sidebar tree wrapper shifted by `settings_tree_scroll` and clamped to real height.
+/// Emits the sidebar tree strictly in-flow inside its clipped viewport below the search box.
+///
+/// Avoiding `OVERLAY_OFFSET` keeps the tree below `search_box` on every Settings page and
+/// prevents inactive nav items from colliding with or hiding the search input.
 pub(super) fn emit_sidebar_tree(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     sidebar_node: NodeKey,
     row_count: usize,
-    body: impl FnOnce(&mut SlotWriter),
+    body: impl FnOnce(&mut SlotWriter, usize),
 ) {
     let ui_px = context.shell.settings.settings_view().v5.ui_font_size;
     let viewport_h = sidebar_tree_viewport_height(context.viewport, ui_px);
     let total_h = tree_height_for_ui(row_count, ui_px);
     let metrics = resolve(context.shell.w6.settings_tree_scroll, total_h, viewport_h);
+    let row_h = ui_scale_metrics(ui_px).settings_nav_item_height_px + 1.0;
+    let skip_rows = if metrics.overflow {
+        (metrics.offset_px / row_h).floor() as usize
+    } else {
+        0
+    };
 
-    let wrapper = sidebar_node.child(TREE_SCROLL_STEP);
-    writer.begin_container(wrapper, context.styles.shell.settings.grid_col);
-    let _ = Anchored::apply_offset(writer, 0.0, -metrics.offset_px);
-    body(writer);
-    writer.end();
+    writer.container(
+        sidebar_node.child(TREE_SCROLL_STEP - 10),
+        context.styles.shell.settings.sidebar_tree_viewport,
+        |writer| {
+            let wrapper = sidebar_node.child(TREE_SCROLL_STEP);
+            writer.begin_container(wrapper, context.styles.shell.settings.grid_col);
+            body(writer, skip_rows);
+            writer.end();
 
-    if metrics.overflow && viewport_h > 0.0 {
-        let track_x = (SIDEBAR_W - 12.0 - SCROLLBAR_TRACK_W).max(0.0);
-        emit_scrollbar(
-            writer,
-            context,
-            sidebar_node.child(TREE_TRACK_STEP),
-            track_x,
-            viewport_h,
-            metrics,
-        );
-    }
+            if metrics.overflow && viewport_h > 0.0 {
+                emit_scrollbar(
+                    writer,
+                    context,
+                    sidebar_node.child(TREE_TRACK_STEP),
+                    metrics,
+                );
+            }
+        },
+    );
 }
 
 fn emit_scrollbar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     track: NodeKey,
-    track_x: f32,
-    viewport_h: f32,
     metrics: SettingsScrollMetrics,
 ) {
     writer.begin_container(track, context.styles.shell.settings.scroll_track);
-    let _ = Anchored::apply_box(writer, track_x, 0.0, SCROLLBAR_TRACK_W, viewport_h);
+    if metrics.thumb_top_px > 0.5 {
+        let spacer = track.child(2);
+        writer.begin_container(spacer, context.styles.shell.settings.scroll_track);
+        if let Ok(ov) = kpui::types::LayoutOverride::new_checked(
+            SCROLLBAR_TRACK_W,
+            metrics.thumb_top_px,
+            0.0,
+            0.0,
+            kpui::types::LayoutOverrideFlags::FIXED_W | kpui::types::LayoutOverrideFlags::FIXED_H,
+        ) {
+            writer.set_layout_override(ov);
+        }
+        writer.end();
+    }
     let thumb = track.child(1);
     writer.begin_container(thumb, context.styles.shell.settings.scroll_thumb);
-    let _ = Anchored::apply_box(
-        writer,
-        0.0,
-        metrics.thumb_top_px,
+    if let Ok(ov) = kpui::types::LayoutOverride::new_checked(
         SCROLLBAR_TRACK_W,
-        metrics.thumb_h_px,
-    );
+        metrics.thumb_h_px.max(1.0),
+        0.0,
+        0.0,
+        kpui::types::LayoutOverrideFlags::FIXED_W | kpui::types::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
     writer.end();
     writer.end();
 }
@@ -181,13 +212,21 @@ pub(super) fn content_viewport_height(viewport: Size<Px>) -> f32 {
 pub(super) fn sidebar_tree_viewport_height(viewport: Size<Px>, ui_font_size: u8) -> f32 {
     let dialog_h = (viewport.height.0 - SCRIM_PAD * 2.0).clamp(0.0, DIALOG_MAX_H);
     let search_h = ui_scale_metrics(ui_font_size).settings_search_height_px;
-    (dialog_h - DIALOG_BORDER - TITLEBAR_H - FOOTER_H - 12.0 - search_h - 4.0).max(0.0)
+    (dialog_h - DIALOG_BORDER - TITLEBAR_H - FOOTER_H - 16.0 - search_h - 8.0).max(0.0)
 }
 
-/// Returns the right content pane width after the fixed `240px` tree and 1px divider.
-pub(super) fn right_pane_width(viewport: Size<Px>) -> f32 {
-    let dialog_w = (viewport.width.0 - SCRIM_PAD * 2.0).clamp(0.0, DIALOG_MAX_W);
-    (dialog_w - DIALOG_BORDER - SIDEBAR_W - DIVIDER_W).max(0.0)
+/// Height estimate for the Keymap page displaying `row_count` shortcut rows.
+pub(super) fn keymap_page_height_for_rows(row_count: usize, ui_font_size: u8) -> f32 {
+    let m = ui_scale_metrics(ui_font_size);
+    let row_h = (m.settings_button_height_px + 8.0).max(34.0);
+    let rows = vec![row_h; row_count];
+    CONTENT_PAD_Y * 2.0
+        + stack(&[
+            PRESET_H,
+            m.settings_search_height_px,
+            PRESET_H,
+            section(&rows),
+        ])
 }
 
 /// Returns the maximum valid line-based scroll step for the active Settings page.

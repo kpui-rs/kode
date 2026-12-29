@@ -179,7 +179,12 @@ pub(super) fn emit_active_popup(
     let m = ui_scale_metrics(ui_px);
     let dd = &context.styles.shell.settings.dropdown;
     let popup_h = options.len() as f32 * (m.dropdown_option_height_px + 2.0) + 8.0;
-    let anchor = trigger_rect(context.shell, context.viewport, id);
+    let raw_anchor = trigger_rect(context.shell, context.viewport, id);
+    // Reserve a crisp 2px gap between the trigger edge and the popup in both flip directions.
+    let anchor = Rect {
+        origin: Point::new(raw_anchor.origin.x, Px((raw_anchor.origin.y.0 - 2.0).max(0.0))),
+        size: Size::new(raw_anchor.size.width, Px(raw_anchor.size.height.0 + 4.0)),
+    };
     let offset = solve_anchor_point(
         anchor,
         Size::new(Px(m.dropdown_width_px), Px(popup_h)),

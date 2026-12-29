@@ -46,6 +46,8 @@ pub(crate) struct ThemeStyleSets {
     preset_tiers: Box<[[[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 6]; 8]>,
     ui_text_tiers: Box<[[text::TextStyles; 5]; 8]>,
     settings_tiers: Box<[[layout::settings_styles::SettingsStyles; 5]; 8]>,
+    dock_tiers: Box<[[layout::DockStyles; 5]; 8]>,
+    statusbar_tiers: Box<[[crate::workbench_app::emit::statusbar::styles::StatusbarStyles; 5]; 8]>,
 }
 
 impl ThemeStyleSets {
@@ -69,7 +71,7 @@ impl ThemeStyleSets {
         &self.presets[Self::preset_index(preset)]
     }
 
-    /// Selects the theme preset with UI text and Settings chrome scaled to `ui_font_size`.
+    /// Selects the theme preset with UI text, Settings, docks, and statusbar scaled to `ui_font_size`.
     pub(crate) fn get_preset_with_ui_font(
         &self,
         preset: crate::theme::KodeThemeId,
@@ -80,6 +82,8 @@ impl ThemeStyleSets {
         let mut styles = self.presets[idx];
         styles.text = self.ui_text_tiers[idx][tier];
         styles.shell.settings = self.settings_tiers[idx][tier];
+        styles.shell.dock = self.dock_tiers[idx][tier];
+        styles.statusbar = self.statusbar_tiers[idx][tier];
         styles
     }
 
@@ -135,30 +139,24 @@ pub(crate) fn register_styles(
     let mut preset_tiers = Vec::with_capacity(8);
     let mut ui_text_tiers = Vec::with_capacity(8);
     let mut settings_tiers = Vec::with_capacity(8);
+    let mut dock_tiers = Vec::with_capacity(8);
+    let mut statusbar_tiers = Vec::with_capacity(8);
     for preset in crate::theme::KodeThemeId::ALL {
         let colors = super::theme::theme_colors_for_preset(preset);
         presets.push(register_theme(setup, preset, font_size)?);
         preset_tiers.push(text::register_family_font_tiers(setup, preset)?);
         ui_text_tiers.push(text::register_ui_tiers(setup, colors, font_size)?);
         settings_tiers.push(text::register_settings_ui_tiers(setup, colors)?);
+        dock_tiers.push(text::register_dock_ui_tiers(setup, colors)?);
+        statusbar_tiers.push(text::register_statusbar_ui_tiers(setup, colors)?);
     }
-    let presets: [ChromeStyles; 8] = presets
-        .try_into()
-        .map_err(|_| RegisterError::RegistryFull)?;
-    let preset_tiers: [[[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 6]; 8] = preset_tiers
-        .try_into()
-        .map_err(|_| RegisterError::RegistryFull)?;
-    let ui_text_tiers: [[text::TextStyles; 5]; 8] = ui_text_tiers
-        .try_into()
-        .map_err(|_| RegisterError::RegistryFull)?;
-    let settings_tiers: [[layout::settings_styles::SettingsStyles; 5]; 8] = settings_tiers
-        .try_into()
-        .map_err(|_| RegisterError::RegistryFull)?;
     Ok(ThemeStyleSets {
-        presets: Box::new(presets),
-        preset_tiers: Box::new(preset_tiers),
-        ui_text_tiers: Box::new(ui_text_tiers),
-        settings_tiers: Box::new(settings_tiers),
+        presets: Box::new(presets.try_into().map_err(|_| RegisterError::RegistryFull)?),
+        preset_tiers: Box::new(preset_tiers.try_into().map_err(|_| RegisterError::RegistryFull)?),
+        ui_text_tiers: Box::new(ui_text_tiers.try_into().map_err(|_| RegisterError::RegistryFull)?),
+        settings_tiers: Box::new(settings_tiers.try_into().map_err(|_| RegisterError::RegistryFull)?),
+        dock_tiers: Box::new(dock_tiers.try_into().map_err(|_| RegisterError::RegistryFull)?),
+        statusbar_tiers: Box::new(statusbar_tiers.try_into().map_err(|_| RegisterError::RegistryFull)?),
     })
 }
 

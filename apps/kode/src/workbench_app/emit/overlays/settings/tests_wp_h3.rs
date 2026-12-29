@@ -146,7 +146,7 @@ fn assert_swatches_no_overlap(quads: &[kpui::scene::QuadInstance]) {
             .find(|(idx, q)| {
                 !matched_indices.contains(idx)
                     && q.bounds[2] >= 60.0
-                    && (q.bounds[3] - 34.0).abs() <= 1.0
+                    && (q.bounds[3] - 28.0).abs() <= 1.0
                     && q.bg_color_a == colors.frame.0
                     && q.border_color == colors.popup_border.0
                     && q.bounds[0] >= cb[0] - 0.5

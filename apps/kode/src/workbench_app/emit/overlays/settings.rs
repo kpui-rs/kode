@@ -83,8 +83,10 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     );
     chrome::footer(writer, context, card.child(3));
     writer.end();
-    dropdown::emit_active_popup(writer, context, current_page(context));
     writer.end();
+    // Emit the active dropdown as a sibling of `scrim` so the scrim's 12px padding
+    // cannot shift the popup away from its committed trigger bounds.
+    dropdown::emit_active_popup(writer, context, current_page(context));
 }
 
 /// Resolves selection from the session and falls back to the historical route when necessary.
@@ -133,7 +135,7 @@ fn sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) 
     }
     writer.container(node, context.styles.shell.settings.sidebar, |writer| {
         search_box(writer, context, node.child(100));
-        scroll::emit_sidebar_tree(writer, context, node, visible_rows, |writer| {
+        scroll::emit_sidebar_tree(writer, context, node, visible_rows, |writer, skip_rows| {
             if category_rows.is_empty() {
                 writer.text_styled(
                     node.child(101),
@@ -142,6 +144,7 @@ fn sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) 
                 );
                 return;
             }
+            let mut row_idx = 0_usize;
             for (category, pages, expanded) in &category_rows {
                 let root = node.child(200 + *category as u64);
                 let display = if pages.len() == 1 {
@@ -151,16 +154,22 @@ fn sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) 
                         expanded: *expanded,
                     }
                 };
-                tree_category(writer, context, root, *category, pages[0], display);
+                if row_idx >= skip_rows {
+                    tree_category(writer, context, root, *category, pages[0], display);
+                }
+                row_idx += 1;
                 if matches!(display, CategoryDisplay::Branch { expanded: true }) {
                     for &page in pages {
-                        tree_page(
-                            writer,
-                            context,
-                            node.child(300 + page as u64),
-                            page,
-                            page == selected,
-                        );
+                        if row_idx >= skip_rows {
+                            tree_page(
+                                writer,
+                                context,
+                                node.child(300 + page as u64),
+                                page,
+                                page == selected,
+                            );
+                        }
+                        row_idx += 1;
                     }
                 }
             }

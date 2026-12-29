@@ -264,11 +264,11 @@ fn theme_card_style(
                 column(
                     grow_min_zero(),
                     fixed(height_px),
-                    Edges::all(sp.s6()),
+                    Edges::new(Px(7.0), sp.s8(), Px(7.0), sp.s8()),
                     AlignItems::Stretch,
                 )
-                .with_justify_content(JustifyContent::Center)
-                .with_gap(sp.s4())
+                .with_justify_content(JustifyContent::SpaceBetween)
+                .with_gap(Px(5.0))
                 .with_overflow(OverflowAxes::all(Overflow::Clip)),
             )
             .with_paint(
@@ -318,7 +318,7 @@ fn register_theme_swatches(
             setup,
             row(
                 grow_min_zero(),
-                fixed(34.0),
+                fixed(28.0),
                 Edges::all(MICRO_GAP),
                 AlignItems::Stretch,
             )

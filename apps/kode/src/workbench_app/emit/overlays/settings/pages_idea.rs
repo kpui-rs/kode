@@ -16,15 +16,16 @@ use crate::workbench_app::messages::settings_h3::SettingsH3Action;
 use crate::workbench_app::messages::settings_h3::settings_draft as draft_actions;
 
 /// Keeps page routing exhaustive so navigation and the form canvas cannot diverge.
-pub(super) fn emit(
+pub(super) fn emit_with_scroll(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     page: SettingsPageId,
+    scroll_row: usize,
 ) {
     match page {
-        SettingsPageId::AppearanceGeneral => appearance(writer, context, node),
-        SettingsPageId::KeymapOverview => keymap(writer, context, node),
+        SettingsPageId::AppearanceGeneral => appearance(writer, context, node, scroll_row),
+        SettingsPageId::KeymapOverview => keymap(writer, context, node, scroll_row),
         SettingsPageId::EditorGeneral => super::pages_editor::editor_general(writer, context, node),
         SettingsPageId::EditorFontTabs => super::pages_editor::editor_font(writer, context, node),
         SettingsPageId::VersionControlGit => super::pages_services_idea::git(writer, context, node),
@@ -39,73 +40,89 @@ pub(super) fn emit(
 }
 
 /// Displays live theme swatches and deferred renderer, language, and status bar preferences.
-fn appearance(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+fn appearance(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    scroll_row: usize,
+) {
     let settings = context.shell.settings.settings_view();
+    let skip = scroll_row.min(5);
     section_card(
         writer,
         context,
         node.child(10),
         &tr("common-settings-appearance-card"),
         |writer| {
-            widgets::theme_thumbnail_grid_8(writer, context, node.child(11));
-            setting_row(
-                writer,
-                context,
-                node.child(12),
-                &tr("common-settings-backend-title"),
-                &tr("common-settings-backend-desc"),
-                |writer| {
-                    let auto = tr("common-settings-backend-auto");
-                    let options = [
-                        (
-                            auto.as_str(),
-                            settings.v5.render_backend == "auto",
-                            h3(context, SettingsH3Action::SetRenderBackend(0)),
-                        ),
-                        (
-                            "GPU",
-                            settings.v5.render_backend == "gpu",
-                            h3(context, SettingsH3Action::SetRenderBackend(1)),
-                        ),
-                        (
-                            "CPU",
-                            settings.v5.render_backend == "cpu",
-                            h3(context, SettingsH3Action::SetRenderBackend(2)),
-                        ),
-                    ];
-                    segmented_selector(writer, context, node.child(13), &options);
-                },
-            );
-            dropdown_row(
-                writer,
-                context,
-                (node.child(18), node.child(19)),
-                ("settings-ui-zoom-title", "settings-ui-zoom-desc"),
-                SettingsDropdownId::UiZoom,
-                &format!("{}%", settings.v5.ui_scale_pct),
-            );
-            dropdown_row(
-                writer,
-                context,
-                (node.child(20), node.child(21)),
-                ("settings-ui-font-size-title", "settings-ui-font-size-desc"),
-                SettingsDropdownId::UiFontSize,
-                &format!("{} px", settings.v5.ui_font_size),
-            );
-            let locale = draft_locale(settings);
-            let lang_label = tr(if locale == "zh-CN" {
-                "settings-ui-language-chinese"
-            } else {
-                "settings-ui-language-english"
-            });
-            dropdown_row(
-                writer,
-                context,
-                (node.child(14), node.child(15)),
-                ("settings-ui-language-title", "settings-ui-language-desc"),
-                SettingsDropdownId::UiLanguage,
-                &lang_label,
-            );
+            if skip == 0 {
+                widgets::theme_thumbnail_grid_8(writer, context, node.child(11));
+            }
+            if skip <= 1 {
+                setting_row(
+                    writer,
+                    context,
+                    node.child(12),
+                    &tr("common-settings-backend-title"),
+                    &tr("common-settings-backend-desc"),
+                    |writer| {
+                        let auto = tr("common-settings-backend-auto");
+                        let options = [
+                            (
+                                auto.as_str(),
+                                settings.v5.render_backend == "auto",
+                                h3(context, SettingsH3Action::SetRenderBackend(0)),
+                            ),
+                            (
+                                "GPU",
+                                settings.v5.render_backend == "gpu",
+                                h3(context, SettingsH3Action::SetRenderBackend(1)),
+                            ),
+                            (
+                                "CPU",
+                                settings.v5.render_backend == "cpu",
+                                h3(context, SettingsH3Action::SetRenderBackend(2)),
+                            ),
+                        ];
+                        segmented_selector(writer, context, node.child(13), &options);
+                    },
+                );
+            }
+            if skip <= 2 {
+                dropdown_row(
+                    writer,
+                    context,
+                    (node.child(18), node.child(19)),
+                    ("settings-ui-zoom-title", "settings-ui-zoom-desc"),
+                    SettingsDropdownId::UiZoom,
+                    &format!("{}%", settings.v5.ui_scale_pct),
+                );
+            }
+            if skip <= 3 {
+                dropdown_row(
+                    writer,
+                    context,
+                    (node.child(20), node.child(21)),
+                    ("settings-ui-font-size-title", "settings-ui-font-size-desc"),
+                    SettingsDropdownId::UiFontSize,
+                    &format!("{} px", settings.v5.ui_font_size),
+                );
+            }
+            if skip <= 4 {
+                let locale = draft_locale(settings);
+                let lang_label = tr(if locale == "zh-CN" {
+                    "settings-ui-language-chinese"
+                } else {
+                    "settings-ui-language-english"
+                });
+                dropdown_row(
+                    writer,
+                    context,
+                    (node.child(14), node.child(15)),
+                    ("settings-ui-language-title", "settings-ui-language-desc"),
+                    SettingsDropdownId::UiLanguage,
+                    &lang_label,
+                );
+            }
             statusbar_row(writer, context, node, settings);
         },
     );
@@ -179,21 +196,54 @@ const KEYMAP_ROWS: [(&str, &str); 7] = [
     ("cmd-git-log", "git.log"),
 ];
 
-/// Shows editable draft shortcuts, preset selection, conflicts, and live search results.
-fn keymap(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+/// Returns the total visible shortcut rows (core recordable + remaining preset bindings).
+pub(super) fn visible_keymap_row_count(context: &RenderContext<'_>) -> usize {
+    let query = active_keymap_query(context);
+    let matches_core = keymap_matches(context, &query);
+    let show_all_when_page_matches = !matches_core && SettingsPageId::KeymapOverview.matches(&query);
+    let keymap = draft_keymap(context);
+    let core_count = KEYMAP_ROWS
+        .iter()
+        .filter(|(label_key, command)| {
+            let label = tr(label_key);
+            let chord = effective_chord(context, command);
+            query.is_empty()
+                || shortcut_matches(&label, &chord, command, &query)
+                || show_all_when_page_matches
+        })
+        .count();
+    let extra_count = super::super::keymap_settings::extra_preset_bindings(
+        keymap.preset,
+        &keymap.overrides,
+        &query,
+        show_all_when_page_matches,
+    )
+    .len();
+    core_count + extra_count
+}
+
+fn active_keymap_query(context: &RenderContext<'_>) -> String {
+    if context.shell.settings.font_size_editing {
+        String::new()
+    } else {
+        context.shell.settings.search_query.trim().to_lowercase()
+    }
+}
+
+/// Shows editable core shortcuts, live filter box, conflicts, and all preset bindings.
+fn keymap(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey, scroll_row: usize) {
     use super::super::keymap_settings::{
         KeymapSettingsRoutes, conflicts_for_preset, emit_conflict_summary, emit_preset_summary,
-        emit_recordable_shortcut_row,
     };
-    let query = context.shell.settings.search_query.trim().to_lowercase();
-    let matches_rows = keymap_matches(context, &query);
-    let keymap = draft_keymap(context);
+    let query = active_keymap_query(context);
+    let show_all = !keymap_matches(context, &query) && SettingsPageId::KeymapOverview.matches(&query);
+    let km = draft_keymap(context);
     emit_preset_summary(
         writer,
         context,
         node.child(9),
-        keymap.preset,
-        keymap.overrides.len(),
+        km.preset,
+        km.overrides.len(),
         KeymapSettingsRoutes {
             select_preset: Some(context.routes.w10.select_keymap_preset),
             import_jetbrains: None,
@@ -201,7 +251,8 @@ fn keymap(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
             reset_overrides: Some(context.routes.w10.reset_keymap_overrides.bind(0)),
         },
     );
-    let conflicts = conflicts_for_preset(keymap.preset, &keymap.overrides);
+    emit_keymap_filter_bar(writer, context, node.child(7));
+    let conflicts = conflicts_for_preset(km.preset, &km.overrides);
     emit_conflict_summary(
         writer,
         context,
@@ -209,58 +260,127 @@ fn keymap(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
         &conflicts,
         (!conflicts.is_empty()).then(|| context.routes.w10.reset_keymap_overrides.bind(0)),
     );
-    section_card(
-        writer,
-        context,
-        node.child(10),
-        &tr("common-settings-sc-card"),
-        |writer| {
-            for (index, (label_key, command)) in KEYMAP_ROWS.into_iter().enumerate() {
-                let label = tr(label_key);
-                let chord = effective_chord(context, command);
-                if query.is_empty()
-                    || shortcut_matches(&label, &chord, command, &query)
-                    || (!matches_rows && SettingsPageId::KeymapOverview.matches(&query))
-                {
-                    let row = node.child(20 + index as u64);
-                    let overridden = keymap
-                        .overrides
-                        .iter()
-                        .any(|binding| binding.action_id == command);
-                    let clear = overridden.then(|| {
-                        context
-                            .routes
-                            .settings_h3
-                            .bind(draft_actions::CLEAR_KEYMAP_BINDING | index as u64)
-                    });
-                    emit_recordable_shortcut_row(
-                        writer,
-                        context,
-                        row,
-                        &label,
-                        &chord,
-                        command,
-                        context.routes.w10.open_key_recorder.bind(index as u64),
-                        clear,
-                    );
-                }
-            }
-        },
-    );
+    emit_keymap_rows(writer, context, node, &km, (&query, show_all, scroll_row));
 }
 
-/// Keeps tree filtering in sync with live keymap overrides and preset chords.
+fn emit_keymap_rows(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    km: &crate::workbench_app::picker::key_recorder::UserKeymapFile,
+    filter: (&str, bool, usize),
+) {
+    use super::super::keymap_settings::{
+        emit_preset_shortcut_row, emit_recordable_shortcut_row, extra_preset_bindings,
+    };
+    let (query, show_all, skip) = filter;
+    let extras = extra_preset_bindings(km.preset, &km.overrides, query, show_all);
+    let mut visible_idx = 0_usize;
+    section_card(writer, context, node.child(10), &tr("common-settings-sc-card"), |writer| {
+        for (index, (label_key, command)) in KEYMAP_ROWS.into_iter().enumerate() {
+            let label = tr(label_key);
+            let chord = effective_chord(context, command);
+            if query.is_empty() || shortcut_matches(&label, &chord, command, query) || show_all {
+                if visible_idx >= skip {
+                    let overridden = km.overrides.iter().any(|b| b.action_id == command);
+                    let clear = overridden.then(|| {
+                        context.routes.settings_h3.bind(draft_actions::CLEAR_KEYMAP_BINDING | index as u64)
+                    });
+                    emit_recordable_shortcut_row(
+                        writer, context, node.child(20 + index as u64), &label, &chord, command,
+                        context.routes.w10.open_key_recorder.bind(index as u64), clear,
+                    );
+                }
+                visible_idx += 1;
+            }
+        }
+        for (extra_idx, (label, chord, when_hint)) in extras.into_iter().enumerate() {
+            if visible_idx >= skip {
+                emit_preset_shortcut_row(writer, context, node.child(40 + extra_idx as u64), &label, &chord, when_hint.as_deref());
+            }
+            visible_idx += 1;
+        }
+    });
+}
+
+/// Emits the inline Keymap search/filter input reusing the live Settings search field state.
+fn emit_keymap_filter_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    use crate::icons::KodeIcon;
+    use crate::workbench_app::emit::common::{command_action, icon_button_a11y};
+    use crate::workbench_app::messages::Command;
+    use kpui::prelude::SemanticRole;
+    let settings = &context.shell.settings;
+    let style = if settings.search_focused {
+        context.styles.shell.settings.search_box_active
+    } else {
+        context.styles.shell.settings.search_box
+    };
+    writer.begin_container(node, style);
+    writer.on_click(command_action(context, Command::SettingsFocusSearch));
+    writer.a11y(SemanticRole::TextBox, &tr("settings-search-a11y"));
+    writer.icon_source(
+        node.child(1),
+        KodeIcon::Search.source(),
+        context.styles.text.dim,
+    );
+    let placeholder = tr("settings-search-placeholder");
+    let visible = if settings.font_size_editing {
+        ""
+    } else {
+        settings.search_query.as_str()
+    };
+    let text_style = if visible.is_empty() {
+        context.styles.text.dim
+    } else {
+        context.styles.text.body
+    };
+    writer.text_styled(
+        node.child(2),
+        text_style,
+        if visible.is_empty() {
+            placeholder.as_str()
+        } else {
+            visible
+        },
+    );
+    if !visible.is_empty() {
+        icon_button_a11y(
+            writer,
+            node.child(3),
+            context.styles.shell.controls.header_icon_button,
+            KodeIcon::Close,
+            context.styles.text.dim,
+            command_action(context, Command::SettingsClearSearch),
+            (SemanticRole::Button, &tr("settings-clear-search")),
+        );
+    }
+    writer.end();
+}
+
+/// Keeps tree filtering in sync with live keymap overrides, preset chords, and full preset list.
 pub(super) fn keymap_matches(context: &RenderContext<'_>, query: &str) -> bool {
     let query = query.trim().to_lowercase();
-    !query.is_empty()
-        && KEYMAP_ROWS.iter().any(|(label, command)| {
-            shortcut_matches(
-                &tr(label),
-                &effective_chord(context, command),
-                command,
-                &query,
-            )
-        })
+    if query.is_empty() {
+        return false;
+    }
+    if KEYMAP_ROWS.iter().any(|(label, command)| {
+        shortcut_matches(
+            &tr(label),
+            &effective_chord(context, command),
+            command,
+            &query,
+        )
+    }) {
+        return true;
+    }
+    let keymap = draft_keymap(context);
+    !super::super::keymap_settings::extra_preset_bindings(
+        keymap.preset,
+        &keymap.overrides,
+        &query,
+        false,
+    )
+    .is_empty()
 }
 
 /// Resolves the draft keymap so previews and conflicts match the editable controls.

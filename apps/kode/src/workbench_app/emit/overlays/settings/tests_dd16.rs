@@ -139,6 +139,9 @@ fn all_visible_keymap_rows_including_toggle_left_dock_are_recordable() {
 
 #[test]
 fn custom_font_option_never_writes_literal_custom_mono_and_cancel_rolls_back() {
+    // Hold the global typography lock for the full test so parallel suites cannot race.
+    let _typo_guard = typography::test_lock();
+    typography::install_family("JetBrains Mono");
     let dir = TempDir::new("custom-font");
     let (_, mut session) = session_with(&dir, "{}\n");
     session
@@ -167,7 +170,6 @@ fn custom_font_option_never_writes_literal_custom_mono_and_cancel_rolls_back() {
         "Custom option must never persist literal 'Custom Mono'"
     );
     // Built-in preset hot-swap switches the active resolved font family immediately (zero restart).
-    let _typo_guard = typography::test_lock();
     session
         .dispatch_message(WorkbenchMsg::SettingsH3(
             SettingsH3Action::SetFontFamilyPreset(2).encode(),
@@ -291,4 +293,127 @@ fn ui_scale_metrics_and_sidebar_scroll_scale_without_clipping() {
     let clamped = scroll::resolve(999, scroll::page_height_for_ui(SettingsPageId::AppearanceGeneral, 16), 300.0);
     assert!(clamped.offset_px <= clamped.max_offset_px + 0.01);
     assert!(max_body < 256);
+}
+
+#[test]
+fn settings_sidebar_search_never_overlaps_tree_and_keymap_is_full_and_unclipped() {
+    let dir = TempDir::new("wave55-settings");
+    let (_, mut session) = session_with(&dir, "{}\n");
+    session
+        .dispatch_message(WorkbenchMsg::ToggleSettings)
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    let sidebar = NodeKey::from_str("kode/settings/card").child(2).child(1);
+    let search_key = sidebar.child(100);
+    let tree_key = sidebar.child(scroll::TREE_SCROLL_STEP);
+    let appearance_key = sidebar.child(200);
+    let body = NodeKey::from_str("kode/settings/card")
+        .child(2)
+        .child(2)
+        .child(3);
+
+    for page in [
+        SettingsPageId::AppearanceGeneral,
+        SettingsPageId::EditorFontTabs,
+        SettingsPageId::KeymapOverview,
+    ] {
+        session
+            .dispatch_message(WorkbenchMsg::SettingsH3(actions::SELECT_PAGE | page as u64))
+            .unwrap_or_else(|e| panic!("select {page:?}: {e}"));
+        let slots = session
+            .runtime
+            .kernel()
+            .committed_scope_slots(session.scopes.overlay)
+            .unwrap_or(&[]);
+        assert!(
+            slots.iter().any(|s| s.key == search_key),
+            "search box must stay emitted on {page:?}"
+        );
+        let tree_ov = session.runtime.kernel().committed_layout_override(
+            session.scopes.overlay,
+            kpui::prelude::LocalNodeKey::semantic(tree_key),
+        );
+        assert!(
+            tree_ov.is_none_or(|ov| !ov.flags().contains(kpui::types::LayoutOverrideFlags::OVERLAY_OFFSET)),
+            "sidebar tree must stay in-flow (no OVERLAY_OFFSET) on {page:?}"
+        );
+        let body_ov = session.runtime.kernel().committed_layout_override(
+            session.scopes.overlay,
+            kpui::prelude::LocalNodeKey::semantic(body.child(scroll::SCROLL_CONTENT_STEP)),
+        );
+        assert!(
+            body_ov.is_none_or(|ov| !ov.flags().contains(kpui::types::LayoutOverrideFlags::OVERLAY_OFFSET)),
+            "body scroll content must stay in-flow (no OVERLAY_OFFSET) on {page:?}"
+        );
+        let search_pos = slots.iter().position(|s| s.key == search_key).unwrap_or(0);
+        let app_pos = slots.iter().position(|s| s.key == appearance_key).unwrap_or(0);
+        assert!(search_pos < app_pos, "search box must precede Appearance nav item on {page:?}");
+    }
+
+    // Verify Keymap filter bar exists and full preset list renders beyond 7 rows.
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or(&[]);
+    assert!(slots.iter().any(|s| s.key == body.child(7)), "keymap filter bar missing");
+    assert!(slots.iter().any(|s| s.key == body.child(40)), "keymap must render full preset rows");
+    // Verify Record button height fits inside keymap_row without border clipping.
+    let rec_row_slot = slots.iter().find(|s| s.key == body.child(20)).unwrap_or_else(|| panic!("row 0"));
+    let rec_btn_slot = slots.iter().find(|s| s.key == body.child(20).child(4)).unwrap_or_else(|| panic!("btn 0"));
+    let row_h = match session.runtime.style_table().get(rec_row_slot.style).unwrap_or_else(|e| panic!("{e}")).layout().height() {
+        kpui::style::Sizing::Fixed(px) => px.0,
+        _ => 0.0,
+    };
+    let btn_h = match session.runtime.style_table().get(rec_btn_slot.style).unwrap_or_else(|e| panic!("{e}")).layout().height() {
+        kpui::style::Sizing::Fixed(px) => px.0,
+        _ => 0.0,
+    };
+    assert!(row_h >= btn_h + 6.0, "keymap row ({row_h}) must enclose Record button ({btn_h})");
+}
+
+#[test]
+fn dropdown_popup_is_sibling_of_scrim_and_theme_card_has_padding() {
+    let dir = TempDir::new("wave55-dd");
+    let (_, mut session) = session_with(&dir, "{}\n");
+    session
+        .dispatch_message(WorkbenchMsg::ToggleSettings)
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(
+            actions::TOGGLE_DROPDOWN | SettingsDropdownId::UiLanguage as u64,
+        ))
+        .unwrap_or_else(|e| panic!("open dropdown: {e}"));
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or(&[]);
+    let scrim = slots
+        .iter()
+        .find(|s| s.key == NodeKey::from_str("kode/settings/scrim"))
+        .unwrap_or_else(|| panic!("settings scrim missing"));
+    let dd_scrim_idx = slots
+        .iter()
+        .position(|s| s.key == NodeKey::from_str("kode/settings/dropdown_scrim"))
+        .unwrap_or_else(|| panic!("dropdown scrim missing"));
+    assert_eq!(
+        scrim.next_sibling as usize, dd_scrim_idx,
+        "dropdown scrim must be a sibling of settings scrim so 12px scrim padding never drifts popup"
+    );
+    assert!(ui_scale_metrics(13).settings_theme_card_height_px >= 68.0);
+    assert!(ui_scale_metrics(16).settings_theme_card_height_px >= 80.0);
+}
+
+#[test]
+fn docks_and_statusbar_scale_without_clipping_at_13px_and_16px() {
+    let dir = TempDir::new("wave55-scale");
+    let (_, session) = session_with(&dir, "{}\n");
+    assert!(session.runtime.style_table().len() > 200);
+    let m13 = ui_scale_metrics(13);
+    let m16 = ui_scale_metrics(16);
+    assert!(m16.status_height_px > m13.status_height_px);
+    assert!(m16.status_pill_height_px >= 16.0 + 10.0);
+    assert!(m16.tree_row_height_px >= 16.0 + 12.0);
+    assert!(m16.dropdown_trigger_height_px >= 16.0 + 16.0);
+    assert!(m16.settings_theme_card_height_px >= 80.0);
 }

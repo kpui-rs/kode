@@ -64,8 +64,10 @@ pub(super) fn emit_font_family_row(
                 );
                 if show_custom_input {
                     emit_custom_font_input(writer, context, col.child(2), editing_custom, &title);
+                    emit_resolved_caption(writer, context, node.child(15), editing_custom, &font.family);
+                } else if resolve(&font.family).is_fallback() {
+                    emit_resolved_caption(writer, context, node.child(15), false, &font.family);
                 }
-                emit_resolved_caption(writer, context, node.child(15), editing_custom, &font.family);
             });
         },
     );

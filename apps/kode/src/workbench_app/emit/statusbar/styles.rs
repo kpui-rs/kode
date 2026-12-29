@@ -60,31 +60,51 @@ pub(crate) struct StatusbarStyles {
 }
 
 impl StatusbarStyles {
-    /// Registers every Kode v5 statusbar style with OpenType `tnum` enabled on numeric pills.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "Flat statusbar style table; one block keeps pill tokens auditable"
-    )]
+    /// Registers every Kode v5 statusbar style at the default `13 px` UI font size.
     pub(crate) fn register(
         setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
         colors: ThemeColors,
     ) -> Result<Self, RegisterError> {
-        let bar = intern_bar(setup, colors)?;
-        let left_group = intern_row_group(setup, grow_min_zero(), 2.0)?;
-        let right_group = intern_row_group(setup, Sizing::FitContent, STATUS_PILL_GAP_PX)?;
-        let breadcrumb_row = intern_row_group(setup, grow_min_zero(), 0.0)?;
+        Self::register_for_ui_font(setup, colors, 13)
+    }
+
+    /// Registers statusbar styles scaled to `ui_font_size` (`12..=16 px`) without clipping.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Flat statusbar style table; one block keeps pill tokens auditable"
+    )]
+    pub(crate) fn register_for_ui_font(
+        setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+        colors: ThemeColors,
+        ui_font_size: u8,
+    ) -> Result<Self, RegisterError> {
+        let metrics = crate::workbench_app::chrome::tokens::ui_scale_metrics(ui_font_size);
+        let bar_h = STATUS_HEIGHT_PX.max(metrics.status_height_px);
+        let pill_h = STATUS_PILL_HEIGHT_PX.max(metrics.status_pill_height_px);
+        let meta_px = if metrics.ui_font_px == 13 {
+            META_FONT_PX
+        } else {
+            (f32::from(metrics.ui_font_px) - 1.0).max(11.0)
+        };
+        let bar = intern_bar(setup, colors, bar_h, meta_px)?;
+        let left_group = intern_row_group(setup, grow_min_zero(), 2.0, pill_h)?;
+        let right_group = intern_row_group(setup, Sizing::FitContent, STATUS_PILL_GAP_PX, pill_h)?;
+        let breadcrumb_row = intern_row_group(setup, grow_min_zero(), 0.0, pill_h)?;
         let breadcrumb_seg = intern_pill(
             setup,
             colors,
             Sizing::FitContent,
             4.0,
             JustifyContent::Start,
+            pill_h,
+            meta_px,
         )?;
-        let breadcrumb_sep = intern_breadcrumb_sep(setup, colors)?;
+        let breadcrumb_sep = intern_breadcrumb_sep(setup, colors, pill_h)?;
         let fit = |s: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, j| {
-            intern_pill(s, colors, Sizing::FitContent, STATUS_PILL_PAD_X_PX, j)
+            intern_pill(s, colors, Sizing::FitContent, STATUS_PILL_PAD_X_PX, j, pill_h, meta_px)
         };
         let vim_bg = |c| kpui::kit::with_alpha(c, 0x26 as f32 / 255.0);
+        let vim_h = (pill_h - 2.0).max(18.0);
         Ok(Self {
             bar,
             left_group,
@@ -102,51 +122,64 @@ impl StatusbarStyles {
             font_size_pill: fit(setup, JustifyContent::Center)?,
             lsp_pill: fit(setup, JustifyContent::Center)?,
             notice_pill: fit(setup, JustifyContent::Start)?,
-            text_tnum: intern_text(setup, colors.text_muted, true)?,
-            text_tnum_dim: intern_text(setup, colors.text_dim, true)?,
-            text_tnum_error: intern_text(setup, colors.err, true)?,
-            text_tnum_warn: intern_text(setup, colors.warn, true)?,
-            text_tnum_accent: intern_text(setup, colors.accent, true)?,
-            text_muted: intern_text(setup, colors.text_muted, false)?,
-            text_dim: intern_text(setup, colors.text_dim, false)?,
-            picker_card: intern_picker_card(setup, colors)?,
+            text_tnum: intern_text(setup, colors.text_muted, true, meta_px)?,
+            text_tnum_dim: intern_text(setup, colors.text_dim, true, meta_px)?,
+            text_tnum_error: intern_text(setup, colors.err, true, meta_px)?,
+            text_tnum_warn: intern_text(setup, colors.warn, true, meta_px)?,
+            text_tnum_accent: intern_text(setup, colors.accent, true, meta_px)?,
+            text_muted: intern_text(setup, colors.text_muted, false, meta_px)?,
+            text_dim: intern_text(setup, colors.text_dim, false, meta_px)?,
+            picker_card: intern_picker_card(setup, colors, meta_px)?,
             picker_row: intern_pill(
                 setup,
                 colors,
                 Sizing::Percent(1.0),
                 8.0,
                 JustifyContent::Start,
+                pill_h,
+                meta_px,
             )?,
             vim_pill_normal: intern_vim_pill(
                 setup,
                 colors.accent,
                 vim_bg(colors.accent),
                 colors.accent,
+                vim_h,
             )?,
             vim_pill_insert: intern_vim_pill(
                 setup,
                 colors.git_a,
                 vim_bg(colors.git_a),
                 colors.git_a,
+                vim_h,
             )?,
-            vim_pill_visual: intern_vim_pill(setup, colors.warn, vim_bg(colors.warn), colors.warn)?,
+            vim_pill_visual: intern_vim_pill(
+                setup,
+                colors.warn,
+                vim_bg(colors.warn),
+                colors.warn,
+                vim_h,
+            )?,
             vim_pill_command: intern_vim_pill(
                 setup,
                 colors.popup_border,
                 colors.card_elevated,
                 colors.text_body,
+                vim_h,
             )?,
-            vim_text_insert: intern_text(setup, colors.git_a, true)?,
-            vim_text_command: intern_text(setup, colors.text_body, true)?,
-            vim_ex_bar: intern_vim_ex_bar(setup, colors)?,
+            vim_text_insert: intern_text(setup, colors.git_a, true, meta_px)?,
+            vim_text_command: intern_text(setup, colors.text_body, true, meta_px)?,
+            vim_ex_bar: intern_vim_ex_bar(setup, colors, vim_h, meta_px)?,
         })
     }
 }
 
-/// Registers the outer `24px` statusbar container with `FontFeatures::TNUM`.
+/// Registers the outer statusbar container with `FontFeatures::TNUM`.
 fn intern_bar(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    bar_h: f32,
+    meta_px: f32,
 ) -> Result<StyleId, RegisterError> {
     intern(
         setup,
@@ -154,7 +187,7 @@ fn intern_bar(
             .with_layout(
                 LayoutStyle::new()
                     .with_width(Sizing::Percent(1.0))
-                    .with_height(fixed(STATUS_HEIGHT_PX))
+                    .with_height(fixed(bar_h))
                     .with_padding(Edges::new(
                         Px(0.0),
                         Px(STATUS_PAD_X_PX),
@@ -170,7 +203,7 @@ fn intern_bar(
                     .with_foreground(ColorVal::literal(colors.text_muted))
                     .with_border_color(ColorVal::literal(colors.divider))
                     .with_border_widths(Edges::new(Px(1.0), Px(0.0), Px(0.0), Px(0.0)))
-                    .with_font_size(Px(META_FONT_PX))
+                    .with_font_size(Px(meta_px))
                     .with_font_features(FontFeatures::TNUM),
             ),
     )
@@ -178,10 +211,11 @@ fn intern_bar(
 
 use crate::workbench_app::chrome::tokens::{FONT_MICRO, MICRO_GAP, TIGHT_GAP};
 
-/// Registers the centered `22px` breadcrumb chevron separator slot.
+/// Registers the centered breadcrumb chevron separator slot.
 fn intern_breadcrumb_sep(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    pill_h: f32,
 ) -> Result<StyleId, RegisterError> {
     intern(
         setup,
@@ -189,7 +223,7 @@ fn intern_breadcrumb_sep(
             .with_layout(
                 LayoutStyle::new()
                     .with_width(fixed(BREADCRUMB_GAP_PX))
-                    .with_height(fixed(STATUS_PILL_HEIGHT_PX))
+                    .with_height(fixed(pill_h))
                     .with_align_items(AlignItems::Center)
                     .with_justify_content(JustifyContent::Center),
             )
@@ -206,30 +240,33 @@ fn intern_row_group(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     width: Sizing,
     gap: f32,
+    pill_h: f32,
 ) -> Result<StyleId, RegisterError> {
     intern(
         setup,
         StyleEntry::new().with_layout(
             LayoutStyle::new()
                 .with_width(width)
-                .with_height(fixed(STATUS_PILL_HEIGHT_PX))
+                .with_height(fixed(pill_h))
                 .with_gap(Px(gap))
                 .with_align_items(AlignItems::Center),
         ),
     )
 }
 
-/// Registers one hoverable `20px` `RADIUS_ROW = 6.0` pill with intrinsic content width.
+/// Registers one hoverable `RADIUS_ROW = 6.0` pill with intrinsic content width.
 fn intern_pill(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
     width: Sizing,
     pad_x: f32,
     justify: JustifyContent,
+    pill_h: f32,
+    meta_px: f32,
 ) -> Result<StyleId, RegisterError> {
     let layout = LayoutStyle::new()
         .with_width(width)
-        .with_height(fixed(STATUS_PILL_HEIGHT_PX))
+        .with_height(fixed(pill_h))
         .with_padding(Edges::new(Px(0.0), Px(pad_x), Px(0.0), Px(pad_x)))
         .with_gap(MICRO_GAP)
         .with_align_items(AlignItems::Center)
@@ -257,7 +294,7 @@ fn intern_pill(
                     .with_background(ColorVal::literal(Color::TRANSPARENT))
                     .with_foreground(ColorVal::literal(colors.text_muted))
                     .with_corner_radii(Corners::all(Px(STATUS_PILL_RADIUS_PX)))
-                    .with_font_size(Px(META_FONT_PX))
+                    .with_font_size(Px(meta_px))
                     .with_font_features(FontFeatures::TNUM),
             )
             .with_variants(variants),
@@ -269,6 +306,7 @@ fn intern_text(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     color: Color,
     tabular_nums: bool,
+    meta_px: f32,
 ) -> Result<StyleId, RegisterError> {
     let features = if tabular_nums {
         FontFeatures::TNUM
@@ -280,7 +318,7 @@ fn intern_text(
         StyleEntry::new().with_paint(
             PaintStyle::new()
                 .with_foreground(ColorVal::literal(color))
-                .with_font_size(Px(META_FONT_PX))
+                .with_font_size(Px(meta_px))
                 .with_font_features(features),
         ),
     )
@@ -290,6 +328,7 @@ fn intern_text(
 fn intern_picker_card(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    meta_px: f32,
 ) -> Result<StyleId, RegisterError> {
     let sp = kpui::style::tokens::SpacingScale::default();
     let rad = kpui::style::tokens::RadiusScale::default();
@@ -310,18 +349,19 @@ fn intern_picker_card(
                     .with_border_color(ColorVal::literal(colors.popup_border))
                     .with_border_widths(Edges::all(Px(1.0)))
                     .with_corner_radii(Corners::all(rad.lg()))
-                    .with_font_size(Px(META_FONT_PX))
+                    .with_font_size(Px(meta_px))
                     .with_font_features(FontFeatures::TNUM),
             ),
     )
 }
 
-/// Registers an `18px` tall, `RADIUS_ROW = 6.0` Vim mode pill matching `kode/15` §4.1.
+/// Registers a `RADIUS_ROW = 6.0` Vim mode pill scaled to `vim_h`.
 fn intern_vim_pill(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     border: Color,
     bg: Color,
     fg: Color,
+    vim_h: f32,
 ) -> Result<StyleId, RegisterError> {
     let sp = kpui::style::tokens::SpacingScale::default();
     let fs = kpui::style::tokens::FontScale::default();
@@ -331,7 +371,7 @@ fn intern_vim_pill(
             .with_layout(
                 LayoutStyle::new()
                     .with_width(Sizing::FitContent)
-                    .with_height(fixed(18.0))
+                    .with_height(fixed(vim_h))
                     .with_padding(Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s6()))
                     .with_align_items(AlignItems::Center)
                     .with_justify_content(JustifyContent::Center),
@@ -353,6 +393,8 @@ fn intern_vim_pill(
 fn intern_vim_ex_bar(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    vim_h: f32,
+    meta_px: f32,
 ) -> Result<StyleId, RegisterError> {
     let sp = kpui::style::tokens::SpacingScale::default();
     intern(
@@ -361,7 +403,7 @@ fn intern_vim_ex_bar(
             .with_layout(
                 LayoutStyle::new()
                     .with_width(Sizing::FitContent)
-                    .with_height(fixed(18.0))
+                    .with_height(fixed(vim_h))
                     .with_padding(Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s6()))
                     .with_align_items(AlignItems::Center),
             )
@@ -372,7 +414,7 @@ fn intern_vim_ex_bar(
                     .with_border_color(ColorVal::literal(colors.popup_border))
                     .with_border_widths(Edges::all(Px(1.0)))
                     .with_corner_radii(Corners::all(Px(STATUS_PILL_RADIUS_PX)))
-                    .with_font_size(Px(META_FONT_PX))
+                    .with_font_size(Px(meta_px))
                     .with_font_features(FontFeatures::TNUM),
             ),
     )
