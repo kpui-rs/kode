@@ -7,7 +7,11 @@
 
 //! Generation-aware global search panel controller and bounded result state.
 
+pub(crate) mod dirty_overlay;
+pub(crate) mod modal_state;
 pub(crate) mod replace;
+pub(crate) mod replace_regex;
+pub(crate) mod single_line_input;
 pub(crate) mod view_state;
 
 use kode_core::search::SearchSubscription;
@@ -173,6 +177,8 @@ pub struct SearchPanelController {
     replace_enabled: bool,
     /// Monotonic generation bumped whenever hits, metadata, or lifecycle state changes.
     result_gen: u64,
+    /// Shared dirty-buffer & untitled-document snapshot overlay layered over disk search.
+    dirty_overlay: Option<dirty_overlay::DirtyOverlayHandle>,
 }
 
 impl std::fmt::Debug for SearchPanelController {
@@ -204,7 +210,19 @@ impl SearchPanelController {
             results_stale: false,
             replace_enabled: false,
             result_gen: 1,
+            dirty_overlay: None,
         }
+    }
+
+    /// Attaches the shared dirty-buffer and untitled-document overlay handle.
+    pub(crate) fn set_dirty_overlay(&mut self, overlay: dirty_overlay::DirtyOverlayHandle) {
+        self.dirty_overlay = Some(overlay);
+    }
+
+    /// Returns a cloned handle to the dirty-buffer overlay, if configured.
+    #[must_use]
+    pub(crate) fn dirty_overlay(&self) -> Option<&dirty_overlay::DirtyOverlayHandle> {
+        self.dirty_overlay.as_ref()
     }
 
     /// Installs the coalesced wake handle signaled as soon as search batches enqueue.
@@ -224,12 +242,14 @@ impl SearchPanelController {
         if !self.mounted {
             return Err(SearchPanelError::Unmounted);
         }
+        let query_for_untitled = query.clone();
         let subscription = match self.engine.start_search(query) {
             Ok(subscription) => subscription,
             Err(error) => {
                 if let SearchError::InvalidPattern { pattern } = &error {
-                    self.regex_error =
-                        Some(format!("invalid regular-expression pattern: {pattern}"));
+                    let detail = replace_regex::validate_regex_syntax_detail(pattern)
+                        .unwrap_or_else(|| format!("invalid regular-expression pattern: {pattern}"));
+                    self.regex_error = Some(detail);
                     self.results_stale = !self.hits.is_empty();
                 }
                 self.replace_enabled = false;
@@ -243,6 +263,16 @@ impl SearchPanelController {
         self.hits.clear();
         self.metadata = SearchPanelMetadata::default();
         self.state = SearchPanelState::Closed;
+
+        if let Some(overlay) = &self.dirty_overlay
+            && query_for_untitled.include_globs.is_empty()
+        {
+            let untitled_hits = overlay.search_untitled_hits(&query_for_untitled);
+            if !untitled_hits.is_empty() {
+                self.metadata.hit_count = untitled_hits.len();
+                self.hits.extend(untitled_hits);
+            }
+        }
 
         let generation = subscription.generation();
         self.subscription = Some(match self.wake.clone() {
@@ -362,21 +392,18 @@ impl SearchPanelController {
     }
 
     /// Returns the typed regex error from the most recent rejected query, if any.
-    #[cfg(test)]
     #[must_use]
     pub fn regex_error(&self) -> Option<&str> {
         self.regex_error.as_deref()
     }
 
     /// Returns whether the displayed hits predate a rejected newer pattern.
-    #[cfg(test)]
     #[must_use]
     pub const fn results_stale(&self) -> bool {
         self.results_stale
     }
 
     /// Returns whether Replace may act on the currently displayed hits.
-    #[cfg(test)]
     #[must_use]
     pub const fn replace_enabled(&self) -> bool {
         self.replace_enabled

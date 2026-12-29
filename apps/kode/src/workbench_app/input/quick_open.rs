@@ -130,9 +130,9 @@ pub(crate) fn handle_quick_open_text(
     QuickOpenInputOutcome::Handled
 }
 
-/// Cycles across the four Quick Open modes on `Tab` / `Shift+Tab`.
+/// Cycles across Search Everywhere modes (`All`, `Files`, `GoToLine`, `Commands`, `Symbols`) on `Tab` / `Shift+Tab`.
 fn cycle_mode(state: &mut QuickOpenState, reverse: bool) {
-    let all = QuickOpenMode::ALL;
+    let all = QuickOpenMode::CYCLE;
     let current = state.mode();
     let idx = all.iter().position(|&m| m == current).unwrap_or(0);
     let next_idx = if reverse {
@@ -236,8 +236,12 @@ mod tests {
         assert_eq!(state.mode(), QuickOpenMode::GoToLine);
         handle_quick_open_key(&mut state, VK_TAB, 0);
         assert_eq!(state.mode(), QuickOpenMode::Commands);
+        handle_quick_open_key(&mut state, VK_TAB, 0);
+        assert_eq!(state.mode(), QuickOpenMode::Symbols);
+        handle_quick_open_key(&mut state, VK_TAB, 0);
+        assert_eq!(state.mode(), QuickOpenMode::All);
         handle_quick_open_key(&mut state, VK_TAB, MOD_SHIFT);
-        assert_eq!(state.mode(), QuickOpenMode::GoToLine);
+        assert_eq!(state.mode(), QuickOpenMode::Symbols);
         handle_quick_open_key(&mut state, VK_BACK, 0);
         assert_eq!(state.mode(), QuickOpenMode::Files);
     }

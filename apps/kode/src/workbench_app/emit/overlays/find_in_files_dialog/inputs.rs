@@ -1,0 +1,258 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Editable single-line inputs, 4-way scope bar, matching chips, and regex error banner
+//! for the floating Find/Replace in Files dialog.
+
+use crate::icons::KodeIcon;
+use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
+
+use crate::search_panel::modal_state::{FindModalScope, SearchModalField};
+use crate::search_panel::single_line_input::SingleLineInput;
+use crate::workbench_app::emit::common::{RenderContext, command_action, text_button};
+use crate::workbench_app::messages::Command;
+
+use super::FindInFilesDialogState;
+
+/// Applies an in-flow fixed height override without setting `OVERLAY_OFFSET`.
+pub(super) fn apply_fixed_h(writer: &mut SlotWriter, height_px: f32) {
+    if let Ok(ov) =
+        LayoutOverride::new_checked(0.0, height_px, 0.0, 0.0, LayoutOverrideFlags::FIXED_H)
+    {
+        writer.set_layout_override(ov);
+    }
+}
+
+/// Emits the 4-way scope pill bar (`Project` / `Directory` / `Open Files` / `Current File`).
+pub(super) fn emit_scope_pills(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    active_scope: FindModalScope,
+    scope_actions: [Option<BoundAction>; 4],
+) {
+    writer.container(node, context.styles.shell.frame.fit_row, |sw| {
+        for (idx, scope) in FindModalScope::ALL.into_iter().enumerate() {
+            let active = scope == active_scope;
+            let style = if active {
+                context.styles.search_panel.chip_wide_active
+            } else {
+                context.styles.search_panel.chip_wide_idle
+            };
+            let fg = if active {
+                context.styles.text.white
+            } else {
+                context.styles.text.muted
+            };
+            let pill_node = node.child(idx as u64);
+            if let Some(action) = scope_actions[idx] {
+                text_button(sw, pill_node, style, scope.label(), fg, action);
+            } else {
+                sw.container(pill_node, style, |pw| {
+                    pw.text_static(pill_node.child(1), fg, scope.label());
+                });
+            }
+        }
+    });
+}
+
+/// Emits the query input bar with caret indicator, `Aa` / `\b` / `.*` chips, and regex error banner.
+pub(super) fn emit_query_bar(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    state: &FindInFilesDialogState<'_>,
+) {
+    let modal = &state.view_state.modal;
+    let query_focused = modal.focused_field == SearchModalField::Query;
+    writer.begin_container(node.child(5), context.styles.shell.dock.header);
+    apply_fixed_h(writer, 38.0);
+    writer.begin_container(node.child(6), context.styles.shell.dock.input);
+    writer.on_click(command_action(context, Command::FocusSearch));
+    writer.icon_source(
+        node.child(7),
+        KodeIcon::Search.source(),
+        context.styles.text.muted,
+    );
+    let placeholder = crate::workbench_app::i18n::tr("common-find-placeholder");
+    emit_editable_text(
+        writer,
+        context,
+        node.child(8),
+        state.query,
+        &modal.query_input,
+        query_focused,
+        &placeholder,
+    );
+    writer.end();
+
+    let chips = [
+        (
+            "Aa",
+            context.shell.search_case_sensitive,
+            Command::ToggleSearchCase,
+        ),
+        (
+            "\\b",
+            context.shell.search_whole_word,
+            Command::ToggleSearchWholeWord,
+        ),
+        (".*", context.shell.search_regex, Command::ToggleSearchRegex),
+    ];
+    writer.container(node.child(9), context.styles.shell.frame.fit_row, |cw| {
+        for (idx, (label, active, cmd)) in chips.into_iter().enumerate() {
+            let style = if active {
+                context.styles.search_panel.chip_active
+            } else {
+                context.styles.search_panel.chip_idle
+            };
+            let text_style = if active {
+                context.styles.text.white
+            } else {
+                context.styles.text.muted
+            };
+            text_button(
+                cw,
+                node.child(50 + idx as u64),
+                style,
+                label,
+                text_style,
+                command_action(context, cmd),
+            );
+        }
+    });
+    writer.end();
+
+    if let Some(err) = state.regex_error {
+        writer.begin_container(node.child(60), context.styles.shell.dock.header);
+        apply_fixed_h(writer, 22.0);
+        writer.text_styled(node.child(61), context.styles.text.error, err);
+        writer.end();
+    }
+}
+
+/// Emits Include/Exclude glob filter inputs and the built-in Replace input when `replace_mode` is active.
+pub(super) fn emit_filter_and_replace_bars(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    state: &FindInFilesDialogState<'_>,
+    include_action: Option<BoundAction>,
+    exclude_action: Option<BoundAction>,
+    replace_action: Option<BoundAction>,
+) {
+    let modal = &state.view_state.modal;
+    if modal.show_filters
+        || !state.view_state.filters.include_spec.is_empty()
+        || !state.view_state.filters.exclude_spec.is_empty()
+    {
+        writer.begin_container(node.child(70), context.styles.shell.dock.header);
+        apply_fixed_h(writer, 32.0);
+        emit_labeled_field(
+            writer,
+            context,
+            node.child(71),
+            "Include:",
+            &state.view_state.filters.include_spec,
+            &modal.include_input,
+            modal.focused_field == SearchModalField::Include,
+            "*.rs, src/**",
+            include_action,
+        );
+        emit_labeled_field(
+            writer,
+            context,
+            node.child(75),
+            "Exclude:",
+            &state.view_state.filters.exclude_spec,
+            &modal.exclude_input,
+            modal.focused_field == SearchModalField::Exclude,
+            "target/**, *.lock",
+            exclude_action,
+        );
+        writer.end();
+    }
+
+    if state.replace_mode {
+        writer.begin_container(node.child(80), context.styles.shell.dock.header);
+        apply_fixed_h(writer, 34.0);
+        emit_labeled_field(
+            writer,
+            context,
+            node.child(81),
+            "Replace:",
+            &state.view_state.replace.replacement,
+            &modal.replace_input,
+            modal.focused_field == SearchModalField::Replace,
+            "Replacement ($1, $2 supported in regex mode)",
+            replace_action,
+        );
+        writer.end();
+    }
+}
+
+#[allow(clippy::too_many_arguments, reason = "Flat single-line field emitter avoids heap props struct per frame")]
+fn emit_labeled_field(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    text: &str,
+    input: &SingleLineInput,
+    focused: bool,
+    placeholder: &str,
+    focus_action: Option<BoundAction>,
+) {
+    writer.begin_container(node, context.styles.shell.dock.input);
+    if let Some(action) = focus_action {
+        writer.on_click(action);
+    }
+    writer.text_styled(node.child(1), context.styles.text.dim, label);
+    emit_editable_text(
+        writer,
+        context,
+        node.child(2),
+        text,
+        input,
+        focused,
+        placeholder,
+    );
+    writer.end();
+}
+
+/// Emits single-line text with an inline caret marker when focused or placeholder when empty.
+fn emit_editable_text(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    fallback_text: &str,
+    input: &SingleLineInput,
+    focused: bool,
+    placeholder: &str,
+) {
+    let active_text = if input.text().is_empty() && !fallback_text.is_empty() {
+        fallback_text
+    } else {
+        input.text()
+    };
+    if active_text.is_empty() {
+        if focused {
+            writer.text_static(node, context.styles.text.accent, "|");
+        } else {
+            writer.text_styled(node, context.styles.text.dim, placeholder);
+        }
+        return;
+    }
+    if focused {
+        let (prefix, selected, suffix) = input.render_parts();
+        if selected.is_empty() {
+            let with_caret = format!("{prefix}|{suffix}");
+            writer.text_styled(node, context.styles.text.body, &with_caret);
+        } else {
+            let with_sel = format!("{prefix}[{selected}]{suffix}");
+            writer.text_styled(node, context.styles.text.accent, &with_sel);
+        }
+    } else {
+        writer.text_styled(node, context.styles.text.body, active_text);
+    }
+}

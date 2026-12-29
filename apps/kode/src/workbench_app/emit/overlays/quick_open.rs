@@ -121,7 +121,7 @@ fn emit_mode_pills(
     if let Some(ov) = layout_override_fixed_w(inner_width_px) {
         writer.set_layout_override(ov);
     }
-    for (idx, mode) in QuickOpenMode::ALL.into_iter().enumerate() {
+    for (idx, mode) in QuickOpenMode::CYCLE.into_iter().enumerate() {
         let active = mode == active_mode;
         let fg = if active {
             context.styles.text.body
@@ -135,7 +135,11 @@ fn emit_mode_pills(
         } else {
             context.styles.shell.dock.tool_tab
         };
-        if let Some(bound) = actions.mode_pills[idx] {
+        let pill_action = match idx {
+            1..=4 => actions.mode_pills[idx - 1],
+            _ => None,
+        };
+        if let Some(bound) = pill_action {
             text_button(writer, tab_node, style, &label, fg, bound);
         } else {
             writer.container(tab_node, style, |writer| {
@@ -207,7 +211,7 @@ fn emit_body(
         return;
     }
 
-    if state.loading && state.items.is_empty() && mode == QuickOpenMode::Files {
+    if state.loading && state.items.is_empty() && matches!(mode, QuickOpenMode::All | QuickOpenMode::Files) {
         let msg = crate::workbench_app::i18n::tr("cmd-qo-indexing");
         writer.text_styled(node.child(1), context.styles.text.dim, &msg);
         return;
@@ -334,7 +338,7 @@ fn emit_footer(
     state: &QuickOpenState,
 ) {
     writer.container(node, context.styles.shell.dock.header, |writer| {
-        if state.mode() == QuickOpenMode::Files && state.index.is_truncated() {
+        if matches!(state.mode(), QuickOpenMode::All | QuickOpenMode::Files) && state.index.is_truncated() {
             let truncated = crate::workbench_app::i18n::tr("cmd-qo-truncated");
             writer.text_styled(node.child(1), context.styles.text.warn, &truncated);
         } else if state.mode() != QuickOpenMode::GoToLine && !state.items.is_empty() {

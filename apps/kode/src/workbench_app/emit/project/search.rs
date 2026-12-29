@@ -10,6 +10,8 @@ pub(crate) mod tree;
 #[cfg(test)]
 mod d4_tests;
 #[cfg(test)]
+mod dd13_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
@@ -23,7 +25,7 @@ use self::toolbar::{emit_glob_filter_rows, emit_query_row, emit_replace_rows};
 use self::tree::{SearchHitSnippet, build_grouped_rows, emit_grouped_rows};
 use super::super::common::{RenderContext, key};
 use crate::search_panel::SearchPanelState as PanelState;
-use crate::search_panel::view_state::{SearchPanelViewState, regex_pattern_error};
+use crate::search_panel::view_state::SearchPanelViewState;
 use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Optional route bindings wired by Integration Owner for interactive Wave 8 / Wave D search controls.
@@ -97,9 +99,9 @@ pub(crate) fn emit_with_state(
             &state.actions,
         );
         if context.shell.search_regex
-            && let Some(error) = regex_pattern_error(&context.shell.search_query)
+            && let Some(error) = state.view_state.modal.regex_error.as_deref()
         {
-            writer.text_styled(node.child(59), context.styles.text.error, &error);
+            writer.text_styled(node.child(59), context.styles.text.error, error);
         }
         if !state.view_state.filters.exclude_spec.trim().is_empty() {
             let note = format!(
@@ -114,6 +116,7 @@ pub(crate) fn emit_with_state(
             context,
             node,
             &state.view_state.filters,
+            &state.view_state.modal,
             &state.actions,
         );
         emit_replace_rows(
@@ -121,6 +124,7 @@ pub(crate) fn emit_with_state(
             context,
             node,
             &state.view_state.replace,
+            &state.view_state.modal,
             &state.actions,
             stats.visible_files,
             stats.visible_matches,
@@ -141,7 +145,7 @@ pub(crate) fn emit_with_state(
             filtered: !filter.is_empty(),
         });
         writer.text_styled(node.child(60), context.styles.text.dim, &summary);
-        let results_style = if state.view_state.refreshing {
+        let results_style = if state.view_state.refreshing || state.view_state.modal.results_stale {
             panel_styles.dimmed_results
         } else {
             context.styles.shell.dock.body

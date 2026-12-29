@@ -6,6 +6,8 @@
 /// Active Quick Open mode derived strictly from the leading character of the query string.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum QuickOpenMode {
+    /// Search Everywhere unified mode aggregating Files, Symbols, and Commands.
+    All,
     #[default]
     Files,
     GoToLine,
@@ -18,8 +20,16 @@ pub(crate) enum QuickOpenMode {
 }
 
 impl QuickOpenMode {
-    /// All four prefix-derived Quick Open modes in badge display order.
+    /// All four prefix-derived Quick Open modes in legacy command-index order (`0..4`).
     pub(crate) const ALL: [Self; 4] = [Self::Files, Self::GoToLine, Self::Commands, Self::Symbols];
+    /// Full Search Everywhere tab cycle order including `All`.
+    pub(crate) const CYCLE: [Self; 5] = [
+        Self::All,
+        Self::Files,
+        Self::GoToLine,
+        Self::Commands,
+        Self::Symbols,
+    ];
 
     /// Derives the active mode strictly from the query prefix (ASCII or full-width Chinese IME).
     #[must_use]
@@ -36,7 +46,7 @@ impl QuickOpenMode {
     #[must_use]
     pub(crate) const fn prefix(self) -> &'static str {
         match self {
-            Self::Files | Self::RecentFiles => "",
+            Self::All | Self::Files | Self::RecentFiles => "",
             Self::GoToLine => ":",
             Self::Commands => ">",
             Self::Symbols => "@",
@@ -46,7 +56,7 @@ impl QuickOpenMode {
     /// Returns whether `ch` is an ASCII or full-width prefix token matching `mode`.
     const fn matches_mode_prefix(mode: Self, ch: char) -> bool {
         match mode {
-            Self::Files | Self::RecentFiles => false,
+            Self::All | Self::Files | Self::RecentFiles => false,
             Self::GoToLine => matches!(ch, ':' | '\u{ff1a}'),
             Self::Commands => matches!(ch, '>' | '\u{ff1e}'),
             Self::Symbols => matches!(ch, '@' | '\u{ff20}'),
@@ -68,6 +78,7 @@ impl QuickOpenMode {
     #[must_use]
     pub(crate) const fn label_key(self) -> &'static str {
         match self {
+            Self::All => "common-all",
             Self::Files | Self::RecentFiles => "cmd-qo-mode-files",
             Self::GoToLine => "cmd-qo-mode-line",
             Self::Commands => "cmd-qo-mode-commands",
@@ -78,6 +89,9 @@ impl QuickOpenMode {
     /// Returns the localized mode pill label.
     #[must_use]
     pub(crate) fn label(self) -> String {
+        if self == Self::All {
+            return "All".to_owned();
+        }
         crate::workbench_app::i18n::tr(self.label_key())
     }
 
@@ -85,7 +99,7 @@ impl QuickOpenMode {
     #[must_use]
     pub(crate) const fn placeholder_key(self) -> &'static str {
         match self {
-            Self::Files | Self::RecentFiles => "cmd-qo-ph-files",
+            Self::All | Self::Files | Self::RecentFiles => "cmd-qo-ph-files",
             Self::GoToLine => "cmd-qo-ph-line",
             Self::Commands => "cmd-qo-ph-commands",
             Self::Symbols => "cmd-qo-ph-symbols",
@@ -95,6 +109,9 @@ impl QuickOpenMode {
     /// Returns the localized search input placeholder hint for this mode.
     #[must_use]
     pub(crate) fn placeholder(self) -> String {
+        if self == Self::All {
+            return "Search everywhere: files, symbols, commands...".to_owned();
+        }
         crate::workbench_app::i18n::tr(self.placeholder_key())
     }
 }
