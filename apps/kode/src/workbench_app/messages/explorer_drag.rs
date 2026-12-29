@@ -60,9 +60,75 @@ pub(crate) const fn encode_filter_close() -> u64 {
     13
 }
 
+/// Encodes toggling drag Copy mode (`Ctrl`/`Alt` held) mid-drag.
+#[cfg(test)]
+pub(crate) const fn encode_drag_copy_mode(enabled: bool) -> u64 {
+    16 | ((enabled as u64) << 8)
+}
+
+/// Encodes `Ctrl+Click` multi-select toggle on `path_id`.
+#[cfg(test)]
+pub(crate) const fn encode_row_click_ctrl(path_id: u64) -> u64 {
+    17 | (path_id << 8)
+}
+
+/// Encodes `Shift+Click` range selection to `path_id`.
+#[cfg(test)]
+pub(crate) const fn encode_row_click_shift(path_id: u64) -> u64 {
+    18 | (path_id << 8)
+}
+
 /// Encodes selecting an Explorer row without reusing a directory toggle action.
 pub(crate) const fn encode_row_click(path_id: u64, directory: bool) -> u64 {
     (if directory { 14 } else { 15 }) | (path_id << 8)
+}
+
+/// Updates pointer coordinates for a pending or active Explorer drag (4px arming threshold).
+#[cfg(test)]
+pub(crate) fn update_drag_pointer(
+    state: &mut WorkbenchState,
+    x: f32,
+    y: f32,
+    copy_mode: bool,
+) -> bool {
+    let Ok(mut c) = state.controller.try_borrow_mut() else {
+        return false;
+    };
+    let armed = c.explorer_ops_mut().drag_mut().update_pointer(x, y, copy_mode);
+    crate::workbench_app::emit::project::explorer::set_drag_copy_mirror(
+        armed && c.explorer_ops().drag().is_copy_mode(),
+    );
+    armed
+}
+
+/// Advances the 600ms auto-expand dwell timer and edge auto-scroll bands while dragging.
+#[cfg(test)]
+pub(crate) fn poll_drag_tick(
+    state: &mut WorkbenchState,
+    now: std::time::Instant,
+    pointer_y: f32,
+    tree_top_y: f32,
+    tree_bottom_y: f32,
+) -> Option<std::time::Duration> {
+    let (auto_expand, scroll_delta, next_wake) = {
+        let Ok(mut c) = state.controller.try_borrow_mut() else {
+            return None;
+        };
+        let tick = c
+            .explorer_ops_mut()
+            .drag_mut()
+            .poll_drag_tick(now, pointer_y, tree_top_y, tree_bottom_y);
+        (tick.auto_expand_dir, tick.scroll_delta_rows, tick.next_wake)
+    };
+    if let Some(dir) = auto_expand {
+        let _ = super::reduce::with_controller(state, |c| { c.expand_directory(&dir)?; Ok(()) });
+    }
+    if scroll_delta < 0 {
+        state.shell.w6.scroll.explorer = state.shell.w6.scroll.explorer.saturating_sub(scroll_delta.unsigned_abs() as usize);
+    } else if scroll_delta > 0 {
+        state.shell.w6.scroll.explorer = state.shell.w6.scroll.explorer.saturating_add(scroll_delta as usize);
+    }
+    next_wake
 }
 
 /// Dispatches Explorer pointer drag begin, hover, leave, release, drop, cancel, and filter payloads.
@@ -72,76 +138,23 @@ pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Resu
         reduce_explorer_filter_action(state, tag);
         return Ok(());
     }
-    if matches!(tag, 14 | 15) {
-        return super::explorer_click::select_row(state, path_id, tag == 14);
+    if let Some(handled) = dispatch_click_or_mode(state, tag, path_id)? {
+        return Ok(handled);
     }
     if tag == 0 {
         state.shell.w6.explorer_drag_hover = None;
+        crate::workbench_app::emit::project::explorer::set_drag_copy_mirror(false);
         return super::reduce::with_controller(state, |c| {
             c.explorer_ops_mut().cancel_drag();
             Ok(())
         });
     }
-    let path = if tag == 4 {
-        None
-    } else {
-        let Some(resolved) = state
-            .paths
-            .try_borrow()
-            .ok()
-            .and_then(|p| p.get(path_id).map(str::to_owned))
-        else {
-            return Ok(());
-        };
-        Some(resolved)
-    };
-
-    // Scope controller borrow so shell hover/notice updates never alias RefMut.
-    let (next_hover, rejected) = {
-        let mut c = super::reduce::controller_mut(state)?;
-        match tag {
-            1 => {
-                if let Some(src) = path {
-                    let ws_gen = c.workspace_gen();
-                    let _ = c.explorer_ops_mut().begin_drag(vec![src], ws_gen);
-                }
-                (None, None)
-            }
-            2 => {
-                if let Some(dir) = path {
-                    c.explorer_ops_mut().hover_drop_target(Some(dir));
-                }
-                (
-                    c.explorer_ops().drag_hover_dir().map(str::to_owned),
-                    None,
-                )
-            }
-            3 => match path {
-                Some(target) => commit_or_cancel_self(&mut c, &target)?,
-                None => (None, None),
-            },
-            4 => match c.explorer_ops().drag_hover_dir().map(str::to_owned) {
-                Some(target) => commit_or_cancel_self(&mut c, &target)?,
-                None => {
-                    c.explorer_ops_mut().cancel_drag();
-                    (None, None)
-                }
-            },
-            5 => {
-                if let Some(dir) = path
-                    && c.explorer_ops().drag_hover_dir() == Some(dir.as_str())
-                {
-                    c.explorer_ops_mut().hover_drop_target(None);
-                }
-                (
-                    c.explorer_ops().drag_hover_dir().map(str::to_owned),
-                    None,
-                )
-            }
-            _ => return Ok(()),
-        }
-    };
-
+    let path = resolve_drag_path(state, tag, path_id);
+    if tag != 4 && path.is_none() {
+        return Ok(());
+    }
+    let origin = state.shell.w6.last_pointer_pos.map(|p| (p.x.0, p.y.0));
+    let (next_hover, rejected) = apply_drag_tag(state, tag, path, origin)?;
     state.shell.w6.explorer_drag_hover = next_hover;
     if let Some(detail) = rejected {
         state.shell.notice = Some(tr_args(
@@ -152,12 +165,102 @@ pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Resu
     Ok(())
 }
 
-/// Cancels silently when releasing on the single dragged source; otherwise commits or reports.
+/// Dispatches row click (`Single`/`Ctrl`/`Shift`) and mid-drag copy-mode toggle tags.
+fn dispatch_click_or_mode(
+    state: &mut WorkbenchState,
+    tag: u64,
+    path_id: u64,
+) -> Result<Option<()>, String> {
+    use super::explorer_click::{ExplorerClickMode, select_row, select_row_with_mode};
+    match tag {
+        14 | 15 => select_row(state, path_id, tag == 14).map(Some),
+        16 => {
+            crate::workbench_app::emit::project::explorer::set_drag_copy_mirror(path_id != 0);
+            super::reduce::with_controller(state, |c| {
+                c.explorer_ops_mut().drag_mut().set_copy_mode(path_id != 0);
+                Ok(())
+            })
+            .map(Some)
+        }
+        17 => select_row_with_mode(state, path_id, ExplorerClickMode::Toggle).map(Some),
+        18 => select_row_with_mode(state, path_id, ExplorerClickMode::Range).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// Resolves `path_id` from the interner for drag tags carrying a target path.
+fn resolve_drag_path(state: &WorkbenchState, tag: u64, path_id: u64) -> Option<String> {
+    if tag == 4 {
+        return None;
+    }
+    state
+        .paths
+        .try_borrow()
+        .ok()
+        .and_then(|p| p.get(path_id).map(str::to_owned))
+}
+
+/// Applies one drag lifecycle tag inside a scoped controller borrow.
+fn apply_drag_tag(
+    state: &mut WorkbenchState,
+    tag: u64,
+    path: Option<String>,
+    pointer_origin: Option<(f32, f32)>,
+) -> Result<(Option<String>, Option<String>), String> {
+    let mut c = super::reduce::controller_mut(state)?;
+    match tag {
+        1 => {
+            if let Some(src) = path {
+                let ws_gen = c.workspace_gen();
+                let selected = c.explorer_selected_paths();
+                let sources = if selected.len() > 1 && selected.iter().any(|p| p == &src) {
+                    c.explorer_selection_roots()
+                } else {
+                    vec![src]
+                };
+                if let Some(origin) = pointer_origin {
+                    let _ = c.explorer_ops_mut().begin_drag_pending(sources, origin, false, ws_gen);
+                } else {
+                    let _ = c.explorer_ops_mut().begin_drag(sources, ws_gen);
+                }
+            }
+            Ok((None, None))
+        }
+        2 => {
+            if let Some(dir) = path {
+                let collapsed = c.explorer_is_collapsed_dir(&dir);
+                c.explorer_ops_mut().drag_mut().update_hover_timed(Some(dir), collapsed, std::time::Instant::now());
+            }
+            Ok((c.explorer_ops().drag_hover_dir().map(str::to_owned), None))
+        }
+        3 => path.map_or(Ok((None, None)), |target| commit_or_cancel_self(&mut c, &target)),
+        4 => {
+            if !c.explorer_ops().drag().is_armed() {
+                c.explorer_ops_mut().cancel_drag();
+                return Ok((None, None));
+            }
+            match c.explorer_ops().drag_hover_dir().map(str::to_owned) {
+                Some(target) => commit_or_cancel_self(&mut c, &target),
+                None => { c.explorer_ops_mut().cancel_drag(); Ok((None, None)) }
+            }
+        }
+        5 => {
+            if let Some(dir) = path && c.explorer_ops().drag_hover_dir() == Some(dir.as_str()) {
+                c.explorer_ops_mut().hover_drop_target(None);
+            }
+            Ok((c.explorer_ops().drag_hover_dir().map(str::to_owned), None))
+        }
+        _ => Ok((None, None)),
+    }
+}
+
+/// Cancels silently when moving onto the single dragged source; copies when copy mode is active.
 fn commit_or_cancel_self(
     c: &mut KodeWorkbench,
     target_dir: &str,
 ) -> Result<(Option<String>, Option<String>), String> {
-    if c.explorer_ops().drag_sources() == [target_dir] {
+    let copy_mode = c.explorer_ops().drag().is_copy_mode();
+    if !copy_mode && c.explorer_ops().drag_sources() == [target_dir] {
         c.explorer_ops_mut().cancel_drag();
         return Ok((None, None));
     }
@@ -165,10 +268,15 @@ fn commit_or_cancel_self(
     let ops = FileOpLifecycle::new(PathBuf::from(c.workspace_root_str()));
     match c.explorer_ops_mut().commit_drop(&ops, target_dir, ws_gen) {
         Ok(outcome) => {
-            c.note_explorer_renames(&outcome.rewrites);
-            c.apply_path_rewrites(&outcome.rewrites);
+            if !outcome.rewrites.is_empty() {
+                c.note_explorer_renames(&outcome.rewrites);
+                c.apply_path_rewrites(&outcome.rewrites);
+            }
             c.invalidate_quick_open_index();
             c.refresh_workspace()?;
+            if let Some(first_copy) = outcome.copied.first() {
+                c.select_explorer_path(first_copy.clone());
+            }
             Ok((None, None))
         }
         Err(DropRejectReason::SameParentNoOp { .. } | DropRejectReason::NoActiveDrag) => {

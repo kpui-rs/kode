@@ -135,7 +135,7 @@ fn keyboard_f2_rename_and_delete_drive_ops_for_the_selected_file() {
     settle(&mut controller);
     let mut state = ValueState(new_state(controller));
     state.0.shell.left.open = true;
-    state.0.shell.left.active = crate::workbench_app::shell_state::PanelId::Project;
+    state.0.shell.left.active = PanelId::Project;
     let file = state.0.paths.borrow_mut().intern("file10.rs");
     let click = crate::workbench_app::messages::explorer_drag::encode_row_click;
     // Single-click a file: it opens and the tree keeps keyboard focus.
@@ -396,7 +396,7 @@ fn filtered_wheel_and_rendered_slice_share_the_same_count_and_limit() {
     state.shell.w6.explorer_filter_query = "file7".to_owned();
     state.shell.w6.last_scroll_region =
         Some(crate::workbench_app::shell_state::ScrollRegion::LeftDock(
-            crate::workbench_app::shell_state::PanelId::Project,
+            PanelId::Project,
         ));
     let _ = reconcile(&mut state);
     let _ = super::super::wheel::handle_wheel_scroll(&mut state, 10_000);
