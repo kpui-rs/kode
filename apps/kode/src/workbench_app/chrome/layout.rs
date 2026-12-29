@@ -8,12 +8,14 @@ mod editor;
 mod frame;
 mod frame_mounts;
 mod git_diff;
+mod preview_styles;
 pub(crate) mod settings_styles;
 
 pub(crate) use self::editor::register_row_tier;
 pub(crate) use self::frame::TOPBAR_MENU_BUTTON_WIDTH_PX;
 pub(crate) use self::frame_mounts::MountStyles;
 pub(crate) use self::git_diff::GitDiffStyles;
+pub(crate) use self::preview_styles::PreviewStyles;
 pub(crate) use self::settings_styles::SettingsStyles;
 
 use kpui::kernel::RegisterError;
@@ -37,6 +39,7 @@ pub(crate) struct ShellStyles {
     pub(crate) editor: EditorStyles,
     pub(crate) controls: ControlStyles,
     pub(crate) git_diff: GitDiffStyles,
+    pub(crate) preview: PreviewStyles,
     pub(crate) settings: SettingsStyles,
     pub(crate) project_badges: [ProjectBadgeStyles; 8],
 }
@@ -212,6 +215,7 @@ pub(crate) fn register(
         editor: editor::register(setup, colors)?,
         controls: controls::register(setup, colors)?,
         git_diff: git_diff::register(setup, colors)?,
+        preview: preview_styles::register(setup, colors)?,
         settings: settings_styles::register(setup, colors)?,
         project_badges: controls::register_project_badges(setup, colors)?,
     })

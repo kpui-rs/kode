@@ -390,6 +390,44 @@ mod tests {
     }
 
     #[test]
+    fn markdown_bold_inline_code_emits_sorted_non_overlapping_spans() {
+        let samples = [
+            "1. **第一战役 (`Wave 0` 准备阶段)**",
+            "> 3. **第二战役（`Wave 15 ~ Wave 18`，`M4`，含三轮）**",
+            "在大规模并行派发 `Wave 1..Wave 19`（`WP-01..WP-32`）前",
+        ];
+        for line in samples {
+            let mut state = LexerState::INITIAL;
+            let spans = super::super::syntax_line("00-IMPLEMENTATION-PLAN.md", line, &mut state)
+                .unwrap_or_else(|error| panic!("markdown spans failed: {error}"));
+            let mut prev_end = 0_u32;
+            for span in &spans {
+                assert!(
+                    span.start_byte >= prev_end && span.end_byte > span.start_byte,
+                    "overlapping or unsorted spans in {line:?}: {spans:?}"
+                );
+                assert!(span.end_byte as usize <= line.len());
+                prev_end = span.end_byte;
+            }
+            let bounds = kpui::types::text_span::compute_grapheme_boundaries(line);
+            let mapped: Vec<kpui::prelude::TextPaintSpan> = spans
+                .iter()
+                .map(|s| {
+                    kpui::prelude::TextPaintSpan::new(
+                        s.start_byte,
+                        s.end_byte,
+                        kpui::prelude::StyleId(1),
+                    )
+                })
+                .collect();
+            assert!(
+                kpui::prelude::validate_text_paint_spans(line, &mapped, &bounds).is_ok(),
+                "invalid TextPaintSpan boundaries for {line:?}: {spans:?}"
+            );
+        }
+    }
+
+    #[test]
     fn syntax_styles_respect_italic_toggle_and_map_annotations_to_body() {
         use crate::workbench_app::chrome::text::SyntaxStyles;
         use kpui::prelude::StyleId;

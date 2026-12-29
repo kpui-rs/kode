@@ -779,7 +779,7 @@ function Expand-ToTreeFile {
             }
         }
         if ($null -ne $dir) {
-            Click-Element -Hwnd $Hwnd -Element $dir -Double
+            Click-Element -Hwnd $Hwnd -Element $dir
             Start-Sleep -Milliseconds 180
         } else {
             Start-Sleep -Milliseconds 90

@@ -241,7 +241,15 @@ pub(crate) fn emit_code_with_overlays(
         },
     );
     let surface_h = (editor_row_budget(context) as f32 * context.editor_font_tier.row_height_px.max(12.0)).max(0.0);
-    emit_column_ruler(writer, context, node, surface_h, context.view.editor_scroll_col, cell_w);
+    emit_column_ruler(
+        writer,
+        context,
+        node,
+        surface_h,
+        context.view.editor_scroll_col,
+        cell_w,
+        overlay.split_width_px.unwrap_or(0.0),
+    );
     emit_editor_chrome_strips(writer, context, node);
     emit_editor_overlays_after_strips(writer, context, node, overlay);
     writer.end();

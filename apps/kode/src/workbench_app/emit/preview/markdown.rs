@@ -38,30 +38,36 @@ pub(crate) fn emit_markdown(
         props.total_height_px,
         props.toc.len()
     );
-    writer.container(node, context.styles.shell.dock.body, |writer| {
-        writer.text_styled(node.child(1), context.styles.text.dim, &summary);
-        let col = node.child(2);
-        writer.container(col, context.styles.shell.dock.body, |writer| {
-            // Window visible blocks around `scroll_y` so 1,000+ line docs stay silky smooth.
-            let view_top = (props.scroll_y - 120.0).max(0.0);
-            let view_bottom = props.scroll_y + 1_200.0;
-            for (idx, block) in props.blocks.iter().enumerate() {
-                let block_y = block_y_offset(block);
-                if block_y < view_top || block_y > view_bottom {
-                    continue;
+    let preview_styles = &context.styles.shell.preview;
+    writer.container(node, preview_styles.surface, |writer| {
+        writer.container(node.child(1), preview_styles.summary_bar, |writer| {
+            writer.text_styled(node.child(1).child(1), context.styles.text.dim, &summary);
+        });
+        let body_row = node.child(4);
+        writer.container(body_row, preview_styles.body_row, |writer| {
+            let col = node.child(2);
+            writer.container(col, preview_styles.stream, |writer| {
+                // Window visible blocks around `scroll_y` so 1,000+ line docs stay silky smooth.
+                let view_top = (props.scroll_y - 120.0).max(0.0);
+                let view_bottom = props.scroll_y + 1_200.0;
+                for (idx, block) in props.blocks.iter().enumerate() {
+                    let block_y = block_y_offset(block);
+                    if block_y < view_top || block_y > view_bottom {
+                        continue;
+                    }
+                    emit_block(
+                        writer,
+                        context,
+                        col.child(10 + idx as u64),
+                        block,
+                        props.copy_feedback_active,
+                    );
                 }
-                emit_block(
-                    writer,
-                    context,
-                    col.child(10 + idx as u64),
-                    block,
-                    props.copy_feedback_active,
-                );
+            });
+            if props.toc_expanded && !props.toc.is_empty() {
+                emit_toc_rail(writer, context, node.child(3), props.toc);
             }
         });
-        if props.toc_expanded && !props.toc.is_empty() {
-            emit_toc_rail(writer, context, node.child(3), props.toc);
-        }
     });
 }
 
@@ -72,19 +78,20 @@ fn emit_block(
     block: &RichMarkdownBlock,
     copy_active: bool,
 ) {
+    let preview_styles = &context.styles.shell.preview;
     match block {
         RichMarkdownBlock::Heading { level, text, .. } => {
             let clean = strip_inline_md(text);
             let (style, label) = match level {
-                1 => (context.styles.text.heading, format!("▌ {clean}")),
-                2 => (context.styles.text.title, clean),
-                _ => (context.styles.text.accent, format!("· {clean}")),
+                1 => (preview_styles.heading1, format!("▌ {clean}")),
+                2 => (preview_styles.heading2, clean),
+                _ => (preview_styles.heading3, format!("· {clean}")),
             };
             writer.text_styled(node, style, &label);
         }
         RichMarkdownBlock::Paragraph { text, .. } => {
             let clean = strip_inline_md(text);
-            writer.text_styled(node, context.styles.text.body, &clean);
+            writer.text_styled(node, preview_styles.paragraph, &clean);
         }
         RichMarkdownBlock::ListItem {
             ordered,
@@ -93,14 +100,15 @@ fn emit_block(
             ..
         } => emit_list_item(writer, context, node, *ordered, text, *task),
         RichMarkdownBlock::Blockquote { text, .. } => {
-            let label = format!("│ {}", strip_inline_md(text));
-            writer.text_styled(node, context.styles.text.muted, &label);
+            let clean = strip_inline_md(text);
+            writer.container(node, preview_styles.blockquote_box, |writer| {
+                writer.text_styled(node.child(1), preview_styles.blockquote_text, &clean);
+            });
         }
         RichMarkdownBlock::CodeBlock { language, code, .. } => {
-            // Use FitContent height (`dock.commit_footer`) so cards never expand into empty voids.
-            writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
+            writer.container(node, preview_styles.code_card, |writer| {
                 let header = node.child(1);
-                writer.container(header, context.styles.shell.frame.fit_row, |writer| {
+                writer.container(header, preview_styles.code_header, |writer| {
                     let lang_label = if language.is_empty() {
                         "text"
                     } else {
@@ -117,13 +125,15 @@ fn emit_block(
                         command_action(context, Command::Noop),
                     );
                 });
-                emit_highlighted_code_block(
-                    writer,
-                    node.child(2),
-                    language,
-                    code,
-                    &context.styles.syntax,
-                );
+                writer.container(node.child(2), preview_styles.code_body, |writer| {
+                    emit_highlighted_code_block(
+                        writer,
+                        node.child(2),
+                        language,
+                        code,
+                        &context.styles.syntax,
+                    );
+                });
             });
         }
         RichMarkdownBlock::Table { headers, rows, .. } => {
@@ -221,7 +231,7 @@ fn emit_list_item(
         None => "•",
     };
     let label = format!("  {marker} {clean}");
-    writer.text_styled(node, context.styles.text.body, &label);
+    writer.text_styled(node, context.styles.shell.preview.paragraph, &label);
 }
 
 /// Emits a compact Markdown table with padded column alignment and subtle divider rule.
@@ -260,7 +270,7 @@ fn emit_aligned_table(
             .collect::<Vec<_>>()
             .join(" │ ")
     };
-    writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
+    writer.container(node, context.styles.shell.preview.table_card, |writer| {
         if !clean_headers.is_empty() {
             writer.text_styled(
                 node.child(1),
@@ -390,7 +400,7 @@ fn emit_toc_rail(
     node: NodeKey,
     toc: &[TocItem],
 ) {
-    writer.container(node, context.styles.shell.dock.body, |writer| {
+    writer.container(node, context.styles.shell.preview.toc_rail, |writer| {
         let toc_title = crate::workbench_app::i18n::tr("editor-preview-toc");
         writer.text_styled(node.child(1), context.styles.text.title, &toc_title);
         for (idx, item) in toc.iter().take(64).enumerate() {
@@ -418,62 +428,4 @@ fn block_y_offset(block: &RichMarkdownBlock) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::clean_list_item_text;
-
-    #[test]
-    fn cleans_redundant_list_and_task_markers() {
-        assert_eq!(clean_list_item_text("- [x] done item", true), "done item");
-        assert_eq!(clean_list_item_text("- [ ] todo item", true), "todo item");
-        assert_eq!(
-            clean_list_item_text("* [X] upper check", true),
-            "upper check"
-        );
-        assert_eq!(clean_list_item_text("[ ] bare task", true), "bare task");
-        assert_eq!(
-            clean_list_item_text("- **bold** bullet", false),
-            "bold bullet"
-        );
-        assert_eq!(
-            clean_list_item_text("1. ordered item", false),
-            "ordered item"
-        );
-        assert_eq!(clean_list_item_text("-", false), "");
-    }
-
-    #[test]
-    fn strips_nested_badges_images_and_links() {
-        assert_eq!(
-            super::strip_inline_md("[![License](https://img.shields.io/a)](https://example.com)"),
-            "[License]"
-        );
-        assert_eq!(
-            super::strip_inline_md("See [Docs](https://example.com/docs) and ![Logo](logo.png)"),
-            "See Docs and [Logo]"
-        );
-    }
-
-    #[test]
-    fn fenced_code_block_tokenizes_rust_with_multiple_syntax_spans() {
-        let mut state = kode_editor::LexerState::INITIAL;
-        let line = "pub fn demo(x: usize) -> usize { let y = 42; x + y }";
-        let spans = crate::workbench_app::syntax::syntax_line("fence.rs", line, &mut state)
-            .unwrap_or_else(|e| panic!("syntax_line failed: {e}"));
-        assert!(
-            spans.len() >= 4,
-            "expected multiple syntax spans, got {spans:?}"
-        );
-        let bounds = kpui::types::text_span::compute_grapheme_boundaries(line);
-        let mapped: Vec<kpui::prelude::TextPaintSpan> = spans
-            .iter()
-            .map(|s| {
-                kpui::prelude::TextPaintSpan::new(
-                    s.start_byte,
-                    s.end_byte,
-                    kpui::prelude::StyleId(1),
-                )
-            })
-            .collect();
-        assert!(kpui::prelude::validate_text_paint_spans(line, &mapped, &bounds).is_ok());
-    }
-}
+mod tests;

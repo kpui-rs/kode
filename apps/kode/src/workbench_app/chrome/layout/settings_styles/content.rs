@@ -136,7 +136,7 @@ fn highlighted_row_style(
                     AlignItems::Center,
                 )
                 .with_justify_content(JustifyContent::SpaceBetween)
-                .with_gap(PANEL_INSET)
+                .with_gap(sp.s16())
                 .with_overflow(OverflowAxes::all(Overflow::Clip)),
             )
             .with_paint(
@@ -167,7 +167,7 @@ fn register_row_containers(
             AlignItems::Center,
         )
         .with_justify_content(JustifyContent::SpaceBetween)
-        .with_gap(PANEL_INSET)
+        .with_gap(sp.s16())
         .with_overflow(clip),
         Color::TRANSPARENT,
         colors.text_body,
@@ -178,7 +178,7 @@ fn register_row_containers(
         column(
             grow_min_zero(),
             Sizing::FitContent,
-            no_padding(),
+            Edges::new(Px(0.0), sp.s16(), Px(0.0), Px(0.0)),
             AlignItems::Stretch,
         )
         .with_gap(TIGHT_GAP)

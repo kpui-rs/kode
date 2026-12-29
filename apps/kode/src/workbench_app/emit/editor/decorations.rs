@@ -206,6 +206,9 @@ pub(crate) fn emit_row_indent_guides(
 }
 
 /// Emits the subtle 1px 80-column vertical ruler hairline across the editor surface (`TX-09`).
+///
+/// Clips the ruler against `max_width_px` (when positive, e.g. split editor panes) so the
+/// hairline never extends past the pane edge into the scrollbar or adjacent preview column.
 pub(crate) fn emit_column_ruler(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -213,6 +216,7 @@ pub(crate) fn emit_column_ruler(
     surface_height_px: f32,
     scroll_col: usize,
     cell_width_px: f32,
+    max_width_px: f32,
 ) {
     if !context.view.has_active_document
         || context.view.editor_error.is_some()
@@ -230,7 +234,7 @@ pub(crate) fn emit_column_ruler(
         .enumerate()
     {
         let x = origin_x + offset - scroll_px;
-        if x <= origin_x {
+        if x <= origin_x || (max_width_px > 0.0 && x >= max_width_px - 14.0) {
             continue;
         }
         writer.begin_container(

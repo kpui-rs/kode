@@ -293,12 +293,21 @@ mod tests {
     fn markdown_preview_heading_uses_theme_heading_token() {
         let source = include_str!("emit/preview/markdown.rs");
         assert!(
-            source.contains("styles.text.heading"),
-            "Markdown H1 must use the theme-derived heading style"
+            source.contains("preview_styles.heading1"),
+            "Markdown H1 must use the theme-derived wrapping heading style"
         );
         assert!(
             !source.contains("styles.text.white"),
             "Markdown H1 must never reuse the literal on-accent white style"
+        );
+        let styles_src = include_str!("chrome/layout/preview_styles.rs");
+        assert!(
+            styles_src.contains("heading1: wrapped_text(setup, colors.text_body"),
+            "preview_styles::heading1 must derive from colors.text_body"
+        );
+        assert!(
+            !styles_src.contains("Color::WHITE"),
+            "preview_styles must never hardcode literal white"
         );
     }
 

@@ -21,7 +21,7 @@ pub(crate) fn emit(
     snapshot: &PreviewSnapshot,
 ) {
     let node = key("kode/preview/surface");
-    writer.container(node, context.styles.shell.dock.body, |writer| {
+    writer.container(node, context.styles.shell.preview.surface, |writer| {
         emit_header(writer, context, node.child(1), context.view.preview_label);
         emit_body(writer, context, node.child(2), snapshot);
     });
@@ -65,7 +65,7 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, body: NodeKey
 
 /// Emits the compact preview header showing format label and an explicit return-to-source button.
 fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey, label: &str) {
-    writer.container(node, context.styles.shell.dock.header, |writer| {
+    writer.container(node, context.styles.shell.preview.header, |writer| {
         writer.container(
             node.child(1),
             context.styles.shell.frame.topbar_group,
