@@ -332,6 +332,55 @@ pub(crate) fn handle_editor_line_edge(state: &mut WorkbenchState, edge: LineEdge
     true
 }
 
+/// Target edge and selection mode for document-boundary (`Ctrl+Home`/`Ctrl+End`) navigation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DocEdgeMove {
+    Start,
+    End,
+    ExtendStart,
+    ExtendEnd,
+}
+
+/// Jumps or extends selection to BOF (`offset 0`) or EOF (`buffer.len()`), collapsing multi-cursor.
+///
+/// Uses `place_cursor_at_byte` to unfold target regions and preserve the primary anchor when
+/// extending, then recomputes visual-row scroll when soft wrap is enabled.
+pub(crate) fn handle_editor_doc_edge(state: &mut WorkbenchState, edge: DocEdgeMove) -> bool {
+    let (to_end, extend) = match edge {
+        DocEdgeMove::Start => (false, false),
+        DocEdgeMove::End => (true, false),
+        DocEdgeMove::ExtendStart => (false, true),
+        DocEdgeMove::ExtendEnd => (true, true),
+    };
+    if has_multi_cursors(state) {
+        let proj = state
+            .controller
+            .try_borrow_mut()
+            .ok()
+            .map(|mut c| c.collapse_multicursor_mc().into_tuple());
+        if let Some(proj) = proj {
+            sync_mc_projection(state, proj);
+        }
+    }
+    let wrap_cols = active_wrap_columns(state);
+    let tab_width = active_tab_width(state);
+    let Ok(mut c) = state.controller.try_borrow_mut() else {
+        return false;
+    };
+    let target = if to_end {
+        c.active_tab().map_or(0, |tab| tab.buffer().len())
+    } else {
+        0
+    };
+    c.place_cursor_at_byte(target, extend);
+    if wrap_cols.is_some() {
+        c.set_active_cursor_offset_for_wrap(target, None, wrap_cols, tab_width);
+        c.lock_active_scroll_col_for_wrap();
+    }
+    state.shell.editor_scroll_line = c.active_view_state().scroll_line;
+    true
+}
+
 /// Triggers silent file-backed auto-save when the window loses focus and `files.autoSave` is on.
 pub(crate) fn handle_focus_lost_auto_save(state: &mut WorkbenchState) {
     if !state.shell.settings.auto_save {

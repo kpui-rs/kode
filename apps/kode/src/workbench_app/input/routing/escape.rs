@@ -105,3 +105,137 @@ fn unwind_multicursor_or_panel_focus(state: &mut WorkbenchState) -> bool {
     }
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::fs;
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use kpui::platform::PlatformEvent;
+    use kpui::prelude::WindowId;
+
+    use super::super::super::{MOD_CONTROL, VK_ESCAPE, handle_platform_event};
+    use crate::workbench_app::KodeWorkbench;
+    use crate::workbench_app::messages::WorkbenchState;
+    use crate::workbench_app::quick_open::QuickOpenMode;
+    use crate::workbench_app::shell_state::ActiveInput;
+
+    static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(1);
+    const VK_F: u32 = 0x46;
+
+    fn new_state(label: &str) -> (WorkbenchState, std::path::PathBuf) {
+        let seq = NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "kode-lifo-esc-{label}-{}-{seq}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap_or_else(|e| panic!("write: {e}"));
+        let mut controller = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+        controller
+            .open_file("main.rs")
+            .unwrap_or_else(|e| panic!("open: {e}"));
+        let mut state = WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::INVALID);
+        state.shell.viewport_width = 1280.0;
+        state.shell.viewport_height = 820.0;
+        state.shell.active_input = ActiveInput::Editor;
+        (state, dir)
+    }
+
+    fn key_down(vk: u32, mods: u16) -> PlatformEvent {
+        PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: vk,
+            pressed: true,
+            modifiers: mods,
+        }
+    }
+
+    #[test]
+    fn escape_unwinds_context_menu_and_modal_before_find_bar_and_restores_editor_focus() {
+        let (mut state, dir) = new_state("menu-modal-find");
+        // Open Find Bar via Ctrl+F.
+        assert!(handle_platform_event(&mut state, &key_down(VK_F, MOD_CONTROL)));
+        assert!(state.shell.w6.find_replace.open);
+        assert!(state.shell.w6.find_open);
+        assert_eq!(state.shell.active_input, ActiveInput::EditorFind);
+
+        // Step 1: Context Menu opened over Find Bar; Esc closes only the menu.
+        assert!(super::super::super::pointer_terminal::handle_editor_secondary_target(
+            &mut state,
+            super::super::super::editor::EditorPointerTarget::CodeLine {
+                line_number: 1,
+                byte_in_line: Some(0),
+                rel_x_px: None,
+                seg_idx: 0,
+            },
+            kpui::prelude::Point::new(kpui::prelude::Px(240.0), kpui::prelude::Px(200.0)),
+        ));
+        assert!(state.shell.w6.editor_context_menu.is_some());
+        assert!(state.shell.w6.find_replace.open);
+        assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
+        assert!(state.shell.w6.editor_context_menu.is_none());
+        assert!(state.shell.w6.find_replace.open);
+        assert!(state.shell.w6.find_open);
+
+        // Step 2: Settings modal opened over Find Bar; Esc closes only Settings.
+        crate::workbench_app::messages::settings_h3::settings_draft::open(&mut state);
+        assert!(state.shell.settings_open);
+        assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
+        assert!(!state.shell.settings_open);
+        assert!(state.shell.w6.find_replace.open);
+        assert!(state.shell.w6.find_open);
+
+        // Step 3: Final Esc closes Find Bar and returns focus cleanly to the Editor.
+        assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
+        assert!(!state.shell.w6.find_replace.open);
+        assert!(!state.shell.w6.find_open);
+        assert_eq!(state.shell.active_input, ActiveInput::Editor);
+        assert!(super::super::super::filter::editor_owns_input(&state));
+
+        // Same invariant holds for QuickOpen stacked on top of Find Bar.
+        assert!(handle_platform_event(&mut state, &key_down(VK_F, MOD_CONTROL)));
+        crate::workbench_app::messages::search_quick_open::open_quick_open(
+            &mut state,
+            QuickOpenMode::Files,
+        );
+        assert!(state.shell.w6.quick_open.open);
+        assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
+        assert!(!state.shell.w6.quick_open.open);
+        assert!(state.shell.w6.find_replace.open);
+        assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
+        assert!(!state.shell.w6.find_replace.open);
+        assert_eq!(state.shell.active_input, ActiveInput::Editor);
+        drop(state);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stacked_settings_context_menu_and_find_unwind_strictly_one_layer_per_escape() {
+        let (mut state, dir) = new_state("stacked-three");
+        assert!(handle_platform_event(&mut state, &key_down(VK_F, MOD_CONTROL)));
+        state.shell.w6.editor_context_menu = Some((120.0, 140.0));
+        state.shell.settings_open = true;
+
+        // Paint order places Settings above ContextMenu and Find Bar beneath both.
+        assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
+        assert!(!state.shell.settings_open);
+        assert!(state.shell.w6.editor_context_menu.is_some());
+        assert!(state.shell.w6.find_replace.open);
+
+        assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
+        assert!(state.shell.w6.editor_context_menu.is_none());
+        assert!(state.shell.w6.find_replace.open);
+
+        assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
+        assert!(!state.shell.w6.find_replace.open);
+        assert!(!state.shell.w6.find_open);
+        assert_eq!(state.shell.active_input, ActiveInput::Editor);
+        assert!(super::super::super::filter::editor_owns_input(&state));
+        drop(state);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
