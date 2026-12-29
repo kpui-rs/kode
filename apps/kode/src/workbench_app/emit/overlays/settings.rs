@@ -7,6 +7,7 @@ pub(crate) mod catalog_display;
 mod chrome;
 pub(crate) mod dropdown;
 mod font_family;
+pub(crate) mod keymap_labels;
 pub(crate) mod keymap_recorder_modal;
 pub(crate) mod keymap_reserved;
 mod numeric_field;
@@ -29,6 +30,8 @@ mod tests_idea;
 mod tests_k3;
 #[cfg(test)]
 mod tests_phase9_w3;
+#[cfg(test)]
+mod tests_w17_zh;
 #[cfg(test)]
 mod tests_wp_g3;
 #[cfg(test)]

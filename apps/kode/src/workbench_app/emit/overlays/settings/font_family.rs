@@ -48,7 +48,7 @@ pub(super) fn emit_font_family_row(
         },
         |writer| {
             let col = node.child(10);
-            writer.container(col, context.styles.shell.settings.grid_col, |writer| {
+            writer.container(col, context.styles.shell.settings.control_col, |writer| {
                 let current = if show_custom_input {
                     tr("common-settings-custom")
                 } else {
@@ -92,7 +92,18 @@ fn emit_custom_font_input(
     } else {
         shell_settings.settings_view().v5.font_config.family.as_str()
     };
+    let ui_px = shell_settings.settings_view().v5.ui_font_size;
+    let width_px = crate::workbench_app::chrome::tokens::ui_scale_metrics(ui_px).dropdown_width_px;
     writer.begin_container(field, field_style);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        width_px,
+        0.0,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W,
+    ) {
+        writer.set_layout_override(ov);
+    }
     writer.on_click(super::route(context, draft_actions::FOCUS_CUSTOM_FONT));
     writer.a11y(SemanticRole::TextBox, a11y_title);
     writer.text_styled(

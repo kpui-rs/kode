@@ -89,7 +89,7 @@ pub(super) fn breadcrumb(
                     context,
                     node.child(2).child(1),
                     KodeIcon::ArrowLeft,
-                    "Back",
+                    &tr("settings-history-back"),
                     nav.is_some_and(|n| n.cursor > 0),
                     actions::BACK,
                 );
@@ -98,7 +98,7 @@ pub(super) fn breadcrumb(
                     context,
                     node.child(2).child(2),
                     KodeIcon::ArrowRight,
-                    "Forward",
+                    &tr("settings-history-forward"),
                     nav.is_some_and(|n| n.cursor + 1 < n.history.len()),
                     actions::FORWARD,
                 );

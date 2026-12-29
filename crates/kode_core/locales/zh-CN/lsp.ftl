@@ -3,7 +3,7 @@
 
 lsp-mgr-title = 语言服务器
 lsp-mgr-enable-title = 启用语言服务器（LSP）
-lsp-mgr-enable-desc = 默认关闭以实现零开销秒开浏览；开启后按需启动语言服务器。
+lsp-mgr-enable-desc = 默认关闭以实现零开销秒开浏览；开启后按需启动语言服务器
 lsp-mgr-lightweight-note = 当前处于轻量浏览模式。语法高亮、代码折叠、大纲符号、括号匹配与搜索均可正常使用，且不会启动任何后台语言服务器进程。
 lsp-mgr-refresh = 刷新检测
 lsp-mgr-col-language = 语言
@@ -32,7 +32,7 @@ lsp-mgr-toggle-language = 启用 { $label } 语言服务器
 
 fmt-mgr-title = 代码格式化
 fmt-mgr-on-save-title = 保存时格式化
-fmt-mgr-on-save-desc = 保存文件前运行已配置的格式化工具（带超时保护，失败自动回退安全保存）。
+fmt-mgr-on-save-desc = 保存文件前运行已配置的格式化工具（带超时保护，失败自动回退安全保存）
 fmt-mgr-doc-action = 格式化文档
 fmt-mgr-doc-hint = 快捷键：Shift+Alt+F / Ctrl+Alt+L
 fmt-mgr-col-language = 语言

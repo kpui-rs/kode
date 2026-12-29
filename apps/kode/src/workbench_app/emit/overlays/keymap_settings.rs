@@ -229,7 +229,7 @@ pub(crate) fn extra_preset_bindings(
         .filter(|b| !CORE_PRESET_ACTION_IDS.contains(&b.action.as_str()))
         .enumerate()
         .filter_map(|(stable_idx, binding)| {
-            let label = humanize_action_id(&binding.action);
+            let label = super::settings::keymap_labels::localized_action_label(&binding.action);
             let chord = kode_core::keymap::format_chord(&binding.chord);
             let when_hint = binding
                 .when
@@ -251,36 +251,6 @@ pub(crate) fn extra_preset_bindings(
             }
         })
         .collect()
-}
-
-/// Converts dotted command IDs (`editor.gotoLine`) into readable titles (`Editor: Goto Line`).
-fn humanize_action_id(id: &str) -> String {
-    let mut parts = id.splitn(2, '.');
-    let scope = parts.next().unwrap_or(id);
-    let name = parts.next().unwrap_or("");
-    let title_word = |w: &str| {
-        let mut out = String::new();
-        for (i, ch) in w.chars().enumerate() {
-            if i == 0 {
-                for up in ch.to_uppercase() {
-                    out.push(up);
-                }
-            } else if ch.is_uppercase() {
-                out.push(' ');
-                out.push(ch);
-            } else if ch == '_' {
-                out.push(' ');
-            } else {
-                out.push(ch);
-            }
-        }
-        out
-    };
-    if name.is_empty() {
-        title_word(scope)
-    } else {
-        format!("{}: {}", title_word(scope), title_word(name))
-    }
 }
 
 /// Optional route hooks for the `Keys` settings page preset switcher and importers.
