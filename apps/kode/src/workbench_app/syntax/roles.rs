@@ -7,7 +7,8 @@
 //! - Function calls stay body-colored; only keyword-led declarations receive the function role.
 //! - Tree-sitter captures conflate calls/declarations and use uppercase heuristics for types and
 //!   constants, so those heuristic spans are dropped instead of coloring arbitrary identifiers.
-//! - Markdown headings use bold body ink and links use accent blue, never keyword pink.
+//! - Markdown headings use bold teal accent, links use accent blue, fenced/inline code use warm
+//!   string ink, bold/italic preserve their weight/slant, and quotes/lists/rules stay distinct.
 
 use kode_editor::{
     FastLexer, HighlightSpan, Language, LexerState, TOKEN_ATTRIBUTE, TOKEN_COMMENT, TOKEN_FUNCTION,
@@ -30,7 +31,6 @@ struct LineContext<'a> {
     language: Option<Language>,
     from_treesitter: bool,
     markdown_heading: bool,
-    markdown_link: bool,
     builtin_types: &'a [(usize, usize)],
 }
 
@@ -51,8 +51,7 @@ pub(super) fn role_spans(
     let context = LineContext {
         language,
         from_treesitter,
-        markdown_heading: markdown && trimmed.starts_with('#'),
-        markdown_link: markdown && trimmed.starts_with('['),
+        markdown_heading: markdown && from_treesitter && trimmed.starts_with('#'),
         builtin_types: &builtin_types,
     };
 
@@ -95,19 +94,15 @@ fn map_token(
 ) -> Option<SyntaxKind> {
     if context.language == Some(Language::Markdown) {
         return match token_kind {
+            TOKEN_FUNCTION => Some(SyntaxKind::MarkdownCode),
+            TOKEN_MARKDOWN_CODE | TOKEN_STRING => Some(SyntaxKind::String),
+            TOKEN_ATTRIBUTE => Some(SyntaxKind::Attribute),
+            TOKEN_KEYWORD if context.markdown_heading => Some(SyntaxKind::MarkdownCode),
+            TOKEN_KEYWORD => Some(SyntaxKind::Keyword),
             TOKEN_COMMENT => Some(SyntaxKind::Comment),
-            TOKEN_KEYWORD | TOKEN_MARKDOWN_CODE => {
-                if context.markdown_heading {
-                    Some(SyntaxKind::MarkdownCode)
-                } else if context.markdown_link {
-                    Some(SyntaxKind::Attribute)
-                } else {
-                    None
-                }
-            }
-            TOKEN_TAG | TOKEN_STRING if context.markdown_link => Some(SyntaxKind::Attribute),
-            TOKEN_STRING => Some(SyntaxKind::String),
+            TOKEN_TYPE => Some(SyntaxKind::Type),
             TOKEN_NUMBER => Some(SyntaxKind::Number),
+            TOKEN_TAG => Some(SyntaxKind::Tag),
             _ => None,
         };
     }
@@ -325,12 +320,48 @@ mod tests {
             link.iter().any(|span| span.kind == SyntaxKind::Attribute),
             "markdown link should map to accent link role: {link:?}"
         );
+        let mid_line = super::super::syntax_line(
+            "README.md",
+            "See [Docs](https://example.com) and `code` with **bold** and *italic*",
+            &mut state,
+        )
+        .unwrap_or_else(|error| panic!("mid-line spans failed: {error}"));
+        for expected in [
+            SyntaxKind::Attribute,
+            SyntaxKind::String,
+            SyntaxKind::Keyword,
+            SyntaxKind::Comment,
+        ] {
+            assert!(
+                mid_line.iter().any(|span| span.kind == expected),
+                "missing markdown role {expected:?} in {mid_line:?}"
+            );
+        }
         let fence = super::super::syntax_line("README.md", "```rust", &mut state)
             .unwrap_or_else(|error| panic!("fence spans failed: {error}"));
         assert!(
-            fence.iter().all(|span| span.kind == SyntaxKind::Body),
-            "fenced code delimiter must stay calm body ink: {fence:?}"
+            fence.iter().any(|span| span.kind == SyntaxKind::String),
+            "fenced code delimiter must highlight as code, not drop to body: {fence:?}"
         );
+        let fenced_comment =
+            super::super::syntax_line("README.md", "# bash comment inside fence", &mut state)
+                .unwrap_or_else(|error| panic!("fenced body spans failed: {error}"));
+        assert!(
+            fenced_comment
+                .iter()
+                .all(|span| span.kind == SyntaxKind::String),
+            "comment inside fenced code must stay code, not turn into heading: {fenced_comment:?}"
+        );
+        let _ = super::super::syntax_line("README.md", "```", &mut state);
+        let list_line = super::super::syntax_line("README.md", "- item one", &mut state)
+            .unwrap_or_else(|error| panic!("list spans failed: {error}"));
+        assert!(list_line.iter().any(|span| span.kind == SyntaxKind::Number));
+        let quote_line = super::super::syntax_line("README.md", "> quoted text", &mut state)
+            .unwrap_or_else(|error| panic!("quote spans failed: {error}"));
+        assert!(quote_line.iter().any(|span| span.kind == SyntaxKind::Type));
+        let hr_line = super::super::syntax_line("README.md", "---", &mut state)
+            .unwrap_or_else(|error| panic!("hr spans failed: {error}"));
+        assert!(hr_line.iter().any(|span| span.kind == SyntaxKind::Tag));
     }
 
     #[test]

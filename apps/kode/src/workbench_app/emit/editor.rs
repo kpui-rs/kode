@@ -109,13 +109,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                         .iter()
                         .find(|tab| tab.active && tab.markdown)
                         .and_then(|tab| {
-                            let stored = context
-                                .shell
-                                .w6
-                                .tabs_ui
-                                .preview_mode_for(tab.view_id.raw(), &tab.path)
-                                .unwrap_or(crate::workbench_app::tabs_state::PreviewMode::Split);
-                            let eff = stored.effective_for_width(context.viewport.width.0 - 300.0);
+                            let eff = tabs::effective_markdown_preview_mode(context, tab);
                             (eff == crate::workbench_app::tabs_state::PreviewMode::Split)
                                 .then_some(context.view.preview_snapshot.as_ref())
                                 .flatten()

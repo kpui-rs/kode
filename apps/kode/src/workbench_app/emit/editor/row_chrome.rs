@@ -43,7 +43,10 @@ pub(crate) struct FoldChevronArgs {
     pub(crate) toggle_route: Route<u64>,
 }
 
-/// Emits a `10.0px` vector SVG chevron icon inside a fixed `16px` pointer slot.
+/// Side length of the fold chevron SVG icon inside its `16px` pointer slot.
+pub(crate) const FOLD_CHEVRON_ICON_PX: f32 = 11.0;
+
+/// Emits a `11.0px` vector SVG chevron icon inside a fixed `16px` pointer slot.
 pub(crate) fn emit_fold_chevron_svg(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -67,6 +70,15 @@ pub(crate) fn emit_fold_chevron_svg(
     }
     writer.on_click(args.toggle_route.bind(packed));
     writer.icon_source(node.child(1), icon.source(), args.icon_style);
+    if let Ok(icon_ov) = kpui::prelude::LayoutOverride::new_checked(
+        FOLD_CHEVRON_ICON_PX,
+        FOLD_CHEVRON_ICON_PX,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W | kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(icon_ov);
+    }
     writer.end();
 }
 

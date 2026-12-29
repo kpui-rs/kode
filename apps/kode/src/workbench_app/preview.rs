@@ -13,9 +13,8 @@ use std::sync::Arc;
 
 use kode_preview::{
     CsvQueryView, CsvTableIndex, DecodedImage, FileHexSource, HexByteInspection, HexViewer,
-    ImageFormat, PagedHexCache, PreviewSyncAnchor, RichMarkdownBlock, RichMarkdownDoc,
-    SvgPrimitive, SvgValidation, TocItem, build_rich_markdown, decode_image, detect_csv_delimiter,
-    extract_svg_primitives, parse_markdown, validate_svg,
+    ImageFormat, PagedHexCache, RichMarkdownDoc, SvgPrimitive, SvgValidation, build_rich_markdown,
+    decode_image, detect_csv_delimiter, extract_svg_primitives, parse_markdown, validate_svg,
 };
 
 pub(crate) use self::state::{
@@ -32,12 +31,8 @@ pub(crate) const HEX_WINDOW_ROWS: usize = 48;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum PreviewSnapshot {
     Markdown {
-        block_count: usize,
-        blocks: Vec<RichMarkdownBlock>,
-        toc: Vec<TocItem>,
-        anchors: Vec<PreviewSyncAnchor>,
+        doc: Arc<RichMarkdownDoc>,
         scroll_y: f32,
-        total_height_px: f32,
         toc_expanded: bool,
         toc_pinned: bool,
         copy_feedback_active: bool,
@@ -76,7 +71,7 @@ pub(crate) enum PreviewSnapshot {
 #[derive(Debug)]
 enum PreviewContent {
     Markdown {
-        doc: Box<RichMarkdownDoc>,
+        doc: Arc<RichMarkdownDoc>,
     },
     Csv(CsvQueryView),
     Hex(std::sync::Mutex<PagedHexCache>),
@@ -128,6 +123,7 @@ impl PreviewRouter {
             viewport.zoom = 1.0;
             viewport.pan_px = (0.0, 0.0);
             viewport.pixel_grid = false;
+            self.handle.bump_content_gen();
         }
     }
 
@@ -135,10 +131,11 @@ impl PreviewRouter {
     pub(crate) fn open_markdown(&mut self, source: &str) -> Result<(), String> {
         let preview = parse_markdown(source).map_err(|e| preview_err("editor-err-md-preview-parse", e))?;
         let doc = build_rich_markdown(&preview);
-        self.handle.kind = ActivePreviewKind::Markdown; self.handle.bump_content_gen();
+        self.handle.kind = ActivePreviewKind::Markdown;
         self.handle.scroll_y = 0.0;
         self.handle.release_scroll_lock();
-        self.active = Some(PreviewContent::Markdown { doc: Box::new(doc) }); self.handle.bump_content_gen();
+        self.active = Some(PreviewContent::Markdown { doc: Arc::new(doc) });
+        self.handle.bump_content_gen();
         Ok(())
     }
 
@@ -323,34 +320,24 @@ impl PreviewRouter {
 
     /// Routes a vertical wheel step to the active preview kind (Markdown, CSV, Hex, or Image).
     pub(crate) fn scroll_vertical(&mut self, delta_lines: i64) -> bool {
-        match self.active.as_mut() {
+        let changed = match self.active.as_mut() {
             Some(PreviewContent::Markdown { doc }) => {
                 let before = self.handle.scroll_y;
-                let max_y = (doc.total_height_px - 240.0).max(0.0);
-                self.handle.scroll_y = (before + delta_lines as f32 * 24.0).clamp(0.0, max_y);
+                self.handle.scroll_y = (before + delta_lines as f32 * 24.0)
+                    .clamp(0.0, (doc.total_height_px - 240.0).max(0.0));
                 (self.handle.scroll_y - before).abs() > 0.01
             }
             Some(PreviewContent::Csv(view)) => {
                 let before = self.handle.csv_row_offset;
                 let max_row = view.visible_row_count().saturating_sub(1);
-                let next = if delta_lines >= 0 {
-                    before.saturating_add(delta_lines as u64).min(max_row)
-                } else {
-                    before.saturating_sub(delta_lines.unsigned_abs())
-                };
+                let next = if delta_lines >= 0 { before.saturating_add(delta_lines as u64).min(max_row) } else { before.saturating_sub(delta_lines.unsigned_abs()) };
                 self.handle.csv_row_offset = next;
                 next != before
             }
             Some(PreviewContent::Hex(cache_lock)) => {
                 let len = cache_lock.get_mut().unwrap_or_else(|e| e.into_inner()).len();
-                let before = self.handle.hex_byte_offset;
-                let max_off = len.saturating_sub(16);
-                let step = delta_lines.unsigned_abs().saturating_mul(16);
-                let next = if delta_lines >= 0 {
-                    before.saturating_add(step).min(max_off)
-                } else {
-                    before.saturating_sub(step)
-                };
+                let (before, step) = (self.handle.hex_byte_offset, delta_lines.unsigned_abs().saturating_mul(16));
+                let next = if delta_lines >= 0 { before.saturating_add(step).min(len.saturating_sub(16)) } else { before.saturating_sub(step) };
                 self.handle.hex_byte_offset = next;
                 next != before
             }
@@ -360,7 +347,9 @@ impl PreviewRouter {
                 (viewport.pan_px.1 - before).abs() > 0.01
             }
             Some(PreviewContent::Error(_)) | None => false,
-        }
+        };
+        if changed { self.handle.bump_content_gen(); }
+        changed
     }
 
     /// Adjusts raster or SVG zoom factor, clamping strictly to `0.25x..=4.0x`.
@@ -370,6 +359,7 @@ impl PreviewRouter {
             self.active.as_mut()
         {
             viewport.set_zoom(zoom);
+            self.handle.bump_content_gen();
             return true;
         }
         false
@@ -385,22 +375,22 @@ impl PreviewRouter {
             let len = cache_lock.lock().unwrap_or_else(|e| e.into_inner()).len();
             self.handle.hex_byte_offset = target.min(len.saturating_sub(1));
             self.handle.hex_jump_input = input.to_owned();
+            self.handle.bump_content_gen();
             return true;
         }
         false
     }
 
-    /// Projects a snapshot for the active preview tab without hard 128/64/32 row caps.
+    /// Returns whether any preview payload is currently loaded without cloning it.
+    pub(crate) const fn has_snapshot(&self) -> bool { self.active.is_some() }
+
+    /// Projects a snapshot for the active preview tab without deep-cloning Markdown docs.
     pub(crate) fn snapshot(&self) -> Option<PreviewSnapshot> {
         let handle = &self.handle;
         match self.active.as_ref()? {
             PreviewContent::Markdown { doc } => Some(PreviewSnapshot::Markdown {
-                block_count: doc.blocks.len(),
-                blocks: doc.blocks.clone(),
-                toc: doc.toc.clone(),
-                anchors: doc.anchors.clone(),
+                doc: Arc::clone(doc),
                 scroll_y: handle.scroll_y,
-                total_height_px: doc.total_height_px,
                 toc_expanded: handle.toc_expanded,
                 toc_pinned: handle.toc_pinned,
                 copy_feedback_active: handle.copy_feedback_active,

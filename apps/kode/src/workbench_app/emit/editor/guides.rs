@@ -12,22 +12,23 @@
     reason = "Consumed by editor row guides and live overlay tests"
 )]
 pub(crate) const DEFAULT_RULER_COLUMN: usize = 80;
-/// Base gutter width fitting 4-digit line numbers + 16px fold slot + 7px Git bar + 4px inset.
+/// Base gutter width fallback when `cell_width_px` is invalid or non-positive.
 pub(crate) const GUTTER_BASE_WIDTH_PX: f32 = 61.0;
+/// Fixed horizontal space reserved for fold chevron (`16px`), Git bar (`7px`), and inset (`12px`).
+pub(crate) const GUTTER_CHROME_WIDTH_PX: f32 = 16.0 + 7.0 + 12.0;
 
 /// Returns the line-number gutter width for `total_lines` and the measured cell width.
 ///
-/// The width changes only when the decimal digit count crosses a bucket boundary
-/// (>= 5 digits), so ordinary scrolling and caret movement never make the gutter
-/// jitter horizontally; it stays constant for the whole document.
+/// Scales dynamically with `cell_width_px` for every digit bucket (minimum 3 digits) so larger
+/// code fonts (`16px`–`24px`) never crowd or clip line numbers, while staying constant during
+/// ordinary scrolling and caret movement within the same digit bucket.
 #[must_use]
 pub(crate) fn gutter_width_px(total_lines: u64, cell_width_px: f32) -> f32 {
     if !cell_width_px.is_finite() || cell_width_px <= 0.0 {
         return GUTTER_BASE_WIDTH_PX;
     }
-    let digits = decimal_digits(total_lines.max(1));
-    let extra_digits = digits.saturating_sub(4) as f32;
-    (GUTTER_BASE_WIDTH_PX + extra_digits * cell_width_px).round()
+    let digits = decimal_digits(total_lines.max(1)).max(3) as f32;
+    (digits * cell_width_px + GUTTER_CHROME_WIDTH_PX).round()
 }
 
 fn decimal_digits(mut value: u64) -> usize {
@@ -114,13 +115,15 @@ mod tests {
 
     #[test]
     fn gutter_width_only_changes_on_digit_bucket_crossing() {
-        // Stable within the four-digit bucket regardless of scroll/caret position.
-        assert_eq!(gutter_width_px(1, 8.0), GUTTER_BASE_WIDTH_PX);
-        assert_eq!(gutter_width_px(9_999, 8.0), GUTTER_BASE_WIDTH_PX);
-        // 10_000 crosses into five digits and widens by exactly one cell.
-        assert_eq!(gutter_width_px(10_000, 8.0), GUTTER_BASE_WIDTH_PX + 8.0);
-        assert_eq!(gutter_width_px(99_999, 8.0), GUTTER_BASE_WIDTH_PX + 8.0);
-        assert_eq!(gutter_width_px(100_000, 8.0), GUTTER_BASE_WIDTH_PX + 16.0);
+        // Stable within the 3-digit bucket and scales with cell_width_px across all font sizes.
+        assert_eq!(gutter_width_px(1, 8.0), 3.0 * 8.0 + GUTTER_CHROME_WIDTH_PX);
+        assert_eq!(gutter_width_px(999, 8.0), 3.0 * 8.0 + GUTTER_CHROME_WIDTH_PX);
+        assert_eq!(gutter_width_px(1_000, 8.0), 4.0 * 8.0 + GUTTER_CHROME_WIDTH_PX);
+        assert_eq!(gutter_width_px(9_999, 8.0), 4.0 * 8.0 + GUTTER_CHROME_WIDTH_PX);
+        assert_eq!(gutter_width_px(10_000, 8.0), 5.0 * 8.0 + GUTTER_CHROME_WIDTH_PX);
+        assert_eq!(gutter_width_px(100_000, 8.0), 6.0 * 8.0 + GUTTER_CHROME_WIDTH_PX);
+        // Large fonts (e.g. 24px -> ~14px cell) expand proportionally instead of clipping.
+        assert!(gutter_width_px(1_000, 14.0) > gutter_width_px(1_000, 8.0) + 20.0);
         // Invalid cell widths fall back to the base width instead of producing NaN.
         assert_eq!(gutter_width_px(10_000, f32::NAN), GUTTER_BASE_WIDTH_PX);
     }

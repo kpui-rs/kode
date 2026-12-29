@@ -93,6 +93,9 @@ pub struct RichMarkdownDoc {
     pub total_height_px: f32,
 }
 
+/// Maximum UTF-8 bytes per emitted Markdown text block so prefixes (`"│ "`, `"• "`) stay `<= 512 B`.
+const MAX_RICH_TEXT_CHUNK_BYTES: usize = 480;
+
 /// Builds a full [`RichMarkdownDoc`] from a parsed [`MarkdownPreview`] with zero row truncation.
 #[must_use]
 pub fn build_rich_markdown(preview: &MarkdownPreview) -> RichMarkdownDoc {
@@ -145,14 +148,16 @@ fn push_rich_block(
         MarkdownBlockKind::Table => push_table(block, start_line, y, blocks),
         MarkdownBlockKind::List { ordered } => {
             for line in block.lines() {
-                blocks.push(RichMarkdownBlock::ListItem {
-                    ordered: *ordered,
-                    text: line.text().to_owned(),
-                    task: line.task_state(),
-                    source_line: line.source_line(),
-                    y,
-                });
-                y += 24.0;
+                for chunk in split_utf8_chunks(line.text(), MAX_RICH_TEXT_CHUNK_BYTES) {
+                    blocks.push(RichMarkdownBlock::ListItem {
+                        ordered: *ordered,
+                        text: chunk.to_owned(),
+                        task: line.task_state(),
+                        source_line: line.source_line(),
+                        y,
+                    });
+                    y += 24.0;
+                }
             }
             y + 6.0
         }
@@ -163,13 +168,16 @@ fn push_rich_block(
                 .map(|l| l.text())
                 .collect::<Vec<_>>()
                 .join("\n");
-            let line_count = block.lines().len().max(1) as f32;
-            blocks.push(RichMarkdownBlock::Blockquote {
-                text,
-                source_line: start_line,
-                y,
-            });
-            y + 12.0 + line_count * 22.0
+            let chunks = split_utf8_chunks(&text, MAX_RICH_TEXT_CHUNK_BYTES);
+            let chunk_count = chunks.len().max(1) as f32;
+            for (idx, chunk) in chunks.into_iter().enumerate() {
+                blocks.push(RichMarkdownBlock::Blockquote {
+                    text: chunk.to_owned(),
+                    source_line: start_line,
+                    y: y + idx as f32 * 22.0,
+                });
+            }
+            y + 12.0 + chunk_count * 22.0
         }
         MarkdownBlockKind::Paragraph => {
             for line in block.lines() {
@@ -182,12 +190,14 @@ fn push_rich_block(
                     });
                     y += 180.0;
                 } else {
-                    blocks.push(RichMarkdownBlock::Paragraph {
-                        text: line.text().to_owned(),
-                        source_line: line.source_line(),
-                        y,
-                    });
-                    y += 24.0;
+                    for chunk in split_utf8_chunks(line.text(), MAX_RICH_TEXT_CHUNK_BYTES) {
+                        blocks.push(RichMarkdownBlock::Paragraph {
+                            text: chunk.to_owned(),
+                            source_line: line.source_line(),
+                            y,
+                        });
+                        y += 24.0;
+                    }
                 }
             }
             y + 8.0
@@ -339,4 +349,50 @@ fn parse_inline_image(line: &str) -> Option<(String, String)> {
     let (alt, after_alt) = rest.split_once("](")?;
     let src = after_alt.strip_suffix(')')?;
     Some((alt.to_owned(), src.to_owned()))
+}
+
+/// Splits UTF-8 text into bounded chunks preferring newline, punctuation, or word boundaries.
+fn split_utf8_chunks(text: &str, max_bytes: usize) -> Vec<&str> {
+    if text.len() <= max_bytes || max_bytes < 4 {
+        return vec![text];
+    }
+    let mut chunks = Vec::new();
+    let mut rest = text;
+    while rest.len() > max_bytes {
+        let mut limit = max_bytes;
+        while limit > 0 && !rest.is_char_boundary(limit) {
+            limit -= 1;
+        }
+        if limit == 0 {
+            let step = rest.chars().next().map_or(1, char::len_utf8);
+            chunks.push(&rest[..step]);
+            rest = &rest[step..];
+            continue;
+        }
+        let window = &rest[..limit];
+        let split_at = window
+            .rfind('\n')
+            .map(|idx| idx + 1)
+            .or_else(|| {
+                window
+                    .char_indices()
+                    .rev()
+                    .find(|&(_, ch)| {
+                        ch.is_whitespace()
+                            || matches!(ch, '。' | '；' | '，' | '、' | '：' | ';' | ',')
+                    })
+                    .map(|(idx, ch)| idx + ch.len_utf8())
+            })
+            .filter(|&idx| idx > 0)
+            .unwrap_or(limit);
+        let chunk = rest[..split_at].trim_end_matches('\n');
+        if !chunk.is_empty() {
+            chunks.push(chunk);
+        }
+        rest = rest[split_at..].trim_start_matches('\n');
+    }
+    if !rest.is_empty() {
+        chunks.push(rest);
+    }
+    chunks
 }

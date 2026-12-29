@@ -27,15 +27,23 @@ impl LspIntegration {
         self.lifecycle = lifecycle;
     }
 
-    /// Marks the integration as waiting for a missing server and keeps the detailed install hint.
+    /// Marks the integration as waiting for a missing server without raising a failure status.
+    ///
+    /// Missing servers (such as Markdown, TOML, or `.gitignore`) are expected states and must not
+    /// surface a red `Fault` indicator in the status bar; `missing_server_hint()` remains available
+    /// when a user explicitly invokes an LSP action or opens status details.
     pub(crate) fn note_missing(&mut self, language: &str) {
         self.language = Some(language.to_owned());
         self.lifecycle = LspLifecycleState::NotInstalled;
-        if self.enabled {
-            let detail = self
-                .missing_server_hint()
-                .unwrap_or_else(|| format!("No language server configured for {language}"));
-            self.status = LspServerStatus::Failed(detail);
+        if matches!(
+            self.status,
+            LspServerStatus::Failed(_) | LspServerStatus::Running(_)
+        ) {
+            self.status = if self.enabled {
+                LspServerStatus::Idle
+            } else {
+                LspServerStatus::Disabled
+            };
         }
         self.notify_wake();
     }
@@ -98,5 +106,27 @@ impl LspIntegration {
         }
         self.stop_external_server();
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn note_missing_keeps_not_installed_and_clears_failed_status() {
+        let mut lsp = LspIntegration::new().unwrap_or_else(|e| panic!("lsp init failed: {e}"));
+        lsp.set_enabled(true);
+        lsp.note_failure("rust", "boom");
+        assert!(matches!(lsp.server_status(), LspServerStatus::Failed(_)));
+
+        lsp.note_missing("markdown");
+        assert_eq!(lsp.lifecycle(), LspLifecycleState::NotInstalled);
+        assert!(
+            !matches!(lsp.server_status(), LspServerStatus::Failed(_)),
+            "missing server must never surface as Failed/Fault: {:?}",
+            lsp.server_status()
+        );
+        assert_eq!(*lsp.server_status(), LspServerStatus::Idle);
     }
 }

@@ -10,6 +10,7 @@ use super::state::{
 };
 use super::*;
 use crate::workbench_app::tabs_state::PreviewMode;
+use kode_preview::PreviewSyncAnchor;
 
 fn minimal_bmp_rgba(width: u32, height: u32) -> Vec<u8> {
     let stride = (width * 3).div_ceil(4) * 4;
@@ -69,18 +70,66 @@ fn preview_markdown_exceeds_128_rows_and_scrolls() {
     assert!(preview.retained_items() > 128);
     assert!(preview.scroll_vertical(20));
     match preview.snapshot() {
-        Some(PreviewSnapshot::Markdown {
-            block_count,
-            scroll_y,
-            toc,
-            ..
-        }) => {
-            assert!(block_count > 128);
+        Some(PreviewSnapshot::Markdown { doc, scroll_y, .. }) => {
+            assert!(doc.blocks.len() > 128);
             assert!(scroll_y > 0.0);
-            assert_eq!(toc.len(), 2);
+            assert_eq!(doc.toc.len(), 2);
         }
         other => panic!("expected markdown snapshot, got {other:?}"),
     }
+}
+
+#[test]
+fn preview_markdown_chunks_large_cjk_blockquote_and_bumps_gen_on_scroll() {
+    let cjk_sentence = "这是一段用于测试渲染预算和自动分块的中文引用文本内容，确保不会触发字符预算耗尽或冻结。";
+    let mut quote = String::new();
+    while quote.len() < 2_500 {
+        quote.push_str("> ");
+        quote.push_str(cjk_sentence);
+        quote.push('\n');
+    }
+    let mut src = format!("# Plan\n\n{quote}\n\n");
+    for i in 0..80 {
+        src.push_str(&format!("Paragraph {i}: {}\n\n", "alpha beta gamma ".repeat(10)));
+    }
+    let mut preview = PreviewRouter::default();
+    assert!(!preview.has_snapshot());
+    preview
+        .open_markdown(&src)
+        .unwrap_or_else(|e| panic!("large cjk md failed: {e}"));
+    assert!(preview.has_snapshot());
+
+    let gen_before = preview.content_gen();
+    let Some(PreviewSnapshot::Markdown { doc, .. }) = preview.snapshot() else {
+        panic!("expected markdown snapshot");
+    };
+    let mut saw_blockquote = false;
+    for block in &doc.blocks {
+        match block {
+            kode_preview::RichMarkdownBlock::Blockquote { text, .. } => {
+                saw_blockquote = true;
+                assert!(
+                    text.len() <= 512,
+                    "blockquote chunk exceeded 512 bytes: {}",
+                    text.len()
+                );
+            }
+            kode_preview::RichMarkdownBlock::Paragraph { text, .. } => {
+                assert!(
+                    text.len() <= 512,
+                    "paragraph chunk exceeded 512 bytes: {}",
+                    text.len()
+                );
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_blockquote, "expected at least one blockquote chunk");
+    assert!(preview.scroll_vertical(15));
+    assert!(
+        preview.content_gen() > gen_before,
+        "scroll_vertical must bump preview content_gen so D6 REGION_EDITOR re-emits"
+    );
 }
 
 #[test]
@@ -290,5 +339,118 @@ fn wp_h4_open_file_routed_opens_bmp_without_utf8_error() {
         slots.iter().any(|slot| slot.key == preview_tab),
         "expected synthetic preview tab for sample.bmp in tab bar"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn build_large_cjk_markdown() -> String {
+    let cjk = "这是一段超长的中文计划说明引用，用于验证分块渲染在任何字体和滚动位置都不会触发瞬态预算耗尽。";
+    let mut md = String::from("# Implementation Plan\n\n");
+    let mut quote = String::new();
+    while quote.len() < 2_500 {
+        quote.push_str("> ");
+        quote.push_str(cjk);
+        quote.push('\n');
+    }
+    md.push_str(&quote);
+    md.push_str("\n## Details\n\n");
+    for i in 0..80 {
+        md.push_str(&format!(
+            "Line {i} with [Docs](https://example.com) and `inline_code` and **bold** and *italic*.\n\n"
+        ));
+    }
+    md
+}
+
+fn assert_editor_text_slots_bounded(session: &crate::fixture::WorkbenchSession<kpui::prelude::HeadlessHost>, mode: PreviewMode) {
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.editor)
+        .unwrap_or_else(|| panic!("missing editor slots for {mode:?}"));
+    for slot in slots {
+        if kpui::prelude::SlotKind::from_raw(slot.kind) == Some(kpui::prelude::SlotKind::Text)
+            && let Some(text) = session.runtime.kernel().committed_text(session.scopes.editor, slot)
+        {
+            assert!(
+                text.len() <= 512,
+                "committed text slot exceeded 512 bytes in {mode:?}: {} bytes",
+                text.len()
+            );
+        }
+    }
+}
+
+#[test]
+fn k2_markdown_source_split_preview_scroll_zero_freeze_with_large_cjk_blockquote() {
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+    use std::num::NonZeroU32;
+
+    let dir = std::env::temp_dir().join(format!("kode_k2_md_modes_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(dir.join("00-IMPLEMENTATION-PLAN.md"), build_large_cjk_markdown())
+        .unwrap_or_else(|e| panic!("{e}"));
+
+    let host = HeadlessHost::new(Size::new(Px(1440.0), Px(900.0)));
+    let window = WindowId::new(1, NonZeroU32::new(1).unwrap_or(NonZeroU32::MIN));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        host,
+        &dir,
+        window,
+    )
+    .unwrap_or_else(|e| panic!("session init failed: {e}"));
+    let file_id = session
+        .runtime
+        .state()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0
+        .paths
+        .try_borrow_mut()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .intern("00-IMPLEMENTATION-PLAN.md");
+
+    session
+        .dispatch_message(WorkbenchMsg::OpenFile(file_id))
+        .unwrap_or_else(|e| panic!("OpenFile failed: {e}"));
+    let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+    assert!(
+        st.0.controller.borrow().has_preview_snapshot(),
+        "opening markdown file must immediately populate preview snapshot"
+    );
+
+    for mode in [PreviewMode::Source, PreviewMode::Split, PreviewMode::Preview] {
+        session
+            .dispatch_message(WorkbenchMsg::PreviewModeSet(mode))
+            .unwrap_or_else(|e| panic!("PreviewModeSet({mode:?}) failed: {e}"));
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        assert!(
+            st.0.shell.notice.is_none(),
+            "unexpected notice in mode {mode:?}: {:?}",
+            st.0.shell.notice
+        );
+        assert_editor_text_slots_bounded(&session, mode);
+    }
+
+    let preview_gen = |s: &crate::fixture::WorkbenchSession<HeadlessHost>| {
+        s.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.controller.borrow().editor_area_version().preview_gen
+    };
+    let gen_before = preview_gen(&session);
+    for _ in 0..8 {
+        let _ = session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.controller.borrow_mut().scroll_active_preview_vertical(4);
+    }
+    assert!(preview_gen(&session) > gen_before, "preview scrolling must advance preview_gen");
+    session
+        .dispatch_message(WorkbenchMsg::PreviewModeSet(PreviewMode::Source))
+        .unwrap_or_else(|e| panic!("switch back to Source failed: {e}"));
+    for _ in 0..8 {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        let _ = st.0.controller.borrow_mut().scroll_active_by_lines(3.0, 20);
+    }
+    session
+        .runtime
+        .rebuild_frame()
+        .unwrap_or_else(|e| panic!("final rebuild failed: {e}"));
     let _ = std::fs::remove_dir_all(&dir);
 }

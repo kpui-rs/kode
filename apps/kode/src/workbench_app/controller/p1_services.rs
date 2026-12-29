@@ -172,8 +172,8 @@ impl KodeWorkbench {
     }
 
     /// Returns whether a rich preview snapshot is currently mounted in the center card.
-    pub(crate) fn has_preview_snapshot(&self) -> bool {
-        self.preview.snapshot().is_some()
+    pub(crate) const fn has_preview_snapshot(&self) -> bool {
+        self.preview.has_snapshot()
     }
 
     /// Polls Explorer, Search, Terminal, and LSP diagnostics, returning whether redraw is needed.
