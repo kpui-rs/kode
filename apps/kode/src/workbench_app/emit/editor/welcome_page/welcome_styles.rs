@@ -42,8 +42,12 @@ pub(crate) const RECENT_ACTION_GAP_PX: f32 = tokens::TIGHT_GAP.0 * 2.0;
 pub(crate) const ACTION_ROW_H_PX: f32 = 30.0;
 /// Height of one compact single-line Recent project row.
 pub(crate) const RECENT_ROW_H_PX: f32 = 26.0;
-/// Approximate section heading height plus bottom spacing.
-const HEADING_BLOCK_H_PX: f32 = 38.0;
+/// Vertical gap applied between sibling children by `controls.project_text` (`WelcomeStyles::column`).
+const COLUMN_ITEM_GAP_PX: f32 = 2.0;
+/// Approximate section heading height plus bottom spacing (including `project_text` child gaps).
+const HEADING_BLOCK_H_PX: f32 = 24.0 + COLUMN_ITEM_GAP_PX + 12.0 + COLUMN_ITEM_GAP_PX;
+/// Extra vertical breathing room preventing sub-pixel font rounding from clipping the final row.
+const COLUMN_BOTTOM_SLACK_PX: f32 = 6.0;
 /// Number of real wired actions shown in the Start column.
 pub(crate) const START_ACTION_COUNT: usize = 3;
 
@@ -92,10 +96,19 @@ impl WelcomeMetrics {
         };
         let shown_recent = recent_visible_count(recent_count, recent_limit).max(1);
         let has_more = recent_has_overflow(recent_count, recent_limit);
-        let start_col_h = HEADING_BLOCK_H_PX + START_ACTION_COUNT as f32 * ACTION_ROW_H_PX;
+        let start_col_h = HEADING_BLOCK_H_PX
+            + START_ACTION_COUNT as f32 * ACTION_ROW_H_PX
+            + START_ACTION_COUNT.saturating_sub(1) as f32 * COLUMN_ITEM_GAP_PX
+            + COLUMN_BOTTOM_SLACK_PX;
         let recent_col_h = HEADING_BLOCK_H_PX
             + shown_recent as f32 * RECENT_ROW_H_PX
-            + if has_more { RECENT_ROW_H_PX + 4.0 } else { 0.0 };
+            + shown_recent.saturating_sub(1) as f32 * COLUMN_ITEM_GAP_PX
+            + if has_more {
+                COLUMN_ITEM_GAP_PX + 4.0 + COLUMN_ITEM_GAP_PX + RECENT_ROW_H_PX
+            } else {
+                0.0
+            }
+            + COLUMN_BOTTOM_SLACK_PX;
         let section_gap = 28.0;
         let columns_h = if two_column {
             start_col_h.max(recent_col_h)

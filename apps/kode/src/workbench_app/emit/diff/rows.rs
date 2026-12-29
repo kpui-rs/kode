@@ -167,6 +167,7 @@ fn emit_side_by_side(
         let base_id = row.id().raw();
         let band = row_hunk_band(&diff.rows, row_idx);
         let is_active_hunk_row = active_row == Some(row_idx);
+        let is_active_hunk_second_row = active_row.is_some_and(|first| row_idx == first + 1);
         emitted += match row {
             DiffViewRow::UnchangedFold {
                 fold_id,
@@ -194,7 +195,7 @@ fn emit_side_by_side(
                 diff,
                 parent,
                 base_id,
-                (band, is_active_hunk_row),
+                (band, is_active_hunk_row, is_active_hunk_second_row),
                 content,
                 *whitespace_ignored,
                 stream,
@@ -230,14 +231,14 @@ fn emit_sbs_content_row(
     diff: &DiffViewData,
     parent: NodeKey,
     base_id: u64,
-    gutter: (Option<(kode_git::ConnectorKind, usize, usize)>, bool),
+    gutter: (Option<(kode_git::ConnectorKind, usize, usize)>, bool, bool),
     content: &DiffRow,
     whitespace_ignored: bool,
     stream: StreamViewport,
     seg_skip: usize,
     remaining: usize,
 ) -> usize {
-    let (band, is_active_hunk_row) = gutter;
+    let (band, is_active_hunk_row, is_active_hunk_second_row) = gutter;
     let styles = &context.styles.shell.git_diff;
     let (left, right, left_bg, right_bg) = split_row_panes(styles, content, whitespace_ignored);
     let (left_hl, right_hl) = row_intraline_highlights(styles, content, whitespace_ignored);
@@ -245,7 +246,25 @@ fn emit_sbs_content_row(
     let (left_sel, right_sel) = sbs_select_lines(diff, content);
     let l_on = left_sel.is_some_and(|l| diff.selected_lines.contains(&l));
     let r_on = right_sel.is_some_and(|l| diff.selected_lines.contains(&l));
-    let actions = if is_active_hunk_row {
+    // Stack >> (revert) and << (stage) vertically across multi-row hunks so neither button
+    // crowds the other inside the narrow 24px Bezier connector gutter.
+    let stack_arrows =
+        diff.allows_revert && diff.allows_stage && band.is_some_and(|(_, _, len)| len >= 2);
+    let actions = if stack_arrows {
+        if is_active_hunk_row {
+            HunkGutterActions {
+                revert_right: Some(g3_action(context, G3Command::DiffRevertActiveHunk)),
+                stage_left: None,
+            }
+        } else if is_active_hunk_second_row && band.is_some_and(|(_, idx, _)| idx == 1) {
+            HunkGutterActions {
+                revert_right: None,
+                stage_left: Some(g3_action(context, G3Command::DiffStageActiveHunk)),
+            }
+        } else {
+            HunkGutterActions::default()
+        }
+    } else if is_active_hunk_row {
         HunkGutterActions {
             revert_right: diff.allows_revert.then(|| g3_action(context, G3Command::DiffRevertActiveHunk)),
             stage_left: diff.allows_stage.then(|| g3_action(context, G3Command::DiffStageActiveHunk)),

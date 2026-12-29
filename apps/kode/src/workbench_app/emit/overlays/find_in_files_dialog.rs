@@ -408,16 +408,34 @@ fn emit_dialog_footer(
     writer.text_styled(node.child(31), context.styles.text.dim, &status);
     spacer(writer, context, node.child(40));
     writer.container(node.child(41), context.styles.shell.frame.fit_row, |fw| {
+        let mut need_gap = false;
+        let emit_gap = |fw: &mut SlotWriter, gap_node: NodeKey| {
+            fw.begin_container(gap_node, context.styles.shell.frame.fit_row);
+            inputs::apply_fixed_w(fw, 0.0);
+            fw.end();
+        };
         if let Some(act) = actions.open_in_dock {
             emit_measured_btn(fw, node.child(32), controls, "common-find-open-dock", context.styles.text.body, act, false);
+            need_gap = true;
         }
         if let Some(act) = actions.open_in_editor_tab {
+            if need_gap {
+                emit_gap(fw, node.child(42));
+            }
             emit_measured_btn(fw, node.child(34), controls, "common-find-open-tab", context.styles.text.body, act, false);
+            need_gap = true;
         }
         if state.replace_mode {
+            if need_gap {
+                emit_gap(fw, node.child(43));
+            }
             emit_footer_replace_button(fw, context, node.child(36), can_replace, actions.replace_all);
+            need_gap = true;
         }
         if let Some(act) = actions.dismiss {
+            if need_gap {
+                emit_gap(fw, node.child(44));
+            }
             emit_measured_btn(fw, node.child(38), controls, "common-close", context.styles.text.muted, act, false);
         }
     });

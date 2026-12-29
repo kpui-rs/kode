@@ -128,7 +128,8 @@ fn emit_tab_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
                 (SemanticRole::Button, &overflow_lbl),
             );
         }
-        if let Some(active_tab) = context.view.tabs.iter().find(|tab| tab.active)
+        if context.view.diff.is_none()
+            && let Some(active_tab) = context.view.tabs.iter().find(|tab| tab.active)
             && active_tab.markdown
         {
             emit_markdown_preview_toggle(

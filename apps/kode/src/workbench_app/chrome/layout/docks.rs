@@ -331,7 +331,14 @@ fn register_content(
     )?;
     let commit_footer = container(
         setup,
-        column(grow(), Sizing::FitContent, padding(sp.s8().0), AlignItems::Stretch).with_gap(ICON_LABEL_GAP),
+        column(
+            grow_min_zero(),
+            Sizing::FitContent,
+            padding(sp.s8().0),
+            AlignItems::Stretch,
+        )
+        .with_gap(ICON_LABEL_GAP)
+        .with_overflow(OverflowAxes::all(Overflow::Clip)),
         colors.dock,
         colors.text_body,
         font_sm,

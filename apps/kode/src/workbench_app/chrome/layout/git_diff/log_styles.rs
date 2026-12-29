@@ -36,6 +36,8 @@ pub(super) struct LogStyleGroup {
     pub(super) refs_pane: StyleId,
     pub(super) center_pane: StyleId,
     pub(super) details_pane: StyleId,
+    pub(super) details_scroll: StyleId,
+    pub(super) details_footer: StyleId,
     pub(super) filter_bar: StyleId,
     pub(super) options_bar: StyleId,
     pub(super) row: StyleId,
@@ -78,14 +80,23 @@ pub(super) fn register_log_styles(
         grow_min_zero(),
         no_padding(),
         AlignItems::Stretch,
-    );
+    )
+    .with_overflow(OverflowAxes::all(Overflow::Clip));
+    let details_scroll = column(
+        grow(),
+        grow_min_zero(),
+        no_padding(),
+        AlignItems::Stretch,
+    )
+    .with_display(DisplayMode::Scroll)
+    .with_scroll_gutter(ScrollGutterPolicy::Overlay)
+    .with_overflow(OverflowAxes::all(Overflow::Clip));
+    let details_footer = pad_row(grow(), 23.0, 8.0, 8.0, 4.0)
+        .with_overflow(OverflowAxes::all(Overflow::Clip));
     let filter = pad_row(grow(), WINC_HEADER_H, 8.0, 10.0, 6.0);
     let options = pad_col(grow(), Sizing::FitContent, 8.0, 10.0, 4.0, false);
-    let meta = pad_col(grow(), Sizing::FitContent, 10.0, WINC_DETAILS_PAD, 5.0, false);
-    let files = pad_col(grow(), grow_min_zero(), 0.0, WINC_DETAILS_PAD, 1.0, false)
-        .with_display(DisplayMode::Scroll)
-        .with_scroll_gutter(ScrollGutterPolicy::Overlay)
-        .with_overflow(OverflowAxes::all(Overflow::Clip));
+    let meta = pad_col(grow(), Sizing::FitContent, 8.0, WINC_DETAILS_PAD, 4.0, false);
+    let files = pad_col(grow(), Sizing::FitContent, 0.0, WINC_DETAILS_PAD, 1.0, false);
     let root_l = row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch);
     Ok(LogStyleGroup {
         root: container(setup, root_l, colors.card, colors.text_body, fs.sm())?,
@@ -93,6 +104,8 @@ pub(super) fn register_log_styles(
         refs_pane: container(setup, refs, colors.card, colors.text_body, fs.sm())?,
         center_pane: container(setup, center, colors.card, colors.text_body, fs.sm())?,
         details_pane: container(setup, details, colors.card, colors.text_body, fs.sm())?,
+        details_scroll: container(setup, details_scroll, colors.card, colors.text_body, fs.sm())?,
+        details_footer: container(setup, details_footer, colors.card, colors.text_muted, FONT_STATUS)?,
         filter_bar: container(setup, filter, colors.card, colors.text_muted, FONT_STATUS)?,
         options_bar: card(
             setup,

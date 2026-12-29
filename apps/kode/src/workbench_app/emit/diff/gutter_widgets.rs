@@ -63,17 +63,27 @@ pub(super) fn build_checkbox_commands(
             },
         ]
     } else {
-        vec![VectorCommand::StrokePolyline {
-            points: vec![
-                Point::new(Px(x0), Px(y0)),
-                Point::new(Px(x1), Px(y0)),
-                Point::new(Px(x1), Px(y1)),
-                Point::new(Px(x0), Px(y1)),
-                Point::new(Px(x0), Px(y0)),
-            ],
-            stroke_width: Px(1.2),
-            color: border_color,
-        }]
+        // Four axis-aligned FillRect edges guarantee a closed 4-sided border with zero overdraw
+        // and never depend on rotated segment expansion for the bottom edge.
+        let t = 1.2_f32;
+        vec![
+            VectorCommand::FillRect {
+                rect: Rect::from_xywh(x0, y0, CHECKBOX_SIZE_PX, t),
+                color: border_color,
+            },
+            VectorCommand::FillRect {
+                rect: Rect::from_xywh(x0, y1 - t, CHECKBOX_SIZE_PX, t),
+                color: border_color,
+            },
+            VectorCommand::FillRect {
+                rect: Rect::from_xywh(x0, y0 + t, t, CHECKBOX_SIZE_PX - t * 2.0),
+                color: border_color,
+            },
+            VectorCommand::FillRect {
+                rect: Rect::from_xywh(x1 - t, y0 + t, t, CHECKBOX_SIZE_PX - t * 2.0),
+                color: border_color,
+            },
+        ]
     }
 }
 
@@ -113,6 +123,9 @@ pub(super) fn emit_checkbox_slot(
 }
 
 /// Builds crisp monochrome vector double-chevron commands (`>>` revert right or `<<` stage left).
+///
+/// Emits two closed `FillPolygon` chevrons so both directions stay symmetrical and sharp
+/// across GPU and CPU backends without rotated-line edge culling.
 #[must_use]
 pub(super) fn build_double_chevron_commands(
     revert_right: bool,
@@ -121,22 +134,29 @@ pub(super) fn build_double_chevron_commands(
     color: Color,
 ) -> Vec<VectorCommand> {
     let mid_y = height * 0.5;
-    let half_h = 3.0_f32;
+    let half_h = 3.2_f32;
     let tip_dx = 2.6_f32;
+    let thick = 1.35_f32;
     let cx = width * 0.5;
     let (x_first, x_second, dir) = if revert_right {
-        (cx - 2.6, cx + 1.4, 1.0_f32)
+        (cx - 2.9, cx + 1.1, 1.0_f32)
     } else {
-        (cx + 2.6, cx - 1.4, -1.0_f32)
+        (cx + 2.9, cx - 1.1, -1.0_f32)
     };
-    let chevron = |base_x: f32| VectorCommand::StrokePolyline {
-        points: vec![
-            Point::new(Px(base_x), Px(mid_y - half_h)),
-            Point::new(Px(base_x + dir * tip_dx), Px(mid_y)),
-            Point::new(Px(base_x), Px(mid_y + half_h)),
-        ],
-        stroke_width: Px(1.25),
-        color,
+    let chevron = |base_x: f32| {
+        let tip_x = base_x + dir * tip_dx;
+        let inner_tip_x = tip_x - dir * thick;
+        VectorCommand::FillPolygon {
+            points: vec![
+                Point::new(Px(base_x), Px(mid_y - half_h)),
+                Point::new(Px(tip_x), Px(mid_y)),
+                Point::new(Px(base_x), Px(mid_y + half_h)),
+                Point::new(Px(base_x - dir * thick * 0.6), Px(mid_y + half_h)),
+                Point::new(Px(inner_tip_x), Px(mid_y)),
+                Point::new(Px(base_x - dir * thick * 0.6), Px(mid_y - half_h)),
+            ],
+            color,
+        }
     };
     vec![chevron(x_first), chevron(x_second)]
 }

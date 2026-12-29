@@ -22,8 +22,8 @@ pub(crate) const LOG_RAIL_WIDTH_PX: f32 = 34.0;
 pub(crate) const LOG_BRANCHES_WIDTH_PX: f32 = 200.0;
 /// Changed-file row height inside commit details matching Winc `LOG_FILE_ROW`.
 pub(crate) const LOG_FILE_ROW_HEIGHT_PX: f32 = 26.0;
-/// Details bottom shortcut-hints footer height matching Winc `DETAILS_FOOTER`.
-pub(crate) const DETAILS_FOOTER_HEIGHT_PX: f32 = 30.0;
+/// Details bottom shortcut-hints footer height pinned cleanly above the bottom edge.
+pub(crate) const DETAILS_FOOTER_HEIGHT_PX: f32 = 24.0;
 
 pub(crate) use self::refs_pane::refs_row_count;
 

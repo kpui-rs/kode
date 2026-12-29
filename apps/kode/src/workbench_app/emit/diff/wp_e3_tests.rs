@@ -191,17 +191,37 @@ fn diff_vector_widgets_and_ruler_bucketing_avoid_truncation_and_unicode_checkbox
     use super::ribbons::{bucket_ruler_rects, layout_diff_ruler_marks};
     use kpui::types::{Color, VectorCommand};
 
-    // Vector checkbox emits filled rect + checkmark when checked, outline polyline when unchecked.
+    // Vector checkbox emits filled rect + checkmark when checked, 4 closed FillRect edges when unchecked.
     let checked = build_checkbox_commands(true, Color::WHITE, Color::WHITE, Color::WHITE);
     assert!(checked.iter().any(|c| matches!(c, VectorCommand::FillRect { .. })));
     assert!(checked.iter().any(|c| matches!(c, VectorCommand::StrokePolyline { .. })));
     let unchecked = build_checkbox_commands(false, Color::WHITE, Color::WHITE, Color::WHITE);
-    assert_eq!(unchecked.len(), 1);
-    assert!(matches!(unchecked[0], VectorCommand::StrokePolyline { .. }));
+    assert_eq!(unchecked.len(), 4);
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for cmd in &unchecked {
+        match cmd {
+            VectorCommand::FillRect { rect, .. } => {
+                min_x = min_x.min(rect.origin.x.0);
+                max_x = max_x.max(rect.origin.x.0 + rect.size.width.0);
+                min_y = min_y.min(rect.origin.y.0);
+                max_y = max_y.max(rect.origin.y.0 + rect.size.height.0);
+            }
+            other => panic!("expected axis-aligned FillRect edge, got {other:?}"),
+        }
+    }
+    assert!(min_x >= 0.0 && max_x <= 18.0 && min_y >= 0.0 && max_y <= 22.0);
+    assert!((max_x - min_x - 12.0).abs() < 0.01 && (max_y - min_y - 12.0).abs() < 0.01);
 
     // Interactive >> / << arrows, word-wrap glyph, and fold double-arrow all produce vector cmds.
-    assert_eq!(build_double_chevron_commands(true, 11.0, 18.0, Color::WHITE).len(), 2);
-    assert_eq!(build_double_chevron_commands(false, 11.0, 18.0, Color::WHITE).len(), 2);
+    let revert = build_double_chevron_commands(true, 11.0, 18.0, Color::WHITE);
+    let stage = build_double_chevron_commands(false, 11.0, 18.0, Color::WHITE);
+    assert_eq!(revert.len(), 2);
+    assert_eq!(stage.len(), 2);
+    assert!(revert.iter().all(|c| matches!(c, VectorCommand::FillPolygon { .. })));
+    assert!(stage.iter().all(|c| matches!(c, VectorCommand::FillPolygon { .. })));
     assert!(build_word_wrap_commands(Color::WHITE).len() >= 3);
     assert_eq!(build_fold_arrow_commands(Color::WHITE).len(), 3);
     assert_eq!(strip_fold_unicode_prefix("↕ 42 unchanged lines"), "42 unchanged lines");

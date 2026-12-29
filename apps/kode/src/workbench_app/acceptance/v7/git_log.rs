@@ -97,8 +97,13 @@ fn git_log_bottom_panel_renders_three_panes_and_eight_icon_rail() {
         "details pane must render Winc changed-files header"
     );
     assert!(
-        all_text.iter().any(|t| t == "Click") && all_text.iter().any(|t| t == "Open diff"),
-        "details pane must render Winc 30px shortcut footer"
+        all_text.iter().any(|t| t == "Click")
+            && all_text.iter().any(|t| t == "Diff")
+            && all_text.iter().any(|t| t == "R-Click")
+            && all_text.iter().any(|t| t == "Menu")
+            && all_text.iter().any(|t| t == "Tab")
+            && all_text.iter().any(|t| t == "Files"),
+        "details pane must render concise pinned 24px shortcut footer"
     );
 
     session

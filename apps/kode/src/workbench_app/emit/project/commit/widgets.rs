@@ -113,6 +113,8 @@ pub(crate) fn checkbox_border_color(colors: ThemeColors) -> Color {
 ///
 /// Uses live `ThemeColors` so checked, indeterminate, unchecked, and conflict states stay
 /// sharply distinguishable in both Dark and Light themes without Unicode box glyphs.
+/// Unchecked borders emit an even-odd hollow rounded-rectangle `FillPolygon` so all four
+/// sides lower to axis-aligned spans and never lose their bottom edge on rotated quad paths.
 #[must_use]
 pub(crate) fn checkbox_commands(state: StageCheckState, colors: ThemeColors) -> Vec<VectorCommand> {
     let fill_pts = rounded_rect_points(0.5, 0.5, 13.0, 13.0, CHECKBOX_RADIUS_PX, false);
@@ -161,11 +163,25 @@ pub(crate) fn checkbox_commands(state: StageCheckState, colors: ThemeColors) -> 
                 color: Color::WHITE,
             },
         ],
-        _ => vec![VectorCommand::StrokePolyline {
-            points: rounded_rect_points(1.0, 1.0, 12.0, 12.0, CHECKBOX_RADIUS_PX, true),
-            stroke_width: Px(1.2),
-            color: checkbox_border_color(colors),
-        }],
+        _ => {
+            let stroke = 1.25_f32;
+            let outer = rounded_rect_points(1.0, 1.0, 12.0, 12.0, CHECKBOX_RADIUS_PX, true);
+            let inner = rounded_rect_points(
+                1.0 + stroke,
+                1.0 + stroke,
+                12.0 - stroke * 2.0,
+                12.0 - stroke * 2.0,
+                (CHECKBOX_RADIUS_PX - stroke * 0.7).max(0.8),
+                true,
+            );
+            let mut ring = Vec::with_capacity(outer.len() + inner.len());
+            ring.extend(outer);
+            ring.extend(inner.into_iter().rev());
+            vec![VectorCommand::FillPolygon {
+                points: ring,
+                color: checkbox_border_color(colors),
+            }]
+        }
     }
 }
 

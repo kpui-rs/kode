@@ -33,8 +33,11 @@ pub(super) fn apply_fixed_w(writer: &mut SlotWriter, width_px: f32) {
 }
 
 /// Computes the horizontal pixel width needed for a scope pill or footer button label.
+///
+/// Uses the `base` (`13px`) UI font size matching `text.body` inside footer buttons so long
+/// English labels like `Open in Find Window` never crowd or touch their button border.
 pub(super) fn measured_pill_width(label: &str, pad_total_px: f32, min_px: f32) -> f32 {
-    let font_px = crate::workbench_app::chrome::tokens::font_scale().sm().0;
+    let font_px = crate::workbench_app::chrome::tokens::font_scale().base().0;
     let text_w = crate::workbench_app::font_metrics::text_width_px(label, font_px);
     (text_w + pad_total_px).ceil().max(min_px)
 }
@@ -287,7 +290,7 @@ pub(super) fn emit_measured_btn(
 ) {
     let label = crate::workbench_app::i18n::tr(label_key);
     writer.begin_container(node, controls.button_for(&label, primary));
-    apply_fixed_w(writer, measured_pill_width(&label, 28.0, 68.0));
+    apply_fixed_w(writer, measured_pill_width(&label, 42.0, 72.0));
     writer.on_click(action);
     writer.text_styled(node.child(1), fg, &label);
     writer.end();
@@ -315,7 +318,7 @@ pub(super) fn emit_footer_replace_button(
     } else {
         let label = crate::workbench_app::i18n::tr("common-find-replace-all");
         writer.begin_container(node, controls.button_for(&label, false));
-        apply_fixed_w(writer, measured_pill_width(&label, 28.0, 68.0));
+        apply_fixed_w(writer, measured_pill_width(&label, 42.0, 72.0));
         writer.text_styled(node.child(1), context.styles.text.dim, &label);
         writer.end();
     }
@@ -334,11 +337,11 @@ mod tests {
         assert!(project >= 48.0 && directory > project && current > project);
         assert!(open_files + directory + project + current + 12.0 < 460.0);
 
-        let dock_btn = measured_pill_width("Open in Find Window", 28.0, 68.0);
-        let tab_btn = measured_pill_width("Open in Editor Tab", 28.0, 68.0);
-        let close_btn = measured_pill_width("Close", 28.0, 68.0);
-        assert!(dock_btn > 118.0, "must exceed 118px button tier cap: {dock_btn}");
-        assert!(tab_btn > 118.0, "must exceed 118px button tier cap: {tab_btn}");
-        assert!(dock_btn + tab_btn + close_btn + 16.0 < 600.0);
+        let dock_btn = measured_pill_width("Open in Find Window", 42.0, 72.0);
+        let tab_btn = measured_pill_width("Open in Editor Tab", 42.0, 72.0);
+        let close_btn = measured_pill_width("Close", 42.0, 72.0);
+        assert!(dock_btn > 140.0, "must leave generous padding around button label: {dock_btn}");
+        assert!(tab_btn > 130.0, "must leave generous padding around button label: {tab_btn}");
+        assert!(dock_btn + tab_btn + close_btn + 24.0 < 600.0);
     }
 }

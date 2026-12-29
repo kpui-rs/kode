@@ -52,10 +52,12 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
         emit_details_header(writer, context, None, true, node.child(1));
         writer.begin_container(node.child(2), styles.diff_divider_h);
         writer.end();
-        emit_virtual_uncommitted_top(writer, context, uncommitted, node.child(3));
-        writer.begin_container(node.child(4), styles.diff_divider_h);
-        writer.end();
-        emit_files_section(writer, context, None, uncommitted.total_files, node.child(5));
+        writer.container(node.child(8), styles.log_details_scroll, |writer| {
+            emit_virtual_uncommitted_top(writer, context, uncommitted, node.child(3));
+            writer.begin_container(node.child(4), styles.diff_divider_h);
+            writer.end();
+            emit_files_section(writer, context, None, uncommitted.total_files, node.child(5));
+        });
         emit_details_footer(writer, context, node.child(6));
         writer.end();
         return;
@@ -87,16 +89,18 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
     emit_details_header(writer, context, Some(details), false, node.child(1));
     writer.begin_container(node.child(2), styles.diff_divider_h);
     writer.end();
-    emit_metadata_top(writer, context, details, node.child(3));
-    writer.begin_container(node.child(4), styles.diff_divider_h);
-    writer.end();
-    emit_files_section(
-        writer,
-        context,
-        Some(details),
-        details.files.len(),
-        node.child(5),
-    );
+    writer.container(node.child(8), styles.log_details_scroll, |writer| {
+        emit_metadata_top(writer, context, details, node.child(3));
+        writer.begin_container(node.child(4), styles.diff_divider_h);
+        writer.end();
+        emit_files_section(
+            writer,
+            context,
+            Some(details),
+            details.files.len(),
+            node.child(5),
+        );
+    });
     emit_details_footer(writer, context, node.child(6));
     writer.end();
 }
@@ -349,7 +353,7 @@ fn emit_aligned_branches_row(
     });
 }
 
-/// Emits Winc's fixed `30px` bottom shortcut-hints footer bar (`DETAILS_FOOTER = 30`).
+/// Emits Winc's pinned `24px` bottom shortcut-hints footer bar with concise non-clipping copy.
 fn emit_details_footer(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let styles = &context.styles.shell.git_diff;
     writer.begin_container(node, styles.log_center_pane);
@@ -357,12 +361,11 @@ fn emit_details_footer(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
     writer.begin_container(node.child(1), styles.diff_divider_h);
     writer.end();
     let bar = node.child(2);
-    writer.begin_container(bar, styles.log_filter_bar);
-    apply_fixed_h(writer, DETAILS_FOOTER_HEIGHT_PX - 1.0);
+    writer.begin_container(bar, styles.log_details_footer);
     let hints = [
-        ("Click", "Open diff"),
-        ("Right-click", "Actions"),
-        ("Tab", "File list"),
+        ("Click", "Diff"),
+        ("R-Click", "Menu"),
+        ("Tab", "Files"),
     ];
     for (idx, (keycap, action)) in hints.into_iter().enumerate() {
         let base = 10 + idx as u64 * 4;

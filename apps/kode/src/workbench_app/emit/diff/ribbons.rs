@@ -447,16 +447,16 @@ fn emit_hunk_gutter_arrows(
     actions: HunkGutterActions,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let arrow_color = kpui::kit::with_alpha(context.shell.theme.colors().text_body, 0.88);
+    let arrow_color = kpui::kit::with_alpha(context.shell.theme.colors().text_body, 0.92);
     let y = ((row_height_px - HUNK_ARROW_BTN_H_PX) * 0.5).max(0.0);
     let both = actions.revert_right.is_some() && actions.stage_left.is_some();
     let centered_x = (CONNECTOR_WIDTH_PX - HUNK_ARROW_BTN_W_PX) * 0.5;
     if let Some(revert) = actions.revert_right {
-        let x = if both { 0.5 } else { centered_x };
+        let x = if both { 0.0 } else { centered_x };
         emit_hunk_arrow_btn(writer, parent.child(2), styles.diff_hunk_arrow_btn, (x, y), true, arrow_color, revert, &tr("git-diff-revert-hunk"));
     }
     if let Some(stage) = actions.stage_left {
-        let x = if both { 12.5 } else { centered_x };
+        let x = if both { CONNECTOR_WIDTH_PX - HUNK_ARROW_BTN_W_PX } else { centered_x };
         emit_hunk_arrow_btn(writer, parent.child(3), styles.diff_hunk_arrow_btn, (x, y), false, arrow_color, stage, &tr("git-diff-stage-hunk"));
     }
 }

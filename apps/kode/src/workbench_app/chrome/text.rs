@@ -152,7 +152,15 @@ fn register_for_ui_size(
         title: text(setup, colors.text_body, title)?,
         status: text(setup, colors.text_muted, status)?,
         gutter_dim: mono_text(setup, colors.gutter_dim, font_size)?,
-        error: text(setup, colors.err, sm)?,
+        error: intern(
+            setup,
+            StyleEntry::new().with_paint(
+                PaintStyle::new()
+                    .with_foreground(ColorVal::literal(colors.err))
+                    .with_font_size(sm)
+                    .with_white_space(kpui::style::WhiteSpace::Normal),
+            ),
+        )?,
         warn: text(setup, colors.warn, sm)?,
         git_a: text(setup, colors.git_a, xs)?,
         git_m: text(setup, colors.git_m, xs)?,

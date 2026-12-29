@@ -179,12 +179,30 @@ fn vector_checkbox_and_rollback_icon_are_distinct_in_dark_and_light() {
 
         let unchecked = checkbox_commands(StageCheckState::Unstaged, colors);
         assert_eq!(unchecked.len(), 1);
-        assert!(matches!(unchecked[0], VectorCommand::StrokePolyline { .. }));
-        if let VectorCommand::StrokePolyline { color, .. } = unchecked[0] {
-            assert_ne!(
-                color, colors.dock,
-                "unchecked border must remain visible in {theme:?}"
-            );
+        match &unchecked[0] {
+            VectorCommand::FillPolygon { points, color } => {
+                assert_ne!(
+                    *color, colors.dock,
+                    "unchecked border must remain visible in {theme:?}"
+                );
+                let min_x = points.iter().map(|p| p.x.0).fold(f32::INFINITY, f32::min);
+                let max_x = points.iter().map(|p| p.x.0).fold(f32::NEG_INFINITY, f32::max);
+                let min_y = points.iter().map(|p| p.y.0).fold(f32::INFINITY, f32::min);
+                let max_y = points.iter().map(|p| p.y.0).fold(f32::NEG_INFINITY, f32::max);
+                assert!(
+                    min_x >= 0.0 && max_x <= 14.0 && min_y >= 0.0 && max_y <= 14.0,
+                    "unchecked checkbox ring must fit inside 14x14 canvas: ({min_x},{min_y})..({max_x},{max_y})"
+                );
+                assert!(
+                    (max_x - min_x) >= 11.5 && (max_y - min_y) >= 11.5,
+                    "unchecked checkbox ring must close all 4 sides: ({min_x},{min_y})..({max_x},{max_y})"
+                );
+                assert!(
+                    points.iter().filter(|p| (p.y.0 - max_y).abs() < 0.05).count() >= 2,
+                    "unchecked checkbox ring must contain a full bottom horizontal edge"
+                );
+            }
+            other => panic!("expected hollow FillPolygon checkbox ring, got {other:?}"),
         }
 
         let checked = checkbox_commands(StageCheckState::FullyStaged, colors);

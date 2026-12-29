@@ -246,6 +246,17 @@ fn emit_stats_group(
 ) {
     let styles = &context.styles.shell.git_diff;
     writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
+        writer.begin_container(node.child(5), context.styles.shell.frame.fit_row);
+        if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+            8.0,
+            0.0,
+            0.0,
+            0.0,
+            kpui::prelude::LayoutOverrideFlags::FIXED_W,
+        ) {
+            writer.set_layout_override(ov);
+        }
+        writer.end();
         let added = format!("+{}", diff.added_lines);
         let removed = format!("-{}", diff.removed_lines);
         writer.text_styled(node.child(1), context.styles.text.git_a, &added);
