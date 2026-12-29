@@ -196,13 +196,15 @@ impl KodeWorkbench {
             .then_some(editor_selection)
             .flatten();
         let diff = self.git_log.diff_projection().map(Arc::new);
+        let max_shown_line = editor_lines.last().map_or(0, |line| line.number);
         EditorAreaView {
             tabs: Arc::from(tabs_vec),
             active_path,
             has_active_document: active.is_some(),
             editor_lines: Arc::from(editor_lines),
             sticky_headers: Arc::from(sticky_headers),
-            editor_total_lines: active.map_or(0, |tab| tab.buffer().line_count()),
+            editor_total_lines: active
+                .map_or(0, |tab| tab.buffer().line_count().max(max_shown_line)),
             editor_display_rows: self.active_display_row_count(),
             folding: cached_folding_arc(self, active),
             editor_error,

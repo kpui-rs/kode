@@ -170,6 +170,7 @@ impl KodeWorkbench {
         for token in tokens {
             cancel_token(token);
         }
+        self.w8.sparse_indexer.cancel_all();
     }
 
     /// Registers the loading placeholder and spawns the background open+stamp worker.
@@ -346,6 +347,7 @@ impl KodeWorkbench {
         let _ = self.registry.close_view(placeholder);
         self.remove_view_state(placeholder);
         let _ = self.registry.focus_view(real_view);
+        self.schedule_sparse_index(doc_id);
         self.sync_split_after_view_change();
         self.request_lsp_auto_start();
         self.refresh_active_document_with_git(false)?;

@@ -14,7 +14,9 @@ use crate::{ByteOffset, PieceSummary};
 
 mod append;
 mod replace;
+mod snapshot;
 mod tree;
+pub use self::snapshot::PieceTreeSnapshot;
 use append::MemorySource;
 use tree::{
     INDEX_LIMIT_BYTES, Link, Node, Piece, PieceIndex, node_summary, query_node, read_node,
@@ -131,6 +133,29 @@ impl PieceTable {
     #[must_use]
     pub fn index_epoch(&self) -> u64 {
         self.index.as_ref().map_or(0, |index| index.epoch())
+    }
+
+    /// Returns the line-break count covered by published sparse blocks when still incomplete.
+    #[must_use]
+    pub(crate) fn indexed_line_breaks(&self) -> Option<u64> {
+        self.index
+            .as_ref()
+            .map(|index| index.indexed_line_breaks())
+    }
+
+    /// Returns a thread-safe job handle when this table still has pending sparse-index blocks.
+    #[must_use]
+    pub(crate) fn sparse_index_job(&self) -> Option<crate::buffer::index::seek::SparseIndexJob> {
+        let (Some(index), Some(source)) = (&self.index, &self.index_source) else {
+            return None;
+        };
+        let complete = index.progress().is_ok_and(|p| p.is_complete());
+        (!complete).then(|| {
+            crate::buffer::index::seek::SparseIndexJob::new(
+                Arc::clone(index),
+                Arc::clone(source),
+            )
+        })
     }
 
     /// Publishes up to `max_blocks` coarse blocks from the backing source.
@@ -281,13 +306,11 @@ impl PieceTable {
 
     /// Returns the byte offset at the start of a zero-based logical line.
     pub fn line_to_offset(&self, line: u64) -> Result<ByteOffset, crate::BufferError> {
-        let Resolution::Ready(summary) = self.resolve_summary() else {
-            return Err(crate::BufferError::IndexPending);
-        };
         if line == 0 {
             return Ok(ByteOffset::ZERO);
         }
         // Fast-path unmodified large indexed sources via coarse-block seek + single bounded scan.
+        // Works progressively while sparse indexing is in flight so visible lines render early.
         if !self.summary().is_complete()
             && let (Some(index), Some(source)) = (&self.index, &self.index_source)
             && source.len() == self.len()
@@ -297,12 +320,23 @@ impl PieceTable {
                 .map_err(|_| crate::BufferError::IoFailure)?
             {
                 Some(offset) => Ok(ByteOffset(offset)),
-                None => Err(crate::BufferError::SelectionOutOfBounds {
-                    offset: ByteOffset(line),
-                    doc_len: ByteOffset(summary.line_breaks()),
-                }),
+                None => {
+                    let complete = index.progress().is_ok_and(|p| p.is_complete());
+                    if complete {
+                        let total_lines = index.total_line_breaks().unwrap_or(0);
+                        Err(crate::BufferError::SelectionOutOfBounds {
+                            offset: ByteOffset(line),
+                            doc_len: ByteOffset(total_lines),
+                        })
+                    } else {
+                        Err(crate::BufferError::IndexPending)
+                    }
+                }
             };
         }
+        let Resolution::Ready(summary) = self.resolve_summary() else {
+            return Err(crate::BufferError::IndexPending);
+        };
         if line > summary.line_breaks() {
             return Err(crate::BufferError::SelectionOutOfBounds {
                 offset: ByteOffset(line),
@@ -414,55 +448,6 @@ impl PieceTable {
         } else {
             Err(crate::BufferError::IndexPending)
         }
-    }
-}
-
-/// Immutable copy-on-write tree root retained across later table edits.
-#[derive(Clone, Debug)]
-pub struct PieceTreeSnapshot {
-    root: Link,
-}
-
-impl PieceTreeSnapshot {
-    /// Returns the byte length held by this immutable root.
-    #[must_use]
-    pub fn len(&self) -> u64 {
-        node_summary(&self.root).bytes()
-    }
-
-    /// Returns whether this snapshot contains no bytes.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    /// Returns the cached summary, including its exactness state.
-    #[must_use]
-    pub fn summary(&self) -> PieceSummary {
-        node_summary(&self.root)
-    }
-
-    /// Copies a snapshot range without observing subsequent edits.
-    pub fn read_range(
-        &self,
-        start: ByteOffset,
-        end: ByteOffset,
-    ) -> Result<Vec<u8>, crate::BufferError> {
-        if start.0 > end.0 || end.0 > self.len() {
-            return Err(crate::BufferError::SelectionOutOfBounds {
-                offset: end,
-                doc_len: ByteOffset(self.len()),
-            });
-        }
-        let size =
-            usize::try_from(end.0 - start.0).map_err(|_| crate::BufferError::OffsetOverflow)?;
-        let mut output = Vec::with_capacity(size);
-        read_node(&self.root, start.0, end.0, &mut output)
-            .map_err(|_| crate::BufferError::IoFailure)?;
-        if output.len() != size {
-            return Err(crate::BufferError::IoFailure);
-        }
-        Ok(output)
     }
 }
 

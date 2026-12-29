@@ -153,6 +153,7 @@ impl KodeWorkbench {
         let close = self
             .pending_close_report()
             .map(|report| CloseView::from_report(report, self.has_unsavable_dirty_for_close()));
+        let max_shown_line = editor_lines.last().map_or(0, |line| line.number);
         WorkbenchView {
             title: self.workspace_title(),
             explorer_rows,
@@ -161,7 +162,8 @@ impl KodeWorkbench {
             explorer_intra_row_offset_px,
             editor_lines,
             sticky_headers,
-            editor_total_lines: active.map_or(0, |tab| tab.buffer().line_count()),
+            editor_total_lines: active
+                .map_or(0, |tab| tab.buffer().line_count().max(max_shown_line)),
             editor_display_rows: self.active_display_row_count(),
             folding: self.editor.folding().clone(),
             editor_error,

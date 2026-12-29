@@ -17,6 +17,8 @@ mod async_open;
 mod document_state;
 mod git_refresh;
 mod settings_file;
+mod sparse_index;
+pub(crate) use self::sparse_index::SparseIndexCoordinator;
 const MAX_PREVIEW_BYTES: u64 = 1024 * 1024;
 
 impl KodeWorkbench {
@@ -45,6 +47,7 @@ impl KodeWorkbench {
             .to_string_lossy()
             .replace('\\', "/");
         let opened = self.focus_or_open_file_in_active_pane(&path, relative)?;
+        self.schedule_sparse_index(opened.document_id());
         self.request_lsp_auto_start();
         self.refresh_active_document_with_git(sync_git)?;
         self.sync_markdown_preview_for_active();

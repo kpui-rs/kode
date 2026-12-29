@@ -39,6 +39,7 @@ pub(crate) struct EditorAreaVersion {
     pub(crate) active_view_id: Option<u64>,
     pub(crate) active_doc_id: Option<u64>,
     pub(crate) active_doc_gen: u64,
+    pub(crate) index_epoch: u64,
     pub(crate) grammar_gen: u64,
     pub(crate) tabs_gen: u64,
     pub(crate) preview_gen: u64,

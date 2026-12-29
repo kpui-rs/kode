@@ -3,10 +3,76 @@
 
 //! Direct coarse-block seeking and bounded intra-block line scanning for large files.
 
-use super::{MAX_POSITIONAL_READ_BYTES, ProgressiveSparseIndex, SourceError};
+use std::sync::Arc;
+
+use super::{IndexProgress, MAX_POSITIONAL_READ_BYTES, ProgressiveSparseIndex, SourceError};
 use crate::buffer::source::BackingSource;
 
+/// Shareable handle for advancing a source's progressive sparse index off the UI thread.
+///
+/// Design note: cloning this handle shares the same `Arc<ProgressiveSparseIndex>` and backing
+/// source so background indexing updates epochs and block summaries visible to the active buffer
+/// without mutating document revision state or taking locks across UI rendering.
+#[derive(Clone, Debug)]
+pub struct SparseIndexJob {
+    index: Arc<ProgressiveSparseIndex>,
+    source: Arc<dyn BackingSource>,
+}
+
+impl SparseIndexJob {
+    /// Creates a background indexing job over an existing source and its sparse index.
+    pub(crate) fn new(index: Arc<ProgressiveSparseIndex>, source: Arc<dyn BackingSource>) -> Self {
+        Self { index, source }
+    }
+
+    /// Returns the currently published prefix and total source lengths.
+    #[must_use]
+    pub fn progress(&self) -> IndexProgress {
+        self.index
+            .progress()
+            .unwrap_or_else(|_| IndexProgress::complete(self.source.len()))
+    }
+
+    /// Returns whether every coarse block in the source has been published.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.progress().is_complete()
+    }
+
+    /// Returns the current sparse-index publication generation.
+    #[must_use]
+    pub fn epoch(&self) -> u64 {
+        self.index.epoch()
+    }
+
+    /// Publishes up to `max_blocks` sequential coarse blocks from the backing source.
+    pub fn advance_blocks(&self, max_blocks: usize) -> Result<IndexProgress, SourceError> {
+        let mut progress = self.index.progress().map_err(|_| SourceError::Io)?;
+        for _ in 0..max_blocks {
+            if progress.is_complete() {
+                break;
+            }
+            progress = self.index.index_next(self.source.as_ref())?;
+        }
+        Ok(progress)
+    }
+}
+
 impl ProgressiveSparseIndex {
+    /// Returns the sum of line breaks across all coarse blocks published so far.
+    #[must_use]
+    pub(crate) fn indexed_line_breaks(&self) -> u64 {
+        let Ok(state) = self.state.lock() else {
+            return 0;
+        };
+        state
+            .blocks
+            .iter()
+            .take(state.next_block)
+            .map(|block| u64::from(block.line_breaks()))
+            .fold(0_u64, u64::saturating_add)
+    }
+
     /// Resolves the byte offset of zero-based `target_line` using published coarse blocks.
     ///
     /// Returns `Ok(None)` when `target_line` lies beyond the indexed prefix or total line count.

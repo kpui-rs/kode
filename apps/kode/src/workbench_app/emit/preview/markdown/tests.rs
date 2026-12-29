@@ -252,3 +252,61 @@ fn inline_code_inside_or_outside_links_never_emits_underline_highlight() {
     assert_eq!(link_only.len(), 1);
     assert_eq!(&inline.text[link_only[0].start..link_only[0].end], "docs");
 }
+
+#[test]
+fn markdown_preview_mode_switches_in_place_without_duplicate_tab_and_toc_is_overlay() {
+    use crate::workbench_app::messages::{WorkbenchMsg, preview_actions};
+    use crate::workbench_app::tabs_state::PreviewMode;
+    use kpui::prelude::{LocalNodeKey, NodeKey};
+
+    let dir = std::env::temp_dir().join(format!("kode_md_w13_{}", std::process::id()));
+    let mut session = build_split_markdown_session(&dir);
+
+    // Assert localized accessible labels match the Wave 13 contract.
+    assert_eq!(crate::workbench_app::i18n::tr("editor-preview-source"), "Markdown Code");
+    assert_eq!(crate::workbench_app::i18n::tr("editor-preview-split"), "Markdown Split");
+    assert_eq!(crate::workbench_app::i18n::tr("editor-preview-rendered"), "Markdown Preview");
+
+    // Switch from Split -> Preview and verify ZERO duplicate auxiliary preview tab mounts.
+    session
+        .dispatch_message(WorkbenchMsg::PreviewModeSet(PreviewMode::Preview))
+        .unwrap_or_else(|e| panic!("Preview mode failed: {e}"));
+    let aux_preview_tab_key = NodeKey::from_str("kode/editor/tabbar").child(1).child(997_000);
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.editor)
+        .unwrap_or_default();
+    assert!(
+        slots.iter().all(|s| s.key != aux_preview_tab_key),
+        "Markdown Preview mode must switch active tab in-place with zero duplicate tab"
+    );
+
+    // Toggle floating TOC and confirm it promotes to an elevated overlay above GFM tables.
+    session
+        .dispatch_message(WorkbenchMsg::PreviewAction(preview_actions::encode_toggle_toc()))
+        .unwrap_or_else(|e| panic!("ToggleToc failed: {e}"));
+    let toc_rail_key = NodeKey::from_str("kode/preview/surface").child(2).child(3);
+    let toc_ov = session
+        .runtime
+        .kernel()
+        .committed_layout_override(session.scopes.editor, LocalNodeKey::semantic(toc_rail_key))
+        .unwrap_or_else(|| panic!("expected overlay override on floating TOC"));
+    assert!(toc_ov.is_overlay(), "floating TOC must be an Anchored overlay");
+
+    // Verify floating TOC width and dynamic height never slice bottom items.
+    let (float_w, _) = super::toc::floating_toc_width_and_x(640.0);
+    assert!((240.0..=280.0).contains(&float_w), "unexpected float_w={float_w}");
+    let (start, shown, est_h) = super::toc::floating_toc_window(12, Some(11), 600.0);
+    assert_eq!(shown, 12);
+    assert_eq!(start, 0);
+    assert!(est_h <= 584.0);
+    let (win_start, win_shown, _) = super::toc::floating_toc_window(40, Some(39), 300.0);
+    assert_eq!(win_start + win_shown, 40);
+
+    // Switch back to Code cleanly without stale preview tab artifacts.
+    session
+        .dispatch_message(WorkbenchMsg::PreviewModeSet(PreviewMode::Source))
+        .unwrap_or_else(|e| panic!("Source mode failed: {e}"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

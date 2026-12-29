@@ -9,6 +9,7 @@ use kpui::types::text_span::compute_grapheme_boundaries;
 mod fast_checkpoint;
 pub(crate) mod highlight;
 mod language;
+mod pending_index;
 mod roles;
 pub(crate) mod treesitter;
 
@@ -56,24 +57,7 @@ pub(crate) fn visible_editor_lines_window_with_spans(
     window: LineWindow,
     cached: Option<&[Option<Vec<SyntaxSpanView>>]>,
 ) -> Result<Vec<EditorLineView>, String> {
-    let total = buffer.line_count();
-    let end = window
-        .start_line
-        .saturating_add(window.max_lines)
-        .min(total);
-    let mut slices = Vec::new();
-    for index in window.start_line..end {
-        slices.push((
-            index,
-            read_line_slice(
-                buffer,
-                index,
-                window.start_col,
-                window.max_cols,
-                window.cursor_offset,
-            )?,
-        ));
-    }
+    let slices = collect_window_slices(buffer, window)?;
     let cached_spans: Vec<Option<Vec<SyntaxSpanView>>> = slices
         .iter()
         .enumerate()
@@ -135,6 +119,32 @@ pub(crate) fn visible_editor_lines_window_with_spans(
         });
     }
     Ok(lines)
+}
+
+/// Reads bounded visible line slices, routing incomplete sparse indices to head-window fallback.
+fn collect_window_slices(
+    buffer: &TextBuffer,
+    window: LineWindow,
+) -> Result<Vec<(u64, LineSlice)>, String> {
+    if !buffer.index_progress().is_complete() {
+        return pending_index::read_pending_slices(buffer, window);
+    }
+    let total = buffer.line_count();
+    let end = window.start_line.saturating_add(window.max_lines).min(total);
+    let mut collected = Vec::new();
+    for index in window.start_line..end {
+        collected.push((
+            index,
+            read_line_slice(
+                buffer,
+                index,
+                window.start_col,
+                window.max_cols,
+                window.cursor_offset,
+            )?,
+        ));
+    }
+    Ok(collected)
 }
 
 /// Reads the requested visible line window starting from `start_line` with bounded reads.
