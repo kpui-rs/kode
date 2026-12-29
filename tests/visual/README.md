@@ -1,7 +1,7 @@
 <!-- @author kongweiguang -->
 # kode 视觉基线（P3）
 
-本目录提供可重复的视觉基线工具：脚本生成确定性的样例工程，隔离启动 kode，依次截取 14 个固定场景的深色/浅色截图（共 28 张），并输出与真实 IDEA 参考图并排的 `report.html`。
+本目录提供可重复的视觉基线工具：脚本生成确定性的样例工程，隔离启动 kode，依次截取 14 个固定场景的深色/浅色截图（共 28 张），并输出与参考图并排的 `report.html`。
 
 所有生成物（样例工程、隔离配置、截图、报告）都写到临时目录或 `-OutDir`，**不提交任何截图或报告到仓库**。
 
@@ -34,7 +34,7 @@ pwsh tests/visual/capture.ps1 `
 - 样例工作区默认固定在 `$env:TEMP\kode-visual-sample`、`$env:TEMP\kode-visual-empty-git`（路径出现在界面文字和终端提示符中，固定路径保证两次运行画面一致；可用 `-WorkspaceRoot` / `-EmptyGitRoot` 覆盖）
 - 输出默认在 `$env:TEMP\kode-visual-<时间戳>`，其中：
   - `shots/<scene>.<theme>.png`（28 张）
-  - `refs/`（从 `-RefsDir` 复制到的 IDEA 参考图，默认 `c:\kong\personal-projects\kpui\.updeng\docs\design\refs`）
+  - `refs/`（从 `-RefsDir` 复制到的参考图，默认 `c:\kong\personal-projects\kpui\.updeng\docs\design\refs`）
   - `report.html`（左右并排对照报告）
   - `manifest.json`（二进制哈希、Git 版本、窗口/DPI、每场景校验结果、注意事项）
   - `compare.json`（仅传 `-CompareDir` 时生成）
@@ -49,7 +49,7 @@ pwsh tests/visual/capture.ps1 `
 | `-OnlyScene <name[,name...]>` | 只截取指定场景（调试/失败定位用）；未知场景名会以非零退出并打印 `SCENE_FAILED: <name>` |
 | `-ThemeOverride <theme-id>` | 只截取单个内置主题（如 `kode-light`、`kode-paper`），用于主题灵敏度测试 |
 | `-CompareDir <path>` | 与上一次运行的输出目录（或其 `shots/` 目录）逐张做 SHA256 + 像素差异对比；输出 `compare.json` 并在报告中列出对比表；超过 `-MaxDiffPixels`（默认 0）时脚本非零退出 |
-| `-RefsDir <path>` | IDEA 参考图目录，默认 `c:\kong\personal-projects\kpui\.updeng\docs\design\refs` |
+| `-RefsDir <path>` | 参考图目录，默认 `c:\kong\personal-projects\kpui\.updeng\docs\design\refs` |
 | `-WorkspaceRoot <path>` / `-EmptyGitRoot <path>` | 覆盖固定样例路径 |
 | `-SimulateFailureScene <name>` | 仅测试用：让指定场景在校验后强制失败，用于验证失败路径 |
 
@@ -134,30 +134,30 @@ pwsh tests/visual/capture.ps1 -Exe <kode.exe> -OnlyScene main-shell -ThemeOverri
 - Git：`main` 20 条提交 + `feature/visual-baseline` 9 条提交 + 1 条 `--no-ff` 合并提交 = **恰好 30 条提交**；固定作者 `Visual Baseline <visual@kode.invalid>` 与固定时间；额外分支 `release/0.9` 与标签 `v0.9.0`；工作区保留 `docs/visual-notes.md`（已修改）、`untracked-notes.txt`（未跟踪）、`debug-output.log` / `target/` / `build/`（被忽略，当前 Explorer 默认隐藏）
 - 空 Git 仓库：`git init -b main`，0 提交，仅一个未跟踪的 `README.md`
 
-## 补充 100% 缩放 IDEA 参考截图
+## 补充 100% 缩放参考截图
 
 当前报告只使用真实存在的参考图，并严格按内容匹配：
 
 | 场景 | 当前参考图 |
 | --- | --- |
-| `main-shell` | `idea-ref-4-main-shell.png` |
-| `git-log` | `idea-ref-6-git-log.png` |
-| `settings` | `idea-ref-5-settings.png` |
-| `project-popup` | `idea-ref-2-project.jpg` |
-| `branch-popup` | `idea-ref-3-git.jpg` |
-| 其余场景 | 无对应 IDEA 参考图（左栏留空，不找替代品） |
+| `main-shell` | `main-shell` 参考图 |
+| `git-log` | `git-log` 参考图 |
+| `settings` | `settings` 参考图 |
+| `project-popup` | `project-popup` 参考图 |
+| `branch-popup` | `branch-popup` 参考图 |
+| 其余场景 | 无对应参考图（左栏留空，不找替代品） |
 
-`idea-ref-1-menu.jpg` 是 IDEA 的 File 主菜单，不是编辑器右键菜单，因此没有放到 `context-menu` 左栏冒充参考图。
+主菜单参考截图不是编辑器右键菜单，因此没有放到 `context-menu` 左栏冒充参考图。
 
-如果希望补全对照，可在 IDEA 中以 **100% 缩放**、与 kode 相同窗口比例截取以下场景并放入 `refs/` 目录（或通过 `-RefsDir` 指定目录），然后重新运行 `capture.ps1`：
+如果希望补全对照，可以在 **100% 缩放**、与 kode 相同窗口比例下截取以下场景并放入 `refs/` 目录（或通过 `-RefsDir` 指定目录），然后重新运行 `capture.ps1`：
 
-1. **文件树**（对应 `explorer-selected` / `explorer-unfocused`）：项目树 + 选中文件行，建议文件名 `idea-ref-7-explorer.png`
-2. **标签**（对应 `tab-overflow`）：多标签溢出状态，建议文件名 `idea-ref-8-tabs.png`
-3. **终端**（对应 `terminal`）：底部 Terminal 面板，建议文件名 `idea-ref-9-terminal.png`
-4. **Git 日志**（对应 `git-log`）：100% 缩放的 Git 日志面板，建议文件名 `idea-ref-10-git-log.png`（可替换当前缩小版的 `idea-ref-6-git-log.png`）
-5. **右键菜单**（对应 `context-menu`）：编辑器右键上下文菜单，建议文件名 `idea-ref-11-context-menu.png`
+1. **文件树**（对应 `explorer-selected` / `explorer-unfocused`）：项目树 + 选中文件行
+2. **标签**（对应 `tab-overflow`）：多标签溢出状态
+3. **终端**（对应 `terminal`）：底部 Terminal 面板
+4. **Git 日志**（对应 `git-log`）：100% 缩放的 Git 日志面板
+5. **右键菜单**（对应 `context-menu`）：编辑器右键上下文菜单
 
-补齐方式：把图片放入 `refs/` 后，在 `capture.ps1` 的 `SceneCatalog` 中给对应场景的 `Ref` 填入文件名即可（或在后续计划里由主控统一挂接）。**缺图不阻塞后续开发与验证**；当前左栏会明确显示“无对应 IDEA 参考图”。
+补齐方式：把图片放入 `refs/` 后，在 `capture.ps1` 的 `SceneCatalog` 中给对应场景的 `Ref` 填入文件名即可（或在后续计划里由主控统一挂接）。**缺图不阻塞后续开发与验证**；当前左栏会明确显示“无对应参考图”。
 
 ## 已知现状与注意点
 
