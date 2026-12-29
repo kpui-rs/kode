@@ -48,7 +48,8 @@ pub(crate) use self::editor::{
     FindReplaceState, replace_all_with_state, replace_current_with_state, run_find_with_state,
 };
 pub(crate) use self::filter::reconcile_explorer_reveal;
-use self::filter::{editor_owns_input, handle_async_wake, restart_search};
+pub(crate) use self::filter::restart_search;
+use self::filter::{editor_owns_input, handle_async_wake};
 pub(crate) use self::pointer_bridge::{PointerBridgeState, handle_event_with_ctx};
 use super::controller::KodeWorkbench;
 use super::messages::WorkbenchState;

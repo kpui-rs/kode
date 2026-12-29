@@ -72,7 +72,7 @@ pub(crate) fn handle_find_in_files_modal_key(
                 state.shell.w6.find_in_files_open = false;
                 state.shell.active_input = ActiveInput::Editor;
                 let _ = state.controller.try_borrow_mut().map(|mut c| {
-                    if c.open_file(&hit.path).is_ok() {
+                    if c.open_search_hit(&hit.path).is_ok() {
                         c.jump_to_line_col(hit.line.saturating_sub(1), hit.column.saturating_sub(1));
                     }
                 });
@@ -81,6 +81,42 @@ pub(crate) fn handle_find_in_files_modal_key(
         }
         _ => None,
     }
+}
+
+/// Applies the active modal scope (`Project` / `Directory` / `OpenFiles` / `CurrentFile`) globs.
+pub(crate) fn apply_modal_scope_filter(
+    state: &WorkbenchState,
+    mut query: kode_core::search::SearchQuery,
+) -> kode_core::search::SearchQuery {
+    use crate::search_panel::modal_state::FindModalScope;
+    let scope = state.shell.w6.search_view.modal.scope;
+    if scope == FindModalScope::Project {
+        return query;
+    }
+    let Ok(c) = state.controller.try_borrow() else {
+        return query;
+    };
+    let mut includes = query.include_globs.clone();
+    match scope {
+        FindModalScope::Project => {}
+        FindModalScope::CurrentFile => {
+            let rel = c.active_relative_path();
+            if !rel.is_empty() {
+                includes.push(rel);
+            }
+        }
+        FindModalScope::Directory => {
+            let rel = c.active_relative_path();
+            if let Some((dir, _)) = rel.rsplit_once('/') {
+                includes.push(format!("{dir}/**"));
+            }
+        }
+        FindModalScope::OpenFiles => {
+            includes.extend(c.open_file_relative_paths());
+        }
+    }
+    query = query.with_include_globs(includes);
+    query
 }
 
 /// Refreshes the cached syntax-highlighted preview context for the selected modal hit.

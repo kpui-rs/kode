@@ -104,6 +104,21 @@ fn try_reduce_search_ops(
             prepare_global_replace(state)?;
             Ok(None)
         }
+        WorkbenchMsg::SearchOpenInEditorTab => {
+            let query = state.shell.search_query.clone();
+            match state.controller.try_borrow_mut().map_err(|_| "controller busy".to_string()).and_then(|mut c| c.open_search_results_in_editor_tab(&query)) {
+                Ok(()) => { state.shell.w6.find_in_files_open = false; state.shell.active_input = ActiveInput::Editor; }
+                Err(err) => state.shell.notice = Some(err),
+            }
+            Ok(None)
+        }
+        WorkbenchMsg::SearchSetScope(idx) => {
+            if let Some(scope) = crate::search_panel::modal_state::FindModalScope::ALL.get(idx as usize).copied() {
+                state.shell.w6.search_view.modal.scope = scope;
+                crate::workbench_app::input::restart_search(state);
+            }
+            Ok(None)
+        }
         WorkbenchMsg::SearchConfirmReplaceAll => {
             execute_confirmed_global_replace(state)?;
             Ok(None)

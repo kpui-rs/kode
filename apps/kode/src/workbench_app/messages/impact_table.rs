@@ -86,6 +86,8 @@ pub(super) fn static_message_mask(
         | M::SearchFocusExclude
         | M::SearchFocusReplace
         | M::SearchReplaceAll
+        | M::SearchOpenInEditorTab
+        | M::SearchSetScope(_)
         | M::SearchConfirmReplaceAll
         | M::SearchCancelReplaceAll
         | M::SearchCollapseAll

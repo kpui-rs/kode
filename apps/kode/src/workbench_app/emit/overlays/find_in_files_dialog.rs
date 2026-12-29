@@ -42,7 +42,6 @@ pub(crate) use crate::workbench_app::chrome::tokens::{
 pub(crate) use crate::workbench_app::chrome::tokens::FIND_REPLACE_CONFIRM_WIDTH_PX as REPLACE_CONFIRM_CARD_WIDTH_PX;
 
 /// Virtual tab suffix identifying an opened Search Editor snapshot.
-#[cfg(test)]
 pub(crate) const SEARCH_EDITOR_TAB_SUFFIX: &str = ".kode-search";
 
 /// Computed layout metrics for the floating `Find in Files` dialog.
@@ -192,12 +191,17 @@ pub(crate) fn emit_overlay_scrim(writer: &mut SlotWriter, context: &RenderContex
     let actions = FindDialogActions {
         dismiss: Some(dismiss),
         open_in_dock: Some(command_action(context, Command::FocusSearch)),
-        open_in_editor_tab: None,
+        open_in_editor_tab: Some(command_action(context, Command::SearchOpenInEditorTab)),
         replace_all: Some(command_action(context, Command::SearchReplaceAll)),
         focus_include: Some(command_action(context, Command::SearchFocusInclude)),
         focus_exclude: Some(command_action(context, Command::SearchFocusExclude)),
         focus_replace: Some(command_action(context, Command::SearchFocusReplace)),
-        scope_actions: [None, None, None, None],
+        scope_actions: [
+            Some(command_action(context, Command::SearchSetScope(0))),
+            Some(command_action(context, Command::SearchSetScope(1))),
+            Some(command_action(context, Command::SearchSetScope(2))),
+            Some(command_action(context, Command::SearchSetScope(3))),
+        ],
         open_location_route: Some(context.routes.open_location),
     };
     emit(writer, context, &dialog_state, actions);
@@ -452,7 +456,6 @@ fn emit_footer_replace_button(
 }
 
 /// Builds a virtual `.kode-search` tab title and formatted text snapshot for `Open in Editor`.
-#[cfg(test)]
 #[must_use]
 pub(crate) fn build_search_editor_snapshot(query: &str, hits: &[SearchHit]) -> (String, String) {
     let label = if query.trim().is_empty() {

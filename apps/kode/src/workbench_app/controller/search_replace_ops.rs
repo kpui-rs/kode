@@ -260,7 +260,6 @@ impl KodeWorkbench {
     }
 
     /// Opens the active global search results inside an untitled `.kode-search` editor tab.
-    #[cfg(test)]
     pub(crate) fn open_search_results_in_editor_tab(&mut self, query: &str) -> Result<(), String> {
         let (title, body) =
             crate::workbench_app::emit::overlays::find_in_files_dialog::build_search_editor_snapshot(
@@ -285,7 +284,6 @@ impl KodeWorkbench {
     }
 
     /// Allocates an unused non-zero untitled document id for virtual `.kode-search` snapshots.
-    #[cfg(test)]
     fn next_search_untitled_id(&self) -> u64 {
         let max_id = self
             .registry
@@ -297,6 +295,34 @@ impl KodeWorkbench {
             .max()
             .unwrap_or(0);
         max_id.saturating_add(1).max(1)
+    }
+
+    /// Returns workspace-relative paths of all currently open file-backed tabs.
+    #[must_use]
+    pub(crate) fn open_file_relative_paths(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for doc in self.registry.documents() {
+            if let kode_core::services::ResourceKey::File(path) = doc.resource_key()
+                && let Ok(rel) = path.strip_prefix(&self.root)
+            {
+                out.push(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+        out
+    }
+
+    /// Opens a global search hit, focusing existing untitled buffers directly by `DocumentId`.
+    pub(crate) fn open_search_hit(&mut self, rel_path: &str) -> Result<(), String> {
+        if let Some(raw_id) = rel_path
+            .strip_prefix("untitled-")
+            .and_then(|s| s.parse::<u64>().ok())
+        {
+            let doc_id = kode_core::services::DocumentId::new(raw_id);
+            if let Some(view_id) = self.registry.views_for_document(doc_id).into_iter().next() {
+                return self.activate_view(view_id);
+            }
+        }
+        self.open_file(rel_path).map(|_| ())
     }
 
     /// Loads syntax-highlighted context lines around `target_line`, preferring live dirty buffers.

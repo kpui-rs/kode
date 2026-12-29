@@ -37,6 +37,10 @@ pub(crate) enum PendingPasteTarget {
     Search {
         window_raw: u64,
     },
+    SearchAux {
+        window_raw: u64,
+        field: u8,
+    },
 }
 
 /// Captured selection target deleted only after `ClipboardWriteResult { succeeded: true }`.

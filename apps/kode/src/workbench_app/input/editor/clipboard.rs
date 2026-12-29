@@ -110,6 +110,9 @@ pub(super) fn capture_paste_target(state: &WorkbenchState) -> Option<PendingPast
         {
             Some(PendingPasteTarget::Search { window_raw })
         }
+        ActiveInput::SearchInclude => Some(PendingPasteTarget::SearchAux { window_raw, field: 0 }),
+        ActiveInput::SearchExclude => Some(PendingPasteTarget::SearchAux { window_raw, field: 1 }),
+        ActiveInput::SearchReplace => Some(PendingPasteTarget::SearchAux { window_raw, field: 2 }),
         _ => None,
     }
 }
@@ -215,7 +218,8 @@ fn target_window_raw(target: PendingPasteTarget) -> u64 {
         | PendingPasteTarget::EditorFind { window_raw, .. }
         | PendingPasteTarget::GitLogFilter { window_raw }
         | PendingPasteTarget::Commit { window_raw }
-        | PendingPasteTarget::Search { window_raw } => window_raw,
+        | PendingPasteTarget::Search { window_raw }
+        | PendingPasteTarget::SearchAux { window_raw, .. } => window_raw,
     }
 }
 
@@ -296,8 +300,24 @@ fn dispatch_paste_target(
             super::super::restart_search(state);
             true
         }
+        PendingPasteTarget::SearchAux { field, .. } => paste_into_search_aux(state, field, text),
         _ => false,
     }
+}
+
+/// Pastes clipboard text into a modal Include/Exclude/Replace `SingleLineInput` field.
+fn paste_into_search_aux(state: &mut WorkbenchState, field: u8, text: &str) -> bool {
+    let input = match field {
+        0 => &mut state.shell.w6.search_view.modal.include_input,
+        1 => &mut state.shell.w6.search_view.modal.exclude_input,
+        _ => &mut state.shell.w6.search_view.modal.replace_input,
+    };
+    let changed = input.paste(text);
+    state.shell.w6.search_view.sync_inputs_to_specs();
+    if changed && field != 2 {
+        super::super::restart_search(state);
+    }
+    changed
 }
 
 /// Validates originating Find session and view before appending clipboard text to the query.

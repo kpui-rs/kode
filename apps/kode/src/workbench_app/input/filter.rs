@@ -7,16 +7,13 @@ pub(crate) fn build_live_search_query(
     state: &super::WorkbenchState,
 ) -> kode_core::search::SearchQuery {
     let filters = &state.shell.w6.search_view.filters;
-    kode_core::search::SearchQuery::new(state.shell.search_query.clone())
+    let query = kode_core::search::SearchQuery::new(state.shell.search_query.clone())
         .with_case_sensitive(state.shell.search_case_sensitive)
         .with_whole_word(state.shell.search_whole_word)
         .with_regex(state.shell.search_regex)
-        .with_include_globs(kode_core::search::split_glob_patterns(
-            &filters.include_spec,
-        ))
-        .with_exclude_globs(kode_core::search::split_glob_patterns(
-            &filters.exclude_spec,
-        ))
+        .with_include_globs(kode_core::search::split_glob_patterns(&filters.include_spec))
+        .with_exclude_globs(kode_core::search::split_glob_patterns(&filters.exclude_spec));
+    super::dialog_events::search_modal::apply_modal_scope_filter(state, query)
 }
 /// Starts or clears the workspace search generation from the live shell fields.
 pub(crate) fn restart_search(state: &mut super::WorkbenchState) {

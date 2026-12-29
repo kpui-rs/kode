@@ -126,6 +126,8 @@ pub(crate) enum Command {
     SearchFocusExclude,
     SearchFocusReplace,
     SearchReplaceAll,
+    SearchOpenInEditorTab,
+    SearchSetScope(u8),
     SearchConfirmReplaceAll,
     SearchCancelReplaceAll,
     SearchCollapseAll,
@@ -308,6 +310,8 @@ impl Command {
             Self::ExplorerTrashConfirm => 247,
             Self::ExplorerTrashCancel => 248,
             Self::SearchToggleViewMode => 249,
+            Self::SearchOpenInEditorTab => 250,
+            Self::SearchSetScope(idx) => 251 + (if idx > 3 { 3 } else { idx }) as u64,
             _ => return None,
         };
         Some(id)
@@ -336,6 +340,11 @@ impl Command {
             247 => WorkbenchMsg::ExplorerTrashConfirm,
             248 => WorkbenchMsg::ExplorerTrashCancel,
             249 => WorkbenchMsg::SearchToggleViewMode,
+            250 => WorkbenchMsg::SearchOpenInEditorTab,
+            251 => WorkbenchMsg::SearchSetScope(0),
+            252 => WorkbenchMsg::SearchSetScope(1),
+            253 => WorkbenchMsg::SearchSetScope(2),
+            254 => WorkbenchMsg::SearchSetScope(3),
             _ => WorkbenchMsg::Noop,
         }
     }

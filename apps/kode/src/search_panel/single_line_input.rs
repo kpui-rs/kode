@@ -143,7 +143,6 @@ impl SingleLineInput {
     }
 
     /// Pastes clipboard text by collapsing newlines into spaces and replacing active selection.
-    #[cfg(test)]
     pub(crate) fn paste(&mut self, clipboard: &str) -> bool {
         let collapsed = clipboard.replace("\r\n", " ").replace(['\r', '\n'], " ");
         self.insert_text(&collapsed)
