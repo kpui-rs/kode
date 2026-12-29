@@ -4,7 +4,7 @@
 
 use kode_core::i18n::ArgValue;
 use kode_git::commit_flow::validate_branch_name;
-use kpui::prelude::{IconId, NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
 use crate::workbench_app::emit::common::{command_action, g3_action, spacer, text_button};
@@ -24,7 +24,11 @@ pub(super) fn emit_filter_input(
     writer.begin_container(node, context.styles.shell.dock.input);
     writer.on_click(command_action(context, Command::FocusBranchFilter));
     writer.a11y(SemanticRole::TextBox, &a11y_lbl);
-    writer.icon(node.child(1), IconId::Search, context.styles.text.muted);
+    writer.icon_source(
+        node.child(1),
+        KodeIcon::Search.source(),
+        context.styles.text.muted,
+    );
     if context.shell.branch_filter.is_empty() {
         writer.text_styled(node.child(2), context.styles.text.dim, &placeholder);
     } else {

@@ -6,9 +6,7 @@ use std::collections::BTreeSet;
 
 use kode_core::i18n::ArgValue;
 use kode_git::{BranchEntry, score_branch_query};
-use kpui::prelude::{
-    IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter,
-};
+use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
 use crate::workbench_app::emit::common::spacer;
@@ -188,7 +186,11 @@ pub(super) fn emit_branch_list(
         let fb_node = node.child(50_000);
         writer.begin_container(fb_node, context.styles.shell.controls.menu_item);
         writer.on_click(command_action_toggle_new_branch(context));
-        writer.icon(fb_node.child(1), IconId::Plus, context.styles.text.accent);
+        writer.icon_source(
+            fb_node.child(1),
+            KodeIcon::Plus.source(),
+            context.styles.text.accent,
+        );
         writer.text_styled(fb_node.child(2), context.styles.text.accent, &fallback);
         writer.end();
     } else if rows.is_empty() {
@@ -227,7 +229,11 @@ fn emit_section_header(
     writer.begin_container(row, context.styles.shell.controls.menu_item);
     apply_row_height(writer, BRANCH_ROW_HEIGHT_PX);
     writer.a11y(SemanticRole::ListItem, label);
-    writer.icon(row.child(1), IconId::ChevronDown, context.styles.text.muted);
+    writer.icon_source(
+        row.child(1),
+        KodeIcon::ChevronDown.source(),
+        context.styles.text.muted,
+    );
     writer.text_styled(row.child(2), context.styles.text.dim, label);
     emit_scrollbar_gutter(writer, context, row, gutter);
     writer.end();
