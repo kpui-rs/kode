@@ -60,6 +60,7 @@ pub(super) fn reduce_tool_message(
             Ok(())
         }
         WorkbenchMsg::FocusSearch => {
+            state.shell.w6.find_in_files_open = false;
             state.shell.activate_panel(PanelId::Search);
             state.shell.active_input = ActiveInput::Search;
             Ok(())

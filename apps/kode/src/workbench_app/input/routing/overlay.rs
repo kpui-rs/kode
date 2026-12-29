@@ -143,6 +143,9 @@ pub(super) fn route_overlay_text(
             super::super::dialog_events::route_quick_open_text(state, text);
             true
         }
+        TopmostOverlay::FindInFiles => {
+            super::super::dialog_events::search_modal::handle_find_in_files_modal_text(state, text)
+        }
         TopmostOverlay::BranchPopup => super::super::branch::handle_branch_popup_text(state, text),
         TopmostOverlay::KeyRecorder | TopmostOverlay::ShortcutsModal => {
             if state.w10.shortcuts_modal.is_open() {

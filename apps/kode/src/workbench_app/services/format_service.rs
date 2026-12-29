@@ -12,6 +12,7 @@ use kode_lsp::{
     probe_formatters, resolve_python_installer, start_install,
 };
 
+use crate::fixture::host::AsyncWakeHandle;
 use crate::workbench_app::shell_state::lsp_config::FormatterConfig;
 
 /// Read-only state rendered by `pages_formatting::emit_formatting_page`.
@@ -30,6 +31,7 @@ pub(crate) struct FormatterProbeService {
     snapshot: FormatServiceSnapshot,
     pending_probe: Option<Receiver<Vec<FormatterCatalogEntry>>>,
     active_installer: Option<InstallHandle>,
+    wake: Option<AsyncWakeHandle>,
 }
 
 impl FormatterProbeService {
@@ -37,6 +39,11 @@ impl FormatterProbeService {
     #[must_use]
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Attaches a UI wake handle signaled as soon as background formatter probing completes.
+    pub(crate) fn set_wake_handle(&mut self, wake: AsyncWakeHandle) {
+        self.wake = Some(wake);
     }
 
     /// Returns the latest non-blocking formatter snapshot.
@@ -56,6 +63,7 @@ impl FormatterProbeService {
             return;
         }
         let (tx, rx) = mpsc::channel();
+        let wake = self.wake.clone();
         let spawned = thread::Builder::new()
             .name("kode-fmt-probe".to_owned())
             .spawn(move || {
@@ -63,6 +71,9 @@ impl FormatterProbeService {
                 let pathext_var = env::var_os("PATHEXT");
                 let entries = probe_formatters(path_var.as_deref(), pathext_var.as_deref());
                 let _ = tx.send(entries);
+                if let Some(wake) = wake {
+                    wake.notify();
+                }
             });
         match spawned {
             Ok(_) => {

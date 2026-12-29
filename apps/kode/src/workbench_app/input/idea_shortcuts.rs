@@ -107,21 +107,13 @@ fn handle_ctrl_shift_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> O
     match virtual_key {
         VK_F => {
             state.shell.suppress_ctrl_char = Some('f');
-            state.shell.w6.find_in_files_open = true;
-            state.shell.w6.find_in_files_replace = false;
-            state.shell.left.open = true;
-            state.shell.left.active = PanelId::Search;
-            state.shell.active_input = ActiveInput::Search;
+            open_find_in_files_modal(state, false);
             Some(true)
         }
         VK_R | VK_H => {
             state.shell.suppress_ctrl_char = Some(if virtual_key == VK_H { 'h' } else { 'r' });
-            state.shell.w6.find_in_files_open = true;
-            state.shell.w6.find_in_files_replace = true;
             state.shell.w6.search_view.replace.expanded = true;
-            state.shell.left.open = true;
-            state.shell.left.active = PanelId::Search;
-            state.shell.active_input = ActiveInput::Search;
+            open_find_in_files_modal(state, true);
             Some(true)
         }
         VK_F12 => {
@@ -142,6 +134,17 @@ fn handle_ctrl_shift_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> O
         }
         _ => None,
     }
+}
+
+/// Opens only the floating Find/Replace in Files modal without disturbing the left sidebar dock.
+fn open_find_in_files_modal(state: &mut WorkbenchState, replace_mode: bool) {
+    use crate::search_panel::modal_state::SearchModalField;
+    state.shell.w6.find_in_files_open = true;
+    state.shell.w6.find_in_files_replace = replace_mode;
+    let modal = &mut state.shell.w6.search_view.modal;
+    modal.focused_field = SearchModalField::Query;
+    modal.query_input.sync_from_external(&state.shell.search_query);
+    state.shell.active_input = ActiveInput::Search;
 }
 
 fn handle_ctrl_idea_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {

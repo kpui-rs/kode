@@ -10,6 +10,10 @@
 use kode_lsp::{FormatterCatalogEntry, FormatterStatus};
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
+use super::catalog_display::{
+    ACTION_COL_WIDTH_PX, STATUS_COL_WIDTH_PX, apply_fixed_width, emit_header_col,
+    emit_status_badge, format_display_path,
+};
 use crate::workbench_app::emit::common::{RenderContext, text_button};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::services::format_service::FormatServiceSnapshot;
@@ -128,16 +132,8 @@ pub(crate) fn emit_formatting_page(
                 &tr("fmt-mgr-col-formatter"),
             );
             writer.container(node.child(21).child(2), s.header_group, |writer| {
-                writer.text_styled(
-                    node.child(21).child(3),
-                    context.styles.text.muted,
-                    &tr("fmt-mgr-col-status"),
-                );
-                writer.text_styled(
-                    node.child(21).child(4),
-                    context.styles.text.muted,
-                    &tr("fmt-mgr-col-action"),
-                );
+                emit_header_col(writer, context, node.child(21).child(3), STATUS_COL_WIDTH_PX, &tr("fmt-mgr-col-status"));
+                emit_header_col(writer, context, node.child(21).child(4), ACTION_COL_WIDTH_PX, &tr("fmt-mgr-col-action"));
             });
         });
         writer.container(
@@ -193,7 +189,8 @@ fn emit_format_on_save_row(
         if let Some(action) = callbacks.toggle_format_on_save {
             writer.on_click(action);
         }
-        writer.a11y(SemanticRole::Button, &tr("fmt-mgr-on-save-title"));
+        writer.a11y(SemanticRole::ToggleButton, &tr("fmt-mgr-on-save-title"));
+        writer.a11y_value(if view.snapshot.format_on_save { "ON" } else { "OFF" });
         writer.begin_container(node.child(10).child(1), s.switch_knob);
         writer.end();
         writer.end();
@@ -235,8 +232,12 @@ fn emit_formatter_row(
         FormatterStatus::Installed(_) => ("fmt-mgr-status-installed", context.styles.text.accent),
         FormatterStatus::NotInstalled => ("fmt-mgr-status-not-installed", context.styles.text.warn),
     };
+    let status_text = tr(status_key);
+    let status_a11y = format!("{} status", entry.display_label);
     let subtitle = match &entry.status {
-        FormatterStatus::Installed(path) => format!("{} ({})", entry.executable, path.display()),
+        FormatterStatus::Installed(path) => {
+            format!("{} ({})", entry.executable, format_display_path(path))
+        }
         FormatterStatus::NotInstalled => entry.install_hint.to_owned(),
     };
     writer.container(node, s.setting_row, |writer| {
@@ -245,14 +246,15 @@ fn emit_formatter_row(
             writer.text_styled(node.child(3), s.setting_desc, &subtitle);
         });
         writer.container(node.child(4), s.header_group, |writer| {
-            writer.container(node.child(5), s.provenance_badge, |writer| {
-                writer.text_styled(node.child(6), status_fg, &tr(status_key));
-            });
+            emit_status_badge(writer, context, node.child(5), &status_a11y, &status_text, status_fg);
+            // Always reserve the Action column so Installed badges align with Not Installed badges.
+            writer.begin_container(node.child(7), context.styles.shell.frame.fit_row);
+            apply_fixed_width(writer, ACTION_COL_WIDTH_PX);
             if installing {
                 if let Some(cancel) = callbacks.cancel_install {
                     text_button(
                         writer,
-                        node.child(7),
+                        node.child(7).child(1),
                         s.action_btn,
                         &tr("lsp-mgr-action-cancel"),
                         context.styles.text.body,
@@ -264,7 +266,7 @@ fn emit_formatter_row(
                     if let Some(install) = callbacks.install_for(entry.formatter_id) {
                         text_button(
                             writer,
-                            node.child(7),
+                            node.child(7).child(1),
                             s.action_btn_primary,
                             &tr("fmt-mgr-action-install"),
                             context.styles.text.white,
@@ -273,12 +275,13 @@ fn emit_formatter_row(
                     }
                 } else {
                     writer.text_styled(
-                        node.child(7),
+                        node.child(7).child(1),
                         context.styles.text.dim,
                         &tr("fmt-mgr-action-bundled"),
                     );
                 }
             }
+            writer.end();
         });
     });
 }

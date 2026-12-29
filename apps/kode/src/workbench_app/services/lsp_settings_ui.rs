@@ -134,7 +134,7 @@ mod tests {
         let lsp_snap = sample_lsp_snapshot();
         let lsp_view = pages_lsp::LspPageView {
             master_enabled: true,
-            status_label: "Running: gopls",
+            status_label: "Disabled",
             snapshot: &lsp_snap,
         };
         pages_lsp::emit_lsp_page(
@@ -145,6 +145,15 @@ mod tests {
             &pages_lsp::LspPageCallbacks::default(),
         );
         let lsp_chunk = lsp_writer.finish().unwrap_or_else(|e| panic!("lsp chunk: {e:?}"));
+        let lsp_a11y = collect_a11y_entries(&lsp_chunk);
+        assert!(
+            lsp_a11y.iter().any(|(_, name, val)| name == "LSP master status" && val == "1 running"),
+            "expected live master LSP status a11y entry, got {lsp_a11y:?}"
+        );
+        assert!(
+            lsp_a11y.iter().any(|(_, name, val)| name.contains("status") && val == "Running"),
+            "expected Running status badge a11y entry, got {lsp_a11y:?}"
+        );
 
         let mut fmt_writer = SlotWriter::new();
         let fmt_snap = sample_fmt_snapshot();
@@ -159,7 +168,54 @@ mod tests {
             &pages_formatting::FormattingPageCallbacks::default(),
         );
         let fmt_chunk = fmt_writer.finish().unwrap_or_else(|e| panic!("fmt chunk: {e:?}"));
+        let fmt_a11y = collect_a11y_entries(&fmt_chunk);
+        assert!(
+            fmt_a11y.iter().any(|(_, name, val)| name.contains("status") && val == "Installed"),
+            "expected Installed formatter badge a11y entry, got {fmt_a11y:?}"
+        );
+        assert_find_modal_textbox_a11y(ctx);
         (extract_chunk_text(&lsp_chunk), extract_chunk_text(&fmt_chunk))
+    }
+
+    fn collect_a11y_entries(chunk: &kpui::kernel::StagedChunk) -> Vec<(kpui::prelude::SemanticRole, String, String)> {
+        let mut out = Vec::new();
+        for idx in 0..chunk.slots().len() as u32 {
+            if let Some((role, name, value, _)) = chunk.payloads().a11y_meta_for_slot(idx) {
+                out.push((role, name.to_owned(), value.unwrap_or("").to_owned()));
+            }
+        }
+        out
+    }
+
+    fn assert_find_modal_textbox_a11y(ctx: &RenderContext<'_>) {
+        use crate::workbench_app::emit::overlays::find_in_files_dialog::{
+            FindDialogActions, FindInFilesDialogState, emit,
+        };
+        let mut writer = SlotWriter::for_registry(ctx.routes.command.bind(0).registry_id());
+        let state = FindInFilesDialogState {
+            open: true,
+            replace_mode: false,
+            query: "alpha",
+            selected_index: 0,
+            hits: &[],
+            view_state: &ctx.shell.w6.search_view,
+            requested_size: (760.0, 560.0),
+            regex_error: None,
+            results_stale: false,
+            replace_enabled: false,
+            preview_context: None,
+        };
+        emit(&mut writer, ctx, &state, FindDialogActions::default());
+        let chunk = writer.finish().unwrap_or_else(|e| panic!("find chunk: {e:?}"));
+        let a11y = collect_a11y_entries(&chunk);
+        assert!(
+            a11y.iter().any(|(role, name, val)| {
+                *role == kpui::prelude::SemanticRole::TextBox
+                    && name == "Find in Files query"
+                    && val == "alpha"
+            }),
+            "expected Find in Files query TextBox a11y entry, got {a11y:?}"
+        );
     }
 
     fn extract_chunk_text(chunk: &kpui::kernel::StagedChunk) -> String {
@@ -189,7 +245,7 @@ mod tests {
             if entry.server_name == "rust-analyzer" {
                 entry.state = LspInstallState::Installing;
             } else if entry.server_name == "clangd" {
-                entry.state = LspInstallState::Installed(PathBuf::from("clangd.exe"));
+                entry.state = LspInstallState::Installed(PathBuf::from(r"\\?\C:\tools\clangd.exe"));
             } else if entry.server_name == "jdtls" {
                 entry.state = LspInstallState::Error("missing JDK".to_owned());
             }
@@ -211,7 +267,8 @@ mod tests {
     fn sample_fmt_snapshot() -> FormatServiceSnapshot {
         let mut entries: Vec<FormatterCatalogEntry> = kode_lsp::probe_formatters(None, None);
         if let Some(rustfmt) = entries.iter_mut().find(|f| f.formatter_id == "rustfmt") {
-            rustfmt.status = FormatterStatus::Installed(PathBuf::from("rustfmt.exe"));
+            rustfmt.status =
+                FormatterStatus::Installed(PathBuf::from(r"\\?\C:\Users\dev\.cargo\bin\rustfmt.exe"));
         }
         FormatServiceSnapshot {
             entries,
@@ -271,6 +328,19 @@ mod tests {
             );
         }
 
+        assert!(
+            !lsp_out.contains(r"\\?\"),
+            "LSP page leaked verbatim prefix: {lsp_out}"
+        );
+        assert!(
+            lsp_out.contains(r"C:\tools\clangd.exe"),
+            "missing cleaned clangd path in LSP page: {lsp_out}"
+        );
+        assert!(
+            lsp_out.contains("1 running"),
+            "master LSP status stayed stale instead of showing live running count: {lsp_out}"
+        );
+
         let fmt_out = emitted_fmt_text.borrow().join("\n");
         for expected in ["rustfmt", "prettier", "ruff", "black", "gofmt", "clang-format"] {
             assert!(
@@ -278,6 +348,14 @@ mod tests {
                 "missing '{expected}' in emitted Formatting page"
             );
         }
+        assert!(
+            !fmt_out.contains(r"\\?\"),
+            "Formatting page leaked verbatim prefix: {fmt_out}"
+        );
+        assert!(
+            fmt_out.contains(r"C:\Users\dev\.cargo\bin\rustfmt.exe"),
+            "missing cleaned rustfmt path in Formatting page: {fmt_out}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

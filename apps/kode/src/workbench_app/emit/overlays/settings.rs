@@ -3,6 +3,7 @@
 
 //! IDEA-style Settings tree, history header, scrollable pages, and fixed action footer.
 
+pub(crate) mod catalog_display;
 mod chrome;
 pub(crate) mod dropdown;
 mod font_family;

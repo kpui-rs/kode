@@ -16,6 +16,8 @@ use kode_lsp::{
     PRIMARY_LSP_SERVERS, probe_primary_catalog, resolve_python_installer, start_install,
 };
 
+use crate::fixture::host::AsyncWakeHandle;
+
 /// UI-ready snapshot for one active or most recent one-click installation job.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ActiveInstallSnapshot {
@@ -45,6 +47,7 @@ pub(crate) struct LspProbeService {
     last_master_enabled: bool,
     last_running_servers: Vec<String>,
     last_disabled_languages: BTreeSet<String>,
+    wake: Option<AsyncWakeHandle>,
 }
 
 impl LspProbeService {
@@ -52,6 +55,11 @@ impl LspProbeService {
     #[must_use]
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Attaches a UI wake handle signaled as soon as background catalog probing completes.
+    pub(crate) fn set_wake_handle(&mut self, wake: AsyncWakeHandle) {
+        self.wake = Some(wake);
     }
 
     /// Returns the latest non-blocking snapshot for UI emission.
@@ -77,6 +85,7 @@ impl LspProbeService {
             return;
         }
         let (tx, rx) = mpsc::channel();
+        let wake = self.wake.clone();
         let spawned = thread::Builder::new()
             .name("kode-lsp-probe".to_owned())
             .spawn(move || {
@@ -90,6 +99,9 @@ impl LspProbeService {
                     &disabled_languages,
                 );
                 let _ = tx.send(entries);
+                if let Some(wake) = wake {
+                    wake.notify();
+                }
             });
         match spawned {
             Ok(_) => {

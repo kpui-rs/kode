@@ -80,6 +80,7 @@ pub(super) fn static_message_mask(
         | M::SearchToggleFilter
         | M::SearchToggleReplace
         | M::SearchToggleFileCollapse(_)
+        | M::SearchFocusQuery
         | M::SearchFocusInclude
         | M::SearchFocusExclude
         | M::SearchFocusReplace

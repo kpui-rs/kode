@@ -5,7 +5,7 @@
 //! for the floating Find/Replace in Files dialog.
 
 use crate::icons::KodeIcon;
-use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
+use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter};
 
 use crate::search_panel::modal_state::{FindModalScope, SearchModalField};
 use crate::search_panel::single_line_input::SingleLineInput;
@@ -89,7 +89,14 @@ pub(super) fn emit_query_bar(
     writer.begin_container(node.child(5), context.styles.shell.dock.header);
     apply_fixed_h(writer, 38.0);
     writer.begin_container(node.child(6), context.styles.shell.dock.input);
-    writer.on_click(command_action(context, Command::FocusSearch));
+    writer.on_click(command_action(context, Command::SearchFocusQuery));
+    writer.a11y(SemanticRole::TextBox, "Find in Files query");
+    let query_a11y_value = if modal.query_input.text().is_empty() && !state.query.is_empty() {
+        state.query
+    } else {
+        modal.query_input.text()
+    };
+    writer.a11y_value(query_a11y_value);
     writer.icon_source(
         node.child(7),
         KodeIcon::Search.source(),
@@ -265,13 +272,18 @@ fn emit_editable_text(
         return;
     }
     if focused {
-        let (prefix, selected, suffix) = input.render_parts();
-        if selected.is_empty() {
-            let with_caret = format!("{prefix}|{suffix}");
+        if input.text().is_empty() && !fallback_text.is_empty() {
+            let with_caret = format!("{fallback_text}|");
             writer.text_styled(node, context.styles.text.body, &with_caret);
         } else {
-            let with_sel = format!("{prefix}[{selected}]{suffix}");
-            writer.text_styled(node, context.styles.text.accent, &with_sel);
+            let (prefix, selected, suffix) = input.render_parts();
+            if selected.is_empty() {
+                let with_caret = format!("{prefix}|{suffix}");
+                writer.text_styled(node, context.styles.text.body, &with_caret);
+            } else {
+                let with_sel = format!("{prefix}[{selected}]{suffix}");
+                writer.text_styled(node, context.styles.text.accent, &with_sel);
+            }
         }
     } else {
         writer.text_styled(node, context.styles.text.body, active_text);
