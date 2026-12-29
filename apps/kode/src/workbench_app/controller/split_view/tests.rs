@@ -280,3 +280,114 @@ fn async_open_in_split_pane_preserves_split_and_routes_to_secondary() {
     assert!(sec.secondary_lines.iter().any(|l| l.text.contains("BIG_PAYLOAD_LINE_1")));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn tab_context_split_down_emits_flex_col_and_split_right_emits_flex_row() {
+    use crate::workbench_app::emit::editor::tab_menu::TabContextMenuAction;
+    use crate::workbench_app::messages::search_quick_open::reduce_tab_context_action;
+    use kpui::prelude::{DisplayMode, HeadlessHost, WindowId};
+
+    let dir = temp_dir("split-axis-emit");
+    let _ = fs::write(dir.join("main.rs"), "fn main() { println!(\"hi\"); }\n");
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        host,
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    let view_id = {
+        let mut wb = session.controller.borrow_mut();
+        wb.open_file("main.rs").unwrap_or_else(|e| panic!("{e}"))
+    }
+    .view_id();
+    let mut state = crate::workbench_app::messages::WorkbenchState::new(
+        session.controller.clone(),
+        WindowId::INVALID,
+    );
+    state.shell.w6.tab_menu.open_at(
+        view_id,
+        EditorGroupId::Primary,
+        "main.rs".to_owned(),
+        Some((200.0, 60.0)),
+    );
+    reduce_tab_context_action(&mut state, TabContextMenuAction::SplitDown)
+        .unwrap_or_else(|e| panic!("SplitDown failed: {e}"));
+    assert_eq!(session.controller.borrow().w8.split.axis(), SplitAxisKind::Vertical);
+    assert_split_layout(&mut session.runtime, session.scopes.editor, DisplayMode::FlexCol);
+
+    state.shell.w6.tab_menu.open_at(
+        view_id,
+        EditorGroupId::Primary,
+        "main.rs".to_owned(),
+        Some((200.0, 60.0)),
+    );
+    reduce_tab_context_action(&mut state, TabContextMenuAction::OpenInSecondarySplit)
+        .unwrap_or_else(|e| panic!("OpenInSecondarySplit failed: {e}"));
+    assert_eq!(session.controller.borrow().w8.split.axis(), SplitAxisKind::Horizontal);
+    assert_split_layout(&mut session.runtime, session.scopes.editor, DisplayMode::FlexRow);
+
+    drop(session);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn assert_split_layout<H: kpui::host::RuntimeHost>(
+    runtime: &mut kpui::runtime::AppRuntime<crate::workbench_app::WorkbenchApp, H>,
+    editor_scope: kpui::types::ScopeId,
+    expected: kpui::prelude::DisplayMode,
+) {
+    use kpui::prelude::{DisplayMode, LayoutOverrideFlags, LocalNodeKey};
+    let root_key = crate::workbench_app::emit::common::key("kode/editor/split/root");
+    let divider_key = crate::workbench_app::emit::common::key("kode/editor/split-divider");
+    let primary_key = crate::workbench_app::emit::common::key("kode/editor/split/primary");
+    let secondary_key = crate::workbench_app::emit::common::key("kode/editor/split/secondary");
+    runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild failed: {e}"));
+    let slots = runtime
+        .kernel()
+        .committed_scope_slots(editor_scope)
+        .unwrap_or_else(|| panic!("missing editor scope slots"));
+    let root_slot = slots.iter().find(|s| s.key == root_key).unwrap_or_else(|| panic!("missing root"));
+    let div_slot = slots.iter().find(|s| s.key == divider_key).unwrap_or_else(|| panic!("missing divider"));
+    let p_ov = runtime.kernel().committed_layout_override(editor_scope, LocalNodeKey::semantic(primary_key));
+    let s_ov = runtime.kernel().committed_layout_override(editor_scope, LocalNodeKey::semantic(secondary_key));
+    let root_style = runtime.style_table().get(root_slot.style).unwrap_or_else(|e| panic!("{e}"));
+    let div_style = runtime.style_table().get(div_slot.style).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(root_style.layout().display(), expected);
+    let tabbars: Vec<_> = runtime
+        .frame_plan()
+        .quads()
+        .iter()
+        .filter(|q| {
+            q.bg_color_a == crate::workbench_app::theme::DARK.dock.0
+                && q.border_widths_q2[2] > 0
+                && (q.bounds[3] - crate::workbench_app::tabs_state::TAB_HEIGHT).abs() < 1.5
+                && q.bounds[2] > 200.0
+                && q.bounds[0] >= 40.0
+                && q.bounds[1] >= 30.0
+        })
+        .collect();
+    if expected == DisplayMode::FlexCol {
+        assert_eq!(div_style.layout().height(), kpui::prelude::Sizing::Fixed(Px(1.0)));
+        assert!(
+            p_ov.is_some_and(|o| o.flags().contains(LayoutOverrideFlags::FIXED_H))
+                && s_ov.is_some_and(|o| o.flags().contains(LayoutOverrideFlags::FIXED_H)),
+            "SplitDown panes must constrain height: p={p_ov:?} s={s_ov:?}"
+        );
+        assert!(
+            tabbars.len() >= 2 && (tabbars[1].bounds[1] - tabbars[0].bounds[1]).abs() > 100.0,
+            "SplitDown must stack panes vertically: {tabbars:?}"
+        );
+    } else {
+        assert_eq!(div_style.layout().width(), kpui::prelude::Sizing::Fixed(Px(1.0)));
+        assert!(
+            p_ov.is_some_and(|o| o.flags().contains(LayoutOverrideFlags::FIXED_W))
+                && s_ov.is_some_and(|o| o.flags().contains(LayoutOverrideFlags::FIXED_W)),
+            "SplitRight panes must constrain width: p={p_ov:?} s={s_ov:?}"
+        );
+        assert!(
+            tabbars.len() >= 2 && (tabbars[1].bounds[0] - tabbars[0].bounds[0]).abs() > 100.0,
+            "SplitRight must place panes side-by-side: {tabbars:?}"
+        );
+    }
+}

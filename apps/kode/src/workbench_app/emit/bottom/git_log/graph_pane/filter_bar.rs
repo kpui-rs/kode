@@ -199,9 +199,9 @@ pub(super) fn emit_filter_bar(
     let clipped: String = live_query.chars().take(120).collect();
     let placeholder = tr("git-filter-query-hint");
     let (query_label, query_style) = if live_query.trim().is_empty() {
-        (placeholder.as_str(), context.styles.text.dim)
+        (placeholder.as_str(), styles.log_filter_placeholder)
     } else {
-        (clipped.as_str(), context.styles.text.body)
+        (clipped.as_str(), styles.log_filter_text)
     };
     writer.text_styled(query_node.child(2), query_style, query_label);
     writer.end();
@@ -350,5 +350,63 @@ mod tests {
         let narrow = compute_filter_bar_layout(380.0, Some("repo-alpha"), false, "1 commit");
         assert!(narrow.compact);
         assert_eq!(narrow.search_w, SEARCH_HARD_MIN_PX);
+    }
+
+    #[test]
+    fn filter_and_refs_search_styles_clip_and_ellipsize_single_line() {
+        use kpui::prelude::{HeadlessHost, Px, Size, Sizing, WindowId};
+        use kpui::style::{Overflow, OverflowAxes, TextOverflow};
+        use kpui::types::WhiteSpace;
+
+        let dir = std::env::temp_dir().join(format!(
+            "kode-w17-gitlog-filter-clip-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+        let session = crate::fixture::create_workbench_runtime(
+            &kode_core::WorkbenchSettings::new(),
+            host,
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+        let table = session.runtime.style_table();
+        let expected_grow_min_zero = Sizing::Grow {
+            weight: 1.0,
+            min: Some(Px(0.0)),
+            max: None,
+        };
+        let clipped_input_count = (0..table.len())
+            .filter_map(|i| table.get(kpui::prelude::StyleId(i as u32)).ok())
+            .filter(|entry| {
+                entry.cursor() == Some(kpui::prelude::CursorIcon::Text)
+                    && entry.paint().border_widths().left == Px(1.0)
+                    && entry.layout().height() == Sizing::Fixed(Px(26.0))
+                    && entry.layout().overflow() == OverflowAxes::all(Overflow::Clip)
+                    && entry.layout().width() == expected_grow_min_zero
+            })
+            .count();
+        assert!(
+            clipped_input_count >= 1,
+            "expected dock.input style with Overflow::Clip and grow_min_zero"
+        );
+
+        let ellipsis_nowrap_count = (0..table.len())
+            .filter_map(|i| table.get(kpui::prelude::StyleId(i as u32)).ok())
+            .filter(|entry| {
+                entry.layout().overflow() == OverflowAxes::all(Overflow::Clip)
+                    && entry.layout().text_overflow() == TextOverflow::Ellipsis
+                    && entry.paint().white_space() == WhiteSpace::NoWrap
+                    && entry.layout().width() == expected_grow_min_zero
+            })
+            .count();
+        assert!(
+            ellipsis_nowrap_count >= 2,
+            "expected clipped NoWrap ellipsis styles for Git Log filter text & placeholder"
+        );
+        drop(session);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

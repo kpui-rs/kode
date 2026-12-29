@@ -302,8 +302,14 @@ fn register_content(
     let status_font = if metrics.ui_font_px == 13 { FONT_STATUS } else { font_sm };
     let input_entry = StyleEntry::new()
         .with_layout(
-            row(grow(), fixed(input_h), Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()), AlignItems::Center)
-                .with_gap(sp.s4()),
+            row(
+                grow_min_zero(),
+                fixed(input_h),
+                Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()),
+                AlignItems::Center,
+            )
+            .with_gap(sp.s4())
+            .with_overflow(OverflowAxes::all(Overflow::Clip)),
         )
         .with_paint(
             PaintStyle::new()

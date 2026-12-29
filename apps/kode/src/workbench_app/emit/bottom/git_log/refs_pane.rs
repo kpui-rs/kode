@@ -181,9 +181,9 @@ fn emit_refs_search(
         let placeholder = tr("git-log-refs-search-placeholder");
         let clipped: String = trimmed.chars().take(80).collect();
         let (label, label_style) = if trimmed.is_empty() {
-            (placeholder.as_str(), context.styles.text.dim)
+            (placeholder.as_str(), styles.log_filter_placeholder)
         } else {
-            (clipped.as_str(), context.styles.text.body)
+            (clipped.as_str(), styles.log_filter_text)
         };
         writer.text_styled(input.child(2), label_style, label);
     });

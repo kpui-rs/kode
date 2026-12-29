@@ -191,7 +191,7 @@ pub(crate) fn emit_split_editor(
     };
     let root_style = match props.axis {
         SplitAxisKind::Horizontal => context.styles.shell.frame.body,
-        SplitAxisKind::Vertical => context.styles.shell.editor.lines_col,
+        SplitAxisKind::Vertical => context.styles.shell.editor.card,
     };
     writer.container(key("kode/editor/split/root"), root_style, |writer| {
         emit_pane(
@@ -233,7 +233,11 @@ fn emit_divider(
     divider_style: Option<StyleId>,
     divider_action: Option<BoundAction>,
 ) {
-    let style = divider_style.unwrap_or(context.styles.shell.editor.tab_accent_idle);
+    let default_style = match axis {
+        SplitAxisKind::Horizontal => context.styles.shell.git_diff.diff_divider_v,
+        SplitAxisKind::Vertical => context.styles.shell.git_diff.diff_divider_h,
+    };
+    let style = divider_style.unwrap_or(default_style);
     writer.begin_container(pane_divider_key(split_id), style);
     apply_fixed_extent(writer, axis, SPLIT_DIVIDER_WIDTH_PX);
     if let Some(action) = divider_action {
@@ -412,7 +416,7 @@ fn emit_pane_surface(
         context.shell.settings.font_size.max(8),
     ))
     .cell_width_px();
-    let row_budget = ((pane_height_px - 36.0).max(row_h) / row_h)
+    let row_budget = ((pane_height_px - 38.0).max(row_h) / row_h)
         .floor()
         .max(1.0) as usize;
     writer.begin_container(surface_key, context.styles.shell.editor.surface);

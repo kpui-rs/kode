@@ -60,7 +60,7 @@ impl LspPopupStyles {
         let status_pill_ink = intern_inherit_ink(setup, tokens::FONT_STATUS)?;
         Ok(Self {
             card: intern_card(setup, colors, 420.0, 260.0)?,
-            code_block: intern_box(setup, colors.dock, colors.popup_border, sp.s8(), sp.s6())?,
+            code_block: intern_box(setup, colors.dock, colors.popup_border, Px(sp.s8().0 + 6.0), sp.s6())?,
             diag_error_banner: intern_box(
                 setup,
                 kpui::kit::with_alpha(colors.err, 36.0 / 255.0),
@@ -372,4 +372,42 @@ fn intern_inherit_ink(
         .with_foreground(ColorVal::INHERIT)
         .with_font_size(font_size);
     crate::workbench_app::chrome::intern(setup, StyleEntry::new().with_paint(paint))
+}
+
+#[cfg(test)]
+mod tests {
+    use kpui::prelude::{HeadlessHost, Px, Size, StyleId, WindowId};
+
+    #[test]
+    fn hover_code_block_reserves_extra_horizontal_padding() {
+        let dir = std::env::temp_dir().join(format!(
+            "kode-w17-hover-pad-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+        let session = crate::fixture::create_workbench_runtime(
+            &kode_core::WorkbenchSettings::new(),
+            host,
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+        let table = session.runtime.style_table();
+        let has_padded_code_block = (0..table.len())
+            .filter_map(|i| table.get(StyleId(i as u32)).ok())
+            .any(|entry| {
+                entry.layout().padding().left.0 >= 14.0
+                    && entry.layout().padding().right.0 >= 14.0
+                    && entry.layout().padding().top.0 == 6.0
+                    && entry.paint().border_widths().right == Px(1.0)
+            });
+        assert!(
+            has_padded_code_block,
+            "expected hover code_block style with >= 14px horizontal padding"
+        );
+        drop(session);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

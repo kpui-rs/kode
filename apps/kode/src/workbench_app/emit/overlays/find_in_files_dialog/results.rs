@@ -108,47 +108,70 @@ pub(super) fn emit_dialog_results(
                 });
             }
             FindResultRow::Hit { hit, ordinal } => {
-                let row_style = if *ordinal == state.selected_index {
-                    context.styles.shell.dock.tree_row_selected
-                } else {
-                    context.styles.shell.dock.tree_row
-                };
-                let snippet = if hit.snippet.is_empty() {
-                    hit.matched_text.as_str()
-                } else {
-                    hit.snippet.as_ref()
-                };
-                let loc = format!("{}:{}", hit.path, hit.line);
-                writer.begin_container(row_node, row_style);
-                if let Some(route) = actions.open_location_route {
-                    let loc_id = context.intern_location(&hit.path, hit.line, hit.column);
-                    writer.on_click(route.bind(loc_id));
-                }
-                writer.text_styled(row_node.child(1), context.styles.text.body, &loc);
-                writer.text_styled(row_node.child(2), context.styles.text.muted, snippet);
-                if state.replace_mode {
-                    let preview = build_modal_row_replace_preview(
-                        state.query,
-                        replacement,
-                        &hit.matched_text,
-                        ReplacePreviewOptions {
-                            case_sensitive: context.shell.search_case_sensitive,
-                            is_regex: context.shell.search_regex,
-                        },
-                    );
-                    let old_lbl = format!("  {} → ", preview.old_text);
-                    writer.text_styled(row_node.child(3), context.styles.text.error, &old_lbl);
-                    writer.text_styled(
-                        row_node.child(4),
-                        context.styles.text.accent,
-                        &preview.new_text,
-                    );
-                }
-                writer.end();
+                emit_hit_row(writer, context, row_node, hit, *ordinal, state, actions, replacement);
             }
         }
     }
     emit_vertical_spacer(writer, context, node.child(99), RESULTS_PAD_Y_PX);
+    writer.end();
+}
+
+/// Emits one clipped, ellipsized Find in Files hit row with optional replace preview.
+#[allow(clippy::too_many_arguments, reason = "Direct row emission inputs without heap props")]
+fn emit_hit_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row_node: NodeKey,
+    hit: &kode_core::search::SearchHit,
+    ordinal: usize,
+    state: &FindInFilesDialogState<'_>,
+    actions: FindDialogActions,
+    replacement: &str,
+) {
+    let row_style = if ordinal == state.selected_index {
+        context.styles.search_panel.find_result_row_selected
+    } else {
+        context.styles.search_panel.find_result_row
+    };
+    let snippet = if hit.snippet.is_empty() {
+        hit.matched_text.as_str()
+    } else {
+        hit.snippet.as_ref()
+    };
+    let loc = format!("{}:{}", hit.path, hit.line);
+    writer.begin_container(row_node, row_style);
+    if let Some(route) = actions.open_location_route {
+        let loc_id = context.intern_location(&hit.path, hit.line, hit.column);
+        writer.on_click(route.bind(loc_id));
+    }
+    writer.text_styled(
+        row_node.child(1),
+        context.styles.search_panel.find_result_loc,
+        &loc,
+    );
+    writer.text_styled(
+        row_node.child(2),
+        context.styles.search_panel.find_result_snippet,
+        snippet,
+    );
+    if state.replace_mode {
+        let preview = build_modal_row_replace_preview(
+            state.query,
+            replacement,
+            &hit.matched_text,
+            ReplacePreviewOptions {
+                case_sensitive: context.shell.search_case_sensitive,
+                is_regex: context.shell.search_regex,
+            },
+        );
+        let old_lbl = format!("  {} → ", preview.old_text);
+        writer.text_styled(row_node.child(3), context.styles.text.error, &old_lbl);
+        writer.text_styled(
+            row_node.child(4),
+            context.styles.text.accent,
+            &preview.new_text,
+        );
+    }
     writer.end();
 }
 
@@ -329,8 +352,54 @@ mod tests {
         let expected_rows = compute_visible_rows(&grouped::build_grouped_result_rows(&hits), results_h, 13);
         assert!(emitted_rows <= expected_rows);
         assert!(slots.iter().any(|s| s.key == root_key.child(98)) && slots.iter().any(|s| s.key == root_key.child(99)));
+        assert_hit_row_clipped_and_ellipsized(slots, session.runtime.style_table(), root_key);
         drop(session);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn assert_hit_row_clipped_and_ellipsized(
+        slots: &[kpui::kernel::Slot],
+        table: &kpui::style::StyleTable,
+        root_key: NodeKey,
+    ) {
+        let hit_row_slot = slots
+            .iter()
+            .find(|s| {
+                (0_u64..20).any(|i| s.key == root_key.child(100 + i))
+                    && slots
+                        .iter()
+                        .find(|c| c.key == s.key.child(2))
+                        .and_then(|c| table.get(c.style).ok())
+                        .is_some_and(|st| {
+                            st.layout().text_overflow() == kpui::style::TextOverflow::Ellipsis
+                        })
+            })
+            .unwrap_or_else(|| panic!("expected clipped ellipsized Find in Files hit row"));
+        let hit_row_style = table
+            .get(hit_row_slot.style)
+            .unwrap_or_else(|e| panic!("missing hit row style: {e}"));
+        assert_eq!(hit_row_style.layout().overflow(), OverflowAxes::all(Overflow::Clip));
+        assert!(
+            hit_row_style.layout().padding().right.0 >= 8.0,
+            "Find in Files hit row must reserve right padding: {:?}",
+            hit_row_style.layout().padding()
+        );
+        let snippet_slot = slots
+            .iter()
+            .find(|s| s.key == hit_row_slot.key.child(2))
+            .unwrap_or_else(|| panic!("missing snippet slot"));
+        let snippet_style = table
+            .get(snippet_slot.style)
+            .unwrap_or_else(|e| panic!("missing snippet style: {e}"));
+        assert_eq!(snippet_style.layout().overflow(), OverflowAxes::all(Overflow::Clip));
+        assert_eq!(
+            snippet_style.layout().text_overflow(),
+            kpui::style::TextOverflow::Ellipsis
+        );
+        assert_eq!(
+            snippet_style.paint().white_space(),
+            kpui::types::WhiteSpace::NoWrap
+        );
     }
 
     #[test]
