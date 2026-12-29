@@ -27,19 +27,6 @@ pub(super) fn try_reduce_w8_ops(
             super::explorer_drag::reduce_explorer_drag(state, raw)?;
             Ok(None)
         }
-        WorkbenchMsg::ExplorerRenameConfirm => {
-            confirm_explorer_rename(state)?;
-            Ok(None)
-        }
-        WorkbenchMsg::ExplorerRenameCancel => {
-            state.shell.w6.explorer_rename_prompt = None;
-            let _ = super::reduce::with_controller(state, |c| {
-                c.explorer_ops_mut().cancel_inline_name_input();
-                c.explorer_ops_mut().state_mut().cancel_rename();
-                Ok(())
-            });
-            Ok(None)
-        }
         WorkbenchMsg::ExplorerTrashConfirm => {
             confirm_explorer_trash(state)?;
             Ok(None)
@@ -239,9 +226,8 @@ fn apply_explorer_dispatch(
 
 /// Executes the confirmed inline `F2` rename and rebinds open document paths.
 pub(crate) fn confirm_explorer_rename(state: &mut WorkbenchState) -> Result<(), String> {
-    let Some((_, draft)) = state.shell.w6.explorer_rename_prompt.take() else {
-        return Ok(());
-    };
+    let Some((_, draft)) = state.shell.w6.explorer_rename_prompt.take() else { return Ok(()); };
+    crate::workbench_app::emit::project::explorer::set_inline_name_mirror(None);
     let mut c = super::reduce::controller_mut(state)?;
     let expected_gen = c.workspace_gen();
     let file_ops = kode_core::workspace::FileOpLifecycle::new(std::path::PathBuf::from(

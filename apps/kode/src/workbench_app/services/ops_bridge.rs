@@ -5,14 +5,22 @@
 
 use super::notifications::{NotificationRequest, ToastSeverity};
 use super::output::{OutputChannel, OutputLevel};
-use crate::ops_recovery::{LogLevel, take_logs};
+use crate::ops_recovery::{LogEntry, LogLevel, take_logs};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::shell_state::ShellState;
 
 /// Drains buffered startup/runtime `LogRingBuffer` records into `OutputHub::System` and raises
 /// user-facing Toasts for `--safe-mode` and `.corrupt.bak` config recovery.
 pub(crate) fn flush_ops_logs(shell: &mut ShellState, now_ms: u64) {
-    for entry in take_logs() {
+    flush_ops_logs_from(shell, now_ms, take_logs());
+}
+
+/// Bridges an explicit slice of structured log entries into `OutputHub::System` and Toasts.
+///
+/// Separating ingestion from global ring draining lets unit tests exercise the exact production
+/// mapping without racing parallel tests that also flush the process-wide `STARTUP_LOG`.
+pub(crate) fn flush_ops_logs_from(shell: &mut ShellState, now_ms: u64, entries: Vec<LogEntry>) {
+    for entry in entries {
         let level = match entry.level {
             LogLevel::Trace | LogLevel::Debug => OutputLevel::Trace,
             LogLevel::Info => OutputLevel::Info,
@@ -122,7 +130,25 @@ mod tests {
         set_safe_mode(false);
 
         let mut shell = ShellState::default();
-        flush_ops_logs(&mut shell, 1_000);
+        // Feed the exact recovered/safe-mode entries directly into the production mapper so
+        // concurrent tests calling `messages.rs`'s `flush_ops_logs` cannot drain them mid-test.
+        let synthetic_entries = vec![
+            LogEntry {
+                level: LogLevel::Info,
+                subsystem: "safe-mode".to_owned(),
+                message: "safe mode test".to_owned(),
+            },
+            LogEntry {
+                level: LogLevel::Warn,
+                subsystem: "settings-recovery".to_owned(),
+                message: format!(
+                    "{} (corrupt jsonc)",
+                    dir.join("settings.jsonc.corrupt.bak").display()
+                ),
+            },
+        ];
+        flush_ops_logs_from(&mut shell, 1_000, synthetic_entries);
+        let _ = take_logs();
         let lines = shell.output_hub.filtered_lines(OutputChannel::System, &[]);
         assert!(lines.iter().any(|l| l.message.contains("safe-mode")));
         assert!(lines.iter().any(|l| l.message.contains("settings-recovery")));

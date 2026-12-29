@@ -25,6 +25,7 @@ pub(crate) struct InlineNameMirror {
 #[derive(Default)]
 struct ExplorerUiMirror {
     cut_paths: Vec<String>,
+    drag_active: bool,
     drag_copy_active: bool,
     speed_search_badge: Option<(String, usize, usize)>,
     inline_name: Option<InlineNameMirror>,
@@ -38,6 +39,11 @@ thread_local! {
 /// Publishes cut-row dimming paths for the next Explorer emission pass.
 pub(crate) fn set_cut_paths_mirror(paths: Vec<String>) {
     EXPLORER_UI_MIRROR.with(|cell| cell.borrow_mut().cut_paths = paths);
+}
+
+/// Publishes whether an Explorer drag session is currently armed/active.
+pub(crate) fn set_drag_active_mirror(active: bool) {
+    EXPLORER_UI_MIRROR.with(|cell| cell.borrow_mut().drag_active = active);
 }
 
 /// Publishes drag Copy mode flag for the `+ Copy` badge.
@@ -65,6 +71,11 @@ pub(super) fn is_cut_row(context: &RenderContext<'_>, path: &str) -> bool {
                 .iter()
                 .any(|src| crate::explorer::ops::is_same_or_descendant(src, path))
         })
+}
+
+/// Returns whether an Explorer drag session is currently armed/active.
+pub(super) fn is_drag_active() -> bool {
+    EXPLORER_UI_MIRROR.with(|cell| cell.borrow().drag_active)
 }
 
 /// Returns whether the active drag session is in `Ctrl`/`Alt` Copy mode.

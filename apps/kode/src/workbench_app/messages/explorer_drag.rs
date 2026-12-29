@@ -141,6 +141,7 @@ pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Resu
     }
     if tag == 0 {
         state.shell.w6.explorer_drag_hover = None;
+        crate::workbench_app::emit::project::explorer::set_drag_active_mirror(false);
         crate::workbench_app::emit::project::explorer::set_drag_copy_mirror(false);
         return super::reduce::with_controller(state, |c| {
             c.explorer_ops_mut().cancel_drag();
@@ -153,6 +154,12 @@ pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Resu
     }
     let origin = state.shell.w6.last_pointer_pos.map(|p| (p.x.0, p.y.0));
     let (next_hover, rejected) = apply_drag_tag(state, tag, path, origin)?;
+    if tag == 1 {
+        crate::workbench_app::emit::project::explorer::set_drag_active_mirror(true);
+    } else if matches!(tag, 3 | 4) {
+        crate::workbench_app::emit::project::explorer::set_drag_active_mirror(false);
+        crate::workbench_app::emit::project::explorer::set_drag_copy_mirror(false);
+    }
     state.shell.w6.explorer_drag_hover = next_hover;
     if let Some(detail) = rejected {
         state.shell.notice = Some(tr_args(

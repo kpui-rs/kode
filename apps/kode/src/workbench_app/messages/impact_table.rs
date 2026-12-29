@@ -66,8 +66,6 @@ pub(super) fn static_message_mask(
         | M::OpenExplorerMenu(_)
         | M::ExplorerDrag(_)
         | M::ExplorerMenuAction(_)
-        | M::ExplorerRenameConfirm
-        | M::ExplorerRenameCancel
         | M::ExplorerTrashConfirm
         | M::ExplorerTrashCancel
         | M::NewFile

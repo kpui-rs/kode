@@ -16,7 +16,8 @@ use crate::workbench_app::chrome::tokens::{
     spacing,
 };
 use crate::workbench_app::emit::common::RenderContext;
-use crate::workbench_app::font_metrics::text_width_px;
+use crate::workbench_app::emit::scrollbar;
+use crate::workbench_app::font_metrics::ui_char_width_px;
 
 /// Maximum indentation levels rendered before the guide rail clamps to keep rows compact.
 const MAX_INDENT_DEPTH: u16 = 12;
@@ -96,6 +97,30 @@ fn truncate_token(token: &str, budget_px: f32, measure: &impl Fn(&str) -> f32) -
     kept
 }
 
+/// Estimates proportional UI text width without underestimating uppercase filenames.
+///
+/// `ui_char_width_px` calibrates on lowercase `"abcdefghij"`, which underestimates all-caps
+/// filenames like `02-LAYOUT-AND-VIRTUALIZATION.md` by ~20-25% and causes hard right-edge clips.
+fn measure_explorer_label_px(text: &str, font_px: f32) -> f32 {
+    let ascii = ui_char_width_px(font_px, true);
+    let cjk = ui_char_width_px(font_px, false);
+    text.chars()
+        .map(|ch| {
+            if !ch.is_ascii() {
+                cjk
+            } else if matches!(ch, 'M' | 'W') {
+                ascii * 1.45
+            } else if ch.is_ascii_uppercase() {
+                ascii * 1.24
+            } else if matches!(ch, 'i' | 'l' | 'j' | 't' | 'f' | 'r' | '.' | ',' | ':' | ';' | '!' | '|' | '-' | ' ') {
+                ascii * 0.72
+            } else {
+                ascii
+            }
+        })
+        .sum()
+}
+
 /// Returns the visible label and full unelided path for one Explorer row.
 ///
 /// Root rows keep their short folder name untouched; deeper rows fold single-child chains and
@@ -109,7 +134,7 @@ pub(crate) fn fitted_row_label(
     }
     let budget = row_label_budget_px(context, row);
     let font_px = font_scale().base().0;
-    fit_chain_label(&row.label, budget, |text| text_width_px(text, font_px))
+    fit_chain_label(&row.label, budget, |text| measure_explorer_label_px(text, font_px))
 }
 
 /// Returns the full uncollapsed tooltip string for compacted `...` chains or truncated rows.
@@ -126,33 +151,43 @@ pub(crate) fn explorer_row_tooltip_for_width(
     }
     let budget = row_label_budget_for_width(dock_width_px, row);
     let font_px = font_scale().base().0;
-    let (display, full) = fit_chain_label(&row.label, budget, |text| text_width_px(text, font_px));
+    let (display, full) =
+        fit_chain_label(&row.label, budget, |text| measure_explorer_label_px(text, font_px));
     let is_compacted = row.label.contains('/');
     (is_compacted || display != full).then_some(full)
 }
 
-/// Reserves indent, chevron, icon, status badge, and paddings before the label text budget.
+/// Reserves indent, chevron, icon, status badge, scrollbar, and paddings before the label budget.
 fn row_label_budget_px(context: &RenderContext<'_>, row: &crate::explorer::ExplorerRow) -> f32 {
     row_label_budget_for_width(super::left_dock_width_px(context), row)
 }
 
 /// Computes label pixel budget given the resolved left-dock width in logical pixels.
+///
+/// Every indent level emits two sibling containers (rail + spacer), so `tree_row`'s `CONTROL_GAP`
+/// applies twice per level; reserving the overlay scrollbar track keeps glyphs from hiding under it.
 fn row_label_budget_for_width(dock_width_px: f32, row: &crate::explorer::ExplorerRow) -> f32 {
     let sp = spacing();
-    let indent = f32::from(row.depth.min(MAX_INDENT_DEPTH))
-        * (INDENT_RAIL_WIDTH_PX + INDENT_SPACER_WIDTH_PX);
+    let depth = f32::from(row.depth.min(MAX_INDENT_DEPTH));
+    let indent = depth * (INDENT_RAIL_WIDTH_PX + INDENT_SPACER_WIDTH_PX + CONTROL_GAP.0 * 2.0);
+    let chevron_w = if row.has_children {
+        TREE_INDENT + CONTROL_GAP.0
+    } else {
+        0.0
+    };
     let badge_w = if row.badge.is_some() || row.has_children {
-        14.0
+        16.0
     } else {
         0.0
     };
     let fixed = sp.s6().0 * 2.0
         + indent
-        + TREE_INDENT
+        + chevron_w
         + FILE_ICON_GRID_PX
-        + CONTROL_GAP.0 * 3.0
+        + CONTROL_GAP.0 * 2.0
         + badge_w
-        + 8.0;
+        + scrollbar::SCROLLBAR_TRACK_WIDTH_PX
+        + 4.0;
     (dock_width_px - fixed).max(24.0)
 }
 
@@ -264,5 +299,40 @@ mod tests {
         assert!(display.ends_with("dir19"), "tail must survive: {display}");
         assert!(full.ends_with("dir19") && full.starts_with("dir0"));
         assert_eq!(chain_segments(&label).len(), 20);
+    }
+
+    #[test]
+    fn long_uppercase_filename_truncates_with_ellipsis_and_exposes_tooltip() {
+        let row = crate::explorer::ExplorerRow {
+            key: kpui::types::RowKey::new(1).unwrap_or_else(|| panic!("nonzero row key")),
+            path: "docs/02-LAYOUT-AND-VIRTUALIZATION.md".to_owned(),
+            label: "02-LAYOUT-AND-VIRTUALIZATION.md".to_owned(),
+            depth: 2,
+            has_children: false,
+            expanded: false,
+            selected: false,
+            status: kode_core::GitFileStatus::Clean,
+            dirty_descendant: false,
+            badge: None,
+        };
+        let dock_w = crate::theme::metrics::LEFT_DOCK;
+        let budget = row_label_budget_for_width(dock_w, &row);
+        let font_px = font_scale().base().0;
+        let (display, full) = fit_chain_label(&row.label, budget, |text| {
+            measure_explorer_label_px(text, font_px)
+        });
+        assert_eq!(full, row.label);
+        assert!(
+            display.ends_with('…'),
+            "expected ellipsis for uppercase filename at {dock_w}px (budget={budget:.1}): {display}"
+        );
+        assert!(
+            measure_explorer_label_px(&display, font_px) <= budget + 0.01,
+            "truncated label must fit budget: {display}"
+        );
+        assert_eq!(
+            explorer_row_tooltip_for_width(dock_w, &row),
+            Some(row.label.clone())
+        );
     }
 }

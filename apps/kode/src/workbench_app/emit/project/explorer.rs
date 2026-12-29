@@ -14,12 +14,12 @@ mod label;
 mod row_helpers;
 
 pub(crate) use self::inline_widgets::{
-    InlineNameMirror, set_cut_paths_mirror, set_drag_copy_mirror, set_inline_name_mirror,
-    set_speed_search_badge_mirror,
+    InlineNameMirror, set_cut_paths_mirror, set_drag_active_mirror, set_drag_copy_mirror,
+    set_inline_name_mirror, set_speed_search_badge_mirror,
 };
 use self::inline_widgets::{
     emit_drag_copy_badge, emit_inline_name_input, emit_speed_search_badge, is_cut_row,
-    is_drag_copy_active, snapshot_inline_name, snapshot_speed_search_badge,
+    is_drag_active, is_drag_copy_active, snapshot_inline_name, snapshot_speed_search_badge,
     split_inline_rename_preview,
 };
 
@@ -223,7 +223,7 @@ fn emit_row(
     writer.row(row.key, style, |writer| {
         if let Some(y) = overlay_y
             && let Ok(geometry) = LayoutOverride::new_checked(
-                0.0, 0.0, 0.0, y, LayoutOverrideFlags::OVERLAY_OFFSET,
+                0.0, 0.0, 0.0, y, LayoutOverrideFlags::LOCAL_OFFSET,
             )
         {
             writer.set_layout_override(geometry);
@@ -254,7 +254,11 @@ fn emit_row(
             writer.end();
         }
         writer.icon_source(row_node.child(3), entry_icon_src, entry_icon_style);
-        if let Some(mirror) = snapshot_inline_name(&row.path) {
+        let inline_active = context.shell.w6.explorer_rename_prompt.is_some()
+            || context.shell.new_entry_prompt.is_some();
+        if inline_active
+            && let Some(mirror) = snapshot_inline_name(&row.path)
+        {
             emit_inline_name_input(
                 writer,
                 context,
@@ -313,7 +317,7 @@ fn bind_row_drag_events(
     let route = context.routes.explorer_drag;
     writer.on_pointer_down(route.bind(encode_drag_begin(path_id)));
     writer.on_pointer_up(route.bind(encode_drag_release()));
-    if directory {
+    if directory && (is_drag_active() || context.shell.w6.explorer_drag_hover.is_some()) {
         writer.on_pointer_enter(route.bind(encode_drag_hover(path_id)));
         writer.on_pointer_leave(route.bind(encode_drag_hover_clear(path_id)));
     }
