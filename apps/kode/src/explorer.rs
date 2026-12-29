@@ -37,7 +37,7 @@ pub use self::error::ExplorerError;
 )]
 pub use self::navigation::{ExplorerKey, ExplorerKeyOutcome, handle_explorer_key};
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -93,7 +93,6 @@ pub struct ExplorerController {
     quick_open: QuickOpenIndex,
     pending: Vec<PendingExpansion>,
     pending_refresh: VecDeque<String>,
-    collapsed: BTreeSet<String>,
     selected: Option<String>,
     pending_locate: Option<String>,
     wake: Option<AsyncWakeHandle>,
@@ -108,7 +107,6 @@ impl std::fmt::Debug for ExplorerController {
         f.debug_struct("ExplorerController")
             .field("mounted", &self.mounted)
             .field("pending_expansions", &self.pending.len())
-            .field("collapsed", &self.collapsed)
             .field("selected", &self.selected)
             .field("workspace", &self.workspace)
             .finish_non_exhaustive()
@@ -125,7 +123,6 @@ impl ExplorerController {
             quick_open,
             pending: Vec::new(),
             pending_refresh: VecDeque::new(),
-            collapsed: BTreeSet::new(),
             selected: None,
             pending_locate: None,
             wake: None,
@@ -230,6 +227,9 @@ impl ExplorerController {
     }
 
     /// Builds a stable visible row snapshot without touching the filesystem.
+    ///
+    /// Expansion is read directly from the [`WorkspaceTree`] virtual projection, which is
+    /// now the single source of truth, so no ancestor re-filtering is required.
     #[must_use]
     pub fn snapshot(&self) -> ExplorerSnapshot {
         let mut rows: Vec<ExplorerRow> = self
@@ -240,18 +240,17 @@ impl ExplorerController {
             .filter_map(|flat| {
                 let entry = self.workspace.entry_by_key(flat.key())?;
                 let path = entry.path();
-                if self.hidden_by_collapsed_ancestor(path) {
-                    return None;
-                }
                 Some(ExplorerRow {
                     key: flat.key(),
                     path: path.to_string(),
                     label: entry.label().to_string(),
                     depth: flat.depth(),
-                    expanded: entry.is_dir()
-                        && self.workspace.is_loaded(path)
-                        && !self.collapsed.contains(path),
-                    has_children: flat.has_children(),
+                    expanded: flat.is_expanded(),
+                    // Directory-ness is authoritative from the workspace entry, not the
+                    // virtual-tree projection: kpui recomputes `has_children` from the live
+                    // child list, so a directory that just lost its last child would lose its
+                    // chevron and stop toggling. `is_dir()` keeps empty folders expandable.
+                    has_children: entry.is_dir(),
                     status: entry.status(),
                     badge: entry.badge_text(),
                     selected: self.selected.as_deref() == Some(path),
@@ -263,22 +262,21 @@ impl ExplorerController {
         ExplorerSnapshot { rows }
     }
 
-    /// Toggles one directory, starting lazy I/O only when a collapsed directory first opens.
+    /// Toggles one directory, driving the virtual tree and starting lazy I/O on first open.
     pub fn toggle_directory(&mut self, directory: &str) -> Result<bool, ExplorerError> {
-        let entry = self
+        if !self
             .workspace
             .entry(directory)
-            .ok_or_else(|| WorkspaceError::InvalidRelativePath(directory.to_string()))?;
-        if !entry.is_dir() {
+            .is_some_and(|entry| entry.is_dir())
+        {
             return Err(WorkspaceError::InvalidRelativePath(directory.to_string()).into());
         }
-        let expanded = self.workspace.is_loaded(directory) && !self.collapsed.contains(directory);
-        if expanded {
-            self.collapsed.insert(directory.to_string());
+        if self.workspace.is_expanded(directory) {
+            self.workspace.collapse_dir(directory)?;
             self.index_gen = self.index_gen.saturating_add(1);
             return Ok(false);
         }
-        self.collapsed.remove(directory);
+        self.workspace.set_expanded(directory, true)?;
         self.index_gen = self.index_gen.saturating_add(1);
         if !self.workspace.is_loaded(directory) {
             self.request_expand(directory)?;
@@ -288,12 +286,21 @@ impl ExplorerController {
 
     /// Collapses every projected directory while retaining stable identities for restoration.
     pub fn collapse_all(&mut self) {
-        self.collapsed = self
+        let directories: Vec<String> = self
             .workspace
             .known_paths()
             .into_iter()
-            .filter(|p| !p.is_empty() && self.workspace.entry(p).is_some_and(|e| e.is_dir()))
+            .filter(|path| {
+                !path.is_empty()
+                    && self
+                        .workspace
+                        .entry(path)
+                        .is_some_and(|entry| entry.is_dir())
+            })
             .collect();
+        for directory in directories {
+            let _ = self.workspace.collapse_dir(&directory);
+        }
         self.index_gen = self.index_gen.saturating_add(1);
     }
 
@@ -382,8 +389,9 @@ impl ExplorerController {
             .chain(std::iter::once(parent).filter(|p| !p.is_empty()))
             .collect();
         for dir in chain {
-            self.collapsed.remove(dir);
-            if !self.workspace.is_loaded(dir) {
+            if self.workspace.is_loaded(dir) {
+                self.workspace.set_expanded(dir, true)?;
+            } else {
                 return self.request_expand(dir);
             }
         }
@@ -391,7 +399,7 @@ impl ExplorerController {
         Err(WorkspaceError::InvalidRelativePath(target).into())
     }
 
-    /// Uncollapses and queues loads for every ancestor of a known path.
+    /// Expands and queues loads for every ancestor of a known path.
     fn uncollapse_and_load_ancestors(&mut self, path: &str) -> Result<(), ExplorerError> {
         let parents: Vec<_> = path
             .match_indices('/')
@@ -399,8 +407,9 @@ impl ExplorerController {
             .map(|(i, _)| &path[..i])
             .collect();
         for dir in parents.into_iter().chain(std::iter::once("")) {
-            self.collapsed.remove(dir);
-            if !self.workspace.is_loaded(dir) {
+            if self.workspace.is_loaded(dir) {
+                self.workspace.set_expanded(dir, true)?;
+            } else {
                 self.request_expand(dir)?;
             }
         }
@@ -416,15 +425,6 @@ impl ExplorerController {
             .filter(|p| ws.is_loaded(p) && ws.entry(p).is_some_and(|e| e.is_dir()))
             .collect();
         dirs.into_iter().try_for_each(|d| self.request_expand(d))
-    }
-
-    /// Returns whether a collapsed ancestor hides this path from the flat projection.
-    fn hidden_by_collapsed_ancestor(&self, path: &str) -> bool {
-        !path.is_empty()
-            && (self.collapsed.contains("")
-                || path
-                    .match_indices('/')
-                    .any(|(i, _)| self.collapsed.contains(&path[..i])))
     }
 
     /// Returns ranked quick-open paths from the current in-memory workspace projection.
@@ -476,7 +476,6 @@ impl ExplorerController {
             .for_each(|p| p.cancel.store(true, Ordering::Release));
         self.pending_refresh.clear();
         self.quick_open = QuickOpenIndex::default();
-        self.collapsed.clear();
         (self.selected, self.pending_locate) = (None, None);
     }
 
@@ -495,5 +494,7 @@ impl Drop for ExplorerController {
     }
 }
 
+#[cfg(test)]
+mod d7_acceptance_tests;
 #[cfg(test)]
 mod tests;
