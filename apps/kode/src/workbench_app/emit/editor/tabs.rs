@@ -11,7 +11,7 @@ pub(crate) use self::window::{
     TAB_RAIL_SCROLL_RIGHT, fit_tab_label_chars, hidden_tabs, max_tab_label_chars,
     pack_tab_rail_action, visible_tab_window,
 };
-use self::window::{hidden_tab_count, rail_window, tab_rail_budget_px, truncate_tab_label};
+use self::window::{hidden_tab_count, rail_window, truncate_tab_label};
 use crate::workbench_app::chrome::tokens::TAB_UNDERLINE;
 
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
@@ -161,6 +161,21 @@ fn emit_tab_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
     });
 }
 
+/// Resolves the effective Markdown preview mode using the shared live editor surface width.
+pub(super) fn effective_markdown_preview_mode(
+    context: &RenderContext<'_>,
+    active_tab: &TabView,
+) -> PreviewMode {
+    let editor_w = super::helpers::compute_editor_surface_width(context);
+    let stored = context
+        .shell
+        .w6
+        .tabs_ui
+        .preview_mode_for(active_tab.view_id.raw(), &active_tab.path)
+        .unwrap_or(PreviewMode::Split);
+    stored.effective_for_width(editor_w)
+}
+
 /// Emits the pure-icon 3-segment `[Source | Split | Preview]` toggle without text labels.
 fn emit_markdown_preview_toggle(
     writer: &mut SlotWriter,
@@ -168,18 +183,12 @@ fn emit_markdown_preview_toggle(
     track_node: NodeKey,
     active_tab: &TabView,
 ) {
-    let editor_w = tab_rail_budget_px(context) + 120.0;
+    let editor_w = super::helpers::compute_editor_surface_width(context);
     let split_allowed = PreviewMode::is_split_allowed(editor_w);
-    let stored = context
-        .shell
-        .w6
-        .tabs_ui
-        .preview_mode_for(active_tab.view_id.raw(), &active_tab.path)
-        .unwrap_or(PreviewMode::Split);
     let effective = if context.shell.preview_active {
         PreviewMode::Preview
     } else {
-        stored.effective_for_width(editor_w)
+        effective_markdown_preview_mode(context, active_tab)
     };
     let icons = [
         (PreviewMode::Source, KodeIcon::Code.source()),

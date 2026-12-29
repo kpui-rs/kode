@@ -26,18 +26,11 @@ impl KodeWorkbench {
         Ok(opened)
     }
     /// Opens a startup file without blocking the UI thread on synchronous Git status/diff calls.
-    pub(super) fn open_file_deferred_git(
-        &mut self,
-        relative_path: &str,
-    ) -> Result<OpenDocument, String> {
+    pub(super) fn open_file_deferred_git(&mut self, relative_path: &str) -> Result<OpenDocument, String> {
         self.open_file_inner(relative_path, false)
     }
 
-    fn open_file_inner(
-        &mut self,
-        relative_path: &str,
-        sync_git: bool,
-    ) -> Result<OpenDocument, String> {
+    fn open_file_inner(&mut self, relative_path: &str, sync_git: bool) -> Result<OpenDocument, String> {
         let requested = self.root.join(relative_path);
         let path = std::fs::canonicalize(&requested)
             .map_err(|error| format!("document could not be opened: {error}"))?;
@@ -66,6 +59,7 @@ impl KodeWorkbench {
         };
         self.request_lsp_auto_start();
         self.refresh_active_document_with_git(sync_git)?;
+        self.sync_markdown_preview_for_active();
         self.sync_cursor_from_active_view();
         self.bump_tabs_gen();
         Ok(opened)
@@ -128,7 +122,6 @@ impl KodeWorkbench {
             }
             Some(crate::workbench_app::preview::ActivePreviewKind::Markdown) => {
                 let _ = self.open_file(relative_path)?;
-                let _ = self.preview_active_markdown();
                 return Ok(None);
             }
             None => {}
@@ -184,6 +177,7 @@ impl KodeWorkbench {
             .map_err(|error| format!("view activation failed: {error}"))?;
         self.request_lsp_auto_start();
         self.refresh_active_document()?;
+        self.sync_markdown_preview_for_active();
         self.sync_cursor_from_active_view();
         self.bump_tabs_gen();
         Ok(())
@@ -218,6 +212,15 @@ impl KodeWorkbench {
         };
         opened.map_err(|error| format!("editor split failed: {error}"))?;
         self.refresh_active_document()
+    }
+
+    /// Refreshes the Markdown preview snapshot when the active tab is a Markdown file.
+    fn sync_markdown_preview_for_active(&mut self) {
+        if self.active_tab().is_some_and(|t| super::super::syntax::is_markdown_path(t.display_path()))
+            && let Err(error) = self.preview_active_markdown()
+        {
+            self.push_service_error(error);
+        }
     }
 
     /// Opens the active Markdown buffer through the existing preview router.

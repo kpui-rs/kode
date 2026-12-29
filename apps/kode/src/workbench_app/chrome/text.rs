@@ -168,8 +168,8 @@ pub(crate) fn register_syntax(
         number: mono_text(setup, colors.syn_num, font_size)?,
         attribute: mono_text(setup, colors.syn_tag, font_size)?,
         tag: mono_text(setup, colors.syn_tag, font_size)?,
-        // Markdown headings stay in body ink and rely on bold weight for calm hierarchy.
-        markdown_code: mono_bold_text(setup, colors.text_body, font_size)?,
+        // Markdown headings use bold teal accent ink (`>= 5.3:1` in Dark and Light themes).
+        markdown_code: mono_bold_text(setup, colors.syn_fn, font_size)?,
         markdown_link: mono_text(setup, colors.accent, font_size)?,
     })
 }

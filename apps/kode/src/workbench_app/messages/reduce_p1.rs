@@ -318,11 +318,11 @@ fn set_preview_mode(
     match mode {
         PreviewMode::Source => state.shell.preview_active = false,
         PreviewMode::Split => {
-            let _ = with_controller(state, |c| c.preview_active_markdown());
+            with_controller(state, |c| c.preview_active_markdown())?;
             state.shell.preview_active = false;
         }
         PreviewMode::Preview => {
-            let _ = with_controller(state, |c| c.preview_active_markdown());
+            with_controller(state, |c| c.preview_active_markdown())?;
             state.shell.preview_active = true;
         }
     }
@@ -353,4 +353,41 @@ fn toggle_jsonc(
         _ => {}
     }
     Ok(())
+}
+
+/// Applies staged startup settings once and auto-starts Terminal when visible in a live window.
+///
+/// Gating auto-start on `state.window_id.is_defined()` keeps headless unit tests fast and free of
+/// stray ConPTY processes while real desktop windows show an immediately active shell session.
+pub(super) fn hydrate_startup_settings(state: &mut WorkbenchState) {
+    let loaded = state
+        .controller
+        .try_borrow_mut()
+        .ok()
+        .and_then(|mut controller| {
+            let settings = controller.take_startup_settings()?;
+            let lsp_status = controller.lsp_status_label();
+            Some((settings, lsp_status))
+        });
+    if let Some((mut settings, lsp_status)) = loaded {
+        settings.lsp_status_label = lsp_status;
+        state.shell.theme = settings.theme;
+        state.shell.show_ignored_files = !settings.respect_ignore_rules;
+        state.shell.settings = settings;
+        super::settings_h3::settings_draft::keymap::hydrate_applied(state);
+        if crate::workbench_app::startup_view::apply_startup_view_if_configured(state)
+            && let Ok(mut c) = state.controller.try_borrow_mut()
+        {
+            c.mark_entry_file_opened();
+        }
+        if state.window_id.is_defined()
+            && state
+                .shell
+                .is_active(crate::workbench_app::shell_state::PanelId::Terminal)
+        {
+            let command = state.shell.settings.terminal_shell.command();
+            crate::workbench_app::sync_terminal_geometry_for_state(state);
+            let _ = with_controller(state, |c| c.ensure_default_terminal(command));
+        }
+    }
 }

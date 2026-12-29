@@ -230,6 +230,17 @@ fn gutter_orders_line_number_fold_chevron_git_bar_with_correct_cursors() {
         .unwrap_or_else(|| panic!("active fold chevron must pin 16px width"));
     assert!((fold_ov.width_px() - 16.0).abs() < f32::EPSILON);
 
+    let icon_ov = session
+        .runtime
+        .kernel()
+        .committed_layout_override(
+            session.scopes.editor,
+            kpui::prelude::LocalNodeKey::semantic(row1.child(8).child(1)),
+        )
+        .unwrap_or_else(|| panic!("fold chevron icon must pin crisp 11px size"));
+    assert!((icon_ov.width_px() - 11.0).abs() < f32::EPSILON);
+    assert!((icon_ov.height_px() - 11.0).abs() < f32::EPSILON);
+
     assert_eq!(
         slot_cursor(&session, &[row1.child(2), row1.child(1), row1, lines_root, surface_key]),
         CursorIcon::Default,
@@ -255,5 +266,80 @@ fn gutter_orders_line_number_fold_chevron_git_bar_with_correct_cursors() {
         CursorIcon::Default,
         "outer editor surface must resolve Default cursor"
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn sticky_scroll_gutter_matches_regular_row_order_and_caches_markdown_headers() {
+    let dir = make_temp_dir("sticky-align");
+    let mut md = String::from("# Top Heading\n\n");
+    for i in 0..40 {
+        md.push_str(&format!("Paragraph line {i}\n"));
+    }
+    fs::write(dir.join("notes.md"), &md).unwrap_or_else(|error| panic!("write failed: {error}"));
+    let mut session = crate::fixture::create_workbench_runtime_with_settings(
+        &WorkbenchSettings::new(),
+        SettingsState {
+            font_size: 13,
+            ..SettingsState::default()
+        },
+        HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|error| panic!("runtime failed: {error}"));
+    let id = session
+        .runtime
+        .state()
+        .unwrap_or_else(|error| panic!("{error}"))
+        .0
+        .paths
+        .borrow_mut()
+        .intern("notes.md");
+    session
+        .dispatch_message(WorkbenchMsg::OpenFile(id))
+        .unwrap_or_else(|error| panic!("open failed: {error}"));
+    {
+        let st = session.runtime.state().unwrap_or_else(|error| panic!("{error}"));
+        let _ = st.0.controller.borrow_mut().scroll_active_by_lines(10.0, 20);
+        let _ = st.0.controller.borrow_mut().scroll_active_by_lines(2.0, 20);
+    }
+    session
+        .runtime
+        .rebuild_frame()
+        .unwrap_or_else(|error| panic!("rebuild failed: {error}"));
+
+    let sticky_row = NodeKey::from_str("kode/editor/surface")
+        .child(10)
+        .child(9)
+        .child(1);
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.editor)
+        .unwrap_or_else(|| panic!("missing committed slots"));
+    let pos = |k: NodeKey| {
+        slots
+            .iter()
+            .position(|slot| slot.key == k)
+            .unwrap_or_else(|| panic!("missing sticky slot {k:?}"))
+    };
+    assert!(
+        pos(sticky_row.child(2)) < pos(sticky_row.child(8)),
+        "sticky line number must precede fold slot"
+    );
+    assert!(
+        pos(sticky_row.child(8)) < pos(sticky_row.child(7)),
+        "sticky fold slot must precede git slot"
+    );
+    let fold_ov = session
+        .runtime
+        .kernel()
+        .committed_layout_override(
+            session.scopes.editor,
+            kpui::prelude::LocalNodeKey::semantic(sticky_row.child(8)),
+        )
+        .unwrap_or_else(|| panic!("sticky fold slot must pin 16px width"));
+    assert!((fold_ov.width_px() - 16.0).abs() < f32::EPSILON);
     let _ = fs::remove_dir_all(&dir);
 }

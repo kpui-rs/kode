@@ -164,7 +164,7 @@ fn emit_grid_body(
             {
                 tr("terminal-insufficient-height")
             } else {
-                tr("terminal-click-to-type")
+                tr("terminal-starting")
             };
             writer.text_styled(node.child(6), context.styles.text.status, &msg);
             return;

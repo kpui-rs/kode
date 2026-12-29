@@ -7,6 +7,8 @@
 //! ranges used for folding, so pinned headers can never diverge from the fold structure.
 //! Markdown keeps heading-based sticky headers (its fold ranges are indentation fallbacks).
 
+use std::cell::RefCell;
+
 use kode_buffer::TextBuffer;
 use kode_editor::{FoldingMap, Language};
 use kpui::prelude::{NodeKey, SlotWriter};
@@ -97,16 +99,66 @@ fn compute_fold_headers(
     clamp_to_outermost(headers, max_rows)
 }
 
-/// Computes enclosing Markdown ATX headings outside fenced code blocks.
+/// Per-thread single-entry cache avoiding repeated 2,000-line backward Markdown scans on scroll.
+struct MarkdownHeaderCache {
+    doc_id: u64,
+    source_gen: u64,
+    revision: u64,
+    line_count: u64,
+    scanned_from: usize,
+    top_zero: usize,
+    max_rows: usize,
+    open: Vec<(usize, u64, String)>,
+    fenced: bool,
+    result: Vec<StickyHeaderView>,
+}
+
+thread_local! {
+    static MD_HEADER_CACHE: RefCell<Option<MarkdownHeaderCache>> = const { RefCell::new(None) };
+}
+
+/// Computes enclosing Markdown ATX headings outside fenced code blocks using an incremental cache.
 fn compute_markdown_headers(
     buffer: &TextBuffer,
     top_zero: usize,
     max_rows: usize,
 ) -> Vec<StickyHeaderView> {
+    let doc_id = buffer.id().raw();
+    let source_gen = buffer.source_generation().raw();
+    let revision = buffer.revision().raw();
+    let line_count = buffer.line_count();
     let start_scan = top_zero.saturating_sub(SCAN_UP_LINES);
-    let mut open: Vec<(usize, u64, String)> = Vec::new();
-    let mut fenced = false;
-    for line_idx in start_scan..top_zero {
+
+    let (mut open, mut fenced, scan_from, origin) = MD_HEADER_CACHE.with(|cell| {
+        let borrow = cell.borrow();
+        if let Some(entry) = borrow.as_ref()
+            && entry.doc_id == doc_id
+            && entry.source_gen == source_gen
+            && entry.revision == revision
+            && entry.line_count == line_count
+        {
+            if entry.top_zero == top_zero && entry.max_rows == max_rows {
+                return (Vec::new(), false, usize::MAX, Some(entry.result.clone()));
+            }
+            if top_zero > entry.top_zero && entry.scanned_from >= start_scan {
+                return (entry.open.clone(), entry.fenced, entry.top_zero, Some(Vec::new()));
+            }
+        }
+        (Vec::new(), false, start_scan, None)
+    });
+
+    if scan_from == usize::MAX
+        && let Some(cached) = origin
+    {
+        return cached;
+    }
+    let effective_origin = if origin.is_some() {
+        MD_HEADER_CACHE.with(|cell| cell.borrow().as_ref().map_or(start_scan, |e| e.scanned_from))
+    } else {
+        start_scan
+    };
+
+    for line_idx in scan_from..top_zero {
         let Some(raw) = read_line_trimmed_end(buffer, line_idx) else {
             continue;
         };
@@ -125,13 +177,31 @@ fn compute_markdown_headers(
             open.push((level, (line_idx as u64) + 1, clip_header(trimmed)));
         }
     }
-    if open.len() > max_rows {
-        open.truncate(max_rows);
-    }
-    open.into_iter()
+    let result: Vec<StickyHeaderView> = open
+        .iter()
+        .take(max_rows)
         .enumerate()
-        .map(|(depth, (_, line, text))| StickyHeaderView { line, text, depth })
-        .collect()
+        .map(|(depth, (_, line, text))| StickyHeaderView {
+            line: *line,
+            text: text.clone(),
+            depth,
+        })
+        .collect();
+    MD_HEADER_CACHE.with(|cell| {
+        *cell.borrow_mut() = Some(MarkdownHeaderCache {
+            doc_id,
+            source_gen,
+            revision,
+            line_count,
+            scanned_from: effective_origin,
+            top_zero,
+            max_rows,
+            open,
+            fenced,
+            result: result.clone(),
+        });
+    });
+    result
 }
 
 /// Emits pinned sticky scope headers directly above scrolling code lines.
@@ -159,10 +229,14 @@ pub(crate) fn emit_sticky_headers(
             if let Some(over) = layout_override_fixed_w(gutter_w) {
                 writer.set_layout_override(over);
             }
-            writer.begin_container(row_node.child(8), context.editor_font_tier.fold_slot);
-            writer.end();
+            // Gutter slot order matches regular and split rows: line number -> 16px fold -> 7px Git.
             let num = header.line.to_string();
             writer.text_styled(row_node.child(2), context.editor_font_tier.gutter_dim, &num);
+            writer.begin_container(row_node.child(8), context.editor_font_tier.fold_slot);
+            if let Some(over) = layout_override_fixed_w(16.0) {
+                writer.set_layout_override(over);
+            }
+            writer.end();
             writer.begin_container(row_node.child(7), context.styles.shell.frame.fit_row);
             if let Some(over) = layout_override_fixed_w(7.0) {
                 writer.set_layout_override(over);

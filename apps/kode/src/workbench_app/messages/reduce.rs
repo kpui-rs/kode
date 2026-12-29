@@ -7,7 +7,7 @@ use std::cell::RefMut;
 use kpui::platform::PlatformCommand;
 use kpui::prelude::{CloseDecision, Effect, ReduceError, Tx, ValueState, WindowId};
 
-use super::reduce_p1::try_reduce_p1;
+use super::reduce_p1::{hydrate_startup_settings, try_reduce_p1};
 use super::reduce_tools::{reduce_new_entry, reduce_tool_message};
 use super::{WindowAction, WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::controller::KodeWorkbench;
@@ -475,26 +475,4 @@ fn queue_close_if_allowed(
     }
     transaction.effect(Effect::new(action.effect_tag(), window.raw()));
     Ok(())
-}
-
-/// Applies staged startup settings from the controller into `ShellState` once.
-fn hydrate_startup_settings(state: &mut WorkbenchState) {
-    let loaded = state
-        .controller
-        .try_borrow_mut()
-        .ok()
-        .and_then(|mut controller| {
-            let settings = controller.take_startup_settings()?;
-            let lsp_status = controller.lsp_status_label();
-            Some((settings, lsp_status))
-        });
-    if let Some((mut settings, lsp_status)) = loaded {
-        settings.lsp_status_label = lsp_status;
-        state.shell.theme = settings.theme;
-        state.shell.show_ignored_files = !settings.respect_ignore_rules;
-        state.shell.settings = settings;
-        super::settings_h3::settings_draft::keymap::hydrate_applied(state);
-        if crate::workbench_app::startup_view::apply_startup_view_if_configured(state)
-            && let Ok(mut c) = state.controller.try_borrow_mut() { c.mark_entry_file_opened(); }
-    }
 }
