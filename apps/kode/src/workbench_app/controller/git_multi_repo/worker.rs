@@ -12,7 +12,7 @@ use kode_git::{
     build_change_entries, init_repository, list_branches, repo_owning_path,
 };
 
-use super::{MultiRepoSummaryBatch, RepoSummaryItem};
+use super::{MultiRepoSummaryBatch, OpenedRepoPayload, RepoSummaryItem};
 use crate::workbench_app::controller::KodeWorkbench;
 
 impl KodeWorkbench {
@@ -67,37 +67,60 @@ impl KodeWorkbench {
         self.git_multi.mark_dirty();
     }
 
-    /// Switches the active repository asynchronously without blocking the UI thread.
+    /// Switches the active repository asynchronously with ZERO UI-thread Git subprocesses.
     pub(crate) fn switch_active_git_repo(&mut self, index: usize) -> bool {
         let Some(target) = self.git_multi.repos.get(index).cloned() else {
             return false;
         };
-        if self.git_multi.active_index == Some(index) && self.git.has_repo() {
+        if self.git_multi.active_index == Some(index) && (self.git.has_repo() || self.git_multi.open_rx.is_some()) {
             return false;
         }
         self.git_multi.active_index = Some(index);
         self.git_multi.log_filter_repo_index = Some(index);
         let dirs = target.dirs.clone();
+        let root = dirs.worktree_root.clone();
         let service = Arc::new(SharedGitService::new(
             RepoId::new((index as u64).saturating_add(1)),
-            dirs.clone(),
+            dirs,
         ));
-        let repo = GitCliRepo::open(&dirs.worktree_root).ok();
         self.git.cancel_in_flight();
         self.git_service = Some(service.clone());
         self.git.set_repo_root_and_service(
-            dirs.worktree_root.clone(),
-            repo,
+            root.clone(),
+            None,
             Some(service.clone()),
             target.branch_hint.as_deref(),
         );
-        self.git_log
-            .retarget_repo_async(dirs.worktree_root, Some(service));
-        if self.git.has_repo() {
-            self.request_git_async_refresh();
-        }
+        self.git_log.retarget_repo_async(root.clone(), Some(service.clone()));
+        self.spawn_repo_open_async(root, service);
         self.git_multi.mark_dirty();
         true
+    }
+
+    /// Opens `GitCliRepo` strictly on a background worker thread (5 `git.exe` calls off UI thread).
+    fn spawn_repo_open_async(&mut self, root: PathBuf, service: Arc<SharedGitService>) {
+        self.git_multi.open_gen = self.git_multi.open_gen.wrapping_add(1);
+        let generation = self.git_multi.open_gen;
+        let wake = self.wake.clone();
+        let (tx, rx) = mpsc::channel();
+        self.git_multi.open_rx = Some(rx);
+        let spawn = std::thread::Builder::new()
+            .name("kode-git-open".to_owned())
+            .spawn(move || {
+                let opened = GitCliRepo::open(&root).ok();
+                let _ = tx.send(OpenedRepoPayload {
+                    generation,
+                    root,
+                    repo: opened,
+                    service,
+                });
+                if let Some(handle) = wake.as_ref() {
+                    handle.notify();
+                }
+            });
+        if spawn.is_err() {
+            self.git_multi.open_rx = None;
+        }
     }
 
     /// Targets bottom Git Log to a specific discovered repo without changing active commit repo.
@@ -151,7 +174,12 @@ impl KodeWorkbench {
         let spawn = std::thread::Builder::new()
             .name("kode-git-init".to_owned())
             .spawn(move || {
-                let res = init_repository(&root).map_err(|e| e.to_string());
+                let res = init_repository(&root)
+                    .map(|dirs| {
+                        let opened = GitCliRepo::open(&dirs.worktree_root).ok();
+                        (dirs, opened)
+                    })
+                    .map_err(|e| e.to_string());
                 let _ = tx.send(res);
                 if let Some(handle) = wake.as_ref() {
                     handle.notify();
@@ -222,11 +250,40 @@ impl KodeWorkbench {
             });
     }
 
-    /// Non-blockingly drains completed multi-repo status summaries and `git init` results.
+    /// Non-blockingly drains completed multi-repo status summaries, async opens, and `git init`.
     pub(crate) fn poll_git_multi_repo(&mut self) -> bool {
-        let mut changed = self.poll_summary_batch();
+        let mut changed = self.poll_opened_repo();
+        changed |= self.poll_summary_batch();
         changed |= self.poll_init_repo();
         changed
+    }
+
+    fn poll_opened_repo(&mut self) -> bool {
+        let Some(rx) = self.git_multi.open_rx.take() else {
+            return false;
+        };
+        match rx.try_recv() {
+            Ok(payload)
+                if payload.generation == self.git_multi.open_gen
+                    && self
+                        .git_multi
+                        .active_index
+                        .and_then(|i| self.git_multi.repos.get(i))
+                        .is_some_and(|r| r.dirs.worktree_root == payload.root) =>
+            {
+                self.git.set_repo_and_service(payload.repo, Some(payload.service));
+                if self.git.has_repo() {
+                    self.request_git_async_refresh();
+                }
+                self.git_multi.mark_dirty();
+                true
+            }
+            Ok(_) | Err(mpsc::TryRecvError::Disconnected) => false,
+            Err(mpsc::TryRecvError::Empty) => {
+                self.git_multi.open_rx = Some(rx);
+                false
+            }
+        }
     }
 
     fn poll_summary_batch(&mut self) -> bool {
@@ -268,7 +325,7 @@ impl KodeWorkbench {
             return false;
         };
         match rx.try_recv() {
-            Ok(Ok(dirs)) => {
+            Ok(Ok((dirs, repo))) => {
                 self.git_multi.initializing = false;
                 let name = dirs
                     .worktree_root
@@ -278,7 +335,6 @@ impl KodeWorkbench {
                     .to_owned();
                 let branch_hint = kode_git::read_head_branch_fast(&dirs.git_dir);
                 let service = Arc::new(SharedGitService::new(RepoId::new(1), dirs.clone()));
-                let repo = GitCliRepo::open(&dirs.worktree_root).ok();
                 let discovered = DiscoveredRepo {
                     dirs,
                     name,

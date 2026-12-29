@@ -103,6 +103,18 @@ pub(super) struct RepoSummaryItem {
     pub(super) entries: Vec<ChangeTreeEntry>,
 }
 
+/// Result returned by the background `git init` + `GitCliRepo::open` worker thread.
+pub(super) type InitRepoResult =
+    Result<(kode_git::ResolvedGitDirs, Option<kode_git::GitCliRepo>), String>;
+
+/// Completed background `GitCliRepo::open` result tagged with `(generation, root)`.
+pub(super) struct OpenedRepoPayload {
+    pub(super) generation: u64,
+    pub(super) root: PathBuf,
+    pub(super) repo: Option<kode_git::GitCliRepo>,
+    pub(super) service: Arc<kode_git::SharedGitService>,
+}
+
 /// Authoritative controller-side multi-repo tracking and background fan-out state.
 #[derive(Debug, Default)]
 pub(crate) struct GitMultiRepoState {
@@ -112,8 +124,10 @@ pub(crate) struct GitMultiRepoState {
     pub(crate) scanning: bool,
     pub(crate) initializing: bool,
     pub(super) summary_gen: u64,
+    pub(super) open_gen: u64,
     pub(super) summary_rx: Option<Receiver<MultiRepoSummaryBatch>>,
-    pub(super) init_rx: Option<Receiver<Result<kode_git::ResolvedGitDirs, String>>>,
+    pub(super) open_rx: Option<Receiver<OpenedRepoPayload>>,
+    pub(super) init_rx: Option<Receiver<InitRepoResult>>,
     pub(super) cached_branches: BTreeMap<PathBuf, Vec<String>>,
     pub(super) cached_branch_names: BTreeMap<PathBuf, String>,
     pub(super) cached_entries: BTreeMap<PathBuf, Arc<[ChangeTreeEntry]>>,

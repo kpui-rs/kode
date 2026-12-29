@@ -60,10 +60,13 @@ fn emit_repo_row(
     };
     writer.begin_container(row, row_style);
     apply_row_height(writer, BRANCH_ROW_HEIGHT_PX);
-    writer.on_click(e2.bind(CommitE2Msg::SwitchGitRepo(repo.index as u64).encode()));
     writer.a11y(SemanticRole::ListItem, &repo.name);
 
-    let swatch = row.child(1);
+    // Keep row activation and expand chevron as sibling click targets (never nested).
+    let main_target = row.child(6);
+    writer.begin_container(main_target, context.styles.shell.frame.topbar_group);
+    writer.on_click(e2.bind(CommitE2Msg::SwitchGitRepo(repo.index as u64).encode()));
+    let swatch = main_target.child(1);
     writer.begin_container(swatch, badge.container);
     if let Ok(over) = LayoutOverride::new_checked(
         10.0,
@@ -81,14 +84,15 @@ fn emit_repo_row(
     } else {
         context.styles.text.body
     };
-    writer.text_styled(row.child(2), name_style, &repo.name);
-    spacer(writer, context, row.child(3));
+    writer.text_styled(main_target.child(2), name_style, &repo.name);
+    spacer(writer, context, main_target.child(3));
     let branch_text = if repo.branch.is_empty() {
         "detached"
     } else {
         repo.branch.as_str()
     };
-    writer.text_styled(row.child(4), context.styles.text.dim, branch_text);
+    writer.text_styled(main_target.child(4), context.styles.text.dim, branch_text);
+    writer.end();
 
     let toggle = row.child(5);
     writer.begin_container(toggle, context.styles.shell.controls.icon_button);

@@ -199,6 +199,9 @@ impl KodeWorkbench {
         let async_git = self.git_log.poll_async_git();
         if async_git.refresh_panel {
             self.request_git_async_refresh();
+            if self.git_multi.repos.len() > 1 {
+                self.spawn_multi_repo_summaries();
+            }
         }
         git_watcher_changed |= async_git.changed;
         let now_ms = std::time::SystemTime::now()

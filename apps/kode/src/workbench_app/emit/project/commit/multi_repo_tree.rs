@@ -71,15 +71,16 @@ pub(super) fn emit_multi_repo_commit_groups(
                     writer.text_static(clean.child(1), context.styles.text.dim, "  Clean");
                 });
             } else {
+                let is_active = multi.active_index == Some(group.repo_index);
                 for (idx, entry) in group.entries.iter().take(64).enumerate() {
-                    emit_file_row(
-                        writer,
-                        context,
-                        group_node.child(100 + idx as u64),
-                        entry,
-                        entry.path(),
-                        true,
-                    );
+                    let row = group_node.child(100 + idx as u64);
+                    if is_active {
+                        emit_file_row(writer, context, row, entry, entry.path(), true);
+                    } else {
+                        // Clicking a file in a non-active repo activates that repo first so
+                        // stage/diff actions can never target the wrong repository.
+                        emit_inactive_repo_file_row(writer, context, row, entry, group.repo_index);
+                    }
                 }
             }
         }
@@ -132,5 +133,30 @@ fn emit_repo_group_header(
     if !group.branch.is_empty() {
         writer.text_styled(row.child(5), context.styles.text.dim, &group.branch);
     }
+    writer.end();
+}
+
+fn emit_inactive_repo_file_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row: NodeKey,
+    entry: &kode_git::ChangeTreeEntry,
+    repo_index: usize,
+) {
+    let e2 = &context.routes.commit_e2;
+    let (_, file_name) = super::widgets::split_parent_and_name(entry.path());
+    writer.begin_container(row, context.styles.shell.dock.tree_row);
+    writer.on_click(e2.bind(CommitE2Msg::SwitchGitRepo(repo_index as u64).encode()));
+    writer.a11y(SemanticRole::TreeItem, entry.path());
+    let pad = row.child(1);
+    writer.begin_container(pad, context.styles.shell.frame.fit_row);
+    if let Ok(over) = LayoutOverride::new_checked(20.0, 0.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_W)
+    {
+        writer.set_layout_override(over);
+    }
+    writer.end();
+    writer.text_styled(row.child(2), context.styles.text.muted, file_name);
+    spacer(writer, context, row.child(3));
+    writer.text_static(row.child(4), context.styles.text.dim, entry.badge());
     writer.end();
 }
