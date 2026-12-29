@@ -1119,11 +1119,13 @@ function Invoke-SceneAction {
                 param($els)
                 $hasClose = $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Close Settings$' -Exact)
                 $hasSearch = $null -ne (Find-Uia -Elements $els -Type 'Edit' -NamePattern '^Search settings$' -Exact)
-                $hasDark = $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Kode Dark$' -Exact)
-                $hasLight = $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Kode Light$' -Exact)
-                return ($hasClose -and $hasSearch -and $hasDark -and $hasLight)
+                $hasModeSys = $null -ne (Find-Uia -Elements $els -Type '*' -NamePattern '^System$' -Exact)
+                $hasModeLight = $null -ne (Find-Uia -Elements $els -Type '*' -NamePattern '^Light$' -Exact)
+                $hasModeDark = $null -ne (Find-Uia -Elements $els -Type '*' -NamePattern '^Dark$' -Exact)
+                $hasTheme = $null -ne (Find-Uia -Elements $els -Type '*' -NamePattern 'Color Theme|^Kode$')
+                return ($hasClose -and $hasSearch -and $hasModeSys -and $hasModeLight -and $hasModeDark -and $hasTheme)
             })
-            return "设置模态打开（Appearance 页、8 主题网格、Close Settings 可见）"
+            return "设置模态打开（Appearance 页、System/Light/Dark + 6 主题家族下拉、Close Settings 可见）"
         }
         'welcome' {
             $elements = Wait-Uia -Hwnd $Hwnd -TimeoutMs 4000 -Description 'Welcome pane' -Predicate {
