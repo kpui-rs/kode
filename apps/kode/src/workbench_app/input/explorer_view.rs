@@ -149,7 +149,6 @@ fn paste_explorer_clipboard(state: &mut WorkbenchState, dest_dir: &str) -> Resul
 }
 
 /// Routes committed text into inline `NameInput` or IDEA Speed Search when the tree is focused.
-#[cfg(test)]
 pub(crate) fn try_handle_speed_search_text(state: &mut WorkbenchState, text: &str) -> Option<bool> {
     if !state.shell.is_active(PanelId::Project) { return None; }
     if let Some(handled) = handle_inline_name_text(state, text) { return Some(handled); }
@@ -320,7 +319,6 @@ fn confirm_inline_name(state: &mut WorkbenchState) {
 }
 
 /// Inserts committed text (including IME) into the active inline `NameInput` row.
-#[cfg(test)]
 pub(crate) fn handle_inline_name_text(state: &mut WorkbenchState, text: &str) -> Option<bool> {
     if state.shell.w6.explorer_rename_prompt.is_none() && state.shell.new_entry_prompt.is_none() {
         return None;

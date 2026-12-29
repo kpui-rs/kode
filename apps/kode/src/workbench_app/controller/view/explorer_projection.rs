@@ -113,7 +113,12 @@ impl KodeWorkbench {
                     });
                 }
             }
-            project_rows(&rows, filter, true)
+            let idx_paths = if filter.trim().is_empty() {
+                Vec::new()
+            } else {
+                self.explorer.index_paths_with_root(self.workspace_root_path(), 4096)
+            };
+            project_rows_with_index(&rows, filter, true, &idx_paths)
         });
         consume(rows)
     }
@@ -125,9 +130,27 @@ impl KodeWorkbench {
 }
 
 /// Keeps filter ancestors before compaction so compact rows retain registered tree identities.
+#[cfg(test)]
 pub(crate) fn project_rows(rows: &[ExplorerRow], filter: &str, compact: bool) -> Vec<ExplorerRow> {
+    project_rows_with_index(rows, filter, compact, &[])
+}
+
+/// Projects Explorer rows with optional workspace index paths to reveal collapsed matches.
+fn project_rows_with_index(
+    rows: &[ExplorerRow],
+    filter: &str,
+    compact: bool,
+    index_paths: &[String],
+) -> Vec<ExplorerRow> {
     let filtered = if filter.trim().is_empty() {
         rows.to_vec()
+    } else if !index_paths.is_empty() {
+        crate::explorer::filter::filter_explorer_rows_with_index(
+            rows,
+            &kode_core::workspace::FilesExcludeMatcher::new(),
+            filter,
+            index_paths,
+        )
     } else {
         crate::explorer::filter::filter_explorer_rows(
             rows,

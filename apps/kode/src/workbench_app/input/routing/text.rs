@@ -34,6 +34,12 @@ pub(super) fn handle_text_input(state: &mut WorkbenchState, text: &str, from_ime
     match target {
         InputTarget::Overlay(overlay) => overlay::route_overlay_text(state, overlay, text),
         InputTarget::Panel(PanelId::Project) => {
+            if !state.shell.w6.explorer_filter_focused
+                && super::super::explorer_view::try_handle_speed_search_text(state, text)
+                    .unwrap_or(false)
+            {
+                return true;
+            }
             overlay::route_explorer_filter_text(state, text, from_ime)
         }
         InputTarget::TextSink(_) | InputTarget::Panel(_) | InputTarget::GlobalShortcut => {

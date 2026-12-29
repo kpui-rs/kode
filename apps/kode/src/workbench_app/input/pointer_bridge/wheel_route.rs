@@ -82,6 +82,32 @@ pub(super) fn handle_terminal_divider_move(
         .is_ok_and(|mut c| c.terminal_slot_mut().drag_split_divider(drag.divider_idx, ptr, drag.start_px, drag.total_px))
 }
 
+/// Forwards live pointer moves to the Explorer 4px drag threshold and copy-mode badge.
+pub(super) fn update_explorer_drag_move(state: &mut WorkbenchState, bridge: &PointerBridgeState, pos: Point<Px>) -> bool {
+    crate::workbench_app::messages::explorer_drag::update_drag_pointer(
+        state,
+        pos.x.0,
+        pos.y.0,
+        bridge.ctrl_held || bridge.alt_held,
+    )
+}
+
+/// Polls Explorer 600ms auto-expand and edge auto-scroll bands on `IdleTimeout`.
+pub(super) fn poll_explorer_drag_idle(state: &mut WorkbenchState, ctx: &EventCtx<'_>) -> bool {
+    let Some(pos) = ctx.last_pointer_position().or(state.shell.w6.last_pointer_pos) else {
+        return false;
+    };
+    let h = state.shell.viewport_height.max(120.0);
+    crate::workbench_app::messages::explorer_drag::poll_drag_tick(
+        state,
+        std::time::Instant::now(),
+        pos.y.0,
+        64.0,
+        h - 24.0,
+    )
+    .is_some()
+}
+
 /// Routes a primary press across all split panes when split mode is active.
 pub(super) fn try_handle_split_pane_down(
     state: &mut WorkbenchState,

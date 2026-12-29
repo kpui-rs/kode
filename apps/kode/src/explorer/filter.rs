@@ -3,10 +3,8 @@
 
 //! Live Explorer inline filter and `files.exclude` adapter backed by `kode_core::workspace`.
 
-#[cfg(test)]
 use kode_core::workspace::GitFileStatus;
 use kode_core::workspace::{FilesExcludeMatcher, matches_tree_filter};
-#[cfg(test)]
 use kpui::types::RowKey;
 
 use super::ExplorerRow;
@@ -62,7 +60,6 @@ pub(crate) fn filter_explorer_rows(
 
 /// Filters Explorer rows while also revealing matching descendants from `index_paths` inside
 /// collapsed folders, without modifying the controller's saved `expanded` state.
-#[cfg(test)]
 #[must_use]
 pub(crate) fn filter_explorer_rows_with_index(
     rows: &[ExplorerRow],

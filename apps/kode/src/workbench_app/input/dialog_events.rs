@@ -200,7 +200,12 @@ pub(super) fn route_quick_open_text(state: &mut WorkbenchState, text: &str) {
 /// Handles `Esc`/`Enter`/`Backspace` inside the inline `F2` rename dialog.
 pub(super) fn handle_rename_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
     match virtual_key {
-        super::VK_ESCAPE => state.shell.w6.explorer_rename_prompt = None,
+        super::VK_ESCAPE => {
+            state.shell.w6.explorer_rename_prompt = None;
+            if let Ok(mut c) = state.controller.try_borrow_mut() {
+                c.explorer_ops_mut().cancel_inline_name_input();
+            }
+        }
         super::VK_RETURN => {
             if let Err(err) =
                 crate::workbench_app::messages::explorer_tabs_ops::confirm_explorer_rename(state)
@@ -232,7 +237,12 @@ fn handle_permanent_delete_key(state: &mut WorkbenchState, virtual_key: u32) -> 
 /// Handles `Esc`/`Enter` inside the OS Recycle Bin confirmation dialog.
 pub(super) fn handle_trash_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
     match virtual_key {
-        super::VK_ESCAPE => state.shell.w6.explorer_trash_confirm = None,
+        super::VK_ESCAPE => {
+            state.shell.w6.explorer_trash_confirm = None;
+            if let Ok(mut c) = state.controller.try_borrow_mut() {
+                c.explorer_ops_mut().state_mut().cancel_trash();
+            }
+        }
         super::VK_RETURN => {
             if let Err(err) =
                 crate::workbench_app::messages::explorer_tabs_ops::confirm_explorer_trash(state)

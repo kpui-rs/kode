@@ -357,7 +357,6 @@ impl super::KodeWorkbench {
     /// Returns all currently selected Explorer paths.
     #[must_use] pub(crate) fn explorer_selected_paths(&self) -> Vec<String> { self.explorer.selected_paths() }
     /// Feeds committed text into Explorer Speed Search and jumps to the first matching row.
-    #[cfg(test)]
     pub(crate) fn explorer_speed_search_push(&mut self, text: &str) -> Option<String> {
         let root = PathBuf::from(self.workspace_root_str());
         self.explorer.speed_search_push(text, &root)

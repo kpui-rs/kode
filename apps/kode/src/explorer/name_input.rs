@@ -147,7 +147,6 @@ impl NameInputState {
     }
 
     /// Replaces the current selection (or inserts at cursor) with sanitized text (supports IME).
-    #[cfg(test)]
     pub(crate) fn insert_text(&mut self, input: &str) -> bool {
         let clean: String = input.chars().filter(|ch| !ch.is_control()).collect();
         if clean.is_empty() {

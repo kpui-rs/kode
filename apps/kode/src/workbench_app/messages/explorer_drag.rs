@@ -84,7 +84,6 @@ pub(crate) const fn encode_row_click(path_id: u64, directory: bool) -> u64 {
 }
 
 /// Updates pointer coordinates for a pending or active Explorer drag (4px arming threshold).
-#[cfg(test)]
 pub(crate) fn update_drag_pointer(
     state: &mut WorkbenchState,
     x: f32,
@@ -102,7 +101,6 @@ pub(crate) fn update_drag_pointer(
 }
 
 /// Advances the 600ms auto-expand dwell timer and edge auto-scroll bands while dragging.
-#[cfg(test)]
 pub(crate) fn poll_drag_tick(
     state: &mut WorkbenchState,
     now: std::time::Instant,

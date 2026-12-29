@@ -161,6 +161,7 @@ pub(crate) fn handle_event_with_ctx(
     }
     let w10_idle = matches!(event, PlatformEvent::IdleTimeout)
         && (super::chrome_shortcuts::poll_w10_idle(state)
+            || wheel_route::poll_explorer_drag_idle(state, ctx)
             || session::poll_wheel_inertia(state, &mut bridge.editor, now_ms)
             || session::poll_edge_scroll(state, &mut bridge.editor, ctx, now_ms));
     if let Some(handled) =
@@ -393,10 +394,8 @@ fn handle_pointer_moved(
     state.shell.w6.last_pointer_pos = Some(position);
     super::wheel::track_hover_region_from_ctx(state, ctx, position);
     session::update_tab_width_lock_on_move(state, ctx, position);
-    if bridge.editor.scrollbar_drag.is_some() {
-        *capture = scrollbar::handle_scrollbar_move(state, &mut bridge.editor, position);
-        return true;
-    }
+    if wheel_route::update_explorer_drag_move(state, bridge, position) { return true; }
+    if bridge.editor.scrollbar_drag.is_some() { *capture = scrollbar::handle_scrollbar_move(state, &mut bridge.editor, position); return true; }
     if let Some(drag) = bridge.term_divider_drag {
         *capture = CaptureRequest::Keep; return wheel_route::handle_terminal_divider_move(state, drag, position);
     }

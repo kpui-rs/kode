@@ -45,7 +45,6 @@ impl SpeedSearchState {
     }
 
     /// Returns whether a pre-search expansion snapshot has already been captured.
-    #[cfg(test)]
     #[must_use]
     pub(crate) const fn has_saved_expanded(&self) -> bool {
         self.saved_expanded.is_some()
@@ -59,7 +58,6 @@ impl SpeedSearchState {
     }
 
     /// Activates Speed Search (saving expanded state once) and appends `text`.
-    #[cfg(test)]
     pub(crate) fn push_text(
         &mut self,
         text: &str,
@@ -131,7 +129,6 @@ impl SpeedSearchState {
 }
 
 /// Returns true when a committed text fragment should automatically trigger Speed Search.
-#[cfg(test)]
 #[must_use]
 pub(crate) fn should_trigger_speed_search(text: &str) -> bool {
     let mut chars = text.chars();
@@ -267,7 +264,6 @@ impl super::ExplorerController {
     }
 
     /// Feeds committed text into IDEA Speed Search, temporarily revealing matching subtrees.
-    #[cfg(test)]
     pub(crate) fn speed_search_push(
         &mut self,
         text: &str,

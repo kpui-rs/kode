@@ -34,6 +34,7 @@ pub(super) fn try_reduce_w8_ops(
         WorkbenchMsg::ExplorerRenameCancel => {
             state.shell.w6.explorer_rename_prompt = None;
             let _ = super::reduce::with_controller(state, |c| {
+                c.explorer_ops_mut().cancel_inline_name_input();
                 c.explorer_ops_mut().state_mut().cancel_rename();
                 Ok(())
             });
