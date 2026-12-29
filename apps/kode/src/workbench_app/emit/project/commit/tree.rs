@@ -209,12 +209,12 @@ fn emit_single_repo_tree(writer: &mut SlotWriter, context: &RenderContext<'_>, n
             CommitTreeRow::RootBucket { kind, summary, collapsed, key } => {
                 let (label, toggle_collapse, toggle_stage) = match kind {
                     RootBucketKind::Changes => (
-                        "Changes", // I18N-ALLOW: canonical IDEA root bucket label
+                        tr("git-commit-bucket-changes"),
                         e2.bind(CommitE2Msg::ToggleChangesRoot.encode()),
                         e2.bind(CommitE2Msg::ToggleStageChangesRoot.encode()),
                     ),
                     RootBucketKind::Unversioned => (
-                        "Unversioned Files", // I18N-ALLOW: canonical IDEA root bucket label
+                        tr("git-commit-bucket-unversioned"),
                         e2.bind(CommitE2Msg::ToggleUnversionedRoot.encode()),
                         e2.bind(CommitE2Msg::ToggleStageUnversionedRoot.encode()),
                     ),
@@ -224,7 +224,7 @@ fn emit_single_repo_tree(writer: &mut SlotWriter, context: &RenderContext<'_>, n
                     context,
                     node.child(*key),
                     RootBucketSpec {
-                        label,
+                        label: &label,
                         summary: *summary,
                         collapsed: *collapsed,
                         toggle_collapse,

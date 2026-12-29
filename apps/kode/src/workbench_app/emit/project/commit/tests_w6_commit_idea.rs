@@ -443,9 +443,25 @@ fn multi_repo_commit_panel_renders_checkboxes_icons_and_accurate_footer_for_all_
 fn single_repo_dirty_footer_summarizes_changes_instead_of_no_changes() {
     use super::composer::hints::dirty_changes_summary;
     use crate::workbench_app::controller::git_multi_repo::GitMultiRepoUi;
+    use crate::workbench_app::i18n::{tr_args_in, tr_count_in, tr_in};
+    use kode_core::i18n::{ArgValue, LocaleId};
 
     let multi = GitMultiRepoUi::default();
     assert_eq!(dirty_changes_summary(&multi, 0), None);
     assert_eq!(dirty_changes_summary(&multi, 1).as_deref(), Some("1 change"));
     assert_eq!(dirty_changes_summary(&multi, 2).as_deref(), Some("2 changes"));
+
+    assert_eq!(tr_in(LocaleId::ZhCn, "git-commit-bucket-changes"), "更改");
+    assert_eq!(tr_in(LocaleId::ZhCn, "git-commit-bucket-unversioned"), "未跟踪文件");
+    assert_eq!(tr_count_in(LocaleId::ZhCn, "git-commit-dirty-count", 2), "2 处更改");
+    let changes = tr_count_in(LocaleId::ZhCn, "git-commit-dirty-count", 3);
+    let repos = tr_count_in(LocaleId::ZhCn, "git-commit-dirty-repos-count", 2);
+    assert_eq!(
+        tr_args_in(
+            LocaleId::ZhCn,
+            "git-commit-dirty-multi",
+            &[("changes", ArgValue::Str(&changes)), ("repos", ArgValue::Str(&repos))]
+        ),
+        "2 个仓库共 3 处更改"
+    );
 }

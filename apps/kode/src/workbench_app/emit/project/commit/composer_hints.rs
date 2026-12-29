@@ -11,7 +11,7 @@ use kode_git::{ChangeTreeEntry, StageCheckState};
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use crate::workbench_app::emit::common::RenderContext;
-use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::i18n::{tr, tr_args, tr_count};
 
 /// Reason the Commit button cannot currently complete, surfaced next to the action buttons.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -239,12 +239,7 @@ pub(crate) fn dirty_changes_summary(
     if multi.is_multi_repo() || single_repo_entries == 0 {
         return None;
     }
-    let change_word = if single_repo_entries == 1 {
-        "change"
-    } else {
-        "changes"
-    };
-    Some(format!("{single_repo_entries} {change_word}"))
+    Some(tr_count("git-commit-dirty-count", single_repo_entries as i64))
 }
 
 /// Summarizes dirty/untracked files across multi-repo groups so the footer never says "No changes".
@@ -266,14 +261,14 @@ pub(super) fn multi_repo_dirty_summary(
     if total_changes == 0 {
         return None;
     }
-    let change_word = if total_changes == 1 {
-        "change"
-    } else {
-        "changes"
-    };
-    let repo_word = if dirty_repos == 1 { "repo" } else { "repos" };
-    Some(format!(
-        "{total_changes} {change_word} across {dirty_repos} {repo_word}"
+    let changes = tr_count("git-commit-dirty-count", total_changes as i64);
+    let repos = tr_count("git-commit-dirty-repos-count", dirty_repos as i64);
+    Some(tr_args(
+        "git-commit-dirty-multi",
+        &[
+            ("changes", ArgValue::Str(&changes)),
+            ("repos", ArgValue::Str(&repos)),
+        ],
     ))
 }
 

@@ -29,7 +29,7 @@ use super::{
     GIT_LOG_COMMIT_ROW_HEIGHT_PX, LOG_BRANCHES_WIDTH_PX, LOG_HEADER_HEIGHT_PX, LOG_RAIL_WIDTH_PX,
     winc_palette,
 };
-use crate::workbench_app::i18n::tr;
+use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::G3Command;
 
 /// Maximum share of the subject column reserved for inline right-aligned ref badges.
@@ -298,11 +298,18 @@ fn emit_virtual_uncommitted_row(
     };
     writer.text_styled(node.child(2), label_style, &summary_label);
     let count_text = if row.conflict_count > 0 {
-        format!("({} files, {}!)", row.total_files, row.conflict_count)
-    } else if row.total_files == 1 {
-        "(1 file)".to_owned()
+        tr_args(
+            "git-log-uncommitted-count-conflicts",
+            &[
+                ("count", kode_core::i18n::ArgValue::Int(row.total_files as i64)),
+                ("conflicts", kode_core::i18n::ArgValue::Int(row.conflict_count as i64)),
+            ],
+        )
     } else {
-        format!("({} files)", row.total_files)
+        tr_args(
+            "git-log-uncommitted-count",
+            &[("count", kode_core::i18n::ArgValue::Int(row.total_files as i64))],
+        )
     };
     writer.text_styled(node.child(3), context.styles.text.dim, &count_text);
     spacer(writer, context, node.child(4));

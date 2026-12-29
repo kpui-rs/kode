@@ -81,7 +81,7 @@ fn refs_pane_groups_favorites_recent_other_remote_and_tags() {
     let titles: Vec<&str> = rows
         .iter()
         .filter_map(|row| match row {
-            RefRow::Header { title, .. } => Some(*title),
+            RefRow::Header { title, .. } => Some(title.as_str()),
             _ => None,
         })
         .collect();
@@ -97,7 +97,7 @@ fn refs_pane_live_filter_matches_local_remote_and_tags_case_insensitively() {
     let headers: Vec<(&str, usize)> = rows
         .iter()
         .filter_map(|row| match row {
-            RefRow::Header { title, count, .. } => Some((*title, *count)),
+            RefRow::Header { title, count, .. } => Some((title.as_str(), *count)),
             _ => None,
         })
         .collect();
@@ -113,6 +113,36 @@ fn refs_pane_live_filter_matches_local_remote_and_tags_case_insensitively() {
     assert_eq!(entries, vec!["feature/log", "origin/feature/log"]);
     assert!(ref_matches(&refs[0], "mai"));
     assert!(!ref_matches(&refs[0], "feature"));
+}
+
+#[test]
+fn git_log_zh_cn_localizes_refs_counts_details_and_hints() {
+    use crate::workbench_app::i18n::{tr_args_in, tr_count_in, tr_in};
+    use kode_core::i18n::{ArgValue, LocaleId};
+
+    let zh = |key: &str| tr_in(LocaleId::ZhCn, key);
+    let zh_count = |key: &str, count: i64| tr_count_in(LocaleId::ZhCn, key, count);
+    assert_eq!(zh("git-log-ref-local"), "本地");
+    assert_eq!(zh("git-log-ref-remote"), "远程");
+    assert_eq!(zh("git-log-ref-tag"), "标签");
+    assert_eq!(zh("git-log-ref-repositories"), "仓库");
+    assert_eq!(zh_count("git-log-commit-count", 1), "1 次提交");
+    assert_eq!(zh_count("git-log-commit-count", 5), "5 次提交");
+    assert_eq!(
+        tr_args_in(LocaleId::ZhCn, "git-log-commit-count-more", &[("count", ArgValue::Int(100))]),
+        "100+ 次提交"
+    );
+    assert_eq!(zh_count("git-log-uncommitted-count", 2), "(2 个文件)");
+    assert_eq!(zh_count("git-details-files-changed", 3), "3 个文件已更改");
+    assert_eq!(zh("git-panel-commit"), "提交");
+    assert_eq!(zh("git-details-branches"), "分支");
+    assert_eq!(zh("git-details-parent"), "父提交");
+    assert_eq!(zh("git-details-hint-click"), "单击");
+    assert_eq!(zh("git-details-hint-diff"), "差异");
+    assert_eq!(zh("git-details-hint-rclick"), "右键");
+    assert_eq!(zh("git-details-hint-menu"), "菜单");
+    assert_eq!(zh("git-details-hint-tab"), "Tab");
+    assert_eq!(zh("git-details-hint-files"), "文件");
 }
 
 #[test]

@@ -63,15 +63,15 @@ pub(super) fn emit_scope_pills(
             } else {
                 context.styles.text.muted
             };
-            let label = scope.label();
-            let width = measured_pill_width(label, 18.0, 48.0);
+            let label = scope.localized_label();
+            let width = measured_pill_width(&label, 18.0, 48.0);
             let pill_node = node.child(idx as u64);
             sw.begin_container(pill_node, style);
             apply_fixed_w(sw, width);
             if let Some(action) = scope_actions[idx] {
                 sw.on_click(action);
             }
-            sw.text_static(pill_node.child(1), fg, label);
+            sw.text_styled(pill_node.child(1), fg, &label);
             sw.end();
         }
     });
@@ -90,7 +90,7 @@ pub(super) fn emit_query_bar(
     apply_fixed_h(writer, 38.0);
     writer.begin_container(node.child(6), context.styles.shell.dock.input);
     writer.on_click(command_action(context, Command::SearchFocusQuery));
-    writer.a11y(SemanticRole::TextBox, "Find in Files query");
+    writer.a11y(SemanticRole::TextBox, &crate::workbench_app::i18n::tr("search-query-a11y"));
     let query_a11y_value = if modal.query_input.text().is_empty() && !state.query.is_empty() {
         state.query
     } else {
@@ -176,22 +176,24 @@ pub(super) fn emit_filter_and_replace_bars(
     {
         writer.begin_container(node.child(70), context.styles.shell.dock.header);
         apply_fixed_h(writer, 32.0);
+        let include_label = crate::workbench_app::i18n::tr("search-label-include");
         emit_labeled_field(
             writer,
             context,
             node.child(71),
-            "Include:",
+            &include_label,
             &state.view_state.filters.include_spec,
             &modal.include_input,
             modal.focused_field == SearchModalField::Include,
             "*.rs, src/**",
             include_action,
         );
+        let exclude_label = crate::workbench_app::i18n::tr("search-label-exclude");
         emit_labeled_field(
             writer,
             context,
             node.child(75),
-            "Exclude:",
+            &exclude_label,
             &state.view_state.filters.exclude_spec,
             &modal.exclude_input,
             modal.focused_field == SearchModalField::Exclude,
@@ -204,15 +206,17 @@ pub(super) fn emit_filter_and_replace_bars(
     if state.replace_mode {
         writer.begin_container(node.child(80), context.styles.shell.dock.header);
         apply_fixed_h(writer, 34.0);
+        let replace_label = crate::workbench_app::i18n::tr("search-label-replace");
+        let replace_hint = crate::workbench_app::i18n::tr("search-replace-regex-hint");
         emit_labeled_field(
             writer,
             context,
             node.child(81),
-            "Replace:",
+            &replace_label,
             &state.view_state.replace.replacement,
             &modal.replace_input,
             modal.focused_field == SearchModalField::Replace,
-            "Replacement ($1, $2 supported in regex mode)",
+            &replace_hint,
             replace_action,
         );
         writer.end();
@@ -408,5 +412,20 @@ mod tests {
         assert!(f1s.starts_with("1 match (refreshing "));
         assert!(one_doc.starts_with("# Search: alpha (1 match)\n"));
         assert!(two_doc.starts_with("# Search: alpha (2 matches)\n"));
+    }
+
+    #[test]
+    fn find_in_files_scopes_and_filter_labels_localize_in_zh_cn() {
+        use crate::workbench_app::i18n::tr_in;
+        use kode_core::i18n::LocaleId;
+
+        let labels: Vec<String> = FindModalScope::ALL
+            .into_iter()
+            .map(|scope| tr_in(LocaleId::ZhCn, scope.label_key()))
+            .collect();
+        assert_eq!(labels, vec!["项目", "目录", "打开的文件", "当前文件"]);
+        assert_eq!(tr_in(LocaleId::ZhCn, "search-label-include"), "包含:");
+        assert_eq!(tr_in(LocaleId::ZhCn, "search-label-exclude"), "排除:");
+        assert_eq!(tr_in(LocaleId::ZhCn, "search-label-replace"), "替换:");
     }
 }

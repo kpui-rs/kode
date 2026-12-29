@@ -42,3 +42,14 @@ search-err-replace-all-cancelled = 文档已变更，已取消全部替换
 search-err-regex-invalid = 正则表达式无效或文档超出限制: { $err }
 
 search-editor-header = # 搜索：{ $query }（{ $count } 处匹配）
+
+# Wave 11 Find in Files scopes and filter labels
+search-scope-project = 项目
+search-scope-directory = 目录
+search-scope-open-files = 打开的文件
+search-scope-current-file = 当前文件
+search-label-include = 包含:
+search-label-exclude = 排除:
+search-label-replace = 替换:
+search-replace-regex-hint = 替换为（正则模式支持 $1、$2）
+search-query-a11y = 在文件中查找

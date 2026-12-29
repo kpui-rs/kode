@@ -41,6 +41,36 @@ pub(crate) fn test_locale_guard() -> std::sync::MutexGuard<'static, ()> {
     LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Formats `key` in an explicit `locale` without mutating the process-global locale state.
+#[cfg(test)]
+pub(crate) fn tr_args_in(locale: LocaleId, key: &str, args: &[(&str, ArgValue<'_>)]) -> String {
+    let primary = i18n::load_embedded_locale(locale).unwrap_or_default();
+    let fallback = i18n::load_embedded_locale(LocaleId::EnUs).unwrap_or_default();
+    i18n::format_message(
+        &i18n::EvalContext {
+            locale,
+            args,
+            platform: i18n::current_platform(),
+            primary: &primary,
+            fallback: &fallback,
+            debug_missing: false,
+        },
+        key,
+    )
+}
+
+/// Formats a parameterless `key` in an explicit `locale` without touching global state.
+#[cfg(test)]
+pub(crate) fn tr_in(locale: LocaleId, key: &str) -> String {
+    tr_args_in(locale, key, &[])
+}
+
+/// Formats a pluralized `key` in an explicit `locale` without touching global state.
+#[cfg(test)]
+pub(crate) fn tr_count_in(locale: LocaleId, key: &str, count: i64) -> String {
+    tr_args_in(locale, key, &[("count", ArgValue::Int(count))])
+}
+
 /// Switches the active UI locale atomically, bumping `app_locale_revision()` on change.
 pub(crate) fn set_app_locale(locale: LocaleId) {
     i18n::set_locale(locale);

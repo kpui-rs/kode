@@ -2,8 +2,10 @@
 
 //! Theme-derived Winc palette helpers for the 1:1 bottom Git Log panel.
 
+use kode_core::i18n::ArgValue;
 use kpui::types::Color;
 
+use crate::workbench_app::i18n::{tr, tr_args, tr_count};
 use crate::workbench_app::theme::ThemeColors;
 
 /// Alpha applied to non-selected commit graph lines so the active line stands out clearly.
@@ -77,14 +79,16 @@ pub(crate) fn format_removed(count: u64) -> String {
     format!("\u{2212}{count}")
 }
 
-/// Formats a commit count with Winc's singular/plural phrasing.
+/// Formats a commit count with localized singular/plural phrasing.
 #[must_use]
 pub(crate) fn format_commit_count(count: usize, has_more: bool) -> String {
-    let suffix = if has_more { "+" } else { "" };
-    if count == 1 && !has_more {
-        "1 commit".to_owned()
+    if has_more {
+        tr_args(
+            "git-log-commit-count-more",
+            &[("count", ArgValue::Int(count as i64))],
+        )
     } else {
-        format!("{count}{suffix} commits")
+        tr_count("git-log-commit-count", count as i64)
     }
 }
 
@@ -102,13 +106,13 @@ pub(crate) fn relative_time_hint(author_date: &str, now_epoch_secs: i64) -> Opti
     if diff < 0 {
         None
     } else if diff == 0 {
-        Some("Today".to_owned())
+        Some(tr("git-log-time-today"))
     } else if diff == 1 {
-        Some("Yesterday".to_owned())
+        Some(tr("git-log-time-yesterday"))
     } else if diff < 30 {
-        Some(format!("{diff}d ago"))
+        Some(tr_count("git-log-time-days-ago", diff))
     } else if diff < 365 {
-        Some(format!("{}mo ago", diff / 30))
+        Some(tr_count("git-log-time-months-ago", diff / 30))
     } else {
         None
     }
@@ -136,9 +140,9 @@ pub(crate) fn format_list_time(raw_date: &str, now_epoch_secs: i64) -> String {
     let now_days = now_epoch_secs.div_euclid(86_400);
     let diff = now_days - commit_days;
     if diff == 0 && !hhmm.is_empty() {
-        format!("Today {hhmm}")
+        format!("{} {hhmm}", tr("git-log-time-today"))
     } else if diff == 1 && !hhmm.is_empty() {
-        format!("Yest {hhmm}")
+        format!("{} {hhmm}", tr("git-log-time-yest-short"))
     } else {
         let now_year = civil_year_from_days(now_days);
         if year == now_year && !hhmm.is_empty() {

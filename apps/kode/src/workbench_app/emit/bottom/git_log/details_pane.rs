@@ -129,7 +129,7 @@ fn emit_details_header(
         writer.end();
         return;
     };
-    writer.text_styled(node.child(1), context.styles.text.dim, "Commit");
+    writer.text_styled(node.child(1), context.styles.text.dim, &tr("git-panel-commit"));
     let pill = node.child(2);
     writer.begin_container(pill, styles.log_chip);
     apply_fixed_h(writer, 22.0);
@@ -139,7 +139,7 @@ fn emit_details_header(
     ) {
         writer.on_click(menu_route.bind(handle.raw()));
     }
-    writer.a11y(kpui::prelude::SemanticRole::Button, "Copy commit hash");
+    writer.a11y(kpui::prelude::SemanticRole::Button, &tr("git-details-copy-hash-a11y"));
     writer.text_styled(pill.child(1), context.styles.text.accent, &details.short_oid);
     writer.icon_source(
         pill.child(2),
@@ -291,9 +291,12 @@ fn emit_aligned_parent_row(
 ) {
     let styles = &context.styles.shell.git_diff;
     let label = if details.parents.len() > 1 {
-        format!("Parents ({})", details.parents.len())
+        tr_args(
+            "git-details-parents-count",
+            &[("count", ArgValue::Int(details.parents.len() as i64))],
+        )
     } else {
-        "Parent".to_owned()
+        tr("git-details-parent")
     };
     writer.container(node, context.styles.shell.frame.fit_row, |writer| {
         emit_aligned_label(writer, context, node.child(1), &label);
@@ -324,9 +327,12 @@ fn emit_aligned_children_row(
     node: NodeKey,
 ) {
     let label = if children.len() > 1 {
-        format!("Children ({})", children.len())
+        tr_args(
+            "git-details-children-count",
+            &[("count", ArgValue::Int(children.len() as i64))],
+        )
     } else {
-        "Child".to_owned()
+        tr("git-details-child")
     };
     writer.container(node, context.styles.shell.frame.fit_row, |writer| {
         emit_aligned_label(writer, context, node.child(1), &label);
@@ -342,7 +348,7 @@ fn emit_aligned_branches_row(
     node: NodeKey,
 ) {
     writer.container(node, context.styles.shell.frame.fit_row, |writer| {
-        emit_aligned_label(writer, context, node.child(1), "Branches");
+        emit_aligned_label(writer, context, node.child(1), &tr("git-details-branches"));
         let shown: Vec<&str> = branches.iter().take(4).map(String::as_str).collect();
         let mut text = shown.join("  ");
         if branches.len() > 4 {
@@ -363,17 +369,17 @@ fn emit_details_footer(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
     let bar = node.child(2);
     writer.begin_container(bar, styles.log_details_footer);
     let hints = [
-        ("Click", "Diff"),
-        ("R-Click", "Menu"),
-        ("Tab", "Files"),
+        (tr("git-details-hint-click"), tr("git-details-hint-diff")),
+        (tr("git-details-hint-rclick"), tr("git-details-hint-menu")),
+        (tr("git-details-hint-tab"), tr("git-details-hint-files")),
     ];
     for (idx, (keycap, action)) in hints.into_iter().enumerate() {
         let base = 10 + idx as u64 * 4;
         let cap = bar.child(base);
         writer.container(cap, styles.log_ref_pill_overflow, |writer| {
-            writer.text_styled(cap.child(1), context.styles.text.muted, keycap);
+            writer.text_styled(cap.child(1), context.styles.text.muted, &keycap);
         });
-        writer.text_styled(bar.child(base + 1), context.styles.text.dim, action);
+        writer.text_styled(bar.child(base + 1), context.styles.text.dim, &action);
     }
     spacer(writer, context, bar.child(99));
     writer.end();

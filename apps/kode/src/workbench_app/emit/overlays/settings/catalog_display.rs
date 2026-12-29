@@ -9,7 +9,7 @@ use kpui::kit::{StatusBadge, StatusBadgeTone};
 use kpui::prelude::{NodeKey, SlotWriter, StyleId};
 
 use crate::workbench_app::emit::common::RenderContext;
-use crate::workbench_app::i18n::tr;
+use crate::workbench_app::i18n::{tr, tr_count};
 use crate::workbench_app::services::lsp_manager::LspManagerSnapshot;
 
 /// Fixed column width accommodating status pills (`Installed`, `Not Installed`, `Installing...`).
@@ -31,7 +31,17 @@ pub(crate) fn derive_lsp_master_status(
     fallback_label: &str,
     snapshot: &LspManagerSnapshot,
 ) -> String {
-    let disabled_mgr = tr("lsp-mgr-status-disabled");
+    derive_lsp_master_status_with(master_enabled, fallback_label, snapshot, tr, tr_count)
+}
+
+fn derive_lsp_master_status_with(
+    master_enabled: bool,
+    fallback_label: &str,
+    snapshot: &LspManagerSnapshot,
+    lookup: impl Fn(&str) -> String,
+    lookup_count: impl Fn(&str, i64) -> String,
+) -> String {
+    let disabled_mgr = lookup("lsp-mgr-status-disabled");
     if !master_enabled {
         return disabled_mgr;
     }
@@ -41,7 +51,7 @@ pub(crate) fn derive_lsp_master_status(
         .filter(|entry| matches!(entry.state, LspInstallState::Running(_)))
         .count();
     if running_count > 0 {
-        return format!("{running_count} running");
+        return lookup_count("lsp-mgr-master-running", running_count as i64);
     }
     let checking_count = snapshot
         .entries
@@ -49,7 +59,7 @@ pub(crate) fn derive_lsp_master_status(
         .filter(|entry| matches!(entry.state, LspInstallState::Checking))
         .count();
     if checking_count > 0 || (snapshot.probing && !snapshot.has_resolved_paths()) {
-        return tr("lsp-mgr-status-checking");
+        return lookup("lsp-mgr-status-checking");
     }
     let installed_count = snapshot
         .entries
@@ -57,17 +67,22 @@ pub(crate) fn derive_lsp_master_status(
         .filter(|entry| matches!(entry.state, LspInstallState::Installed(_)))
         .count();
     if installed_count > 0 {
-        return format!("Ready ({installed_count} installed)");
+        return lookup_count("lsp-mgr-master-ready", installed_count as i64);
     }
     if !snapshot.entries.is_empty() {
-        return "Enabled".to_owned();
+        return lookup("lsp-mgr-master-enabled");
     }
-    let disabled_settings = tr("settings-lsp-disabled");
+    let disabled_settings = lookup("settings-lsp-disabled");
     let trimmed = fallback_label.trim();
-    if !trimmed.is_empty() && trimmed != disabled_mgr && trimmed != disabled_settings {
+    // Reject stale English "Disabled" fallback labels so zh-CN never leaks raw English.
+    if !trimmed.is_empty()
+        && !trimmed.eq_ignore_ascii_case("disabled")
+        && trimmed != disabled_mgr
+        && trimmed != disabled_settings
+    {
         return trimmed.to_owned();
     }
-    "Enabled".to_owned()
+    lookup("lsp-mgr-master-enabled")
 }
 
 /// Applies a fixed width override to the currently open container so table columns stay aligned.
@@ -167,32 +182,44 @@ mod tests {
 
     #[test]
     fn derive_lsp_master_status_tracks_off_checking_ready_running_and_enabled() {
+        use crate::workbench_app::i18n::{tr_count_in, tr_in};
+        use kode_core::i18n::LocaleId;
+
+        let en = |enabled: bool, fb: &str, snap: &LspManagerSnapshot| {
+            derive_lsp_master_status_with(
+                enabled,
+                fb,
+                snap,
+                |k| tr_in(LocaleId::EnUs, k),
+                |k, c| tr_count_in(LocaleId::EnUs, k, c),
+            )
+        };
+        let zh = |enabled: bool, fb: &str, snap: &LspManagerSnapshot| {
+            derive_lsp_master_status_with(
+                enabled,
+                fb,
+                snap,
+                |k| tr_in(LocaleId::ZhCn, k),
+                |k, c| tr_count_in(LocaleId::ZhCn, k, c),
+            )
+        };
         let off_snap = LspManagerSnapshot {
             entries: vec![entry_with_state("rust-analyzer", LspInstallState::Disabled)],
             ..LspManagerSnapshot::default()
         };
-        assert_eq!(
-            derive_lsp_master_status(false, "Running: rust-analyzer", &off_snap),
-            tr("lsp-mgr-status-disabled")
-        );
+        assert_eq!(en(false, "Running: rust-analyzer", &off_snap), "Disabled");
 
         let probing_snap = LspManagerSnapshot {
             entries: vec![entry_with_state("rust-analyzer", LspInstallState::Checking)],
             ..LspManagerSnapshot::default()
         };
-        assert_eq!(
-            derive_lsp_master_status(true, "Disabled", &probing_snap),
-            tr("lsp-mgr-status-checking")
-        );
+        assert_eq!(en(true, "Disabled", &probing_snap), "Checking…");
 
         let probing_flag = LspManagerSnapshot {
             probing: true,
             ..LspManagerSnapshot::default()
         };
-        assert_eq!(
-            derive_lsp_master_status(true, "Disabled", &probing_flag),
-            tr("lsp-mgr-status-checking")
-        );
+        assert_eq!(en(true, "Disabled", &probing_flag), "Checking…");
 
         let ready_snap = LspManagerSnapshot {
             entries: vec![
@@ -204,10 +231,7 @@ mod tests {
             ],
             ..LspManagerSnapshot::default()
         };
-        assert_eq!(
-            derive_lsp_master_status(true, "Disabled", &ready_snap),
-            "Ready (1 installed)"
-        );
+        assert_eq!(en(true, "Disabled", &ready_snap), "Ready (1 installed)");
 
         let running_snap = LspManagerSnapshot {
             entries: vec![
@@ -222,21 +246,22 @@ mod tests {
             ],
             ..LspManagerSnapshot::default()
         };
-        assert_eq!(
-            derive_lsp_master_status(true, "Disabled", &running_snap),
-            "2 running"
-        );
+        assert_eq!(en(true, "Disabled", &running_snap), "2 running");
 
         let all_missing_snap = LspManagerSnapshot {
             entries: vec![entry_with_state("gopls", LspInstallState::NotInstalled)],
             ..LspManagerSnapshot::default()
         };
-        assert_eq!(
-            derive_lsp_master_status(true, "Disabled", &all_missing_snap),
-            "Enabled"
-        );
+        assert_eq!(en(true, "Disabled", &all_missing_snap), "Enabled");
 
         let empty_snap = LspManagerSnapshot::default();
-        assert_eq!(derive_lsp_master_status(true, "Disabled", &empty_snap), "Enabled");
+        assert_eq!(en(true, "Disabled", &empty_snap), "Enabled");
+
+        assert_eq!(zh(false, "Disabled", &off_snap), "已禁用");
+        assert_eq!(zh(true, "Disabled", &probing_snap), "检测中…");
+        assert_eq!(zh(true, "Disabled", &ready_snap), "就绪（已安装 1 个）");
+        assert_eq!(zh(true, "Disabled", &running_snap), "运行中 (2)");
+        assert_eq!(zh(true, "Disabled", &all_missing_snap), "已启用");
+        assert_eq!(zh(true, "Disabled", &empty_snap), "已启用");
     }
 }

@@ -24,15 +24,21 @@ impl FindModalScope {
         Self::CurrentFile,
     ];
 
-    /// Concise English label used on scope pills.
+    /// Fluent message key for this scope pill.
     #[must_use]
-    pub(crate) const fn label(self) -> &'static str {
+    pub(crate) const fn label_key(self) -> &'static str {
         match self {
-            Self::Project => "Project",
-            Self::Directory => "Directory",
-            Self::OpenFiles => "Open Files",
-            Self::CurrentFile => "Current File",
+            Self::Project => "search-scope-project",
+            Self::Directory => "search-scope-directory",
+            Self::OpenFiles => "search-scope-open-files",
+            Self::CurrentFile => "search-scope-current-file",
         }
+    }
+
+    /// Localized display label for this scope pill.
+    #[must_use]
+    pub(crate) fn localized_label(self) -> String {
+        kode_core::i18n::t(self.label_key())
     }
 }
 

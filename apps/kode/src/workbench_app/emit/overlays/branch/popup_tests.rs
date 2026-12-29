@@ -283,3 +283,14 @@ fn branch_popup_matches_idea_header_actions_and_expandable_submenu() {
         "clicking > must expand the branch action submenu"
     );
 }
+
+#[test]
+fn branch_popup_localizes_checkout_tag_and_submenu_labels_in_zh_cn() {
+    use crate::workbench_app::i18n::tr_in;
+    use kode_core::i18n::LocaleId;
+
+    assert_eq!(tr_in(LocaleId::ZhCn, "git-branch-checkout-tag"), "检出标签或修订…");
+    assert_eq!(tr_in(LocaleId::ZhCn, "git-branch-fav-add"), "添加到收藏");
+    assert_eq!(tr_in(LocaleId::ZhCn, "git-branch-fav-remove"), "取消收藏");
+    assert_eq!(tr_in(LocaleId::ZhCn, "git-branch-already-exists"), "分支已存在");
+}
