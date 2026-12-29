@@ -829,9 +829,9 @@ function Click-EditorLine {
     }
     $dpi = [int][KodeVisual.Native]::GetDpiForWindow($Hwnd)
     $scale = $dpi / 96.0
-    # Line pitch is 20 logical px at 13px font; line 1 center sits ~22 logical px below document top.
+    # Line pitch is 22 logical px at 14px font (CODE_FONT_PRESETS = (14, 22)); line 1 center sits ~15 logical px below document top.
     $screenX = $rect.Left + 260.0 * $scale
-    $screenY = $rect.Top + (22.0 + ($Line - 1) * 20.0) * $scale
+    $screenY = $rect.Top + (15.0 + ($Line - 1) * 22.0) * $scale
     $expected = "Go to line/column: Ln $Line,"
     for ($attempt = 0; $attempt -lt 3; $attempt++) {
         Click-ScreenPoint -Hwnd $Hwnd -ScreenX $screenX -ScreenY $screenY
@@ -1089,7 +1089,7 @@ function Invoke-SceneAction {
             $dpi = [int][KodeVisual.Native]::GetDpiForWindow($Hwnd)
             $scale = $dpi / 96.0
             $screenX = $rect.Left + 180.0 * $scale
-            $screenY = $rect.Top + (22.0 + 9 * 20.0) * $scale
+            $screenY = $rect.Top + (15.0 + 9 * 22.0) * $scale
             Click-ScreenPoint -Hwnd $Hwnd -ScreenX $screenX -ScreenY $screenY -Right
             [void](Wait-Uia -Hwnd $Hwnd -TimeoutMs 4000 -Description 'editor context menu' -Predicate {
                 param($els)
