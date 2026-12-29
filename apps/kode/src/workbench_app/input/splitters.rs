@@ -3,6 +3,8 @@
 
 //! Interactive splitter handles, committed-bounds hit testing, drag state machine, and overrides.
 
+#[cfg(test)]
+mod editor_split;
 mod styles;
 
 pub(crate) use self::styles::SplitterStyles;
@@ -43,16 +45,19 @@ pub(crate) enum SplitterId {
     BottomDrawer,
     GitRefs,
     GitDetails,
+    /// Editor split divider (`0` for the root split, `1+` for nested splits).
+    EditorSplit(u32),
 }
 
 impl SplitterId {
-    /// All splitter boundaries in deterministic hit-testing order.
-    pub(crate) const ALL: [Self; 5] = [
+    /// Fixed chrome splitter boundaries in deterministic hit-testing order.
+    pub(crate) const ALL: [Self; 6] = [
         Self::LeftDock,
         Self::RightDock,
         Self::BottomDrawer,
         Self::GitRefs,
         Self::GitDetails,
+        Self::EditorSplit(0),
     ];
 
     /// Compact integer code for node-level event route payloads.
@@ -64,6 +69,7 @@ impl SplitterId {
             Self::BottomDrawer => 2,
             Self::GitRefs => 3,
             Self::GitDetails => 4,
+            Self::EditorSplit(id) => 100 + id as u64,
         }
     }
 
@@ -76,6 +82,10 @@ impl SplitterId {
             Self::BottomDrawer => NodeKey::from_str("kode/splitter/bottom-drawer"),
             Self::GitRefs => NodeKey::from_str("kode/splitter/git-refs"),
             Self::GitDetails => NodeKey::from_str("kode/splitter/git-details"),
+            Self::EditorSplit(0) => NodeKey::from_str("kode/editor/split-divider"),
+            Self::EditorSplit(id) => {
+                NodeKey::from_str("kode/editor/split-divider").child(id as u64)
+            }
         }
     }
 }
@@ -308,6 +318,7 @@ fn apply_drag_delta(
                 .clamp(min_w, max_w)
                 .round();
         }
+        SplitterId::EditorSplit(_) => {}
     }
     next
 }
@@ -346,6 +357,13 @@ fn rect_contains_with_slop(rect: Rect<Px>, id: SplitterId, point: Point<Px>) -> 
         | SplitterId::RightDock
         | SplitterId::GitRefs
         | SplitterId::GitDetails => (SPLITTER_EFFECTIVE_HIT_SLOP_PX, 0.0),
+        SplitterId::EditorSplit(_) => {
+            if rect.size.width.0 > rect.size.height.0 {
+                (0.0, SPLITTER_EFFECTIVE_HIT_SLOP_PX)
+            } else {
+                (SPLITTER_EFFECTIVE_HIT_SLOP_PX, 0.0)
+            }
+        }
     };
     point.x.0 >= rect.origin.x.0 - slop_x
         && point.x.0 < rect.origin.x.0 + rect.size.width.0 + slop_x
@@ -367,6 +385,7 @@ fn default_prefs_for_splitter(
         }
         SplitterId::GitRefs => current.git_refs_width_px = defaults.git_refs_width_px,
         SplitterId::GitDetails => current.git_details_width_px = defaults.git_details_width_px,
+        SplitterId::EditorSplit(_) => {}
     }
     current.sanitized()
 }

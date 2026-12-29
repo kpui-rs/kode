@@ -3,6 +3,11 @@
 
 //! Secondary split-pane view projection keeping `controller/workspace_dialog_state.rs` and `emit/editor.rs` compact.
 
+#[cfg(test)]
+#[path = "split_view/pane_ops.rs"]
+mod pane_ops;
+#[path = "split_view/pane_slice.rs"]
+pub(crate) mod pane_slice;
 #[path = "search_replace_ops.rs"]
 mod search_replace_ops;
 
@@ -10,32 +15,43 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use kode_core::search::GlobalSearchEngine;
+use kode_core::services::ViewId;
 use kode_core::workspace::{StdWorkspaceFs, WorkspaceTree};
 use kpui::prelude::{Px, Size};
 
+pub(crate) use self::pane_slice::PaneViewSlice;
+use self::pane_slice::project_pane_view_slice;
 use super::KodeWorkbench;
-use super::split_groups::EditorGroupId;
+use super::split_groups::{EditorGroupId, SplitAxisKind};
 use crate::explorer::ExplorerController;
 use crate::search_panel::SearchPanelController;
 use crate::workbench_app::model::{EditorLineView, TabView};
 use crate::workbench_app::shell_state::DrawerMode;
-use crate::workbench_app::syntax::{LineWindow, visible_editor_lines_window_with_spans};
 
-/// Independent view snapshot rendered in the Secondary pane when Split Editor is active.
+/// Independent view snapshot rendered for BOTH panes when Split Editor is active.
+///
+/// Carrying an explicit `primary` slice guarantees that focusing `Secondary` never bleeds
+/// `registry.active_view()` lines or path into the `Primary` pane.
 #[derive(Clone, Debug)]
 pub(crate) struct SecondaryPaneView {
     pub(crate) active_group: EditorGroupId,
+    pub(crate) axis: SplitAxisKind,
     pub(crate) ratio: f32,
-    pub(crate) primary_view_ids: Vec<kode_core::services::ViewId>,
+    pub(crate) primary_view_ids: Vec<ViewId>,
+    pub(crate) primary: PaneViewSlice,
     pub(crate) secondary_tabs: Vec<TabView>,
     pub(crate) secondary_active_path: String,
     pub(crate) secondary_lines: Vec<EditorLineView>,
     pub(crate) secondary_total_lines: u64,
+    pub(crate) secondary_display_rows: u64,
+    pub(crate) secondary_scroll_line: u64,
     pub(crate) secondary_scroll_col: usize,
     pub(crate) secondary_cursor_line: u64,
     pub(crate) secondary_has_doc: bool,
     pub(crate) secondary_error: Option<String>,
     pub(crate) secondary_selection: Option<(u64, u64)>,
+    pub(crate) secondary_folding: Option<Arc<kode_editor::FoldingMap>>,
+    pub(crate) secondary_doc_rev: u64,
 }
 
 impl KodeWorkbench {
@@ -50,11 +66,7 @@ impl KodeWorkbench {
         Ok(())
     }
 
-    /// Projects the Secondary pane snapshot when Split Editor is active.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "Secondary pane projection mirrors the primary display-row slice in one pass"
-    )]
+    /// Projects independent Primary and Secondary pane snapshots when Split Editor is active.
     pub(crate) fn build_secondary_pane_view(
         &self,
         viewport: Size<Px>,
@@ -65,126 +77,46 @@ impl KodeWorkbench {
         if !self.w8.split.split_active || self.w8.split.secondary.is_empty() {
             return None;
         }
-        let sec_order = &self.w8.split.secondary.tab_order;
-        let sec_active = self.w8.split.secondary.active_view;
-        let secondary_tabs: Vec<TabView> = sec_order
-            .iter()
-            .filter_map(|vid| {
-                let mut tab = all_tabs.iter().find(|t| t.view_id == *vid)?.clone();
-                tab.active = Some(*vid) == sec_active;
-                Some(tab)
-            })
-            .collect();
+        let max_lines = self
+            .pane_heights
+            .editor_visible_lines(viewport.height.0, drawer, diff_toolbar)
+            .max(1);
         let primary_view_ids = self.w8.split.primary.tab_order.clone();
-        let (lines, total_lines, scroll_col, cursor_line, active_path, has_doc, err, selection) =
-            if let Some(vid) = sec_active
-                && let Some(view_entry) = self.registry.view(vid)
-                && let Some(doc) = self.registry.document(view_entry.document_id())
-            {
-                let vstate = self.view_states.get(&vid).copied().unwrap_or_default();
-                let folding = self.editor.folding_for_view(vid);
-                let total_display = folding.map_or_else(
-                    || doc.buffer().line_count(),
-                    |map| {
-                        let rows = map.display_row_count();
-                        if rows == 0 { doc.buffer().line_count() } else { rows }
-                    },
-                );
-                let max_lines = self
-                    .pane_heights
-                    .editor_visible_lines(viewport.height.0, drawer, diff_toolbar)
-                    .max(1);
-                let start_row = vstate.scroll_line.min(total_display.saturating_sub(1));
-                let mut doc_lines: Vec<u64> = Vec::new();
-                match folding {
-                    Some(map) => {
-                        let mut row = start_row;
-                        while row < total_display && (doc_lines.len() as u64) < max_lines {
-                            if let Some(physical) = map.physical_line(row) {
-                                doc_lines.push(physical);
-                            }
-                            row = row.saturating_add(1);
-                        }
-                    }
-                    None => {
-                        let end = doc
-                            .buffer()
-                            .line_count()
-                            .min(start_row.saturating_add(max_lines));
-                        doc_lines.extend(start_row..end);
-                    }
-                }
-                let path = doc.display_path().to_owned();
-                let mut lines = Vec::new();
-                let mut err = None;
-                let mut idx = 0_usize;
-                while idx < doc_lines.len() {
-                    let run_start = doc_lines[idx];
-                    let mut run_len = 1_u64;
-                    while idx + (run_len as usize) < doc_lines.len()
-                        && doc_lines[idx + (run_len as usize)] == run_start.saturating_add(run_len)
-                    {
-                        run_len = run_len.saturating_add(1);
-                    }
-                    let win = LineWindow {
-                        start_line: run_start,
-                        max_lines: run_len,
-                        start_col: vstate.scroll_col,
-                        max_cols: 60,
-                        cursor_offset: Some(vstate.offset),
-                    };
-                    let cached = self.editor.syntax_spans_for_window(
-                        doc.document_id(),
-                        doc.buffer(),
-                        &path,
-                        win,
-                    );
-                    match visible_editor_lines_window_with_spans(
-                        doc.buffer(),
-                        &path,
-                        self.editor.language_override(doc.document_id()),
-                        win,
-                        cached.as_deref(),
-                    ) {
-                        Ok(mut seg) => lines.append(&mut seg),
-                        Err(e) => {
-                            if err.is_none() {
-                                err = Some(e);
-                            }
-                        }
-                    }
-                    idx += run_len as usize;
-                }
-                let cursor_line = doc
-                    .buffer()
-                    .offset_to_line_col(kode_buffer::ByteOffset(vstate.offset))
-                    .map_or(1, |p| p.line.saturating_add(1));
-                (
-                    lines,
-                    total_display,
-                    vstate.scroll_col,
-                    cursor_line,
-                    path,
-                    true,
-                    err,
-                    vstate.selection_range(),
-                )
-            } else {
-                (Vec::new(), 0, 0, 1, String::new(), false, None, None)
-            };
+        let primary = project_pane_view_slice(
+            self,
+            &primary_view_ids,
+            self.w8.split.primary.active_view,
+            all_tabs,
+            max_lines,
+            120,
+        );
+        let secondary = project_pane_view_slice(
+            self,
+            &self.w8.split.secondary.tab_order,
+            self.w8.split.secondary.active_view,
+            all_tabs,
+            max_lines,
+            120,
+        );
         Some(SecondaryPaneView {
             active_group: self.w8.split.active_group,
+            axis: SplitAxisKind::from_dock_axis(self.w8.split.axis_dock()),
             ratio: self.w8.split.ratio(),
             primary_view_ids,
-            secondary_tabs,
-            secondary_active_path: active_path,
-            secondary_lines: lines,
-            secondary_total_lines: total_lines,
-            secondary_scroll_col: scroll_col,
-            secondary_cursor_line: cursor_line,
-            secondary_has_doc: has_doc,
-            secondary_error: err,
-            secondary_selection: selection,
+            primary,
+            secondary_tabs: secondary.tabs,
+            secondary_active_path: secondary.active_path,
+            secondary_lines: secondary.lines,
+            secondary_total_lines: secondary.total_lines,
+            secondary_display_rows: secondary.display_rows,
+            secondary_scroll_line: secondary.scroll_line,
+            secondary_scroll_col: secondary.scroll_col,
+            secondary_cursor_line: secondary.cursor_line,
+            secondary_has_doc: secondary.has_doc,
+            secondary_error: secondary.error,
+            secondary_selection: secondary.selection,
+            secondary_folding: secondary.folding,
+            secondary_doc_rev: secondary.doc_rev,
         })
     }
 
@@ -431,3 +363,7 @@ pub(super) fn lock_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> 
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
+
+#[cfg(test)]
+#[path = "split_view/tests.rs"]
+mod tests;

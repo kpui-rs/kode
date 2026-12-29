@@ -8,6 +8,9 @@
 //! Recursive multi-pane split manager backed directly by `kpui::dock::{DockArea, DockTree}`.
 
 mod collapse;
+pub(crate) mod drop_zone;
+
+pub(crate) use self::drop_zone::{TabDropTarget, resolve_pane_drop_target};
 
 use std::collections::BTreeMap;
 

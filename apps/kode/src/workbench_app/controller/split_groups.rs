@@ -1,13 +1,24 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
-//! Single-ownership 2-pane editor group state, split planning, and bulk tab-close planners.
+//! Single-ownership editor group state, recursive split tree, split planning, and tab planners.
 //!
 //! Documents remain single-owned in `DocumentRegistry` (one buffer, revision, undo stack,
 //! dirty flag, save serialization, and LSP `didChange`). Each pane owns only its ordered list
 //! of `ViewId`s and active `ViewId`; caret, selection, scroll, and folds stay per `ViewId`.
 
+#[cfg(test)]
+mod tree;
+mod tree_node;
+#[cfg(test)]
+mod tree_session;
+
 use kode_core::services::{DocumentId, ViewId};
 
+pub(crate) use self::tree_node::{MIN_EDITOR_PANE_PX, SplitAxisKind};
+#[cfg(test)]
+pub(crate) use self::tree::SplitTreeState;
+#[cfg(test)]
+pub(crate) use self::tree_node::{PaneId, SplitId, clamp_ratio_for_min_pane};
 pub(crate) use crate::workbench_app::chrome::tokens::{
     DEFAULT_SPLIT_RATIO, MAX_SPLIT_RATIO, MIN_SPLIT_RATIO,
 };
@@ -138,13 +149,15 @@ pub(crate) enum CloseViewDisposition {
     NotFound,
 }
 
-/// Two-pane Left/Right split layout referencing single-owned `DocumentRegistry` views.
+/// Split editor layout referencing single-owned `DocumentRegistry` views with Horizontal/Vertical
+/// orientation support and a recursive N-pane tree projection.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SplitLayoutState {
     pub(crate) split_active: bool,
     pub(crate) active_group: EditorGroupId,
     pub(crate) primary: EditorGroupState,
     pub(crate) secondary: EditorGroupState,
+    axis: SplitAxisKind,
     ratio: f32,
 }
 
@@ -161,8 +174,23 @@ impl SplitLayoutState {
             active_group: EditorGroupId::Primary,
             primary: EditorGroupState::new(EditorGroupId::Primary),
             secondary: EditorGroupState::new(EditorGroupId::Secondary),
+            axis: SplitAxisKind::Horizontal,
             ratio: DEFAULT_SPLIT_RATIO,
         }
+    }
+    #[cfg(test)]
+    pub(crate) const fn axis(&self) -> SplitAxisKind {
+        self.axis
+    }
+    pub(crate) const fn axis_dock(&self) -> kpui::dock::SplitAxis {
+        match self.axis {
+            SplitAxisKind::Horizontal => kpui::dock::SplitAxis::Horizontal,
+            SplitAxisKind::Vertical => kpui::dock::SplitAxis::Vertical,
+        }
+    }
+    #[cfg(test)]
+    pub(crate) fn set_axis(&mut self, axis: SplitAxisKind) {
+        self.axis = axis;
     }
     pub(crate) const fn ratio(&self) -> f32 {
         self.ratio
@@ -191,6 +219,89 @@ impl SplitLayoutState {
             self.ratio = ratio.clamp(MIN_SPLIT_RATIO, MAX_SPLIT_RATIO);
         }
         self.ratio
+    }
+    /// Clamps the split ratio so both panes preserve at least `min_pane_px` inside `span_px`.
+    #[cfg(test)]
+    pub(crate) fn set_ratio_for_span(&mut self, ratio: f32, span_px: f32, min_pane_px: f32) -> f32 {
+        self.ratio = clamp_ratio_for_min_pane(ratio, span_px, min_pane_px);
+        self.ratio
+    }
+    /// Resets the split ratio to `0.5` (double-click divider behavior).
+    #[cfg(test)]
+    pub(crate) fn reset_ratio(&mut self) -> f32 {
+        self.ratio = DEFAULT_SPLIT_RATIO;
+        self.ratio
+    }
+    /// Cycles focus to the next/previous active split pane.
+    #[cfg(test)]
+    pub(crate) fn cycle_group(&mut self) -> bool {
+        if !self.split_active || self.secondary.is_empty() {
+            return false;
+        }
+        self.active_group = self.active_group.other();
+        true
+    }
+    /// Moves the active view from the focused pane into the opposite pane, collapsing empty splits.
+    #[cfg(test)]
+    pub(crate) fn move_active_tab_to_other_group(&mut self) -> Option<(EditorGroupId, ViewId)> {
+        if !self.split_active {
+            return None;
+        }
+        let from = self.active_group;
+        let to = from.other();
+        let view_id = self.group(from).active_view?;
+        self.group_mut(from).remove_view(view_id);
+        self.group_mut(to).open_or_focus(view_id);
+        let _ = self.reconcile_after_removal(from);
+        self.active_group = to;
+        Some((to, view_id))
+    }
+    /// Merges all Secondary tabs into Primary and collapses the split cleanly.
+    #[cfg(test)]
+    pub(crate) fn close_split(&mut self) -> bool {
+        if !self.split_active && self.secondary.is_empty() {
+            return false;
+        }
+        let sec_tabs = std::mem::take(&mut self.secondary.tab_order);
+        let sec_active = self.secondary.active_view.take();
+        for vid in sec_tabs {
+            if !self.primary.contains(vid) {
+                self.primary.tab_order.push(vid);
+            }
+        }
+        if self.active_group == EditorGroupId::Secondary
+            && let Some(active) = sec_active
+        {
+            self.primary.active_view = Some(active);
+        }
+        self.split_active = false;
+        self.active_group = EditorGroupId::Primary;
+        true
+    }
+    /// Projects this 2-pane state into a `SplitTreeState` preserving orientation and ratio.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn to_split_tree(&self) -> SplitTreeState {
+        let mut tree = SplitTreeState::new();
+        let p0 = tree.focused();
+        if let Some(p) = tree.pane_mut(p0) {
+            p.tab_order = self.primary.tab_order.clone();
+            p.active_view = self.primary.active_view;
+        }
+        if self.split_active
+            && !self.secondary.is_empty()
+            && let Some(p1) = tree.split_pane(p0, self.axis, false, None)
+        {
+            if let Some(p) = tree.pane_mut(p1) {
+                p.tab_order = self.secondary.tab_order.clone();
+                p.active_view = self.secondary.active_view;
+            }
+            let _ = tree.set_ratio_clamped(SplitId(0), self.ratio, 0.0, MIN_EDITOR_PANE_PX);
+            if self.active_group == EditorGroupId::Primary {
+                let _ = tree.focus_pane(p0);
+            }
+        }
+        tree
     }
     /// Locates which pane owns `view_id` (each `ViewId` belongs to at most one pane).
     pub(crate) fn group_for_view(&self, view_id: ViewId) -> Option<EditorGroupId> {
@@ -380,100 +491,4 @@ impl SplitLayoutState {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeMap;
-
-    const P: EditorGroupId = EditorGroupId::Primary;
-    const S: EditorGroupId = EditorGroupId::Secondary;
-    const fn v(id: u64) -> ViewId {
-        ViewId::new(id)
-    }
-    const fn d(id: u64) -> DocumentId {
-        DocumentId::new(id)
-    }
-
-    fn map_docs(entries: &[(u64, u64)]) -> BTreeMap<ViewId, DocumentId> {
-        entries.iter().map(|&(vi, di)| (v(vi), d(di))).collect()
-    }
-
-    #[test]
-    fn independent_tab_lists_and_active_view_across_panes() {
-        let mut layout = SplitLayoutState::new();
-        assert!(!layout.focus_group(S));
-        layout.open_view_in_group(P, v(1));
-        layout.open_view_in_group(P, v(2));
-        layout.open_view_in_group(S, v(3));
-        assert!(layout.split_active);
-        assert_eq!(layout.active_group, S);
-        assert_eq!(layout.active_view_in(P), Some(v(2)));
-        assert_eq!(layout.active_view_in(S), Some(v(3)));
-        assert!(layout.focus_view_in_group(P, v(1)));
-        assert_eq!(layout.active_view(), Some(v(1)));
-        assert_eq!(layout.active_view_in(S), Some(v(3)));
-        // Single-group ownership: moving a view detaches it from its old pane.
-        layout.open_view_in_group(S, v(1));
-        assert_eq!(layout.primary.tab_order, vec![v(2)]);
-        assert_eq!(layout.secondary.tab_order, vec![v(3), v(1)]);
-    }
-
-    #[test]
-    fn shared_document_keeps_alive_until_last_view_closes_and_collapses_secondary() {
-        let docs = map_docs(&[(1, 10), (2, 20), (3, 10)]);
-        let doc_of = |vid| docs.get(&vid).copied();
-        let mut layout = SplitLayoutState::new();
-        layout.open_view_in_group(P, v(1));
-        layout.open_view_in_group(P, v(2));
-        let plan = layout.open_in_secondary_split(d(10), Some(v(1)), doc_of);
-        assert!(plan.needs_new_view && plan.source_view == Some(v(1)) && !layout.split_active);
-        layout.commit_secondary_split_view(v(3));
-        assert!(layout.split_active);
-        assert_eq!(layout.document_view_count(d(10), doc_of), 2);
-        let reuse = layout.open_in_secondary_split(d(10), Some(v(1)), doc_of);
-        assert!(!reuse.needs_new_view && reuse.reuse_existing_view == Some(v(3)));
-        assert_eq!(
-            layout.close_view_in_group(S, v(3), doc_of),
-            CloseViewDisposition::KeepDocument {
-                document_id: d(10),
-                remaining_views: 1,
-                collapsed_secondary: true,
-            }
-        );
-        assert!(!layout.split_active && layout.active_group == P);
-        assert_eq!(
-            layout.close_view_in_group(P, v(1), doc_of),
-            CloseViewDisposition::CloseDocumentIfCleanOrPrompt {
-                document_id: d(10),
-                collapsed_secondary: false,
-            }
-        );
-        assert_eq!(
-            layout.close_view_in_group(P, v(99), doc_of),
-            CloseViewDisposition::NotFound
-        );
-    }
-
-    #[test]
-    fn bulk_tab_close_planners_and_ratio_clamping() {
-        let mut layout = SplitLayoutState::new();
-        for id in 1..=4 {
-            layout.open_view_in_group(P, v(id));
-        }
-        assert_eq!(layout.tabs_other_than(P, v(2)), vec![v(1), v(3), v(4)]);
-        assert!(layout.tabs_other_than(P, v(9)).is_empty());
-        assert_eq!(layout.tabs_to_right_of(P, v(2)), vec![v(3), v(4)]);
-        assert!(layout.tabs_to_right_of(P, v(4)).is_empty());
-        assert_eq!(
-            layout.saved_tabs(P, |vid| vid.raw() % 2 == 0),
-            vec![v(1), v(3)]
-        );
-        assert_eq!(layout.all_tabs(P), vec![v(1), v(2), v(3), v(4)]);
-        assert_eq!(layout.set_ratio(0.05), MIN_SPLIT_RATIO);
-        assert_eq!(layout.set_ratio(0.95), MAX_SPLIT_RATIO);
-        assert_eq!(layout.set_ratio(f32::NAN), MAX_SPLIT_RATIO);
-        assert_eq!(layout.set_ratio(0.45), 0.45);
-        assert_eq!(EditorGroupId::from_raw(0), Some(P));
-        assert_eq!(EditorGroupId::from_raw(1), Some(S));
-        assert_eq!(EditorGroupId::from_raw(2), None);
-    }
-}
+mod tests;
