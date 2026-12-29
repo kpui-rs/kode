@@ -9,8 +9,8 @@ mod cursor;
 mod documents;
 pub(crate) mod drop_handler;
 mod editor_ops;
-pub(crate) mod fold_layout;
 pub(crate) mod explorer_ops;
+pub(crate) mod fold_layout;
 pub(crate) mod fs_helpers;
 pub(crate) mod git_commit;
 mod git_log;
@@ -136,7 +136,10 @@ impl KodeWorkbench {
         Self::new_with_mode(root, false)
     }
 
-    #[allow(clippy::too_many_lines, reason = "Initializes all controller subsystems in one constructor")]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Initializes all controller subsystems in one constructor"
+    )]
     fn new_with_mode(root: impl AsRef<Path>, eager_sync: bool) -> Result<Self, String> {
         let root = Self::canonical_root(root.as_ref())?;
         let (explorer, search) = mount_workspace_projections(&root, eager_sync)?;
@@ -367,10 +370,13 @@ impl KodeWorkbench {
     pub(crate) fn route_input(&self, event: &InputEvent) -> InputDisposition {
         self.editor.intercept(event)
     }
-    /// Exposes editor composition state for Vim status and IME preedit clearing.
+    /// Exposes editor composition state for Vim status and fold inspection.
     pub(crate) const fn editor_composition(&self) -> &EditorComposition {
         &self.editor
     }
+
+    /// Exposes mutable editor composition state for unit tests.
+    #[cfg(test)]
     pub(crate) fn editor_composition_mut(&mut self) -> &mut EditorComposition {
         &mut self.editor
     }

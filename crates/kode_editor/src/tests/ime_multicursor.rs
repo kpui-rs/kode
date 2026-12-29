@@ -1,14 +1,10 @@
 // @author kongweiguang
 
-//! Multi-cursor edit transactions and Chinese IME lifecycle tests.
+//! Multi-cursor edit transactions and Chinese IME `TextSession` lifecycle tests.
 
-use crate::{EditorDocument, EditorDriver, EditorMsg, EditorProps};
-use kode_buffer::{
-    ByteOffset, CursorSelection, DocumentRevision, Edit, EditTransaction, TextBuffer,
-};
-use kpui::kernel::{ComponentDriver, ImeQueryCtx, MountCtx, Tx};
+use kode_buffer::{CursorSelection, DocumentRevision, Edit, EditTransaction, TextBuffer};
 use kpui::text::session::{ImeCancelPolicy, ImeSessionId, Selection, TextSession};
-use kpui::types::{Point, Px, Rect, Revision, ScopeId};
+use kpui::types::{Point, Px, Rect};
 
 /// Applies one non-overlapping transaction for one hundred validated cursors.
 #[test]
@@ -32,10 +28,6 @@ fn one_hundred_cursors_commit_through_selection_set_and_edit_transaction() {
 }
 
 /// Exercises cancel, restart, commit, focus policy, stale sessions, and translated IME geometry.
-#[allow(
-    clippy::too_many_lines,
-    reason = "The test follows one end-to-end composition and stale-target sequence."
-)]
 #[test]
 fn chinese_ime_composition_cancels_commits_and_rejects_stale_targets() {
     let mut session = TextSession::new("hello");
@@ -65,81 +57,6 @@ fn chinese_ime_composition_cancels_commits_and_rejects_stale_targets() {
     let (old_session, next_session) = session.on_focus_lost(ImeCancelPolicy::CancelActive);
     assert_ne!(old_session, next_session);
     assert!(session.begin_composition(old_session).is_err());
-
-    let document = EditorDocument::from_text("main.rs", "hello").unwrap();
-    let props = EditorProps::new(document);
-    let document_revision = props.document().revision();
-    let mut mount = MountCtx::new(ScopeId::INVALID);
-    let mut editor = EditorDriver::mount(&props, &mut mount).unwrap();
-    EditorDriver::update(
-        &mut editor,
-        &props,
-        EditorMsg::SetCaret(ByteOffset(2)),
-        &mut Tx::begin_mutable(),
-    )
-    .unwrap();
-    let current = editor.ime_session_id();
-    EditorDriver::update(
-        &mut editor,
-        &props,
-        EditorMsg::ImeBegin {
-            session_id: current,
-            document_revision,
-        },
-        &mut Tx::begin_mutable(),
-    )
-    .unwrap();
-    let base_session_revision = editor.text_session().revision();
-    EditorDriver::update(
-        &mut editor,
-        &props,
-        EditorMsg::ImePreedit {
-            session_id: current,
-            document_revision,
-            base_session_revision,
-            text: "中文预编辑".to_owned(),
-            cursor_utf16: Some(6),
-        },
-        &mut Tx::begin_mutable(),
-    )
-    .unwrap();
-    assert!(editor.last_ime_accepted());
-    let area = EditorDriver::ime_cursor_area(
-        &editor,
-        &props,
-        &ImeQueryCtx::new(ScopeId::INVALID, Revision(12)),
-    )
-    .unwrap();
-    assert_eq!(area.revision(), Revision(12));
-    assert!(area.caret_rect().is_valid_finite());
-    let target = editor.ime_target_snapshot(&props, Point::new(Px(1.0), Px(2.0)));
-    assert_eq!(target.ime_session_id(), current.raw());
-
-    EditorDriver::update(
-        &mut editor,
-        &props,
-        EditorMsg::ImePreedit {
-            session_id: current,
-            document_revision: DocumentRevision::new(document_revision.raw() + 1),
-            base_session_revision,
-            text: "stale".to_owned(),
-            cursor_utf16: None,
-        },
-        &mut Tx::begin_mutable(),
-    )
-    .unwrap();
-    assert!(!editor.last_ime_accepted());
-    EditorDriver::update(
-        &mut editor,
-        &props,
-        EditorMsg::ImeCancel {
-            session_id: current,
-            document_revision,
-        },
-        &mut Tx::begin_mutable(),
-    )
-    .unwrap();
-    assert!(editor.last_ime_accepted());
 }
 
 /// Keeps the IME regression fixture tied to the source revision type rather than an integer alias.

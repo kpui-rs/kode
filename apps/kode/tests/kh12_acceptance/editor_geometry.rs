@@ -1,14 +1,13 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Sparse 10-million-row and public editor grapheme round-trip checks.
+//! Sparse 10-million-row and pure editor grapheme geometry round-trip checks.
 
-use kode_buffer::{ByteOffset, CursorSelection};
+use kode_buffer::ByteOffset;
 use kode_editor::{
-    EditorDocument, EditorDriver, EditorMsg, EditorProps, FoldingMap, VisualProjection, WrapMode,
+    EditorDocument, FoldingMap, VisualProjection, byte_at_display_column, display_column_at_byte,
+    snap_grapheme_boundary,
 };
-use kpui::kernel::{ComponentDriver, MountCtx, Tx};
-use kpui::types::ScopeId;
 use std::time::Instant;
 
 use super::{Metric, must};
@@ -44,7 +43,7 @@ fn d6_sparse_ten_million_lines() -> Metric {
     )
 }
 
-/// Checks CJK, a joined emoji, combining marks, and tab stops through the public driver paths.
+/// Checks CJK, a joined emoji, combining marks, and tab stops through pure geometry helpers.
 fn d8_grapheme_geometry_round_trip() -> Metric {
     let started = Instant::now();
     let text = "a中e\u{301}👩\u{200d}💻\tZ";
@@ -52,17 +51,14 @@ fn d8_grapheme_geometry_round_trip() -> Metric {
         EditorDocument::from_text("geometry.rs", text),
         "create geometry document",
     );
-    let props = EditorProps::new(document)
-        .with_viewport(200.0, 40.0)
-        .with_metrics(20.0, 8.0, 0.0)
-        .with_wrap_mode(WrapMode::SoftWrap {
-            viewport_width_px: 200.0,
-            column_width_px: 8.0,
-        });
-    let mut mount = MountCtx::new(ScopeId::INVALID);
-    let mut state = must(
-        EditorDriver::mount(&props, &mut mount),
-        "mount geometry editor",
+    let projection = must(
+        VisualProjection::soft(
+            &document,
+            FoldingMap::new(document.line_count()),
+            200.0,
+            8.0,
+        ),
+        "create soft-wrap projection",
     );
     let boundaries = [
         (0_u64, 0_u64),
@@ -74,8 +70,8 @@ fn d8_grapheme_geometry_round_trip() -> Metric {
         (20, 9),
     ];
 
-    assert_grapheme_boundary_round_trips(&mut state, &props, &boundaries);
-    assert_combining_mark_selection_snaps(&mut state, &props);
+    assert_grapheme_boundary_round_trips(&document, &projection, &boundaries);
+    assert_combining_mark_selection_snaps(&document);
 
     Metric::new(
         "D8 CJK emoji combining tab geometry",
@@ -87,74 +83,40 @@ fn d8_grapheme_geometry_round_trip() -> Metric {
     )
 }
 
-/// Checks each public caret boundary by setting it and hit-testing its rendered geometry.
+/// Checks each grapheme boundary by mapping byte -> display column -> byte offset.
 fn assert_grapheme_boundary_round_trips(
-    state: &mut <EditorDriver as ComponentDriver>::State,
-    props: &EditorProps,
+    document: &EditorDocument,
+    projection: &VisualProjection,
     boundaries: &[(u64, u64)],
 ) {
-    for &(byte, display_column) in boundaries {
-        must(
-            EditorDriver::update(
-                state,
-                props,
-                EditorMsg::SetCaret(ByteOffset(byte)),
-                &mut Tx::begin_mutable(),
-            ),
-            "set grapheme-boundary caret",
-        );
-        let caret = state.completion_anchor_rect(props);
-        assert_eq!(caret.origin.x.0, display_column as f32 * 8.0);
+    for &(byte, expected_col) in boundaries {
         assert_eq!(
-            state.selections().last().map(|selection| selection.head()),
+            display_column_at_byte(document, 0, byte),
+            Some(expected_col)
+        );
+        assert_eq!(
+            byte_at_display_column(document, 0, expected_col),
             Some(ByteOffset(byte))
         );
-        must(
-            EditorDriver::update(
-                state,
-                props,
-                EditorMsg::HitTestCaret {
-                    x_px: caret.origin.x.0,
-                    y_px: 1.0,
-                },
-                &mut Tx::begin_mutable(),
-            ),
-            "hit-test grapheme-boundary caret",
+        assert_eq!(
+            projection.row_for_document_column(document, 0, byte, false),
+            Some((0, expected_col))
         );
         assert_eq!(
-            state.selections().last().map(|selection| selection.head()),
+            projection.wrap_hit_test(document, 0, 0, expected_col, 25),
             Some(ByteOffset(byte))
         );
     }
 }
 
-/// Preserves the distinct caret and selection snapping rules for a combining mark.
-fn assert_combining_mark_selection_snaps(
-    state: &mut <EditorDriver as ComponentDriver>::State,
-    props: &EditorProps,
-) {
-    must(
-        EditorDriver::update(
-            state,
-            props,
-            EditorMsg::SetCaret(ByteOffset(5)),
-            &mut Tx::begin_mutable(),
-        ),
-        "snap combining-mark caret",
-    );
+/// Preserves distinct backward (caret) and forward (selection-head) cluster snapping.
+fn assert_combining_mark_selection_snaps(document: &EditorDocument) {
     assert_eq!(
-        state.selections().last().map(|selection| selection.head()),
+        snap_grapheme_boundary(document, ByteOffset(5), false),
         Some(ByteOffset(4))
     );
-    must(
-        EditorDriver::update(
-            state,
-            props,
-            EditorMsg::SetSelections(vec![CursorSelection::new(ByteOffset(5), ByteOffset(5))]),
-            &mut Tx::begin_mutable(),
-        ),
-        "snap combining-mark selection",
+    assert_eq!(
+        snap_grapheme_boundary(document, ByteOffset(5), true),
+        Some(ByteOffset(7))
     );
-    assert_eq!(state.selections()[0].anchor(), ByteOffset(4));
-    assert_eq!(state.selections()[0].head(), ByteOffset(7));
 }

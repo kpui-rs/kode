@@ -4,6 +4,8 @@
 
 mod wrap;
 
+pub use wrap::WrapMode;
+
 use super::EditorDocument;
 use super::row_keys::{RowKeyRegistry, SharedRowKeyRegistry, lock_registry};
 use crate::FoldingMap;
@@ -42,7 +44,7 @@ struct MeasuredWrap {
 pub struct VisualProjection {
     line_count: u64,
     folding: FoldingMap,
-    wrap_mode: super::WrapMode,
+    wrap_mode: WrapMode,
     measured: Vec<MeasuredWrap>,
     row_count: u64,
     row_keys: SharedRowKeyRegistry,
@@ -80,7 +82,7 @@ impl VisualProjection {
         Self {
             line_count,
             folding,
-            wrap_mode: super::WrapMode::HardNoWrap,
+            wrap_mode: WrapMode::HardNoWrap,
             measured: Vec::new(),
             row_count,
             row_keys: Arc::new(Mutex::new(RowKeyRegistry::new())),
@@ -98,7 +100,7 @@ impl VisualProjection {
         let mut projection = Self {
             line_count,
             folding,
-            wrap_mode: super::WrapMode::SoftWrap {
+            wrap_mode: WrapMode::SoftWrap {
                 viewport_width_px,
                 column_width_px,
             },
@@ -131,7 +133,7 @@ impl VisualProjection {
 
     /// Returns the selected wrap policy.
     #[must_use]
-    pub const fn wrap_mode(&self) -> super::WrapMode {
+    pub const fn wrap_mode(&self) -> WrapMode {
         self.wrap_mode
     }
 
@@ -188,7 +190,8 @@ impl VisualProjection {
     }
 
     /// Resolves a byte column through shaped clusters and returns its visual row and in-row cell column.
-    pub(super) fn row_for_document_column(
+    #[must_use]
+    pub fn row_for_document_column(
         &self,
         document: &EditorDocument,
         physical_line: u64,
@@ -234,27 +237,9 @@ impl VisualProjection {
         )
     }
 
-    /// Keeps the prior wrapped-row handle registry when a projection is rebuilt for a revision or fold change.
-    pub(super) fn adopt_row_keys(&mut self, previous: &Self) {
-        self.row_keys = Arc::clone(&previous.row_keys);
-    }
-
-    /// Applies a verified line splice to every sparse logical row identity.
-    pub(super) fn apply_line_splice(&self, old_start: u64, old_end: u64, inserted_lines: u64) {
-        lock_registry(&self.row_keys).apply_splice(old_start, old_end, inserted_lines);
-    }
-
-    /// Reconciles tracked line identities against current line fingerprints after a revision without splice metadata.
-    pub(super) fn reconcile_row_keys(&self, document: &EditorDocument, old_line_count: u64) {
-        lock_registry(&self.row_keys).reconcile_document(
-            old_line_count,
-            document.line_count(),
-            |line| document.line_fingerprint(line).ok(),
-        );
-    }
-
     /// Returns an exact wrap start, streaming from the last checkpoint when necessary.
-    pub(super) fn wrap_start_byte(
+    #[must_use]
+    pub fn wrap_start_byte(
         &self,
         document: &EditorDocument,
         physical_line: u64,
@@ -265,7 +250,8 @@ impl VisualProjection {
     }
 
     /// Hit-tests one cell inside the actual measured wrap segment.
-    pub(super) fn wrap_hit_test(
+    #[must_use]
+    pub fn wrap_hit_test(
         &self,
         document: &EditorDocument,
         physical_line: u64,

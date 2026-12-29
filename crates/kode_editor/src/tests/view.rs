@@ -2,13 +2,10 @@
 
 //! Folding, visual-row projection, and `VirtualIndex` integration tests.
 
-use crate::{
-    EditorDocument, EditorDriver, EditorMsg, EditorProps, FoldingMap, VisualProjection, WrapMode,
-};
+use crate::{EditorDocument, FoldingMap, VisualProjection};
 use kode_buffer::{ByteOffset, TextBuffer};
-use kpui::kernel::{ComponentDriver, MountCtx, StoreState, Tx};
 use kpui::layout::{RowSource, VirtualIndex};
-use kpui::types::{DocPx, Revision, ScopeId};
+use kpui::types::{DocPx, Revision};
 
 /// Verifies nested brace and indentation folds round-trip between visible and physical coordinates.
 #[test]
@@ -64,11 +61,14 @@ fn nested_folds_map_rows_both_ways_and_adjust_after_insertions() {
     assert_eq!(folds.display_row_count(), 12);
 }
 
-/// Confirms soft-wrap toggles rebuild the framework index from the projected `RowSource` count.
+/// Confirms soft-wrap projection updates the framework index through `RowSource`.
 #[test]
 fn soft_wrap_toggle_updates_visual_rows_and_virtual_index() {
     let document = EditorDocument::from_text("main.rs", "abcdef\nxy\n123456789").unwrap();
     let hard = FoldingMap::new(document.line_count());
+    let hard_proj = VisualProjection::hard(hard.clone());
+    assert_eq!(hard_proj.row_count(), 3);
+
     let soft = VisualProjection::soft(&document, hard, 16.0, 8.0).unwrap();
     assert_eq!(soft.row_count(), 9);
     let adapter = soft.row_source(Revision(document.revision().raw()), DocPx(20.0));
@@ -81,35 +81,6 @@ fn soft_wrap_toggle_updates_visual_rows_and_virtual_index() {
     .unwrap();
     assert_eq!(index.row_count(), 9);
     assert_eq!(adapter.index_of(adapter.key_at(8).unwrap()), Some(8));
-
-    let props = EditorProps::new(document);
-    let mut mount = MountCtx::new(ScopeId::INVALID);
-    let mut state = EditorDriver::mount(&props, &mut mount).unwrap();
-    let checkpoint = state.checkpoint();
-    let mut tx = Tx::begin_mutable();
-    EditorDriver::update(
-        &mut state,
-        &props,
-        EditorMsg::SetWrapMode(WrapMode::SoftWrap {
-            viewport_width_px: 16.0,
-            column_width_px: 8.0,
-        }),
-        &mut tx,
-    )
-    .unwrap();
-    assert_eq!(state.virtual_index().unwrap().row_count(), 9);
-    EditorDriver::update(
-        &mut state,
-        &props,
-        EditorMsg::ScrollTo(DocPx(40.0)),
-        &mut Tx::begin_mutable(),
-    )
-    .unwrap();
-    assert_eq!(state.scroll_top(), DocPx(40.0));
-    state.rollback(checkpoint.clone());
-    assert_eq!(state.scroll_top(), DocPx(0.0));
-    let rebuilt = crate::EditorState::reconstruct(&checkpoint);
-    assert_eq!(rebuilt.virtual_index().unwrap().row_count(), 3);
 }
 
 /// Checks that 64-bit cursor offsets remain accepted by the document-backed view model.
@@ -165,49 +136,27 @@ fn sparse_soft_wrap_measures_shaped_initial_lines() {
 #[test]
 fn soft_wrap_hit_test_uses_actual_measured_row_start() {
     let document = EditorDocument::from_text("main.rs", "ab中cd").unwrap();
-    let props = EditorProps::new(document)
-        .with_viewport(24.0, 60.0)
-        .with_metrics(20.0, 8.0, 0.0)
-        .with_wrap_mode(WrapMode::SoftWrap {
-            viewport_width_px: 24.0,
-            column_width_px: 8.0,
-        });
-    let mut mount = MountCtx::new(ScopeId::INVALID);
-    let mut state = EditorDriver::mount(&props, &mut mount).unwrap();
-
-    assert_eq!(hit_test(&mut state, &props, 0.0, 40.0), ByteOffset(6));
-    assert_eq!(hit_test(&mut state, &props, 16.0, 20.0), ByteOffset(5));
-    assert_eq!(hit_test(&mut state, &props, 800.0, 0.0), ByteOffset(2));
+    let projection =
+        VisualProjection::soft(&document, FoldingMap::new(document.line_count()), 24.0, 8.0)
+            .unwrap();
+    assert_eq!(
+        projection.wrap_hit_test(&document, 0, 2, 0, 3),
+        Some(ByteOffset(6))
+    );
+    assert_eq!(
+        projection.wrap_hit_test(&document, 0, 1, 2, 3),
+        Some(ByteOffset(5))
+    );
+    assert_eq!(
+        projection.wrap_hit_test(&document, 0, 0, 100, 3),
+        Some(ByteOffset(2))
+    );
 
     let empty = EditorDocument::from_text("empty.rs", "").unwrap();
-    let empty_props = EditorProps::new(empty)
-        .with_viewport(24.0, 60.0)
-        .with_metrics(20.0, 8.0, 0.0)
-        .with_wrap_mode(WrapMode::SoftWrap {
-            viewport_width_px: 24.0,
-            column_width_px: 8.0,
-        });
-    let mut empty_mount = MountCtx::new(ScopeId::INVALID);
-    let mut empty_state = EditorDriver::mount(&empty_props, &mut empty_mount).unwrap();
+    let empty_proj =
+        VisualProjection::soft(&empty, FoldingMap::new(empty.line_count()), 24.0, 8.0).unwrap();
     assert_eq!(
-        hit_test(&mut empty_state, &empty_props, 0.0, 0.0),
-        ByteOffset(0)
+        empty_proj.wrap_hit_test(&empty, 0, 0, 0, 3),
+        Some(ByteOffset(0))
     );
-}
-
-/// Runs the real driver hit-test entry and returns the snapped primary caret.
-fn hit_test(
-    state: &mut crate::EditorState,
-    props: &EditorProps,
-    x_px: f32,
-    y_px: f32,
-) -> ByteOffset {
-    EditorDriver::update(
-        state,
-        props,
-        EditorMsg::HitTestCaret { x_px, y_px },
-        &mut Tx::begin_mutable(),
-    )
-    .unwrap();
-    state.selections()[0].head()
 }

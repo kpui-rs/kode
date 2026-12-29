@@ -11,8 +11,8 @@ pub(crate) mod controller;
 mod editor;
 mod emit;
 pub(crate) mod font_metrics;
-mod git;
 pub(crate) mod geometry;
+mod git;
 mod grapheme;
 pub(crate) mod i18n;
 mod input;
@@ -48,6 +48,8 @@ pub(crate) use self::terminal_geometry::sync_terminal_geometry_for_state;
 mod acceptance;
 #[cfg(test)]
 mod d6_mount_regions_tests;
+#[cfg(test)]
+mod f1_single_editor_tests;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -272,7 +274,10 @@ impl Application for WorkbenchApp {
                 (drawer, diff_toolbar, controller.git_log().diff_layout())
             } else {
                 (
-                    state.0.shell.drawer_mode_with_diff(viewport.height.0, false),
+                    state
+                        .0
+                        .shell
+                        .drawer_mode_with_diff(viewport.height.0, false),
                     false,
                     kode_git::DiffViewLayout::default(),
                 )
@@ -356,22 +361,23 @@ impl Application for WorkbenchApp {
             now_ms,
         );
         let viewport = self.viewport.get();
-        let (heights_changed, diff_toolbar) = state
-            .0
-            .controller
-            .try_borrow_mut()
-            .map_or((false, false), |mut c| {
-                let changed = c.sync_pane_heights_from_ctx(ctx);
-                let diff = c.is_diff_toolbar_active();
-                let diff_layout = c.git_log().diff_layout();
-                let next_key =
-                    WorkbenchGeometryKey::capture(&state.0.shell, viewport, diff, diff_layout);
-                if changed || self.last_geometry_key != Some(next_key) {
-                    let _ = sync_workbench_geometry(&mut c, &state.0.shell, viewport);
-                    self.last_geometry_key = Some(next_key);
-                }
-                (changed, diff)
-            });
+        let (heights_changed, diff_toolbar) =
+            state
+                .0
+                .controller
+                .try_borrow_mut()
+                .map_or((false, false), |mut c| {
+                    let changed = c.sync_pane_heights_from_ctx(ctx);
+                    let diff = c.is_diff_toolbar_active();
+                    let diff_layout = c.git_log().diff_layout();
+                    let next_key =
+                        WorkbenchGeometryKey::capture(&state.0.shell, viewport, diff, diff_layout);
+                    if changed || self.last_geometry_key != Some(next_key) {
+                        let _ = sync_workbench_geometry(&mut c, &state.0.shell, viewport);
+                        self.last_geometry_key = Some(next_key);
+                    }
+                    (changed, diff)
+                });
         let _ = diff_toolbar;
         self.pending_capture = capture;
         let commit_applied = controller::git_commit::apply_pending_commit(&mut state.0);

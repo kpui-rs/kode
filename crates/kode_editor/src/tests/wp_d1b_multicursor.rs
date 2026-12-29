@@ -14,14 +14,14 @@ use crate::layout_map::{
     VisualLayoutMap, VisualLayoutParams, bottom_overscroll_lines, compute_max_scroll_top,
 };
 use crate::multicursor::{MAX_MULTI_CURSORS, SelectionSet};
-use crate::{EditorDocument, EditorDriver, EditorMsg, EditorProps};
 use kode_buffer::{ByteOffset, Edit, EditTransaction, TextBuffer};
-use kpui::kernel::{ComponentDriver, MountCtx, Tx};
-use kpui::types::{ImeComposition, ScopeId};
 
 #[test]
 fn ten_cursor_atomic_insert_delete_newline_and_single_undo() {
-    let source = (0..10).map(|i| format!("line{i}")).collect::<Vec<_>>().join("\n");
+    let source = (0..10)
+        .map(|i| format!("line{i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     let mut buffer = TextBuffer::new(&source).unwrap();
     let mut set = SelectionSet::from_ranges(
         (0..10)
@@ -39,7 +39,13 @@ fn ten_cursor_atomic_insert_delete_newline_and_single_undo() {
     let edits = inserted
         .edits
         .iter()
-        .map(|e| Edit::new(ByteOffset(e.start as u64), ByteOffset(e.end as u64), &e.replacement))
+        .map(|e| {
+            Edit::new(
+                ByteOffset(e.start as u64),
+                ByteOffset(e.end as u64),
+                &e.replacement,
+            )
+        })
         .collect();
     let tx = EditTransaction::new(buffer.revision(), edits, None, None);
     let mut undo = kode_buffer::UndoTree::new();
@@ -184,37 +190,11 @@ fn dynamic_gutter_order_and_40_percent_bottom_overscroll() {
 }
 
 #[test]
-fn editor_driver_preedit_keeps_document_revision_untouched() {
-    let doc = EditorDocument::from_text("main.rs", "fn main() {}").unwrap();
-    let props = EditorProps::new(doc);
-    let rev0 = props.document().revision();
-    let mut mount = MountCtx::new(ScopeId::INVALID);
-    let mut state = EditorDriver::mount(&props, &mut mount).unwrap();
-    let comp = ImeComposition::from_text("nihao");
-    EditorDriver::update(
-        &mut state,
-        &props,
-        EditorMsg::SetImePreedit(Some(comp.clone())),
-        &mut Tx::begin_mutable(),
-    )
-    .unwrap();
-    assert_eq!(state.ime_preedit(), Some(&comp));
-    assert_eq!(state.document_revision(), rev0);
-    assert!(state.pending_ime_edit().is_none());
-
-    EditorDriver::update(
-        &mut state,
-        &props,
-        EditorMsg::SetImePreedit(None),
-        &mut Tx::begin_mutable(),
-    )
-    .unwrap();
-    assert!(state.ime_preedit().is_none());
-}
-
-#[test]
 fn idea_editing_ops_join_delete_sort_trim_semantic_select_and_wrap() {
-    assert_eq!(join_lines("fn a() {\n    body\n}", 0, 1), "fn a() { body\n}");
+    assert_eq!(
+        join_lines("fn a() {\n    body\n}", 0, 1),
+        "fn a() { body\n}"
+    );
     assert_eq!(delete_lines("a\nb\nc", 1, 1), "a\nc");
     assert_eq!(
         sort_lines(

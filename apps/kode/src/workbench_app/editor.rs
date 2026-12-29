@@ -17,21 +17,8 @@ use kode_buffer::{BufferError, TextBuffer};
 use kode_core::services::{
     DocumentEntry, DocumentId, InputDisposition, InputEvent, InputInterceptor, ViewId,
 };
-#[cfg(test)]
-use kode_editor::EditorDocument;
-#[cfg(test)]
-use kode_editor::WrapMode;
 use kode_editor::modal::{CursorShape, VimAction, VimInputInterceptor, VimStatus};
-use kode_editor::{
-    EditorDriver, EditorMsg, EditorProps, EditorState, FoldingMap, GrammarRegistry, GutterColumns,
-    GutterLayoutConfig,
-};
-#[cfg(test)]
-use kpui::kernel::MountCtx;
-use kpui::kernel::{ComponentDriver, Tx};
-#[cfg(test)]
-use kpui::types::ScopeId;
-use kpui::types::{ImeComposition, Px, Rect};
+use kode_editor::{FoldingMap, GrammarRegistry, GutterColumns, GutterLayoutConfig};
 
 use self::outline::OutlineIndex;
 
@@ -136,10 +123,9 @@ struct PendingFoldRestore {
     lines: Vec<u64>,
 }
 
-/// Owns grammar generations, mounted `EditorDriver` state, and optional Vim input interception.
+/// Owns grammar generations, folding projections, and optional Vim input interception.
 #[derive(Debug)]
 pub(crate) struct EditorComposition {
-    driver_state: Option<EditorState>,
     grammars: Arc<GrammarRegistry>,
     worker: analysis_worker::AnalysisWorker,
     highlight_cache: std::cell::RefCell<crate::workbench_app::syntax::highlight::HighlightCache>,
@@ -149,12 +135,7 @@ pub(crate) struct EditorComposition {
     pending_folds: BTreeMap<DocumentId, PendingFoldRestore>,
     fallback_folding: FoldingMap,
     analysis_issue: Option<String>,
-    props: Option<EditorProps>,
-    viewport_width_px: f32,
-    viewport_height_px: f32,
-    line_height_px: f32,
     char_advance_px: f32,
-    word_wrap: bool,
     vim: VimInputInterceptor,
     vim_enabled: bool,
 }
@@ -165,7 +146,6 @@ impl EditorComposition {
         let grammars = builtin_grammars()?;
         let worker = analysis_worker::AnalysisWorker::spawn(Arc::clone(&grammars));
         Ok(Self {
-            driver_state: None,
             grammars,
             worker,
             highlight_cache: std::cell::RefCell::new(
@@ -177,43 +157,12 @@ impl EditorComposition {
             pending_folds: BTreeMap::new(),
             fallback_folding: FoldingMap::default(),
             analysis_issue: None,
-            props: None,
-            viewport_width_px: crate::theme::metrics::DEFAULT_WINDOW_W
-                - crate::theme::metrics::LEFT_DOCK
-                - crate::theme::metrics::STRIPE_W * 2.0,
-            viewport_height_px: crate::theme::metrics::DEFAULT_WINDOW_H
-                - crate::theme::metrics::TOP_BAR
-                - crate::theme::metrics::STATUS_HEIGHT
-                - crate::theme::metrics::TAB_HEIGHT,
-            line_height_px: crate::theme::metrics::CODE_LINE_HEIGHT,
             char_advance_px: crate::workbench_app::font_metrics::mono_cell_width_px(
                 crate::theme::metrics::CODE_FONT,
             ),
-            word_wrap: false,
             vim: VimInputInterceptor::new(),
             vim_enabled: false,
         })
-    }
-
-    /// Updates live viewport and font metrics used when mounting or updating `EditorDriver`.
-    #[allow(
-        dead_code,
-        reason = "Called by host viewport/font-size sync hooks to keep EditorDriver authoritative."
-    )]
-    pub(crate) fn sync_viewport_prefs(
-        &mut self,
-        viewport_width_px: f32,
-        viewport_height_px: f32,
-        font_size_px: u8,
-        line_height_px: u8,
-        word_wrap: bool,
-    ) {
-        self.viewport_width_px = viewport_width_px.max(crate::theme::metrics::EDITOR_MIN_W);
-        self.viewport_height_px = viewport_height_px.max(96.0);
-        self.line_height_px = f32::from(line_height_px.max(12));
-        self.char_advance_px =
-            crate::workbench_app::font_metrics::mono_cell_width_px(f32::from(font_size_px.max(8)));
-        self.word_wrap = word_wrap;
     }
 
     /// Computes dynamic gutter geometry using the frozen blueprint column order.
@@ -232,67 +181,9 @@ impl EditorComposition {
         )
     }
 
-    /// Forwards transient inline IME preedit into the test-mounted driver only.
-    ///
-    /// The live IME path clears its own composition state; this legacy bridge stays for
-    /// headless `EditorDriver` tests and is removed together with the driver in F1.
-    pub(crate) fn set_ime_preedit(&mut self, preedit: Option<ImeComposition>) {
-        if let (Some(state), Some(props)) = (self.driver_state.as_mut(), self.props.as_ref()) {
-            let _ = EditorDriver::update(
-                state,
-                props,
-                EditorMsg::SetImePreedit(preedit),
-                &mut Tx::begin_mutable(),
-            );
-        }
-    }
-
-    /// Returns the authoritative caret rectangle computed by the test-mounted `EditorDriver`.
-    #[allow(
-        dead_code,
-        reason = "Test-only helper retained for popup anchor assertions until F1."
-    )]
-    pub(crate) fn caret_rect(&self) -> Option<Rect<Px>> {
-        let (state, props) = (self.driver_state.as_ref()?, self.props.as_ref()?);
-        Some(state.completion_anchor_rect(props))
-    }
-
     /// Installs the host wake handle on the single workbench analysis worker.
     pub(crate) fn set_wake_handle(&mut self, wake: crate::fixture::host::AsyncWakeHandle) {
         self.worker.set_wake_handle(wake);
-    }
-
-    /// Mounts the legacy `EditorDriver` snapshot for headless tests only.
-    #[cfg(test)]
-    fn mount_test_driver(
-        &mut self,
-        display_path: &str,
-        line_count: u64,
-        text: &str,
-    ) -> Result<(), String> {
-        let document = EditorDocument::from_text(Arc::<str>::from(display_path), text)
-            .map_err(|error| format!("editor document snapshot failed: {error:?}"))?;
-        let gutter = self.gutter_columns(line_count, false);
-        let wrap_mode = if self.word_wrap {
-            WrapMode::SoftWrap {
-                viewport_width_px: (self.viewport_width_px - gutter.total_width_px).max(120.0),
-                column_width_px: self.char_advance_px,
-            }
-        } else {
-            WrapMode::HardNoWrap
-        };
-        let props = EditorProps::new(document)
-            .with_viewport(self.viewport_width_px, self.viewport_height_px)
-            .with_metrics(
-                self.line_height_px,
-                self.char_advance_px,
-                gutter.total_width_px,
-            )
-            .with_wrap_mode(wrap_mode);
-        let mut mount = MountCtx::new(ScopeId::INVALID);
-        self.driver_state = EditorDriver::mount(&props, &mut mount).ok();
-        self.props = Some(props);
-        Ok(())
     }
 
     /// Clears every cached projection after the final view closes.
@@ -304,23 +195,7 @@ impl EditorComposition {
         self.view_folds.clear();
         self.pending_folds.clear();
         self.active_view = None;
-        self.props = None;
-        self.driver_state = None;
         self.fallback_folding = FoldingMap::default();
-    }
-
-    /// Returns whether the active source currently has a bounded component-driver snapshot.
-    pub(crate) const fn is_driver_ready(&self) -> bool {
-        self.props.is_some()
-    }
-
-    /// Returns the bounded props snapshot consumed by headless component tests only.
-    #[allow(
-        dead_code,
-        reason = "Headless acceptance tests inspect the mounted EditorDriver props snapshot."
-    )]
-    pub(crate) const fn props(&self) -> Option<&EditorProps> {
-        self.props.as_ref()
     }
 
     /// Returns the active view's folding projection over its document's shared analysis.
@@ -444,7 +319,6 @@ mod tests {
         let composition = EditorComposition::new()
             .unwrap_or_else(|error| panic!("editor composition failed: {error}"));
         assert!(composition.grammar_generation() > 0);
-        assert!(composition.props().is_none());
     }
 
     /// Confirms disabled Vim input continues through the normal host pipeline.

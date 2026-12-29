@@ -8,18 +8,14 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use kode_buffer::{ByteOffset, SaveOutcome, SavePhase};
+use kode_core::WorkbenchSettings;
 use kode_core::services::{CommandId, InputDisposition, InputEvent};
 use kode_core::workbench::{ConfigSource, ConfigTier};
 use kode_core::workspace::FsChangeEvent;
-use kode_editor::{EditorDriver, EditorProps};
-use kpui::kernel::{ComponentId, ReadCtx, SlotWriter};
-use kpui::prelude::Size;
-use kpui::types::{NodeKey, Revision};
-use kpui_test::{
-    RuntimeView, TestApplication, TestConfig, TestContext, TestError, TestEvent, TestHost,
-};
+use kpui::prelude::{HeadlessHost, Size, WindowId};
 
 use super::KodeWorkbench;
+use crate::fixture::create_workbench_runtime;
 
 mod close_negotiation;
 mod command_queue;
@@ -168,61 +164,6 @@ fn wait_for_search(workbench: &mut KodeWorkbench) {
     }
 }
 
-/// Registers the actual editor component through KPUI's deterministic headless component runtime.
-#[derive(Debug)]
-struct EditorProbeApp {
-    driver: Option<ComponentId<EditorDriver>>,
-    props: EditorProps,
-}
-
-impl TestApplication for EditorProbeApp {
-    type Snapshot = EditorProps;
-
-    /// Registers `EditorDriver` in the exact registry used to reconcile the emitted component.
-    fn initialize(&mut self, context: &mut TestContext<'_>) -> Result<(), TestError> {
-        self.driver = Some(
-            context
-                .registry_mut()
-                .component::<EditorDriver>()
-                .map_err(|_| TestError::ApplicationSetup)?,
-        );
-        Ok(())
-    }
-
-    /// Leaves document mutations to the shared workbench controller.
-    fn dispatch(
-        &mut self,
-        _event: &TestEvent,
-        _context: &mut TestContext<'_>,
-    ) -> Result<(), TestError> {
-        Ok(())
-    }
-
-    /// Retains the exact bounded editor props used by this headless component mount.
-    fn checkpoint(&self, _runtime: &RuntimeView<'_>) -> Self::Snapshot {
-        self.props.clone()
-    }
-
-    /// Reconstructs a fresh adapter that receives its own driver identity on initialization.
-    fn reconstruct(snapshot: &Self::Snapshot) -> Result<Self, TestError> {
-        Ok(Self {
-            driver: None,
-            props: snapshot.clone(),
-        })
-    }
-
-    /// Emits one real editor component through the KPUI component lifecycle.
-    fn emit(&self, _read: &ReadCtx, writer: &mut SlotWriter) {
-        if let Some(driver) = self.driver {
-            writer.component(
-                NodeKey::from_str("acceptance/editor"),
-                driver,
-                self.props.clone(),
-            );
-        }
-    }
-}
-
 /// Exercises open, syntax, fold, outline, Vim, edit, WAL, and five-phase save together.
 #[test]
 fn workspace_editor_vim_and_save_workflow_is_revision_consistent() {
@@ -231,7 +172,7 @@ fn workspace_editor_vim_and_save_workflow_is_revision_consistent() {
     assert!(folds > 0);
     assert!(symbols > 0);
     assert!(!terminal_open);
-    assert!(workbench.editor_props().is_some());
+    assert!(workbench.active_tab().is_some());
     assert!(workbench.toggle_fold(0).is_some());
 
     workbench
@@ -374,52 +315,45 @@ fn git_panel_reports_and_transacts_one_live_hunk() {
         .unwrap_or_else(|error| panic!("Git unstage transaction failed: {error}"));
 }
 
-/// Mounts `EditorDriver`, advances its registered emit hook, and inspects the staged editor text.
+/// Mounts the live workbench editor runtime, rebuilds a frame, and inspects emitted editor text.
 #[test]
-fn headless_component_driver_emits_editor_text_from_shared_props() {
-    let (_workspace, workbench) = prepared_workbench();
-    let props = workbench
-        .editor_props()
-        .cloned()
-        .unwrap_or_else(|| panic!("bounded editor props were not available"));
-    let app = EditorProbeApp {
-        driver: None,
-        props,
-    };
-    let mut host = TestHost::new(
-        TestConfig::new(Size::new(
+fn live_workbench_session_emits_editor_text_for_active_document() {
+    let workspace =
+        TempWorkspace::new().unwrap_or_else(|error| panic!("test workspace setup failed: {error}"));
+    let mut session = create_workbench_runtime(
+        &WorkbenchSettings::new(),
+        HeadlessHost::new(Size::new(
             crate::workbench_app::chrome::tokens::HEADLESS_VIEWPORT_W,
             crate::workbench_app::chrome::tokens::HEADLESS_VIEWPORT_H,
         )),
-        app,
+        workspace.root(),
+        WindowId::INVALID,
     )
-    .unwrap_or_else(|error| panic!("headless editor host failed: {error:?}"));
-    assert!(host.assert_lints().is_ok());
-
-    let runtime = host.runtime_mut();
-    let driver = runtime
-        .register_component::<EditorDriver>()
-        .unwrap_or_else(|error| panic!("editor driver registration failed: {error:?}"));
-    let scope = runtime.root_scope();
-    let node = runtime
+    .unwrap_or_else(|error| panic!("live workbench runtime failed: {error}"));
+    session
+        .controller
+        .borrow_mut()
+        .open_file("src/main.rs")
+        .unwrap_or_else(|error| panic!("workspace document could not open: {error}"));
+    session
+        .runtime
+        .rebuild_frame()
+        .unwrap_or_else(|error| panic!("live frame rebuild failed: {error}"));
+    let editor_scope = session.scopes.editor;
+    let slots = session
+        .runtime
         .kernel()
-        .committed_scope_node_id(scope, 0)
-        .unwrap_or_else(|| panic!("editor component was not mounted in the root scope"));
-    let read = ReadCtx::new(scope, Revision(runtime.frame_index().saturating_add(1)));
-    let mut writer = SlotWriter::for_registry(runtime.registry().registry_id());
-    runtime
-        .registry()
-        .emit_component(driver, node, &read, &mut writer)
-        .unwrap_or_else(|error| panic!("mounted editor emit step failed: {error:?}"));
-    let emitted = writer
-        .finish()
-        .unwrap_or_else(|error| panic!("editor component frame was rejected: {error:?}"));
-    let text_count = emitted
-        .slots()
+        .committed_scope_slots(editor_scope)
+        .unwrap_or_else(|| panic!("editor scope slots were not committed"));
+    let text_joined = slots
         .iter()
-        .filter(|slot| emitted.payloads().get_text(slot.payload).is_some())
-        .count();
-    assert!(text_count > 0);
+        .filter_map(|slot| session.runtime.kernel().committed_text(editor_scope, slot))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        text_joined.contains("pub fn main()"),
+        "live editor scope must emit active document text"
+    );
 }
 
 /// Keeps status chrome useful and inspection JSON free of paths and source contents.
@@ -470,13 +404,17 @@ fn workspace_change_batch_rebuilds_explorer_projection() {
 mod test_contracts {
     use super::*;
 
-    /// Ensures `EditorDriver` remains the registered component type in acceptance reconstruction.
+    /// Confirms `editor_ready` reflects the live active tab rather than a separate driver mount.
     #[test]
-    fn editor_probe_reconstructs_from_the_same_component_props() {
+    fn editor_ready_reflects_live_active_document() {
         let workspace = TempWorkspace::new()
             .unwrap_or_else(|error| panic!("test workspace setup failed: {error}"));
-        let workbench = KodeWorkbench::new(workspace.root())
+        let mut workbench = KodeWorkbench::new(workspace.root())
             .unwrap_or_else(|error| panic!("workbench startup failed: {error}"));
-        assert!(workbench.editor_props().is_some());
+        workbench
+            .open_file("src/main.rs")
+            .unwrap_or_else(|error| panic!("open failed: {error}"));
+        assert!(workbench.active_tab().is_some());
+        assert!(workbench.inspect_summary().editor_ready);
     }
 }

@@ -137,6 +137,7 @@ impl EditorComposition {
     }
 
     /// Returns the active document identity tracked by the editor composition.
+    #[cfg(test)]
     pub(super) fn active_document_id(&self) -> Option<DocumentId> {
         let view_id = self.active_view?;
         self.view_folds.get(&view_id).map(|state| state.document_id)

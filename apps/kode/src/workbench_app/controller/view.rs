@@ -45,7 +45,7 @@ impl KodeWorkbench {
             grammar_gen: self.editor.grammar_generation(),
             preview_tab: self.preview.active_label(),
             terminal_open: self.terminal.is_open(),
-            editor_ready: self.editor.is_driver_ready(),
+            editor_ready: self.active_tab().is_some(),
             quick_open_matches: self.explorer.quick_open("main").len(),
             fold_regions: self.editor.folding().regions().len(),
             outline_symbols: self
@@ -122,12 +122,6 @@ impl KodeWorkbench {
             self.search.hits().len(),
             self.search.metadata().files_scanned,
         )
-    }
-
-    /// Returns editor props for a real headless `EditorDriver` registration when the source is bounded.
-    #[cfg(test)]
-    pub(crate) fn editor_props(&self) -> Option<&kode_editor::EditorProps> {
-        self.editor.props()
     }
 
     /// Returns the active tab's authoritative buffer for acceptance checks.

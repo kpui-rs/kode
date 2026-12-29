@@ -100,66 +100,6 @@ impl RowKeyRegistry {
         Some((line.physical_line, row.wrap_segment))
     }
 
-    /// Reassigns tracked line identities after a verified physical-line splice.
-    pub(super) fn apply_splice(&mut self, old_start: u64, old_end: u64, inserted_lines: u64) {
-        let delta = i128::from(inserted_lines) - i128::from(old_end.saturating_sub(old_start));
-        self.lines.retain_mut(|line| {
-            if (old_start..old_end).contains(&line.physical_line) {
-                return false;
-            }
-            if line.physical_line >= old_end {
-                line.physical_line = shift_line(line.physical_line, delta);
-            }
-            true
-        });
-        self.visual_rows.retain(|row| {
-            self.lines
-                .iter()
-                .any(|line| line.identity == row.line_identity)
-        });
-        self.lines.sort_by_key(|line| line.physical_line);
-    }
-
-    /// Recovers sparse identities across a revision using stored line fingerprints and line-count delta.
-    pub(super) fn reconcile_document(
-        &mut self,
-        old_line_count: u64,
-        new_line_count: u64,
-        mut fingerprint: impl FnMut(u64) -> Option<u64>,
-    ) {
-        let delta = i128::from(new_line_count) - i128::from(old_line_count);
-        for line in &mut self.lines {
-            let old = line.physical_line;
-            let shifted = shift_line(old, delta);
-            if let Some(signature) = line.signature {
-                let old_matches = old < new_line_count && fingerprint(old) == Some(signature);
-                let shifted_matches =
-                    shifted < new_line_count && fingerprint(shifted) == Some(signature);
-                if shifted_matches && !old_matches {
-                    line.physical_line = shifted;
-                    line.signature = Some(signature);
-                } else if old_matches {
-                    line.signature = Some(signature);
-                } else if shifted < new_line_count && old >= new_line_count {
-                    line.physical_line = shifted;
-                } else {
-                    line.physical_line = old.min(new_line_count.saturating_sub(1));
-                    line.signature = fingerprint(line.physical_line);
-                }
-            } else {
-                line.physical_line = old.min(new_line_count.saturating_sub(1));
-            }
-        }
-        self.lines.sort_by_key(|line| line.physical_line);
-        self.lines
-            .dedup_by(|left, right| left.physical_line == right.physical_line);
-        self.visual_rows.retain(|row| {
-            self.lines
-                .iter()
-                .any(|line| line.identity == row.line_identity)
-        });
-    }
-
     fn allocate_identity(&mut self) -> Option<u64> {
         let identity = self.next_identity;
         self.next_identity = self.next_identity.checked_add(1)?;
@@ -172,10 +112,4 @@ pub(super) fn lock_registry(registry: &SharedRowKeyRegistry) -> MutexGuard<'_, R
     registry
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-fn shift_line(line: u64, delta: i128) -> u64 {
-    i128::from(line)
-        .saturating_add(delta)
-        .clamp(0, i128::from(u64::MAX)) as u64
 }

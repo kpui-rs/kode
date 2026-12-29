@@ -9,6 +9,56 @@ use super::{MeasuredWrap, VisualProjection};
 use crate::view::{EditorDocument, ViewError};
 use kode_buffer::ByteOffset;
 
+/// Editor line wrapping policy.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum WrapMode {
+    /// Preserve physical lines even when they exceed the viewport width.
+    #[default]
+    HardNoWrap,
+    /// Wrap by the viewport width and the configured average glyph advance.
+    SoftWrap {
+        /// Logical viewport width.
+        viewport_width_px: f32,
+        /// Average logical width of one text column.
+        column_width_px: f32,
+    },
+}
+
+impl WrapMode {
+    /// Returns validated wrap cells and the configured average advance for shaped line geometry.
+    pub(super) fn columns_and_width(self) -> Option<(u32, f32)> {
+        match self {
+            Self::HardNoWrap => None,
+            Self::SoftWrap {
+                column_width_px, ..
+            } => Some((self.columns().unwrap_or(1), column_width_px.max(1.0))),
+        }
+    }
+
+    /// Returns the effective byte-column width for soft wrap, or `None` for hard nowrap.
+    #[must_use]
+    pub fn columns(self) -> Option<u32> {
+        match self {
+            Self::HardNoWrap => None,
+            Self::SoftWrap {
+                viewport_width_px,
+                column_width_px,
+            } if viewport_width_px.is_finite()
+                && column_width_px.is_finite()
+                && column_width_px > 0.0 =>
+            {
+                Some(
+                    (viewport_width_px / column_width_px)
+                        .floor()
+                        .clamp(1.0, u32::MAX as f32) as u32,
+                )
+            }
+            Self::SoftWrap { .. } => Some(1),
+        }
+    }
+}
+
 /// One measured wrap boundary in line-relative byte and absolute display columns.
 #[derive(Clone, Copy, Debug)]
 struct WrapBreak {

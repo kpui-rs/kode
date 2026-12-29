@@ -34,7 +34,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Planned for Milestone M4 (`WP-22..WP-27`, Pending KPUI Framework Acceptance)
 - Full `PieceTable` B-Tree mutations, undo/redo Memento tree, and Win32 `CreateFileMappingW` paged read-only `mmap` adapter (`kode_buffer::mmap_win32`).
-- Mounted `EditorDriver` (`ComponentDriver`), viewport line emission, folding, minimap, and multi-cursor editing (`kode_editor`).
+- Live workbench editor (`apps/kode`), viewport line emission, folding, and multi-cursor editing; pure projection and grapheme helpers retained in `kode_editor`.
+
+### Breaking Cleanup (`F1` Single Editor Path)
+- Removed the unused legacy `EditorDriver` path and its driver-only exports from `kode_editor`: `EditorDriver`, `EditorMsg`, `EditorProps`, `EditorState`, `EditorCheckpoint`, `CommittedImeEdit`, `GitChangeKind`, `GitLineChange`, `EditorImeCancelPolicy`, and `EditorImeSessionId`.
+- Retained and exported pure reusable algorithms: `WrapMode`, `VisualProjection`, `VisualPosition`, `VisualRowSource`, `EditorDocument`, `LineGeometry`, `snap_grapheme_boundary`, `byte_at_display_column`, and `display_column_at_byte`.
 - Workspace file explorer virtual projection and streaming search (`kode_core` + `apps/kode`).
 - Win32 `CreatePseudoConsole` ConPTY session worker and VT parser (`kode_terminal::conpty_win32`).
 - Live Git index patch execution, commit graph `CanvasPainter`, Markdown block stream, and interactive CSV/image viewers (`kode_git`, `kode_preview`, `apps/kode`).

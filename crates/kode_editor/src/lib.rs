@@ -65,7 +65,6 @@ pub use grammars::{
     Snippet, SnippetEngine, SnippetExpansion, SnippetVariables, SyntaxProvider,
     SyntaxProviderAdapter, Tabstop, TokenizeReport,
 };
-pub use minimap::{DEFAULT_MINIMAP_BLOCK_LIMIT, MiniBlock, MiniColor, MinimapSnapshot};
 pub use idea_ops::{
     SortLinesOptions, delete_lines, extend_semantic_selection, join_lines, sort_lines,
     trim_trailing_whitespace, wrap_or_close_pair,
@@ -81,17 +80,18 @@ pub use layout_map::{
     GutterLayoutConfig, PRIMARY_CARET_WIDTH_PX, VisualHit, VisualLayoutMap, VisualLayoutParams,
     VisualRowEntry, bottom_overscroll_lines, compute_max_scroll_top, visual_row_node_key,
 };
+pub use minimap::{DEFAULT_MINIMAP_BLOCK_LIMIT, MiniBlock, MiniColor, MinimapSnapshot};
 pub use multicursor::{
     AtomicTextEdit, CursorId, CursorRange, CursorSnapshot, MAX_CURSOR_HISTORY, MAX_MULTI_CURSORS,
     MultiCursorEditOutcome, SelectionSet,
 };
+pub use navigation::{ByteSpan, NavigationIndex, NavigationTarget, ReferenceCandidate, SymbolKind};
 pub use scroll_anchor::{
     DEFAULT_MIN_THUMB_PX, ScrollAnchor, ScrollController, ScrollMetrics, ScrollbarConfig,
     ScrollbarDragState, ScrollbarOrientation, ScrollbarThumb, SharedScrollAnchor,
     TrackClickOutcome, ViewportWindow, compute_scrollbar_thumb, compute_viewport_window,
     drag_pointer_to_scroll, track_click_to_scroll,
 };
-pub use navigation::{ByteSpan, NavigationIndex, NavigationTarget, ReferenceCandidate, SymbolKind};
 pub use selection_gesture::{
     ClickGranularity, ContextMenuAnchor, EditorPointerSession, HorizontalStep, PendingSelection,
     PointerGestureModifiers, RowMetrics, RowXCluster, RowXLayout, SelectionMode, VerticalStep,
@@ -104,16 +104,15 @@ pub use syntax::{
     PlainFallbackEngine, PluggableSyntaxEngine, SyntaxEdit, SyntaxError, SyntaxMetrics,
     SyntaxProgress, SyntaxSource, TOKEN_ATTRIBUTE, TOKEN_COMMENT, TOKEN_FUNCTION, TOKEN_KEYWORD,
     TOKEN_MARKDOWN_CODE, TOKEN_NUMBER, TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE,
-    TREE_SITTER_LANGUAGE_VERSION,
-    TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION, TreeSitterEngine, TsDocument, TsInputEdit,
-    TsPoint, capture_to_token_kind, confine_grammar_dll_path, load_query_table_or_default,
+    TREE_SITTER_LANGUAGE_VERSION, TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION, TreeSitterEngine,
+    TsDocument, TsInputEdit, TsPoint, capture_to_token_kind, confine_grammar_dll_path,
+    load_query_table_or_default,
 };
 pub use view::{
-    AnchorAffinity, AnchorEdit, CommittedImeEdit, EditorCheckpoint, EditorDocument, EditorDriver,
-    EditorImeCancelPolicy, EditorImeSessionId, EditorMsg, EditorProps, EditorState,
-    EditorTextSource, GitChangeKind, GitLineChange, LineWindow, SelectionAnchor, ViewAnchor,
-    ViewError, VisualPosition, VisualProjection, VisualRowSource, WrapMode, remap_line_number,
-    remap_offset,
+    AnchorAffinity, AnchorEdit, EditorDocument, EditorTextSource, LineWindow, SelectionAnchor,
+    ViewAnchor, ViewError, VisualPosition, VisualProjection, VisualRowSource, WrapMode,
+    byte_at_display_column, display_column_at_byte, remap_line_number, remap_offset,
+    snap_grapheme_boundary,
 };
 
 /// Line-relative syntax highlight span record (exact 12 bytes; offsets are relative to the owning `LineHighlight::line_base`).

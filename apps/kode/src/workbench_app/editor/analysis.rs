@@ -204,10 +204,6 @@ impl EditorComposition {
         {
             state.folding = FoldingMap::new(line_count);
         }
-        if self.active_document_id() == Some(document_id) {
-            self.props = None;
-            self.driver_state = None;
-        }
     }
 
     /// Waits a bounded interval for one document's first result to publish.
@@ -336,13 +332,6 @@ impl EditorComposition {
                     state.folding = next;
                 }
             }
-            #[cfg(test)]
-            if let Some(text) = result.source_text
-                && let Some(tab) = _active_tab.filter(|tab| tab.document_id() == document_id)
-            {
-                let _ =
-                    self.mount_test_driver(tab.display_path(), tab.buffer().line_count(), &text);
-            }
             published = true;
         }
         published
@@ -389,8 +378,6 @@ impl EditorComposition {
             state.folding = FoldingMap::new(line_count);
         }
         self.pending_folds.clear();
-        self.props = None;
-        self.driver_state = None;
     }
 
     /// Reports whether the active document has a pending background rebuild.

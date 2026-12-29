@@ -29,9 +29,9 @@ pub(super) fn try_handle_vim_key(
         return None;
     }
     let event = key_to_input_event(virtual_key, exact_mods)?;
-    // On Escape / Ctrl+[ always clear IME composition and EditorDriver preedit cleanly.
-    let is_escape = event.key == "Escape"
-        || (event.modifiers & VIM_MODIFIER_CONTROL != 0 && event.key == "[");
+    // On Escape / Ctrl+[ always clear active IME composition state cleanly.
+    let is_escape =
+        event.key == "Escape" || (event.modifiers & VIM_MODIFIER_CONTROL != 0 && event.key == "[");
     let was_insert = vim_mode(state) == VimMode::Insert;
     let (disposition, action) = {
         let controller = state.controller.try_borrow().ok()?;
@@ -41,9 +41,6 @@ pub(super) fn try_handle_vim_key(
     };
     if is_escape {
         ime::clear_ime_state(state, None);
-        if let Ok(mut controller) = state.controller.try_borrow_mut() {
-            controller.editor_composition_mut().set_ime_preedit(None);
-        }
         return Some(true);
     }
     if was_insert && matches!(disposition, InputDisposition::Continue) {
@@ -113,10 +110,9 @@ fn vim_is_enabled(state: &WorkbenchState) -> bool {
 }
 
 fn vim_mode(state: &WorkbenchState) -> VimMode {
-    state
-        .controller
-        .try_borrow()
-        .map_or(VimMode::Normal, |c| c.editor_composition().vim_status().mode())
+    state.controller.try_borrow().map_or(VimMode::Normal, |c| {
+        c.editor_composition().vim_status().mode()
+    })
 }
 
 fn key_to_input_event(virtual_key: u32, exact_mods: u16) -> Option<InputEvent> {
@@ -141,7 +137,9 @@ fn key_to_input_event(virtual_key: u32, exact_mods: u16) -> Option<InputEvent> {
         0xDB => "[".to_owned(),
         0x41..=0x5A => {
             let base = (virtual_key as u8 - 0x41 + b'a') as char;
-            if mods & VIM_MODIFIER_SHIFT != 0 && mods & (VIM_MODIFIER_CONTROL | VIM_MODIFIER_ALT) == 0 {
+            if mods & VIM_MODIFIER_SHIFT != 0
+                && mods & (VIM_MODIFIER_CONTROL | VIM_MODIFIER_ALT) == 0
+            {
                 base.to_ascii_uppercase().to_string()
             } else {
                 base.to_string()
@@ -150,13 +148,21 @@ fn key_to_input_event(virtual_key: u32, exact_mods: u16) -> Option<InputEvent> {
         0x30..=0x39 => ((virtual_key as u8 - 0x30 + b'0') as char).to_string(),
         _ => return None,
     };
-    Some(InputEvent { key, modifiers: mods })
+    Some(InputEvent {
+        key,
+        modifiers: mods,
+    })
 }
 
 fn execute_vim_action(state: &mut WorkbenchState, action: VimAction) {
     match action {
         VimAction::Motion { motion, count } => apply_motion(state, motion, count.unwrap_or(1)),
-        VimAction::Operator { operator, motion, count, linewise } => {
+        VimAction::Operator {
+            operator,
+            motion,
+            count,
+            linewise,
+        } => {
             apply_operator(state, operator, motion, count, linewise);
         }
         VimAction::TextObjectOperator { operator, spec, .. } => {
@@ -189,21 +195,51 @@ fn execute_vim_action(state: &mut WorkbenchState, action: VimAction) {
 fn apply_motion(state: &mut WorkbenchState, motion: VimMotion, count: u32) {
     let steps = i64::from(count.clamp(1, 10_000));
     match motion {
-        VimMotion::Left => { let _ = move_cursor(state, 0, -steps); }
-        VimMotion::Right => { let _ = move_cursor(state, 0, steps); }
-        VimMotion::Down => { let _ = move_cursor(state, steps, 0); }
-        VimMotion::Up => { let _ = move_cursor(state, -steps, 0); }
-        VimMotion::LineStart | VimMotion::FirstNonBlank => { let _ = move_cursor_edge(state, false); }
-        VimMotion::LineEnd => { let _ = move_cursor_edge(state, true); }
-        VimMotion::HalfPageDown => { let _ = move_cursor(state, 12 * steps, 0); }
-        VimMotion::HalfPageUp => { let _ = move_cursor(state, -12 * steps, 0); }
-        VimMotion::PageDown => { let _ = move_cursor(state, 24 * steps, 0); }
-        VimMotion::PageUp => { let _ = move_cursor(state, -24 * steps, 0); }
-        VimMotion::DocumentStart => { let _ = move_cursor(state, -1_000_000, 0); }
-        VimMotion::DocumentEnd => { let _ = move_cursor(state, 1_000_000, 0); }
-        VimMotion::WordForward | VimMotion::BigWordForward => { let _ = move_cursor(state, 0, 4 * steps); }
-        VimMotion::WordBackward | VimMotion::BigWordBackward => { let _ = move_cursor(state, 0, -4 * steps); }
-        VimMotion::WordEnd | VimMotion::BigWordEnd => { let _ = move_cursor(state, 0, 3 * steps); }
+        VimMotion::Left => {
+            let _ = move_cursor(state, 0, -steps);
+        }
+        VimMotion::Right => {
+            let _ = move_cursor(state, 0, steps);
+        }
+        VimMotion::Down => {
+            let _ = move_cursor(state, steps, 0);
+        }
+        VimMotion::Up => {
+            let _ = move_cursor(state, -steps, 0);
+        }
+        VimMotion::LineStart | VimMotion::FirstNonBlank => {
+            let _ = move_cursor_edge(state, false);
+        }
+        VimMotion::LineEnd => {
+            let _ = move_cursor_edge(state, true);
+        }
+        VimMotion::HalfPageDown => {
+            let _ = move_cursor(state, 12 * steps, 0);
+        }
+        VimMotion::HalfPageUp => {
+            let _ = move_cursor(state, -12 * steps, 0);
+        }
+        VimMotion::PageDown => {
+            let _ = move_cursor(state, 24 * steps, 0);
+        }
+        VimMotion::PageUp => {
+            let _ = move_cursor(state, -24 * steps, 0);
+        }
+        VimMotion::DocumentStart => {
+            let _ = move_cursor(state, -1_000_000, 0);
+        }
+        VimMotion::DocumentEnd => {
+            let _ = move_cursor(state, 1_000_000, 0);
+        }
+        VimMotion::WordForward | VimMotion::BigWordForward => {
+            let _ = move_cursor(state, 0, 4 * steps);
+        }
+        VimMotion::WordBackward | VimMotion::BigWordBackward => {
+            let _ = move_cursor(state, 0, -4 * steps);
+        }
+        VimMotion::WordEnd | VimMotion::BigWordEnd => {
+            let _ = move_cursor(state, 0, 3 * steps);
+        }
         _ => {}
     }
 }
@@ -256,9 +292,15 @@ fn apply_text_object_operator(
 
 fn apply_enter_insert(state: &mut WorkbenchState, pos: VimInsertPosition) {
     match pos {
-        VimInsertPosition::AfterCursor => { let _ = move_cursor(state, 0, 1); }
-        VimInsertPosition::LineStart => { let _ = move_cursor_edge(state, false); }
-        VimInsertPosition::LineEnd => { let _ = move_cursor_edge(state, true); }
+        VimInsertPosition::AfterCursor => {
+            let _ = move_cursor(state, 0, 1);
+        }
+        VimInsertPosition::LineStart => {
+            let _ = move_cursor_edge(state, false);
+        }
+        VimInsertPosition::LineEnd => {
+            let _ = move_cursor_edge(state, true);
+        }
         VimInsertPosition::OpenBelow => {
             let _ = move_cursor_edge(state, true);
             let _ = super::with_notice(state, |c| c.insert_text_at_cursor("\n").map(|_| ()));
@@ -300,7 +342,10 @@ fn execute_ex_command(state: &mut WorkbenchState, raw: &str) {
             let _ = super::with_notice(state, |c| c.open_file(&path).map(|_| ()));
         }
         ExCommand::GoToLine(target_line) => {
-            let cur = state.controller.try_borrow().map_or(1, |c| c.cursor_line_1based());
+            let cur = state
+                .controller
+                .try_borrow()
+                .map_or(1, |c| c.cursor_line_1based());
             let delta = target_line as i64 - cur as i64;
             let _ = move_cursor(state, delta, 0);
         }
@@ -352,7 +397,8 @@ mod tests {
         let mut wb = KodeWorkbench::new(&dir).unwrap();
         wb.open_file("main.rs").unwrap();
         wb.set_vim_enabled(true);
-        let state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::new(1, NonZeroU32::MIN));
+        let state =
+            WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::new(1, NonZeroU32::MIN));
         (state, dir)
     }
 
@@ -403,19 +449,11 @@ mod tests {
         assert_eq!(vim_mode(&state), VimMode::Command);
         assert_eq!(try_handle_vim_key(&mut state, VK_RETURN, 0), Some(true));
         assert_eq!(vim_mode(&state), VimMode::Normal);
-        let after = state
-            .controller
-            .borrow()
-            .active_buffer_text()
-            .unwrap();
+        let after = state.controller.borrow().active_buffer_text().unwrap();
         assert_eq!(after, "fn alpha() {}\nbar bar bar\n");
         // Single Undo rolls back the entire Ex substitute atomically.
         assert_eq!(try_handle_vim_text(&mut state, "u"), Some(true));
-        let undone = state
-            .controller
-            .borrow()
-            .active_buffer_text()
-            .unwrap();
+        let undone = state.controller.borrow().active_buffer_text().unwrap();
         assert_eq!(undone, "fn alpha() {}\nfoo bar foo\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
