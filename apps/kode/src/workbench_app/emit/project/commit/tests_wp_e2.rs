@@ -4,12 +4,15 @@
 //! Wave E / WP-E2 §7.1 deterministic regression tests for Commit panel, Changelists, backups,
 //! Push Preview, Diverged banner actions, and `MultilineTextInput` composer.
 
+#[path = "tests_e8_commit_ui.rs"]
+mod tests_e8_commit_ui;
+
 use std::collections::BTreeSet;
 
 use kode_git::{
-    ChangelistStore, CommitPanelMode, DiscardBackupStore, MAX_DISCARD_BACKUPS,
-    OutgoingCommitItem, OutgoingRepoPreview, PushExecutionPlan, RepoId, UndoLastCommitPlan,
-    plan_push_execution, plan_undo_last_commit, summarize_push_previews,
+    ChangelistStore, CommitPanelMode, DiscardBackupStore, MAX_DISCARD_BACKUPS, OutgoingCommitItem,
+    OutgoingRepoPreview, PushExecutionPlan, RepoId, UndoLastCommitPlan, plan_push_execution,
+    plan_undo_last_commit, summarize_push_previews,
 };
 
 use super::actions::CommitE2Msg;
@@ -37,7 +40,10 @@ fn multiline_commit_input_editing_contract() {
     assert_eq!(composer.text(), "feat: initial");
 
     // 10 lines cap at COMPOSER_MAX_HEIGHT_PX (8 lines = 172px).
-    let ten_lines = (0..10).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    let ten_lines = (0..10)
+        .map(|i| format!("line {i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
     composer.replace_all(&ten_lines, 20);
     assert_eq!(composer.desired_height_px(), COMPOSER_MAX_HEIGHT_PX);
 

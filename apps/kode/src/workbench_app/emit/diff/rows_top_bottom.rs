@@ -1,0 +1,226 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Top-Bottom stacked diff emission with synchronized visual-row scrolling and connector strip.
+
+use std::borrow::Cow;
+
+use kode_git::{DiffRow, DiffViewRow};
+use kpui::prelude::{NodeKey, SlotWriter};
+
+use super::super::super::common::RenderContext;
+use super::super::panes::{
+    PaneEmit, cell_text, connector_kind_style, emit_pane, row_intraline_highlights,
+    split_row_panes, wrapped_row_key,
+};
+use super::super::viewport::{format_clipped_display, wrap_line_segments};
+use super::{MAX_SINGLE_PANE_CHARS, StreamViewport, emit_fold_bar, rows_wrap};
+use crate::workbench_app::controller::DiffViewData;
+
+#[derive(Clone, Copy)]
+enum DiffPaneSide {
+    Left,
+    Right,
+}
+
+/// Emits top (old) and bottom (new) diff panes separated by the horizontal connector strip.
+pub(super) fn emit_top_bottom(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    diff: &DiffViewData,
+    stream: StreamViewport,
+    parent: NodeKey,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let top_node = parent.child(10);
+    writer.container(top_node, styles.diff_scroll, |writer| {
+        writer.container(top_node.child(1), styles.diff_fold_bar, |writer| {
+            writer.text_styled(
+                top_node.child(1).child(1),
+                context.styles.text.muted,
+                &diff.left_header,
+            );
+        });
+        emit_single_side_stream(
+            writer,
+            context,
+            top_node.child(2),
+            diff,
+            stream,
+            DiffPaneSide::Left,
+        );
+    });
+    emit_connector_strip(writer, context, diff, parent.child(11));
+    let bot_node = parent.child(12);
+    writer.container(bot_node, styles.diff_scroll, |writer| {
+        writer.container(bot_node.child(1), styles.diff_fold_bar, |writer| {
+            writer.text_styled(
+                bot_node.child(1).child(1),
+                context.styles.text.muted,
+                &diff.right_header,
+            );
+        });
+        emit_single_side_stream(
+            writer,
+            context,
+            bot_node.child(2),
+            diff,
+            stream,
+            DiffPaneSide::Right,
+        );
+    });
+}
+
+fn emit_connector_strip(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    diff: &DiffViewData,
+    node: NodeKey,
+) {
+    let styles = &context.styles.shell.git_diff;
+    if diff.connectors.is_empty() {
+        writer.begin_container(node, styles.diff_divider_h);
+        writer.end();
+        return;
+    }
+    writer.container(node, styles.diff_connector_bar, |writer| {
+        for (idx, band) in diff.connectors.iter().enumerate() {
+            writer.begin_container(
+                node.child(idx as u64 + 1),
+                connector_kind_style(styles, band.kind),
+            );
+            writer.end();
+        }
+    });
+}
+
+fn emit_single_side_stream(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    parent: NodeKey,
+    diff: &DiffViewData,
+    stream: StreamViewport,
+    side: DiffPaneSide,
+) {
+    let wrap_side = match side {
+        DiffPaneSide::Left => rows_wrap::WrapPaneSide::Left,
+        DiffPaneSide::Right => rows_wrap::WrapPaneSide::Right,
+    };
+    let window = rows_wrap::visible_visual_window(&diff.rows, stream.start, stream.limit, |r| {
+        rows_wrap::single_side_visual_span(r, stream.word_wrap, MAX_SINGLE_PANE_CHARS, wrap_side)
+    });
+    let mut emitted = 0_usize;
+    for (row_idx, seg_skip) in window {
+        if emitted >= stream.limit {
+            break;
+        }
+        let row = &diff.rows[row_idx];
+        let base_id = row.id().raw();
+        emitted += match row {
+            DiffViewRow::UnchangedFold {
+                fold_id,
+                line_count,
+                expanded,
+                ..
+            } => {
+                emit_fold_bar(
+                    writer,
+                    context,
+                    parent.child(base_id),
+                    *fold_id,
+                    *line_count,
+                    *expanded,
+                );
+                1
+            }
+            DiffViewRow::Content {
+                row: content,
+                whitespace_ignored,
+                ..
+            } => emit_single_content_row(
+                writer,
+                context,
+                parent,
+                base_id,
+                &diff.path,
+                content,
+                *whitespace_ignored,
+                stream,
+                side,
+                seg_skip,
+                stream.limit.saturating_sub(emitted),
+            ),
+        };
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Passes row payload and wrap budget directly without allocating a wrapper"
+)]
+fn emit_single_content_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    parent: NodeKey,
+    base_id: u64,
+    path: &str,
+    content: &DiffRow,
+    whitespace_ignored: bool,
+    stream: StreamViewport,
+    side: DiffPaneSide,
+    seg_skip: usize,
+    remaining: usize,
+) -> usize {
+    let styles = &context.styles.shell.git_diff;
+    let (left, right, left_bg, right_bg) = split_row_panes(styles, content, whitespace_ignored);
+    let (left_hl, right_hl) = row_intraline_highlights(styles, content, whitespace_ignored);
+    let (cell, bg_style, highlights) = match side {
+        DiffPaneSide::Left => (left, left_bg, left_hl),
+        DiffPaneSide::Right => (right, right_bg, right_hl),
+    };
+    if !stream.word_wrap {
+        let (display, slice) =
+            format_clipped_display(cell_text(cell), stream.scroll_col, MAX_SINGLE_PANE_CHARS);
+        emit_pane(
+            writer,
+            context,
+            parent.child(base_id),
+            path,
+            PaneEmit {
+                cell,
+                display,
+                slice,
+                bg_style,
+                highlights: &highlights,
+                show_number: true,
+            },
+        );
+        return 1;
+    }
+    let mut count = 0_usize;
+    for (seg_idx, slice) in wrap_line_segments(cell_text(cell), MAX_SINGLE_PANE_CHARS)
+        .into_iter()
+        .enumerate()
+        .skip(seg_skip)
+    {
+        if count >= remaining {
+            break;
+        }
+        emit_pane(
+            writer,
+            context,
+            parent.child(wrapped_row_key(base_id, seg_idx)),
+            path,
+            PaneEmit {
+                cell,
+                display: Cow::Borrowed(slice.text),
+                slice,
+                bg_style,
+                highlights: &highlights,
+                show_number: seg_idx == 0,
+            },
+        );
+        count += 1;
+    }
+    count
+}

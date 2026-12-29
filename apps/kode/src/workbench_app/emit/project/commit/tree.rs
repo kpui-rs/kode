@@ -5,6 +5,10 @@
 use crate::icons::KodeIcon;
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(test)]
+#[path = "tree_nav.rs"]
+pub(crate) mod nav;
+
 use kode_core::workspace::GitFileStatus;
 use kode_git::{ChangeTreeEntry, FolderStateSummary, StageCheckState};
 use kpui::prelude::{NodeKey, SlotWriter};
@@ -289,7 +293,11 @@ fn emit_folder_row(
         writer.text_static(row.child(4), check_style, state.glyph());
         writer.end();
 
-        writer.icon_source(row.child(5), KodeIcon::Folder.source(), context.styles.text.muted);
+        writer.icon_source(
+            row.child(5),
+            KodeIcon::Folder.source(),
+            context.styles.text.muted,
+        );
         writer.text_styled(row.child(6), context.styles.text.dim, &title);
     });
 }
@@ -325,7 +333,11 @@ fn emit_file_row(
                 .commit_e2
                 .bind(super::actions::CommitE2Msg::OpenDiff(path_id).encode()),
         );
-        writer.icon_source(row.child(4), KodeIcon::File.source(), context.styles.text.muted);
+        writer.icon_source(
+            row.child(4),
+            KodeIcon::File.source(),
+            context.styles.text.muted,
+        );
         writer.text_styled(row.child(5), context.styles.text.body, display_name);
         writer.end();
 

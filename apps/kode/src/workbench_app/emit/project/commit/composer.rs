@@ -4,22 +4,30 @@
 //! Commit composer backed by `kpui_kit::MultilineTextInput`, `Amend` stash, history, and Undo bar.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kode_core::i18n::ArgValue;
 use kode_git::{CommitPanelMode, UndoLastCommitPlan, plan_undo_last_commit};
-use kpui::kit::MultilineTextInput;
 use kpui::kernel::FocusSpec;
+use kpui::kit::MultilineTextInput;
 use kpui::prelude::{NodeKey, SlotWriter};
 
+#[path = "composer_hints.rs"]
+pub(crate) mod hints;
+
+use self::hints::{RepoDraftStore, emit_commit_hints_for_context};
 use super::actions::CommitE2Msg;
 use crate::workbench_app::emit::common::{RenderContext, command_action, text_button};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 
 pub(crate) use crate::workbench_app::chrome::tokens::COMPOSER_MIN_HEIGHT_PX;
-#[cfg_attr(not(test), allow(dead_code, reason = "Used by dynamic composer layout sizing."))]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Used by dynamic composer layout sizing.")
+)]
 pub(crate) use crate::workbench_app::chrome::tokens::{
     COMPOSER_LINE_HEIGHT_PX, COMPOSER_MAX_HEIGHT_PX,
 };
@@ -28,10 +36,16 @@ pub(crate) const SUBJECT_SOFT_WARN_CHARS: usize = 50;
 /// Hard soft-wrap recommendation threshold on commit subject line.
 pub(crate) const SUBJECT_SOFT_LIMIT_CHARS: usize = 72;
 /// Maximum retained commit message history entries.
-#[cfg_attr(not(test), allow(dead_code, reason = "Used by commit history ring buffer."))]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Used by commit history ring buffer.")
+)]
 pub(crate) const MAX_MESSAGE_HISTORY: usize = 20;
 /// Maximum diff context bytes forwarded to an optional AI commit-message generator.
-#[cfg_attr(not(test), allow(dead_code, reason = "Enforced by AI commit context clamping."))]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Enforced by AI commit context clamping.")
+)]
 pub(crate) const MAX_AI_DIFF_CONTEXT_BYTES: usize = 64 * 1024;
 
 /// Cancellable handle for an in-flight AI commit-message task (cancelled on any typing).
@@ -42,7 +56,10 @@ pub(crate) struct AiCommitTaskHandle {
 
 impl AiCommitTaskHandle {
     /// Creates a live AI task handle and returns `(handle, cancel_token)`.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Constructed by optional AI commit worker."))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Constructed by optional AI commit worker.")
+    )]
     pub(crate) fn start() -> (Self, Arc<AtomicBool>) {
         let flag = Arc::new(AtomicBool::new(false));
         (
@@ -79,10 +96,15 @@ pub(crate) struct UndoRepoSnapshot {
 pub(crate) struct CommitComposerState {
     pub(crate) mode: CommitPanelMode,
     pub(crate) amend: bool,
-    #[allow(dead_code, reason = "Bound by Commit pre-commit reformat checkbox option.")]
+    #[allow(
+        dead_code,
+        reason = "Bound by Commit pre-commit reformat checkbox option."
+    )]
     pub(crate) reformat_changed: bool,
     pub(crate) input: MultilineTextInput,
     pub(crate) stashed_new_draft: Option<String>,
+    pub(crate) repo_drafts: RepoDraftStore,
+    pub(crate) active_repo_root: Option<PathBuf>,
     pub(crate) message_history: VecDeque<String>,
     pub(crate) history_cursor: Option<usize>,
     pub(crate) ai_task: Option<AiCommitTaskHandle>,
@@ -107,6 +129,8 @@ impl CommitComposerState {
                 .with_placeholder(tr("git-commit-placeholder"))
                 .with_min_height(COMPOSER_MIN_HEIGHT_PX),
             stashed_new_draft: None,
+            repo_drafts: RepoDraftStore::default(),
+            active_repo_root: None,
             message_history: VecDeque::new(),
             history_cursor: None,
             ai_task: None,
@@ -122,21 +146,32 @@ impl CommitComposerState {
 
     /// Refreshes the localized placeholder while keeping buffer text, caret, selection, and undo.
     pub(crate) fn refresh_placeholder(&mut self) {
-        self.input = self.input.clone().with_placeholder(tr("git-commit-placeholder"));
+        self.input = self
+            .input
+            .clone()
+            .with_placeholder(tr("git-commit-placeholder"));
     }
 
     /// Computes dynamic composer height clamped strictly to `2..=8` lines (`52..=172px`).
-    #[cfg_attr(not(test), allow(dead_code, reason = "Used by dynamic composer layout sizing."))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Used by dynamic composer layout sizing.")
+    )]
     pub(crate) fn desired_height_px(&self) -> f32 {
         let lines = self.text().split('\n').count().clamp(2, 8) as f32;
-        (lines * COMPOSER_LINE_HEIGHT_PX + 12.0).clamp(COMPOSER_MIN_HEIGHT_PX, COMPOSER_MAX_HEIGHT_PX)
+        (lines * COMPOSER_LINE_HEIGHT_PX + 12.0)
+            .clamp(COMPOSER_MIN_HEIGHT_PX, COMPOSER_MAX_HEIGHT_PX)
     }
 
     /// Returns `(subject_len, warns_50, exceeds_72)` for the soft ruler indicator.
     pub(crate) fn subject_ruler(&self) -> (usize, bool, bool) {
         let subject = self.text().split('\n').next().unwrap_or("");
         let len = subject.chars().count();
-        (len, len > SUBJECT_SOFT_WARN_CHARS, len > SUBJECT_SOFT_LIMIT_CHARS)
+        (
+            len,
+            len > SUBJECT_SOFT_WARN_CHARS,
+            len > SUBJECT_SOFT_LIMIT_CHARS,
+        )
     }
 
     /// Cancels any active AI generation task whenever the user edits the commit message.
@@ -197,11 +232,17 @@ impl CommitComposerState {
         self.record_history(committed_message);
         self.amend = false;
         self.stashed_new_draft = None;
+        if let Some(root) = self.active_repo_root.as_deref() {
+            self.repo_drafts.clear(root);
+        }
         self.replace_all("", 0);
     }
 
     /// Truncates diff context fed into optional AI commit generation strictly to `64 KiB`.
-    #[cfg_attr(not(test), allow(dead_code, reason = "Called by optional AI commit worker."))]
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Called by optional AI commit worker.")
+    )]
     pub(crate) fn clamp_ai_context(diff: &str) -> &str {
         if diff.len() <= MAX_AI_DIFF_CONTEXT_BYTES {
             return diff;
@@ -214,6 +255,40 @@ impl CommitComposerState {
     }
 }
 
+/// Emits the micro toolbar containing the Amend checkbox and subject soft-ruler counter.
+fn emit_composer_toolbar(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    composer: &CommitComposerState,
+) {
+    writer.container(node, context.styles.shell.frame.fit_row, |writer| {
+        writer.begin_container(node.child(1), context.styles.shell.frame.fit_row);
+        writer.on_click(command_action(context, Command::ToggleAmend));
+        let glyph = if composer.amend { "☑" } else { "☐" };
+        let style = if composer.amend {
+            context.styles.text.accent
+        } else {
+            context.styles.text.muted
+        };
+        writer.text_static(node.child(2), style, glyph);
+        let amend_label = format!(" {}", tr("git-amend-label"));
+        writer.text_styled(node.child(3), context.styles.text.body, &amend_label);
+        writer.end();
+
+        let (len, warns, over) = composer.subject_ruler();
+        let ruler_style = if over {
+            context.styles.text.error
+        } else if warns {
+            context.styles.text.warn
+        } else {
+            context.styles.text.dim
+        };
+        let counter = format!("{len}/50");
+        writer.text_styled(node.child(4), ruler_style, &counter);
+    });
+}
+
 /// Emits the optional `Last: ... · Undo` strip, micro toolbar, `MultilineTextInput`, and action buttons.
 pub(crate) fn emit_composer(
     writer: &mut SlotWriter,
@@ -224,33 +299,7 @@ pub(crate) fn emit_composer(
     let composer = &context.shell.commit_composer;
     writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
         emit_undo_last_commit_bar(writer, context, node.child(20));
-
-        // Micro toolbar: Amend + Mode badge + subject soft ruler counter.
-        writer.container(node.child(1), context.styles.shell.frame.fit_row, |writer| {
-            writer.begin_container(node.child(2), context.styles.shell.frame.fit_row);
-            writer.on_click(command_action(context, Command::ToggleAmend));
-            let glyph = if composer.amend { "☑" } else { "☐" };
-            let style = if composer.amend {
-                context.styles.text.accent
-            } else {
-                context.styles.text.muted
-            };
-            writer.text_static(node.child(3), style, glyph);
-            let amend_label = format!(" {}", tr("git-amend-label"));
-            writer.text_styled(node.child(4), context.styles.text.body, &amend_label);
-            writer.end();
-
-            let (len, warns, over) = composer.subject_ruler();
-            let ruler_style = if over {
-                context.styles.text.error
-            } else if warns {
-                context.styles.text.warn
-            } else {
-                context.styles.text.dim
-            };
-            let counter = format!("{len}/50");
-            writer.text_styled(node.child(5), ruler_style, &counter);
-        });
+        emit_composer_toolbar(writer, context, node.child(1), composer);
 
         // Real MultilineTextInput editor surface (auto-grows 2..=8 lines, IME/Undo/selection).
         writer.begin_container(node.child(10), context.styles.shell.dock.input);
@@ -276,42 +325,45 @@ pub(crate) fn emit_composer(
         }
         writer.end();
 
-        // Action row: Commit (N) + Commit & Push...
-        writer.container(node.child(12), context.styles.shell.frame.fit_row, |writer| {
-            let commit_label = tr_args(
-                "git-commit-btn-count",
-                &[("count", ArgValue::Int(checked_count as i64))],
-            );
-            text_button(
-                writer,
-                node.child(13),
-                context.styles.shell.controls.button_for(&commit_label, true),
-                &commit_label,
-                context.styles.text.white,
-                command_action(context, Command::CommitSelected),
-            );
-            let push_label = tr("git-commit-and-push-btn");
-            text_button(
-                writer,
-                node.child(14),
-                context.styles.shell.controls.button_for(&push_label, false),
-                &push_label,
-                context.styles.text.body,
-                context
-                    .routes
-                    .commit_e2
-                    .bind(CommitE2Msg::OpenPushPreview.encode()),
-            );
-        });
+        emit_commit_hints_for_context(writer, context, node.child(15));
+
+        // Action row: Commit (N) + Commit & Push (two-step commit then oid-bound push).
+        writer.container(
+            node.child(12),
+            context.styles.shell.frame.fit_row,
+            |writer| {
+                let commit_label = tr_args(
+                    "git-commit-btn-count",
+                    &[("count", ArgValue::Int(checked_count as i64))],
+                );
+                text_button(
+                    writer,
+                    node.child(13),
+                    context
+                        .styles
+                        .shell
+                        .controls
+                        .button_for(&commit_label, true),
+                    &commit_label,
+                    context.styles.text.white,
+                    command_action(context, Command::CommitSelected),
+                );
+                let push_label = tr("git-commit-and-push-btn");
+                text_button(
+                    writer,
+                    node.child(14),
+                    context.styles.shell.controls.button_for(&push_label, false),
+                    &push_label,
+                    context.styles.text.body,
+                    command_action(context, Command::CommitAndPush),
+                );
+            },
+        );
     });
 }
 
 /// Emits the conditional `Last: ... · Undo` strip respecting unborn, pushed, and root-commit guards.
-fn emit_undo_last_commit_bar(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-) {
+fn emit_undo_last_commit_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     if !context.view.repo_op_state.is_normal() {
         return;
     }
