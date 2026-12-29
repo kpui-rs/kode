@@ -214,7 +214,7 @@ fn superseded_hover_is_cancelled_and_late_reply_cannot_clobber_navigation() {
     );
     let results = completed(&mut slots, 2, &wake);
     assert!(results.iter().any(|r| r.fence == nav && matches!(&r.value, Ok(InteractionValue::Navigation(NavigationKind::Definition, values)) if values.is_empty())));
-    assert!(results.iter().any(|r| r.fence == latest && matches!(&r.value, Ok(InteractionValue::Hover(Some(body))) if body == "new documentation")));
+    assert!(results.iter().any(|r| r.fence == latest && matches!(&r.value, Ok(InteractionValue::Hover(Some(card))) if matches!(card.blocks.as_slice(), [kode_lsp::HoverBlock::TextLine(line)] if line == "new documentation"))));
     assert!(!results.iter().any(|r| r.fence == old));
 }
 

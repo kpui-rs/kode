@@ -115,3 +115,7 @@ impl KodeWorkbench {
         (!word.is_empty()).then(|| word.to_owned())
     }
 }
+
+#[cfg(test)]
+#[path = "w16_hover_tests.rs"]
+mod w16_hover_tests;

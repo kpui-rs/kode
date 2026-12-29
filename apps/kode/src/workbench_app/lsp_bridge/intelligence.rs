@@ -312,6 +312,42 @@ fn sanitize_markdown_line(line: &str) -> String {
     out
 }
 
+/// Returns true for standalone Markdown horizontal rule lines (`---`, `***`, `___`).
+fn is_markdown_rule(trimmed: &str) -> bool {
+    let bytes = trimmed.as_bytes();
+    bytes.len() >= 3
+        && matches!(bytes[0], b'-' | b'*' | b'_')
+        && bytes.iter().all(|&b| b == bytes[0] || b == b' ')
+        && bytes.iter().filter(|&&b| b == bytes[0]).count() >= 3
+}
+
+/// Sanitizes every block of a `HoverCardModel` so fences, rules, and links never leak raw markup.
+pub(crate) fn sanitize_hover_card(mut card: kode_lsp::HoverCardModel) -> kode_lsp::HoverCardModel {
+    let mut cleaned = Vec::with_capacity(card.blocks.len());
+    for block in card.blocks.drain(..) {
+        match block {
+            kode_lsp::HoverBlock::DiagnosticBanner { .. } => cleaned.push(block),
+            kode_lsp::HoverBlock::CodeBlock { language, code } => {
+                let stripped = code.trim_matches(|c| c == '\n' || c == '\r');
+                if !stripped.trim().is_empty() {
+                    cleaned.push(kode_lsp::HoverBlock::CodeBlock {
+                        language,
+                        code: stripped.to_owned(),
+                    });
+                }
+            }
+            kode_lsp::HoverBlock::TextLine(text) => {
+                for parsed in parse_hover_markdown_blocks(&text) {
+                    cleaned.push(parsed);
+                }
+            }
+            _ => cleaned.push(block),
+        }
+    }
+    card.blocks = cleaned;
+    card
+}
+
 /// Splits Markdown hover documentation into styled fenced code blocks and prose lines.
 pub(super) fn parse_hover_markdown_blocks(input: &str) -> Vec<kode_lsp::HoverBlock> {
     let mut blocks = Vec::new();
@@ -340,7 +376,7 @@ pub(super) fn parse_hover_markdown_blocks(input: &str) -> Vec<kode_lsp::HoverBlo
         }
         if in_code {
             code_lines.push(line.to_owned());
-        } else if !trimmed.is_empty() {
+        } else if !trimmed.is_empty() && !is_markdown_rule(trimmed) {
             let sanitized = sanitize_markdown_line(trimmed);
             if !sanitized.trim().is_empty() {
                 blocks.push(kode_lsp::HoverBlock::TextLine(sanitized));
@@ -353,7 +389,7 @@ pub(super) fn parse_hover_markdown_blocks(input: &str) -> Vec<kode_lsp::HoverBlo
             code: code_lines.join("\n"),
         });
     }
-    if blocks.is_empty() && !input.trim().is_empty() {
+    if blocks.is_empty() && !input.trim().is_empty() && !is_markdown_rule(input.trim()) {
         blocks.push(kode_lsp::HoverBlock::TextLine(sanitize_markdown_line(
             input.trim(),
         )));

@@ -40,6 +40,7 @@ pub(crate) struct NavigationFeedback {
     notice_expires_at: Option<Instant>,
     hover_scroll: usize,
     hover_scroll_px: f32,
+    hover_revision: u64,
     stream_active: bool,
     saved_scrolls: HashMap<NavLocation, u64>,
 }
@@ -50,10 +51,16 @@ impl NavigationFeedback {
         self.overlay.as_ref()
     }
 
-    /// Resets the hover content scroll offset when a new card opens.
+    /// Resets the hover content scroll offset and bumps overlay revision for redraw.
     pub(super) fn reset_hover_scroll(&mut self) {
         self.hover_scroll = 0;
         self.hover_scroll_px = 0.0;
+        self.bump_hover_revision();
+    }
+
+    /// Advances the hover overlay revision so content or scroll swaps always re-emit.
+    pub(super) fn bump_hover_revision(&mut self) {
+        self.hover_revision = self.hover_revision.wrapping_add(1);
     }
 }
 
@@ -82,6 +89,7 @@ impl LspBridge {
             anchor_y: anchor.map_or(0, |value| value.1),
             generation: u64::MAX,
         });
+        self.feedback.bump_hover_revision();
     }
 
     /// Clears pending navigation feedback once the request settles.
@@ -91,6 +99,7 @@ impl LspBridge {
             self.feedback.overlay = None;
             self.feedback.overlay_kind = None;
             self.feedback.notice_expires_at = None;
+            self.feedback.bump_hover_revision();
         }
     }
 
@@ -102,6 +111,7 @@ impl LspBridge {
         self.feedback.notice_expires_at = None;
         self.feedback.hover_scroll = 0;
         self.feedback.hover_scroll_px = 0.0;
+        self.feedback.bump_hover_revision();
         self.feedback.stream_active = false;
     }
 
@@ -128,6 +138,7 @@ impl LspBridge {
                     "common-loading",
                 ))];
             }
+            self.feedback.bump_hover_revision();
             changed = true;
         }
         if let Some(deadline) = self.feedback.notice_expires_at
@@ -138,6 +149,7 @@ impl LspBridge {
                 self.feedback.overlay = None;
                 self.feedback.overlay_kind = None;
             }
+            self.feedback.bump_hover_revision();
             changed = true;
         }
         changed
@@ -239,7 +251,15 @@ impl LspBridge {
         let _ = self.dwell.cancel();
         self.feedback.hover_scroll = 0;
         self.feedback.hover_scroll_px = 0.0;
+        if had_card {
+            self.feedback.bump_hover_revision();
+        }
         changed
+    }
+
+    /// Returns a monotonic revision bumped on every hover card content, visibility, or scroll update.
+    pub(crate) const fn active_hover_revision(&self) -> u64 {
+        self.feedback.hover_revision
     }
 
     /// Returns the generation associated with the current pointer hover slot.
@@ -280,28 +300,38 @@ impl LspBridge {
         changed
     }
 
-    /// Publishes real documentation only while its pointer generation remains current.
-    pub(crate) fn apply_pointer_hover(&mut self, generation: u64, summary: &str) -> bool {
-        if generation != self.pointer_hover_gen {
+    /// Publishes structured hover blocks only while its pointer generation remains current.
+    pub(crate) fn apply_pointer_hover_card(
+        &mut self,
+        generation: u64,
+        card: HoverCardModel,
+    ) -> bool {
+        if generation != self.pointer_hover_gen || card.blocks.is_empty() {
             return false;
         }
         let Some(hover) = self.pointer_hover.as_ref().or(self.dwell_hover.as_ref()) else {
             return false;
         };
-        let anchor_x = hover.anchor_x;
-        let anchor_y = hover.anchor_y;
+        let (anchor_x, anchor_y) = (hover.anchor_x, hover.anchor_y);
         self.feedback.reset_hover_scroll();
         self.active_hover = Some(ActiveHoverPopup {
-            card: HoverCardModel {
-                blocks: intelligence::parse_hover_markdown_blocks(summary),
-                range: None,
-            },
+            card,
             anchor: HoverAnchor::Pixel(anchor_x, anchor_y),
             anchor_x,
             anchor_y,
             generation,
         });
         true
+    }
+
+    /// Publishes raw Markdown documentation only while its pointer generation remains current.
+    #[cfg(test)]
+    pub(crate) fn apply_pointer_hover(&mut self, generation: u64, summary: &str) -> bool {
+        let card = HoverCardModel {
+            blocks: intelligence::parse_hover_markdown_blocks(summary),
+            range: None,
+        };
+        self.apply_pointer_hover_card(generation, card)
     }
 
     /// Schedules a pointer hover dwell probe at the given document target.
@@ -336,7 +366,6 @@ impl LspBridge {
     }
 
     /// Displays a pre-formatted `kode_lsp::HoverCardModel` (diagnostics stacked with hover docs).
-    #[allow(dead_code, reason = "Gate 3 wiring: stacked diagnostic hover card")]
     pub(crate) fn trigger_quick_doc_card(&mut self, card: HoverCardModel, anchor: HoverAnchor) {
         self.feedback.reset_hover_scroll();
         let (anchor_x, anchor_y) = match anchor {
@@ -348,7 +377,7 @@ impl LspBridge {
             anchor,
             anchor_x,
             anchor_y,
-            generation: self.completion_requests_sent.saturating_add(1),
+            generation: self.feedback.hover_revision,
         });
     }
 
@@ -411,6 +440,7 @@ impl LspBridge {
         }
         self.feedback.hover_scroll_px = next_px;
         self.feedback.hover_scroll = next_line;
+        self.feedback.bump_hover_revision();
         true
     }
 

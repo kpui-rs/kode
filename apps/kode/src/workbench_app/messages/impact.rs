@@ -487,7 +487,9 @@ fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
     h = h.rotate_left(3) ^ hash_bytes(s.new_branch_name.as_bytes());
     h = h.rotate_left(3) ^ hash_bytes(s.w6.quick_open.query.as_bytes());
     h = h.rotate_left(3) ^ (s.tab_overflow_page as u64);
-    h = h.rotate_left(3) ^ (u64::from(state.lsp_bridge.active_hover().is_some()) << 48);
+    h = h.rotate_left(3) ^ (u64::from(state.lsp_bridge.active_hover().is_some()) << 48)
+        ^ state.lsp_bridge.active_hover_revision().rotate_left(23)
+        ^ (state.lsp_bridge.hover_scroll_offset() as u64).rotate_left(13);
     h = h.rotate_left(3) ^ (u64::from(state.lsp_bridge.completion().is_open()) << 49);
     h = h.rotate_left(3) ^ (u64::from(state.lsp_bridge.signature_help().open) << 50);
     h = h.rotate_left(3) ^ (u64::from(state.lsp_bridge.peek().open) << 51);

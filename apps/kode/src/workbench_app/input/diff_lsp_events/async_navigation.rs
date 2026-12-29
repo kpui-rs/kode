@@ -152,10 +152,10 @@ pub(crate) fn poll_interactions(state: &mut WorkbenchState) -> bool {
             continue;
         }
         match completion.value {
-            Ok(InteractionValue::Hover(Some(body))) => {
+            Ok(InteractionValue::Hover(Some(card))) => {
                 changed |= state
                     .lsp_bridge
-                    .apply_pointer_hover(completion.fence.pointer_hover_gen, &body);
+                    .apply_pointer_hover_card(completion.fence.pointer_hover_gen, card);
             }
             Ok(InteractionValue::Hover(None)) => {}
             Ok(InteractionValue::Navigation(kind, locations)) => {

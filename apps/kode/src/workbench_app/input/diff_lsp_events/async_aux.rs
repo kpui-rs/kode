@@ -110,6 +110,9 @@ pub(crate) fn poll(state: &mut WorkbenchState) -> bool {
         }
         match completion.value {
             Ok(value) => changed |= apply(state, value),
+            Err(QueryFailure::Failed(_)) if completion.slot == AuxSlot::QuickHover => {
+                changed |= show_local_hover_fallback(state);
+            }
             Err(QueryFailure::Failed(error))
                 if !matches!(
                     completion.slot,
@@ -179,12 +182,15 @@ fn apply(state: &mut WorkbenchState, value: AuxValue) -> bool {
                 return false;
             }
         }
-        AuxValue::QuickHover(body) => {
-            let Some(body) = body else {
-                return false;
-            };
-            // Always anchor Ctrl+Q hover explicitly at the caret (never pixel-guessed from line/col).
-            state.lsp_bridge.trigger_quick_doc(body, 0, 0);
+        AuxValue::QuickHover(card) => {
+            if let Some(card) = card {
+                // Anchor Ctrl+Q hover explicitly at the caret (never guessed from line/col).
+                state
+                    .lsp_bridge
+                    .trigger_quick_doc_card(card, crate::workbench_app::lsp_bridge::HoverAnchor::Caret);
+            } else {
+                return show_local_hover_fallback(state);
+            }
         }
         AuxValue::Signature(result) => {
             if result.signatures.is_empty() {
@@ -250,6 +256,20 @@ fn apply(state: &mut WorkbenchState, value: AuxValue) -> bool {
                 .set_workspace_symbol_items(items);
         }
     }
+    true
+}
+
+/// Displays the bounded local source-line hover fallback when LSP is unavailable or returns `null`.
+pub(super) fn show_local_hover_fallback(state: &mut WorkbenchState) -> bool {
+    let Some((doc, _line, _col)) = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|c| super::super::lsp_local::build_local_hover_doc(&c))
+    else {
+        return false;
+    };
+    state.lsp_bridge.trigger_quick_doc(doc, 0, 0);
     true
 }
 

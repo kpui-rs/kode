@@ -86,7 +86,7 @@ const REFERENCE_STREAM_BATCH: usize = 16;
 /// A decoded response, produced entirely on the background worker.
 #[derive(Debug)]
 pub(crate) enum InteractionValue {
-    Hover(Option<String>),
+    Hover(Option<kode_lsp::HoverCardModel>),
     Navigation(NavigationKind, Vec<NavigationTarget>),
     /// Progressive reference targets; the final flag marks the last batch.
     NavigationStream(NavigationKind, Vec<NavigationTarget>, bool),
@@ -443,13 +443,9 @@ fn run_request(
             .map_err(query_failure)?
             .into_value_for(doc.stamp())
             .map_err(query_failure)?;
-        let body = hover
-            .contents()
-            .iter()
-            .map(|b| b.value().trim())
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        Ok(InteractionValue::Hover((!body.is_empty()).then_some(body)))
+        let card = kode_lsp::format_hover_card(Some(&hover), &[])
+            .map(crate::workbench_app::lsp_bridge::intelligence::sanitize_hover_card)
+            .filter(|model| !model.blocks.is_empty());
+        Ok(InteractionValue::Hover(card))
     }
 }
