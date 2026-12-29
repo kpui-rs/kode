@@ -373,22 +373,25 @@ try {
         $_.Rect.Left -gt ($wr.Left + 220 * $scale) -and $_.Rect.Left -lt ($wr.Left + 920 * $scale)
     } | Select-Object -First 1
     if ($null -ne $commitRow) { Click-Element -Hwnd $hwnd -El $commitRow -SettleMs 420 }
-    # Focus the right-hand commit details pane and press Tab (or click Files) to expose changed files.
-    Click-Screen -Hwnd $hwnd -ScreenX ($wr.Right - 140 * $scale) -ScreenY ($wr.Bottom - 140 * $scale) -SettleMs 200
+    # Switch Git Log right-hand details pane to its Files tab before clicking main.rs.
     $elsDet = @(Get-UiaElements -Hwnd $hwnd)
-    $filesTab = $elsDet | Where-Object { -not $_.Rect.IsEmpty -and $_.Rect.Left -gt ($wr.Left + 880 * $scale) -and $_.Name -match '^Files$|file changed' } | Select-Object -First 1
+    $filesTab = $elsDet | Where-Object { -not $_.Rect.IsEmpty -and $_.Rect.Left -gt ($wr.Left + 800 * $scale) -and $_.Type -in @('TabItem', 'Button') -and $_.Name -match '^Files(\s|\(|$)' } | Select-Object -First 1
+    if ($null -eq $filesTab) {
+        $filesTab = $elsDet | Where-Object { -not $_.Rect.IsEmpty -and $_.Rect.Left -gt ($wr.Left + 800 * $scale) -and $_.Name -match '^Files|file changed' } | Select-Object -First 1
+    }
     if ($null -ne $filesTab) {
         Click-Element -Hwnd $hwnd -El $filesTab -SettleMs 320
     } else {
+        Click-Screen -Hwnd $hwnd -ScreenX ($wr.Right - 140 * $scale) -ScreenY ($wr.Bottom - 140 * $scale) -SettleMs 200
         Send-Key -Hwnd $hwnd -Vk 0x09 -SettleMs 320 # Tab -> switch to Files section
     }
     $elsFiles = Wait-Uia -Hwnd $hwnd -TimeoutMs 2500 -Description 'Changed file in Git Log details pane' -Predicate {
         param($e) $null -ne ($e | Where-Object {
-            -not $_.Rect.IsEmpty -and $_.Rect.Left -gt ($wr.Left + 880 * $scale) -and $_.Rect.Top -gt ($wr.Top + 420 * $scale) -and $_.Name -match 'main\.rs'
+            -not $_.Rect.IsEmpty -and $_.Rect.Left -gt ($wr.Left + 800 * $scale) -and $_.Rect.Top -gt ($wr.Top + 420 * $scale) -and $_.Type -eq 'Button' -and $_.Name -match 'main\.rs'
         } | Select-Object -First 1)
     }
     $changedFile = $elsFiles | Where-Object {
-        -not $_.Rect.IsEmpty -and $_.Rect.Left -gt ($wr.Left + 880 * $scale) -and $_.Rect.Top -gt ($wr.Top + 420 * $scale) -and $_.Name -match 'main\.rs'
+        -not $_.Rect.IsEmpty -and $_.Rect.Left -gt ($wr.Left + 800 * $scale) -and $_.Rect.Top -gt ($wr.Top + 420 * $scale) -and $_.Type -eq 'Button' -and $_.Name -match 'main\.rs'
     } | Select-Object -First 1
     if ($null -ne $changedFile) { Click-Element -Hwnd $hwnd -El $changedFile -SettleMs 520 }
     $elsDiff = @(Get-UiaElements -Hwnd $hwnd)
