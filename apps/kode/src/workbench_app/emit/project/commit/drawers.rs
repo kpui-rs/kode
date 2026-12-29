@@ -124,8 +124,8 @@ fn emit_discard_confirm_banner(
 ) {
     let e2 = &context.routes.commit_e2;
     let path_id = context.intern(path);
-    let warn = format!("Discard changes in '{path}'? A backup copy will be kept for recovery."); // I18N-ALLOW: pending Gate 4 shared FTL key
-    let confirm_lbl = "Discard Changes"; // I18N-ALLOW: pending Gate 4 shared FTL key
+    let warn = tr_args("git-discard-confirm-title", &[("path", ArgValue::Str(path))]);
+    let confirm_lbl = tr("git-discard-confirm-btn");
     let cancel_lbl = tr("common-cancel");
     writer.container(node, context.styles.shell.dock.body, |writer| {
         writer.text_styled(node.child(1), context.styles.text.warn, &warn);
@@ -133,8 +133,8 @@ fn emit_discard_confirm_banner(
             text_button(
                 writer,
                 node.child(3),
-                context.styles.shell.controls.button_for(confirm_lbl, true),
-                confirm_lbl,
+                context.styles.shell.controls.button_for(&confirm_lbl, true),
+                &confirm_lbl,
                 context.styles.text.white,
                 e2.bind(CommitE2Msg::DiscardConfirm(path_id).encode()),
             );
@@ -215,31 +215,31 @@ fn emit_stash_row(
     writer.container(row, context.styles.shell.dock.body, |writer| {
         writer.text_styled(row.child(1), context.styles.text.body, label);
         writer.container(row.child(2), context.styles.shell.frame.fit_row, |writer| {
-            let apply_lbl = "Apply"; // I18N-ALLOW: pending Gate 4 shared FTL key
-            let pop_lbl = "Pop"; // I18N-ALLOW: pending Gate 4 shared FTL key
-            let diff_lbl = "Diff"; // I18N-ALLOW: pending Gate 4 shared FTL key
-            let drop_lbl = "Drop"; // I18N-ALLOW: pending Gate 4 shared FTL key
+            let apply_lbl = tr("git-stash-apply");
+            let pop_lbl = tr("git-stash-pop");
+            let diff_lbl = tr("git-stash-diff");
+            let drop_lbl = tr("git-stash-drop");
             text_button(
                 writer,
                 row.child(3),
-                context.styles.shell.controls.button_for(apply_lbl, false),
-                apply_lbl,
+                context.styles.shell.controls.button_for(&apply_lbl, false),
+                &apply_lbl,
                 context.styles.text.body,
                 e2.bind(CommitE2Msg::StashApply(idx_u64).encode()),
             );
             text_button(
                 writer,
                 row.child(4),
-                context.styles.shell.controls.button_for(pop_lbl, false),
-                pop_lbl,
+                context.styles.shell.controls.button_for(&pop_lbl, false),
+                &pop_lbl,
                 context.styles.text.body,
                 e2.bind(CommitE2Msg::StashPopAt(idx_u64).encode()),
             );
             text_button(
                 writer,
                 row.child(5),
-                context.styles.shell.controls.button_for(diff_lbl, false),
-                diff_lbl,
+                context.styles.shell.controls.button_for(&diff_lbl, false),
+                &diff_lbl,
                 context.styles.text.body,
                 e2.bind(CommitE2Msg::StashDiff(idx_u64).encode()),
             );
@@ -266,8 +266,8 @@ fn emit_stash_row(
                 text_button(
                     writer,
                     row.child(6),
-                    context.styles.shell.controls.button_for(drop_lbl, false),
-                    drop_lbl,
+                    context.styles.shell.controls.button_for(&drop_lbl, false),
+                    &drop_lbl,
                     context.styles.text.error,
                     e2.bind(CommitE2Msg::StashDropPrompt(idx_u64).encode()),
                 );

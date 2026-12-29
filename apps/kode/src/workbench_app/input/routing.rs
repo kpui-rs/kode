@@ -283,6 +283,7 @@ fn route_panel_key(
             return handled;
         }
     }
+    if panel == PanelId::Commit && let Some(h) = crate::workbench_app::emit::project::commit::tree::nav::try_handle_commit_panel_vk(state, virtual_key, exact) { return h; }
     if virtual_key == VK_BACK {
         return super::handle_backspace(state);
     }

@@ -17,10 +17,12 @@ mod viewport;
 #[cfg(test)]
 mod wp_e3_tests;
 
+use kode_core::i18n::ArgValue;
 use kode_git::DiffViewLayout;
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use crate::icons::KodeIcon;
+use crate::workbench_app::i18n::tr_args;
 use self::viewport::{ToolbarBudgetInput, toolbar_path_max_chars, truncate_path_tail};
 use super::common::{RenderContext, g3_action, icon_button, icon_source_button, key};
 use crate::workbench_app::controller::DiffViewData;
@@ -334,15 +336,15 @@ fn emit_actions_group(
         if diff.selected_line_count > 0 {
             use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
             if diff.can_stage_lines {
-                let lbl = format!("Stage Lines ({})", diff.selected_line_count); // I18N-ALLOW: pending Gate 4 shared FTL key
+                let lbl = tr_args("git-diff-stage-lines", &[("count", ArgValue::Int(diff.selected_line_count as i64))]);
                 toolbar_chip(writer, context, key("kode/diff/stage_lines"), &lbl, true, context.routes.commit_e2.bind(CommitE2Msg::DiffStageSelectedLines.encode()));
             }
             if diff.can_unstage_lines {
-                let lbl = format!("Unstage Lines ({})", diff.selected_line_count); // I18N-ALLOW: pending Gate 4 shared FTL key
+                let lbl = tr_args("git-diff-unstage-lines", &[("count", ArgValue::Int(diff.selected_line_count as i64))]);
                 toolbar_chip(writer, context, key("kode/diff/unstage_lines"), &lbl, false, context.routes.commit_e2.bind(CommitE2Msg::DiffUnstageSelectedLines.encode()));
             }
             if diff.can_revert_lines {
-                let lbl = format!("Revert Lines ({})", diff.selected_line_count); // I18N-ALLOW: pending Gate 4 shared FTL key
+                let lbl = tr_args("git-diff-revert-lines", &[("count", ArgValue::Int(diff.selected_line_count as i64))]);
                 toolbar_chip(writer, context, key("kode/diff/revert_lines"), &lbl, false, context.routes.commit_e2.bind(CommitE2Msg::DiffRevertSelectedLines.encode()));
             }
         }

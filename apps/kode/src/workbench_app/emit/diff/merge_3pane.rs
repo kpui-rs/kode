@@ -159,10 +159,10 @@ pub(crate) fn emit_merge_3pane_shell(
         writer.container(hdr, styles.diff_header_row, |writer| {
             writer.text_styled(hdr.child(1), context.styles.text.muted, &header_title);
             if !state.readonly_commit_review {
-                emit_chip(writer, context, hdr.child(2), "◀ Prev", false, e2.bind(CommitE2Msg::MergePrevConflict.encode())); // I18N-ALLOW: pending Gate 4 shared FTL key
-                emit_chip(writer, context, hdr.child(3), "Next ▶", false, e2.bind(CommitE2Msg::MergeNextConflict.encode())); // I18N-ALLOW: pending Gate 4 shared FTL key
-                emit_chip(writer, context, hdr.child(4), "All Ours", false, e2.bind(CommitE2Msg::MergeAcceptAllCurrent.encode())); // I18N-ALLOW: pending Gate 4 shared FTL key
-                emit_chip(writer, context, hdr.child(5), "All Theirs", false, e2.bind(CommitE2Msg::MergeAcceptAllIncoming.encode())); // I18N-ALLOW: pending Gate 4 shared FTL key
+                emit_chip(writer, context, hdr.child(2), &tr("git-merge-prev"), false, e2.bind(CommitE2Msg::MergePrevConflict.encode()));
+                emit_chip(writer, context, hdr.child(3), &tr("git-merge-next"), false, e2.bind(CommitE2Msg::MergeNextConflict.encode()));
+                emit_chip(writer, context, hdr.child(4), &tr("git-merge-all-ours"), false, e2.bind(CommitE2Msg::MergeAcceptAllCurrent.encode()));
+                emit_chip(writer, context, hdr.child(5), &tr("git-merge-all-theirs"), false, e2.bind(CommitE2Msg::MergeAcceptAllIncoming.encode()));
             }
         });
         let body = node.child(3);
@@ -230,11 +230,11 @@ fn emit_chunk_row(
                     let hdr = format!("Conflict #{} · {state_badge}", conflict.id + 1); // I18N-ALLOW: pending Gate 4 shared FTL key
                     writer.text_styled(node.child(1).child(1), context.styles.text.warn, &hdr);
                     if !readonly {
-                        emit_chip(writer, context, node.child(1).child(2), "Accept Ours", false, e2.bind(CommitE2Msg::MergeAcceptCurrent(id).encode())); // I18N-ALLOW: pending Gate 4 shared FTL key
-                        emit_chip(writer, context, node.child(1).child(3), "Accept Theirs", false, e2.bind(CommitE2Msg::MergeAcceptIncoming(id).encode())); // I18N-ALLOW: pending Gate 4 shared FTL key
-                        emit_chip(writer, context, node.child(1).child(4), "Accept Both", false, e2.bind(CommitE2Msg::MergeAcceptBoth(id).encode())); // I18N-ALLOW: pending Gate 4 shared FTL key
+                        emit_chip(writer, context, node.child(1).child(2), &tr("git-merge-accept-ours"), false, e2.bind(CommitE2Msg::MergeAcceptCurrent(id).encode()));
+                        emit_chip(writer, context, node.child(1).child(3), &tr("git-merge-accept-theirs"), false, e2.bind(CommitE2Msg::MergeAcceptIncoming(id).encode()));
+                        emit_chip(writer, context, node.child(1).child(4), &tr("git-merge-accept-both"), false, e2.bind(CommitE2Msg::MergeAcceptBoth(id).encode()));
                         if conflict.resolution != ConflictResolution::Unresolved {
-                            emit_chip(writer, context, node.child(1).child(5), "↺ Undo", false, e2.bind(CommitE2Msg::MergeUndo(id).encode())); // I18N-ALLOW: pending Gate 4 shared FTL key
+                            emit_chip(writer, context, node.child(1).child(5), &tr("git-merge-undo"), false, e2.bind(CommitE2Msg::MergeUndo(id).encode()));
                         }
                     }
                 });
