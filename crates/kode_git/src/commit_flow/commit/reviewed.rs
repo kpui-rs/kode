@@ -3,16 +3,21 @@
 //! Atomic reviewed commit view capture with bounded mid-capture index drift retries.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
+use crate::git::command::{args, checked, single_line};
 use crate::git::{GitCliRepo, GitError, GitObjectId, IndexFingerprint};
 
 use super::super::{
     ChangeTreeEntry, FolderStateSummary, aggregate_folder_states, build_change_entries,
 };
 use super::verify::{read_reflog_count, read_reflog_enabled};
-use super::{CommitPreflightSnapshot, detect_repo_op_state, read_symbolic_head, write_index_tree};
+use super::{CommitPreflightSnapshot, detect_repo_op_state, read_symbolic_head};
+
+static NEXT_WRITE_TREE_TEMP_ID: AtomicU64 = AtomicU64::new(1);
 
 /// Maximum retries after detecting an index or HEAD change mid-capture.
 pub(crate) const MAX_CAPTURE_RETRIES: usize = 3;
@@ -141,10 +146,11 @@ where
 fn capture_guard(repo: &GitCliRepo) -> Result<CaptureGuard, GitError> {
     let head_oid = repo.head_oid()?;
     let symbolic_ref = read_symbolic_head(repo)?;
-    // Run `git write-tree` before inspecting index metadata/bytes because it may populate cache-tree.
-    let tree_oid = write_index_tree(repo)?;
     let index_meta = read_index_file_meta(repo.index_path())?;
+    let index_bytes = read_optional_index(repo.index_path())?;
     let index_fingerprint = repo.index_fingerprint()?;
+    // Run `git write-tree` against a private copy so background refreshes never rewrite `.git/index`.
+    let tree_oid = write_index_tree_from_bytes(repo, index_bytes.as_deref())?;
     Ok(CaptureGuard {
         head_oid,
         symbolic_ref,
@@ -156,8 +162,8 @@ fn capture_guard(repo: &GitCliRepo) -> Result<CaptureGuard, GitError> {
 
 /// Verifies index metadata/bytes, HEAD, symbolic ref, and tree OID remain unchanged after status.
 ///
-/// Metadata (length and mtime) and raw byte hash are checked *before* re-running `git write-tree`
-/// because Git for Windows rewrites `.git/index` mtime on every `write-tree` even when bytes match.
+/// Skipping a second `write-tree` when raw index bytes and metadata stayed identical avoids a
+/// redundant subprocess while guaranteeing the staged tree OID has not changed.
 fn verify_guard_after(repo: &GitCliRepo, before: &CaptureGuard) -> Result<bool, GitError> {
     if read_index_file_meta(repo.index_path())? != before.index_meta {
         return Ok(false);
@@ -171,10 +177,110 @@ fn verify_guard_after(repo: &GitCliRepo, before: &CaptureGuard) -> Result<bool, 
     if read_symbolic_head(repo)? != before.symbolic_ref {
         return Ok(false);
     }
-    if write_index_tree(repo)? != before.tree_oid {
-        return Ok(false);
+    Ok(true)
+}
+
+/// Computes the index tree OID without mutating `.git/index` or acquiring `.git/index.lock`.
+///
+/// `git write-tree` rewrites the live `TREE` cache-tree extension and index mtime even under
+/// `GIT_OPTIONAL_LOCKS=0`, which races against concurrent stage/unstage publications.
+pub(super) fn write_index_tree(repo: &GitCliRepo) -> Result<GitObjectId, GitError> {
+    let index_bytes = read_optional_index(repo.index_path())?;
+    write_index_tree_from_bytes(repo, index_bytes.as_deref())
+}
+
+/// Runs `git write-tree` over an isolated copy of `index_bytes` in the same directory as `.git/index`.
+fn write_index_tree_from_bytes(
+    repo: &GitCliRepo,
+    index_bytes: Option<&[u8]>,
+) -> Result<GitObjectId, GitError> {
+    let temp_copy = match index_bytes {
+        Some(bytes) => Some(TempIndexCopy::create(repo.index_path(), bytes)?),
+        None => None,
+    };
+    let output = checked(
+        repo.worktree_dir(),
+        &args(&["write-tree"]),
+        temp_copy.as_ref().map(|copy| copy.path.as_path()),
+        None,
+        "git write-tree",
+    )?;
+    GitObjectId::parse(
+        single_line(&output, "git write-tree")?,
+        repo.object_format(),
+    )
+}
+
+/// Reads raw `.git/index` bytes, returning `Ok(None)` when the index does not exist yet.
+fn read_optional_index(index_path: &Path) -> Result<Option<Vec<u8>>, GitError> {
+    match std::fs::read(index_path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(GitError::Io {
+            operation: "read index for write-tree",
+            path: index_path.to_path_buf(),
+            message: error.to_string(),
+        }),
     }
-    Ok(repo.index_fingerprint()? == before.index_fingerprint)
+}
+
+/// Private same-directory copy of `.git/index` so `git write-tree` preserves split-index lookup.
+struct TempIndexCopy {
+    path: PathBuf,
+}
+
+impl TempIndexCopy {
+    fn create(index_path: &Path, bytes: &[u8]) -> Result<Self, GitError> {
+        let parent = index_path.parent().ok_or(GitError::InvalidGitOutput {
+            command: "rev-parse --git-path index",
+        })?;
+        for _ in 0..64 {
+            let id = NEXT_WRITE_TREE_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+            let path = parent.join(format!(".kode-wt-{}-{id}", std::process::id()));
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(mut file) => {
+                    let guard = Self { path };
+                    file.write_all(bytes).map_err(|error| GitError::Io {
+                        operation: "write temporary write-tree index",
+                        path: guard.path.clone(),
+                        message: error.to_string(),
+                    })?;
+                    file.flush().map_err(|error| GitError::Io {
+                        operation: "flush temporary write-tree index",
+                        path: guard.path.clone(),
+                        message: error.to_string(),
+                    })?;
+                    return Ok(guard);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => {
+                    return Err(GitError::Io {
+                        operation: "create temporary write-tree index",
+                        path,
+                        message: error.to_string(),
+                    });
+                }
+            }
+        }
+        Err(GitError::Io {
+            operation: "reserve temporary write-tree index",
+            path: parent.to_path_buf(),
+            message: "could not allocate a unique temporary index copy".to_owned(),
+        })
+    }
+}
+
+impl Drop for TempIndexCopy {
+    fn drop(&mut self) {
+        let mut lock_os = self.path.as_os_str().to_os_string();
+        lock_os.push(".lock");
+        let _ = std::fs::remove_file(PathBuf::from(lock_os));
+        let _ = std::fs::remove_file(&self.path);
+    }
 }
 
 /// Reads length and mtime for `.git/index`, returning `Ok(None)` when the index does not exist yet.

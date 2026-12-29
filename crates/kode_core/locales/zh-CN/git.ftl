@@ -492,6 +492,7 @@ git-commit-init-repo-btn = 初始化仓库
 git-commit-multi-clean = 所有仓库均无更改
 git-commit-repo-clean = 无更改
 git-branch-checkout-tag = 检出标签或修订…
+git-branch-checkout = 检出
 git-branch-already-exists = 分支已存在
 git-branch-tracking-hint = 跟踪 { $upstream }
 git-branch-actions-for-a11y = { $branch } 的操作

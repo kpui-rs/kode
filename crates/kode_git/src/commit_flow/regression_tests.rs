@@ -456,3 +456,37 @@ fn missing_preflight_reflog_count_with_post_count_one_marks_reflog_drifted() {
         result.warning()
     );
 }
+
+#[test]
+fn reviewed_commit_view_does_not_rewrite_live_index_bytes() {
+    let temp = TempRepository::new();
+    temp.write("src/a.txt", b"v1\n");
+    commit_all(&temp);
+
+    // Stage a new blob via `update-index` so Git invalidates the `TREE` cache-tree extension.
+    temp.write("src/a.txt", b"v2\n");
+    let blob = String::from_utf8_lossy(&temp.git_checked(&["hash-object", "-w", "src/a.txt"]))
+        .trim()
+        .to_owned();
+    let cacheinfo = format!("100644,{blob},src/a.txt");
+    temp.git_checked(&["update-index", "--cacheinfo", &cacheinfo]);
+
+    let repo = must(GitCliRepo::open(&temp.root));
+    let before = std::fs::read(repo.index_path()).unwrap_or_else(|e| panic!("read index: {e}"));
+    let view = must(commit::capture_reviewed_commit_view_with_hook(
+        &repo,
+        0,
+        |_| {},
+    ));
+    let after = std::fs::read(repo.index_path()).unwrap_or_else(|e| panic!("read index: {e}"));
+
+    assert_eq!(
+        before, after,
+        "read-only reviewed commit capture must never rewrite `.git/index`"
+    );
+    assert_eq!(view.preflight().staged_file_count(), 1);
+    let expected_tree = String::from_utf8_lossy(&temp.git_checked(&["write-tree"]))
+        .trim()
+        .to_owned();
+    assert_eq!(view.preflight().reviewed_tree_oid().as_str(), expected_tree);
+}

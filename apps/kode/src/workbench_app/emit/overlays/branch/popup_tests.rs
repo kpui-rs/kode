@@ -290,7 +290,109 @@ fn branch_popup_localizes_checkout_tag_and_submenu_labels_in_zh_cn() {
     use kode_core::i18n::LocaleId;
 
     assert_eq!(tr_in(LocaleId::ZhCn, "git-branch-checkout-tag"), "检出标签或修订…");
+    assert_eq!(tr_in(LocaleId::ZhCn, "git-branch-checkout"), "检出");
     assert_eq!(tr_in(LocaleId::ZhCn, "git-branch-fav-add"), "添加到收藏");
     assert_eq!(tr_in(LocaleId::ZhCn, "git-branch-fav-remove"), "取消收藏");
     assert_eq!(tr_in(LocaleId::ZhCn, "git-branch-already-exists"), "分支已存在");
+}
+
+fn find_branch_row_slot(
+    session: &crate::fixture::WorkbenchSession<HeadlessHost>,
+    scope: ScopeId,
+    list_node: NodeKey,
+    branch_name: &str,
+) -> (NodeKey, usize) {
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(scope)
+        .unwrap_or_else(|| panic!("missing overlay slots"));
+    let text_key = slots
+        .iter()
+        .find(|slot| session.runtime.kernel().committed_text(scope, slot) == Some(branch_name))
+        .map(|slot| slot.key)
+        .unwrap_or_else(|| panic!("missing {branch_name} branch row text"));
+    let row_idx = slots
+        .iter()
+        .position(|slot| slot.key.child(2) == text_key && slot.key != list_node)
+        .unwrap_or_else(|| panic!("missing {branch_name} branch row container"));
+    (slots[row_idx].key, row_idx)
+}
+
+#[test]
+fn clicking_non_current_branch_row_opens_menu_and_checkout_switches_real_repo() {
+    let tmp = UiTempRepo::new("branch-row-checkout");
+    tmp.write("base.txt", "base\n");
+    tmp.git(&["add", "-A"]);
+    tmp.git(&["commit", "-m", "base"]);
+    tmp.git(&["checkout", "-b", "feat/w12-topic"]);
+
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session = create_workbench_runtime_with_settings(
+        &WorkbenchSettings::new(),
+        SettingsState::default(),
+        host,
+        &tmp.root,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::TogglePopup(PopupKind::Branch))
+        .unwrap_or_else(|e| panic!("open branch popup: {e}"));
+
+    let list_node = NodeKey::from_str("kode/popup/menu").child(40).child(10);
+    let (main_row_key, main_row_slot_idx) =
+        find_branch_row_slot(&session, session.scopes.overlay, list_node, "main");
+    session
+        .activate_in(session.scopes.overlay, main_row_slot_idx)
+        .unwrap_or_else(|e| panic!("click main row: {e}"));
+
+    let expanded = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or_else(|| panic!("missing expanded overlay slots"));
+    let submenu_idx = expanded
+        .iter()
+        .position(|slot| slot.key == main_row_key.child(900))
+        .unwrap_or_else(|| panic!("clicking main row must open submenu"));
+    let (submenu_role, _) = session
+        .runtime
+        .kernel()
+        .committed_a11y(session.scopes.overlay, submenu_idx as u32)
+        .unwrap_or_else(|| panic!("submenu must expose a11y metadata"));
+    assert_eq!(submenu_role, kpui::prelude::SemanticRole::Menu);
+
+    let checkout_label = tr("git-branch-checkout");
+    assert_eq!(checkout_label, "Checkout");
+    let checkout_idx = (0..expanded.len())
+        .find(|&idx| {
+            session
+                .runtime
+                .kernel()
+                .committed_a11y(session.scopes.overlay, idx as u32)
+                .is_some_and(|(role, label)| {
+                    role == kpui::prelude::SemanticRole::MenuItem && label == checkout_label
+                })
+        })
+        .unwrap_or_else(|| panic!("submenu must expose Checkout MenuItem"));
+
+    session
+        .activate_in(session.scopes.overlay, checkout_idx)
+        .unwrap_or_else(|e| panic!("click Checkout item: {e}"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut switched = false;
+    while std::time::Instant::now() < deadline {
+        session
+            .controller
+            .borrow_mut()
+            .git_log_mut()
+            .drain_async_git_until_idle(std::time::Duration::from_millis(100));
+        if tmp.git(&["branch", "--show-current"]).trim() == "main" {
+            switched = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert!(switched, "Checkout MenuItem must switch real git repo to main");
 }
