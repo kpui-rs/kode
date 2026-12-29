@@ -72,7 +72,7 @@ pub(crate) fn derive_lsp_master_status(
         .iter()
         .filter(|entry| matches!(entry.state, LspInstallState::Checking))
         .count();
-    if snapshot.probing || checking_count > 0 {
+    if checking_count > 0 || (snapshot.probing && !snapshot.has_resolved_paths()) {
         return tr("lsp-mgr-status-checking");
     }
     let installed_count = snapshot
@@ -192,9 +192,7 @@ mod tests {
     fn derive_lsp_master_status_tracks_off_checking_ready_running_and_enabled() {
         let off_snap = LspManagerSnapshot {
             entries: vec![entry_with_state("rust-analyzer", LspInstallState::Disabled)],
-            probing: false,
-            active_install: None,
-            last_message: None,
+            ..LspManagerSnapshot::default()
         };
         assert_eq!(
             derive_lsp_master_status(false, "Running: rust-analyzer", &off_snap),
@@ -203,9 +201,7 @@ mod tests {
 
         let probing_snap = LspManagerSnapshot {
             entries: vec![entry_with_state("rust-analyzer", LspInstallState::Checking)],
-            probing: false,
-            active_install: None,
-            last_message: None,
+            ..LspManagerSnapshot::default()
         };
         assert_eq!(
             derive_lsp_master_status(true, "Disabled", &probing_snap),
@@ -213,10 +209,8 @@ mod tests {
         );
 
         let probing_flag = LspManagerSnapshot {
-            entries: Vec::new(),
             probing: true,
-            active_install: None,
-            last_message: None,
+            ..LspManagerSnapshot::default()
         };
         assert_eq!(
             derive_lsp_master_status(true, "Disabled", &probing_flag),
@@ -231,9 +225,7 @@ mod tests {
                 ),
                 entry_with_state("gopls", LspInstallState::NotInstalled),
             ],
-            probing: false,
-            active_install: None,
-            last_message: None,
+            ..LspManagerSnapshot::default()
         };
         assert_eq!(
             derive_lsp_master_status(true, "Disabled", &ready_snap),
@@ -251,9 +243,7 @@ mod tests {
                     LspInstallState::Running(PathBuf::from("gopls.exe")),
                 ),
             ],
-            probing: false,
-            active_install: None,
-            last_message: None,
+            ..LspManagerSnapshot::default()
         };
         assert_eq!(
             derive_lsp_master_status(true, "Disabled", &running_snap),
@@ -262,9 +252,7 @@ mod tests {
 
         let all_missing_snap = LspManagerSnapshot {
             entries: vec![entry_with_state("gopls", LspInstallState::NotInstalled)],
-            probing: false,
-            active_install: None,
-            last_message: None,
+            ..LspManagerSnapshot::default()
         };
         assert_eq!(
             derive_lsp_master_status(true, "Disabled", &all_missing_snap),

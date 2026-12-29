@@ -294,8 +294,17 @@ impl KodeWorkbench {
         }
         let outcome = self.git.poll_commit_job();
         if let Some(job) = outcome.as_ref() {
-            self.git_log_mut().note_commit_outcome(job.result.is_ok());
+            let succeeded = job.result.is_ok();
+            self.git_log_mut().note_commit_outcome(succeeded);
             self.git_refresh_dirty = true;
+            if succeeded {
+                let committed_root = self
+                    .git
+                    .repo()
+                    .map(|repo| repo.worktree_dir().to_path_buf());
+                self.git_log_mut()
+                    .refresh_after_commit_async(committed_root.as_deref());
+            }
             if self.git.has_repo() {
                 let wake = self.wake.clone();
                 let _ = self.git.request_async_refresh(move || {

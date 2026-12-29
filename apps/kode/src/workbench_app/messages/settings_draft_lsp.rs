@@ -70,6 +70,16 @@ pub(super) fn trigger_catalog_probes(state: &mut WorkbenchState) {
     }
 }
 
+/// Starts catalog probing when the draft enables LSP before any probe has settled.
+pub(super) fn trigger_catalog_probes_if_needed(state: &mut WorkbenchState) {
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        let snap = controller.lsp_manager_snapshot();
+        if !snap.probing && !snap.has_resolved_paths() {
+            controller.request_settings_catalog_probes();
+        }
+    }
+}
+
 /// Synchronizes draft-free catalog preferences to the live controller after Apply/OK/Reload.
 pub(super) fn sync_to_controller(state: &mut WorkbenchState) {
     let enabled = state.shell.settings.lsp_enabled;

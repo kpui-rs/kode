@@ -12,7 +12,7 @@ use std::ffi::OsStr;
 use std::path::PathBuf;
 
 use crate::builtin_servers::{BUILTIN_SERVERS, BuiltinServerSpec};
-use crate::discovery::resolve_executable;
+use crate::discovery::PathIndex;
 
 /// Canonical 9-language ordering surfaced first in Settings -> Language Servers.
 pub const PRIMARY_LSP_SERVERS: &[&str] = &[
@@ -125,7 +125,25 @@ pub fn probe_catalog(
             ordered.push(spec);
         }
     }
+    probe_specs(
+        ordered,
+        path_var,
+        pathext_var,
+        master_enabled,
+        running_servers,
+        disabled_languages,
+    )
+}
 
+fn probe_specs(
+    ordered: Vec<&'static BuiltinServerSpec>,
+    path_var: Option<&OsStr>,
+    pathext_var: Option<&OsStr>,
+    master_enabled: bool,
+    running_servers: &[String],
+    disabled_languages: &BTreeSet<String>,
+) -> Vec<LspCatalogEntry> {
+    let index = PathIndex::build(path_var, pathext_var);
     ordered
         .into_iter()
         .map(|spec| {
@@ -137,7 +155,7 @@ pub fn probe_catalog(
             let resolved = spec
                 .executables
                 .iter()
-                .find_map(|exe| resolve_executable(exe, path_var, pathext_var));
+                .find_map(|exe| index.resolve(exe));
             let is_running = running_servers
                 .iter()
                 .any(|running| running == spec.server_name);
@@ -188,6 +206,8 @@ pub fn probe_catalog_live(
 }
 
 /// Returns the primary 9-language catalog entries matching Settings -> Language Servers.
+///
+/// Only probes the 9 primary servers instead of scanning every extra catalog entry on `PATH`.
 #[must_use]
 pub fn probe_primary_catalog(
     path_var: Option<&OsStr>,
@@ -196,16 +216,18 @@ pub fn probe_primary_catalog(
     running_servers: &[String],
     disabled_languages: &BTreeSet<String>,
 ) -> Vec<LspCatalogEntry> {
-    probe_catalog(
+    let ordered: Vec<&'static BuiltinServerSpec> = PRIMARY_LSP_SERVERS
+        .iter()
+        .filter_map(|name| BUILTIN_SERVERS.iter().find(|s| s.server_name == *name))
+        .collect();
+    probe_specs(
+        ordered,
         path_var,
         pathext_var,
         master_enabled,
         running_servers,
         disabled_languages,
     )
-    .into_iter()
-    .filter(|entry| PRIMARY_LSP_SERVERS.contains(&entry.server_name))
-    .collect()
 }
 
 /// How a built-in external formatter receives source content and file path context.
@@ -363,10 +385,12 @@ pub fn probe_formatters(
     path_var: Option<&OsStr>,
     pathext_var: Option<&OsStr>,
 ) -> Vec<FormatterCatalogEntry> {
+    let index = PathIndex::build(path_var, pathext_var);
     BUILTIN_FORMATTERS
         .iter()
         .map(|spec| {
-            let status = resolve_executable(spec.executable, path_var, pathext_var)
+            let status = index
+                .resolve(spec.executable)
                 .map_or(FormatterStatus::NotInstalled, FormatterStatus::Installed);
             FormatterCatalogEntry {
                 formatter_id: spec.formatter_id,

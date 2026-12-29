@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 use std::env;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
@@ -32,9 +33,36 @@ pub(crate) struct ActiveInstallSnapshot {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LspManagerSnapshot {
     pub(crate) entries: Vec<LspCatalogEntry>,
+    /// Cached `PATH` probe results preserved independently of master/per-language toggles so
+    /// toggling draft `lsp.enabled` ON resolves rows immediately instead of sticking on `Checking`.
+    pub(crate) resolved_paths: Vec<(&'static str, Option<PathBuf>)>,
     pub(crate) probing: bool,
     pub(crate) active_install: Option<ActiveInstallSnapshot>,
     pub(crate) last_message: Option<String>,
+}
+
+impl LspManagerSnapshot {
+    /// Returns whether at least one background `PATH` probe has completed.
+    #[must_use]
+    pub(crate) fn has_resolved_paths(&self) -> bool {
+        !self.resolved_paths.is_empty()
+    }
+
+    /// Maps cached `PATH` detection for `server_name` into an enabled catalog state, or
+    /// `Checking` when the initial probe has not finished yet.
+    #[must_use]
+    pub(crate) fn resolved_state_from(
+        resolved_paths: &[(&'static str, Option<PathBuf>)],
+        server_name: &str,
+    ) -> LspInstallState {
+        if let Some((_, found)) = resolved_paths.iter().find(|(name, _)| *name == server_name) {
+            return match found {
+                Some(path) => LspInstallState::Installed(path.clone()),
+                None => LspInstallState::NotInstalled,
+            };
+        }
+        LspInstallState::Checking
+    }
 }
 
 /// Coordinates background catalog probing and a single cancellable installer worker.
@@ -79,7 +107,7 @@ impl LspProbeService {
     ) {
         self.last_master_enabled = master_enabled;
         self.last_running_servers = running_servers.clone();
-        self.last_disabled_languages = disabled_languages.clone();
+        self.last_disabled_languages = disabled_languages;
         if self.pending_probe.is_some() {
             self.probe_dirty = true;
             return;
@@ -91,12 +119,14 @@ impl LspProbeService {
             .spawn(move || {
                 let path_var = env::var_os("PATH");
                 let pathext_var = env::var_os("PATHEXT");
+                // Probe with master enabled and no disabled languages so binary detection results
+                // are retained even when LSP starts OFF and can satisfy draft toggles instantly.
                 let entries = probe_primary_catalog(
                     path_var.as_deref(),
                     pathext_var.as_deref(),
-                    master_enabled,
+                    true,
                     &running_servers,
-                    &disabled_languages,
+                    &BTreeSet::new(),
                 );
                 let _ = tx.send(entries);
                 if let Some(wake) = wake {
@@ -150,7 +180,15 @@ impl LspProbeService {
                     .unwrap_or_else(|| entry.server_name.into());
                 entry.state = LspInstallState::Running(path);
             } else if matches!(entry.state, LspInstallState::Disabled) {
-                entry.state = LspInstallState::Checking;
+                entry.state = self
+                    .snapshot
+                    .resolved_paths
+                    .iter()
+                    .find(|(name, _)| *name == entry.server_name)
+                    .map_or(LspInstallState::Checking, |(_, found)| match found {
+                        Some(path) => LspInstallState::Installed(path.clone()),
+                        None => LspInstallState::NotInstalled,
+                    });
             }
         }
     }
@@ -216,6 +254,10 @@ impl LspProbeService {
             Ok(mut entries) => {
                 self.pending_probe = None;
                 self.snapshot.probing = false;
+                self.snapshot.resolved_paths = entries
+                    .iter()
+                    .map(|entry| (entry.server_name, entry.state.resolved_path().cloned()))
+                    .collect();
                 self.apply_latest_flags(&mut entries);
                 self.snapshot.entries = entries;
                 if self.probe_dirty {
@@ -382,6 +424,22 @@ mod tests {
                 .entries
                 .iter()
                 .all(|entry| entry.state == LspInstallState::Disabled)
+        );
+        assert_eq!(
+            service.snapshot().resolved_paths.len(),
+            PRIMARY_LSP_SERVERS.len()
+        );
+        // Flipping master ON resolves every row immediately out of Checking from cached paths.
+        service.refresh_flags_in_memory(true, &[], &BTreeSet::new());
+        assert!(
+            service
+                .snapshot()
+                .entries
+                .iter()
+                .all(|entry| matches!(
+                    entry.state,
+                    LspInstallState::Installed(_) | LspInstallState::NotInstalled
+                ))
         );
     }
 

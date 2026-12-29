@@ -271,6 +271,7 @@ mod tests {
         }
         LspManagerSnapshot {
             entries,
+            resolved_paths: Vec::new(),
             probing: false,
             active_install: Some(ActiveInstallSnapshot {
                 target: "rust-analyzer".to_owned(),
@@ -460,6 +461,35 @@ mod tests {
             assert!(ctrl.formatter_snapshot().format_on_save);
             assert!(!ctrl.disabled_lsp_languages().is_empty());
         }
+        assert_draft_master_on_settles_without_apply(&mut session);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn assert_draft_master_on_settles_without_apply(session: &mut crate::fixture::WorkbenchSession<HeadlessHost>) {
+        use crate::workbench_app::emit::overlays::settings::catalog_display::derive_lsp_master_status;
+        use crate::workbench_app::emit::overlays::settings::schema::SettingsPageId;
+        use crate::workbench_app::messages::settings_h3::settings_draft as actions;
+        session.dispatch_message(WorkbenchMsg::SettingsH3(actions::CANCEL)).unwrap_or_else(|e| panic!("{e}"));
+        session.dispatch_message(WorkbenchMsg::SettingsToggleLspEnabled).unwrap_or_else(|e| panic!("{e}"));
+        session.dispatch_message(WorkbenchMsg::ToggleSettings).unwrap_or_else(|e| panic!("{e}"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            let mut ctrl = session.controller.borrow_mut();
+            let _ = ctrl.poll_async_services();
+            if ctrl.lsp_manager_snapshot().has_resolved_paths() { break; }
+            drop(ctrl);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        session.dispatch_message(WorkbenchMsg::SettingsH3(actions::SELECT_PAGE | SettingsPageId::LanguagesLsp as u64)).unwrap_or_else(|e| panic!("{e}"));
+        session.dispatch_message(WorkbenchMsg::SettingsToggleLspEnabled).unwrap_or_else(|e| panic!("{e}"));
+        let snap = session.controller.borrow().lsp_manager_snapshot().clone();
+        assert_eq!(snap.resolved_paths.len(), kode_lsp::PRIMARY_LSP_SERVERS.len());
+        let mut preview_entries = snap.entries.clone();
+        for entry in &mut preview_entries {
+            entry.state = LspManagerSnapshot::resolved_state_from(&snap.resolved_paths, entry.server_name);
+        }
+        assert!(preview_entries.iter().all(|e| matches!(e.state, LspInstallState::Installed(_) | LspInstallState::NotInstalled)));
+        let label = derive_lsp_master_status(true, "Disabled", &LspManagerSnapshot { entries: preview_entries, ..snap });
+        assert!(label.starts_with("Ready (") || label == "Enabled", "unexpected master status: {label}");
     }
 }

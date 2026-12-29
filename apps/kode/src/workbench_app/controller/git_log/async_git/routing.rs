@@ -93,6 +93,35 @@ impl GitLogController {
         self.spawn_log_reload_async();
     }
 
+    /// Invalidates stale Git Log data and refreshes any live Diff tab after a commit succeeds.
+    ///
+    /// Skips unrelated repos in multi-repo mode as well as immutable `CommitVsParent` and
+    /// standalone file-vs-file diffs so only views affected by the new `HEAD`/`Index` reload.
+    pub(crate) fn refresh_after_commit_async(&mut self, committed_root: Option<&std::path::Path>) {
+        if let Some(root) = committed_root {
+            let current = self.current_repo_root();
+            if root != current && root != self.root {
+                return;
+            }
+        }
+        self.refresh_async();
+        if self.e4.standalone_diff_sides.is_some() {
+            return;
+        }
+        let target = self.active_diff_target().filter(|(_, mode)| {
+            matches!(
+                mode,
+                kode_git::DiffCompareMode::HeadVsIndex
+                    | kode_git::DiffCompareMode::HeadVsWorktree
+                    | kode_git::DiffCompareMode::IndexVsWorktree
+                    | kode_git::DiffCompareMode::Conflict
+            )
+        });
+        if let Some((path, mode)) = target {
+            let _ = self.open_diff_path(&path, mode);
+        }
+    }
+
     /// Ensures the initial page loads asynchronously without blocking or duplicating active work.
     pub(crate) fn ensure_loaded_or_refresh_async(&mut self) {
         if self.repo.is_none() && self.service.is_none() {

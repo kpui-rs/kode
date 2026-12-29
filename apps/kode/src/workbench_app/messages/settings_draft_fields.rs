@@ -171,6 +171,9 @@ pub(crate) fn reduce_field(state: &mut WorkbenchState, message: WorkbenchMsg) {
     if let Some((key, value)) = pair {
         state.shell.settings.open_dropdown = None;
         edit(&mut state.shell.settings, key, &value);
+        if key == "lsp.enabled" && value == "true" {
+            super::lsp_actions::trigger_catalog_probes_if_needed(state);
+        }
     }
 }
 

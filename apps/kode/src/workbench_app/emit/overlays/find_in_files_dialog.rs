@@ -442,7 +442,7 @@ fn emit_dialog_footer(
     writer.end();
 }
 
-fn format_dialog_footer_status(state: &FindInFilesDialogState<'_>) -> String {
+pub(super) fn format_dialog_footer_status(state: &FindInFilesDialogState<'_>) -> String {
     if state.view_state.refreshing || state.results_stale {
         let opacity = format!("{SEARCH_DIM_OPACITY:.2}");
         crate::workbench_app::i18n::tr_args(

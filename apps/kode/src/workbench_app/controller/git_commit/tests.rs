@@ -412,3 +412,51 @@ fn commit_runs_off_ui_thread_and_completes() {
         "HEAD must advance after the background commit completes"
     );
 }
+
+#[test]
+fn async_commit_refreshes_git_log_and_open_head_vs_index_diff() {
+    let repo = TempGitDir::new_repo();
+    let mut wb = open_workbench(&repo.root);
+    repo.write("app.txt", b"line1\nchanged-a\nchanged-b\n");
+    wb.stage_file_disk("app.txt")
+        .unwrap_or_else(|error| panic!("stage app.txt: {error}"));
+    wb.git_log_mut()
+        .open_diff_path("app.txt", kode_git::DiffCompareMode::HeadVsIndex)
+        .unwrap_or_else(|error| panic!("open diff: {error}"));
+    let before = wb
+        .git_log()
+        .diff_projection()
+        .unwrap_or_else(|| panic!("expected open diff projection"));
+    assert!(before.added_lines > 0 || before.removed_lines > 0);
+
+    let commit_msg = "feat: interactive commit check";
+    wb.begin_commit_async(commit_msg.to_owned(), false, CommitPushMode::CommitOnly)
+        .unwrap_or_else(|error| panic!("begin commit failed: {error}"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut done = false;
+    while std::time::Instant::now() < deadline {
+        if wb.poll_commit_completion().is_some() {
+            done = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(done, "background commit must complete within 10s");
+
+    let after_diff = wb
+        .git_log()
+        .diff_projection()
+        .unwrap_or_else(|| panic!("expected refreshed diff projection"));
+    assert_eq!(after_diff.added_lines, 0, "HEAD==Index after commit");
+    assert_eq!(after_diff.removed_lines, 0, "HEAD==Index after commit");
+
+    let _ = wb
+        .git_log_mut()
+        .drain_async_git_until_idle(std::time::Duration::from_secs(5));
+    let log_view = wb.git_log().git_log_projection();
+    assert!(
+        log_view.commits.iter().any(|c| c.subject == commit_msg),
+        "Git Log must include '{commit_msg}' after commit, got {:?}",
+        log_view.commits.iter().map(|c| &c.subject).collect::<Vec<_>>()
+    );
+}

@@ -200,8 +200,14 @@ common-find-title-find = Find in Files
 common-find-placeholder = Type search query...
 common-find-empty = No matches found
 common-find-no-selection = No match selected
-common-find-status-refreshing = { $count } matches (refreshing { $opacity })
-common-find-status-count = { $count } matches
+common-find-status-refreshing = { $count ->
+    [one] { $count } match (refreshing { $opacity })
+   *[other] { $count } matches (refreshing { $opacity })
+}
+common-find-status-count = { $count ->
+    [one] { $count } match
+   *[other] { $count } matches
+}
 common-find-open-dock = Open in Find Window
 common-find-open-tab = Open in Editor Tab
 common-find-replace-all = Replace All

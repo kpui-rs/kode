@@ -86,6 +86,7 @@ pub(crate) fn emit_lsp_page_default(
     .collect();
     let snapshot = LspManagerSnapshot {
         entries,
+        resolved_paths: Vec::new(),
         probing: false,
         active_install: None,
         last_message: None,
@@ -133,7 +134,7 @@ pub(crate) fn emit_live(
         if !settings.lsp_enabled || !lang_enabled {
             entry.state = LspInstallState::Disabled;
         } else if matches!(entry.state, LspInstallState::Disabled) {
-            entry.state = LspInstallState::Checking;
+            entry.state = LspManagerSnapshot::resolved_state_from(&snapshot.resolved_paths, entry.server_name);
         }
     }
     let mut language_toggles = Vec::with_capacity(kode_lsp::PRIMARY_LSP_SERVERS.len());

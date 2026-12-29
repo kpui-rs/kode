@@ -356,4 +356,57 @@ mod tests {
         assert!(tab_btn > 130.0, "must leave generous padding around button label: {tab_btn}");
         assert!(dock_btn + tab_btn + close_btn + 24.0 < 600.0);
     }
+
+    #[test]
+    fn footer_status_and_search_editor_header_pluralize_match_counts() {
+        use crate::search_panel::view_state::SearchPanelViewState;
+        use crate::workbench_app::emit::overlays::find_in_files_dialog::{
+            build_search_editor_snapshot, format_dialog_footer_status,
+        };
+        use kode_core::search::SearchHit;
+        use std::sync::Arc;
+
+        let _guard = crate::workbench_app::i18n::test_locale_guard();
+        let prev = crate::workbench_app::i18n::app_locale();
+        crate::workbench_app::i18n::set_app_locale(kode_core::i18n::LocaleId::EnUs);
+        let mk_hit = |line: u64| SearchHit {
+            path: "a.rs".to_owned(),
+            line,
+            column: 1,
+            matched_text: "alpha".to_owned(),
+            snippet: Arc::from("alpha"),
+            snippet_match_bytes: 0..5,
+        };
+        let view_state = SearchPanelViewState::default();
+        let footer = |hits: &[SearchHit], stale: bool| {
+            format_dialog_footer_status(&FindInFilesDialogState {
+                open: true,
+                replace_mode: false,
+                query: "alpha",
+                selected_index: 0,
+                hits,
+                view_state: &view_state,
+                requested_size: (760.0, 560.0),
+                regex_error: None,
+                results_stale: stale,
+                replace_enabled: false,
+                preview_context: None,
+            })
+        };
+        let (f0, f1, f2, f1s) = (
+            footer(&[], false),
+            footer(&[mk_hit(1)], false),
+            footer(&[mk_hit(1), mk_hit(2)], false),
+            footer(&[mk_hit(1)], true),
+        );
+        let (_, one_doc) = build_search_editor_snapshot("alpha", &[mk_hit(1)]);
+        let (_, two_doc) = build_search_editor_snapshot("alpha", &[mk_hit(1), mk_hit(2)]);
+        crate::workbench_app::i18n::set_app_locale(prev);
+        assert_eq!(f0, "0 matches");
+        assert_eq!(f1, "1 match");
+        assert_eq!(f2, "2 matches");
+        assert!(f1s.starts_with("1 match (refreshing "));
+        assert!(one_doc.starts_with("# Search: alpha (1 match)\n"));
+        assert!(two_doc.starts_with("# Search: alpha (2 matches)\n"));
+    }
 }

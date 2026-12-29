@@ -198,6 +198,86 @@ pub fn is_windows_batch_file(path: &Path) -> bool {
     })
 }
 
+/// Cached per-directory filename index built once per catalog probe to avoid `O(servers * dirs * exts)` stats.
+pub(crate) struct PathIndex {
+    dirs: Vec<(PathBuf, BTreeSet<String>)>,
+    #[cfg(windows)]
+    extensions: Vec<String>,
+}
+
+impl PathIndex {
+    /// Reads each unique existing directory in `path_var` once, preserving `PATH` and `PATHEXT` order.
+    pub(crate) fn build(path_var: Option<&OsStr>, pathext_var: Option<&OsStr>) -> Self {
+        let mut seen = BTreeSet::new();
+        let mut dirs = Vec::new();
+        if let Some(raw_paths) = path_var {
+            for dir in env::split_paths(raw_paths) {
+                let dedup_key = if cfg!(windows) {
+                    dir.to_string_lossy().to_ascii_lowercase()
+                } else {
+                    dir.to_string_lossy().into_owned()
+                };
+                if dedup_key.is_empty() || !seen.insert(dedup_key) {
+                    continue;
+                }
+                let Ok(read_dir) = std::fs::read_dir(&dir) else {
+                    continue;
+                };
+                let mut names = BTreeSet::new();
+                for entry in read_dir.flatten() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    let key = if cfg!(windows) {
+                        name.to_ascii_lowercase()
+                    } else {
+                        name
+                    };
+                    names.insert(key);
+                }
+                dirs.push((dir, names));
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = pathext_var;
+        Self {
+            dirs,
+            #[cfg(windows)]
+            extensions: windows_pathext_candidates(pathext_var),
+        }
+    }
+
+    /// Resolves `executable` using the pre-indexed directory entries while preserving exact precedence.
+    pub(crate) fn resolve(&self, executable: &str) -> Option<PathBuf> {
+        let candidate = Path::new(executable);
+        if candidate.is_absolute() || executable.contains(['/', '\\']) {
+            return existing_file(candidate);
+        }
+        let base_key = if cfg!(windows) {
+            executable.to_ascii_lowercase()
+        } else {
+            executable.to_owned()
+        };
+        for (dir, names) in &self.dirs {
+            if names.contains(&base_key)
+                && let Some(found) = existing_file(&dir.join(executable))
+            {
+                return Some(found);
+            }
+            #[cfg(windows)]
+            if candidate.extension().is_none() {
+                for ext in &self.extensions {
+                    let cand_key = format!("{base_key}{ext}");
+                    if names.contains(&cand_key)
+                        && let Some(found) = existing_file(&dir.join(format!("{executable}{ext}")))
+                    {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
 /// Resolves an explicit path or bare executable name against `path_var` and `pathext_var`.
 pub(crate) fn resolve_executable(
     executable: &str,
