@@ -330,7 +330,7 @@ impl LspIntegration {
         })?;
         self.active_stamp = Some(stamp);
         if let Some(path) = buffer.metadata().path() {
-            let display = path.to_string_lossy().replace('\\', "/");
+            let display = kode_core::format_display_path(path).replace('\\', "/");
             let uri = canonical_file_uri(&display);
             if let Some(doc) = self.tracked.get_mut(&document_id) {
                 doc.stamp = stamp;
@@ -373,7 +373,7 @@ impl LspIntegration {
             self.sync_coalescer.clear();
             return Ok(());
         };
-        let display = path.to_string_lossy().replace('\\', "/");
+        let display = kode_core::format_display_path(path).replace('\\', "/");
         let uri = canonical_file_uri(&display);
         let source = if buffer.len() <= 256 * 1024 {
             read_buffer_text(buffer).unwrap_or_default()

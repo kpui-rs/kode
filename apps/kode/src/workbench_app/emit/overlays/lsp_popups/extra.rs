@@ -290,8 +290,9 @@ pub(crate) fn format_rename_preview_path(
     max_chars: usize,
 ) -> String {
     let norm = |s: &str| {
-        s.replace('\\', "/")
-            .trim_start_matches("//?/")
+        let stripped = kode_core::strip_verbatim_prefix(s);
+        stripped
+            .replace('\\', "/")
             .trim_start_matches("//./")
             .trim_end_matches('/')
             .to_owned()

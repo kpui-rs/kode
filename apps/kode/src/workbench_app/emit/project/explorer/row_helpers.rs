@@ -125,33 +125,8 @@ pub(super) fn root_row_display_path_parts(
     } else {
         row_path
     };
-    let cleaned = strip_windows_verbatim_prefix(raw);
-    (!cleaned.is_empty()).then_some(cleaned)
-}
-
-/// Removes `\\?\` / `//?/` verbatim prefixes from a display-only workspace path.
-pub(super) fn strip_windows_verbatim_prefix(path: &str) -> String {
-    if let Some(rest) = strip_ascii_prefix(path, r"\\?\UNC\") {
-        return format!(r"\\{rest}");
-    }
-    if let Some(rest) = strip_ascii_prefix(path, "//?/UNC/") {
-        return format!("//{rest}");
-    }
-    if let Some(rest) = path.strip_prefix(r"\\?\") {
-        return rest.to_owned();
-    }
-    if let Some(rest) = path.strip_prefix("//?/") {
-        return rest.to_owned();
-    }
-    path.to_owned()
-}
-
-/// Matches an ASCII path prefix without treating UNC casing as significant.
-fn strip_ascii_prefix<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
-    let head = path.get(..prefix.len())?;
-    head.eq_ignore_ascii_case(prefix)
-        .then(|| path.get(prefix.len()..))
-        .flatten()
+    let cleaned = kode_core::strip_verbatim_prefix(raw);
+    (!cleaned.is_empty()).then(|| cleaned.into_owned())
 }
 
 /// Emits a file Git badge or Winc's centered `6x6` filled circle for dirty directories.

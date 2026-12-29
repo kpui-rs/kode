@@ -94,7 +94,7 @@ impl KodeWorkbench {
         {
             Some(existing) => existing,
             None => {
-                let display = path.to_string_lossy().replace('\\', "/");
+                let display = kode_core::format_display_path(&path).replace('\\', "/");
                 let opened = self
                     .registry
                     .open_file(&path, display)

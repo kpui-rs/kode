@@ -202,7 +202,17 @@ fn assert_regular_tab_menu(session: &mut crate::fixture::WorkbenchSession<TabTes
     let mut direct_state = crate::workbench_app::messages::WorkbenchState::new(std::rc::Rc::clone(&session.controller), WindowId::INVALID);
     direct_state.shell.w6.tab_menu.open_at(kode_core::services::ViewId::new(view_a), crate::workbench_app::controller::split_groups::EditorGroupId::Primary, "a.rs", Some((180.0, 60.0)));
     crate::workbench_app::messages::search_quick_open::reduce_tab_context_action(&mut direct_state, TabContextMenuAction::CopyPath).unwrap_or_else(|e| panic!("{e}"));
-    assert!(direct_state.pending_commands.iter().any(|cmd| matches!(cmd, PlatformCommand::SetClipboardText { text } if text.ends_with("a.rs"))));
+    assert!(direct_state.pending_commands.iter().any(|cmd| matches!(cmd, PlatformCommand::SetClipboardText { text } if text.ends_with("a.rs") && !text.starts_with(r"\\?\") && !text.starts_with("//?/"))));
+    direct_state.pending_commands.clear();
+    direct_state.shell.w6.tab_menu.open_at(kode_core::services::ViewId::new(view_a), crate::workbench_app::controller::split_groups::EditorGroupId::Primary, r"\\?\C:\foo\bar.rs", Some((180.0, 60.0)));
+    crate::workbench_app::messages::search_quick_open::reduce_tab_context_action(&mut direct_state, TabContextMenuAction::CopyPath).unwrap_or_else(|e| panic!("{e}"));
+    assert!(direct_state.pending_commands.iter().any(|cmd| matches!(cmd, PlatformCommand::SetClipboardText { text } if text == r"C:\foo\bar.rs")));
+    direct_state.pending_commands.clear();
+    let ws_root = session.controller.borrow().workspace_root_str();
+    let abs_a = format!(r"{ws_root}\a.rs");
+    direct_state.shell.w6.tab_menu.open_at(kode_core::services::ViewId::new(view_a), crate::workbench_app::controller::split_groups::EditorGroupId::Primary, &abs_a, Some((180.0, 60.0)));
+    crate::workbench_app::messages::search_quick_open::reduce_tab_context_action(&mut direct_state, TabContextMenuAction::CopyRelativePath).unwrap_or_else(|e| panic!("{e}"));
+    assert!(direct_state.pending_commands.iter().any(|cmd| matches!(cmd, PlatformCommand::SetClipboardText { text } if text == "a.rs")));
     session.dispatch_message(WorkbenchMsg::CloseOverlays).unwrap_or_else(|e| panic!("{e}"));
 }
 

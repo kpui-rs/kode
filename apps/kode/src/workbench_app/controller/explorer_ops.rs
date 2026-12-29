@@ -279,19 +279,18 @@ impl ExplorerOpsController {
                     .resolve_absolute_path(&target.path, expected_gen)?;
                 self.state.close_context_menu();
                 Ok(ExplorerMenuDispatch::CopyClipboardText(
-                    abs.to_string_lossy().into_owned(),
+                    kode_core::format_display_path(&abs),
                 ))
             }
             ExplorerMenuAction::CopyRelativePath => {
+                let rel = resolve_display_rel_path(self.state.workspace_root(), &target.path);
                 self.state.close_context_menu();
-                Ok(ExplorerMenuDispatch::CopyClipboardText(target.path))
+                Ok(ExplorerMenuDispatch::CopyClipboardText(rel))
             }
             ExplorerMenuAction::CopyAsPrompt => {
+                let rel = resolve_display_rel_path(self.state.workspace_root(), &target.path);
                 self.state.close_context_menu();
-                Ok(ExplorerMenuDispatch::CopyClipboardText(format!(
-                    "`{}`",
-                    target.path
-                )))
+                Ok(ExplorerMenuDispatch::CopyClipboardText(format!("`{rel}`")))
             }
             ExplorerMenuAction::OpenInTerminal => {
                 let abs = self.state.resolve_absolute_path(&base_dir, expected_gen)?;
@@ -325,13 +324,52 @@ impl ExplorerOpsController {
     }
 }
 
-/// Builds a platform reveal command for an existing filesystem path.
+/// Builds a platform reveal command for an existing filesystem path without verbatim prefixes.
 #[must_use]
 pub(crate) fn build_reveal_command(window: WindowId, path: &Path) -> PlatformCommand {
     PlatformCommand::RevealInFileManager {
         window,
-        path: path.to_string_lossy().into_owned(),
+        path: kode_core::format_display_path(path),
     }
+}
+
+/// Resolves a clipboard-safe absolute display path without Windows verbatim prefixes.
+///
+/// Strips `\\?\` / `//?/` first so absolute Windows paths stay clean even on non-Windows hosts
+/// running unit tests, and joins relative paths against the cleaned workspace root.
+#[must_use]
+pub(crate) fn resolve_display_abs_path(workspace_root: &Path, raw: &str) -> String {
+    let cleaned = kode_core::strip_verbatim_prefix(raw);
+    if is_absolute_display_path(&cleaned) || workspace_root.as_os_str().is_empty() {
+        return cleaned.into_owned();
+    }
+    let clean_root = kode_core::format_display_path(workspace_root);
+    kode_core::format_display_path(&Path::new(&clean_root).join(cleaned.as_ref()))
+}
+
+/// Resolves a clipboard-safe relative display path against `workspace_root`.
+///
+/// Falls back to the verbatim-stripped spelling when `raw` lies outside `workspace_root` or is
+/// already relative.
+#[must_use]
+pub(crate) fn resolve_display_rel_path(workspace_root: &Path, raw: &str) -> String {
+    if let Some(rel) = kode_core::format_relative_display_path(workspace_root, Path::new(raw))
+        && !rel.is_empty()
+    {
+        return rel;
+    }
+    kode_core::strip_verbatim_prefix(raw).into_owned()
+}
+
+/// Reports whether a verbatim-stripped path spelling is absolute on Windows or POSIX.
+fn is_absolute_display_path(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    path.starts_with('/')
+        || path.starts_with(r"\\")
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/'))
 }
 
 /// Returns `path` itself when it is a directory, or its parent directory when it is a file.
@@ -397,3 +435,7 @@ impl super::KodeWorkbench {
         self.explorer_projected_rows("").iter().any(|r| r.path == path && r.has_children && !r.expanded)
     }
 }
+
+#[cfg(test)]
+#[path = "explorer_ops/path_hygiene_tests.rs"]
+mod path_hygiene_tests;

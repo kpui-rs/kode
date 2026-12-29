@@ -4,8 +4,6 @@
 //! Shared display-path normalization, live LSP master status derivation, and aligned column
 //! metrics for Settings -> Language Servers and Editor -> Formatting.
 
-use std::path::Path;
-
 use kode_lsp::LspInstallState;
 use kpui::kit::{StatusBadge, StatusBadgeTone};
 use kpui::prelude::{NodeKey, SlotWriter, StyleId};
@@ -21,29 +19,7 @@ pub(crate) const SWITCH_COL_WIDTH_PX: f32 = 36.0;
 /// Fixed column width accommodating action buttons (`Install`, `Restart`, `Cancel`, `Bundled`).
 pub(crate) const ACTION_COL_WIDTH_PX: f32 = 96.0;
 
-/// Strips Windows extended-length verbatim path prefixes for clean UI display.
-///
-/// Maps `\\?\UNC\server\share\...` (and `//?/UNC/...`) to `\\server\share\...` and removes
-/// leading `\\?\` / `//?/` from local drive paths while leaving standard paths untouched.
-#[must_use]
-pub(crate) fn format_display_path(path: &Path) -> String {
-    strip_verbatim_prefix(&path.to_string_lossy())
-}
-
-/// String-level verbatim prefix stripper reused by unit tests and path renderers.
-#[must_use]
-pub(crate) fn strip_verbatim_prefix(raw: &str) -> String {
-    if let Some(rest) = raw
-        .strip_prefix(r"\\?\UNC\")
-        .or_else(|| raw.strip_prefix("//?/UNC/"))
-    {
-        return format!(r"\\{rest}");
-    }
-    raw.strip_prefix(r"\\?\")
-        .or_else(|| raw.strip_prefix("//?/"))
-        .unwrap_or(raw)
-        .to_owned()
-}
+pub(crate) use kode_core::format_display_path;
 
 /// Computes the live master LSP status label from toggle state and current catalog probe states.
 ///
@@ -142,8 +118,9 @@ pub(crate) fn emit_header_col(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kode_core::strip_verbatim_prefix;
     use kode_lsp::LspCatalogEntry;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     fn entry_with_state(server_name: &'static str, state: LspInstallState) -> LspCatalogEntry {
         LspCatalogEntry {

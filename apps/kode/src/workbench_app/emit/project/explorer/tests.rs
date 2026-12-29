@@ -33,7 +33,7 @@ fn explorer_root_rows_show_cleaned_workspace_path_only_at_depth_zero() {
         Some("C:/kong/kode".to_owned())
     );
     assert_eq!(root_row_display_path_parts(1, "src", r"C:\kong\kode"), None);
-    assert!(!strip_windows_verbatim_prefix(r"\\?\C:\kong\kode").contains(r"\\?\"));
+    assert!(!kode_core::strip_verbatim_prefix(r"\\?\C:\kong\kode").contains(r"\\?\"));
 }
 
 #[test]

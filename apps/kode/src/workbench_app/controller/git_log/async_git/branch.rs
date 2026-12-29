@@ -222,7 +222,7 @@ impl GitLogController {
             active.kind.label(),
             active.target,
             active.stage,
-            active.repo_root.display()
+            kode_core::format_display_path(&active.repo_root)
         ))
     }
 

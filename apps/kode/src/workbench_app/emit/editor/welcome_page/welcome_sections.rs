@@ -131,7 +131,7 @@ pub(super) fn apply_fixed_box(writer: &mut SlotWriter, width: f32, height: f32) 
 
 /// Formats the parent directory of a recent workspace path, stripping Windows verbatim prefixes.
 pub(super) fn format_recent_parent_dir(raw: &str) -> String {
-    let stripped = strip_verbatim_prefix(raw);
+    let stripped = kode_core::strip_verbatim_prefix(raw);
     let trimmed = stripped.trim_end_matches(['\\', '/']);
     let parent = trimmed
         .rsplit_once(['\\', '/'])
@@ -147,20 +147,6 @@ pub(super) fn format_recent_parent_dir(raw: &str) -> String {
     }
     let tail: String = chars[chars.len() - (MAX_PATH_CHARS - 1)..].iter().collect();
     format!("…{tail}")
-}
-
-/// Strips Windows extended-length verbatim path prefixes for clean display.
-fn strip_verbatim_prefix(path: &str) -> String {
-    if let Some(rest) = path
-        .strip_prefix(r"\\?\UNC\")
-        .or_else(|| path.strip_prefix("//?/UNC/"))
-    {
-        return format!(r"\\{rest}");
-    }
-    path.strip_prefix(r"\\?\")
-        .or_else(|| path.strip_prefix("//?/"))
-        .unwrap_or(path)
-        .to_owned()
 }
 
 /// Char-safely truncates a display label so CJK names never split a UTF-8 sequence.

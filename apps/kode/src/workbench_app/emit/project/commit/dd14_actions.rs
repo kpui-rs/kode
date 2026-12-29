@@ -79,7 +79,7 @@ pub(super) fn confirm_discard_file(state: &mut WorkbenchState, path_id: u64) -> 
             &[("path", ArgValue::Str(&record.path))],
         )
     } else {
-        let backup = record.backup_path.display().to_string();
+        let backup = kode_core::format_display_path(&record.backup_path);
         tr_args(
             "git-discard-restored-backup",
             &[

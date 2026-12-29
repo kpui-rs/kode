@@ -62,6 +62,18 @@ fn record_open_dedupes_promotes_and_enforces_cap() {
 }
 
 #[test]
+fn record_open_strips_windows_verbatim_prefixes() {
+    let mut recent = RecentWorkspaces::new();
+    recent.record_open(r"\\?\C:\work\verbatim_repo\", 1001);
+    assert_eq!(recent.entries()[0].path, "C:/work/verbatim_repo");
+    recent.record_open(r"\\?\UNC\srv\share\unc_repo", 1002);
+    assert_eq!(recent.entries()[0].path, "//srv/share/unc_repo");
+    assert!(recent.remove(r"\\?\UNC\srv\share\unc_repo"));
+    assert!(recent.remove(r"\\?\C:\work\verbatim_repo"));
+    assert!(recent.is_empty());
+}
+
+#[test]
 fn canonical_key_folds_case_when_requested() {
     assert_eq!(
         canonical_key_with_case("C:/Work/MyApp", true),

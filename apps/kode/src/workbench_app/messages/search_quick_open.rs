@@ -384,22 +384,17 @@ pub(crate) fn reduce_tab_context_action(
         }),
         TabContextMenuAction::CopyPath => {
             if !menu.target_path.is_empty() {
-                state
-                    .pending_commands
-                    .push(PlatformCommand::SetClipboardText {
-                        text: menu.target_path,
-                    });
+                let root = state.controller.try_borrow().ok().map(|c| c.workspace_root_str()).unwrap_or_default();
+                let text = crate::workbench_app::controller::explorer_ops::resolve_display_abs_path(std::path::Path::new(&root), &menu.target_path);
+                state.pending_commands.push(PlatformCommand::SetClipboardText { text });
             }
             Ok(())
         }
         TabContextMenuAction::RevealInExplorer => {
             if !menu.target_path.is_empty() && state.window_id.is_defined() {
-                state
-                    .pending_commands
-                    .push(PlatformCommand::RevealInFileManager {
-                        window: state.window_id,
-                        path: menu.target_path,
-                    });
+                let root = state.controller.try_borrow().ok().map(|c| c.workspace_root_str()).unwrap_or_default();
+                let path = crate::workbench_app::controller::explorer_ops::resolve_display_abs_path(std::path::Path::new(&root), &menu.target_path);
+                state.pending_commands.push(PlatformCommand::RevealInFileManager { window: state.window_id, path });
             }
             Ok(())
         }
@@ -445,11 +440,9 @@ pub(crate) fn reduce_tab_context_action(
         }
         TabContextMenuAction::CopyRelativePath => {
             if !menu.target_path.is_empty() {
-                state
-                    .pending_commands
-                    .push(PlatformCommand::SetClipboardText {
-                        text: menu.target_path,
-                    });
+                let root = state.controller.try_borrow().ok().map(|c| c.workspace_root_str()).unwrap_or_default();
+                let text = crate::workbench_app::controller::explorer_ops::resolve_display_rel_path(std::path::Path::new(&root), &menu.target_path);
+                state.pending_commands.push(PlatformCommand::SetClipboardText { text });
             }
             Ok(())
         }

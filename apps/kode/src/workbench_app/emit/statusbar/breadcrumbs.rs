@@ -44,7 +44,8 @@ pub(crate) fn parse_breadcrumb_segments(
     raw: &str,
     symbols: &[BreadcrumbSegment],
 ) -> Vec<BreadcrumbSegment> {
-    let parts: Vec<&str> = raw
+    let cleaned = kode_core::strip_verbatim_prefix(raw);
+    let parts: Vec<&str> = cleaned
         .split(['/', '\\'])
         .flat_map(|seg| seg.split(" > "))
         .flat_map(|seg| seg.split(" › "))

@@ -33,9 +33,7 @@ use self::row_helpers::{
     root_row_display_path,
 };
 #[cfg(test)]
-use self::row_helpers::{
-    is_dimmed_filename, root_row_display_path_parts, strip_windows_verbatim_prefix,
-};
+use self::row_helpers::{is_dimmed_filename, root_row_display_path_parts};
 
 /// Returns the uniform square pixel box for every Explorer folder and file icon.
 ///
