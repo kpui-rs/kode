@@ -1,4 +1,4 @@
-# @author kongweiguang
+﻿# @author kongweiguang
 # Wave 11 live workflows probe.
 # Verifies real desktop daily-driver workflows inside an isolated %TEMP% Cargo+Git
 # fixture and isolated --user-data-dir / KODE_RECOVERY_ROOT:
@@ -447,8 +447,13 @@ try {
                             param($e) $null -ne (Find-Uia -Elements $e -Type '*' -Pattern '^Checkout$|^Checkout Branch$')
                         }
                         $chkItem = $elsSub | Where-Object {
-                            -not $_.Rect.IsEmpty -and $_.Type -in @('MenuItem', 'ListItem', 'Button') -and $_.Name -match '^Checkout$|^Checkout Branch$'
+                            -not $_.Rect.IsEmpty -and $_.Type -eq 'MenuItem' -and $_.Name -match '^Checkout$|^Checkout Branch$'
                         } | Select-Object -First 1
+                        if ($null -eq $chkItem) {
+                            $chkItem = $elsSub | Where-Object {
+                                -not $_.Rect.IsEmpty -and $_.Type -in @('ListItem', 'Button') -and $_.Name -match '^Checkout$|^Checkout Branch$'
+                            } | Select-Object -First 1
+                        }
                         if ($null -ne $chkItem) {
                             Click-Element -Hwnd $hwnd -El $chkItem -SettleMs 850
                         } else {
@@ -539,8 +544,17 @@ try {
     [void](Save-Shot -Hwnd $hwnd -FileName 'w11-goto-line-fold.png' -WaitMs 240)
     Add-Check -Name 'w11-goto-line-18' -Passed $gotoOk -Detail "ln18Found=$gotoOk status='$($lnBtn.Name)'"
 
-    # Also open two_hunks.rs so 2 files are open for session persistence check
+    # Ensure both main.rs and two_hunks.rs are open as real editor tabs (not only Diff · two_hunks.rs)
     Open-SrcFile -Hwnd $hwnd -FileName 'two_hunks.rs'
+    [void](Wait-Uia -Hwnd $hwnd -TimeoutMs 3000 -Description 'Editor tab two_hunks.rs (non-Diff)' -Predicate {
+        param($e) $null -ne ($e | Where-Object { $_.Type -eq 'TabItem' -and $_.Name -eq 'two_hunks.rs' } | Select-Object -First 1)
+    })
+    $elsTabs = @(Get-UiaElements -Hwnd $hwnd)
+    $edTabHunk = $elsTabs | Where-Object { $_.Type -eq 'TabItem' -and $_.Name -eq 'two_hunks.rs' } | Select-Object -First 1
+    if ($null -eq $edTabHunk) {
+        $thExplorer = $elsTabs | Where-Object { $_.Type -eq 'TreeItem' -and $_.Name -match '^two_hunks\.rs(\s.*)?$' } | Select-Object -First 1
+        if ($null -ne $thExplorer) { Click-Element -Hwnd $hwnd -El $thExplorer -Button 'double' -SettleMs 420 }
+    }
 
     # 4. 125% & 150% UI Zoom + Claude Light + session persistence setup
     Write-Host '=== 4. UI Zoom 125% & 150% ==='
