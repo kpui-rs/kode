@@ -13,6 +13,141 @@ use super::{
     TAB_DETACH_OUTSIDE_WINDOW_PX, TAB_DRAG_DETACH_VERTICAL_PX, TAB_DRAG_REORDER_THRESHOLD_PX,
     TAB_EDGE_FADE_PX, TAB_MAX_WIDTH_PX, TAB_MIN_WIDTH_PX, TAB_REORDER_SLIDE_MS, TabMeta,
 };
+use kpui::dock::SplitAxis;
+use kpui::types::{Point, Px, Rect};
+
+/// Resolved action emitted when the user releases an active tab drag gesture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TabDragOutcome {
+    Cancel,
+    ReorderSamePane {
+        pane_id: u32,
+        from: usize,
+        to: usize,
+    },
+    MoveToPane {
+        source_pane: u32,
+        source_index: usize,
+        target_pane: u32,
+        insert_at: Option<usize>,
+    },
+    SplitEdge {
+        source_pane: u32,
+        source_index: usize,
+        target_pane: u32,
+        axis: SplitAxis,
+        before: bool,
+    },
+}
+
+/// Geometry descriptor for one candidate drop pane during tab dragging.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct DragPaneCandidate {
+    pub(crate) pane_id: u32,
+    pub(crate) rect: Rect<Px>,
+    pub(crate) tabbar_bottom_y: f32,
+    pub(crate) tab_count: usize,
+    pub(crate) insert_at: usize,
+}
+
+impl TabDragReorderState {
+    /// Starts a tab drag gesture inside `source_index` at `(origin_x, origin_y)`.
+    #[must_use]
+    pub(crate) const fn begin(
+        source_index: usize,
+        origin_x: f32,
+        origin_y: f32,
+        started_ms: u64,
+    ) -> Self {
+        Self {
+            source_index,
+            target_index: source_index,
+            origin_x,
+            origin_y,
+            pointer_x: origin_x,
+            pointer_y: origin_y,
+            active: false,
+            detach_to_split: false,
+            detach_to_window: false,
+            slide_started_ms: started_ms,
+        }
+    }
+
+    /// Classifies a drag release across candidate panes (same-pane reorder, cross-pane move,
+    /// or 10% edge drop-zone auto-split).
+    #[must_use]
+    pub(crate) fn resolve_drop(
+        &self,
+        source_pane: u32,
+        source_tab_count: usize,
+        candidates: &[DragPaneCandidate],
+    ) -> TabDragOutcome {
+        if !self.active {
+            return TabDragOutcome::Cancel;
+        }
+        let pt = Point::new(Px(self.pointer_x), Px(self.pointer_y));
+        for cand in candidates {
+            let Some(target) = super::dock_panes::resolve_pane_drop_target(
+                cand.pane_id,
+                cand.rect,
+                cand.tabbar_bottom_y,
+                pt,
+                source_pane,
+                source_tab_count,
+                cand.insert_at,
+            ) else {
+                continue;
+            };
+            return match target {
+                super::dock_panes::TabDropTarget::IntoTabBar { pane_id, insert_at } => {
+                    if pane_id == source_pane {
+                        TabDragOutcome::ReorderSamePane {
+                            pane_id,
+                            from: self.source_index,
+                            to: insert_at,
+                        }
+                    } else {
+                        TabDragOutcome::MoveToPane {
+                            source_pane,
+                            source_index: self.source_index,
+                            target_pane: pane_id,
+                            insert_at: Some(insert_at),
+                        }
+                    }
+                }
+                super::dock_panes::TabDropTarget::IntoPane { pane_id } => {
+                    TabDragOutcome::MoveToPane {
+                        source_pane,
+                        source_index: self.source_index,
+                        target_pane: pane_id,
+                        insert_at: None,
+                    }
+                }
+                super::dock_panes::TabDropTarget::Split {
+                    pane_id,
+                    axis,
+                    before,
+                    ..
+                } => TabDragOutcome::SplitEdge {
+                    source_pane,
+                    source_index: self.source_index,
+                    target_pane: pane_id,
+                    axis,
+                    before,
+                },
+            };
+        }
+        if self.target_index != self.source_index {
+            TabDragOutcome::ReorderSamePane {
+                pane_id: source_pane,
+                from: self.source_index,
+                to: self.target_index,
+            }
+        } else {
+            TabDragOutcome::Cancel
+        }
+    }
+}
 
 /// Drag state enforcing `4px` reorder threshold, `18px` vertical detach buffer, and `150ms` slide.
 #[derive(Clone, Copy, Debug, PartialEq)]
