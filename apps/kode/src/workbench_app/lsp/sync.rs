@@ -4,6 +4,7 @@
 //! Six-way diagnostics fan-out, `100ms` `didChange` coalescer, and bounded `Format on Save` helper.
 
 mod flush;
+pub(crate) mod incremental;
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -164,7 +165,6 @@ pub(super) fn build_diagnostics_fanout(
             continue;
         };
         let is_active = Some(*doc_id) == active_id;
-        let label = doc.path.rsplit('/').next().unwrap_or(&doc.path).to_string();
         for diag in diags {
             let sev = DiagnosticSeverityKind::from_lsp(diag.severity());
             match sev {
@@ -196,7 +196,7 @@ pub(super) fn build_diagnostics_fanout(
             }
             if out.problem_items.len() < 128 {
                 out.problem_items.push(ProblemItemView {
-                    path: label.clone(),
+                    path: doc.path.clone(),
                     line,
                     column: diag.range().start().character() as u64 + 1,
                     is_error: sev == DiagnosticSeverityKind::Error,
@@ -272,10 +272,9 @@ pub(super) fn problem_items(
         let Some((_, diagnostics, _)) = store.snapshot(*doc_id, doc.stamp) else {
             continue;
         };
-        let label = doc.path.rsplit('/').next().unwrap_or(&doc.path).to_string();
         for diag in diagnostics.into_iter().take(64) {
             items.push(ProblemItemView {
-                path: label.clone(),
+                path: doc.path.clone(),
                 line: diag.range().start().line() as u64 + 1,
                 column: diag.range().start().character() as u64 + 1,
                 is_error: diag.severity() == Some(1),
@@ -347,6 +346,7 @@ impl LspIntegration {
                         path: display,
                         version: buffer.revision().raw(),
                         source: String::new(),
+                        last_synced_source: String::new(),
                         opened_on_server: false,
                     },
                 );
@@ -384,7 +384,12 @@ impl LspIntegration {
             .tracked
             .get(&document_id)
             .is_some_and(|doc| doc.opened_on_server);
+        let prev_synced = self
+            .tracked
+            .get(&document_id)
+            .map(|doc| doc.last_synced_source.clone());
         let mut opened_on_server = was_open;
+        let mut last_synced_source = prev_synced.clone().unwrap_or_default();
         if self.initialized
             && !source.is_empty()
             && self.session.sync_kind() != kode_lsp::TextDocumentSyncKind::None
@@ -398,14 +403,17 @@ impl LspIntegration {
                 };
                 if self.session.did_open(stamp, params).is_ok() {
                     opened_on_server = true;
+                    last_synced_source.clone_from(&source);
                 }
-            } else {
-                let params = kode_lsp::DidChangeParams {
-                    uri: uri.clone(),
-                    version: buffer.revision().raw(),
-                    text: source.clone(),
-                };
-                let _ = self.session.did_change(stamp, params);
+            } else if incremental::send_did_change_for_sync_kind(
+                &self.session,
+                stamp,
+                uri.clone(),
+                buffer.revision().raw(),
+                prev_synced.as_deref(),
+                &source,
+            ) {
+                last_synced_source.clone_from(&source);
             }
         }
         self.tracked.insert(
@@ -416,6 +424,7 @@ impl LspIntegration {
                 path: display,
                 version: buffer.revision().raw(),
                 source,
+                last_synced_source,
                 opened_on_server,
             },
         );

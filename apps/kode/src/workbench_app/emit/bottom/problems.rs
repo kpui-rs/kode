@@ -1,7 +1,8 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Problems bottom-dock panel (`Alt+6`) with Current File/Workspace scope, severity & text filters, and Quick Fix.
+//! Problems bottom-dock panel (`Alt+6`) with Current File/Workspace scope, severity & text filters,
+//! subdirectory-safe jump paths, and per-row Quick Fix button.
 
 use std::collections::BTreeMap;
 
@@ -42,7 +43,7 @@ impl ProblemsPanelState {
         }
     }
 
-    /// Filters and groups diagnostic rows by file path.
+    /// Filters and groups diagnostic rows by full normalized relative file path.
     #[must_use]
     pub(crate) fn group_items<'a>(
         &self,
@@ -69,6 +70,35 @@ impl ProblemsPanelState {
     }
 }
 
+/// Splits a file path into `(basename, optional_parent_dir)` for crisp header display.
+#[must_use]
+pub(crate) fn split_display_path<'a>(full_path: &'a str, workspace_root: &str) -> (&'a str, String) {
+    let norm_root = workspace_root
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_owned();
+    let normalized = full_path.replace('\\', "/");
+    let rel = if !norm_root.is_empty() {
+        let prefix = format!("{norm_root}/");
+        if normalized.len() >= prefix.len()
+            && normalized.is_char_boundary(prefix.len())
+            && normalized[..prefix.len()].eq_ignore_ascii_case(&prefix)
+        {
+            normalized[prefix.len()..].to_owned()
+        } else {
+            normalized
+        }
+    } else {
+        normalized
+    };
+    if let Some((dir, _base)) = rel.rsplit_once('/') {
+        let base_slice = full_path.rsplit(['/', '\\']).next().unwrap_or(full_path);
+        (base_slice, dir.to_owned())
+    } else {
+        (full_path, String::new())
+    }
+}
+
 /// Emits grouped Problems rows cleanly inside the parent bottom-dock body (no duplicate header).
 pub(crate) fn emit_problems_panel(
     writer: &mut SlotWriter,
@@ -91,8 +121,15 @@ pub(crate) fn emit_problems_panel(
     for (file_path, file_items) in grouped {
         let group_node = root.child(100 + row_idx);
         row_idx += 1;
-        let header = format!("{file_path} ({})", file_items.len());
-        writer.text_styled(group_node, context.styles.text.body, &header);
+        let (basename, dir) = split_display_path(file_path, context.workspace_root);
+        let count_label = format!("{basename} ({})", file_items.len());
+        writer.container(group_node, context.styles.shell.frame.fit_row, |writer| {
+            writer.text_styled(group_node.child(1), context.styles.text.body, &count_label);
+            if !dir.is_empty() {
+                let dir_label = format!("  {dir}");
+                writer.text_styled(group_node.child(2), context.styles.text.dim, &dir_label);
+            }
+        });
         for item in file_items {
             emit_problem_row(
                 writer,
@@ -120,12 +157,14 @@ fn emit_problem_row(
     };
     let single_line = collapse_diagnostic_message(&item.message);
     let line_text = format!(":{}:{}  {single_line}", item.line, item.column);
-    writer.begin_container(node, context.styles.shell.dock.tree_row);
-    writer.on_click(context.routes.open_location.bind(context.intern_location(
+    // Keep the full relative/normalized path for navigation so subdirectory files jump accurately.
+    let jump_action = context.routes.open_location.bind(context.intern_location(
         &item.path,
         item.line,
         item.column,
-    )));
+    ));
+    writer.begin_container(node, context.styles.shell.dock.tree_row);
+    writer.on_click(jump_action);
     writer.a11y(SemanticRole::ListItem, &line_text);
     writer.text_styled(
         node.child(1),
@@ -165,12 +204,19 @@ fn collapse_diagnostic_message(raw: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::collapse_diagnostic_message;
+    use super::{collapse_diagnostic_message, split_display_path};
 
     #[test]
     fn collapses_multiline_diagnostic_message_onto_single_line() {
         let flat = collapse_diagnostic_message("mismatched types\n  expected `i32`, found `&str`");
         assert_eq!(flat, "mismatched types expected `i32`, found `&str`");
         assert!(!flat.contains('\n'));
+    }
+
+    #[test]
+    fn splits_subdirectory_path_into_basename_and_dimmed_dir() {
+        let (base, dir) = split_display_path("C:/repo/src/sub/demo.rs", "C:/repo");
+        assert_eq!(base, "demo.rs");
+        assert_eq!(dir, "src/sub");
     }
 }

@@ -9,7 +9,7 @@
 use std::collections::BTreeSet;
 
 use kode_lsp::{
-    CompletionEditItem, CompletionPopupState, CompletionSuppressed, InlayHintItem,
+    CompletionEditItem, CompletionPopupState, CompletionSuppressed, InlayHintItem, LspCommand,
     LspDocumentSymbol, completion_fuzzy_score, hints_for_line,
 };
 
@@ -17,12 +17,21 @@ use crate::workbench_app::lsp::real_ops::{
     CodeActionEntry, PendingRenamePlan, WorkspaceSymbolEntry,
 };
 
-/// Quick-Fix / Code Actions popover state (`Ctrl+.`).
+/// Quick-Fix / Code Actions popover state (`Ctrl+.` / `Alt+Enter`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CodeActionsPopupState {
     pub(crate) open: bool,
     pub(crate) selected: usize,
     pub(crate) items: Vec<CodeActionEntry>,
+    commands: Vec<Option<LspCommand>>,
+}
+
+impl CodeActionsPopupState {
+    /// Returns the optional `workspace/executeCommand` payload associated with row `index`.
+    #[must_use]
+    pub(crate) fn command_for(&self, index: usize) -> Option<&LspCommand> {
+        self.commands.get(index).and_then(Option::as_ref)
+    }
 }
 
 /// Workspace Symbols picker state (`Ctrl+T`).
@@ -122,10 +131,25 @@ impl LspIntelligenceCache {
     }
 
     /// Opens the Code Actions popover with decoded entries.
+    #[cfg(test)]
     pub(crate) fn open_code_actions(&mut self, items: Vec<CodeActionEntry>) {
+        let len = items.len();
         self.code_actions.open = !items.is_empty();
         self.code_actions.selected = 0;
         self.code_actions.items = items;
+        self.code_actions.commands = vec![None; len];
+    }
+
+    /// Opens the Code Actions popover retaining parallel `workspace/executeCommand` payloads.
+    pub(crate) fn open_code_actions_with_commands(
+        &mut self,
+        items: Vec<CodeActionEntry>,
+        commands: Vec<Option<LspCommand>>,
+    ) {
+        self.code_actions.open = !items.is_empty();
+        self.code_actions.selected = 0;
+        self.code_actions.items = items;
+        self.code_actions.commands = commands;
     }
 
     /// Opens the Workspace Symbols picker pre-seeded with query and results.

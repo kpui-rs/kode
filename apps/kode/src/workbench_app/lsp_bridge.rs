@@ -1,159 +1,54 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Thin workbench coordinator bridging Wave 9 `kode_lsp` intelligence into `kode`.
+//! Thin workbench coordinator bridging Wave 9/DD-10 `kode_lsp` intelligence into `kode`.
 
 mod async_slots;
-mod completion_edit;
+pub(crate) mod completion_edit;
 #[cfg(test)]
 mod e6_tests;
 pub(crate) mod intelligence;
 pub(crate) mod navigation_feedback;
+pub(crate) mod types;
 
 use std::time::Duration;
 
 use kode_lsp::{
     CompletionEditMode, CompletionPopupState, CompletionSuppressed, CompletionTransaction,
-    HoverCardModel, HoverDwellTracker, LspPillInput, LspStatusPill, NavHistory, NavLocation,
-    RequestFenceTracker,
+    HoverDwellTracker, LspPillInput, LspStatusPill, NavHistory, NavLocation, RequestFenceTracker,
 };
 
-/// Runtime status transition published into the clickable statusbar LSP pill.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum LspRuntimeStatus {
-    Idle,
-    Running(String),
-    Failed(String),
-}
-
-/// Active hover popup state pinned to an editor anchor rect and dwell generation.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ActiveHoverPopup {
-    pub(crate) card: HoverCardModel,
-    pub(crate) anchor_x: i32,
-    pub(crate) anchor_y: i32,
-    pub(crate) generation: u64,
-}
-
-/// Symbol span and anchor captured from the current pointer hit test.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PointerHover {
-    pub(crate) start: u64,
-    pub(crate) end: u64,
-    pub(crate) anchor_x: i32,
-    pub(crate) anchor_y: i32,
-}
-
-/// Signature Help popup state shown above the caret on `(` / `,` / `Ctrl+P`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SignatureHelpState {
-    pub(crate) open: bool,
-    pub(crate) signatures: Vec<String>,
-    pub(crate) active_signature: usize,
-    pub(crate) active_parameter: usize,
-}
-
-impl SignatureHelpState {
-    /// Opens signature help above the caret with one or more overloaded signatures.
-    pub(crate) fn open(&mut self, signatures: Vec<String>, active_parameter: usize) {
-        self.open = !signatures.is_empty();
-        self.signatures = signatures;
-        self.active_signature = 0;
-        self.active_parameter = active_parameter;
-    }
-
-    /// Closes the signature help popup.
-    pub(crate) fn close(&mut self) {
-        self.open = false;
-    }
-}
-
-/// Inline Peek Definition / References popup (`260.0px` height).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PeekPopupState {
-    pub(crate) open: bool,
-    pub(crate) title: String,
-    pub(crate) locations: Vec<NavLocation>,
-    pub(crate) selected: usize,
-    pub(crate) origin: Option<NavLocation>,
-    pub(crate) anchor: Option<(i32, i32)>,
-    pub(crate) previews: Vec<String>,
-}
-
-/// Multi-file Rename preview state opening `DiffPreviewDialog` when `>= 2` files change.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct RenamePreviewState {
-    pub(crate) open: bool,
-    pub(crate) symbol: String,
-    pub(crate) new_name: String,
-    pub(crate) files: Vec<(String, usize)>,
-}
-
-impl RenamePreviewState {
-    /// Opens the preview dialog strictly when two or more files are affected.
-    #[cfg_attr(
-        not(test),
-        allow(dead_code, reason = "Called by multi-file rename workflow")
-    )]
-    pub(crate) fn should_open_dialog(affected_file_count: usize) -> bool {
-        affected_file_count >= 2
-    }
-}
+pub(crate) use self::types::{
+    ActiveHoverPopup, CompletionRuntimeState, HoverAnchor, LspRuntimeStatus, PeekPopupState,
+    PointerHover, RenamePreviewState, SignatureHelpState,
+};
 
 /// Expands basic LSP snippet placeholders (`$1`, `${1:default}`) returning `(text, first_tabstop_range)`.
+///
+/// Delegates to `kode_lsp::expand_snippet` so nested braces, choices, and escapes are handled
+/// consistently across the entire workbench without leaving raw `$1` markers in buffers.
 #[cfg_attr(
     not(test),
     allow(dead_code, reason = "Called by snippet completion commit handler")
 )]
 #[must_use]
 pub(crate) fn expand_snippet_placeholders(template: &str) -> (String, Option<(usize, usize)>) {
-    let mut out = String::with_capacity(template.len());
-    let mut first_stop: Option<(usize, usize)> = None;
-    let bytes = template.as_bytes();
-    let mut i = 0_usize;
-    while i < bytes.len() {
-        if bytes[i] == b'$' {
-            if bytes.get(i + 1) == Some(&b'{')
-                && let Some(close_rel) = template[i + 2..].find('}')
-            {
-                let inner = &template[i + 2..i + 2 + close_rel];
-                let default_val = inner.split_once(':').map_or("", |(_, d)| d);
-                let start = out.len();
-                out.push_str(default_val);
-                let end = out.len();
-                if first_stop.is_none() {
-                    first_stop = Some((start, end));
-                }
-                i += 2 + close_rel + 1;
-                continue;
-            }
-            if bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
-                let mut end_idx = i + 1;
-                while end_idx < bytes.len() && bytes[end_idx].is_ascii_digit() {
-                    end_idx += 1;
-                }
-                if first_stop.is_none() {
-                    let pos = out.len();
-                    first_stop = Some((pos, pos));
-                }
-                i = end_idx;
-                continue;
-            }
-        }
-        let ch = template[i..].chars().next().unwrap_or(' ');
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    (out, first_stop)
+    let (expanded, caret, stops) = kode_lsp::expand_snippet(template);
+    let range = stops
+        .first()
+        .map(|s| (s.start, s.end))
+        .or(Some((caret, caret)));
+    (expanded, range)
 }
 
-/// Self-contained Wave 9 LSP UI state embedded in `WorkbenchState`.
+/// Self-contained Wave 9/DD-10 LSP UI state embedded in `WorkbenchState`.
 #[derive(Clone, Debug)]
 pub(crate) struct LspBridge {
     fences: RequestFenceTracker,
     dwell: HoverDwellTracker,
     nav: NavHistory,
     completion: CompletionPopupState,
+    completion_rt: CompletionRuntimeState,
     signature_help: SignatureHelpState,
     peek: PeekPopupState,
     rename_preview: RenamePreviewState,
@@ -183,6 +78,7 @@ impl LspBridge {
             dwell: HoverDwellTracker::new(Duration::from_millis(300)),
             nav: NavHistory::default(),
             completion: CompletionPopupState::new(),
+            completion_rt: CompletionRuntimeState::default(),
             signature_help: SignatureHelpState::default(),
             peek: PeekPopupState::default(),
             rename_preview: RenamePreviewState::default(),
@@ -273,6 +169,7 @@ impl LspBridge {
         self.completion_requests_sent = self.completion_requests_sent.saturating_add(1);
         let ver = self.fences.active_version();
         let _ = self.completion.open(ver, items, false);
+        self.completion_rt.scroll_offset = 0;
     }
 
     /// Fuzzy-ranks and opens completions while strictly suppressing UI during IME composition.
@@ -296,6 +193,9 @@ impl LspBridge {
         );
         if res.is_ok() {
             self.completion_requests_sent = self.completion_requests_sent.saturating_add(1);
+            self.completion_rt.scroll_offset = 0;
+            self.completion_rt.resolved_docs.clear();
+            self.completion_rt.pending_resolve_index = None;
         }
         res
     }
@@ -323,6 +223,16 @@ impl LspBridge {
     /// Opens Signature Help (`Ctrl+P` / `(` / `,`) above the caret.
     pub(crate) fn open_signature_help(&mut self, signatures: Vec<String>, active_param: usize) {
         self.signature_help.open(signatures, active_param);
+    }
+
+    /// Opens Signature Help preserving rich overload and parameter documentation.
+    pub(crate) fn open_signature_help_result(&mut self, result: kode_lsp::SignatureHelpResult) {
+        self.signature_help.open_with_result(result);
+    }
+
+    /// Mutably accesses Signature Help state (overload cycling, debounce, trigger checks).
+    pub(crate) const fn signature_help_mut(&mut self) -> &mut SignatureHelpState {
+        &mut self.signature_help
     }
 
     /// Records a forward jump (`F12` / `Alt+F7`) into `NavHistory`.
@@ -431,9 +341,14 @@ impl LspBridge {
         ime_composing: bool,
         mode: CompletionEditMode,
     ) -> Result<CompletionTransaction, CompletionSuppressed> {
-        self.completion
+        let res = self
+            .completion
             .accept_selected(source, actual_version, ime_composing, mode)
-            .map(|tx| completion_edit::merge_transaction_edits(source, tx))
+            .map(|tx| completion_edit::merge_transaction_edits(source, tx));
+        if res.is_ok() {
+            self.close_completion_with_origin();
+        }
+        res
     }
 
     /// Exposes the completion popup state for overlay rendering and arrow/filter actions.
@@ -444,6 +359,7 @@ impl LspBridge {
     /// Updates completion selection before accepting a clicked row index.
     pub(crate) fn select_completion_row(&mut self, index: usize) {
         self.completion.select_index(index);
+        self.sync_completion_scroll();
     }
 
     /// Saves navigation state so a failed back or forward open can be rolled back.
@@ -475,7 +391,7 @@ impl LspBridge {
         self.clear_pointer_hover();
         self.cancel_navigation_request();
         self.cancel_navigation_feedback();
-        self.completion.close();
+        self.close_completion_with_origin();
         self.signature_help.close();
         self.peek.open = false;
         self.rename_preview.open = false;

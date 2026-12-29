@@ -62,28 +62,36 @@ impl LspIntegration {
         let path = doc.path.clone();
         let version = doc.version;
         let source = doc.source.clone();
+        let prev_synced = doc.last_synced_source.clone();
         let was_open = doc.opened_on_server;
         let mut opened_on_server = was_open;
+        let mut synced = false;
         if !was_open {
             let params = kode_lsp::DidOpenParams {
                 uri,
                 language_id: infer_language_id(&path).to_owned(),
                 version,
-                text: source,
+                text: source.clone(),
             };
             if self.session.did_open(stamp, params).is_ok() {
                 opened_on_server = true;
+                synced = true;
             }
         } else {
-            let params = kode_lsp::DidChangeParams {
+            synced = super::incremental::send_did_change_for_sync_kind(
+                &self.session,
+                stamp,
                 uri,
                 version,
-                text: source,
-            };
-            let _ = self.session.did_change(stamp, params);
+                Some(prev_synced.as_str()),
+                &source,
+            );
         }
         if let Some(doc) = self.tracked.get_mut(&document_id) {
             doc.opened_on_server = opened_on_server;
+            if synced {
+                doc.last_synced_source = source;
+            }
         }
         if self.is_external_running() && opened_on_server {
             self.schedule_intel_fetch();

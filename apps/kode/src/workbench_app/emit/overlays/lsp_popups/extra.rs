@@ -39,7 +39,25 @@ pub(crate) fn compute_caret_popup_origin(
     .origin
 }
 
-/// Emits Signature Help anchored **above** the caret so it never covers completion below.
+/// Maximum code actions displayed in one sliding window before scrolling.
+const CODE_ACTIONS_VISIBLE_ROWS: usize = 10;
+
+/// Computes the clamped signature-help origin so it never overflows the right viewport edge.
+#[must_use]
+pub(crate) fn compute_signature_origin(
+    caret: Point<Px>,
+    card_width: f32,
+    card_height: f32,
+    viewport: Size<Px>,
+) -> Point<Px> {
+    let max_x = (viewport.width.0 - card_width - POPUP_WINDOW_MARGIN_PX)
+        .max(POPUP_WINDOW_MARGIN_PX);
+    let x = caret.x.0.clamp(POPUP_WINDOW_MARGIN_PX, max_x);
+    let y = (caret.y.0 - card_height - 6.0).max(POPUP_WINDOW_MARGIN_PX);
+    Point::new(Px(x), Px(y))
+}
+
+/// Emits Signature Help anchored **above** the caret and clamped to the right viewport edge.
 pub(crate) fn emit_signature_help(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -52,11 +70,17 @@ pub(crate) fn emit_signature_help(
     }
     let idx = state.active_signature.min(state.signatures.len() - 1);
     let text = &state.signatures[idx];
-    let counter = format!("{}/{}", idx + 1, state.signatures.len());
-    let origin = Point::new(
-        Px(caret.x.0.max(POPUP_WINDOW_MARGIN_PX)),
-        Px((caret.y.0 - 34.0).max(POPUP_WINDOW_MARGIN_PX)),
-    );
+    let counter = if state.signatures.len() > 1 {
+        format!("▲▼ {}/{}", idx + 1, state.signatures.len())
+    } else {
+        format!("{}/{}", idx + 1, state.signatures.len())
+    };
+    let sig_doc = state.active_signature_doc();
+    let param_doc = state.active_parameter_doc();
+    let est_h = 34.0
+        + if sig_doc.is_some() { 18.0 } else { 0.0 }
+        + if param_doc.is_some() { 18.0 } else { 0.0 };
+    let origin = compute_signature_origin(caret, 420.0, est_h, context.viewport);
     let node = key("kode/lsp/signature");
     writer.begin_container(node, styles.card);
     Anchored::apply_offset(writer, origin.x.0, origin.y.0);
@@ -77,6 +101,14 @@ pub(crate) fn emit_signature_help(
             }
         },
     );
+    if let Some((param_label, doc)) = param_doc {
+        let line = format!("{param_label}: {}", elide_action_title(doc, 72));
+        writer.text_styled(node.child(6), context.styles.text.body, &line);
+    }
+    if let Some(doc) = sig_doc {
+        let short = elide_action_title(doc, 80);
+        writer.text_styled(node.child(7), context.styles.text.dim, &short);
+    }
     writer.end();
 }
 
@@ -308,8 +340,17 @@ pub(crate) fn emit_code_actions_popup(
     writer.begin_container(card, styles.completion_list);
     writer.on_click(command_action(context, Command::Noop));
     Anchored::apply_offset(writer, origin.x.0, origin.y.0);
-    for (idx, item) in state.items.iter().take(7).enumerate() {
-        let row = card.child(1 + idx as u64);
+    let total = state.items.len();
+    let window = crate::workbench_app::lsp_bridge::completion_edit::sliding_window(
+        total,
+        state.selected,
+        CODE_ACTIONS_VISIBLE_ROWS,
+    );
+    for (slot_idx, idx) in window.enumerate() {
+        let Some(item) = state.items.get(idx) else {
+            continue;
+        };
+        let row = card.child(1 + slot_idx as u64);
         let row_style = if idx == state.selected {
             styles.completion_row_selected
         } else {
@@ -325,6 +366,10 @@ pub(crate) fn emit_code_actions_popup(
             writer.text_styled(row.child(2), context.styles.text.dim, kind);
         }
         writer.end();
+    }
+    if total > CODE_ACTIONS_VISIBLE_ROWS {
+        let indicator = format!("{}/{}", state.selected.saturating_add(1), total);
+        writer.text_styled(card.child(900), context.styles.text.dim, &indicator);
     }
     writer.end();
     writer.end();

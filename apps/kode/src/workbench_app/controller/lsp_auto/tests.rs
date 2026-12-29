@@ -4,6 +4,7 @@
 //! Auto-start regression tests kept out of the production module for size limits.
 
 use super::*;
+use kode_core::workbench::workspace_settings_path;
 
 #[test]
 fn server_settings_preserve_argument_boundaries_and_workspace_relative_paths() {

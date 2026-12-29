@@ -63,6 +63,28 @@ impl LspIntegration {
         root_markers: &[String],
         workspace_root: Option<&Path>,
     ) -> Result<(), String> {
+        self.start_external_server_in_dir_with_markers_for_doc(
+            program,
+            args,
+            root_markers,
+            workspace_root,
+            None,
+        )
+    }
+
+    /// Launches a real external LSP server probing monorepo root markers from `active_doc_path`.
+    ///
+    /// Passing the real active document path before launch ensures nested subprojects (for example
+    /// `packages/web/src/index.ts` or `crates/foo/src/lib.rs`) initialize at their own manifest
+    /// root instead of falling back to the outer workspace root.
+    pub(crate) fn start_external_server_in_dir_with_markers_for_doc(
+        &mut self,
+        program: &str,
+        args: &[String],
+        root_markers: &[String],
+        workspace_root: Option<&Path>,
+        active_doc_path: Option<&Path>,
+    ) -> Result<(), String> {
         if !self.enabled {
             self.status = LspServerStatus::Disabled;
             return Err("LSP is disabled in settings".to_string());
@@ -77,8 +99,9 @@ impl LspIntegration {
             return Err("LSP arguments cannot contain NUL bytes".to_owned());
         }
         self.stop_external_server();
+        let probe_file = active_doc_path.or_else(|| self.active_doc_path());
         let effective_root =
-            resolve_lsp_workspace_root(workspace_root, self.active_doc_path(), root_markers);
+            resolve_lsp_workspace_root(workspace_root, probe_file, root_markers);
         let root_ref = effective_root.as_deref().or(workspace_root);
         let transport = match StdioTransport::spawn_in_dir(&resolved, args, root_ref) {
             Ok(transport) => Arc::new(transport),
