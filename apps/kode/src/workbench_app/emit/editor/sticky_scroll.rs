@@ -83,7 +83,7 @@ fn compute_fold_headers(
     top_zero: usize,
     max_rows: usize,
 ) -> Vec<StickyHeaderView> {
-    let index = folding.build_sticky_index();
+    let index = folding.sticky_index();
     let headers: Vec<StickyHeaderView> = index
         .scopes_at(top_zero as u64)
         .into_iter()

@@ -123,6 +123,10 @@ impl KodeWorkbench {
             return Ok(existing_view);
         }
         let token = NEXT_OPEN_TOKEN.fetch_add(1, Ordering::Relaxed);
+        let doc_id = self.registry.allocate_document_id().raw();
+        if doc_id == 0 {
+            return Err("document id allocator exhausted".to_string());
+        }
         let serial = 1_000_000_u64.saturating_add(token);
         self.registry
             .open_untitled(serial, "")
@@ -131,7 +135,7 @@ impl KodeWorkbench {
             .registry
             .active_view()
             .ok_or_else(|| "loading tab has no view".to_string())?;
-        if let Err(error) = self.spawn_async_open_worker(view, path, normalized_rel, token) {
+        if let Err(error) = self.spawn_async_open_worker(view, path, normalized_rel, token, doc_id) {
             self.w8.loading_opens.remove(&view);
             let _ = self.registry.close_view(view);
             return Err(error);
@@ -164,6 +168,7 @@ impl KodeWorkbench {
         path: PathBuf,
         normalized_rel: String,
         token: u64,
+        doc_id: u64,
     ) -> Result<(), String> {
         let display = normalized_rel
             .rsplit(['/', '\\'])
@@ -188,8 +193,12 @@ impl KodeWorkbench {
         let spawn = std::thread::Builder::new()
             .name("kode-async-open".to_owned())
             .spawn(move || {
-                let result =
-                    open_buffer_and_stamp_off_thread(path, normalized_rel, token, &cancelled);
+                let result = open_buffer_and_stamp_off_thread(
+                    path,
+                    normalized_rel,
+                    doc_id,
+                    &cancelled,
+                );
                 let status = match result {
                     Ok(Some(payload)) => {
                         if !cancelled.load(Ordering::Acquire) {
@@ -280,11 +289,9 @@ impl KodeWorkbench {
         let ReadyOpenPayload {
             canonical_path,
             relative_path,
-            buffer: _preopened_buffer,
+            buffer,
             stamp,
         } = payload;
-        // NOTE: `DocumentRegistry::adopt_open_file` patch is provided for Gate 2 so the
-        // pre-opened `_preopened_buffer` moves straight into the registry with zero reopen.
         let opened = match self
             .registry
             .focus_existing_file(&canonical_path)
@@ -294,8 +301,8 @@ impl KodeWorkbench {
             None => {
                 let opened = self
                     .registry
-                    .open_file(&canonical_path, relative_path)
-                    .map_err(|error| format!("document buffer could not be opened: {error}"))?;
+                    .adopt_open_file(&canonical_path, relative_path, buffer)
+                    .map_err(|error| format!("document buffer could not be adopted: {error}"))?;
                 self.w8.disk_stamps.insert(opened.document_id(), stamp);
                 opened
             }
@@ -314,13 +321,13 @@ impl KodeWorkbench {
 fn open_buffer_and_stamp_off_thread(
     path: PathBuf,
     relative_path: String,
-    token: u64,
+    doc_id: u64,
     cancelled: &AtomicBool,
 ) -> Result<Option<ReadyOpenPayload>, String> {
     if cancelled.load(Ordering::Acquire) {
         return Ok(None);
     }
-    let buffer = TextBuffer::open_recovering(&path, BufferDocumentId::new(token))
+    let buffer = TextBuffer::open_recovering(&path, BufferDocumentId::new(doc_id))
         .map_err(|error| format!("document could not be opened: {error}"))?;
     if cancelled.load(Ordering::Acquire) {
         return Ok(None);

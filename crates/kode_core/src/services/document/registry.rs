@@ -114,6 +114,30 @@ impl DocumentRegistry {
         self.insert_new(key, display_path.into(), document_id, buffer)
     }
 
+    /// Adopts an off-thread opened `TextBuffer` whose identity came from `allocate_document_id`.
+    ///
+    /// Duplicate opens for the same canonical path focus the existing resource instead of
+    /// registering a second buffer.
+    pub fn adopt_open_file(
+        &mut self,
+        path: impl AsRef<Path>,
+        display_path: impl Into<String>,
+        buffer: TextBuffer,
+    ) -> Result<OpenDocument, DocumentRegistryError> {
+        let canonical = std::fs::canonicalize(path.as_ref())
+            .map_err(|error| DocumentRegistryError::Io(error.to_string()))?;
+        let key = ResourceKey::File(canonical);
+        if let Some(resource_id) = self.resources.get(&key).copied() {
+            return self.open_view(resource_id);
+        }
+        let raw_id = buffer.id().raw();
+        let document_id = DocumentId::new(raw_id);
+        if raw_id == 0 || self.document_index.contains_key(&document_id) {
+            return Err(DocumentRegistryError::IdentityMismatch);
+        }
+        self.insert_new(key, display_path.into(), document_id, buffer)
+    }
+
     /// Focuses an existing view of `canonical_path` without opening a duplicate tab.
     pub fn focus_existing_file(
         &mut self,
