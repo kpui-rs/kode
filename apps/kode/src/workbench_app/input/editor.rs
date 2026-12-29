@@ -15,8 +15,8 @@ mod word_select;
 
 pub(super) use self::clipboard::{handle_clipboard_text, handle_clipboard_write_result};
 pub(crate) use self::edit_entry::{
-    LineEdgeMove, handle_editor_backspace, handle_editor_enter, handle_editor_line_edge,
-    handle_editor_nav, handle_editor_tab, handle_editor_text_char,
+    DocEdgeMove, LineEdgeMove, handle_editor_backspace, handle_editor_enter,
+    handle_editor_line_edge, handle_editor_nav, handle_editor_tab, handle_editor_text_char,
 };
 pub(super) use self::edit_entry::{handle_focus_lost_auto_save, handle_prompt_key_down};
 #[allow(
@@ -94,6 +94,12 @@ pub(super) fn handle_editor_key(
     {
         return Some(handled);
     }
+    if exact_mods == (MOD_CONTROL | MOD_SHIFT)
+        && editor_owns_input(state)
+        && let Some(handled) = handle_ctrl_shift_nav(state, virtual_key)
+    {
+        return Some(handled);
+    }
     if exact_mods == MOD_ALT && editor_owns_input(state) {
         return match virtual_key {
             VK_UP => Some(with_notice(state, |c| c.move_active_lines_up().map(|_| ()))),
@@ -129,6 +135,11 @@ pub(super) fn handle_editor_key(
 /// Handles Ctrl-chord editing and clipboard shortcuts without leaking into hidden buffers.
 fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {
     if let Some(handled) = handle_clipboard_ctrl_key(state, virtual_key) {
+        return Some(handled);
+    }
+    if editor_owns_input(state)
+        && let Some(handled) = handle_ctrl_nav(state, virtual_key)
+    {
         return Some(handled);
     }
     match virtual_key {
@@ -286,6 +297,28 @@ fn handle_shift_nav(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool
         VK_RIGHT => Some(handle_editor_nav(state, 0, 1, true)),
         VK_HOME => Some(handle_editor_line_edge(state, LineEdgeMove::ExtendHome)),
         VK_END => Some(handle_editor_line_edge(state, LineEdgeMove::ExtendEnd)),
+        _ => None,
+    }
+}
+
+/// Moves the caret to document edges or word boundaries on `Ctrl+Nav`.
+fn handle_ctrl_nav(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {
+    match virtual_key {
+        VK_HOME => Some(edit_entry::handle_editor_doc_edge(state, DocEdgeMove::Start)),
+        VK_END => Some(edit_entry::handle_editor_doc_edge(state, DocEdgeMove::End)),
+        VK_LEFT => Some(word_select::move_cursor_by_word(state, word_select::WordMove::Prev)),
+        VK_RIGHT => Some(word_select::move_cursor_by_word(state, word_select::WordMove::Next)),
+        _ => None,
+    }
+}
+
+/// Extends editor selection to document edges or word boundaries on `Ctrl+Shift+Nav`.
+fn handle_ctrl_shift_nav(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {
+    match virtual_key {
+        VK_HOME => Some(edit_entry::handle_editor_doc_edge(state, DocEdgeMove::ExtendStart)),
+        VK_END => Some(edit_entry::handle_editor_doc_edge(state, DocEdgeMove::ExtendEnd)),
+        VK_LEFT => Some(word_select::move_cursor_by_word(state, word_select::WordMove::ExtendPrev)),
+        VK_RIGHT => Some(word_select::move_cursor_by_word(state, word_select::WordMove::ExtendNext)),
         _ => None,
     }
 }
