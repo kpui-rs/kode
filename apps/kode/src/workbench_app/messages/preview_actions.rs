@@ -25,6 +25,7 @@ const TAG_TOGGLE_TOC: u64 = 1;
 const TAG_PIN_TOC: u64 = 2;
 const TAG_COPY_CODE: u64 = 3;
 const TAG_TOGGLE_TASK: u64 = 4;
+const TAG_JUMP_HEADING: u64 = 5;
 
 /// Encodes toggling the Markdown TOC rail visibility.
 pub(crate) const fn encode_toggle_toc() -> u64 {
@@ -44,6 +45,11 @@ pub(crate) const fn encode_copy_code(block_index: usize) -> u64 {
 /// Encodes toggling a GFM task checkbox on 1-based `source_line`.
 pub(crate) const fn encode_toggle_task(source_line: u64) -> u64 {
     (TAG_TOGGLE_TASK << TAG_SHIFT) | (source_line & PAYLOAD_MASK)
+}
+
+/// Encodes jumping both Source and Markdown preview to heading `source_line` (1-based).
+pub(crate) const fn encode_jump_heading(source_line: u64) -> u64 {
+    (TAG_JUMP_HEADING << TAG_SHIFT) | (source_line & PAYLOAD_MASK)
 }
 
 /// Dispatches one interactive preview route payload cleanly against the active Markdown buffer.
@@ -76,6 +82,12 @@ pub(super) fn handle_preview_action(state: &mut WorkbenchState, raw: u64) -> Res
             Ok(())
         }
         TAG_TOGGLE_TASK => with_controller(state, |c| c.toggle_preview_task_checkbox(payload)),
+        TAG_JUMP_HEADING => with_controller(state, |c| {
+            let target_line = payload.max(1);
+            c.jump_to_line_col(target_line.saturating_sub(1), 0);
+            let _ = c.sync_preview_from_source();
+            Ok(())
+        }),
         _ => Ok(()),
     }
 }

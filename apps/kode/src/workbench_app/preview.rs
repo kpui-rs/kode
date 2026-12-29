@@ -313,9 +313,23 @@ impl PreviewRouter {
     pub(crate) fn scroll_vertical(&mut self, delta_lines: i64) -> bool {
         let changed = match self.active.as_mut() {
             Some(PreviewContent::Markdown { doc, .. }) => {
-                let before = self.handle.scroll_y;
-                let max_scroll = (doc.total_height_px - 240.0).max(0.0);
-                let next_y = (before + delta_lines as f32 * 36.0).clamp(0.0, max_scroll);
+                let before = if self.handle.scroll_y.is_finite() {
+                    self.handle.scroll_y
+                } else {
+                    0.0
+                };
+                let max_scroll = if doc.total_height_px.is_finite() {
+                    (doc.total_height_px - 240.0).max(0.0)
+                } else {
+                    0.0
+                };
+                let raw_next = before + delta_lines as f32 * 36.0;
+                if !raw_next.is_finite() {
+                    self.handle.release_scroll_lock();
+                    return false;
+                }
+                let next_y = raw_next.clamp(0.0, max_scroll);
+                self.handle.release_scroll_lock();
                 let _ = self
                     .handle
                     .sync_scroll_with_lock(ScrollOrigin::Preview, &doc.anchors, next_y);

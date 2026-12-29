@@ -14,46 +14,62 @@ use super::common::{RenderContext, command_action, key, text_button};
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::preview::PreviewSnapshot;
 
-/// Emits the active preview surface stacked vertically (`header` on top, full-width `body` below).
+/// Emits the active preview surface. Markdown owns its single combined header bar;
+/// non-Markdown previews keep the compact format header above their body.
 pub(crate) fn emit(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     snapshot: &PreviewSnapshot,
 ) {
     let node = key("kode/preview/surface");
+    if let PreviewSnapshot::Markdown {
+        doc,
+        scroll_y,
+        active_toc,
+        toc_expanded,
+        toc_pinned,
+        copy_feedback_active,
+        local_images,
+        local_svgs,
+    } = snapshot
+    {
+        writer.container(node, context.styles.shell.preview.surface, |writer| {
+            markdown::emit_markdown(
+                writer,
+                context,
+                node.child(2),
+                &markdown::MarkdownEmitProps {
+                    blocks: &doc.blocks,
+                    toc: &doc.toc,
+                    active_toc: *active_toc,
+                    scroll_y: *scroll_y,
+                    total_height_px: doc.total_height_px,
+                    toc_expanded: *toc_expanded,
+                    toc_pinned: *toc_pinned,
+                    copy_feedback_active: *copy_feedback_active,
+                    local_images,
+                    local_svgs,
+                },
+            );
+        });
+        return;
+    }
     writer.container(node, context.styles.shell.preview.surface, |writer| {
         emit_header(writer, context, node.child(1), context.view.preview_label);
-        emit_body(writer, context, node.child(2), snapshot);
+        emit_non_markdown_body(writer, context, node.child(2), snapshot);
     });
 }
 
 #[cold]
 #[inline(never)]
-fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, body: NodeKey, snapshot: &PreviewSnapshot) {
+fn emit_non_markdown_body(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    body: NodeKey,
+    snapshot: &PreviewSnapshot,
+) {
     match snapshot {
-        PreviewSnapshot::Markdown {
-            doc,
-            scroll_y,
-            active_toc,
-            toc_expanded,
-            copy_feedback_active,
-            local_images,
-            local_svgs,
-            ..
-        } => {
-            markdown::emit_markdown(writer, context, body, &markdown::MarkdownEmitProps {
-                block_count: doc.blocks.len(),
-                blocks: &doc.blocks,
-                toc: &doc.toc,
-                active_toc: *active_toc,
-                scroll_y: *scroll_y,
-                total_height_px: doc.total_height_px,
-                toc_expanded: *toc_expanded,
-                copy_feedback_active: *copy_feedback_active,
-                local_images,
-                local_svgs,
-            });
-        }
+        PreviewSnapshot::Markdown { .. } => {}
         PreviewSnapshot::Csv { row_count, row_offset, headers, rows, filter } => {
             csv_hex::emit_csv(writer, context, body, &csv_hex::CsvEmitProps {
                 row_count: *row_count, row_offset: *row_offset, headers, rows, filter,
