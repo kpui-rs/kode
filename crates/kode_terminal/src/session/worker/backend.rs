@@ -35,7 +35,8 @@ pub(super) fn create_backend(
         TransportSpec::ConPty {
             command,
             working_dir,
-        } => ConPty::spawn_in(&command, cols, rows, working_dir.as_deref())
+            env,
+        } => ConPty::spawn_in_with_env(&command, cols, rows, working_dir.as_deref(), &env)
             .map(|pty| WorkerBackend::Pty(Box::new(pty))),
         TransportSpec::Pty {
             command,

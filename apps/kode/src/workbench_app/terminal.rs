@@ -209,10 +209,20 @@ impl TerminalSlot {
                 self.manager
                     .spawn_helper_session_in_async(command, cols, rows, working_dir),
             )?,
-            TerminalTransport::ConPty { command } => ensure_defined_id(
-                self.manager
-                    .spawn_conpty_session_in_async(command, cols, rows, working_dir),
-            )?,
+            TerminalTransport::ConPty { command } => {
+                let env: Vec<(String, String)> = self
+                    .custom_env
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect();
+                ensure_defined_id(self.manager.spawn_conpty_session_in_with_env_async(
+                    command,
+                    cols,
+                    rows,
+                    working_dir,
+                    env,
+                ))?
+            }
             TerminalTransport::LoopbackForTests => {
                 let session = TerminalSession::loopback_for_tests(cols, rows, Arc::new(|| {}));
                 self.manager.insert_session(session)

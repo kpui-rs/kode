@@ -91,10 +91,22 @@ impl TerminalSessionManager {
         rows: u16,
         working_dir: Option<PathBuf>,
     ) -> TerminalSessionId {
+        self.spawn_conpty_session_in_with_env_async(command, cols, rows, working_dir, Vec::new())
+    }
+
+    /// Registers a Windows ConPTY session with working directory and env overrides off the UI thread.
+    pub fn spawn_conpty_session_in_with_env_async(
+        &self,
+        command: impl Into<String>,
+        cols: u16,
+        rows: u16,
+        working_dir: Option<PathBuf>,
+        env: Vec<(String, String)>,
+    ) -> TerminalSessionId {
         let command = command.into();
         let metadata = TerminalSessionMetadata::for_command(&command);
         self.spawn_session_async_with_factory(metadata, move |wake| {
-            TerminalSession::spawn_conpty_in(&command, cols, rows, working_dir, wake)
+            TerminalSession::spawn_conpty_in_with_env(&command, cols, rows, working_dir, env, wake)
         })
     }
 

@@ -232,9 +232,13 @@ fn dispatch_paste_target(
                     .shell
                     .is_panel_effectively_visible(PanelId::Terminal, diff) =>
         {
-            let Ok(controller) = state.controller.try_borrow() else {
+            let Ok(mut controller) = state.controller.try_borrow_mut() else {
                 return false;
             };
+            if controller.terminal_slot().is_find_open() {
+                controller.terminal_slot_mut().append_find_query(text);
+                return true;
+            }
             if controller.terminal_slot().active_session_raw() != Some(session_raw) {
                 return false;
             }

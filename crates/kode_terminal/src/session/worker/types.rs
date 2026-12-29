@@ -26,6 +26,7 @@ pub(in crate::session) enum TransportSpec {
     ConPty {
         command: String,
         working_dir: Option<PathBuf>,
+        env: Vec<(String, String)>,
     },
     Helper {
         command: String,

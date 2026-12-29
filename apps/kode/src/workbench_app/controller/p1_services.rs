@@ -46,6 +46,7 @@ impl KodeWorkbench {
         self.lsp.set_enabled(settings.lsp_enabled);
         self.configure_lsp_auto_start(settings.lsp_enabled, settings.jsonc_source.clone());
         self.set_terminal_confirm_close(settings.confirm_close);
+        self.terminal.apply_env_from_jsonc(&settings.jsonc_source);
         self.startup_settings = Some(settings);
     }
 

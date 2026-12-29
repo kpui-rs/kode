@@ -28,6 +28,7 @@ pub(crate) struct PointerBridgeState {
     terminal_dragging: bool,
     terminal_capture_view_raw: Option<u64>,
     terminal_visible_rows: usize,
+    term_divider_drag: Option<wheel_route::TermDividerDrag>,
     middle_down_tab: Option<u64>,
 }
 impl PointerBridgeState {
@@ -276,6 +277,7 @@ fn handle_capture_lost_or_blur(
     bridge.editor.capture_view_raw = None;
     bridge.terminal_dragging = false;
     bridge.terminal_capture_view_raw = None;
+    bridge.term_divider_drag = None;
     let term_cap = clear_terminal_drag(state, bridge);
     session::sync_scroll_mirrors(state, &mut bridge.editor);
     *capture = if [w10_cap, ed_cap, term_cap].contains(&CaptureRequest::Release) {
@@ -298,8 +300,9 @@ fn handle_primary_down(
     if super::routing::focus_find_bar_from_pointer(state, ctx, position) {
         return true;
     }
-    if super::notification_pointer::pointer_over_notification_overlay(ctx, position) {
-        return false;
+    if super::notification_pointer::pointer_over_notification_overlay(ctx, position) { return false; }
+    if wheel_route::try_handle_terminal_divider_down(state, bridge, ctx, position) {
+        *capture = CaptureRequest::Start; return true;
     }
     if let Some((row_idx, col, visible_rows)) = resolve_terminal_hit(state, ctx, position) {
         state.shell.active_input = ActiveInput::Terminal;
@@ -394,6 +397,9 @@ fn handle_pointer_moved(
         *capture = scrollbar::handle_scrollbar_move(state, &mut bridge.editor, position);
         return true;
     }
+    if let Some(drag) = bridge.term_divider_drag {
+        *capture = CaptureRequest::Keep; return wheel_route::handle_terminal_divider_move(state, drag, position);
+    }
     if bridge.terminal_dragging {
         if let Some((row_idx, col, visible_rows)) = resolve_terminal_hit(state, ctx, position)
             && let Ok(mut controller) = state.controller.try_borrow_mut()
@@ -423,13 +429,8 @@ fn handle_pointer_moved(
     false
 }
 /// Finishes active terminal or editor drag selection and releases pointer capture.
-fn handle_primary_up(
-    state: &mut WorkbenchState,
-    bridge: &mut PointerBridgeState,
-    ctx: &EventCtx<'_>,
-    position: Point<Px>,
-    capture: &mut CaptureRequest,
-) -> bool {
+fn handle_primary_up(state: &mut WorkbenchState, bridge: &mut PointerBridgeState, ctx: &EventCtx<'_>, position: Point<Px>, capture: &mut CaptureRequest) -> bool {
+    if bridge.term_divider_drag.take().is_some() { *capture = CaptureRequest::Release; return true; }
     if bridge.terminal_dragging {
         bridge.terminal_dragging = false;
         bridge.terminal_capture_view_raw = None;

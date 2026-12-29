@@ -163,6 +163,10 @@ mod windows_impl {
         }
         /// Creates a child process attached to a new Windows pseudo-console in `working_dir`.
         pub fn spawn_in(command: &str, cols: u16, rows: u16, working_dir: Option<&Path>) -> io::Result<Self> {
+            Self::spawn_in_with_env(command, cols, rows, working_dir, &[])
+        }
+        /// Creates a child process in `working_dir` with optional UTF-16 environment overrides.
+        pub fn spawn_in_with_env(command: &str, cols: u16, rows: u16, working_dir: Option<&Path>, env: &[(String, String)]) -> io::Result<Self> {
             let resolved_dir = crate::resolve_working_dir(working_dir);
             let (input_read, input_write) = create_pipe()?;
             let (output_read, output_write) = create_pipe()?;
@@ -170,7 +174,7 @@ mod windows_impl {
             // Close child-side pipe ends immediately so EOF propagates when ConPTY exits.
             drop((input_read, output_write));
             let (process, thread, shell_pid) =
-                match spawn_child_suspended(command, resolved_dir.as_deref(), console.0) {
+                match spawn_child_suspended(command, resolved_dir.as_deref(), env, console.0) {
                     Ok(parts) => parts,
                     Err(error) => {
                         close_in_background(move || drop(console));
@@ -301,7 +305,34 @@ mod windows_impl {
         if result < 0 { Err(io::Error::from_raw_os_error(result)) } else { Ok(OwnedPseudoConsole(handle)) }
     }
 
-    fn spawn_child_suspended(command: &str, working_dir: Option<&Path>, console: HPCON) -> io::Result<(OwnedHandle, OwnedHandle, u32)> {
+    /// Builds a sorted double-NUL-terminated UTF-16 env block merging `overrides` over host env.
+    fn build_environment_block(overrides: &[(String, String)]) -> Option<Vec<u16>> {
+        if overrides.is_empty() {
+            return None;
+        }
+        let mut merged: std::collections::BTreeMap<String, (String, String)> = std::collections::BTreeMap::new();
+        for (k, v) in std::env::vars() {
+            if !k.is_empty() && !k.contains('\0') && !k.contains('=') && !v.contains('\0') {
+                merged.insert(k.to_ascii_lowercase(), (k, v));
+            }
+        }
+        for (k, v) in overrides {
+            if !k.is_empty() && !k.contains('\0') && !k.contains('=') && !v.contains('\0') {
+                merged.insert(k.to_ascii_lowercase(), (k.clone(), v.clone()));
+            }
+        }
+        let mut block = Vec::new();
+        for (k, v) in merged.into_values() {
+            block.extend(k.encode_utf16());
+            block.push(u16::from(b'='));
+            block.extend(v.encode_utf16());
+            block.push(0);
+        }
+        block.push(0);
+        Some(block)
+    }
+
+    fn spawn_child_suspended(command: &str, working_dir: Option<&Path>, env: &[(String, String)], console: HPCON) -> io::Result<(OwnedHandle, OwnedHandle, u32)> {
         let mut attribute_bytes = 0_usize;
         // SAFETY: Null attribute list queries the required allocation size for one attribute.
         unsafe { InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut attribute_bytes) };
@@ -328,10 +359,12 @@ mod windows_impl {
         startup.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
         startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
         startup.lpAttributeList = attr_ptr.cast();
+        let env_block = build_environment_block(env);
+        let env_ptr = env_block.as_ref().map_or(null(), |b| b.as_ptr().cast::<c_void>());
         let mut info = PROCESS_INFORMATION::default();
         let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED;
         // SAFETY: cmd_line is mutable NUL-terminated UTF-16; CREATE_SUSPENDED lets job assignment run first.
-        if unsafe { CreateProcessW(null(), cmd_line.as_mut_ptr(), null(), null(), 0, flags, null(), cwd.as_ref().map_or(null(), Vec::as_ptr), &startup.StartupInfo, &mut info) } == 0 {
+        if unsafe { CreateProcessW(null(), cmd_line.as_mut_ptr(), null(), null(), 0, flags, env_ptr, cwd.as_ref().map_or(null(), Vec::as_ptr), &startup.StartupInfo, &mut info) } == 0 {
             return Err(last_error());
         }
         Ok((OwnedHandle(info.hProcess), OwnedHandle(info.hThread), info.dwProcessId))

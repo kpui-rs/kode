@@ -4,12 +4,12 @@
 //! Terminal context menu actions (`Copy`, `Paste`, `Rename`, `Split`, `Kill`) and safety modals.
 
 use crate::icons::KodeIcon;
-use kode_core::i18n::LocaleId;
+use kode_core::i18n::{ArgValue, LocaleId};
 use kpui::kernel::SlotWriter;
 
 use crate::workbench_app::emit::RenderContext;
 use crate::workbench_app::emit::common::{command_action, key, spacer, text_button};
-use crate::workbench_app::i18n::{app_locale, tr};
+use crate::workbench_app::i18n::{app_locale, tr, tr_args};
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::messages::terminal_g1::{
     RAW_ACTION_BASE, RAW_CLOSE_MENU, RAW_CONFIRM_CLOSE_CANCEL, RAW_CONFIRM_CLOSE_OK,
@@ -178,22 +178,14 @@ fn emit_close_confirm_modal(
             "关闭终端会话？",
         );
         let body = if pending.has_foreground_child {
-            tr_or(
+            tr_args(
                 "terminal-close-confirm-running",
-                &format!(
-                    "A process is still running in \"{}\". Closing will terminate it.",
-                    pending.label
-                ),
-                &format!(
-                    "“{}” 中仍有进程正在运行，关闭将终止该进程。",
-                    pending.label
-                ),
+                &[("label", ArgValue::Str(&pending.label))],
             )
         } else {
-            tr_or(
+            tr_args(
                 "terminal-close-confirm-always",
-                &format!("Close terminal session \"{}\"?", pending.label),
-                &format!("确定关闭终端会话“{}”？", pending.label),
+                &[("label", ArgValue::Str(&pending.label))],
             )
         };
         writer.text_styled(dialog.child(1), context.styles.text.title, &title);
@@ -238,10 +230,9 @@ fn emit_paste_confirm_modal(
     writer.on_click(context.routes.terminal_g1.bind(RAW_CONFIRM_PASTE_CANCEL));
     writer.container(dialog, context.styles.shell.controls.dialog, |writer| {
         writer.on_click(command_action(context, Command::Noop));
-        let title = tr_or(
+        let title = tr_args(
             "terminal-paste-confirm-title",
-            &format!("Paste {} lines into terminal?", pending.line_count),
-            &format!("向终端粘贴 {} 行文本？", pending.line_count),
+            &[("count", ArgValue::Int(pending.line_count as i64))],
         );
         let note = tr_or(
             "terminal-paste-confirm-detail",

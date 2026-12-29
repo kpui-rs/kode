@@ -12,6 +12,76 @@ use crate::workbench_app::shell_state::ScrollRegion;
 
 use super::PointerBridgeState;
 
+const TERMINAL_GRID_KEY: kpui::prelude::NodeKey =
+    kpui::prelude::NodeKey::from_str("kode/terminal/root").child(2);
+const TERMINAL_DIVIDER_BASE: u64 = 450;
+
+/// Active drag state for a split terminal divider (`80 px` minimum pane size).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TermDividerDrag {
+    divider_idx: usize,
+    start_px: f32,
+    total_px: f32,
+    horizontal: bool,
+}
+
+/// Starts dragging a split terminal divider when primary press lands on `child(450 + idx)`.
+pub(super) fn try_handle_terminal_divider_down(
+    state: &WorkbenchState,
+    bridge: &mut PointerBridgeState,
+    ctx: &EventCtx<'_>,
+    pos: Point<Px>,
+) -> bool {
+    use crate::workbench_app::terminal::layout_state::SplitAxis;
+    let Some(grid_rect) = ctx.node_bounds(kpui::prelude::LocalNodeKey::semantic(TERMINAL_GRID_KEY))
+    else {
+        return false;
+    };
+    let Ok(c) = state.controller.try_borrow() else {
+        return false;
+    };
+    let Some(axis) = c.terminal_slot().split_axis_active() else {
+        return false;
+    };
+    let horizontal = axis == SplitAxis::Horizontal;
+    let (start_px, total_px) = if horizontal {
+        (grid_rect.origin.y.0, grid_rect.size.height.0)
+    } else {
+        (grid_rect.origin.x.0, grid_rect.size.width.0)
+    };
+    for idx in 0..8_usize {
+        let key = TERMINAL_GRID_KEY.child(TERMINAL_DIVIDER_BASE + idx as u64);
+        if let Some(rect) = ctx.node_bounds(kpui::prelude::LocalNodeKey::semantic(key))
+            && pos.x.0 >= rect.origin.x.0 - 3.0
+            && pos.x.0 <= rect.origin.x.0 + rect.size.width.0 + 3.0
+            && pos.y.0 >= rect.origin.y.0 - 3.0
+            && pos.y.0 <= rect.origin.y.0 + rect.size.height.0 + 3.0
+        {
+            bridge.term_divider_drag = Some(TermDividerDrag {
+                divider_idx: idx,
+                start_px,
+                total_px,
+                horizontal,
+            });
+            return true;
+        }
+    }
+    false
+}
+
+/// Updates the active split terminal divider ratio on pointer movement.
+pub(super) fn handle_terminal_divider_move(
+    state: &mut WorkbenchState,
+    drag: TermDividerDrag,
+    pos: Point<Px>,
+) -> bool {
+    let ptr = if drag.horizontal { pos.y.0 } else { pos.x.0 };
+    state
+        .controller
+        .try_borrow_mut()
+        .is_ok_and(|mut c| c.terminal_slot_mut().drag_split_divider(drag.divider_idx, ptr, drag.start_px, drag.total_px))
+}
+
 /// Routes a primary press across all split panes when split mode is active.
 pub(super) fn try_handle_split_pane_down(
     state: &mut WorkbenchState,

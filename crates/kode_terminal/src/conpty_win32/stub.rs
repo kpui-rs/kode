@@ -28,6 +28,17 @@ impl ConPty {
         Self::spawn(command, cols, rows)
     }
 
+    /// Reports that native ConPTY is only available on Windows.
+    pub fn spawn_in_with_env(
+        command: &str,
+        cols: u16,
+        rows: u16,
+        working_dir: Option<&Path>,
+        _env: &[(String, String)],
+    ) -> io::Result<Self> {
+        Self::spawn_in(command, cols, rows, working_dir)
+    }
+
     /// Returns no output on unsupported hosts.
     pub fn try_read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
         Ok(0)

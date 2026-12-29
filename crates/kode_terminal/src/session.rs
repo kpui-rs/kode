@@ -234,12 +234,25 @@ impl TerminalSession {
         working_dir: Option<PathBuf>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> io::Result<Self> {
+        Self::spawn_conpty_in_with_env(command, cols, rows, working_dir, Vec::new(), wake)
+    }
+
+    /// Starts a Windows ConPTY session with optional working directory and environment overrides.
+    pub fn spawn_conpty_in_with_env(
+        command: impl Into<String>,
+        cols: u16,
+        rows: u16,
+        working_dir: Option<PathBuf>,
+        env: Vec<(String, String)>,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> io::Result<Self> {
         Self::start(
             cols,
             rows,
             TransportSpec::ConPty {
                 command: command.into(),
                 working_dir,
+                env,
             },
             wake,
         )

@@ -14,7 +14,6 @@ use super::links::{ResolvedLinkAction, link_at_byte, resolve_link_action};
 use super::selection::TermPos;
 
 /// Minimum width or height (logical px) allowed for any split terminal pane when dragging.
-#[cfg(test)]
 pub(crate) const MIN_SPLIT_PANE_PX: f32 = 80.0;
 
 impl TerminalSlot {
@@ -123,6 +122,11 @@ impl TerminalSlot {
         self.extras.find.move_cursor_end();
     }
 
+    /// Returns the root split axis when the terminal pane is currently split.
+    pub(crate) fn split_axis_active(&self) -> Option<super::layout_state::SplitAxis> {
+        self.extras.split_tree.as_ref().and_then(|t| t.root_axis())
+    }
+
     /// Returns the current split ratio for `divider_idx`, if present.
     pub(crate) fn split_ratio_at(&self, divider_idx: usize) -> Option<f32> {
         self.extras
@@ -150,7 +154,6 @@ impl TerminalSlot {
     }
 
     /// Computes and applies a dragged divider ratio enforcing `MIN_SPLIT_PANE_PX` (`80 px`).
-    #[cfg(test)]
     pub(crate) fn drag_split_divider(
         &mut self,
         divider_idx: usize,
