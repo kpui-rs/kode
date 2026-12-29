@@ -82,10 +82,48 @@ impl FoldingMap {
     /// Adjusts stored fold coordinates after a physical-line replacement while retaining valid collapse flags.
     ///
     /// Deleting across a collapsed block's outer header safely expands and clears the invalid anchor so
-    /// the cursor is never trapped inside a hidden range.
+    /// the cursor is never trapped inside a hidden range. Same-line edits that change neither line
+    /// count nor any region boundary return in `O(log R)` without invalidating `sticky_cache` or
+    /// bumping `revision`.
     pub fn apply_edit(&mut self, old_lines: Range<u64>, inserted_lines: u64, new_line_count: u64) {
         let removed = old_lines.end.saturating_sub(old_lines.start);
         let delta = i128::from(inserted_lines) - i128::from(removed);
+        if delta == 0 && new_line_count == self.line_count {
+            // `regions` is sorted by `(start_line, end_line)`; any region with
+            // `start_line >= old_lines.end` is strictly past the edit and unchanged.
+            let end_idx = self
+                .regions
+                .partition_point(|region| region.start_line < old_lines.end);
+            let mut changed = false;
+            let mut idx = 0;
+            while idx < end_idx {
+                let region = &self.regions[idx];
+                if region.end_line <= old_lines.start {
+                    idx += 1;
+                    continue;
+                }
+                let mut next = *region;
+                if old_lines.start <= next.start_line && next.collapsed {
+                    next.collapsed = false;
+                }
+                let keep = if old_lines.start <= next.start_line && old_lines.end >= next.end_line {
+                    false
+                } else {
+                    next.start_line = next.start_line.min(old_lines.start);
+                    next.end_line = next.end_line.max(old_lines.end).min(new_line_count);
+                    next.start_line < new_line_count
+                        && next.end_line > next.start_line.saturating_add(1)
+                };
+                if !keep || next != *region {
+                    changed = true;
+                    break;
+                }
+                idx += 1;
+            }
+            if !changed {
+                return;
+            }
+        }
         self.regions.retain_mut(|region| {
             if region.end_line <= old_lines.start {
                 return true;

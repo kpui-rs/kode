@@ -16,7 +16,10 @@ mod append;
 mod replace;
 mod tree;
 use append::MemorySource;
-use tree::{INDEX_LIMIT_BYTES, Link, Node, Piece, PieceIndex, node_summary, query_node, read_node};
+use tree::{
+    INDEX_LIMIT_BYTES, Link, Node, Piece, PieceIndex, node_summary, query_node, read_node,
+    seek_line_start,
+};
 
 /// Exact line and column coordinates for a UTF-8 byte offset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -306,18 +309,8 @@ impl PieceTable {
                 doc_len: ByteOffset(summary.line_breaks()),
             });
         }
-        let mut low = 0_u64;
-        let mut high = self.len();
-        while low < high {
-            let mid = low + (high - low) / 2;
-            let boundary = self.floor_boundary(mid)?;
-            if self.range_summary(0, boundary)?.line_breaks() >= line {
-                high = boundary;
-            } else {
-                low = self.next_boundary(boundary)?;
-            }
-        }
-        let mut start = low;
+        let mut start = seek_line_start(&self.root, line)
+            .map_err(|_| crate::BufferError::IoFailure)?;
         if start < self.len() && start > 0 {
             let pair = self.read_range(
                 ByteOffset(start - 1),

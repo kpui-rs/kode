@@ -23,8 +23,52 @@ impl PieceTable {
     ) -> Result<String, BufferError> {
         let removed = String::from_utf8(self.read_range(start, end)?)
             .map_err(|_| BufferError::InvalidText)?;
-        self.replace_from_reader(start, end, &mut inserted.as_bytes())?;
+        if inserted.len() <= INPUT_CHUNK_BYTES {
+            self.replace_small_str(start, end, inserted)?;
+        } else {
+            self.replace_from_reader(start, end, &mut inserted.as_bytes())?;
+        }
         Ok(removed)
+    }
+
+    /// Fast path for in-memory edits up to 64 KiB that avoids allocating 128 KiB streaming buffers.
+    fn replace_small_str(
+        &mut self,
+        start: ByteOffset,
+        end: ByteOffset,
+        inserted: &str,
+    ) -> Result<(), BufferError> {
+        if start.0 > end.0 || end.0 > self.len() {
+            return Err(BufferError::SelectionOutOfBounds {
+                offset: end,
+                doc_len: ByteOffset(self.len()),
+            });
+        }
+        if !self.is_boundary(start)? {
+            return Err(BufferError::InvalidUtf8Boundary { offset: start });
+        }
+        if !self.is_boundary(end)? {
+            return Err(BufferError::InvalidUtf8Boundary { offset: end });
+        }
+        let (left, rest) = split(self.root.clone(), start.0).map_err(io_failure)?;
+        let (_, right) = split(rest, end.0 - start.0).map_err(io_failure)?;
+        let middle = if inserted.is_empty() {
+            None
+        } else {
+            let bytes = inserted.as_bytes().to_vec();
+            let len = bytes.len() as u64;
+            let piece = Piece {
+                source: Arc::new(MemorySource::new(bytes)),
+                start: 0,
+                len,
+                index: None,
+            };
+            Some(Arc::new(Node::new(piece).map_err(io_failure)?))
+        };
+        let candidate =
+            merge(merge(left, middle).map_err(io_failure)?, right).map_err(io_failure)?;
+        self.root = candidate;
+        Ok(())
     }
 
     /// Builds the candidate root from bounded chunks and publishes it only on success.
