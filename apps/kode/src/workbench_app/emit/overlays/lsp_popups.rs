@@ -38,6 +38,8 @@ pub(crate) struct LspPopupStyles {
     pub(crate) completion_list: StyleId,
     pub(crate) completion_row: StyleId,
     pub(crate) completion_row_selected: StyleId,
+    pub(crate) action_row: StyleId,
+    pub(crate) action_row_selected: StyleId,
     pub(crate) row_ink: StyleId,
     pub(crate) path_box: StyleId,
     pub(crate) status_pill: StyleId,
@@ -74,8 +76,10 @@ impl LspPopupStyles {
                 tokens::CONTROL_GAP,
             )?,
             completion_list: intern_card(setup, colors, 360.0, 280.0)?,
-            completion_row: intern_completion_row(setup, colors, false)?,
-            completion_row_selected: intern_completion_row(setup, colors, true)?,
+            completion_row: intern_completion_row(setup, colors, false, tokens::spacing().s8())?,
+            completion_row_selected: intern_completion_row(setup, colors, true, tokens::spacing().s8())?,
+            action_row: intern_completion_row(setup, colors, false, Px(16.0))?,
+            action_row_selected: intern_completion_row(setup, colors, true, Px(16.0))?,
             row_ink,
             path_box: intern_path_box(
                 setup,
@@ -269,6 +273,7 @@ fn intern_completion_row(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
     selected: bool,
+    gap: Px,
 ) -> Result<StyleId, RegisterError> {
     let base_bg = if selected {
         colors.accent_soft
@@ -297,7 +302,7 @@ fn intern_completion_row(
                         Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()),
                         AlignItems::Center,
                     )
-                    .with_gap(sp.s8())
+                    .with_gap(gap)
                     .with_justify_content(JustifyContent::SpaceBetween)
                     .with_overflow(kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip)),
                 )

@@ -32,9 +32,17 @@ pub(super) fn route_overlay_key(
                 false
             }
         }
+        TopmostOverlay::LspCodeActions => {
+            if super::super::diff_lsp_events::route_popup_key(state, virtual_key, exact) {
+                return true;
+            }
+            // Treat Code Actions as a passive popover for unhandled editing chords so
+            // shortcuts like `Ctrl+/` and `Tab`/`Shift+Tab` reach the editor immediately.
+            state.lsp_bridge.intel_mut().code_actions.open = false;
+            route_without_overlay(state, virtual_key, exact, modifiers)
+        }
         TopmostOverlay::RenamePreview
         | TopmostOverlay::LspWorkspaceSymbols
-        | TopmostOverlay::LspCodeActions
         | TopmostOverlay::LspPeek => {
             super::super::diff_lsp_events::route_popup_key(state, virtual_key, exact)
         }

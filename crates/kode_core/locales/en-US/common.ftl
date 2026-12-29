@@ -396,7 +396,13 @@ common-active-doc-unavailable = Active document state is unavailable
 common-output-wrap = Wrap
 common-output-tail = Tail
 common-output-clear = Clear
-common-problems-summary = { $scope } · { $errors } errors · { $warnings } warnings
+common-problems-summary = { $scope } · { $errors ->
+    [one] { $errors } error
+   *[other] { $errors } errors
+} · { $warnings ->
+    [one] { $warnings } warning
+   *[other] { $warnings } warnings
+}
 
 common-picker-preview-line = Preview line { $line }:{ $col }
 common-picker-preview-line-clamped = Preview line { $line }:{ $col } (clamped)

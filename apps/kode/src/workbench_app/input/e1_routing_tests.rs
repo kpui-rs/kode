@@ -449,3 +449,37 @@ fn esc_unwinds_completion_popup_selection_then_editor_and_never_steals_terminal_
     assert!(!handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ctrl_slash_and_multiline_tab_dismiss_code_actions_and_edit_rust_lines() {
+    use crate::workbench_app::lsp::real_ops::CodeActionEntry;
+    let (mut state, dir) = new_state("ctrl-slash-tab", "fn a() {}\nfn b() {}\n");
+    state.controller.borrow_mut().place_cursor_at_byte(0, false);
+    let open_ca = |s: &mut WorkbenchState| {
+        s.lsp_bridge.intel_mut().open_code_actions(vec![CodeActionEntry {
+            title: "Rename unused".to_owned(),
+            kind: Some("quickfix".to_owned()),
+            plan: None,
+        }]);
+    };
+    let text = |s: &WorkbenchState| s.controller.borrow().active_buffer_text().unwrap_or_default();
+    let txt = |ch: &str| PlatformEvent::TextInput { window: WindowId::INVALID, text: ch.to_owned(), from_ime: false };
+
+    open_ca(&mut state);
+    assert!(handle_platform_event(&mut state, &key_down(0xBF, MOD_CONTROL)));
+    assert!(handle_platform_event(&mut state, &txt("/")));
+    assert!(!state.lsp_bridge.intel().code_actions.open);
+    assert_eq!(text(&state), "// fn a() {}\nfn b() {}\n");
+    assert!(handle_platform_event(&mut state, &key_down(0xBF, MOD_CONTROL)));
+    assert!(handle_platform_event(&mut state, &txt("/")));
+    assert_eq!(text(&state), "fn a() {}\nfn b() {}\n");
+
+    open_ca(&mut state);
+    state.controller.borrow_mut().select_byte_range(0, 15);
+    assert!(handle_platform_event(&mut state, &key_down(0x09, 0)));
+    assert!(!state.lsp_bridge.intel().code_actions.open);
+    assert_eq!(text(&state), "    fn a() {}\n    fn b() {}\n");
+    assert!(handle_platform_event(&mut state, &key_down(0x09, MOD_SHIFT)));
+    assert_eq!(text(&state), "fn a() {}\nfn b() {}\n");
+    let _ = fs::remove_dir_all(&dir);
+}

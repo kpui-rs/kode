@@ -289,3 +289,60 @@ fn commit_composer_exposes_textbox_a11y_hides_duplicate_hint_and_routes_typing()
     drop(session);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn stash_row_emits_vector_icons_a11y_labels_and_pop_apply_reload_clean_buffer() {
+    use kpui::kernel::SlotKind;
+
+    let root = temp_dir("stash-a11y-reload");
+    init_dirty_repo(&root, "main.rs", "fn main() {}\n", "fn main() { let v = 99; }\n");
+    let mut session = new_session(&root);
+    session.controller.borrow_mut().open_file("main.rs").unwrap_or_else(|e| panic!("{e}"));
+    session.dispatch_message(WorkbenchMsg::OpenCommit).unwrap_or_else(|e| panic!("{e}"));
+    session.dispatch_message(WorkbenchMsg::CommitE2(CommitE2Msg::StashSave)).unwrap_or_else(|e| panic!("{e}"));
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild: {e}"));
+
+    assert_eq!(std::fs::read_to_string(root.join("main.rs")).unwrap_or_default(), "fn main() {}\n");
+    let slots = session.runtime.kernel().committed_scope_slots(session.scopes.left).unwrap_or(&[]);
+    let stash_body = NodeKey::from_str("kode/commit").child(18).child(20);
+    let row_key = stash_body.child(10);
+    let actions_key = stash_body.child(11);
+
+    // Row exposes ListItem a11y + vector KodeIcon (no tofu fallback glyph).
+    let (row_idx, _) = slots.iter().enumerate().find(|(_, s)| s.key == row_key).unwrap_or_else(|| panic!("missing stash row"));
+    let row_meta = session.runtime.kernel().committed_a11y_meta(session.scopes.left, row_idx as u32);
+    assert_eq!(row_meta.map(|m| m.0), Some(SemanticRole::ListItem));
+    assert!(row_meta.is_some_and(|m| m.1.starts_with("stash@{0} · ")));
+    let row_icon = slots.iter().find(|s| s.key == row_key.child(1).child(1)).unwrap_or_else(|| panic!("missing stash vector icon"));
+    assert_eq!(SlotKind::from_raw(row_icon.kind), Some(SlotKind::Icon));
+
+    // Action row exposes crisp vector buttons with selector-scoped a11y labels.
+    for (child_id, expected_label) in [
+        (2_u64, "Diff stash@{0}"),
+        (3_u64, "Apply stash@{0}"),
+        (4_u64, "Pop stash@{0}"),
+        (5_u64, "Drop stash@{0}"),
+    ] {
+        let btn_key = actions_key.child(child_id);
+        let (btn_idx, _) = slots.iter().enumerate().find(|(_, s)| s.key == btn_key).unwrap_or_else(|| panic!("missing {expected_label} button"));
+        let meta = session.runtime.kernel().committed_a11y_meta(session.scopes.left, btn_idx as u32);
+        assert_eq!(meta.map(|m| (m.0, m.1)), Some((SemanticRole::Button, expected_label)));
+        let icon_slot = slots.iter().find(|s| s.key == btn_key.child(1)).unwrap_or_else(|| panic!("missing icon for {expected_label}"));
+        assert_eq!(SlotKind::from_raw(icon_slot.kind), Some(SlotKind::Icon));
+    }
+
+    // Apply restores both disk and clean open editor buffer while preserving stash@{0}.
+    session.dispatch_message(WorkbenchMsg::CommitE2(CommitE2Msg::StashApply(0))).unwrap_or_else(|e| panic!("{e}"));
+    assert!(std::fs::read_to_string(root.join("main.rs")).unwrap_or_default().contains("let v = 99;"));
+    assert!(session.controller.borrow().active_buffer_text().unwrap_or_default().contains("let v = 99;"));
+    assert_eq!(session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.commit_drawers.stash_items.len(), 1);
+
+    // Save again and Pop: restores disk + clean open editor buffer and removes stash entry.
+    session.dispatch_message(WorkbenchMsg::CommitE2(CommitE2Msg::StashSave)).unwrap_or_else(|e| panic!("{e}"));
+    session.dispatch_message(WorkbenchMsg::CommitE2(CommitE2Msg::StashPopAt(0))).unwrap_or_else(|e| panic!("{e}"));
+    assert!(std::fs::read_to_string(root.join("main.rs")).unwrap_or_default().contains("let v = 99;"));
+    assert!(session.controller.borrow().active_buffer_text().unwrap_or_default().contains("let v = 99;"));
+    assert_eq!(session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.commit_drawers.stash_items.len(), 1);
+    drop(session);
+    let _ = std::fs::remove_dir_all(&root);
+}
