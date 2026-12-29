@@ -8,6 +8,7 @@
 //! an `mpsc` channel, wake the host loop via `AsyncWakeHandle::notify()`, and are drained
 //! non-blockingly inside `poll_async_git()`.
 
+mod branch;
 mod handlers;
 mod load_more;
 mod state;
@@ -19,6 +20,9 @@ use self::load_more::LoadMorePayload;
 pub(super) use self::state::AsyncGitState;
 use super::GitLogController;
 use crate::fixture::host::AsyncWakeHandle;
+use crate::workbench_app::controller::git_commit::branch_ops::types::{
+    BranchOpResult, BranchOpStage,
+};
 use crate::workbench_app::git::exec_worker::{
     DiffExtraPayloads, GitOpResult, spawn_diff_extras_async, spawn_git_async,
 };
@@ -55,10 +59,7 @@ pub(super) struct InitialLoadPayload {
 /// Typed completion payload emitted by background Git worker threads.
 pub(super) enum AsyncGitEvent {
     InitialLoad(Box<InitialLoadPayload>),
-    Fetch {
-        started: Instant,
-        result: Result<GitOpResult, String>,
-    },
+    BranchLogReload(Box<InitialLoadPayload>),
     MenuOp {
         label: &'static str,
         success_notice: String,
@@ -86,6 +87,15 @@ pub(super) enum AsyncGitEvent {
     },
     HeadMessage {
         message: Option<String>,
+    },
+    BranchStage {
+        op_id: u64,
+        stage: BranchOpStage,
+        cancellable: bool,
+    },
+    BranchDone {
+        op_id: u64,
+        result: BranchOpResult,
     },
     MergedRefs {
         refs: BTreeSet<String>,
@@ -130,6 +140,7 @@ impl GitLogController {
         self.async_git.load_more_failed = false;
         self.async_git.diff_extras_in_flight = None;
         self.async_git.diff_extras_cache = None;
+        self.async_git.branch.fence();
         self.async_git.active_jobs = 0;
         self.async_git.pending_notices.clear();
     }
@@ -317,23 +328,6 @@ impl GitLogController {
         }
     }
 
-    /// Spawns a non-blocking `git fetch --prune` worker job.
-    pub(super) fn spawn_fetch_async(&mut self) -> Result<(), String> {
-        if self.async_git.fetch_in_flight {
-            return Ok(());
-        }
-        self.async_git.fetch_in_flight = true;
-        let res = self.dispatch_git_job(
-            vec!["fetch".to_owned(), "--prune".to_owned()],
-            false,
-            |started, result| AsyncGitEvent::Fetch { started, result },
-        );
-        if res.is_err() {
-            self.async_git.fetch_in_flight = false;
-        }
-        res
-    }
-
     /// Spawns a non-blocking commit context menu or repo-op Git command.
     pub(super) fn spawn_menu_op(
         &mut self,
@@ -489,7 +483,8 @@ impl GitLogController {
                 || g.merged_in_flight
                 || g.fetch_in_flight
                 || g.load_more_in_flight.is_some()
-                || g.diff_extras_in_flight.is_some();
+                || g.diff_extras_in_flight.is_some()
+                || g.branch_active();
             if !outstanding || Instant::now() >= deadline {
                 return combined;
             }

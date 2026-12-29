@@ -19,7 +19,7 @@ impl GitLogController {
     pub(super) fn apply_async_git_event(&mut self, event: AsyncGitEvent) -> AsyncGitPollResult {
         match event {
             AsyncGitEvent::InitialLoad(payload) => self.finish_initial_load(*payload),
-            AsyncGitEvent::Fetch { started, result } => self.finish_fetch(started, result),
+            AsyncGitEvent::BranchLogReload(payload) => self.finish_branch_log_reload(*payload),
             AsyncGitEvent::MenuOp {
                 label,
                 success_notice,
@@ -72,6 +72,12 @@ impl GitLogController {
             }
             AsyncGitEvent::DiffExtras { key, extras } => self.finish_diff_extras(key, extras),
             AsyncGitEvent::LoadMore(payload) => self.finish_load_more(*payload),
+            AsyncGitEvent::BranchStage {
+                op_id,
+                stage,
+                cancellable,
+            } => self.apply_branch_stage(op_id, stage, cancellable),
+            AsyncGitEvent::BranchDone { op_id, result } => self.apply_branch_done(op_id, result),
         }
     }
 
@@ -108,22 +114,6 @@ impl GitLogController {
             changed: true,
             refresh_panel: false,
         }
-    }
-
-    fn finish_fetch(
-        &mut self,
-        started: Instant,
-        result: Result<GitOpResult, String>,
-    ) -> AsyncGitPollResult {
-        self.async_git.fetch_in_flight = false;
-        self.finish_simple_git_op(
-            "git fetch --prune",
-            tr("git-fetch-done"),
-            "git fetch failed",
-            None,
-            started,
-            result,
-        )
     }
 
     fn finish_menu_op(

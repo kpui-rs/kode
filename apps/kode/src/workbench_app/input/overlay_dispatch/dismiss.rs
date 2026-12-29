@@ -104,7 +104,9 @@ fn dismiss_transient_overlay(state: &mut WorkbenchState, overlay: TopmostOverlay
             true
         }
         TopmostOverlay::BranchPopup => {
-            if state.shell.new_branch_open {
+            if state.shell.branch_flow.prompt.take().is_some() {
+                state.shell.branch_flow.error = None;
+            } else if state.shell.new_branch_open {
                 state.shell.new_branch_open = false;
                 state.shell.new_branch_error = None;
                 state.shell.active_input = ActiveInput::BranchFilter;
