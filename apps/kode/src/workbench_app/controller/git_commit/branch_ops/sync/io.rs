@@ -1,0 +1,208 @@
+// @author kongweiguang
+
+//! Controller-side worktree/remote synchronization after branch operations.
+
+use std::io::Read;
+use std::path::Path;
+
+use kode_buffer::save_reload::{EncodingSpec, ExternalReloadKind, check_external_change};
+use kode_buffer::{ByteOffset, EditTransaction};
+use kode_core::services::DocumentId;
+
+use crate::workbench_app::controller::KodeWorkbench;
+
+/// Schedules explorer, open buffers, Git snapshot, and log reload after a worktree change.
+impl KodeWorkbench {
+    /// Synchronizes dock views, open buffers (E4 rules), explorer, Git snapshot, and log.
+    pub(crate) fn sync_after_branch_worktree_change(&mut self) {
+        let _ = self.reload_open_buffers_after_checkout();
+        let _ = self.refresh_workspace();
+        self.git_log_mut().spawn_log_reload_async();
+        self.git_refresh_dirty = true;
+    }
+
+    /// Refreshes branch/log metadata after remote-tracking refs change without touching buffers.
+    pub(crate) fn sync_after_branch_remote_ref_change(&mut self) {
+        let wake = self.wake.clone();
+        let _ = self.git.request_async_refresh(move || {
+            if let Some(handle) = wake.as_ref() {
+                handle.notify();
+            }
+        });
+        self.git_log_mut().spawn_log_reload_async();
+        self.git_refresh_dirty = true;
+    }
+
+    /// Reloads clean buffers and records conflicts for dirty ones following E4 semantics.
+    fn reload_open_buffers_after_checkout(&mut self) -> Result<usize, String> {
+        let root = self.root.clone();
+        let docs: Vec<(DocumentId, std::path::PathBuf, bool, EncodingSpec)> = self
+            .registry
+            .documents()
+            .filter_map(|entry| {
+                let path = entry.buffer().metadata().path()?.to_path_buf();
+                if !path.starts_with(&root) {
+                    return None;
+                }
+                let buffer = entry.buffer();
+                let path_has_bom = path_has_bom(&path);
+                let spec = EncodingSpec {
+                    encoding: buffer.metadata().encoding(),
+                    has_bom: path_has_bom,
+                    line_ending: buffer.metadata().line_ending(),
+                };
+                Some((entry.document_id(), path, entry.buffer().is_dirty(), spec))
+            })
+            .collect();
+        let active = self.registry.active_document_id();
+        let mut changed = 0_usize;
+        for (doc_id, path, dirty, spec) in docs {
+            let Some(baseline) = self.w8.disk_stamps.get(&doc_id).copied() else {
+                self.record_document_disk_stamp(doc_id, &path);
+                continue;
+            };
+            let kind = match check_external_change(&path, &baseline, dirty, spec) {
+                Ok(kind) => kind,
+                Err(_) => continue,
+            };
+            match kind {
+                ExternalReloadKind::Unchanged => {}
+                ExternalReloadKind::ConflictDirty => {
+                    self.record_external_conflict(doc_id, &path);
+                    changed = changed.saturating_add(1);
+                }
+                ExternalReloadKind::MissingOnDisk => {}
+                ExternalReloadKind::AppendedTail(_) | ExternalReloadKind::FullReload(_, _) => {
+                    let applied = if active == Some(doc_id) {
+                        self.apply_active_external_reload(&kind).unwrap_or(false)
+                    } else {
+                        self.apply_external_reload_to_doc(doc_id, &kind)
+                            .unwrap_or(false)
+                    };
+                    if applied {
+                        self.record_document_disk_stamp(doc_id, &path);
+                        changed = changed.saturating_add(1);
+                    }
+                }
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Applies one external reload outcome onto a non-active document buffer.
+    fn apply_external_reload_to_doc(
+        &mut self,
+        doc_id: DocumentId,
+        kind: &ExternalReloadKind,
+    ) -> Result<bool, String> {
+        let path = self
+            .registry
+            .document(doc_id)
+            .and_then(|tab| tab.buffer().metadata().path().map(Path::to_path_buf));
+        match kind {
+            ExternalReloadKind::Unchanged | ExternalReloadKind::ConflictDirty => Ok(false),
+            ExternalReloadKind::MissingOnDisk => {
+                Err("document was deleted or moved on disk".to_owned())
+            }
+            ExternalReloadKind::AppendedTail(tail) => {
+                if tail.is_empty() {
+                    return Ok(false);
+                }
+                {
+                    let tab = self
+                        .registry
+                        .document_mut(doc_id)
+                        .ok_or_else(|| "document state is unavailable".to_owned())?;
+                    let eof = ByteOffset(tab.buffer().len());
+                    let tx = EditTransaction::single(tab.buffer().revision(), eof, eof, tail);
+                    let entry = self.undo_history.entry(doc_id).or_default();
+                    entry.apply_external_transaction(tab.buffer_mut(), tx)?;
+                    let _ = tab.buffer_mut().mark_saved_current();
+                    if let Some(path) = path.as_deref() {
+                        let _ = tab.buffer_mut().adopt_external_write_baseline(path);
+                    }
+                    entry.mark_saved();
+                }
+                self.finish_non_active_reload(doc_id)?;
+                Ok(true)
+            }
+            ExternalReloadKind::FullReload(content, spec) => {
+                {
+                    let tab = self
+                        .registry
+                        .document_mut(doc_id)
+                        .ok_or_else(|| "document state is unavailable".to_owned())?;
+                    let end = ByteOffset(tab.buffer().len());
+                    let tx = EditTransaction::single(
+                        tab.buffer().revision(),
+                        ByteOffset::ZERO,
+                        end,
+                        content,
+                    );
+                    let entry = self.undo_history.entry(doc_id).or_default();
+                    entry.apply_external_transaction(tab.buffer_mut(), tx)?;
+                    tab.buffer_mut().set_encoding(spec.encoding);
+                    tab.buffer_mut().set_line_ending(spec.line_ending);
+                    let _ = tab.buffer_mut().mark_saved_current();
+                    if let Some(path) = path.as_deref() {
+                        let _ = tab.buffer_mut().adopt_external_write_baseline(path);
+                    }
+                    entry.mark_saved();
+                }
+                self.finish_non_active_reload(doc_id)?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// Refreshes editor projection, LSP diagnostics, analysis, and view clamps for one doc.
+    fn finish_non_active_reload(&mut self, doc_id: DocumentId) -> Result<(), String> {
+        if let Some(tab) = self.registry.document(doc_id) {
+            let buffer_id = tab.buffer().id().raw();
+            self.editor.replace_document(tab)?;
+            self.lsp.invalidate_document_diagnostics(buffer_id);
+        }
+        self.request_analysis(doc_id);
+        self.clamp_doc_views_after_reload(doc_id);
+        Ok(())
+    }
+
+    /// Clamps every view referencing `doc_id` back to valid UTF-8 boundaries.
+    fn clamp_doc_views_after_reload(&mut self, doc_id: DocumentId) {
+        let Some(doc) = self.registry.document(doc_id) else {
+            return;
+        };
+        let buffer = doc.buffer();
+        let doc_len = buffer.len();
+        let views = self.registry.views_for_document(doc_id);
+        for view_id in views {
+            if let Some(state) = self.view_states.get_mut(&view_id) {
+                state.offset = crate::workbench_app::util::floor_utf8_boundary(
+                    buffer,
+                    state.offset.min(doc_len),
+                )
+                .unwrap_or(0);
+                state.selection_anchor = state.selection_anchor.map(|anchor| {
+                    crate::workbench_app::util::floor_utf8_boundary(buffer, anchor.min(doc_len))
+                        .unwrap_or(0)
+                });
+                state.preferred_col = None;
+            }
+        }
+    }
+}
+
+/// Probes up to three leading bytes for BOM markers without reading the whole file.
+fn path_has_bom(path: &Path) -> bool {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut prefix = [0_u8; 3];
+    let Ok(read) = file.read(&mut prefix) else {
+        return false;
+    };
+    matches!(
+        &prefix[..read],
+        [0xef, 0xbb, 0xbf] | [0xff, 0xfe, ..] | [0xfe, 0xff, ..]
+    )
+}

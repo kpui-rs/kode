@@ -3,14 +3,12 @@
 //! Reducer wiring for Commit panel tri-state staging, push retries, updates, and branch popup.
 
 use kode_core::i18n::ArgValue;
-use kode_git::{PushOutcome, StageCheckState, UpdateOutcome};
+use kode_git::{PushOutcome, StageCheckState};
 
 use super::CommitPushMode;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-use crate::workbench_app::shell_state::{
-    ActiveInput, CommitActionPrompt, PanelId, PendingPushRetry, PopupKind, UpdatePromptState,
-};
+use crate::workbench_app::shell_state::{CommitActionPrompt, PanelId, PendingPushRetry};
 
 /// Applies WP-G2 Commit panel and Branch popup messages cleanly.
 pub(crate) fn reduce_git_commit_message(
@@ -21,10 +19,22 @@ pub(crate) fn reduce_git_commit_message(
         WorkbenchMsg::ToggleStageFile(id) => handle_toggle_stage_file(state, id),
         WorkbenchMsg::ToggleStageFolder(id) => handle_toggle_stage_folder(state, id),
         WorkbenchMsg::ToggleCommitFolder(id) => handle_toggle_commit_folder(state, id),
-        WorkbenchMsg::CheckoutBranch(id) => handle_checkout_branch(state, id),
+        WorkbenchMsg::CheckoutBranch(id) => super::branch_ops::reduce_checkout_branch(state, id),
         WorkbenchMsg::CommitSelected => run_commit(state, CommitPushMode::CommitOnly),
-        WorkbenchMsg::CommitAndPush => run_commit(state, CommitPushMode::CommitAndPush),
-        WorkbenchMsg::RetryPendingPush => run_retry_push(state),
+        WorkbenchMsg::CommitAndPush => {
+            if state.shell.push_preview_open && state.shell.branch_flow.push_plan.is_some() {
+                super::branch_ops::reduce_push_current(state)
+            } else {
+                run_commit(state, CommitPushMode::CommitAndPush)
+            }
+        }
+        WorkbenchMsg::RetryPendingPush => {
+            if super::branch_ops::retry_branch_operation(state)? {
+                Ok(())
+            } else {
+                run_retry_push(state)
+            }
+        }
         WorkbenchMsg::ToggleAmend => {
             super::quick_ops::toggle_amend(state);
             Ok(())
@@ -60,10 +70,20 @@ pub(crate) fn reduce_git_commit_message(
         WorkbenchMsg::PromptUnstageAll => apply_commit_prompt(state, PromptOp::UnstageAll),
         WorkbenchMsg::PromptViewHunk => apply_commit_prompt(state, PromptOp::ViewHunk),
         WorkbenchMsg::PromptSaveAndStage => apply_commit_prompt(state, PromptOp::SaveAndStage),
-        WorkbenchMsg::PromptStageDiskOnly => apply_commit_prompt(state, PromptOp::StageDiskOnly),
+        WorkbenchMsg::PromptStageDiskOnly => {
+            if super::branch_ops::consume_stash_switch_choice(state)? {
+                Ok(())
+            } else {
+                apply_commit_prompt(state, PromptOp::StageDiskOnly)
+            }
+        }
         WorkbenchMsg::DismissCommitPrompt => {
-            state.shell.commit_prompt = None;
-            Ok(())
+            if super::branch_ops::dismiss_branch_error(state) {
+                Ok(())
+            } else {
+                state.shell.commit_prompt = None;
+                Ok(())
+            }
         }
         WorkbenchMsg::DismissPushBanner => {
             state.shell.pending_push_retry = None;
@@ -80,38 +100,17 @@ pub(crate) fn reduce_git_commit_message(
 /// Applies branch popup, update, and push commands cleanly outside the commit match.
 fn reduce_branch_message(state: &mut WorkbenchState, message: WorkbenchMsg) -> Result<(), String> {
     match message {
-        WorkbenchMsg::UpdateProject => run_update_project(state),
-        WorkbenchMsg::PushCurrentBranch => run_push_head(state),
-        WorkbenchMsg::FocusBranchFilter => {
-            state.shell.open_popup = Some(PopupKind::Branch);
-            state.shell.active_input = ActiveInput::BranchFilter;
-            Ok(())
-        }
+        WorkbenchMsg::UpdateProject => super::branch_ops::reduce_update_project(state),
+        WorkbenchMsg::PushCurrentBranch => super::branch_ops::reduce_push_current(state),
+        WorkbenchMsg::FocusBranchFilter => super::branch_ops::reduce_focus_branch_filter(state),
         WorkbenchMsg::ToggleNewBranchInput => {
-            state.shell.new_branch_open = !state.shell.new_branch_open;
-            state.shell.new_branch_error = None;
-            if !state.shell.new_branch_open {
-                state.shell.w6.pending_branch_base = None;
-            }
-            state.shell.active_input = if state.shell.new_branch_open {
-                ActiveInput::NewBranch
-            } else {
-                ActiveInput::BranchFilter
-            };
-            Ok(())
+            super::branch_ops::reduce_toggle_new_branch_input(state)
         }
         WorkbenchMsg::ToggleNewBranchCheckout => {
-            state.shell.new_branch_checkout = !state.shell.new_branch_checkout;
-            Ok(())
+            super::branch_ops::reduce_toggle_new_branch_checkout(state)
         }
-        WorkbenchMsg::ConfirmNewBranch => run_create_branch(state),
-        WorkbenchMsg::CancelNewBranch => {
-            state.shell.new_branch_open = false;
-            state.shell.new_branch_error = None;
-            state.shell.w6.pending_branch_base = None;
-            state.shell.active_input = ActiveInput::BranchFilter;
-            Ok(())
-        }
+        WorkbenchMsg::ConfirmNewBranch => super::branch_ops::reduce_confirm_new_branch(state),
+        WorkbenchMsg::CancelNewBranch => super::branch_ops::reduce_cancel_new_branch(state),
         _ => Ok(()),
     }
 }
@@ -290,6 +289,9 @@ fn apply_commit_prompt(state: &mut WorkbenchState, op: PromptOp) -> Result<(), S
 }
 
 fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(), String> {
+    if super::branch_ops::consume_commit_first_choice(state)? {
+        return Ok(());
+    }
     let composer_text = state.shell.commit_composer.text();
     let message = if !composer_text.is_empty() {
         composer_text.to_owned()
@@ -316,17 +318,6 @@ fn run_retry_push(state: &mut WorkbenchState) -> Result<(), String> {
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_owned())?
         .retry_push_oid(&pending.oid, &pending.remote, &pending.branch)?;
-    record_push_outcome(state, outcome);
-    Ok(())
-}
-
-fn run_push_head(state: &mut WorkbenchState) -> Result<(), String> {
-    state.shell.close_popup();
-    let outcome = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())?
-        .push_head_oid()?;
     record_push_outcome(state, outcome);
     Ok(())
 }
@@ -382,104 +373,4 @@ fn record_push_outcome(state: &mut WorkbenchState, outcome: PushOutcome) {
         }
         _ => {}
     }
-}
-
-fn run_update_project(state: &mut WorkbenchState) -> Result<(), String> {
-    state.shell.close_popup();
-    let outcome = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())?
-        .update_project_ff_only()?;
-    match outcome {
-        UpdateOutcome::AlreadyUpToDate => {
-            state.shell.update_prompt = None;
-            state.shell.notice = Some(tr("git-update-up-to-date"));
-        }
-        UpdateOutcome::FastForwarded { to, .. } => {
-            state.shell.update_prompt = None;
-            let short = to.as_str().get(..7).unwrap_or(to.as_str());
-            state.shell.notice = Some(tr_args("git-update-ff", &[("short", ArgValue::Str(short))]));
-        }
-        UpdateOutcome::Diverged { message } => {
-            state.shell.update_prompt = Some(UpdatePromptState {
-                title: "git-update-diverged-title",
-                message: message.clone(),
-            });
-            state.shell.notice = Some(tr_args(
-                "git-update-diverged-notice",
-                &[("message", ArgValue::Str(&message))],
-            ));
-        }
-        UpdateOutcome::NoUpstream { message } => {
-            state.shell.update_prompt = Some(UpdatePromptState {
-                title: "git-update-no-upstream-title",
-                message: message.clone(),
-            });
-            state.shell.notice = Some(tr_args(
-                "git-update-failed",
-                &[("message", ArgValue::Str(&message))],
-            ));
-        }
-        UpdateOutcome::Failed { message } => {
-            state.shell.notice = Some(tr_args(
-                "git-update-failed",
-                &[("message", ArgValue::Str(&message))],
-            ));
-        }
-        _ => {}
-    }
-    Ok(())
-}
-
-fn run_create_branch(state: &mut WorkbenchState) -> Result<(), String> {
-    let name = state.shell.new_branch_name.clone();
-    let checkout = state.shell.new_branch_checkout;
-    let base_oid = state
-        .shell
-        .w6
-        .pending_branch_base
-        .as_ref()
-        .map(|(o, _)| o.clone());
-    let outcome = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())
-        .and_then(|mut c| c.create_branch_at(&name, base_oid.as_deref(), checkout));
-    match outcome {
-        Ok(created) => {
-            state.shell.new_branch_name.clear();
-            state.shell.new_branch_open = false;
-            state.shell.new_branch_error = None;
-            state.shell.w6.pending_branch_base = None;
-            state.shell.close_popup();
-            state.shell.notice = Some(if checkout {
-                tr_args(
-                    "git-branch-created-switched",
-                    &[("name", ArgValue::Str(&created))],
-                )
-            } else {
-                tr_args("git-branch-created", &[("name", ArgValue::Str(&created))])
-            });
-        }
-        Err(error) => {
-            state.shell.new_branch_error = Some(error);
-        }
-    }
-    Ok(())
-}
-
-fn handle_checkout_branch(state: &mut WorkbenchState, id: u64) -> Result<(), String> {
-    let target = resolve_path(state, id)?;
-    let res = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())?
-        .checkout_branch_named(&target);
-    state.shell.close_popup();
-    state.shell.notice = Some(match res {
-        Ok(switched) => tr_args("git-branch-switched", &[("name", ArgValue::Str(&switched))]),
-        Err(error) => error,
-    });
-    Ok(())
 }

@@ -5,6 +5,23 @@
 use kode_core::i18n::ArgValue;
 use kode_git::{BranchEntry, BranchList, RepoOpState, detect_repo_op_state};
 
+mod controller;
+pub(crate) mod flow;
+mod sync;
+#[cfg(test)]
+mod tests;
+pub(crate) mod types;
+pub(crate) mod ui;
+
+pub(crate) use self::flow::{
+    consume_commit_first_choice, consume_stash_switch_choice, dismiss_branch_error,
+    reduce_cancel_new_branch, reduce_checkout_branch, reduce_confirm_new_branch,
+    reduce_focus_branch_filter, reduce_push_current, reduce_toggle_new_branch_checkout,
+    reduce_toggle_new_branch_input, reduce_update_project, retry_branch_operation,
+};
+pub(crate) use self::sync::{apply_pending_branch_flow, resume_checkout_after_commit};
+pub(crate) use self::ui::BranchFlowUi;
+
 use super::super::KodeWorkbench;
 use crate::workbench_app::i18n::{tr, tr_args};
 
@@ -38,9 +55,16 @@ pub(crate) struct BranchMergePreflight {
 pub(crate) enum MergeOutcome {
     #[allow(dead_code, reason = "Retained for exhaustive reducer compatibility")]
     AlreadyUpToDate,
-    Merged { summary: String },
-    #[allow(dead_code, reason = "Conflicts are surfaced asynchronously via wakeup banner")]
-    Conflict { paths: Vec<String> },
+    Merged {
+        summary: String,
+    },
+    #[allow(
+        dead_code,
+        reason = "Conflicts are surfaced asynchronously via wakeup banner"
+    )]
+    Conflict {
+        paths: Vec<String>,
+    },
 }
 
 /// Validates whether deleting `name` is safe given the current `BranchList` and merge check.
@@ -63,7 +87,10 @@ pub(crate) fn validate_branch_delete(
             is_merged: false,
             allowed: false,
             warning: None,
-            reject_reason: Some(tr_args("git-branch-not-found", &[("branch", ArgValue::Str(trimmed))])),
+            reject_reason: Some(tr_args(
+                "git-branch-not-found",
+                &[("branch", ArgValue::Str(trimmed))],
+            )),
         };
     };
     if entry.is_current() {
@@ -75,7 +102,10 @@ pub(crate) fn validate_branch_delete(
             is_merged,
             allowed: false,
             warning: None,
-            reject_reason: Some(tr_args("git-branch-delete-current", &[("branch", ArgValue::Str(entry.name()))])),
+            reject_reason: Some(tr_args(
+                "git-branch-delete-current",
+                &[("branch", ArgValue::Str(entry.name()))],
+            )),
         };
     }
     if entry.occupied_by_other_worktree() {
@@ -87,11 +117,17 @@ pub(crate) fn validate_branch_delete(
             is_merged,
             allowed: false,
             warning: None,
-            reject_reason: Some(tr_args("git-branch-delete-worktree", &[("branch", ArgValue::Str(entry.name()))])),
+            reject_reason: Some(tr_args(
+                "git-branch-delete-worktree",
+                &[("branch", ArgValue::Str(entry.name()))],
+            )),
         };
     }
     let warning = (!is_merged).then(|| {
-        tr_args("git-branch-delete-unmerged-warn", &[("branch", ArgValue::Str(entry.name()))])
+        tr_args(
+            "git-branch-delete-unmerged-warn",
+            &[("branch", ArgValue::Str(entry.name()))],
+        )
     });
     BranchDeletePreflight {
         branch: entry.name().to_owned(),
@@ -122,7 +158,10 @@ pub(crate) fn validate_branch_merge(
             has_dirty_changes,
             allowed: false,
             warning: None,
-            reject_reason: Some(tr_args("git-branch-merge-busy", &[("op", ArgValue::Str(repo_op_state.label()))])),
+            reject_reason: Some(tr_args(
+                "git-branch-merge-busy",
+                &[("op", ArgValue::Str(repo_op_state.label()))],
+            )),
         };
     }
     let exists = branches
@@ -138,7 +177,10 @@ pub(crate) fn validate_branch_merge(
             has_dirty_changes,
             allowed: false,
             warning: None,
-            reject_reason: Some(tr_args("git-branch-merge-not-found", &[("branch", ArgValue::Str(trimmed))])),
+            reject_reason: Some(tr_args(
+                "git-branch-merge-not-found",
+                &[("branch", ArgValue::Str(trimmed))],
+            )),
         };
     }
     if target_branch.as_deref() == Some(trimmed) {
@@ -149,7 +191,10 @@ pub(crate) fn validate_branch_merge(
             has_dirty_changes,
             allowed: false,
             warning: None,
-            reject_reason: Some(tr_args("git-branch-merge-self", &[("branch", ArgValue::Str(trimmed))])),
+            reject_reason: Some(tr_args(
+                "git-branch-merge-self",
+                &[("branch", ArgValue::Str(trimmed))],
+            )),
         };
     }
     let warning = has_dirty_changes.then(|| tr("git-branch-merge-dirty-warn"));

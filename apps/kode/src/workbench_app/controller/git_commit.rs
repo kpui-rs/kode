@@ -12,20 +12,29 @@ mod tests;
 #[cfg(test)]
 mod w9_tests;
 
-use kode_buffer::SaveOutcome;
-use kode_core::i18n::ArgValue;
-use kode_git::{
-    CommitMode, GitObjectId, PushOutcome, StageCheckState, UpdateOutcome, checkout_branch,
-    create_branch, push_commit_oid, resolve_default_push_target, stage_folder, stage_whole_files,
-    unstage_folder, unstage_whole_files, update_project,
-};
-
-pub(crate) use self::apply::apply_pending_commit;
+pub(crate) use self::branch_ops::BranchFlowUi;
 use self::commit_worker::{execute_commit_against, to_job_result};
 pub(crate) use self::reduce::reduce_git_commit_message;
 use super::KodeWorkbench;
 use crate::workbench_app::git::CommitJobOutcome;
 use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::messages::WorkbenchState;
+
+/// Applies completed background commit and branch work to shell state on the UI thread.
+pub(crate) fn apply_pending_commit(state: &mut WorkbenchState) -> bool {
+    let branch_changed = branch_ops::apply_pending_branch_flow(state);
+    let commit_changed = apply::apply_pending_commit(state);
+    let resumed = branch_ops::resume_checkout_after_commit(state);
+    branch_changed || commit_changed || resumed
+}
+
+use kode_buffer::SaveOutcome;
+use kode_core::i18n::ArgValue;
+use kode_git::{
+    CommitMode, GitObjectId, PushOutcome, StageCheckState, push_commit_oid,
+    resolve_default_push_target, stage_folder, stage_whole_files, unstage_folder,
+    unstage_whole_files,
+};
 
 /// Whether a verified commit should immediately attempt an oid-bound push.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -249,7 +258,8 @@ impl KodeWorkbench {
             return None;
         }
         let outcome = self.git.poll_commit_job();
-        if outcome.is_some() {
+        if let Some(job) = outcome.as_ref() {
+            self.git_log_mut().note_commit_outcome(job.result.is_ok());
             self.git_refresh_dirty = true;
             if self.git.has_repo() {
                 let wake = self.wake.clone();
@@ -308,29 +318,8 @@ impl KodeWorkbench {
         Ok(outcome)
     }
 
-    /// Runs `git pull --ff-only` and refreshes live Git projections.
-    pub(crate) fn update_project_ff_only(&mut self) -> Result<UpdateOutcome, String> {
-        let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
-        let outcome = update_project(repo).map_err(|error| format!("update failed: {error}"))?;
-        self.refresh_git_state();
-        Ok(outcome)
-    }
-
-    /// Creates a new local branch at `start_point` (or `HEAD`) and optionally checks it out.
-    pub(crate) fn create_branch_at(
-        &mut self,
-        name: &str,
-        start_point: Option<&str>,
-        checkout: bool,
-    ) -> Result<String, String> {
-        let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
-        create_branch(repo, name, start_point, checkout)
-            .map_err(|error| format!("create branch failed: {error}"))?;
-        self.refresh_git_state();
-        Ok(name.trim().to_owned())
-    }
-
     /// Switches to `target` branch (full ref preferred), refusing stale or ambiguous targets.
+    #[cfg(test)]
     pub(crate) fn checkout_branch_named(&mut self, target: &str) -> Result<String, String> {
         let trimmed = target.trim();
         let resolved_target = if trimmed.starts_with("refs/") {
@@ -356,20 +345,32 @@ impl KodeWorkbench {
             }
         };
         let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
-        checkout_branch(repo, &resolved_target)
+        kode_git::commit_flow::checkout_branch(repo, &resolved_target)
             .map_err(|error| format!("checkout failed: {error}"))?;
         self.refresh_git_state();
         Ok(self.git.branch().to_owned())
     }
 
-    /// Ensures the branch picker has a live local/remote inventory before it is emitted.
+    /// Ensures the branch picker shows cached branches immediately and refreshes in background.
     pub(crate) fn ensure_branch_inventory_loaded(&mut self) {
-        self.git.ensure_commit_metadata_loaded();
-        if self.git.repo().is_some()
-            && self.git.branches().local().is_empty()
-            && self.git.branches().remote().is_empty()
-        {
-            self.git.refresh_commit_metadata();
+        if let Some(repo) = self.git.repo() {
+            let root = repo.worktree_dir().to_path_buf();
+            if self.git.branches().local().is_empty() && self.git.branches().remote().is_empty() {
+                // No cached inventory exists yet (empty/unborn repo or first open): do one bounded
+                // synchronous capture so the picker is never empty, then keep the async path for
+                // subsequent opens where cached branches render instantly.
+                self.git.refresh_commit_metadata();
+                return;
+            }
+            self.git_log_mut().begin_branch_list_refresh(root);
+            let wake = self.wake.clone();
+            let _ = self.git.request_async_refresh(move || {
+                if let Some(handle) = wake.as_ref() {
+                    handle.notify();
+                }
+            });
+        } else {
+            self.git.ensure_commit_metadata_loaded();
         }
     }
 

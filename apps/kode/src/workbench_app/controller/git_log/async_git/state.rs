@@ -6,6 +6,7 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use super::branch::BranchOpState;
 use super::load_more::LoadMoreFence;
 use super::{AsyncGitEvent, CachedHeadMeta, DiffExtrasKey};
 use crate::fixture::host::AsyncWakeHandle;
@@ -31,6 +32,7 @@ pub(crate) struct AsyncGitState {
     pub(crate) load_more_spawn_count: u64,
     pub(crate) diff_extras_cache: Option<(DiffExtrasKey, DiffExtraPayloads)>,
     pub(crate) diff_extras_in_flight: Option<DiffExtrasKey>,
+    pub(crate) branch: BranchOpState,
 }
 
 impl Default for AsyncGitState {
@@ -54,11 +56,18 @@ impl Default for AsyncGitState {
             load_more_spawn_count: 0,
             diff_extras_cache: None,
             diff_extras_in_flight: None,
+            branch: BranchOpState::default(),
         }
     }
 }
 
 impl AsyncGitState {
+    /// Reports whether a worker-backed branch operation is active for idle draining.
+    #[cfg(test)]
+    pub(crate) const fn branch_active(&self) -> bool {
+        self.branch.has_active_operation()
+    }
+
     /// Sends one completion payload and wakes the host loop without blocking the worker.
     pub(crate) fn send_and_wake(
         tx: &Sender<AsyncGitEvent>,

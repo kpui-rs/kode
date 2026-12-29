@@ -15,7 +15,13 @@ use std::path::Path;
 
 use crate::git::{GitCliRepo, GitError, GitStatusEntry};
 
-pub use self::branch::{BranchEntry, BranchList, checkout_branch, create_branch, list_branches};
+pub use self::branch::{
+    BranchEntry, BranchList, BranchNameIssue, CheckoutPreflight, CreateBranchOutcome,
+    PushBranchOutcome, PushPreviewPlan, StashSwitchOutcome, UpdateBranchOutcome,
+    build_push_preview, checkout_branch, create_branch, create_branch_planned, fetch_prune,
+    list_branches, preflight_checkout, push_branch_checked, stash_and_switch_branch,
+    update_branch_ff_only, validate_branch_name,
+};
 pub use self::commit::{
     CommitMode, CommitPreflightSnapshot, CommitResult, RepoOpState, capture_commit_preflight,
     commit_checked, commit_checked_with_hooks, detect_repo_op_state,

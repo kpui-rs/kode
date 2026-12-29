@@ -153,6 +153,7 @@ pub(crate) struct ShellState {
     pub(crate) panel_focus: Option<PanelId>,
     pub(crate) focus_origin: Option<super::input::focus::FocusOrigin>,
     pub(crate) focus_overlay_open: bool,
+    pub(crate) branch_flow: crate::workbench_app::controller::git_commit::BranchFlowUi,
     pub(crate) w6: Wave6ShellState,
 }
 
@@ -234,6 +235,7 @@ impl Default for ShellState {
             panel_focus: None,
             focus_origin: None,
             focus_overlay_open: false,
+            branch_flow: crate::workbench_app::controller::git_commit::BranchFlowUi::default(),
             w6: Wave6ShellState::new(),
         }
     }
@@ -247,6 +249,7 @@ impl ShellState {
         self.tab_overflow_page = 0;
         self.new_branch_open = false;
         self.new_branch_error = None;
+        self.branch_flow.prompt = None;
         if matches!(
             self.active_input,
             ActiveInput::BranchFilter | ActiveInput::NewBranch
@@ -414,10 +417,6 @@ impl ShellState {
     }
 
     /// Reconciles active keyboard sink against dock activation without hijacking hidden panels.
-    ///
-    /// When a panel is collapsed or deactivated, focus returns to Editor. When an active panel is
-    /// only hidden by a narrow viewport or `FullBody` drawer, its sink stays selected so `input.rs`
-    /// suspends typing instead of mutating an unintended document.
     pub(crate) fn reconcile_active_input_with_diff(&mut self, diff_toolbar: bool) {
         super::input::focus::reconcile_shell_focus_lifecycle(self);
         if self.active_input != ActiveInput::Editor || !self.is_active(PanelId::Project) {

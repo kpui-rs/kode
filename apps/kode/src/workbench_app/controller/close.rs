@@ -107,9 +107,21 @@ impl KodeWorkbench {
                 );
             }
         }
+        let mut publication_blockers: Vec<CloseBlocker> = publications.into_values().collect();
+        for detail in self.in_flight_branch_op_blockers() {
+            publication_blockers.push(CloseBlocker::new(
+                CloseBlockerCategory::PendingPublication,
+                None,
+                None,
+                crate::workbench_app::i18n::tr_args(
+                    "git-op-running-bg",
+                    &[("op", kode_core::i18n::ArgValue::Str(&detail))],
+                ),
+            ));
+        }
         CloseNegotiationReport::new(
             dirty_documents,
-            publications.into_values().collect(),
+            publication_blockers,
             self.active_terminal_blockers(),
             wal_writes.into_values().collect(),
         )

@@ -40,7 +40,9 @@ pub(super) fn handle_branch_popup_key(state: &mut WorkbenchState, virtual_key: u
     }
     match virtual_key {
         VK_ESCAPE => {
-            if state.shell.new_branch_open {
+            if state.shell.branch_flow.prompt.is_some() {
+                let _ = reduce_git_commit_message(state, WorkbenchMsg::CancelNewBranch);
+            } else if state.shell.new_branch_open {
                 state.shell.new_branch_open = false;
                 state.shell.new_branch_error = None;
                 state.shell.active_input = ActiveInput::BranchFilter;
@@ -53,6 +55,7 @@ pub(super) fn handle_branch_popup_key(state: &mut WorkbenchState, virtual_key: u
             } else {
                 state.shell.w6.branch_alt_held = false;
                 state.shell.w6.branch_scroll_offset = 0;
+                state.shell.w6.branch_popup_scroll = 0;
                 state.shell.close_popup();
             }
             true
@@ -64,27 +67,28 @@ pub(super) fn handle_branch_popup_key(state: &mut WorkbenchState, virtual_key: u
             }
             _ => {
                 state.shell.w6.branch_scroll_offset = 0;
+                state.shell.w6.branch_popup_scroll = 0;
                 state.shell.branch_filter.pop().is_some()
             }
         },
         VK_UP => {
-            state.shell.w6.branch_scroll_offset =
-                state.shell.w6.branch_scroll_offset.saturating_sub(1);
+            let next = state.shell.w6.branch_scroll_offset.saturating_sub(1);
+            set_branch_scroll(&mut state.shell, next);
             true
         }
         VK_DOWN => {
-            state.shell.w6.branch_scroll_offset =
-                state.shell.w6.branch_scroll_offset.saturating_add(1);
+            let next = state.shell.w6.branch_scroll_offset.saturating_add(1);
+            set_branch_scroll(&mut state.shell, next);
             true
         }
         VK_PRIOR => {
-            state.shell.w6.branch_scroll_offset =
-                state.shell.w6.branch_scroll_offset.saturating_sub(10);
+            let next = state.shell.w6.branch_scroll_offset.saturating_sub(10);
+            set_branch_scroll(&mut state.shell, next);
             true
         }
         VK_NEXT => {
-            state.shell.w6.branch_scroll_offset =
-                state.shell.w6.branch_scroll_offset.saturating_add(10);
+            let next = state.shell.w6.branch_scroll_offset.saturating_add(10);
+            set_branch_scroll(&mut state.shell, next);
             true
         }
         VK_RETURN if state.shell.new_branch_open => {
@@ -114,11 +118,17 @@ pub(super) fn handle_branch_popup_text(state: &mut WorkbenchState, text: &str) -
         }
         _ => {
             state.shell.active_input = ActiveInput::BranchFilter;
-            state.shell.w6.branch_scroll_offset = 0;
+            set_branch_scroll(&mut state.shell, 0);
             state.shell.branch_filter.push_str(&filtered);
         }
     }
     true
+}
+
+/// Synchronizes keyboard scroll offset with the emitted popup scroll position.
+fn set_branch_scroll(shell: &mut crate::workbench_app::shell_state::ShellState, next: usize) {
+    shell.w6.branch_scroll_offset = next;
+    shell.w6.branch_popup_scroll = next;
 }
 
 /// Dispatches `Ctrl+T` (update project) and `Ctrl+Shift+K` (push); `Ctrl+K` is owned by keymap.
