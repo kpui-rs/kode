@@ -42,6 +42,10 @@ pub(crate) struct RenderContext<'a> {
     pub(crate) w10: Option<&'a crate::workbench_app::messages::chrome_layout::W10State>,
     pub(crate) ime_composition: Option<&'a kpui::types::ImeComposition>,
     pub(crate) diagnostics_fanout: Option<&'a crate::workbench_app::lsp::DiagnosticsFanoutSnapshot>,
+    pub(crate) lsp_manager_snapshot:
+        Option<&'a crate::workbench_app::services::lsp_manager::LspManagerSnapshot>,
+    pub(crate) formatter_snapshot:
+        Option<&'a crate::workbench_app::services::format_service::FormatServiceSnapshot>,
 }
 
 impl RenderContext<'_> {

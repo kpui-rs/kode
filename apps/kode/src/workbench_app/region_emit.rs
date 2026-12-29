@@ -85,6 +85,8 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
         w10: Some(&inputs.state.w10),
         ime_composition: inputs.state.ime_composition.as_ref(),
         diagnostics_fanout: None,
+        lsp_manager_snapshot: None,
+        formatter_snapshot: None,
     };
     let with_view = |view, has_commit_changes, notice| RenderContext {
         view,
@@ -212,6 +214,10 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
             let mut ctx = with_view(&view, false, base_notice);
             ctx.recent_workspaces = &overlay.recent_workspaces;
             ctx.workspace_root = &overlay.workspace_root;
+            if shell.settings_open {
+                ctx.lsp_manager_snapshot = Some(inputs.controller.lsp_manager_snapshot());
+                ctx.formatter_snapshot = Some(inputs.controller.formatter_snapshot());
+            }
             emit::overlays::emit(writer, &ctx);
         }
         _ => {}

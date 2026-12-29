@@ -50,7 +50,6 @@ impl LspLanguageConfig {
     }
 
     /// Returns whether `language_id` should run a language server given the global switch.
-    #[cfg(test)]
     #[must_use]
     pub(crate) fn is_language_enabled(&self, master_enabled: bool, language_id: &str) -> bool {
         master_enabled
@@ -60,7 +59,6 @@ impl LspLanguageConfig {
     }
 
     /// Updates the per-language opt-out flag for `language_id`.
-    #[cfg(test)]
     pub(crate) fn set_language_enabled(&mut self, language_id: &str, enabled: bool) {
         let key = language_id.trim().to_ascii_lowercase();
         if key.is_empty() {
@@ -74,7 +72,6 @@ impl LspLanguageConfig {
     }
 
     /// Formats `disabled_languages` as a deterministic JSON array literal for JSONC persistence.
-    #[cfg(test)]
     #[must_use]
     pub(crate) fn to_disabled_json_array(&self) -> String {
         let items: Vec<String> = self

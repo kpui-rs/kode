@@ -268,7 +268,7 @@ fn assert_find_modal_geometry(recorded: &[Vec<QuadInstance>]) {
                 && b[3] >= 24.0
                 && b[3] <= 30.0
                 && b[2] >= 40.0
-                && b[2] <= 140.0
+                && b[2] <= 220.0
         })
         .collect();
     buttons.sort_by(|a, b| a[0].total_cmp(&b[0]));

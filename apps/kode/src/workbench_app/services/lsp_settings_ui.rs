@@ -1,16 +1,10 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Compiles and tests `pages_lsp.rs` and `pages_formatting.rs` without editing `settings.rs`.
-//!
-//! Gate 7 may switch the `mod` declarations directly into `emit/overlays/settings.rs` and call
-//! `emit_lsp_page` / `emit_formatting_page` with cached non-blocking probe snapshots and live
-//! bound callbacks.
+//! Tests `emit/overlays/settings/{pages_lsp,pages_formatting}.rs` via a real `SlotWriter`.
 
-#[path = "../emit/overlays/settings/pages_formatting.rs"]
-pub(crate) mod pages_formatting;
-#[path = "../emit/overlays/settings/pages_lsp.rs"]
-pub(crate) mod pages_lsp;
+#[cfg(test)]
+use crate::workbench_app::emit::overlays::settings::{pages_formatting, pages_lsp};
 
 #[cfg(test)]
 mod tests {
@@ -113,6 +107,8 @@ mod tests {
                 w10: None,
                 ime_composition: None,
                 diagnostics_fanout: None,
+                lsp_manager_snapshot: None,
+                formatter_snapshot: None,
             };
 
             // Emit default drop-in wrappers first to prove they render cleanly.
@@ -123,47 +119,47 @@ mod tests {
                 NodeKey::from_str("test/fmt/default"),
             );
 
-            // Emit full interactive views into separate SlotWriters and capture emitted strings.
-            let mut lsp_writer = SlotWriter::new();
-            let lsp_snap = sample_lsp_snapshot();
-            let lsp_view = pages_lsp::LspPageView {
-                master_enabled: true,
-                status_label: "Running: gopls",
-                snapshot: &lsp_snap,
-            };
-            pages_lsp::emit_lsp_page(
-                &mut lsp_writer,
-                &ctx,
-                NodeKey::from_str("test/lsp/full"),
-                &lsp_view,
-                &pages_lsp::LspPageCallbacks::default(),
-            );
-            let lsp_chunk = lsp_writer.finish().unwrap_or_else(|e| panic!("lsp chunk: {e:?}"));
-            self.emitted_lsp_text
-                .borrow_mut()
-                .push(extract_chunk_text(&lsp_chunk));
-
-            let mut fmt_writer = SlotWriter::new();
-            let fmt_snap = sample_fmt_snapshot();
-            let fmt_view = pages_formatting::FormattingPageView {
-                snapshot: &fmt_snap,
-            };
-            pages_formatting::emit_formatting_page(
-                &mut fmt_writer,
-                &ctx,
-                NodeKey::from_str("test/fmt/full"),
-                &fmt_view,
-                &pages_formatting::FormattingPageCallbacks::default(),
-            );
-            let fmt_chunk = fmt_writer.finish().unwrap_or_else(|e| panic!("fmt chunk: {e:?}"));
-            self.emitted_fmt_text
-                .borrow_mut()
-                .push(extract_chunk_text(&fmt_chunk));
+            let (lsp_text, fmt_text) = capture_full_views(&ctx);
+            self.emitted_lsp_text.borrow_mut().push(lsp_text);
+            self.emitted_fmt_text.borrow_mut().push(fmt_text);
         }
 
         fn reducer() -> fn(&mut Self::State, Self::Message, &mut Tx) -> Result<(), ReduceError> {
             |_, _, _| Ok(())
         }
+    }
+
+    fn capture_full_views(ctx: &RenderContext<'_>) -> (String, String) {
+        let mut lsp_writer = SlotWriter::new();
+        let lsp_snap = sample_lsp_snapshot();
+        let lsp_view = pages_lsp::LspPageView {
+            master_enabled: true,
+            status_label: "Running: gopls",
+            snapshot: &lsp_snap,
+        };
+        pages_lsp::emit_lsp_page(
+            &mut lsp_writer,
+            ctx,
+            NodeKey::from_str("test/lsp/full"),
+            &lsp_view,
+            &pages_lsp::LspPageCallbacks::default(),
+        );
+        let lsp_chunk = lsp_writer.finish().unwrap_or_else(|e| panic!("lsp chunk: {e:?}"));
+
+        let mut fmt_writer = SlotWriter::new();
+        let fmt_snap = sample_fmt_snapshot();
+        let fmt_view = pages_formatting::FormattingPageView {
+            snapshot: &fmt_snap,
+        };
+        pages_formatting::emit_formatting_page(
+            &mut fmt_writer,
+            ctx,
+            NodeKey::from_str("test/fmt/full"),
+            &fmt_view,
+            &pages_formatting::FormattingPageCallbacks::default(),
+        );
+        let fmt_chunk = fmt_writer.finish().unwrap_or_else(|e| panic!("fmt chunk: {e:?}"));
+        (extract_chunk_text(&lsp_chunk), extract_chunk_text(&fmt_chunk))
     }
 
     fn extract_chunk_text(chunk: &kpui::kernel::StagedChunk) -> String {
@@ -281,6 +277,91 @@ mod tests {
                 fmt_out.contains(expected),
                 "missing '{expected}' in emitted Formatting page"
             );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn live_settings_wires_lsp_and_formatting_pages_with_draft_rollback_and_apply() {
+        use crate::workbench_app::emit::overlays::settings::schema::SettingsPageId;
+        use crate::workbench_app::messages::settings_h3::settings_draft as actions;
+        use crate::workbench_app::shell_state::lsp_config::{FormatterConfig, LspLanguageConfig};
+
+        let dir = std::env::temp_dir().join(format!(
+            "kode-lsp-live-settings-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings_path = dir.join("settings.jsonc");
+        std::fs::write(&settings_path, "{}\n").unwrap();
+
+        let settings = SettingsState::load_from_startup_path(&settings_path);
+        let mut session = crate::fixture::create_workbench_runtime_with_settings(
+            &kode_core::WorkbenchSettings::new(),
+            settings,
+            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("session init: {e}"));
+
+        // Open Settings -> schedules non-blocking background probes (no UI-thread blocking).
+        session
+            .dispatch_message(WorkbenchMsg::ToggleSettings)
+            .unwrap_or_else(|e| panic!("open settings: {e}"));
+        session
+            .dispatch_message(WorkbenchMsg::SettingsH3(
+                actions::SELECT_PAGE | SettingsPageId::LanguagesLsp as u64,
+            ))
+            .unwrap_or_else(|e| panic!("select lsp page: {e}"));
+        // Toggle first primary language server in draft and cancel -> must roll back cleanly.
+        session
+            .dispatch_message(WorkbenchMsg::SettingsH3(actions::LSP_TOGGLE_LANG_BASE))
+            .unwrap_or_else(|e| panic!("toggle lang: {e}"));
+        session
+            .dispatch_message(WorkbenchMsg::SettingsH3(
+                actions::SELECT_PAGE | SettingsPageId::EditorFormatting as u64,
+            ))
+            .unwrap_or_else(|e| panic!("select formatting page: {e}"));
+        session
+            .dispatch_message(WorkbenchMsg::SettingsH3(actions::TOGGLE_FORMAT_ON_SAVE))
+            .unwrap_or_else(|e| panic!("toggle format on save: {e}"));
+        {
+            let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+            let draft_src = &st.0.shell.settings.settings_view().jsonc_source;
+            assert!(FormatterConfig::hydrate_from_jsonc(draft_src).format_on_save);
+            assert!(!LspLanguageConfig::hydrate_from_jsonc(draft_src).disabled_languages.is_empty());
+        }
+        session
+            .dispatch_message(WorkbenchMsg::SettingsH3(actions::CANCEL))
+            .unwrap_or_else(|e| panic!("cancel settings: {e}"));
+        {
+            let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+            assert!(!FormatterConfig::hydrate_from_jsonc(&st.0.shell.settings.jsonc_source).format_on_save);
+            assert!(LspLanguageConfig::hydrate_from_jsonc(&st.0.shell.settings.jsonc_source).disabled_languages.is_empty());
+        }
+
+        // Re-open, toggle both, and Apply -> commits to disk and live controller.
+        session
+            .dispatch_message(WorkbenchMsg::ToggleSettings)
+            .unwrap_or_else(|e| panic!("reopen settings: {e}"));
+        session
+            .dispatch_message(WorkbenchMsg::SettingsH3(actions::TOGGLE_FORMAT_ON_SAVE))
+            .unwrap_or_else(|e| panic!("toggle fmt: {e}"));
+        session
+            .dispatch_message(WorkbenchMsg::SettingsH3(actions::LSP_TOGGLE_LANG_BASE))
+            .unwrap_or_else(|e| panic!("toggle lang 2: {e}"));
+        session
+            .dispatch_message(WorkbenchMsg::SettingsH3(actions::APPLY))
+            .unwrap_or_else(|e| panic!("apply settings: {e}"));
+        {
+            let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+            assert!(FormatterConfig::hydrate_from_jsonc(&st.0.shell.settings.jsonc_source).format_on_save);
+            assert!(!LspLanguageConfig::hydrate_from_jsonc(&st.0.shell.settings.jsonc_source).disabled_languages.is_empty());
+            let ctrl = st.0.controller.borrow();
+            assert!(ctrl.formatter_snapshot().format_on_save);
+            assert!(!ctrl.disabled_lsp_languages().is_empty());
         }
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -7,9 +7,10 @@ use std::env;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
-#[cfg(test)]
-use kode_lsp::{BUILTIN_FORMATTERS, InstallRequest, resolve_python_installer, start_install};
-use kode_lsp::{FormatterCatalogEntry, InstallEvent, InstallHandle, probe_formatters};
+use kode_lsp::{
+    BUILTIN_FORMATTERS, FormatterCatalogEntry, InstallEvent, InstallHandle, InstallRequest,
+    probe_formatters, resolve_python_installer, start_install,
+};
 
 use crate::workbench_app::shell_state::lsp_config::FormatterConfig;
 
@@ -39,7 +40,6 @@ impl FormatterProbeService {
     }
 
     /// Returns the latest non-blocking formatter snapshot.
-    #[cfg(test)]
     #[must_use]
     pub(crate) const fn snapshot(&self) -> &FormatServiceSnapshot {
         &self.snapshot
@@ -77,7 +77,6 @@ impl FormatterProbeService {
     }
 
     /// Starts one cancellable background installation for a built-in formatter ID.
-    #[cfg(test)]
     pub(crate) fn start_formatter_install(&mut self, formatter_id: &str) -> Result<(), String> {
         if self
             .active_installer
@@ -112,7 +111,6 @@ impl FormatterProbeService {
     }
 
     /// Cancels an in-flight formatter installation, if any.
-    #[cfg(test)]
     pub(crate) fn cancel_install(&mut self) {
         if let Some(handle) = &self.active_installer {
             handle.cancel();

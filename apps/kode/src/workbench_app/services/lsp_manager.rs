@@ -11,10 +11,9 @@ use std::env;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
-#[cfg(test)]
-use kode_lsp::{InstallRequest, PRIMARY_LSP_SERVERS, resolve_python_installer, start_install};
 use kode_lsp::{
-    InstallEvent, InstallHandle, LspCatalogEntry, LspInstallState, probe_primary_catalog,
+    InstallEvent, InstallHandle, InstallRequest, LspCatalogEntry, LspInstallState,
+    PRIMARY_LSP_SERVERS, probe_primary_catalog, resolve_python_installer, start_install,
 };
 
 /// UI-ready snapshot for one active or most recent one-click installation job.
@@ -56,7 +55,6 @@ impl LspProbeService {
     }
 
     /// Returns the latest non-blocking snapshot for UI emission.
-    #[cfg(test)]
     #[must_use]
     pub(crate) const fn snapshot(&self) -> &LspManagerSnapshot {
         &self.snapshot
@@ -146,7 +144,6 @@ impl LspProbeService {
     }
 
     /// Starts one cancellable background installer for a cataloged server name.
-    #[cfg(test)]
     pub(crate) fn start_server_install(&mut self, server_name: &str) -> Result<(), String> {
         if self
             .active_installer
@@ -186,7 +183,6 @@ impl LspProbeService {
     }
 
     /// Cancels the currently running installation process tree, if any.
-    #[cfg(test)]
     pub(crate) fn cancel_install(&mut self) {
         if let Some(handle) = &self.active_installer {
             handle.cancel();
@@ -342,7 +338,6 @@ impl LspProbeService {
 }
 
 /// Adapts Python installer argv to `uv`, `pipx`, or `pip` based on current `PATH`.
-#[cfg(test)]
 fn build_installer_argv(server_name: &str, default_argv: &[&str]) -> Vec<String> {
     if server_name == "pyright" {
         let path_var = env::var_os("PATH");

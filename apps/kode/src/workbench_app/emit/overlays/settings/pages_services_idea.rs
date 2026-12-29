@@ -70,42 +70,6 @@ pub(super) fn git(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
     );
 }
 
-/// Shows the actual current language-service status alongside the pending enable preference.
-pub(super) fn lsp(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let s = context.shell.settings.settings_view();
-    section_card(
-        writer,
-        context,
-        node.child(10),
-        &tr("common-settings-lsp-card"),
-        |writer| {
-            toggle(
-                writer,
-                context,
-                node.child(11),
-                (
-                    "common-settings-lsp-enable-title",
-                    "common-settings-lsp-enable-desc",
-                ),
-                s.lsp_enabled,
-                command_action(context, Command::SettingsToggleLspEnabled),
-            );
-            info_row(
-                writer,
-                context,
-                node.child(12),
-                &tr("common-settings-lsp-curr-status"),
-                &context.shell.settings.lsp_status_label,
-            );
-            writer.text_styled(
-                node.child(13),
-                context.styles.text.dim,
-                &tr("settings-lsp-autostart-info"),
-            );
-        },
-    );
-}
-
 /// Sets shell and close behavior without restarting an existing terminal.
 pub(super) fn terminal(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let s = context.shell.settings.settings_view();
@@ -171,28 +135,6 @@ pub(super) fn terminal(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
                     ];
                     segmented_selector(writer, context, node.child(14), &options);
                 },
-            );
-        },
-    );
-}
-
-/// Gate-7 integration hook for `Editor > Formatting` (`pages_formatting::emit_formatting_page`).
-pub(super) fn formatting(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    section_card(
-        writer,
-        context,
-        node.child(10),
-        &tr("settings-formatting-card"),
-        |writer| {
-            writer.text_styled(
-                node.child(11),
-                context.styles.text.body,
-                &tr("settings-formatting-desc"),
-            );
-            writer.text_styled(
-                node.child(12),
-                context.styles.text.dim,
-                &tr("settings-formatting-hook-note"),
             );
         },
     );

@@ -282,10 +282,18 @@ pub(super) fn page_height_for_ui(page: SettingsPageId, ui_font_size: u8) -> f32 
         ],
         SettingsPageId::EditorGeneral => &[section(&[row_h, row_h, row_h, row_h, row_h])],
         SettingsPageId::EditorFontTabs => &[section(&[row_h, row_h, row_h + 28.0])],
-        SettingsPageId::EditorFormatting => &[section(&[text_h, text_h])],
+        SettingsPageId::EditorFormatting => &[
+            section(&[row_h, info_h]),
+            section(&[info_h, row_h, row_h, row_h, row_h, row_h, row_h]),
+        ],
         SettingsPageId::Plugins => &[section(&[info_h, info_h, info_h, info_h, text_h])],
         SettingsPageId::VersionControlGit => &[section(&[row_h, row_h, row_h])],
-        SettingsPageId::LanguagesLsp => &[section(&[row_h, info_h, text_h])],
+        SettingsPageId::LanguagesLsp => &[
+            section(&[row_h, info_h, text_h]),
+            section(&[
+                info_h, row_h, row_h, row_h, row_h, row_h, row_h, row_h, row_h, row_h,
+            ]),
+        ],
         SettingsPageId::ToolsTerminal => &[section(&[row_h, row_h])],
         SettingsPageId::ToolsPluginsAbout => {
             &[section(&[info_h, info_h, info_h, info_h, info_h])]

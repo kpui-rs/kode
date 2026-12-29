@@ -7,6 +7,13 @@
 mod fields;
 #[path = "settings_draft_keymap.rs"]
 pub(crate) mod keymap;
+#[path = "settings_draft_lsp.rs"]
+mod lsp_actions;
+
+pub(crate) use lsp_actions::{
+    FMT_CANCEL_INSTALL, FMT_INSTALL_BASE, FORMAT_DOCUMENT, LSP_CANCEL_INSTALL, LSP_INSTALL_BASE,
+    LSP_REFRESH, LSP_RESTART_BASE, LSP_TOGGLE_LANG_BASE, TOGGLE_FORMAT_ON_SAVE,
+};
 
 use super::SettingsH3Action;
 use crate::workbench_app::emit::overlays::settings::schema::SettingsPageId;
@@ -57,6 +64,7 @@ pub(crate) fn open(state: &mut WorkbenchState) {
     if let Ok(controller) = state.controller.try_borrow() {
         state.shell.settings.lsp_status_label = controller.lsp_status_label();
     }
+    lsp_actions::trigger_catalog_probes(state);
     if let Err(error) = state.shell.settings.begin_draft() {
         state.shell.notice = Some(error);
     }
@@ -300,7 +308,7 @@ fn reduce_dialog_action(state: &mut WorkbenchState, raw: u64) -> bool {
                 &value.to_string(),
             );
         }
-        _ => return false,
+        _ => return lsp_actions::try_reduce(state, raw),
     }
     true
 }
@@ -312,6 +320,12 @@ fn reduce_navigation_action(state: &mut WorkbenchState, raw: u64) -> bool {
             && let Some(session) = state.shell.settings.draft_session.as_mut()
         {
             session.navigation.select(page);
+            if matches!(
+                page,
+                SettingsPageId::LanguagesLsp | SettingsPageId::EditorFormatting
+            ) {
+                lsp_actions::trigger_catalog_probes(state);
+            }
         }
         state.shell.w6.settings_body_scroll = 0;
         return true;
@@ -439,6 +453,7 @@ fn sync_services(state: &mut WorkbenchState) -> Result<(), String> {
         crate::workbench_app::i18n::apply_locale_setting(locale);
         state.shell.commit_composer.refresh_placeholder();
     }
+    lsp_actions::sync_to_controller(state);
     Ok(())
 }
 

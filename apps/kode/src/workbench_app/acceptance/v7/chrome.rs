@@ -107,12 +107,12 @@ fn dark_and_light_buttons_swap_styles_and_runtime_palette() {
         activate_key(&mut session, key("kode/topbar/settings"))
             .unwrap_or_else(|error| panic!("settings click failed: {error}"))
     );
-    let grid = key("kode/settings/card")
+    let mode_group = key("kode/settings/card")
         .child(2)
         .child(2)
         .child(3)
-        .child(11);
-    let light_button = grid.child(2).child(1);
+        .child(22);
+    let light_button = mode_group.child(2);
     assert!(
         activate_key(&mut session, light_button)
             .unwrap_or_else(|error| panic!("Light click failed: {error}"))
@@ -140,7 +140,7 @@ fn dark_and_light_buttons_swap_styles_and_runtime_palette() {
             .is_ok_and(|text| text.contains("\"workbench.theme\": \"light\""))
     );
     assert!(
-        activate_key(&mut session, grid.child(1).child(1))
+        activate_key(&mut session, mode_group.child(3))
             .unwrap_or_else(|error| panic!("dark preview: {error}"))
     );
     assert_eq!(

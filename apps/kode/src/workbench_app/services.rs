@@ -7,7 +7,7 @@ pub(crate) mod format_service;
 pub(crate) mod keymap_io;
 pub(crate) mod lsp_manager;
 #[cfg(test)]
-pub(crate) mod lsp_settings_ui;
+mod lsp_settings_ui;
 pub(crate) mod notifications;
 pub(crate) mod ops_bridge;
 pub(crate) mod output;

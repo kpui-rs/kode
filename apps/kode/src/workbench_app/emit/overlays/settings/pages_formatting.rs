@@ -38,10 +38,11 @@ pub(crate) struct FormattingPageView<'a> {
     pub(crate) snapshot: &'a FormatServiceSnapshot,
 }
 
-/// Drop-in wrapper matching `(writer, context, node)` for Gate 7 wiring in `settings.rs`.
+/// Drop-in wrapper matching `(writer, context, node)` for tests and standalone verification.
 ///
-/// Gate 7 should prefer passing the cached non-blocking `FormatterProbeService::snapshot()` and
-/// interactive callbacks into [`emit_formatting_page`] so the UI thread never probes `PATH`.
+/// Production Settings uses [`emit_live`] with the cached non-blocking
+/// `FormatterProbeService::snapshot()` so the UI thread never probes `PATH` per frame.
+#[cfg(test)]
 pub(crate) fn emit_formatting_page_default(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -58,6 +59,40 @@ pub(crate) fn emit_formatting_page_default(
     };
     let view = FormattingPageView { snapshot: &snapshot };
     let callbacks = FormattingPageCallbacks::default();
+    emit_formatting_page(writer, context, node, &view, &callbacks);
+}
+
+/// Emits Editor -> Formatting from the cached non-blocking probe snapshot.
+///
+/// Overlays draft `editor.formatOnSave` so toggling reflects immediately without probing `PATH`
+/// during emit and reverts cleanly on Cancel.
+pub(crate) fn emit_live(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+) {
+    use crate::workbench_app::messages::settings_h3::settings_draft as actions;
+    let settings = context.shell.settings.settings_view();
+    let cfg = FormatterConfig::hydrate_from_jsonc(&settings.jsonc_source);
+    let mut snapshot = context.formatter_snapshot.cloned().unwrap_or_default();
+    snapshot.format_on_save = cfg.format_on_save;
+    let formatter_installs = kode_lsp::BUILTIN_FORMATTERS
+        .iter()
+        .enumerate()
+        .map(|(idx, spec)| {
+            (
+                spec.formatter_id,
+                super::route(context, actions::FMT_INSTALL_BASE + idx as u64),
+            )
+        })
+        .collect();
+    let view = FormattingPageView { snapshot: &snapshot };
+    let callbacks = FormattingPageCallbacks {
+        toggle_format_on_save: Some(super::route(context, actions::TOGGLE_FORMAT_ON_SAVE)),
+        format_document: Some(super::route(context, actions::FORMAT_DOCUMENT)),
+        cancel_install: Some(super::route(context, actions::FMT_CANCEL_INSTALL)),
+        formatter_installs,
+    };
     emit_formatting_page(writer, context, node, &view, &callbacks);
 }
 

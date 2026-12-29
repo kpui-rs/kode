@@ -27,11 +27,11 @@ pub(super) fn emit_with_scroll(
         SettingsPageId::EditorGeneral => super::pages_editor::editor_general(writer, context, node),
         SettingsPageId::EditorFontTabs => super::pages_editor::editor_font(writer, context, node),
         SettingsPageId::EditorFormatting => {
-            super::pages_services_idea::formatting(writer, context, node);
+            super::pages_formatting::emit_live(writer, context, node);
         }
         SettingsPageId::Plugins => super::pages_services_idea::plugins(writer, context, node),
         SettingsPageId::VersionControlGit => super::pages_services_idea::git(writer, context, node),
-        SettingsPageId::LanguagesLsp => super::pages_services_idea::lsp(writer, context, node),
+        SettingsPageId::LanguagesLsp => super::pages_lsp::emit_live(writer, context, node),
         SettingsPageId::ToolsTerminal => {
             super::pages_services_idea::terminal(writer, context, node);
         }

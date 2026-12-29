@@ -11,7 +11,9 @@ pub(crate) mod keymap_reserved;
 mod numeric_field;
 mod pages_appearance;
 mod pages_editor;
+pub(crate) mod pages_formatting;
 mod pages_idea;
+pub(crate) mod pages_lsp;
 mod pages_services_idea;
 pub(crate) mod provenance;
 #[cfg(test)]

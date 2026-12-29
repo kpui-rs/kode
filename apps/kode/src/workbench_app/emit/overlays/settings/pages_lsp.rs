@@ -56,10 +56,11 @@ pub(crate) struct LspPageView<'a> {
     pub(crate) snapshot: &'a LspManagerSnapshot,
 }
 
-/// Drop-in wrapper matching `(writer, context, node)` for Gate 7 wiring in `settings.rs`.
+/// Drop-in wrapper matching `(writer, context, node)` for tests and standalone verification.
 ///
-/// Gate 7 should prefer passing the cached non-blocking `LspProbeService::snapshot()` and
-/// interactive callbacks into [`emit_lsp_page`] so the UI thread never probes `PATH` per frame.
+/// Production Settings uses [`emit_live`] with the cached non-blocking
+/// `LspProbeService::snapshot()` so the UI thread never probes `PATH` per frame.
+#[cfg(test)]
 pub(crate) fn emit_lsp_page_default(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -92,6 +93,80 @@ pub(crate) fn emit_lsp_page_default(
     let callbacks = LspPageCallbacks {
         toggle_master: Some(command_action(context, Command::SettingsToggleLspEnabled)),
         ..LspPageCallbacks::default()
+    };
+    emit_lsp_page(writer, context, node, &view, &callbacks);
+}
+
+/// Emits Settings -> Language Servers from the cached non-blocking probe snapshot.
+///
+/// Overlays draft `lsp.enabled` and `lsp.disabledLanguages` locally so toggles preview
+/// immediately while remaining reversible on Cancel and without probing `PATH` during emit.
+pub(crate) fn emit_live(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+) {
+    use crate::workbench_app::messages::settings_h3::settings_draft as actions;
+    let settings = context.shell.settings.settings_view();
+    let lang_cfg =
+        crate::workbench_app::shell_state::lsp_config::LspLanguageConfig::hydrate_from_jsonc(
+            &settings.jsonc_source,
+        );
+    let mut snapshot = context
+        .lsp_manager_snapshot
+        .cloned()
+        .unwrap_or_default();
+    for entry in &mut snapshot.entries {
+        let lang_enabled = !entry
+            .languages
+            .iter()
+            .all(|lang| lang_cfg.disabled_languages.contains(*lang));
+        entry.enabled = lang_enabled;
+        if matches!(entry.state, LspInstallState::Installing) {
+            continue;
+        }
+        if !settings.lsp_enabled || !lang_enabled {
+            entry.state = LspInstallState::Disabled;
+        } else if matches!(entry.state, LspInstallState::Disabled) {
+            entry.state = LspInstallState::Checking;
+        }
+    }
+    let mut language_toggles = Vec::with_capacity(kode_lsp::PRIMARY_LSP_SERVERS.len());
+    let mut server_installs = Vec::with_capacity(kode_lsp::PRIMARY_LSP_SERVERS.len());
+    let mut server_restarts = Vec::with_capacity(kode_lsp::PRIMARY_LSP_SERVERS.len());
+    for (idx, &server_name) in kode_lsp::PRIMARY_LSP_SERVERS.iter().enumerate() {
+        let offset = idx as u64;
+        if let Some(spec) = kode_lsp::BUILTIN_SERVERS
+            .iter()
+            .find(|spec| spec.server_name == server_name)
+            && let Some(&primary_lang) = spec.languages.first()
+        {
+            language_toggles.push((
+                primary_lang,
+                super::route(context, actions::LSP_TOGGLE_LANG_BASE + offset),
+            ));
+        }
+        server_installs.push((
+            server_name,
+            super::route(context, actions::LSP_INSTALL_BASE + offset),
+        ));
+        server_restarts.push((
+            server_name,
+            super::route(context, actions::LSP_RESTART_BASE + offset),
+        ));
+    }
+    let view = LspPageView {
+        master_enabled: settings.lsp_enabled,
+        status_label: &context.shell.settings.lsp_status_label,
+        snapshot: &snapshot,
+    };
+    let callbacks = LspPageCallbacks {
+        toggle_master: Some(command_action(context, Command::SettingsToggleLspEnabled)),
+        refresh: Some(super::route(context, actions::LSP_REFRESH)),
+        cancel_install: Some(super::route(context, actions::LSP_CANCEL_INSTALL)),
+        language_toggles,
+        server_installs,
+        server_restarts,
     };
     emit_lsp_page(writer, context, node, &view, &callbacks);
 }

@@ -374,6 +374,19 @@ fn same_preferences(a: &SettingsState, b: &SettingsState) -> bool {
         && a.v5.ui_scale_pct == b.v5.ui_scale_pct
         && a.v5.ui_font_size == b.v5.ui_font_size
         && locale_value(a) == locale_value(b)
+        && lsp_disabled_languages(a) == lsp_disabled_languages(b)
+        && format_on_save_value(a) == format_on_save_value(b)
+}
+
+/// Extracts normalized per-language LSP opt-outs so Apply persists JSONC-only toggles.
+fn lsp_disabled_languages(settings: &SettingsState) -> std::collections::BTreeSet<String> {
+    super::lsp_config::LspLanguageConfig::hydrate_from_jsonc(&settings.jsonc_source)
+        .disabled_languages
+}
+
+/// Extracts `editor.formatOnSave` so Apply persists formatting toggle changes.
+fn format_on_save_value(settings: &SettingsState) -> bool {
+    super::lsp_config::FormatterConfig::hydrate_from_jsonc(&settings.jsonc_source).format_on_save
 }
 
 /// Treats an absent locale as the current effective locale for dirty-state comparison.
