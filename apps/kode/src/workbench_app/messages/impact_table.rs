@@ -255,6 +255,7 @@ fn static_g3_mask(cmd: super::super::g3::G3Command, after: &ImpactSnapshot) -> R
         | G::GitLogLocateHead
         | G::GitLogLoadMore
         | G::GitLogToggleTreeCollapse
+        | G::GitLogToggleDetails
         | G::GitLogExpandAll
         | G::GitLogCollapseAll
         | G::GitLogToggleRegex

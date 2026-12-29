@@ -397,12 +397,12 @@ fn git_log_truncates_long_subjects_uses_ref_count_and_clamps_visible_rows() {
     assert!(
         texts
             .iter()
-            .any(|t| t.starts_with("feat(ui):") && t.ends_with('…') && t.chars().count() <= 47),
-        "long commit subject must be truncated to <= 46 chars + ellipsis"
+            .any(|t| t.starts_with("feat(ui):") && t.ends_with('…')),
+        "long commit subject must be truncated with an ellipsis"
     );
     assert!(
-        !texts.iter().any(|t| t.contains('↑') || t.contains('↓')),
-        "ahead/behind must use ASCII +N -M instead of arrow glyphs"
+        texts.iter().any(|t| t.contains("commits")),
+        "unfiltered filter bar right end must show Winc 'N commits' count"
     );
 
     // Ensure load_commit_details still loads full untruncated subject in the Details pane.

@@ -13,7 +13,6 @@ pub(super) mod viewport;
 
 pub(crate) use self::overlays::Wave6ShellState;
 pub(crate) use self::viewport::{ListViewport, PaneScrollOffsets, ScrollRegion};
-
 pub(crate) use self::settings::{
     ConfirmCloseChoice, DEFAULT_UI_FONT_SIZE_PX, SettingsState, TerminalShellChoice,
     UI_FONT_SIZE_PRESETS, UI_ZOOM_PRESETS,
@@ -22,7 +21,6 @@ pub(crate) use self::statusbar_prefs::{
     MAX_CODE_FONT_SIZE_PX, MIN_CODE_FONT_SIZE_PX, StatusItemId, StatusbarVisibility,
     code_font_line_height_px, next_code_font_quick_cycle,
 };
-
 pub(crate) use self::drawer::{
     DIFF_TOOLBAR_HEIGHT_PX, DrawerMode, EDITOR_LINE_HEIGHT_PX, EDITOR_SURFACE_PAD_BOTTOM_PX,
     EDITOR_SURFACE_PAD_TOP_PX, STATUSBAR_HEIGHT_PX, SideDockVisibility, TABBAR_HEIGHT_PX,
@@ -145,6 +143,7 @@ pub(crate) struct ShellState {
     pub(crate) new_branch_error: Option<String>,
     pub(crate) git_console: bool,
     pub(crate) git_tree_collapsed: bool,
+    pub(crate) git_details_collapsed: bool,
     pub(crate) git_filter_bar_open: bool,
     pub(crate) git_options_open: bool,
     pub(crate) problems_project: bool,
@@ -228,6 +227,7 @@ impl Default for ShellState {
             new_branch_error: None,
             git_console: false,
             git_tree_collapsed: false,
+            git_details_collapsed: false,
             git_filter_bar_open: true,
             git_options_open: false,
             problems_project: false,

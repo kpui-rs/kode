@@ -86,12 +86,6 @@ pub(super) fn display_width(text: &str) -> usize {
         .sum()
 }
 
-/// Keeps the compact date token (`YYYY-MM-DD`) so long timestamps never crowd the subject column.
-pub(super) fn compact_date(raw: &str) -> String {
-    let token = raw.split_whitespace().next().unwrap_or(raw);
-    truncate_width(token, 10)
-}
-
 /// Truncates text by display column width (`1` ASCII, `2` CJK/wide) and appends an ellipsis when clipped.
 pub(super) fn truncate_width(text: &str, max_cols: usize) -> String {
     if max_cols == 0 || display_width(text) <= max_cols {

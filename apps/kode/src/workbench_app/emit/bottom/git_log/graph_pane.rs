@@ -1,26 +1,45 @@
 // @author kongweiguang
 
-//! Center Git Log pane: wide filter box, 4 dropdown chips, Virtual Row 0, and 10-lane graph.
+//! Center Git Log pane: aligned `36px` filter bar, hollow uncommitted Row 0, Winc graph,
+//! right-aligned soft-tinted ref badges (max 50%), djb2 author avatars, and right-aligned dates.
 
+mod badges;
+mod empty;
 mod filter_bar;
 
-use kode_core::i18n::ArgValue;
-use kode_git::{GitLogCommit, GraphRowLayout, MAX_VISIBLE_LANES, RefBadgeKind, merge_commit_refs};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use kode_git::{GitLogCommit, GraphRowLayout, MAX_VISIBLE_LANES, merge_commit_refs};
 use kpui::prelude::{NodeKey, SlotWriter};
 
+pub(super) use self::badges::emit_winc_ref_badges;
+use self::badges::{emit_overflow_ref_popover, estimate_badges_width};
 use self::filter_bar::emit_filter_bar;
 use super::super::super::common::{RenderContext, g3_action, spacer};
-use super::GIT_LOG_COMMIT_ROW_HEIGHT_PX;
-use super::canvas_graph::{RowGraphStyle, RowNodeStyle, emit_row_graph_canvas};
-use super::graph_lanes_ui::{
-    compact_date, display_width, emit_lane_cell, lane_cells_for_row, truncate_width,
+use super::canvas_graph::{
+    LANE_WIDTH_PX, RowGraphStyle, RowNodeStyle, UncommittedNodeStyle, emit_row_graph_canvas,
+    emit_uncommitted_graph_canvas,
 };
+use super::graph_lanes_ui::{emit_lane_cell, lane_cells_for_row, truncate_width};
 use super::log_models::{VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedRow};
 use super::popups::{GitLogW9Routes, emit_repo_op_banner};
-use crate::workbench_app::i18n::{tr, tr_args};
+use super::winc_icons::{apply_fixed_h, apply_fixed_w, emit_author_avatar};
+use super::winc_palette::format_list_time;
+use super::{
+    GIT_LOG_COMMIT_ROW_HEIGHT_PX, LOG_BRANCHES_WIDTH_PX, LOG_HEADER_HEIGHT_PX, LOG_RAIL_WIDTH_PX,
+    winc_palette,
+};
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::G3Command;
 
-/// Computes visible graph rows from the committed Git Log height and synchronized 22px pitch.
+/// Maximum share of the subject column reserved for inline right-aligned ref badges.
+const BADGE_SHARE: f32 = 0.50;
+/// Top inset above the first commit row matching Winc `LOG_LIST_PAD`.
+const LOG_LIST_TOP_PAD_PX: f32 = 8.0;
+/// Minimum list width before author names smoothly collapse to avatar-only mode.
+const AUTHOR_MIN_LIST_PX: f32 = 620.0;
+
+/// Computes visible graph rows from the committed Git Log height and synchronized `24px` pitch.
 fn visible_commit_budget(context: &RenderContext<'_>) -> usize {
     if let Some(height) = context
         .view
@@ -28,7 +47,8 @@ fn visible_commit_budget(context: &RenderContext<'_>) -> usize {
         .git_log_px
         .filter(|height| height.is_finite() && *height > 0.0)
     {
-        let usable = (height - 72.0).max(GIT_LOG_COMMIT_ROW_HEIGHT_PX);
+        let usable = (height - LOG_HEADER_HEIGHT_PX - LOG_LIST_TOP_PAD_PX)
+            .max(GIT_LOG_COMMIT_ROW_HEIGHT_PX);
         return (usable / GIT_LOG_COMMIT_ROW_HEIGHT_PX).floor().max(1.0) as usize;
     }
     let legacy_rows = context.view.pane_heights.git_log_visible_rows(
@@ -41,7 +61,45 @@ fn visible_commit_budget(context: &RenderContext<'_>) -> usize {
         .max(1.0)) as usize
 }
 
-/// Emits the center commit graph pane with wide filter bar, Virtual Row 0, and 10-lane graph.
+/// Estimates the rendered center list width for responsive header/column budgeting.
+fn estimate_list_width(context: &RenderContext<'_>, combined_empty: bool) -> f32 {
+    let panes = crate::workbench_app::layout_prefs::GitPaneVisibility {
+        refs_visible: !context.shell.git_tree_collapsed,
+        details_visible: !combined_empty && !context.shell.git_details_collapsed,
+    };
+    let (refs_w, details_w) = if let Some(w10) = context.w10 {
+        let r = if panes.refs_visible {
+            w10.layout_prefs
+                .effective_git_refs_width(context.viewport.width.0, panes)
+        } else {
+            0.0
+        };
+        let d = if panes.details_visible {
+            w10.layout_prefs
+                .effective_git_details_width(context.viewport.width.0, panes)
+        } else {
+            0.0
+        };
+        (r, d)
+    } else {
+        (if panes.refs_visible { LOG_BRANCHES_WIDTH_PX } else { 0.0 }, if panes.details_visible { 340.0 } else { 0.0 })
+    };
+    let rail_and_refs = LOG_RAIL_WIDTH_PX + refs_w + if panes.refs_visible { 2.0 } else { 1.0 };
+    (context.viewport.width.0 - 80.0 - rail_and_refs - details_w - 1.0).max(260.0)
+}
+
+/// Emits the combined centered empty state spanning the list + details area (`git-empty.dark.png`).
+pub(super) fn emit_combined_empty(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    routes: GitLogW9Routes,
+) {
+    let list_w = estimate_list_width(context, true);
+    empty::emit_combined_empty(writer, context, node, routes, list_w);
+}
+
+/// Emits the center commit graph pane with Winc `36px` filter bar, Row 0, and `12px` lane graph.
 pub(super) fn emit(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -50,44 +108,37 @@ pub(super) fn emit(
 ) {
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
+    let list_w = estimate_list_width(context, false);
     let start = data
         .graph_scroll_offset
         .min(data.commits.len().saturating_sub(1));
     writer.container(node, styles.log_center_pane, |writer| {
         if context.shell.git_filter_bar_open {
-            emit_filter_bar(writer, context, node.child(1), routes);
+            emit_filter_bar(writer, context, node.child(1), routes, list_w);
             writer.begin_container(node.child(2), styles.diff_divider_h);
             writer.end();
         }
         if let Some(banner) = data.repo_op_banner.as_ref() {
             emit_repo_op_banner(writer, context, node.child(9), banner, routes);
         }
-        if data.loading {
-            let msg = tr("git-log-loading");
-            writer.text_styled(node.child(3), context.styles.text.dim, &msg);
-            return;
-        }
-        if !data.available {
-            let msg = tr("git-log-open-repo");
-            writer.text_styled(node.child(3), context.styles.text.dim, &msg);
-            return;
-        }
+        let pad_top = node.child(10);
+        writer.begin_container(pad_top, context.styles.shell.frame.fit_row);
+        apply_fixed_h(writer, LOG_LIST_TOP_PAD_PX);
+        writer.end();
         let visible_budget = visible_commit_budget(context);
         let show_virtual = start == 0 && data.virtual_uncommitted.is_some();
-        if data.commits.is_empty() && !show_virtual {
-            let msg = tr("git-log-no-matches");
-            writer.text_styled(node.child(4), context.styles.text.dim, &msg);
-        } else {
-            emit_commit_rows(
-                writer,
-                context,
+        emit_commit_rows(
+            writer,
+            context,
+            CommitRowsParams {
                 start,
                 visible_budget,
                 show_virtual,
-                node.child(20),
-                routes,
-            );
-        }
+                list_w,
+            },
+            node.child(20),
+            routes,
+        );
         let end = (start + visible_budget).min(data.commits.len());
         if (data.loading_more && end >= data.commits.len()) || data.load_more_failed {
             emit_prefetch_status(writer, context, node.child(21));
@@ -98,13 +149,17 @@ pub(super) fn emit(
     });
 }
 
-/// Emits Virtual Row 0 plus the visible slice of commit rows inside the center pane.
-fn emit_commit_rows(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
+struct CommitRowsParams {
     start: usize,
     visible_budget: usize,
     show_virtual: bool,
+    list_w: f32,
+}
+
+fn emit_commit_rows(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    params: CommitRowsParams,
     rows: NodeKey,
     routes: GitLogW9Routes,
 ) {
@@ -116,31 +171,55 @@ fn emit_commit_rows(
         .map(|r| r.active_lanes as usize)
         .fold(data.max_lanes, usize::max)
         .clamp(1, MAX_VISIBLE_LANES);
+    let now_secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let selected_lane = data
+        .selected_handle
+        .filter(|_| !data.virtual_row_selected)
+        .and_then(|h| data.commits.iter().position(|c| c.handle == h))
+        .and_then(|idx| data.graph_rows.get(idx))
+        .map(|g| g.node_lane);
+    let head_info = find_head_lane(data);
+    let show_author_name = params.list_w >= AUTHOR_MIN_LIST_PX - 120.0;
     writer.container(rows, styles.log_center_pane, |writer| {
         if let Some(uncommitted) = data.virtual_uncommitted.as_ref()
-            && show_virtual
+            && params.show_virtual
         {
-            emit_virtual_uncommitted_row(writer, context, uncommitted, max_lanes, rows.child(50));
+            emit_virtual_uncommitted_row(
+                writer,
+                context,
+                uncommitted,
+                max_lanes,
+                head_info,
+                rows.child(50),
+            );
         }
-        let take_commits = if show_virtual {
-            visible_budget.saturating_sub(1)
+        let take_commits = if params.show_virtual {
+            params.visible_budget.saturating_sub(1)
         } else {
-            visible_budget
+            params.visible_budget
         };
         for (offset, commit) in data
             .commits
             .iter()
-            .skip(start)
+            .skip(params.start)
             .take(take_commits)
             .enumerate()
         {
-            let layout = data.graph_rows.get(start + offset);
+            let layout = data.graph_rows.get(params.start + offset);
             emit_commit_row(
                 writer,
                 context,
                 commit,
                 layout,
-                max_lanes,
+                RowRenderParams {
+                    lanes: max_lanes,
+                    list_w: params.list_w,
+                    now_secs,
+                    highlight_lane: selected_lane,
+                    show_author_name,
+                },
                 rows.child(100 + commit.handle.raw()),
                 routes,
             );
@@ -148,126 +227,101 @@ fn emit_commit_rows(
     });
 }
 
-/// Emits the scrollable `+N` merged-ref overflow popover list (`260..440px` wide).
-fn emit_overflow_ref_popover(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    refs: &[String],
-    node: NodeKey,
-) {
-    let styles = &context.styles.shell.git_diff;
-    writer.container(node, styles.log_options_bar, |writer| {
-        let heading = tr_args(
-            "git-log-all-refs",
-            &[("count", ArgValue::Int(refs.len() as i64))],
-        );
-        writer.text_styled(node.child(1), context.styles.text.dim, &heading);
-        for (idx, r) in refs.iter().enumerate() {
-            writer.text_styled(node.child(10 + idx as u64), context.styles.text.body, r);
-        }
+fn find_head_lane(data: &crate::workbench_app::controller::GitLogViewData) -> (usize, u8, bool) {
+    let head_idx = data.commits.iter().position(|c| {
+        data.head_branch.as_deref().is_some_and(|head| {
+            c.refs
+                .iter()
+                .any(|r| r.contains(&format!("HEAD -> {head}")) || r == "HEAD")
+        })
     });
+    match head_idx.and_then(|idx| data.graph_rows.get(idx).map(|g| (idx, g))) {
+        Some((idx, g)) => (usize::from(g.node_lane), g.color_index, idx == 0),
+        None => (0, 0, !data.commits.is_empty()),
+    }
 }
 
-/// Emits Virtual Row 0 (uncommitted changes) pinned above commit history with a live file count badge.
+#[derive(Clone, Copy)]
+struct RowRenderParams {
+    lanes: usize,
+    list_w: f32,
+    now_secs: i64,
+    highlight_lane: Option<u8>,
+    show_author_name: bool,
+}
+
+/// Emits Winc's clean hollow-circle `Uncommitted changes` Row 0 (NO blue square badge box!).
 fn emit_virtual_uncommitted_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     row: &VirtualUncommittedRow,
     lanes: usize,
+    (head_lane, head_color, head_first): (usize, u8, bool),
     node: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
+    let palette = winc_palette(context);
     let selected = context.view.git_log.virtual_row_selected;
-    let row_style = if selected {
-        styles.log_row_selected
-    } else {
-        styles.log_row
-    };
-    writer.begin_container(node, row_style);
+    let row_bg = if selected { palette.selected_bg } else { palette.bg };
+    writer.begin_container(
+        node,
+        if selected {
+            styles.log_row_selected
+        } else {
+            styles.log_row
+        },
+    );
     writer.on_click(
         context
             .routes
             .git_log_select_commit
             .bind(VIRTUAL_UNCOMMITTED_HANDLE.raw()),
     );
-    writer.container(
+    emit_uncommitted_graph_canvas(
+        writer,
         node.child(1),
         context.styles.shell.frame.fit_row,
-        |writer| {
-            for lane in 0..lanes {
-                let marker = node.child(1).child(lane as u64 + 1);
-                if lane == 0 {
-                    let dot_style = if row.conflict_count > 0 {
-                        styles.log_lane_colors[3]
-                    } else {
-                        styles.log_lane_colors[0]
-                    };
-                    writer.begin_container(marker, dot_style);
-                    writer.end();
-                } else {
-                    writer.text_static(marker, context.styles.text.dim, " ");
-                }
-            }
+        UncommittedNodeStyle {
+            lanes,
+            head_lane,
+            head_color_index: head_color,
+            connect_down: head_first,
+            is_dark: palette.is_dark,
+            row_bg,
         },
     );
-    let badge = row.count_badge();
-    writer.container(node.child(2), styles.log_chip_active, |writer| {
-        let badge_fg = if row.conflict_count > 0 {
-            context.styles.text.error
-        } else {
-            context.styles.text.accent
-        };
-        writer.text_styled(node.child(2).child(1), badge_fg, &badge);
-    });
     let summary_label = row.summary_label();
-    writer.text_styled(node.child(3), context.styles.text.title, &summary_label);
-    spacer(writer, context, node.child(4));
-    let meta = if row.conflict_count > 0 {
-        tr_args(
-            "git-log-conflict-badge",
-            &[("count", ArgValue::Int(row.conflict_count as i64))],
-        )
+    let label_style = if selected {
+        context.styles.text.body
     } else {
-        format!(
-            "+{} ~{} ?{}",
-            row.staged_count, row.unstaged_count, row.untracked_count
-        )
+        context.styles.text.muted
     };
-    writer.text_styled(node.child(5), context.styles.text.dim, &meta);
+    writer.text_styled(node.child(2), label_style, &summary_label);
+    let count_text = if row.conflict_count > 0 {
+        format!("({} files, {}!)", row.total_files, row.conflict_count)
+    } else if row.total_files == 1 {
+        "(1 file)".to_owned()
+    } else {
+        format!("({} files)", row.total_files)
+    };
+    writer.text_styled(node.child(3), context.styles.text.dim, &count_text);
+    spacer(writer, context, node.child(4));
     writer.end();
 }
 
-/// Emits only the transient tail-fetch indicator or retry chip for continuous wheel scrolling.
-fn emit_prefetch_status(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let styles = &context.styles.shell.git_diff;
-    let data = &context.view.git_log;
-    writer.container(node, styles.diff_fold_bar, |writer| {
-        if data.loading_more {
-            let loading = tr("git-log-loading-more");
-            writer.text_styled(node.child(3), context.styles.text.dim, &loading);
-        }
-        if data.load_more_failed {
-            let retry = node.child(4);
-            writer.begin_container(retry, styles.log_chip);
-            writer.on_click(g3_action(context, G3Command::GitLogLoadMore));
-            let retry_label = tr("git-log-load-more-failed");
-            writer.text_styled(retry.child(1), context.styles.text.warn, &retry_label);
-            writer.end();
-        }
-    });
-}
-
-/// Emits a synchronized commit row with compact refs and dimmed merge subjects.
+/// Emits one Winc commit row with readable selection contrast, right-aligned soft ref badges,
+/// djb2 author avatar + name, and right-aligned monospace date.
 fn emit_commit_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     commit: &GitLogCommit,
     graph_layout: Option<&GraphRowLayout>,
-    lanes: usize,
+    params: RowRenderParams,
     node: NodeKey,
     routes: GitLogW9Routes,
 ) {
     let styles = &context.styles.shell.git_diff;
+    let palette = winc_palette(context);
     let selected = !context.view.git_log.virtual_row_selected
         && context.view.git_log.selected_handle == Some(commit.handle);
     writer.begin_container(
@@ -287,86 +341,110 @@ fn emit_commit_row(
     if let Some(menu_route) = routes.open_commit_menu {
         writer.on_secondary_click(menu_route.bind(commit.handle.raw()));
     }
-    let is_dark = matches!(
-        context.shell.theme,
-        crate::workbench_app::theme::UiTheme::Dark
-    );
     let ref_summary = merge_commit_refs(&commit.refs, context.view.git_log.head_branch.as_deref());
-    let card_bg = if selected {
-        context.shell.theme.colors().active_row
-    } else {
-        context.shell.theme.colors().card
-    };
+    let row_bg = if selected { palette.selected_bg } else { palette.bg };
     let is_head = ref_summary.visible.iter().any(|badge| badge.is_head);
     if let Some(layout) = graph_layout {
-        let opts = RowGraphStyle {
-            is_merge_commit: commit.parents.len() > 1,
-            is_dark,
-        };
-        emit_row_graph_canvas(
-            writer,
-            node.child(1),
-            context.styles.shell.frame.fit_row,
-            layout,
-            lanes,
-            opts,
-            RowNodeStyle {
-                is_head,
-                background: card_bg,
-            },
+        emit_row_graph_canvas(writer, node.child(1), context.styles.shell.frame.fit_row, layout, params.lanes,
+            RowGraphStyle { is_merge_commit: commit.parents.len() > 1, is_dark: palette.is_dark },
+            RowNodeStyle { is_head, background: row_bg, highlight_lane: params.highlight_lane },
         );
     } else {
-        emit_row_lane_fallback(writer, context, commit, graph_layout, lanes, node.child(1));
+        emit_row_lane_fallback(
+            writer,
+            context,
+            commit,
+            graph_layout,
+            params.lanes,
+            node.child(1),
+        );
     }
-    let ref_budget = emit_ref_pills(writer, context, &ref_summary.visible, node.child(2));
-    let short_author = truncate_width(&commit.author, 20);
-    let short_date = compact_date(&commit.date);
-    let subject_cols =
-        commit_subject_budget_cols(context, lanes, ref_budget, display_width(&short_author));
-    let short_subject = truncate_width(&commit.subject, subject_cols);
-    let subject_style = if commit.parents.len() > 1 {
-        context.styles.text.dim
-    } else {
+
+    let is_merge = commit.parents.len() > 1;
+    let subject_style = if selected || !is_merge {
         context.styles.text.body
+    } else {
+        context.styles.text.muted
     };
-    writer.text_styled(node.child(3), subject_style, &short_subject);
-    spacer(writer, context, node.child(4));
-    writer.text_styled(node.child(5), context.styles.text.dim, &short_author);
-    writer.text_styled(node.child(6), context.styles.text.dim, &short_date);
+    let graph_w = (params.lanes.clamp(1, MAX_VISIBLE_LANES) as f32) * LANE_WIDTH_PX;
+    let author_w = if params.show_author_name { 112.0 } else { 22.0 };
+    let date_w = 82.0;
+    let avail_subject_px = (params.list_w - graph_w - author_w - date_w - 40.0).max(96.0);
+    let badge_w = estimate_badges_width(&ref_summary.visible).min(avail_subject_px * BADGE_SHARE);
+    let subject_cols = ((avail_subject_px - badge_w - 10.0).max(60.0) / 6.3).floor() as usize;
+    let short_subject = truncate_width(&commit.subject, subject_cols.max(10));
+    writer.text_styled(node.child(2), subject_style, &short_subject);
+    spacer(writer, context, node.child(3));
+    if !ref_summary.visible.is_empty() {
+        emit_winc_ref_badges(writer, context, &ref_summary.visible, &palette, node.child(4));
+    }
+    emit_author_and_date_cells(writer, context, commit, &palette, (params, author_w, date_w, selected), node);
     writer.end();
 }
 
-/// Emits compact typed ref pills and returns their reserved subject-column width.
-fn emit_ref_pills(
+fn emit_author_and_date_cells(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    badges: &[kode_git::MergedRefBadge],
+    commit: &GitLogCommit,
+    palette: &winc_palette::WincLogPalette,
+    (params, author_w, date_w, selected): (RowRenderParams, f32, f32, bool),
     node: NodeKey,
-) -> f32 {
-    let styles = &context.styles.shell.git_diff;
-    let mut width_px = 0.0_f32;
-    for (index, badge) in badges.iter().enumerate() {
-        let label = truncate_width(&badge.label, 28);
-        let pill_width = display_width(&label) as f32;
-        let style = match badge.kind {
-            RefBadgeKind::HeadBranch => styles.log_ref_pill_head,
-            RefBadgeKind::LocalRemotePair | RefBadgeKind::Local => styles.log_ref_pill_local,
-            RefBadgeKind::Remote => styles.log_ref_pill_remote,
-            RefBadgeKind::Tag => styles.log_ref_pill_tag,
-            RefBadgeKind::Overflow => styles.log_ref_pill_overflow,
-        };
-        let foreground = if badge.is_head {
-            context.styles.text.accent
-        } else {
+) {
+    let author_cell = node.child(5);
+    writer.begin_container(author_cell, context.styles.shell.frame.fit_row);
+    apply_fixed_w(writer, author_w);
+    emit_author_avatar(
+        writer,
+        author_cell.child(1),
+        context.styles.shell.frame.fit_row,
+        &commit.author,
+        &commit.author_email,
+        palette,
+    );
+    if params.show_author_name {
+        let short_author = truncate_width(&commit.author, 13);
+        let author_style = if selected {
             context.styles.text.body
+        } else {
+            context.styles.text.muted
         };
-        let pill = node.child(index as u64 + 1);
-        writer.container(pill, style, |writer| {
-            writer.text_styled(pill.child(1), foreground, &label);
-        });
-        width_px += pill_width * 6.24 + 12.0;
+        writer.text_styled(author_cell.child(2), author_style, &short_author);
     }
-    width_px
+    writer.end();
+
+    let date_cell = node.child(6);
+    writer.begin_container(date_cell, context.styles.shell.frame.fit_row);
+    apply_fixed_w(writer, date_w);
+    spacer(writer, context, date_cell.child(1));
+    let date_text = format_list_time(&commit.date, params.now_secs);
+    let date_style = if selected {
+        context.styles.text.body
+    } else {
+        context.styles.text.dim
+    };
+    writer.text_styled(date_cell.child(2), date_style, &date_text);
+    writer.end();
+}
+
+fn emit_prefetch_status(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let styles = &context.styles.shell.git_diff;
+    let data = &context.view.git_log;
+    writer.container(node, styles.diff_fold_bar, |writer| {
+        if data.loading_more {
+            writer.text_styled(node.child(3), context.styles.text.dim, &tr("git-log-loading-more"));
+        }
+        if data.load_more_failed {
+            let retry = node.child(4);
+            writer.begin_container(retry, styles.log_chip);
+            writer.on_click(g3_action(context, G3Command::GitLogLoadMore));
+            writer.text_styled(
+                retry.child(1),
+                context.styles.text.warn,
+                &tr("git-log-load-more-failed"),
+            );
+            writer.end();
+        }
+    });
 }
 
 fn emit_row_lane_fallback(
@@ -403,40 +481,4 @@ fn emit_row_lane_fallback(
             }
         }
     });
-}
-
-/// Computes responsive display-column budget for the commit subject so author and date never overlap.
-fn commit_subject_budget_cols(
-    context: &RenderContext<'_>,
-    lanes: usize,
-    ref_px: f32,
-    author_cols: usize,
-) -> usize {
-    let panes = crate::workbench_app::layout_prefs::GitPaneVisibility {
-        refs_visible: !context.shell.git_tree_collapsed,
-        details_visible: true,
-    };
-    let (refs_w, details_w) = if let Some(w10) = context.w10 {
-        let r = if panes.refs_visible {
-            w10.layout_prefs
-                .effective_git_refs_width(context.viewport.width.0, panes)
-        } else {
-            0.0
-        };
-        let d = w10
-            .layout_prefs
-            .effective_git_details_width(context.viewport.width.0, panes);
-        (r, d)
-    } else if panes.refs_visible {
-        (164.0, 300.0)
-    } else {
-        (0.0, 300.0)
-    };
-    let rail_and_refs = 28.0 + refs_w + if panes.refs_visible { 2.0 } else { 1.0 };
-    let center_w = (context.viewport.width.0 - 80.0 - rail_and_refs - details_w - 1.0).max(240.0);
-    let author_px = author_cols as f32 * 6.24 + 8.0;
-    let date_px = 68.0;
-    let reserved = lanes as f32 * 12.0 + ref_px + author_px + date_px + 28.0;
-    let usable = (center_w - reserved).max(110.0);
-    (usable / 6.24).floor().clamp(16.0, 46.0) as usize
 }

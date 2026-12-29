@@ -32,6 +32,7 @@ pub(crate) enum G3Command {
     GitLogLocateHead,
     GitLogLoadMore,
     GitLogToggleTreeCollapse,
+    GitLogToggleDetails,
     GitLogExpandAll,
     GitLogCollapseAll,
     GitLogToggleRegex,
@@ -73,6 +74,7 @@ impl G3Command {
             Self::GitLogLocateHead => 157,
             Self::GitLogLoadMore => 158,
             Self::GitLogToggleTreeCollapse => 159,
+            Self::GitLogToggleDetails => 260,
             Self::GitLogExpandAll => 160,
             Self::GitLogCollapseAll => 161,
             Self::GitLogToggleRegex => 162,
@@ -119,6 +121,7 @@ impl G3Command {
             157 => Self::GitLogLocateHead,
             158 => Self::GitLogLoadMore,
             159 => Self::GitLogToggleTreeCollapse,
+            260 => Self::GitLogToggleDetails,
             160 => Self::GitLogExpandAll,
             161 => Self::GitLogCollapseAll,
             162 => Self::GitLogToggleRegex,
@@ -311,8 +314,11 @@ fn reduce_git_log_command(state: &mut super::WorkbenchState, cmd: G3Command) -> 
         G3Command::GitLogLoadMore => {
             super::reduce::with_controller(state, |c| c.git_log_mut().load_more())
         }
-        G3Command::GitLogToggleTreeCollapse => {
-            state.shell.git_tree_collapsed = !state.shell.git_tree_collapsed;
+        G3Command::GitLogToggleTreeCollapse
+        | G3Command::GitLogToggleDetails
+        | G3Command::GitLogToggleFilterBar
+        | G3Command::GitLogToggleOptions => {
+            toggle_git_log_shell_flag(&mut state.shell, cmd);
             Ok(())
         }
         G3Command::GitLogExpandAll => super::reduce::with_controller(state, |c| {
@@ -333,14 +339,6 @@ fn reduce_git_log_command(state: &mut super::WorkbenchState, cmd: G3Command) -> 
             c.git_log_mut().toggle_tree_flat();
             Ok(())
         }),
-        G3Command::GitLogToggleFilterBar => {
-            state.shell.git_filter_bar_open = !state.shell.git_filter_bar_open;
-            Ok(())
-        }
-        G3Command::GitLogToggleOptions => {
-            state.shell.git_options_open = !state.shell.git_options_open;
-            Ok(())
-        }
         G3Command::GitLogClearFilters => {
             super::reduce::with_controller(state, |c| c.git_log_mut().clear_filters())
         }
@@ -377,6 +375,16 @@ fn reduce_git_log_command(state: &mut super::WorkbenchState, cmd: G3Command) -> 
             Ok(())
         }),
         _ => Ok(()),
+    }
+}
+
+fn toggle_git_log_shell_flag(shell: &mut super::ShellState, cmd: G3Command) {
+    match cmd {
+        G3Command::GitLogToggleTreeCollapse => shell.git_tree_collapsed = !shell.git_tree_collapsed,
+        G3Command::GitLogToggleDetails => shell.git_details_collapsed = !shell.git_details_collapsed,
+        G3Command::GitLogToggleFilterBar => shell.git_filter_bar_open = !shell.git_filter_bar_open,
+        G3Command::GitLogToggleOptions => shell.git_options_open = !shell.git_options_open,
+        _ => {}
     }
 }
 
