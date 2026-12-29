@@ -34,7 +34,7 @@ impl KodeWorkbench {
     }
 
     /// Reloads clean buffers and records conflicts for dirty ones following E4 semantics.
-    fn reload_open_buffers_after_checkout(&mut self) -> Result<usize, String> {
+    pub(crate) fn reload_open_buffers_after_checkout(&mut self) -> Result<usize, String> {
         let root = self.root.clone();
         let docs: Vec<(DocumentId, std::path::PathBuf, bool, EncodingSpec)> = self
             .registry

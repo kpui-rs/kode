@@ -22,12 +22,19 @@ impl KodeWorkbench {
     ///
     /// Always refreshes Git state after publication, returning any retained-backup notice.
     pub(crate) fn revert_active_diff_hunk(&mut self) -> Result<Option<String>, String> {
+        let is_worktree_revert = matches!(
+            self.git_log.active_diff_target(),
+            Some((_, DiffCompareMode::IndexVsWorktree))
+        );
         if let Some((rel_path, DiffCompareMode::IndexVsWorktree)) =
             self.git_log.active_diff_target()
         {
             self.ensure_no_dirty_tab_for_path(&rel_path)?;
         }
         let notice = self.git_log.revert_active_hunk()?;
+        if is_worktree_revert {
+            let _ = self.reload_open_buffers_after_checkout();
+        }
         self.refresh_git_state();
         Ok(notice)
     }

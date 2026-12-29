@@ -510,6 +510,7 @@ git-commit-init-repo-btn = Initialize Repository
 git-commit-multi-clean = No changes across repositories
 git-commit-repo-clean = Clean
 git-branch-checkout-tag = Checkout Tag or Revision…
+git-branch-checkout = Checkout
 git-branch-already-exists = Branch already exists
 git-branch-tracking-hint = tracking { $upstream }
 git-branch-actions-for-a11y = Actions for { $branch }

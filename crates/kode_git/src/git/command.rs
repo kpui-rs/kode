@@ -2,6 +2,7 @@
 
 //! Git subprocess execution with literal pathspecs, concurrent pipe draining, and bounded output.
 
+mod hash;
 mod paths;
 mod timeout;
 
@@ -408,18 +409,11 @@ pub(crate) fn single_line(output: &[u8], command_name: &'static str) -> Result<S
     })
 }
 
-/// Hashes arbitrary bytes using Git's active object format without interpreting their contents.
+/// Hashes arbitrary bytes using Git's active object format without spawning a subprocess.
 pub(super) fn hash_bytes(
-    directory: &Path,
+    _directory: &Path,
     bytes: &[u8],
     format: ObjectFormat,
 ) -> Result<GitObjectId, GitError> {
-    let output = checked(
-        directory,
-        &args(&["hash-object", "--stdin", "--no-filters"]),
-        None,
-        Some(bytes),
-        "hash-object",
-    )?;
-    GitObjectId::parse(single_line(&output, "hash-object")?, format)
+    hash::hash_blob_bytes(bytes, format)
 }

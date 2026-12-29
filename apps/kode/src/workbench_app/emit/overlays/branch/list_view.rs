@@ -360,12 +360,8 @@ fn emit_branch_row(
     };
     writer.begin_container(row, context.styles.shell.controls.menu_item);
     apply_row_height(writer, BRANCH_ROW_HEIGHT_PX);
-    if !branch.is_current() && !busy {
-        writer.on_click(context.routes.checkout_branch.bind(ref_id));
-    } else if !busy {
-        writer.on_click(context.routes.extra_w9.branch_toggle_menu.bind(ref_id));
-    }
     if !busy {
+        writer.on_click(context.routes.extra_w9.branch_toggle_menu.bind(ref_id));
         writer.on_secondary_click(context.routes.extra_w9.branch_toggle_menu.bind(ref_id));
     }
     writer.a11y(SemanticRole::ListItem, branch.name());

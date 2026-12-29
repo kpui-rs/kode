@@ -7,9 +7,7 @@ use std::path::Path;
 
 use crate::{DiffSnapshot, DocumentRevision, HunkId};
 
-use super::command::{
-    OutputLimits, args, checked, checked_bounded, normalize_repo_path, single_line,
-};
+use super::command::{OutputLimits, args, checked_bounded, normalize_repo_path};
 use super::error::GitError;
 use super::identity::{
     GitDiffKind, GitDiffSnapshot, GitFileMode, GitObjectId, GitSnapshotIdentity,
@@ -154,27 +152,12 @@ impl GitCliRepo {
         })
     }
 
-    /// Reads canonical blob bytes through `cat-file` after checking size before payload allocation.
+    /// Reads canonical blob bytes through `cat-file blob` with a hard bounded stream limit.
     pub(super) fn read_blob(&self, object_id: &GitObjectId) -> Result<Vec<u8>, GitError> {
-        let mut size_args = args(&["cat-file", "-s"]);
-        size_args.push(OsString::from(object_id.as_str()));
-        let size_output = checked(&self.worktree_dir, &size_args, None, None, "cat-file -s")?;
-        let size_text = single_line(&size_output, "cat-file -s")?;
-        let size = size_text
-            .parse::<u64>()
-            .map_err(|_| GitError::InvalidGitOutput {
-                command: "cat-file -s",
-            })?;
-        if size > MAX_CANONICAL_DIFF_BLOB {
-            return Err(GitError::BlobTooLarge {
-                size,
-                limit: MAX_CANONICAL_DIFF_BLOB,
-            });
-        }
         let mut blob_args = args(&["cat-file", "blob"]);
         blob_args.push(OsString::from(object_id.as_str()));
         let blob_limit = MAX_CANONICAL_DIFF_BLOB as usize;
-        let bytes = checked_bounded(
+        checked_bounded(
             &self.worktree_dir,
             &blob_args,
             None,
@@ -184,13 +167,14 @@ impl GitCliRepo {
                 stderr: super::command::DEFAULT_MAX_STDERR_BYTES,
             },
             "cat-file blob",
-        )?;
-        if bytes.len() as u64 != size {
-            return Err(GitError::InvalidGitOutput {
-                command: "cat-file blob",
-            });
-        }
-        Ok(bytes)
+        )
+        .map_err(|err| match err {
+            GitError::OutputTooLarge { limit, .. } => GitError::BlobTooLarge {
+                size: limit.saturating_add(1),
+                limit,
+            },
+            other => other,
+        })
     }
 
     /// Reads the complete Git index entry stream for transaction preflight and post-publish checks.

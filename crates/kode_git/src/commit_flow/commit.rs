@@ -7,12 +7,12 @@ mod verify;
 
 use std::path::{Path, PathBuf};
 
-use crate::git::command::{args, checked, checked_with_hooks, run, single_line};
+use crate::git::command::{args, checked_with_hooks, run, single_line};
 use crate::git::{GitCliRepo, GitError, GitObjectId, IndexFingerprint};
 
 #[cfg(test)]
 pub(super) use self::reviewed::capture_reviewed_commit_view_with_hook;
-use self::reviewed::{ReviewedCommitView, capture_reviewed_commit_view};
+use self::reviewed::{ReviewedCommitView, capture_reviewed_commit_view, write_index_tree};
 #[cfg(test)]
 pub(super) use self::verify::reflog_count_drifted;
 use self::verify::{finalize_commit_result, read_commit_parents};
@@ -428,21 +428,6 @@ pub(super) fn read_symbolic_head(repo: &GitCliRepo) -> Result<Option<String>, Gi
         "symbolic-ref HEAD",
         &output,
     ))
-}
-
-/// Writes the current index tree object and returns its OID (fails on unmerged conflicts).
-pub(super) fn write_index_tree(repo: &GitCliRepo) -> Result<GitObjectId, GitError> {
-    let output = checked(
-        repo.worktree_dir(),
-        &args(&["write-tree"]),
-        None,
-        None,
-        "git write-tree",
-    )?;
-    GitObjectId::parse(
-        single_line(&output, "git write-tree")?,
-        repo.object_format(),
-    )
 }
 
 /// Formats a compact 7-character OID prefix for warning banners.

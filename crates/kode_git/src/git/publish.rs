@@ -132,6 +132,7 @@ fn publish_locked(
 ) -> Result<RepoObservation, GitError> {
     repo.ensure_index_unlocked()?;
     prepared.artifacts.acquire_exclusive_index_lock()?;
+    let locked_head_raw = repo.head_raw_snapshot();
     let locked_original = validate_locked_snapshot(repo, identity)?;
     if locked_original != prepared.original_index {
         return Err(GitError::Conflict {
@@ -145,11 +146,18 @@ fn publish_locked(
             actual: actual_document_revision,
         });
     }
-    let before_publish = validate_locked_snapshot(repo, identity)?;
-    if before_publish != prepared.original_index {
-        return Err(GitError::Conflict {
-            hunk: identity.hunk_id,
-        });
+    // Skip re-running `git status` + `ls-files` when neither raw index nor loose HEAD moved
+    // during `current_document_revision()`.
+    let raw_unchanged = locked_head_raw.is_some()
+        && locked_head_raw == repo.head_raw_snapshot()
+        && read_optional(&repo.index_path)? == locked_original;
+    if !raw_unchanged {
+        let before_publish = validate_locked_snapshot(repo, identity)?;
+        if before_publish != prepared.original_index {
+            return Err(GitError::Conflict {
+                hunk: identity.hunk_id,
+            });
+        }
     }
     if fingerprint_bytes(repo, Some(&prepared.verified_bytes))? != prepared.expected_fingerprint {
         return Err(GitError::Conflict {

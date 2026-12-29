@@ -437,3 +437,57 @@ fn git_log_truncates_long_subjects_uses_ref_count_and_clamps_visible_rows() {
         load_commit_details(&repo, &head_oid, 0).unwrap_or_else(|e| panic!("details failed: {e}"));
     assert!(full.subject.chars().count() > 46);
 }
+
+#[test]
+fn toolbar_stage_hunk_and_revert_hunk_reload_clean_open_buffer_and_match_disk() {
+    let temp = TempRepo::new("toolbar-reload");
+    let base: String = (1..=24).map(|i| format!("let line_{i} = {i};\n")).collect();
+    temp.write("src/two_hunks.rs", &base);
+    temp.commit("initial two_hunks");
+    let modified = base
+        .replace("let line_2 = 2;\n", "let line_2 = 999; // HUNK1_MOD\n")
+        .replace("let line_22 = 22;\n", "let line_22 = 888; // HUNK2_MOD\n");
+    temp.write("src/two_hunks.rs", &modified);
+
+    let mut session = new_session(&temp.dir);
+    let open_path = temp.dir.join("src/two_hunks.rs");
+    {
+        let mut c = session.controller.borrow_mut();
+        c.open_file("src/two_hunks.rs")
+            .unwrap_or_else(|e| panic!("open tab failed: {e}"));
+        c.git_log_mut()
+            .open_diff_path("src/two_hunks.rs", DiffCompareMode::IndexVsWorktree)
+            .unwrap_or_else(|e| panic!("open diff failed: {e}"));
+        c.sync_diff_active();
+    }
+    session
+        .runtime
+        .rebuild_frame()
+        .unwrap_or_else(|e| panic!("frame failed: {e}"));
+
+    assert!(activate_key(
+        &mut session,
+        NodeKey::from_str("kode/diff/stage_hunk")
+    ));
+    let cached = temp.git(&["diff", "--cached", "--", "src/two_hunks.rs"]);
+    assert!(cached.contains("HUNK1_MOD"));
+    assert!(!cached.contains("HUNK2_MOD"));
+
+    assert!(activate_key(
+        &mut session,
+        NodeKey::from_str("kode/diff/revert_hunk")
+    ));
+    let disk = std::fs::read_to_string(&open_path).unwrap_or_else(|e| panic!("read: {e}"));
+    assert!(disk.contains("HUNK1_MOD"));
+    assert!(!disk.contains("HUNK2_MOD"));
+    let buf_text = session
+        .controller
+        .borrow()
+        .active_document_snapshot()
+        .map(|(text, _)| text)
+        .unwrap_or_default();
+    assert!(
+        !buf_text.contains("HUNK2_MOD"),
+        "clean open editor tab must reload reverted worktree hunk from disk"
+    );
+}

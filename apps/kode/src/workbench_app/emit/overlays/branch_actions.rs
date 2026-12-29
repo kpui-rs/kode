@@ -196,7 +196,7 @@ fn branch_submenu_items(
     if !branch.is_current() && !has_worktree {
         items.push((
             KodeIcon::Check,
-            tr("git-branch-switch"),
+            tr("git-branch-checkout"),
             body,
             context.routes.checkout_branch.bind(ref_id),
         ));
@@ -260,11 +260,16 @@ pub(super) fn emit_branch_submenu(
     ref_id: u64,
 ) {
     let items = branch_submenu_items(context, branch, is_local, ref_id);
-    writer.container(panel, context.styles.shell.dock.commit_footer, |writer| {
-        for (idx, (icon, label, icon_style, action)) in items.into_iter().enumerate() {
-            emit_submenu_item(writer, context, panel.child(idx as u64 + 1), icon, &label, icon_style, action);
-        }
-    });
+    let menu_label = tr_args(
+        "git-branch-actions-for-a11y",
+        &[("branch", ArgValue::Str(branch.name()))],
+    );
+    writer.begin_container(panel, context.styles.shell.dock.commit_footer);
+    writer.a11y(SemanticRole::Menu, &menu_label);
+    for (idx, (icon, label, icon_style, action)) in items.into_iter().enumerate() {
+        emit_submenu_item(writer, context, panel.child(idx as u64 + 1), icon, &label, icon_style, action);
+    }
+    writer.end();
 }
 
 /// Emits one clickable action row inside the expanded branch submenu.

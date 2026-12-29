@@ -329,12 +329,32 @@ impl GitCliRepo {
         Ok(IndexFingerprint(object_id))
     }
 
+    /// Reads raw `.git/HEAD` and its loose target ref bytes (if symbolic) for fast change detection.
+    pub(super) fn head_raw_snapshot(&self) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+        let head_bytes = super::command::read_optional(&self.git_dir.join("HEAD")).ok()??;
+        let target_bytes = if let Some(rest) = head_bytes.strip_prefix(b"ref: ") {
+            let trimmed = rest.strip_suffix(b"\n").unwrap_or(rest);
+            let rel = ref_relative_path(trimmed)?;
+            let loose_git = super::command::read_optional(&self.git_dir.join(&rel)).ok()?;
+            let loose = match loose_git {
+                Some(bytes) => Some(bytes),
+                None => super::command::read_optional(&self.common_dir.join(&rel)).ok()?,
+            };
+            // Only skip `rev-parse` when the loose ref file itself exists (never for packed refs).
+            Some(loose?)
+        } else {
+            None
+        };
+        Some((head_bytes, target_bytes))
+    }
+
     /// Captures a stable repository state and advances its monotonic in-process revision.
     pub(super) fn observe(&self, allow_existing_lock: bool) -> Result<RepoObservation, GitError> {
         if !allow_existing_lock {
             self.ensure_index_unlocked()?;
         }
-        let index_before = self.index_fingerprint()?;
+        let index_bytes_before = super::command::read_optional(&self.index_path)?;
+        let head_raw_before = self.head_raw_snapshot();
         let head_before = self.head_oid()?;
         let status = checked(
             &self.worktree_dir,
@@ -349,16 +369,32 @@ impl GitCliRepo {
             None,
             "status --porcelain=v2",
         )?;
-        let index_after = self.index_fingerprint()?;
-        let head_after = self.head_oid()?;
-        if index_before != index_after || head_before != head_after {
+        let index_bytes_after = super::command::read_optional(&self.index_path)?;
+        if index_bytes_before != index_bytes_after {
             return Err(GitError::Conflict {
                 hunk: HunkId::default(),
             });
         }
+        let head_raw_after = self.head_raw_snapshot();
+        let head_unchanged_fast =
+            head_raw_before.is_some() && head_raw_before == head_raw_after;
+        if !head_unchanged_fast {
+            let head_after = self.head_oid()?;
+            if head_before != head_after {
+                return Err(GitError::Conflict {
+                    hunk: HunkId::default(),
+                });
+            }
+        }
         if !allow_existing_lock {
             self.ensure_index_unlocked()?;
         }
+        let index_before = IndexFingerprint(
+            index_bytes_before
+                .as_deref()
+                .map(|bytes| hash_bytes(&self.worktree_dir, bytes, self.object_format))
+                .transpose()?,
+        );
         let mut state_bytes = Vec::with_capacity(status.len().saturating_add(160));
         if let Some(head) = &head_before {
             state_bytes.extend_from_slice(head.as_str().as_bytes());
