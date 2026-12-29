@@ -76,3 +76,25 @@ fn tokenized_source_accepts_role_ranges_directly() {
         1
     );
 }
+
+/// Ensures zero-delta same-line edits skip full rebuilds and preserve sticky cache revision,
+/// while edits affecting a collapsed header still expand and bump revision.
+#[test]
+fn same_line_edit_preserves_revision_and_collapsed_header_expands() {
+    let mut src = String::new();
+    for i in 0..200 {
+        src.push_str(&format!("fn item_{i}() {{\n    let x = {i};\n    x\n}}\n"));
+    }
+    let mut map = FoldingMap::from_source_with_language(&src, Some(Language::Rust));
+    let _ = map.sticky_index();
+    let rev_before = map.revision();
+    let lines = map.physical_line_count();
+    map.apply_edit(0..1, 1, lines);
+    assert_eq!(map.revision(), rev_before);
+
+    assert!(map.fold(0));
+    let rev_folded = map.revision();
+    map.apply_edit(0..1, 1, lines);
+    assert!(map.revision() > rev_folded);
+    assert!(map.collapsed_hidden_count(0).is_none());
+}

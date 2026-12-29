@@ -336,3 +336,55 @@ fn batch_replace_is_one_undoable_history_entry() {
     assert!(history.redo(&mut buffer).unwrap_or(false));
     assert_eq!(buffer.read_text().unwrap_or_default(), "two two two");
 }
+
+#[test]
+fn line_to_offset_matches_crlf_and_4k_block_seams_after_edits() {
+    let mut text = String::new();
+    let mut expected_starts = vec![0_u64];
+    for i in 0..600 {
+        let line = match i % 3 {
+            0 => format!("line_{i:04}_padding_abcdefg\r\n"),
+            1 => format!("line_{i:04}_padding_hijklmn\n"),
+            _ => format!("line_{i:04}_padding_opqrstu\r"),
+        };
+        text.push_str(&line);
+        expected_starts.push(text.len() as u64);
+    }
+    let mut table = PieceTable::from_text(&text).unwrap_or_else(|e| panic!("{e}"));
+    for (line, &expected) in expected_starts.iter().enumerate() {
+        assert_eq!(
+            table.line_to_offset(line as u64).unwrap_or_else(|e| panic!("{e}")).0,
+            expected,
+            "mismatch at line {line}"
+        );
+    }
+    // Insert a split CRLF right across piece boundaries (`\r` then `\n` in separate edits).
+    let insert_at = expected_starts[5];
+    let _ = table.replace(ByteOffset(insert_at), ByteOffset(insert_at), "\r");
+    let _ = table.replace(ByteOffset(insert_at + 1), ByteOffset(insert_at + 1), "\n");
+    let rebuilt = table.read_text().unwrap_or_else(|e| panic!("{e}"));
+    let mut rebuilt_starts = vec![0_u64];
+    let bytes = rebuilt.as_bytes();
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if bytes[idx] == b'\r' {
+            idx += 1;
+            if idx < bytes.len() && bytes[idx] == b'\n' {
+                idx += 1;
+            }
+            rebuilt_starts.push(idx as u64);
+        } else if bytes[idx] == b'\n' {
+            idx += 1;
+            rebuilt_starts.push(idx as u64);
+        } else {
+            idx += 1;
+        }
+    }
+    for (line, &expected) in rebuilt_starts.iter().enumerate() {
+        assert_eq!(
+            table.line_to_offset(line as u64).unwrap_or_else(|e| panic!("{e}")).0,
+            expected,
+            "post-edit mismatch at line {line}"
+        );
+    }
+}

@@ -455,4 +455,6 @@ pub(super) fn query_node(root: &Link, start: u64, end: u64) -> std::io::Result<P
 }
 
 mod read;
+mod seek;
 pub(super) use read::read_node;
+pub(super) use seek::seek_line_start;
