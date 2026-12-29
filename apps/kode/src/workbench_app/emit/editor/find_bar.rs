@@ -6,7 +6,7 @@
 use crate::icons::KodeIcon;
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
-use super::super::common::{RenderContext, command_action, icon_button, spacer, text_button};
+use super::super::common::{RenderContext, command_action, icon_button_a11y, spacer, text_button};
 use super::find_bar_layout::{budget_find_row, budget_replace_row, find_ui_font_px};
 use crate::workbench_app::font_metrics::truncate_prefix_with_ellipsis;
 use crate::workbench_app::i18n::tr;
@@ -320,30 +320,9 @@ fn emit_find_bar_controls(
 ) {
     // Compact 22px chips keep the anchored card from overflowing: wide generic
     // pills previously pushed the trailing navigation buttons out of the card.
-    emit_toggle_chip_compact(
-        writer,
-        context,
-        find_node.child(10),
-        "Aa",
-        props.case_sensitive,
-        props.actions.toggle_case,
-    );
-    emit_toggle_chip_compact(
-        writer,
-        context,
-        find_node.child(11),
-        "ab",
-        props.whole_word,
-        props.actions.toggle_whole_word,
-    );
-    emit_toggle_chip_compact(
-        writer,
-        context,
-        find_node.child(12),
-        ".*",
-        props.regex,
-        props.actions.toggle_regex,
-    );
+    emit_toggle_chip_compact(writer, context, find_node.child(10), ("Aa", "editor-find-case-sensitive"), props.case_sensitive, props.actions.toggle_case);
+    emit_toggle_chip_compact(writer, context, find_node.child(11), ("ab", "editor-find-whole-word"), props.whole_word, props.actions.toggle_whole_word);
+    emit_toggle_chip_compact(writer, context, find_node.child(12), (".*", "editor-find-regex"), props.regex, props.actions.toggle_regex);
     if show_in_selection {
         emit_optional_text_button(
             writer,
@@ -354,73 +333,51 @@ fn emit_find_bar_controls(
             props.actions.toggle_in_selection,
         );
     }
-    emit_action_icon(
-        writer,
-        context,
-        find_node.child(13),
-        KodeIcon::ArrowUp,
-        props.actions.prev_match,
-    );
-    emit_action_icon(
-        writer,
-        context,
-        find_node.child(14),
-        KodeIcon::ArrowDown,
-        props.actions.next_match,
-    );
-    emit_action_icon(
-        writer,
-        context,
-        find_node.child(17),
-        KodeIcon::Close,
-        props.actions.close,
-    );
+    emit_action_icon(writer, context, find_node.child(13), KodeIcon::ArrowUp, "editor-find-prev", props.actions.prev_match);
+    emit_action_icon(writer, context, find_node.child(14), KodeIcon::ArrowDown, "editor-find-next", props.actions.next_match);
+    emit_action_icon(writer, context, find_node.child(17), KodeIcon::Close, "editor-find-close", props.actions.close);
 }
 
-/// Emits one compact 22px toggle chip, clickable when a route binding is supplied.
+/// Emits one compact 22px toggle chip with a localized accessible name when wired.
 fn emit_toggle_chip_compact(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    label: &str,
+    labels: (&str, &str),
     active: bool,
     action: Option<BoundAction>,
 ) {
-    let fg = if active {
-        context.styles.text.accent
-    } else {
-        context.styles.text.dim
-    };
+    let (label, a11y_key) = labels;
+    let fg = if active { context.styles.text.accent } else { context.styles.text.dim };
     if let Some(bound) = action {
-        text_button(
-            writer,
-            node,
-            context.styles.shell.controls.header_icon_button,
-            label,
-            fg,
-            bound,
-        );
+        writer.begin_container(node, context.styles.shell.controls.header_icon_button);
+        writer.on_click(bound);
+        writer.a11y(SemanticRole::Button, &tr(a11y_key));
+        writer.text_styled(node.child(1), fg, label);
+        writer.end();
     } else if active {
         writer.text_styled(node, fg, label);
     }
 }
 
-/// Emits one compact square action icon (prev/next/close).
+/// Emits one compact square action icon (prev/next/close) with a localized button name.
 fn emit_action_icon(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     icon: KodeIcon,
+    a11y_key: &str,
     action: Option<BoundAction>,
 ) {
     if let Some(bound) = action {
-        icon_button(
+        icon_button_a11y(
             writer,
             node,
             context.styles.shell.controls.header_icon_button,
             icon,
             context.styles.text.muted,
             bound,
+            (SemanticRole::Button, &tr(a11y_key)),
         );
     }
 }

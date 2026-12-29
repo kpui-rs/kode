@@ -15,6 +15,7 @@ editor-find-whole-word = 全词匹配
 editor-find-regex = 正则表达式
 editor-find-prev = 上一个匹配
 editor-find-next = 下一个匹配
+editor-find-close = 关闭查找
 editor-find-matches = { $count ->
     [0] 无匹配
     [one] { $count } 个匹配

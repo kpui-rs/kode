@@ -135,6 +135,9 @@ pub(crate) fn try_p7_primary_down(
             && byte_offset >= sel_start
             && byte_offset < sel_end
         {
+            // Seed the click streak so a click-only release inside an existing selection
+            // promotes rapid follow-up clicks to Double (word) and Triple (full line).
+            let _ = pointer.register_click(now_ms, pt);
             pointer.pre_drag_snapshot = capture_snapshot(state);
             pointer.move_text_drag = Some(super::mouse_modes::MoveTextDragState::begin(
                 pt,
@@ -209,6 +212,10 @@ pub(crate) fn try_p7_pointer_up(
     }
     if let Some(drag) = pointer.move_text_drag.take() {
         pointer.pre_drag_snapshot = None;
+        if drag.moving {
+            // An actual drag-move breaks the click streak so post-drag clicks start fresh.
+            pointer.reset_click_streak();
+        }
         super::mouse_modes::commit_move_text_drag(state, drag, copy_modifier);
         reset_drag_cursor(state);
         return Some(CaptureRequest::Release);

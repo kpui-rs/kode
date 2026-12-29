@@ -22,10 +22,11 @@ use super::mouse_modes::{
     ColumnSelectionState, MoveTextDragState, apply_column_selection_to_state,
     commit_move_text_drag, compute_edge_scroll_lines, drag_scroll_speed_lps,
 };
-use super::session::{PointerModKeys, try_p7_pointer_up, try_p7_primary_down};
+use super::session::{PointerModKeys, try_p7_pointer_move, try_p7_pointer_up, try_p7_primary_down};
 use super::wheel_inertia::{WheelInertiaState, smooth_wheel_delta_px};
-use super::{EditorClickKind, EditorPointerTarget, PointerSelectionState};
+use super::{EditorClickKind, EditorPointerTarget, PointerSelectionState, handle_pointer_up};
 use crate::workbench_app::controller::KodeWorkbench;
+use crate::workbench_app::input::pointer_bridge::{PointerBridgeState, try_editor_primary_target};
 use crate::workbench_app::messages::WorkbenchState;
 
 fn temp_state(tag: &str, body: &str) -> (PathBuf, WorkbenchState) {
@@ -271,5 +272,125 @@ fn triple_click_chain_is_not_hijacked_by_move_text_drag() {
     // After the 500ms window expires, pressing inside the selection arms MoveText normally.
     assert!(try_p7_primary_down(&mut state, &mut pointer, 2500, pt, mods, target).is_some());
     assert!(pointer.move_text_drag.is_some());
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn click_target(
+    state: &mut WorkbenchState,
+    bridge: &mut PointerBridgeState,
+    now_ms: u64,
+    pt: Point<Px>,
+    target: EditorPointerTarget,
+) {
+    let mut capture = CaptureRequest::Keep;
+    assert!(try_editor_primary_target(state, bridge, now_ms, pt, target, &mut capture));
+    if try_p7_pointer_up(state, &mut bridge.editor, bridge.ctrl_held).is_none()
+        && bridge.editor.active_drag().is_some()
+    {
+        let _ = handle_pointer_up(state, &mut bridge.editor);
+    }
+}
+
+#[test]
+fn existing_selection_after_gap_double_click_selects_word() {
+    let (dir, mut state) = temp_state("gap-double", "alpha beta_gamma delta\n");
+    let mut bridge = PointerBridgeState::new();
+    let pt = Point::new(Px(60.0), Px(10.0));
+    let target = EditorPointerTarget::CodeLine {
+        line_number: 1,
+        byte_in_line: Some(8),
+        rel_x_px: None,
+        seg_idx: 0,
+    };
+    state.shell.focus_editor();
+    // Seed an existing selection spanning "beta_gamma" (6..16) with an old click streak.
+    state.controller.borrow_mut().select_byte_range(6, 16);
+    assert_eq!(bridge.editor.register_click(100, pt), EditorClickKind::Single);
+
+    // After > 500ms gap, double-click directly inside the existing selection.
+    click_target(&mut state, &mut bridge, 750, pt, target);
+    assert!(state.controller.borrow().active_view_state().selection_range().is_none());
+    click_target(&mut state, &mut bridge, 900, pt, target);
+    assert_eq!(
+        state.controller.borrow().active_view_state().selection_range(),
+        Some((6, 16))
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn existing_selection_after_gap_triple_click_selects_full_line() {
+    let (dir, mut state) = temp_state("gap-triple", "header\nfn compute_value() {}\nfooter\n");
+    let mut bridge = PointerBridgeState::new();
+    let pt = Point::new(Px(60.0), Px(30.0));
+    let line2_start = "header\n".len() as u64;
+    let line2_end = line2_start + "fn compute_value() {}\n".len() as u64;
+    let target = EditorPointerTarget::CodeLine {
+        line_number: 2,
+        byte_in_line: Some(6),
+        rel_x_px: None,
+        seg_idx: 0,
+    };
+    state.shell.focus_editor();
+    // Select "compute_value" (bytes 10..23) as if left over from an earlier double-click.
+    state
+        .controller
+        .borrow_mut()
+        .select_byte_range(line2_start + 3, line2_start + 16);
+    assert_eq!(bridge.editor.register_click(100, pt), EditorClickKind::Single);
+    assert_eq!(bridge.editor.register_click(220, pt), EditorClickKind::Double);
+
+    // After > 500ms gap, triple-click directly inside the existing selection.
+    click_target(&mut state, &mut bridge, 900, pt, target);
+    click_target(&mut state, &mut bridge, 1050, pt, target);
+    assert_eq!(
+        state.controller.borrow().active_view_state().selection_range(),
+        Some((line2_start + 3, line2_start + 16))
+    );
+    click_target(&mut state, &mut bridge, 1200, pt, target);
+    let sel = state.controller.borrow().active_view_state().selection_range();
+    assert!(
+        sel == Some((line2_start, line2_end)) || sel == Some((line2_start, line2_end - 1)),
+        "expected full line 2 selection, got {sel:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn existing_selection_drag_move_resets_click_streak() {
+    let (dir, mut state) = temp_state("gap-drag-reset", "hello world test\n");
+    let mut bridge = PointerBridgeState::new();
+    let down_pt = Point::new(Px(20.0), Px(10.0));
+    let move_pt = Point::new(Px(100.0), Px(10.0));
+    let down_target = EditorPointerTarget::CodeLine {
+        line_number: 1,
+        byte_in_line: Some(2),
+        rel_x_px: None,
+        seg_idx: 0,
+    };
+    let move_target = EditorPointerTarget::CodeLine {
+        line_number: 1,
+        byte_in_line: Some(11),
+        rel_x_px: None,
+        seg_idx: 0,
+    };
+    state.shell.focus_editor();
+    state.controller.borrow_mut().select_byte_range(0, 5);
+
+    let mut capture = CaptureRequest::Keep;
+    assert!(try_editor_primary_target(&mut state, &mut bridge, 1000, down_pt, down_target, &mut capture));
+    assert!(bridge.editor.move_text_drag.is_some());
+    assert!(try_p7_pointer_move(&mut state, &mut bridge.editor, move_pt, move_target).is_some());
+    assert_eq!(
+        try_p7_pointer_up(&mut state, &mut bridge.editor, false),
+        Some(CaptureRequest::Release)
+    );
+    assert_eq!(
+        state.controller.borrow().active_buffer_text().unwrap_or_default(),
+        " worldhello test\n"
+    );
+    // A rapid click right after drag-move must classify as Single, never Double.
+    assert!(!bridge.editor.is_within_click_chain(1150, down_pt));
+    assert_eq!(bridge.editor.register_click(1150, down_pt), EditorClickKind::Single);
     let _ = fs::remove_dir_all(&dir);
 }
