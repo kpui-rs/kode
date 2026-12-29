@@ -14,17 +14,11 @@ pub(crate) use crate::workbench_app::chrome::tokens::{
 
 /// Bottom drawer layout mode.
 ///
-/// Auto-hiding the editor (`FullBody`) is retired in Kode v5 so the editor always keeps
-/// at least `EDITOR_MIN_H` (96px) visible even at the minimum `420x300` window size.
+/// Kode always keeps at least `EDITOR_MIN_H` (96px) of the editor visible even at `420x300`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DrawerMode {
     Hidden,
     Split,
-    #[allow(
-        dead_code,
-        reason = "Retired layout mode variant kept for exhaustive match compatibility"
-    )]
-    FullBody,
 }
 
 /// Returns the minimum viewport height required to display both editor and bottom dock.

@@ -17,7 +17,7 @@ use super::common::{
 use super::stripes::zone_raw;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
-use crate::workbench_app::shell_state::{DrawerMode, PanelId};
+use crate::workbench_app::shell_state::PanelId;
 
 /// Emits only the active bottom tool with continuous clamped height.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -121,7 +121,7 @@ fn emit_header_leading(
     );
 }
 
-/// Emits full-body return, terminal lifecycle, and overflow tools.
+/// Emits terminal lifecycle and overflow tools.
 fn emit_header_tools(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -132,17 +132,6 @@ fn emit_header_tools(
         parent.child(5),
         context.styles.shell.frame.topbar_group,
         |writer| {
-            if context.drawer == DrawerMode::FullBody {
-                let label = tr("terminal-bottom-return-editor");
-                text_button(
-                    writer,
-                    parent.child(6),
-                    context.styles.shell.controls.button_for(&label, false),
-                    &label,
-                    context.styles.text.body,
-                    command_action(context, Command::ReturnToEditor),
-                );
-            }
             if panel == PanelId::Terminal {
                 emit_terminal_header_tools(writer, context, parent);
             }

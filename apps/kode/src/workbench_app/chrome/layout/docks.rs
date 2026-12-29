@@ -63,20 +63,44 @@ fn register_tool_tab(
     intern(
         setup,
         StyleEntry::new()
-            .with_layout(row(
-                Sizing::FitContent,
-                fixed(tokens::DOCK_TAB_HEIGHT),
-                Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(10.0)),
-                AlignItems::Center,
-            ))
+            .with_layout(
+                row(
+                    Sizing::FitContent,
+                    fixed(tokens::DOCK_TAB_HEIGHT),
+                    Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(10.0)),
+                    AlignItems::Center,
+                )
+                .with_overflow(OverflowAxes::all(Overflow::Clip)),
+            )
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(Color::TRANSPARENT))
-                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_foreground(ColorVal::literal(if active {
+                        colors.text_body
+                    } else {
+                        colors.text_muted
+                    }))
                     .with_border_color(ColorVal::literal(border_color))
                     .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(underline), Px(0.0)))
                     .with_font_size(FONT_STATUS),
-            ),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.hover_row))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(colors.active_surface))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::micro()),
     )
 }
 

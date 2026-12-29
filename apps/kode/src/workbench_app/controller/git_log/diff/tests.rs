@@ -30,7 +30,7 @@ fn diff_row_height_and_viewport_budget_are_consistent() {
     assert!(split_tb >= 5 && split_tb <= split_sbs);
     assert!(unified >= hidden_sbs);
     assert_eq!(
-        visible_diff_rows(400.0, DrawerMode::FullBody, DiffViewLayout::SideBySide),
+        visible_diff_rows(f32::NAN, DrawerMode::Split, DiffViewLayout::SideBySide),
         1
     );
 }

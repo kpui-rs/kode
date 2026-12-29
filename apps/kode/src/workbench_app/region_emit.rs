@@ -110,7 +110,7 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
             emit::emit_topbar_region(writer, &ctx);
         }
         REGION_LEFT => {
-            if !docks.left || params.drawer == DrawerMode::FullBody {
+            if !docks.left {
                 return;
             }
             let left = inputs.controller.build_left_panel_view(&params);
@@ -142,9 +142,6 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
             emit::project::emit_left_region(writer, &ctx);
         }
         REGION_EDITOR => {
-            if params.drawer == DrawerMode::FullBody {
-                return;
-            }
             let editor = inputs.controller.build_editor_area_view(&params);
             let problems_current = inputs.controller.problems_projection(false);
             let view = WorkbenchView::for_editor(&editor, problems_current);
@@ -169,7 +166,7 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
             emit::bottom::emit(writer, &ctx);
         }
         REGION_RIGHT => {
-            if !docks.right || params.drawer == DrawerMode::FullBody {
+            if !docks.right {
                 return;
             }
             let right = inputs.controller.build_right_panel_view(&params);

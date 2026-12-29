@@ -1,15 +1,12 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Modern, airy Welcome start page (B14).
+//! Minimalist centered Welcome page showing only two clean columns: Start and Recent.
 //!
-//! The information architecture is a single bounded column (or two balanced columns on wide
-//! surfaces): brand header, high-frequency Start actions with real keycap hints, a scannable
-//! Recent Projects list, and a restrained Quick Setup / Shortcuts footer. Every size comes from
-//! `chrome/tokens.rs` and every color from the active theme palette; this view never reuses the
-//! Settings form container styles (`main_col`, `grid_row`, `section_card`, `setting_row`, ...).
+//! Layout positions the two columns comfortably inside the editor surface with generous
+//! margins and collapses cleanly to a single column below `620px`. Only real wired actions
+//! are emitted; brand-banner, setup-footer, and shortcut-hint clutter are intentionally omitted.
 
-mod brand_mark;
 #[cfg(test)]
 mod tests;
 mod welcome_sections;
@@ -21,17 +18,17 @@ use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use self::welcome_sections::{
     MAX_NAME_CHARS, RECENT_ACTION_GAP_PX, RECENT_ACTION_SLOT_PX, apply_fixed_box,
-    apply_fixed_height, apply_fixed_width, badge_index, emit_action_row, emit_footer,
-    emit_icon_action, format_recent_path, horizontal_gap, initial_for, truncate_chars,
-    vertical_gap,
+    apply_fixed_height, apply_fixed_width, emit_icon_action, emit_more_link_row,
+    emit_start_link_row, format_recent_parent_dir, horizontal_gap, truncate_chars, vertical_gap,
 };
-use self::welcome_styles::WelcomeStyles;
+use self::welcome_styles::{COLUMN_GAP_PX, WelcomeStyles};
 use super::super::common::{RenderContext, command_action, key};
 use super::helpers::compute_editor_surface_width;
 use crate::icons::KodeIcon;
-use crate::workbench_app::chrome::tokens;
+use crate::workbench_app::chrome::tokens::{STATUS_HEIGHT, TAB_HEIGHT, TOP_BAR};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
+use crate::workbench_app::shell_state::{DrawerMode, split_bottom_height};
 use crate::workbench_app::startup_view::WelcomeRouteAction;
 
 /// Reports whether the active center tab is Kode's dedicated non-text Welcome page.
@@ -44,11 +41,27 @@ pub(crate) fn is_active(context: &RenderContext<'_>) -> bool {
         .is_some_and(|tab| tab.path == "Welcome")
 }
 
-/// Emits the centered Welcome start page with responsive one/two-column composition.
+/// Computes approximate visible editor surface height for vertical centering.
+fn compute_editor_surface_height(context: &RenderContext<'_>) -> f32 {
+    let vh = context.viewport.height.0;
+    let bottom_h = if context.drawer == DrawerMode::Split {
+        split_bottom_height(vh, context.diff_toolbar)
+    } else {
+        0.0
+    };
+    (vh - TOP_BAR - TAB_HEIGHT - STATUS_HEIGHT - bottom_h).max(160.0)
+}
+
+/// Emits the minimalist centered Welcome page with Start and Recent columns only.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let editor_w = compute_editor_surface_width(context);
-    let theme_id = context.shell.settings.v5.selected_theme_id.as_str();
-    let styles = WelcomeStyles::new(context.styles, theme_id, editor_w, context.viewport.width.0);
+    let editor_h = compute_editor_surface_height(context);
+    let styles = WelcomeStyles::new(
+        context.styles,
+        editor_w,
+        editor_h,
+        context.recent_workspaces.len(),
+    );
     let metrics = styles.metrics;
     let root = key("kode/welcome");
 
@@ -57,220 +70,135 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.container(root.child(1), styles.stage(), |writer| {
         let content = root.child(1).child(1);
         writer.begin_container(content, styles.content());
-        // A fixed width plus an overlay offset centers the page without stretching edge-to-edge.
         let _ = Anchored::apply_fixed_width(writer, metrics.content_x, 0.0, metrics.content_w);
         vertical_gap(writer, content.child(1), metrics.top_gap, styles.spacer());
-        emit_header(writer, content.child(2), &styles);
-        vertical_gap(
-            writer,
-            content.child(3),
-            metrics.section_gap,
-            styles.spacer(),
-        );
         if metrics.two_column {
-            emit_wide_body(writer, context, content.child(4), &styles);
-            vertical_gap(
-                writer,
-                content.child(5),
-                metrics.section_gap,
-                styles.spacer(),
-            );
-            emit_footer(writer, context, content.child(6), &styles);
-            vertical_gap(writer, content.child(7), metrics.top_gap, styles.spacer());
+            emit_two_columns(writer, context, content.child(2), &styles);
         } else {
-            emit_start_section(writer, context, content.child(4), &styles, None);
+            emit_start_section(writer, context, content.child(2), &styles, None);
             vertical_gap(
                 writer,
-                content.child(5),
+                content.child(3),
                 metrics.section_gap,
                 styles.spacer(),
             );
-            emit_recent_section(writer, context, content.child(6), &styles, None);
-            vertical_gap(
-                writer,
-                content.child(7),
-                metrics.section_gap,
-                styles.spacer(),
-            );
-            emit_footer(writer, context, content.child(8), &styles);
-            vertical_gap(writer, content.child(9), metrics.top_gap, styles.spacer());
+            emit_recent_section(writer, context, content.child(4), &styles, None);
         }
         writer.end();
     });
     writer.end();
 }
 
-/// Emits the Obsidian Prism K mark plus the localized product name and tagline.
-fn emit_header(writer: &mut SlotWriter, node: NodeKey, styles: &WelcomeStyles<'_>) {
-    let metrics = styles.metrics;
-    writer.begin_container(node, styles.compact_row());
-    apply_fixed_box(writer, metrics.content_w, metrics.header_h);
-
-    let mark = node.child(1);
-    let commands = brand_mark::prism_k_commands(metrics.brand_mark, styles.palette);
-    writer.canvas(mark, styles.spacer(), commands);
-    apply_fixed_box(writer, metrics.brand_mark, metrics.brand_mark);
-    horizontal_gap(
-        writer,
-        node.child(2),
-        tokens::spacing().s16().0,
-        styles.spacer(),
-    );
-
-    let text_col = node.child(3);
-    writer.begin_container(text_col, styles.column());
-    writer.text_styled(
-        text_col.child(1),
-        styles.brand_title(),
-        &tr("welcome-brand-title"),
-    );
-    writer.text_styled(
-        text_col.child(2),
-        styles.brand_subtitle(),
-        &tr("welcome-brand-subtitle"),
-    );
-    writer.end();
-    writer.end();
-}
-
-/// Emits the wide two-column body: Start on the left, Recent Projects on the right.
-fn emit_wide_body(
+/// Emits the side-by-side Start and Recent columns with equal height so headings top-align.
+fn emit_two_columns(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     styles: &WelcomeStyles<'_>,
 ) {
     let metrics = styles.metrics;
-    let start_w = (metrics.content_w * 0.42).max(tokens::EDITOR_MIN_W.min(metrics.content_w));
-    writer.begin_container(node, styles.row());
-    apply_fixed_height(writer, metrics.columns_h);
-    emit_start_section(writer, context, node.child(1), styles, Some(start_w));
-    horizontal_gap(writer, node.child(2), metrics.section_gap, styles.spacer());
-    emit_recent_section(writer, context, node.child(3), styles, None);
+    writer.begin_container(node, styles.compact_row());
+    apply_fixed_box(writer, metrics.content_w, metrics.columns_h);
+    emit_start_section(
+        writer,
+        context,
+        node.child(1),
+        styles,
+        Some((metrics.start_w, metrics.columns_h)),
+    );
+    horizontal_gap(writer, node.child(2), COLUMN_GAP_PX, styles.spacer());
+    emit_recent_section(
+        writer,
+        context,
+        node.child(3),
+        styles,
+        Some((metrics.recent_w, metrics.columns_h)),
+    );
     writer.end();
 }
 
-/// Emits the high-frequency Start action list with real shortcut keycaps.
+/// Emits the Start column containing only real, wired workspace actions.
 fn emit_start_section(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     styles: &WelcomeStyles<'_>,
-    fixed_width: Option<f32>,
+    fixed_box: Option<(f32, f32)>,
 ) {
-    let actions: [(KodeIcon, &str, Command, Option<&str>); 6] = [
+    let actions: [(KodeIcon, &str, Command); 3] = [
         (
             KodeIcon::NewFile,
             "welcome-action-new-file",
             Command::NewFile,
-            Some("file.new"),
-        ),
-        (
-            KodeIcon::FolderOpen,
-            "welcome-action-open-folder",
-            Command::OpenFolderDialog,
-            None,
         ),
         (
             KodeIcon::File,
             "welcome-action-open-file",
             Command::OpenQuickOpenFiles,
-            Some("quickopen.files"),
         ),
         (
-            KodeIcon::GitBranch,
-            "welcome-action-clone-repo",
-            Command::OpenQuickOpenCommands,
-            None,
-        ),
-        (
-            KodeIcon::Search,
-            "welcome-action-command-palette",
-            Command::OpenQuickOpenCommands,
-            Some("quickopen.actions"),
-        ),
-        (
-            KodeIcon::Settings,
-            "welcome-action-settings",
-            Command::ToggleSettings,
-            Some("view.settings"),
+            KodeIcon::FolderOpen,
+            "welcome-action-open-folder",
+            Command::OpenFolderDialog,
         ),
     ];
 
     writer.begin_container(node, styles.column());
-    if let Some(width) = fixed_width {
-        apply_fixed_width(writer, width);
+    if let Some((width, height)) = fixed_box {
+        apply_fixed_box(writer, width, height);
     }
     writer.text_styled(
         node.child(1),
-        styles.section_title(),
+        styles.section_heading(),
         &tr("welcome-section-start"),
     );
     vertical_gap(
         writer,
         node.child(2),
-        tokens::spacing().s6().0,
+        styles.metrics.heading_gap,
         styles.spacer(),
     );
-    for (idx, (icon, label_key, command, shortcut_id)) in actions.into_iter().enumerate() {
+    for (idx, (icon, label_key, command)) in actions.into_iter().enumerate() {
         let label = tr(label_key);
-        emit_action_row(
+        emit_start_link_row(
             writer,
             node.child(10 + idx as u64),
             styles,
             icon,
             &label,
-            shortcut_id,
             command_action(context, command),
         );
     }
     writer.end();
 }
 
-/// Emits the Recent Projects list with avatars, clean paths, and fixed Pin/Remove slots.
+/// Emits the Recent column with compact single-line project name + muted directory rows.
 fn emit_recent_section(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     styles: &WelcomeStyles<'_>,
-    fixed_width: Option<f32>,
+    fixed_box: Option<(f32, f32)>,
 ) {
     writer.begin_container(node, styles.column());
-    if let Some(width) = fixed_width {
-        apply_fixed_width(writer, width);
+    if let Some((width, height)) = fixed_box {
+        apply_fixed_box(writer, width, height);
     }
     writer.text_styled(
         node.child(1),
-        styles.section_title(),
+        styles.section_heading(),
         &tr("welcome-section-recent"),
     );
     vertical_gap(
         writer,
         node.child(2),
-        tokens::spacing().s6().0,
+        styles.metrics.heading_gap,
         styles.spacer(),
     );
 
     let total = context.recent_workspaces.len();
     if total == 0 {
-        writer.begin_container(node.child(3), styles.compact_row());
-        writer.icon_source(
-            node.child(3).child(1),
-            KodeIcon::FolderOpen.source(),
-            styles.muted(),
-        );
-        horizontal_gap(
-            writer,
-            node.child(3).child(2),
-            tokens::spacing().s8().0,
-            styles.spacer(),
-        );
-        writer.text_styled(
-            node.child(3).child(3),
-            styles.dim(),
-            &tr("welcome-recent-empty"),
-        );
-        writer.end();
+        writer.text_styled(node.child(3), styles.dim(), &tr("welcome-recent-empty"));
         writer.end();
         return;
     }
@@ -280,26 +208,19 @@ fn emit_recent_section(
         emit_recent_row(writer, context, node.child(10 + idx as u64), styles, entry);
     }
     if styles.metrics.recent_overflow(total) {
-        vertical_gap(
-            writer,
-            node.child(90),
-            tokens::spacing().s4().0,
-            styles.spacer(),
-        );
-        emit_action_row(
+        vertical_gap(writer, node.child(90), 4.0, styles.spacer());
+        emit_more_link_row(
             writer,
             node.child(91),
             styles,
-            KodeIcon::MoreHorizontal,
             &tr("welcome-recent-more"),
-            None,
             command_action(context, Command::ToggleProjectPopup),
         );
     }
     writer.end();
 }
 
-/// Emits one recent-project row; Pin and Remove keep equal fixed slots whether pinned or not.
+/// Emits one compact single-line recent row: accent project name, muted directory, fixed actions.
 fn emit_recent_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -329,46 +250,29 @@ fn emit_recent_row(
         styles.dim()
     };
 
-    writer.begin_container(node, styles.recent_row());
+    writer.begin_container(node, styles.link_row());
     apply_fixed_height(writer, styles.metrics.recent_row_h);
     writer.on_click(open_action);
     writer.on_key_event(open_action);
     writer.set_focus_spec(FocusSpec::tab_stop(0));
     writer.a11y(SemanticRole::Button, &entry.display_name);
 
-    let badges = styles.project_badges();
-    let badge = &badges[badge_index(&entry.path) % badges.len()];
-    writer.container(node.child(1), badge.container, |writer| {
-        writer.text_styled(
-            node.child(1).child(1),
-            badge.text,
-            &initial_for(&entry.display_name),
-        );
-    });
-    horizontal_gap(
-        writer,
-        node.child(2),
-        tokens::spacing().s8().0,
-        styles.spacer(),
+    writer.text_styled(
+        node.child(1),
+        styles.accent(),
+        &truncate_chars(&entry.display_name, MAX_NAME_CHARS),
     );
-    writer.container(node.child(3), styles.recent_text(), |writer| {
-        writer.text_styled(
-            node.child(3).child(1),
-            styles.body(),
-            &truncate_chars(&entry.display_name, MAX_NAME_CHARS),
-        );
-        writer.text_styled(
-            node.child(3).child(2),
-            styles.dim(),
-            &format_recent_path(&entry.path),
-        );
-    });
-    writer.begin_container(node.child(4), styles.spacer());
+    writer.text_styled(
+        node.child(2),
+        styles.dim(),
+        &format_recent_parent_dir(&entry.path),
+    );
+    writer.begin_container(node.child(3), styles.spacer());
     writer.end();
 
     emit_recent_actions(
         writer,
-        node.child(5),
+        node.child(4),
         styles,
         pin_ink,
         pin_action,
@@ -379,10 +283,10 @@ fn emit_recent_row(
     writer.end();
 }
 
-/// Emits the fixed-width Pin/Remove slot group shared by every recent row.
+/// Emits the fixed-width Pin/Remove slot group so row layout stays stable across states.
 #[allow(
     clippy::too_many_arguments,
-    reason = "Recent row actions pass the already-bound pin and remove routes explicitly"
+    reason = "Recent row actions pass already-bound pin and remove routes explicitly"
 )]
 fn emit_recent_actions(
     writer: &mut SlotWriter,

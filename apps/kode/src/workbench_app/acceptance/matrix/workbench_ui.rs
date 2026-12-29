@@ -146,7 +146,7 @@ fn a14_150_dpi_960x600_logical_viewport_is_complete() {
     assert!(!subtree(&session, key("kode/statusbar")).is_empty());
 }
 
-/// A15: live projection across 512px/546px drawer thresholds preserves 12 lines in Split and `FullBody` return.
+/// A15: live projection across 512px/546px drawer thresholds preserves 12 lines in Split.
 #[test]
 fn a15_dynamic_drawer_thresholds_512_and_546() {
     let workspace =
@@ -200,11 +200,6 @@ fn a15_dynamic_drawer_thresholds_512_and_546() {
         diff_split_view.editor_lines.len()
     );
     session.controller.borrow_mut().set_diff_view_active(false);
-    let full_view = session.controller.borrow().view_for_viewport(
-        Size::new(Px(1440.0), Px(split_height - 1.0)),
-        DrawerMode::FullBody,
-    );
-    assert!(full_view.editor_lines.is_empty());
 }
 
 /// A16: requires initial search hits before verifying cancel/replace drops stale generation results.

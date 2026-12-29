@@ -24,7 +24,7 @@ const PROJECT_ANCHOR_TOP_PX: f32 = 42.0;
 const PROJECT_BOTTOM_MARGIN_PX: f32 = 12.0;
 const PROJECT_CHROME_PX: f32 = 136.0;
 /// Pixel budget available to the project name and path inside one two-line row.
-const PROJECT_LABEL_BUDGET_PX: f32 = 280.0;
+const PROJECT_LABEL_BUDGET_PX: f32 = 272.0;
 const PROJECT_NAME_FONT_PX: f32 = 13.0;
 const PROJECT_PATH_FONT_PX: f32 = 12.0;
 

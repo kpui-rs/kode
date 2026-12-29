@@ -1,8 +1,8 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! B14 Welcome acceptance tests: no Settings form reuse, responsive caps, fixed action slots,
-//! CJK-safe truncation, and keyboard/accessibility bindings on the real emitted slot tree.
+//! Minimalist Welcome acceptance tests: clean two-column design, no Settings form reuse,
+//! no brand-banner/footer clutter, responsive breakpoint, and keyboard/accessibility bindings.
 
 use std::fs;
 use std::path::PathBuf;
@@ -24,7 +24,8 @@ fn make_temp_dir(tag: &str) -> PathBuf {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_nanos());
-    let dir = std::env::temp_dir().join(format!("kode-b14-{tag}-{}-{nonce}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("kode-welcome-{tag}-{}-{nonce}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("mkdir failed: {error}"));
     dir
@@ -47,23 +48,23 @@ fn slot_index_with_a11y(
     role: SemanticRole,
     name: &str,
 ) -> Option<u32> {
+    let editor = session.scopes.editor;
     let kernel = session.runtime.kernel();
-    let slots = kernel.committed_scope_slots(session.scope)?;
+    let slots = kernel.committed_scope_slots(editor)?;
     slots.iter().enumerate().find_map(|(index, _slot)| {
         kernel
-            .committed_a11y(session.scope, index as u32)
+            .committed_a11y(editor, index as u32)
             .filter(|(slot_role, slot_name)| *slot_role == role && *slot_name == name)
             .map(|_| index as u32)
     })
 }
 
 #[test]
-fn welcome_sources_never_reuse_settings_form_styles_or_literal_colors() {
+fn welcome_sources_stay_minimal_and_never_reuse_settings_or_literal_colors() {
     let sources = [
         include_str!("../welcome_page.rs"),
         include_str!("welcome_styles.rs"),
         include_str!("welcome_sections.rs"),
-        include_str!("brand_mark.rs"),
     ];
     let forbidden_style_path = ["styles", "shell", "settings"].join(".");
     for source in sources {
@@ -75,68 +76,77 @@ fn welcome_sources_never_reuse_settings_form_styles_or_literal_colors() {
             !source.contains("0x") && !source.contains("rgb(") && !source.contains("rgba("),
             "Welcome styles must not embed literal color values"
         );
+        assert!(
+            !source.contains("brand_mark") && !source.contains("welcome-brand-title"),
+            "Welcome must not emit the removed brand banner"
+        );
+        assert!(
+            !source.contains("welcome-action-clone-repo"),
+            "Welcome must not emit unwired fake actions"
+        );
     }
 }
 
 #[test]
-fn responsive_metrics_cap_recent_rows_and_keep_narrow_single_column() {
-    let narrow = WelcomeMetrics::for_surface(640.0, 700.0);
+fn responsive_metrics_cap_recent_rows_and_collapse_below_620() {
+    let narrow = WelcomeMetrics::for_surface(619.0, 640.0, 12);
     assert!(!narrow.two_column);
     assert_eq!(narrow.recent_limit, NARROW_RECENT_LIMIT);
-    assert_eq!(narrow.visible_recent_rows(9), NARROW_RECENT_LIMIT);
-    assert!(narrow.recent_overflow(9));
-    let wide = WelcomeMetrics::for_surface(1100.0, 1400.0);
+    assert_eq!(narrow.visible_recent_rows(12), NARROW_RECENT_LIMIT);
+    assert!(narrow.recent_overflow(12));
+
+    let wide = WelcomeMetrics::for_surface(1100.0, 760.0, 12);
     assert!(wide.two_column);
     assert_eq!(wide.recent_limit, MAX_RECENT_SHOWN);
-    assert_eq!(wide.visible_recent_rows(9), MAX_RECENT_SHOWN);
+    assert_eq!(wide.visible_recent_rows(12), MAX_RECENT_SHOWN);
     assert!(!wide.recent_overflow(MAX_RECENT_SHOWN));
     assert!(wide.recent_overflow(MAX_RECENT_SHOWN + 1));
+    assert!((wide.content_w - 740.0).abs() < 0.01);
 }
 
 #[test]
-fn welcome_actions_have_focus_specs_click_bindings_key_bindings_and_labels() {
+fn welcome_start_actions_have_focus_click_key_and_a11y_bindings() {
     let mut session = welcome_session("a11y");
     session
         .dispatch_message(WorkbenchMsg::Noop)
         .unwrap_or_else(|error| panic!("{error}"));
-    let label = tr("welcome-action-new-file");
+    let editor = session.scopes.editor;
     let kernel = session.runtime.kernel();
-    let slots = kernel.committed_scope_slots(session.scope).unwrap_or(&[]);
-    // The Welcome action is the matching button that also publishes an Enter key binding;
-    // other chrome may carry the same generic label without being the page action.
-    let (index, slot) = slots
-        .iter()
-        .enumerate()
-        .find(|(index, _slot)| {
-            kernel
-                .committed_a11y(session.scope, *index as u32)
-                .is_some_and(|(role, name)| role == SemanticRole::Button && name == label)
-                && kernel
-                    .committed_key_action(session.scope, *index as u32)
-                    .is_some()
-        })
-        .map(|(index, slot)| (index as u32, slot))
-        .unwrap_or_else(|| panic!("New File action button was not emitted"));
-    assert_ne!(
-        slot.binding,
-        kpui::prelude::Slot::NONE_INDEX,
-        "missing click binding"
-    );
-    assert!(
-        kernel
-            .committed_focus_specs(session.scope)
+    let slots = kernel.committed_scope_slots(editor).unwrap_or(&[]);
+    for key_id in [
+        "welcome-action-new-file",
+        "welcome-action-open-file",
+        "welcome-action-open-folder",
+    ] {
+        let label = tr(key_id);
+        let (index, slot) = slots
             .iter()
-            .any(|(slot_index, _spec)| *slot_index == index),
-        "action must participate in Tab order"
-    );
-    assert!(
-        kernel.committed_key_action(session.scope, index).is_some(),
-        "action must publish an Enter key binding"
-    );
-    assert_eq!(
-        kernel.committed_a11y(session.scope, index),
-        Some((SemanticRole::Button, label.as_str()))
-    );
+            .enumerate()
+            .find(|(index, _slot)| {
+                kernel
+                    .committed_a11y(editor, *index as u32)
+                    .is_some_and(|(role, name)| role == SemanticRole::Button && name == label)
+                    && kernel.committed_key_action(editor, *index as u32).is_some()
+            })
+            .map(|(index, slot)| (index as u32, slot))
+            .unwrap_or_else(|| panic!("Welcome action {key_id} was not emitted"));
+        assert_ne!(
+            slot.binding,
+            kpui::prelude::Slot::NONE_INDEX,
+            "missing click binding for {key_id}"
+        );
+        assert!(
+            kernel
+                .committed_focus_specs(editor)
+                .iter()
+                .any(|(slot_index, _spec)| *slot_index == index),
+            "{key_id} must participate in Tab order"
+        );
+    }
+    let has_footer_theme = slots.iter().any(|slot| {
+        kernel.committed_text(editor, slot) == Some(tr("welcome-theme-label").as_str())
+    });
+    assert!(!has_footer_theme, "Welcome must omit footer setup clutter");
 }
 
 #[test]
@@ -166,7 +176,7 @@ fn recent_pin_and_remove_use_equal_fixed_width_slots_without_text_jitter() {
     let slots = session
         .runtime
         .kernel()
-        .committed_scope_slots(session.scope)
+        .committed_scope_slots(session.scopes.editor)
         .unwrap_or(&[]);
     let pin_width = fixed_width_of(
         session.runtime.style_table(),
@@ -181,35 +191,51 @@ fn recent_pin_and_remove_use_equal_fixed_width_slots_without_text_jitter() {
 }
 
 #[test]
-fn empty_recent_state_emits_friendly_hint_and_no_row_actions() {
+fn empty_recent_state_emits_hint_and_no_row_actions() {
     let mut session = welcome_session("recent-empty");
-    {
-        let mut controller = session
-            .controller
-            .try_borrow_mut()
+    let remove_payloads: Vec<u64> = {
+        let state = session
+            .runtime
+            .state()
             .unwrap_or_else(|error| panic!("{error}"));
-        let paths: Vec<String> = controller
-            .explorer_ops_mut()
-            .recent_mut()
+        let paths: Vec<String> = session
+            .controller
+            .try_borrow()
+            .unwrap_or_else(|error| panic!("{error}"))
+            .explorer_ops()
+            .recent()
             .entries()
             .iter()
             .map(|entry| entry.path.clone())
             .collect();
-        for path in paths {
-            let _ = controller.explorer_ops_mut().recent_mut().remove(&path);
-        }
+        paths
+            .into_iter()
+            .filter_map(|path| {
+                let id = state.0.paths.try_borrow_mut().ok()?.intern(&path);
+                Some(
+                    crate::workbench_app::startup_view::WelcomeRouteAction::RemoveRecent(id)
+                        .encode(),
+                )
+            })
+            .collect()
+    };
+    for raw in remove_payloads {
+        session
+            .dispatch_message(WorkbenchMsg::WelcomeAction(raw))
+            .unwrap_or_else(|error| panic!("{error}"));
     }
     session
-        .dispatch_message(WorkbenchMsg::Noop)
+        .dispatch_message(WorkbenchMsg::RefreshExplorer)
         .unwrap_or_else(|error| panic!("{error}"));
+    let editor = session.scopes.editor;
     let kernel = session.runtime.kernel();
-    let slots = kernel.committed_scope_slots(session.scope).unwrap_or(&[]);
+    let slots = kernel.committed_scope_slots(editor).unwrap_or(&[]);
     let has_empty_hint = slots.iter().any(|slot| {
-        kernel.committed_text(session.scope, slot) == Some(tr("welcome-recent-empty").as_str())
+        kernel.committed_text(editor, slot) == Some(tr("welcome-recent-empty").as_str())
     });
     assert!(
         has_empty_hint,
-        "empty Recent Projects must show the localized empty hint"
+        "empty Recent section must show the localized empty hint"
     );
     assert!(
         slot_index_with_a11y(

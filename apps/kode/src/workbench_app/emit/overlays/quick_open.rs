@@ -4,11 +4,30 @@
 //! Centered unified Quick Open / Go-to-Line / Command Palette / Symbols modal emitter.
 
 use crate::icons::KodeIcon;
-use kpui::prelude::{BoundAction, NodeKey, Route, SlotWriter, StyleId, TextHighlight, TextHighlightKind};
+use kpui::prelude::{
+    BoundAction, NodeKey, Route, SemanticRole, SlotWriter, StyleId, TextHighlight,
+    TextHighlightKind,
+};
 
-use super::super::common::{RenderContext, command_action, key, spacer, text_button};
+use super::super::common::{
+    RenderContext, command_action, icon_button_a11y, key, spacer, text_button,
+};
+use crate::workbench_app::input::splitters::layout_override_fixed_w;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::quick_open::{QuickOpenItem, QuickOpenMode, QuickOpenState};
+
+/// Preferred modal width for Quick Open / Command Palette, clamped for narrow windows.
+const QUICK_OPEN_WIDTH_PX: f32 = 620.0;
+/// Inner horizontal padding on both sides of `controls.dialog` (`padding(18.0)`).
+const DIALOG_INNER_PAD_TOTAL_PX: f32 = 36.0;
+
+/// Computes the clamped Quick Open modal width for a given viewport width.
+pub(crate) fn quick_open_width_for(viewport_width: f32) -> f32 {
+    if !viewport_width.is_finite() {
+        return QUICK_OPEN_WIDTH_PX;
+    }
+    QUICK_OPEN_WIDTH_PX.min((viewport_width - 32.0).max(320.0))
+}
 
 /// Optional route bindings enabling mouse clicks on rows, mode pills, and scrim dismissal.
 #[derive(Clone, Copy, Debug, Default)]
@@ -51,9 +70,7 @@ pub(crate) fn emit(
     );
     writer.on_click(dismiss);
     writer.begin_container(card, context.styles.shell.controls.dialog);
-    let base_w = crate::workbench_app::picker::picker_width_for(context.viewport.width.0);
-    // Reserve extra room for the 5 localized mode pills + `Keep Open` inside `padding(18.0)`.
-    let width = (base_w + 64.0).min((context.viewport.width.0 - 32.0).max(320.0));
+    let width = quick_open_width_for(context.viewport.width.0);
     let offset_x = ((context.viewport.width.0 - width) * 0.5).max(8.0);
     let _ = kpui::kit::Anchored::apply_fixed_width(
         writer,
@@ -63,7 +80,14 @@ pub(crate) fn emit(
     );
     writer.on_click(command_action(context, Command::Noop));
 
-    emit_mode_pills(writer, context, card.child(1), state, &actions);
+    emit_mode_pills(
+        writer,
+        context,
+        card.child(1),
+        state,
+        &actions,
+        (width - DIALOG_INNER_PAD_TOTAL_PX).max(200.0),
+    );
     emit_search_input(writer, context, card.child(2), state);
     emit_body(writer, context, card.child(3), state, &actions);
     emit_footer(writer, context, card.child(4), state);
@@ -72,57 +96,61 @@ pub(crate) fn emit(
     writer.end();
 }
 
-/// Emits clickable mode badge pills (Files / Line / Commands / Symbols).
+/// Emits compact IDEA-style underline mode tabs plus a right-aligned pin icon toggle.
 fn emit_mode_pills(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     state: &QuickOpenState,
     actions: &QuickOpenActions,
+    inner_width_px: f32,
 ) {
     let active_mode = state.mode();
-    writer.container(node, context.styles.shell.frame.fit_row, |writer| {
-        for (idx, mode) in QuickOpenMode::ALL.into_iter().enumerate() {
-            let active = mode == active_mode;
-            let fg = if active {
-                context.styles.text.white
-            } else {
-                context.styles.text.muted
-            };
-            let pill_node = node.child(idx as u64);
-            let label = mode.label();
-            let style = context.styles.shell.controls.button_for(&label, active);
-            if let Some(bound) = actions.mode_pills[idx] {
-                text_button(writer, pill_node, style, &label, fg, bound);
-            } else {
-                writer.container(pill_node, style, |writer| {
-                    writer.text_styled(pill_node.child(1), fg, &label);
-                });
-            }
+    writer.begin_container(node, context.styles.shell.frame.fit_row);
+    if let Some(ov) = layout_override_fixed_w(inner_width_px) {
+        writer.set_layout_override(ov);
+    }
+    for (idx, mode) in QuickOpenMode::ALL.into_iter().enumerate() {
+        let active = mode == active_mode;
+        let fg = if active {
+            context.styles.text.body
+        } else {
+            context.styles.text.muted
+        };
+        let tab_node = node.child(idx as u64);
+        let label = mode.label();
+        let style = if active {
+            context.styles.shell.dock.tool_tab_active
+        } else {
+            context.styles.shell.dock.tool_tab
+        };
+        if let Some(bound) = actions.mode_pills[idx] {
+            text_button(writer, tab_node, style, &label, fg, bound);
+        } else {
+            writer.container(tab_node, style, |writer| {
+                writer.text_styled(tab_node.child(1), fg, &label);
+            });
         }
-        if let Some(keep_open_action) = actions.keep_open_toggle {
-            spacer(writer, context, node.child(9));
-            let keep_lbl = crate::workbench_app::i18n::tr("common-qo-keep-open");
-            let keep_fg = if state.keep_open {
-                context.styles.text.white
-            } else {
-                context.styles.text.muted
-            };
-            let keep_style = context
-                .styles
-                .shell
-                .controls
-                .button_for(&keep_lbl, state.keep_open);
-            text_button(
-                writer,
-                node.child(10),
-                keep_style,
-                &keep_lbl,
-                keep_fg,
-                keep_open_action,
-            );
-        }
-    });
+    }
+    if let Some(keep_open_action) = actions.keep_open_toggle {
+        spacer(writer, context, node.child(9));
+        let keep_lbl = crate::workbench_app::i18n::tr("common-qo-keep-open");
+        let pin_ink = if state.keep_open {
+            context.styles.text.accent
+        } else {
+            context.styles.text.muted
+        };
+        icon_button_a11y(
+            writer,
+            node.child(10),
+            context.styles.shell.controls.icon_button,
+            KodeIcon::Tag,
+            pin_ink,
+            keep_open_action,
+            (SemanticRole::ToggleButton, &keep_lbl),
+        );
+    }
+    writer.end();
 }
 
 /// Emits the search input row with icon, active mode prefix badge, and live query/placeholder.
@@ -135,7 +163,11 @@ fn emit_search_input(
     let mode = state.mode();
     let inner = QuickOpenMode::strip_prefix(&state.query);
     writer.container(node, context.styles.shell.dock.input, |writer| {
-        writer.icon_source(node.child(1), KodeIcon::Search.source(), context.styles.text.muted);
+        writer.icon_source(
+            node.child(1),
+            KodeIcon::Search.source(),
+            context.styles.text.muted,
+        );
         let prefix = mode.prefix();
         if !prefix.is_empty() {
             writer.text_static(node.child(2), context.styles.text.accent, prefix);
@@ -394,5 +426,13 @@ mod tests {
             assert_eq!(hl.kind(), TextHighlightKind::Background);
         }
         assert_eq!(highlights.len(), 2);
+    }
+
+    #[test]
+    fn quick_open_width_clamps_for_narrow_and_wide_viewports() {
+        assert_eq!(quick_open_width_for(1280.0), 620.0);
+        assert_eq!(quick_open_width_for(500.0), 468.0);
+        assert_eq!(quick_open_width_for(300.0), 320.0);
+        assert_eq!(quick_open_width_for(f32::NAN), 620.0);
     }
 }

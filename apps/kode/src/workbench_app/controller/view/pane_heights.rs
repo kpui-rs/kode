@@ -88,7 +88,7 @@ impl CommittedPaneHeights {
         diff_toolbar: bool,
         row_height_px: f32,
     ) -> u64 {
-        if drawer == DrawerMode::FullBody || !viewport_height.is_finite() {
+        if !viewport_height.is_finite() {
             return 0;
         }
         let row_h = if row_height_px.is_finite() && row_height_px > 0.0 {
@@ -141,7 +141,7 @@ impl CommittedPaneHeights {
         header_overhead_px: f32,
         row_height_px: f32,
     ) -> usize {
-        if drawer == DrawerMode::FullBody || !viewport_height.is_finite() || row_height_px <= 0.0 {
+        if !viewport_height.is_finite() || row_height_px <= 0.0 {
             return 0;
         }
         let inner_px = committed_px
@@ -171,7 +171,6 @@ impl CommittedPaneHeights {
         let bottom_h = match drawer {
             DrawerMode::Hidden => 332.0,
             DrawerMode::Split => split_bottom_height(viewport_height, diff_toolbar),
-            DrawerMode::FullBody => (viewport_height - 66.0).max(240.0),
         };
         super::super::GitLogController::visible_graph_rows_for(bottom_h).max(1)
     }
@@ -211,8 +210,6 @@ impl CommittedPaneHeights {
                 - TERMINAL_CHROME_OVERHEAD_PX
         } else if drawer == DrawerMode::Hidden {
             return 0;
-        } else if drawer == DrawerMode::FullBody {
-            viewport_height - TOP_BAR - STATUSBAR_HEIGHT_PX - TERMINAL_CHROME_OVERHEAD_PX
         } else {
             split_bottom_height(viewport_height, diff_toolbar) - TERMINAL_CHROME_OVERHEAD_PX
         };

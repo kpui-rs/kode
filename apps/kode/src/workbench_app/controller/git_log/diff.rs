@@ -41,7 +41,7 @@ pub(crate) fn visible_diff_rows(
     drawer: DrawerMode,
     layout: DiffViewLayout,
 ) -> usize {
-    if !viewport_height.is_finite() || drawer == DrawerMode::FullBody {
+    if !viewport_height.is_finite() {
         return 1;
     }
     let bottom_h = if drawer == DrawerMode::Split {

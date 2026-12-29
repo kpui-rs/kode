@@ -23,7 +23,6 @@ pub(crate) struct MountStyles {
     pub(crate) editor: StyleId,
     pub(crate) right: StyleId,
     pub(crate) bottom_split: StyleId,
-    pub(crate) bottom_full: StyleId,
     pub(crate) status: StyleId,
     pub(crate) overlay: StyleId,
     pub(crate) hidden: StyleId,
@@ -41,7 +40,6 @@ pub(super) fn register(
     let editor = mount_style(setup, col(grow_min_zero(), grow_min_zero()))?;
     let right = mount_style(setup, col(fixed(RIGHT_DOCK), grow_min_zero()))?;
     let bottom_split = mount_style(setup, col(grow_min_zero(), fixed(TERMINAL_DEFAULT)))?;
-    let bottom_full = mount_style(setup, col(grow_min_zero(), grow_min_zero()))?;
     let status = mount_style(setup, col(grow_min_zero(), Sizing::FitContent))?;
     let overlay = mount_style(
         setup,
@@ -62,7 +60,6 @@ pub(super) fn register(
         editor,
         right,
         bottom_split,
-        bottom_full,
         status,
         overlay,
         hidden,

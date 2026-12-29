@@ -425,7 +425,6 @@ fn refs_visible_rows_for(metrics: RefsViewportMetrics) -> usize {
     let bottom_height = match metrics.drawer {
         DrawerMode::Hidden => 0.0,
         DrawerMode::Split => split_bottom_height(metrics.viewport_height, metrics.diff_toolbar),
-        DrawerMode::FullBody => (metrics.viewport_height - 66.0).max(120.0),
     };
     let options_height = if metrics.options_open { 92.0 } else { 0.0 };
     let available =

@@ -68,7 +68,6 @@ cmd-editor-toggle-preview = Toggle Preview
 cmd-editor-close-preview = Close Preview
 cmd-view-word-wrap = Toggle Word Wrap
 cmd-view-line-numbers = Toggle Line Numbers
-cmd-view-minimap = Toggle Minimap
 cmd-view-auto-save = Toggle Auto Save
 cmd-view-font-inc = Increase Editor Font Size
 cmd-view-font-dec = Decrease Editor Font Size
