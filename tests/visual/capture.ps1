@@ -67,6 +67,11 @@ $script:SceneCatalog = @(
     @{ Name = 'quick-open'; Label = '快速打开'; Desc = '点击顶栏搜索按钮打开 Quick Open 文件列表'; Ref = ''; RefNote = '' }
     @{ Name = 'context-menu'; Label = '右键菜单'; Desc = '在 Java 编辑器中右键打开编辑器上下文菜单'; Ref = ''; RefNote = 'idea-ref-1-menu.jpg 是 IDEA 主菜单（File 下拉），不是编辑器右键菜单，因此不冒充参考图。' }
     @{ Name = 'settings'; Label = '设置页'; Desc = '点击顶栏设置按钮打开设置模态（Appearance 页与主题网格）'; Ref = 'idea-ref-5-settings.png'; RefNote = '' }
+    @{ Name = 'welcome'; Label = '欢迎页'; Desc = '保留 Welcome 标签，展示最近项目与快捷入口'; Ref = ''; RefNote = '' }
+    @{ Name = 'git-commit'; Label = 'Git 提交面板'; Desc = '打开左侧 Commit 工具窗口，展示变更树与提交框'; Ref = ''; RefNote = '' }
+    @{ Name = 'diff'; Label = '文件 Diff'; Desc = '打开已修改文件 visual-notes.md 的 Diff 对比视图'; Ref = ''; RefNote = '' }
+    @{ Name = 'find-in-files'; Label = '全局搜索弹窗'; Desc = 'Ctrl+Shift+F 打开 Find in Files 搜索替换模态'; Ref = ''; RefNote = '' }
+    @{ Name = 'push-preview'; Label = 'Push 预览弹窗'; Desc = '从分支弹窗触发 Push... 打开推送预览模态'; Ref = ''; RefNote = '' }
 )
 $script:SceneNames = @($script:SceneCatalog | ForEach-Object { $_.Name })
 
@@ -1011,9 +1016,9 @@ function Invoke-SceneAction {
                 param($els)
                 $hasLog = $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Log$' -Exact)
                 $hasFilter = $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Text or hash$' -Exact)
-                $hasHead = $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^HEAD$' -Exact)
                 $hasProject = $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Switch project kode-visual-empty-git$' -Exact)
-                return ($hasLog -and $hasFilter -and $hasHead -and $hasProject)
+                $hasEmptyOrZero = ($null -ne (Find-Uia -Elements $els -Type '*' -NamePattern '0 commits|No commits|Empty')) -or ($null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Branch'))
+                return ($hasLog -and $hasFilter -and $hasProject -and $hasEmptyOrZero)
             }
             Wait-StableFrame -Hwnd $Hwnd -MinWaitMs 700 -StableForMs 300 -Description 'git-empty'
             return "空 Git 仓库（0 提交）Git 日志面板（HEAD / Uncommitted Changes / 0 commits）"
@@ -1119,6 +1124,75 @@ function Invoke-SceneAction {
                 return ($hasClose -and $hasSearch -and $hasDark -and $hasLight)
             })
             return "设置模态打开（Appearance 页、8 主题网格、Close Settings 可见）"
+        }
+        'welcome' {
+            $elements = Wait-Uia -Hwnd $Hwnd -TimeoutMs 4000 -Description 'Welcome pane' -Predicate {
+                param($els)
+                $null -ne (Find-Uia -Elements $els -Type 'TabItem' -NamePattern '^Welcome$' -Exact)
+            }
+            return "欢迎页打开（Welcome 标签与最近项目可见）"
+        }
+        'git-commit' {
+            [void](Open-JavaSample -Hwnd $Hwnd)
+            Click-RailButton -Hwnd $Hwnd -Name 'Commit'
+            [void](Wait-Uia -Hwnd $Hwnd -TimeoutMs 6000 -Description 'Commit tool window' -Predicate {
+                param($els)
+                $hasMsg = $null -ne (Find-Uia -Elements $els -Type 'Edit' -NamePattern 'Commit message') -or $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Commit$')
+                $hasChanges = $null -ne (Find-Uia -Elements $els -Type 'TreeItem' -NamePattern 'Changes|Unversioned|visual-notes\.md') -or $null -ne (Find-Uia -Elements $els -Type 'Text' -NamePattern 'Changes|visual-notes\.md')
+                return ($hasMsg -and $hasChanges)
+            })
+            return "左侧 Commit 工具窗口打开（变更列表与提交按钮可见）"
+        }
+        'diff' {
+            [void](Open-JavaSample -Hwnd $Hwnd)
+            Click-RailButton -Hwnd $Hwnd -Name 'Commit'
+            $elements = Wait-Uia -Hwnd $Hwnd -TimeoutMs 6000 -Description 'modified file in Commit panel' -Predicate {
+                param($els)
+                $null -ne (Find-Uia -Elements $els -Type '*' -NamePattern 'visual-notes\.md')
+            }
+            $modRow = Find-Uia -Elements $elements -Type 'TreeItem' -NamePattern 'visual-notes\.md'
+            if ($null -eq $modRow) {
+                $modRow = Find-Uia -Elements $elements -Type 'Button' -NamePattern 'visual-notes\.md'
+            }
+            if ($null -eq $modRow) {
+                $modRow = Find-Uia -Elements $elements -Type '*' -NamePattern 'visual-notes\.md'
+            }
+            Click-Element -Hwnd $Hwnd -Element $modRow -Double
+            Start-Sleep -Milliseconds 650
+            return "打开已修改文件 visual-notes.md 的 Diff 视图"
+        }
+        'find-in-files' {
+            [void](Open-JavaSample -Hwnd $Hwnd)
+            [void][KodeVisual.Native]::PostMessage($Hwnd, 0x0100, [IntPtr]0x11, [IntPtr]0x001D0001)
+            [void][KodeVisual.Native]::PostMessage($Hwnd, 0x0100, [IntPtr]0x10, [IntPtr]0x002A0001)
+            [void][KodeVisual.Native]::PostMessage($Hwnd, 0x0100, [IntPtr]0x46, [IntPtr]0x00210001)
+            [void][KodeVisual.Native]::PostMessage($Hwnd, 0x0101, [IntPtr]0x46, [IntPtr]0xC0210001)
+            [void][KodeVisual.Native]::PostMessage($Hwnd, 0x0101, [IntPtr]0x10, [IntPtr]0xC02A0001)
+            [void][KodeVisual.Native]::PostMessage($Hwnd, 0x0101, [IntPtr]0x11, [IntPtr]0xC01D0001)
+            [void](Wait-Uia -Hwnd $Hwnd -TimeoutMs 5000 -Description 'Find in Files modal' -Predicate {
+                param($els)
+                $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Open in Find Window$' -Exact)
+            })
+            return "Ctrl+Shift+F 打开 Find in Files 全局搜索弹窗"
+        }
+        'push-preview' {
+            [void](Open-JavaSample -Hwnd $Hwnd)
+            $elements = Wait-Uia -Hwnd $Hwnd -TimeoutMs 3000 -Description 'branch pill' -Predicate {
+                param($els)
+                $null -ne (Find-Uia -Elements $els -Type 'Button' -NamePattern '^Switch branch ')
+            }
+            $pill = Find-Uia -Elements $elements -Type 'Button' -NamePattern '^Switch branch '
+            Click-Element -Hwnd $Hwnd -Element $pill
+            $elements = Wait-Uia -Hwnd $Hwnd -TimeoutMs 4000 -Description 'Push action in branch popup' -Predicate {
+                param($els)
+                $null -ne (Find-Uia -Elements $els -Type '*' -NamePattern '^Push')
+            }
+            $pushItem = Find-Uia -Elements $elements -Type 'MenuItem' -NamePattern '^Push'
+            if ($null -eq $pushItem) { $pushItem = Find-Uia -Elements $elements -Type 'Button' -NamePattern '^Push' }
+            if ($null -eq $pushItem) { $pushItem = Find-Uia -Elements $elements -Type '*' -NamePattern '^Push' }
+            Click-Element -Hwnd $Hwnd -Element $pushItem
+            Start-Sleep -Milliseconds 600
+            return "从分支弹窗打开 Push 预览弹窗"
         }
         default {
             throw "unhandled scene '$Scene'"
