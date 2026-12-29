@@ -438,3 +438,14 @@ fn multi_repo_commit_panel_renders_checkboxes_icons_and_accurate_footer_for_all_
     assert!(!texts.contains(&"No changes"));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn single_repo_dirty_footer_summarizes_changes_instead_of_no_changes() {
+    use super::composer::hints::dirty_changes_summary;
+    use crate::workbench_app::controller::git_multi_repo::GitMultiRepoUi;
+
+    let multi = GitMultiRepoUi::default();
+    assert_eq!(dirty_changes_summary(&multi, 0), None);
+    assert_eq!(dirty_changes_summary(&multi, 1).as_deref(), Some("1 change"));
+    assert_eq!(dirty_changes_summary(&multi, 2).as_deref(), Some("2 changes"));
+}

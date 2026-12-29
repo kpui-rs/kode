@@ -209,9 +209,12 @@ pub(super) fn emit_commit_hints_for_context(
         has_head,
         first_dirty_staged_path: None,
     });
-    let multi_summary = multi_repo_dirty_summary(&context.shell.w6.git_multi);
+    let dirty_summary = dirty_changes_summary(
+        &context.shell.w6.git_multi,
+        context.view.commit_entries.len(),
+    );
     if matches!(blocker, Some(CommitBlocker::NothingStaged))
-        && let Some(summary) = multi_summary
+        && let Some(summary) = dirty_summary
     {
         if amend_pushed {
             let warn_text = tr("git-undo-hidden");
@@ -221,6 +224,27 @@ pub(super) fn emit_commit_hints_for_context(
         return;
     }
     emit_commit_hints(writer, context, node, blocker.as_ref(), amend_pushed);
+}
+
+/// Summarizes uncommitted/untracked files across multi-repo or single-repo Commit panels so the
+/// footer never displays "No changes" when unstaged or untracked entries are present.
+#[must_use]
+pub(crate) fn dirty_changes_summary(
+    multi: &crate::workbench_app::controller::git_multi_repo::GitMultiRepoUi,
+    single_repo_entries: usize,
+) -> Option<String> {
+    if let Some(summary) = multi_repo_dirty_summary(multi) {
+        return Some(summary);
+    }
+    if multi.is_multi_repo() || single_repo_entries == 0 {
+        return None;
+    }
+    let change_word = if single_repo_entries == 1 {
+        "change"
+    } else {
+        "changes"
+    };
+    Some(format!("{single_repo_entries} {change_word}"))
 }
 
 /// Summarizes dirty/untracked files across multi-repo groups so the footer never says "No changes".
