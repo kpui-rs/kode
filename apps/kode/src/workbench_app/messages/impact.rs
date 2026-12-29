@@ -80,6 +80,7 @@ pub(crate) struct ImpactSnapshot {
     pub(crate) git_ui_sig: u64,
     pub(crate) terminal_menu_open: bool,
     pub(crate) find_bar_sig: u64,
+    pub(crate) inlay_sig: u64,
 }
 
 impl ImpactSnapshot {
@@ -126,6 +127,10 @@ impl ImpactSnapshot {
             crate::workbench_app::region_frame::overlay_needs_folding(&state.lsp_bridge);
         let branch_or_push_popup_open =
             matches!(shell.open_popup, Some(PopupKind::Branch)) || shell.push_preview_open;
+        let inlay_sig = {
+            let intel = state.lsp_bridge.intel();
+            intel.inlay_doc_rev.rotate_left(17) ^ (intel.inlay_hints.len() as u64)
+        };
         Self {
             versions,
             theme: shell.theme,
@@ -209,6 +214,7 @@ impl ImpactSnapshot {
                 ^ hash_bytes(shell.w6.find_replace.replacement.as_bytes()).rotate_left(11)
                 ^ (u64::from(shell.w6.find_replace.open) << 40)
                 ^ (u64::from(shell.w6.find_replace.replace_open) << 41),
+            inlay_sig,
         }
     }
 
@@ -326,6 +332,7 @@ pub(crate) fn diff_impact_snapshots(before: &ImpactSnapshot, after: &ImpactSnaps
         || before.diff_toolbar != after.diff_toolbar
         || before.tab_ui_sig != after.tab_ui_sig
         || before.find_bar_sig != after.find_bar_sig
+        || before.inlay_sig != after.inlay_sig
     {
         mask = mask.union(RegionMask::EDITOR);
     }

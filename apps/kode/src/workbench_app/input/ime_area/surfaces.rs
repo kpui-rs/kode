@@ -240,7 +240,41 @@ pub(super) fn editor_caret_area(state: &WorkbenchState, ctx: &EventCtx<'_>) -> O
             Some((line_no, 0, slice_byte))
         }
     })?;
+    if seg_idx == 0 && !state.lsp_bridge.intel().inlay_hints.is_empty()
+        && let Some(rect) = inlay_aware_caret_rect(state, ctx, line_number, cursor_in_seg)
+    {
+        return Some(rect);
+    }
     compute_ime_cursor_area_for_segment(ctx, line_number, seg_idx, cursor_in_seg)
+}
+
+/// Resolves the exact caret rectangle on a row split by inline LSP inlay hint pills.
+fn inlay_aware_caret_rect(
+    state: &WorkbenchState,
+    ctx: &EventCtx<'_>,
+    line_number: u64,
+    cursor_in_slice: usize,
+) -> Option<Rect<Px>> {
+    use crate::workbench_app::emit::editor::inlay_hints::{
+        MAX_INLINE_INLAY_HINTS, inlay_seg_node_key, segment_for_source_byte,
+        split_slice_with_inlay_hints,
+    };
+    let hints = state.lsp_bridge.intel().inlay_hints_for_line(line_number);
+    if hints.is_empty() {
+        return None;
+    }
+    let controller = state.controller.try_borrow().ok()?;
+    let full_text = controller.line_text_for_view(line_number)?;
+    let scroll_base = controller.line_scroll_byte_offset(line_number).unwrap_or(0).min(full_text.len());
+    let slice = &full_text[scroll_base..];
+    let segments = split_slice_with_inlay_hints(&full_text, slice, scroll_base, &hints, MAX_INLINE_INLAY_HINTS);
+    if segments.is_empty() {
+        return None;
+    }
+    let (seg_ordinal, local_byte) = segment_for_source_byte(&segments, cursor_in_slice);
+    let row_key = kode_editor::visual_row_node_key(EDITOR_LINES_KEY, line_number, 0);
+    let key = LocalNodeKey::semantic(inlay_seg_node_key(row_key, seg_ordinal));
+    ctx.text_caret_rect(key, local_byte)
 }
 
 /// Computes the caret rectangle inside a specific visual soft-wrap segment (`seg_idx >= 0`).

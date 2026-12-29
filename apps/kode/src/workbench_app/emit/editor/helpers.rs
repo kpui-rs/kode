@@ -264,7 +264,7 @@ pub(crate) fn emit_scrollbar(
     );
 }
 /// Clips and shifts syntax spans into local coordinates `[byte_start, byte_end)`.
-fn remap_spans(
+pub(super) fn remap_spans(
     spans: &[SyntaxSpanView],
     byte_start: usize,
     byte_end: usize,

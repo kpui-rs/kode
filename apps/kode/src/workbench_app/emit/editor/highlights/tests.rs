@@ -20,6 +20,10 @@ fn dummy_styles() -> EditorHighlightStyles {
         git_added_bar: StyleId(16),
         git_modified_bar: StyleId(17),
         git_deleted_bar: StyleId(18),
+        inlay_hint_row: StyleId(21),
+        inlay_hint_pill: StyleId(22),
+        inlay_hint_text: StyleId(23),
+        inlay_hint_gap: StyleId(24),
     }
 }
 

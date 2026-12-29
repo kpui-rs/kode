@@ -87,6 +87,12 @@ impl LspIntegration {
             });
     }
 
+    /// Injects a queued background intel batch in unit tests.
+    #[cfg(test)]
+    pub(crate) fn set_pending_intel_for_test(&mut self, rx: std::sync::mpsc::Receiver<IntelBatch>) {
+        self.pending_intel = Some(rx);
+    }
+
     /// Drains the newest completed background intel batch without blocking the UI thread.
     pub(crate) fn poll_intel_batch(&mut self) -> Option<IntelBatch> {
         let rx = self.pending_intel.as_ref()?;

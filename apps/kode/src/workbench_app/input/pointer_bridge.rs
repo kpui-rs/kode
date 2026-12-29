@@ -3,7 +3,7 @@
 //! `EventCtx` bridge for editor/terminal pointer selection, `Shift` gestures, and IME alignment.
 use super::editor::pointer::{
     PointerSelectionState, handle_pointer_cancel_escape, handle_pointer_cancel_or_blur,
-    handle_pointer_down_with_mods, handle_pointer_move, handle_pointer_up, resolve_pointer_target,
+    handle_pointer_down_with_mods, handle_pointer_move, handle_pointer_up, resolve_pointer_target_with_state,
     scrollbar, session,
 };
 use super::focus::editor_document_active;
@@ -334,7 +334,7 @@ fn handle_primary_down(
             *capture = sp_cap; return true;
         }
         let visible = visible_editor_line_numbers(state);
-        let target = resolve_pointer_target(ctx, position, &visible);
+        let target = resolve_pointer_target_with_state(state, ctx, position, &visible);
         return try_editor_primary_target(state, bridge, now_ms, position, target, capture);
     }
     false
@@ -410,7 +410,7 @@ fn handle_pointer_moved(
     }
     if bridge.editor.column_selection.is_some() || bridge.editor.move_text_drag.is_some() {
         let visible = visible_editor_line_numbers(state);
-        let target = resolve_pointer_target(ctx, position, &visible);
+        let target = resolve_pointer_target_with_state(state, ctx, position, &visible);
         if let Some(c) = session::try_p7_pointer_move(state, &mut bridge.editor, position, target) {
             *capture = c;
             return true;
@@ -418,7 +418,7 @@ fn handle_pointer_moved(
     }
     if bridge.editor.active_drag().is_some() {
         let visible = visible_editor_line_numbers(state);
-        let target = resolve_pointer_target(ctx, position, &visible);
+        let target = resolve_pointer_target_with_state(state, ctx, position, &visible);
         let bounds = ctx.node_bounds(kpui::prelude::LocalNodeKey::semantic(EDITOR_SURFACE_KEY));
         *capture = handle_pointer_move(state, &mut bridge.editor, now_ms, position, target, bounds);
         return true;

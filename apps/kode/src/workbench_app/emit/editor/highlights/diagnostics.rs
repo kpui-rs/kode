@@ -177,6 +177,10 @@ mod tests {
             git_added_bar: StyleId(10),
             git_modified_bar: StyleId(11),
             git_deleted_bar: StyleId(12),
+            inlay_hint_row: StyleId(13),
+            inlay_hint_pill: StyleId(14),
+            inlay_hint_text: StyleId(15),
+            inlay_hint_gap: StyleId(16),
         }
     }
 

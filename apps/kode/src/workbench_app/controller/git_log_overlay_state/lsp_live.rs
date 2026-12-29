@@ -35,6 +35,15 @@ impl KodeWorkbench {
         let _ = self.lsp.refresh_stamp(tab.buffer(), grammar_gen);
     }
 
+    /// Injects a queued background intel batch in unit tests.
+    #[cfg(test)]
+    pub(crate) fn set_pending_intel_for_test(
+        &mut self,
+        rx: std::sync::mpsc::Receiver<crate::workbench_app::lsp::intel_worker::IntelBatch>,
+    ) {
+        self.lsp.set_pending_intel_for_test(rx);
+    }
+
     /// Drains any background inlay-hint and document-symbol batch without blocking the UI.
     pub(crate) fn poll_lsp_intel(
         &mut self,

@@ -54,7 +54,7 @@ pub(super) struct TempProject {
 }
 
 impl TempProject {
-    pub(super) fn new(label: &str, main_content: &str) -> Self {
+    pub(crate) fn new(label: &str, main_content: &str) -> Self {
         let seq = NEXT_F1_DIR.fetch_add(1, Ordering::Relaxed);
         let dir =
             std::env::temp_dir().join(format!("kode-f1-{label}-{}-{seq}", std::process::id()));
@@ -269,7 +269,7 @@ impl Application for EventApp {
 
 /// Deterministic cell-width `TextBackend` enabling exact caret/hit-test queries in headless runs.
 #[derive(Debug)]
-pub(super) struct CellTextBackend;
+pub(crate) struct CellTextBackend;
 
 impl TextBackend for CellTextBackend {
     fn profile(&self) -> TextProfile {
@@ -342,14 +342,14 @@ impl TextBackend for CellTextBackend {
 }
 
 #[derive(Debug)]
-pub(super) struct ShapedQueueHost {
+pub(crate) struct ShapedQueueHost {
     events: Rc<RefCell<VecDeque<PlatformEvent>>>,
     viewport: Size<Px>,
     backend: CellTextBackend,
 }
 
 impl ShapedQueueHost {
-    pub(super) fn new(
+    pub(crate) fn new(
         events: Rc<RefCell<VecDeque<PlatformEvent>>>,
         viewport: Size<Px>,
         backend: CellTextBackend,

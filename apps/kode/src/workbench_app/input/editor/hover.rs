@@ -16,7 +16,7 @@ use crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind;
 use crate::workbench_app::lsp_bridge::PointerHover;
 use crate::workbench_app::messages::WorkbenchState;
 
-use super::pointer::{EditorPointerTarget, resolve_doc_byte, resolve_pointer_target};
+use super::pointer::{EditorPointerTarget, resolve_doc_byte, resolve_pointer_target_with_state};
 
 /// Handles hover lifetime before other input routes, consuming only a successful Ctrl+Click hit.
 pub(crate) fn handle_event(
@@ -225,7 +225,7 @@ fn hit_symbol(
             .map(|line| line + 1)
             .collect::<Vec<_>>()
     };
-    let target = resolve_pointer_target(ctx, point, &visible);
+    let target = resolve_pointer_target_with_state(state, ctx, point, &visible);
     let EditorPointerTarget::CodeLine { line_number, .. } = target else {
         return None;
     };
