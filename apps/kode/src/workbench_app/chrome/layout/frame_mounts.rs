@@ -12,6 +12,7 @@ use kpui::style::{AlignItems, Overflow, OverflowAxes};
 use kpui::types::Color;
 
 use super::super::{column, fixed, grow_min_zero, intern, no_padding};
+use crate::workbench_app::geometry::{LEFT_DOCK, RIGHT_DOCK, TERMINAL_DEFAULT};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 
 /// Transparent host container styles wrapping each mounted child region scope in `REGION_ROOT`.
@@ -34,10 +35,12 @@ pub(super) fn register(
 ) -> Result<MountStyles, RegisterError> {
     let col = |w, h| column(w, h, no_padding(), AlignItems::Stretch);
     let topbar = mount_style(setup, col(grow_min_zero(), Sizing::FitContent))?;
-    let left = mount_style(setup, col(Sizing::FitContent, grow_min_zero()))?;
+    // Fixed base dimensions ensure forest child synthetic roots inherit `Grow` rather than
+    // `FitContent` so splitter `LayoutOverride` values stretch the mounted dock to full extent.
+    let left = mount_style(setup, col(fixed(LEFT_DOCK), grow_min_zero()))?;
     let editor = mount_style(setup, col(grow_min_zero(), grow_min_zero()))?;
-    let right = mount_style(setup, col(Sizing::FitContent, grow_min_zero()))?;
-    let bottom_split = mount_style(setup, col(grow_min_zero(), Sizing::FitContent))?;
+    let right = mount_style(setup, col(fixed(RIGHT_DOCK), grow_min_zero()))?;
+    let bottom_split = mount_style(setup, col(grow_min_zero(), fixed(TERMINAL_DEFAULT)))?;
     let bottom_full = mount_style(setup, col(grow_min_zero(), grow_min_zero()))?;
     let status = mount_style(setup, col(grow_min_zero(), Sizing::FitContent))?;
     let overlay = mount_style(
