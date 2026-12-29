@@ -224,61 +224,47 @@ fn reduce_git_log_w9(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), Strin
     match msg {
         W9Msg::GitLogToggleDropdown(raw) => {
             if let Some(dropdown) = GitLogFilterDropdown::from_raw(raw) {
-                super::reduce::with_controller(state, |c| {
-                    c.git_log_mut().toggle_filter_dropdown(dropdown);
-                    Ok(())
-                })?;
+                super::reduce::with_controller(state, |c| { c.git_log_mut().toggle_filter_dropdown(dropdown); Ok(()) })?;
             }
         }
-        W9Msg::GitLogSelectBranchFilter(path_id) => {
-            let value = lookup_interned(state, path_id);
-            super::reduce::with_controller(state, |c| {
-                c.git_log_mut().select_branch_dropdown(value)
-            })?;
+        W9Msg::GitLogSelectBranchFilter(id) => {
+            let v = lookup_interned(state, id);
+            super::reduce::with_controller(state, |c| { c.git_log_mut().select_branch_dropdown_async(v); Ok(()) })?;
         }
-        W9Msg::GitLogSelectAuthorFilter(path_id) => {
-            let value = lookup_interned(state, path_id);
-            super::reduce::with_controller(state, |c| c.git_log_mut().select_author_filter(value))?;
+        W9Msg::GitLogSelectAuthorFilter(id) => {
+            let v = lookup_interned(state, id);
+            super::reduce::with_controller(state, |c| { c.git_log_mut().select_author_filter_async(v); Ok(()) })?;
         }
         W9Msg::GitLogSelectDatePreset(raw) => {
-            let preset = DatePreset::ALL
-                .get(raw as usize)
-                .copied()
-                .unwrap_or(DatePreset::All);
-            super::reduce::with_controller(state, |c| c.git_log_mut().select_date_preset(preset))?;
+            let preset = DatePreset::ALL.get(raw as usize).copied().unwrap_or(DatePreset::All);
+            super::reduce::with_controller(state, |c| { c.git_log_mut().select_date_preset_async(preset); Ok(()) })?;
         }
-        W9Msg::GitLogSelectPathFilter(path_id) => {
-            let value = lookup_interned(state, path_id);
-            super::reduce::with_controller(state, |c| c.git_log_mut().select_path_filter(value))?;
+        W9Msg::GitLogSelectPathFilter(id) => {
+            let v = lookup_interned(state, id);
+            super::reduce::with_controller(state, |c| { c.git_log_mut().select_path_filter_async(v); Ok(()) })?;
         }
         W9Msg::GitLogClearFilterDim(raw) => reduce_clear_filter_dim(state, raw)?,
-        W9Msg::GitLogOpenCommitMenu(raw_handle) => {
-            super::reduce::with_controller(state, |c| {
-                c.git_log_mut()
-                    .open_commit_menu(CommitHandle::new(raw_handle))
-            })?;
+        W9Msg::GitLogOpenCommitMenu(raw) => {
+            super::reduce::with_controller(state, |c| c.git_log_mut().open_commit_menu(CommitHandle::new(raw)))?;
         }
         W9Msg::GitLogCommitMenuAction(raw) => reduce_commit_menu_action(state, raw)?,
         W9Msg::GitLogConfirmResetHard => {
             let outcome = {
                 let mut c = super::reduce::controller_mut(state)?;
                 let res = c.git_log_mut().confirm_destructive_reset()?;
-                c.refresh_git_state();
+                c.request_git_async_refresh();
                 res
             };
             apply_commit_menu_outcome(state, outcome);
         }
         W9Msg::GitLogCancelResetHard => {
-            super::reduce::with_controller(state, |c| {
-                c.git_log_mut().cancel_destructive_reset();
-                Ok(())
-            })?;
+            super::reduce::with_controller(state, |c| { c.git_log_mut().cancel_destructive_reset(); Ok(()) })?;
         }
         W9Msg::GitLogRepoOpContinue => {
             let notice = {
                 let mut c = super::reduce::controller_mut(state)?;
                 let msg = c.git_log_mut().continue_repo_op()?;
-                c.refresh_git_state();
+                c.request_git_async_refresh();
                 msg
             };
             state.shell.notice = Some(notice);
@@ -287,7 +273,7 @@ fn reduce_git_log_w9(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), Strin
             let notice = {
                 let mut c = super::reduce::controller_mut(state)?;
                 let msg = c.git_log_mut().abort_repo_op()?;
-                c.refresh_git_state();
+                c.request_git_async_refresh();
                 msg
             };
             state.shell.notice = Some(notice);
@@ -301,12 +287,15 @@ fn reduce_clear_filter_dim(state: &mut WorkbenchState, raw: u64) -> Result<(), S
     let Some(dim) = GitLogFilterDropdown::from_raw(raw) else {
         return Ok(());
     };
-    super::reduce::with_controller(state, |c| match dim {
-        GitLogFilterDropdown::Branch => c.git_log_mut().select_branch_dropdown(None),
-        GitLogFilterDropdown::Author => c.git_log_mut().select_author_filter(None),
-        GitLogFilterDropdown::Date => c.git_log_mut().select_date_preset(DatePreset::All),
-        GitLogFilterDropdown::Path => c.git_log_mut().select_path_filter(None),
-        GitLogFilterDropdown::None => Ok(()),
+    super::reduce::with_controller(state, |c| {
+        match dim {
+            GitLogFilterDropdown::Branch => c.git_log_mut().select_branch_dropdown_async(None),
+            GitLogFilterDropdown::Author => c.git_log_mut().select_author_filter_async(None),
+            GitLogFilterDropdown::Date => c.git_log_mut().select_date_preset_async(DatePreset::All),
+            GitLogFilterDropdown::Path => c.git_log_mut().select_path_filter_async(None),
+            GitLogFilterDropdown::None => {}
+        }
+        Ok(())
     })
 }
 
@@ -321,7 +310,7 @@ fn reduce_commit_menu_action(state: &mut WorkbenchState, raw: u64) -> Result<(),
             res,
             CommitMenuExecution::Completed { .. } | CommitMenuExecution::EnteredConflict { .. }
         ) {
-            c.refresh_git_state();
+            c.request_git_async_refresh();
         }
         res
     };
@@ -459,16 +448,8 @@ fn reduce_commit_discard_file(state: &mut WorkbenchState, path_id: u64) -> Resul
 
 /// Syncs the Wave 9 LSP staleness fence with the active document path and buffer revision.
 pub(super) fn sync_lsp_active_doc(state: &mut WorkbenchState) {
-    let (info, triggers) = state
-        .controller
-        .try_borrow()
-        .ok()
-        .map(|c| {
-            (
-                c.active_display_path().zip(c.active_document_identity()),
-                c.lsp_server_triggers(),
-            )
-        })
+    let (info, triggers) = state.controller.try_borrow().ok()
+        .map(|c| (c.active_display_path().zip(c.active_document_identity()), c.lsp_server_triggers()))
         .unwrap_or((None, (Vec::new(), Vec::new())));
     if !triggers.0.is_empty() || !triggers.1.is_empty() {
         state.lsp_bridge.set_server_triggers(triggers.0, triggers.1);
@@ -486,12 +467,6 @@ pub(super) fn sync_lsp_active_doc(state: &mut WorkbenchState) {
         crate::workbench_app::input::diff_lsp_events::async_navigation::clear_hover(state);
     }
 }
-
 fn lookup_interned(state: &WorkbenchState, path_id: u64) -> Option<String> {
-    state
-        .paths
-        .try_borrow()
-        .ok()
-        .and_then(|paths| paths.get(path_id).map(str::to_owned))
-        .filter(|s| !s.trim().is_empty())
+    state.paths.try_borrow().ok().and_then(|p| p.get(path_id).map(str::to_owned)).filter(|s| !s.trim().is_empty())
 }

@@ -19,20 +19,13 @@ mod virtual_row;
 
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
-use kode_git::{
-    CommitDetails, CommitFileTreeNode, CommitHandle, DiffDocument, DiffViewLayout, GitCliRepo,
-    GitConsoleLog, GitLogFilter, GitRefEntry, GraphPaginator, HunkId, INITIAL_LOG_BATCH,
-    load_commit_details, load_refs,
-};
+use kode_git::{CommitDetails, CommitFileTreeNode, CommitHandle, DiffDocument, DiffViewLayout, GitCliRepo, GitConsoleLog, GitLogFilter, GitRefEntry, GraphPaginator, HunkId, INITIAL_LOG_BATCH, load_commit_details, load_refs};
 
 pub(crate) use self::context_menu::CommitMenuExecution;
 use self::diff::DEFAULT_DIFF_VISIBLE_ROWS;
 pub(crate) use self::diff::DIFF_HORIZONTAL_SCROLL_COLS;
 use self::filter_and_actions::Wave9GitLogState;
-#[allow(
-    unused_imports,
-    reason = "Re-exported for UI placement toggle and debounce tests"
-)]
+#[allow(unused_imports, reason = "Re-exported for UI placement toggle and debounce tests")]
 pub(crate) use self::lane_navigation::LogPlacement;
 use self::lane_navigation::WpE4State;
 pub(crate) use self::types::{DiffViewData, GitLogViewData};
@@ -176,6 +169,7 @@ impl GitLogController {
     }
 
     /// Installs the background-opened repository handle and shared service without loading history.
+    #[cfg(test)]
     pub(crate) fn set_repo_and_service(
         &mut self,
         repo: Option<GitCliRepo>,
@@ -204,10 +198,7 @@ impl GitLogController {
 
     /// Lazily schedules refs and the first commit graph page off the UI thread.
     pub(crate) fn ensure_loaded(&mut self) {
-        if self.repo.is_none() && self.service.is_none() {
-            self.async_git.load_requested = true;
-            return;
-        }
+        if self.repo.is_none() && self.service.is_none() { self.async_git.load_requested = true; return; }
         if self.refs.is_empty() && self.paginator.commits().is_empty() {
             self.spawn_initial_load_async();
         }
@@ -308,14 +299,6 @@ impl GitLogController {
         self.select_commit_with_parent(handle, 0)
     }
 
-    /// Reloads selected commit details against a specific merge parent index.
-    pub(crate) fn select_parent(&mut self, parent_index: usize) -> Result<(), String> {
-        let Some(handle) = self.selected_handle else {
-            return Ok(());
-        };
-        self.select_commit_with_parent(handle, parent_index)
-    }
-
     fn select_commit_with_parent(
         &mut self,
         handle: CommitHandle,
@@ -351,18 +334,6 @@ impl GitLogController {
         }
     }
 
-    /// Selects a branch/tag row from the left ref tree by index and reloads the filtered graph.
-    pub(crate) fn select_ref_index(&mut self, index: usize) -> Result<(), String> {
-        if let Some(kind) = Self::ref_group_from_collapse_payload(index as u64) {
-            self.toggle_ref_group(kind);
-            return Ok(());
-        }
-        let Some(entry) = self.refs.get(index) else {
-            return Ok(());
-        };
-        self.select_branch_filter(file_nodes::branch_filter_for_ref(entry))
-    }
-
     fn select_branch_filter(&mut self, branch: Option<String>) -> Result<(), String> {
         let mut filter = self.paginator.filter().clone();
         filter.branch = branch;
@@ -370,23 +341,8 @@ impl GitLogController {
         self.refresh_page_only()
     }
 
-    /// Toggles regex (`.*`) matching on the Git log filter and reloads the graph.
-    pub(crate) fn toggle_regex(&mut self) -> Result<(), String> {
-        let mut filter = self.paginator.filter().clone();
-        filter.regex = !filter.regex;
-        self.reset_paginator_filter(filter);
-        self.refresh_page_only()
-    }
-
-    /// Toggles case-sensitive (`Cc`) matching on the Git log filter and reloads the graph.
-    pub(crate) fn toggle_case(&mut self) -> Result<(), String> {
-        let mut filter = self.paginator.filter().clone();
-        filter.case_sensitive = !filter.case_sensitive;
-        self.reset_paginator_filter(filter);
-        self.refresh_page_only()
-    }
-
     /// Clears all active Git log filters and reloads the full history slice.
+    #[cfg(test)]
     pub(crate) fn clear_filters(&mut self) -> Result<(), String> {
         self.clear_all_filters_inner()
     }

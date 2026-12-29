@@ -368,7 +368,10 @@ fn reduce_tool_view_message(
         WorkbenchMsg::GroupByFlat => state.shell.commit_group = CommitGroup::Flat,
         WorkbenchMsg::GitLog => {
             state.shell.git_console = false;
-            let _ = with_controller(state, |c| c.git_log_mut().refresh());
+            let _ = with_controller(state, |c| {
+                c.git_log_mut().ensure_loaded_or_refresh_async();
+                Ok(())
+            });
         }
         WorkbenchMsg::GitConsole => state.shell.git_console = true,
         WorkbenchMsg::ProblemsCurrent => state.shell.problems_project = false,

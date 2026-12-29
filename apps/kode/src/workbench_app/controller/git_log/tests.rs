@@ -326,6 +326,17 @@ fn git_log_async_prefetch_exposes_page_two_and_pins_against_concurrent_commit() 
     session
         .dispatch_message(WorkbenchMsg::G3(G3Command::GitLogRefresh))
         .unwrap_or_else(|e| panic!("refresh failed: {e}"));
+    session
+        .controller
+        .borrow_mut()
+        .git_log_mut()
+        .drain_async_git_until_idle(std::time::Duration::from_secs(10));
+    session
+        .dispatch_message(WorkbenchMsg::G3(G3Command::GitLogToggleOptions))
+        .ok();
+    session
+        .dispatch_message(WorkbenchMsg::G3(G3Command::GitLogToggleOptions))
+        .ok();
 
     let page1_texts = subtree_texts(&session, NodeKey::from_str("kode/git_log/root"));
     assert!(page1_texts.iter().any(|t| t.contains("hist-commit-36")));

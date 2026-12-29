@@ -7,6 +7,7 @@ pub(crate) mod actions_ops;
 pub(crate) mod composer;
 pub(crate) mod drawers;
 pub(crate) mod menus;
+mod multi_repo_tree;
 pub(crate) mod stash_history;
 pub(crate) mod tree;
 mod tree_rows;

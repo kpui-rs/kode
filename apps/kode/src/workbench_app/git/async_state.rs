@@ -217,6 +217,36 @@ impl GitPanel {
         self.updating
     }
 
+    /// Retargets `GitPanel` cleanly to another discovered repository without blocking the UI thread.
+    pub(crate) fn set_repo_root_and_service(
+        &mut self,
+        root: PathBuf,
+        repo: Option<GitCliRepo>,
+        service: Option<Arc<SharedGitService>>,
+        branch_hint: Option<&str>,
+    ) {
+        self.root = root;
+        self.service = service;
+        self.repo = repo;
+        self.changed_files.clear();
+        self.commit_entries = Arc::from(Vec::new());
+        self.folder_summaries = Arc::new(BTreeMap::new());
+        self.reviewed_preflight = None;
+        self.branches = Arc::new(BranchList::default());
+        self.repo_op_state = RepoOpState::Normal;
+        self.diff = None;
+        self.diff_rows = 0;
+        self.branch = branch_hint.unwrap_or("").to_owned();
+        self.git_gen = self.git_gen.saturating_add(1);
+    }
+
+    /// Populates a subprocess-free `.git/HEAD` branch hint before the first full snapshot lands.
+    pub(crate) fn set_branch_hint_if_empty(&mut self, hint: &str) {
+        if self.branch.trim().is_empty() && !hint.trim().is_empty() {
+            self.branch = hint.to_owned();
+        }
+    }
+
     /// Installs a background verified-commit job result channel.
     pub(crate) fn install_commit_job(&mut self, rx: Receiver<CommitJobOutcome>) {
         self.pending_commit = Some(rx);

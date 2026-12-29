@@ -6,12 +6,9 @@
 use std::time::Instant;
 
 use kode_core::i18n::ArgValue;
-use kode_git::detect_repo_op_state;
 
 use super::{AsyncGitEvent, AsyncGitPollResult};
 use crate::workbench_app::controller::git_log::GitLogController;
-use crate::workbench_app::controller::git_log::context_menu::RepoOpBannerModel;
-use crate::workbench_app::controller::git_log::virtual_row::capture_virtual_uncommitted;
 use crate::workbench_app::git::exec_worker::GitOpResult;
 use crate::workbench_app::i18n::{tr, tr_args};
 
@@ -20,6 +17,7 @@ impl GitLogController {
         match event {
             AsyncGitEvent::InitialLoad(payload) => self.finish_initial_load(*payload),
             AsyncGitEvent::BranchLogReload(payload) => self.finish_branch_log_reload(*payload),
+            AsyncGitEvent::CommitDetails(payload) => self.finish_commit_details(*payload),
             AsyncGitEvent::MenuOp {
                 label,
                 success_notice,
@@ -82,11 +80,10 @@ impl GitLogController {
     }
 
     fn finish_initial_load(&mut self, payload: super::InitialLoadPayload) -> AsyncGitPollResult {
-        self.async_git.initial_load_in_flight = false;
-        // Drop stale initial load if a manual refresh already populated newer state.
-        if !self.refs.is_empty() || !self.paginator.commits().is_empty() {
+        if payload.req_gen != self.async_git.latest_log_gen || payload.repo_root != self.root {
             return AsyncGitPollResult::default();
         }
+        self.async_git.initial_load_in_flight = false;
         if let Some(repo) = payload.repo {
             self.repo = Some(repo);
         }
@@ -128,16 +125,16 @@ impl GitLogController {
         if can_enter_conflict
             && let Ok(ref res) = result
             && !res.success
-            && let Some(banner) = self.detect_conflict_banner()
+            && stderr_mentions_conflict(&res.stderr_redacted)
         {
             self.record_console(label, started, res.exit_code, &res.stderr_redacted);
-            let _ = self.refresh();
+            self.spawn_log_reload_async();
             let label_text = tr(label);
             self.async_git.pending_notices.push_back(tr_args(
                 "git-op-conflict-count",
                 &[
                     ("label", ArgValue::Str(&label_text)),
-                    ("count", ArgValue::Int(banner.conflict_paths.len() as i64)),
+                    ("count", ArgValue::Int(1)),
                 ],
             ));
             return AsyncGitPollResult {
@@ -209,7 +206,7 @@ impl GitLogController {
         match result {
             Ok(res) => {
                 self.record_console(console_label, started, res.exit_code, &res.stderr_redacted);
-                let _ = self.refresh();
+                self.spawn_log_reload_async();
                 if res.success {
                     self.last_error = None;
                     if !success_notice.is_empty() {
@@ -272,7 +269,7 @@ impl GitLogController {
                     res.exit_code,
                     &res.stderr_redacted,
                 );
-                let _ = self.refresh();
+                self.spawn_log_reload_async();
                 if res.success {
                     let stdout = String::from_utf8_lossy(&res.stdout).trim().to_owned();
                     let msg = if stdout.contains("Already up to date") {
@@ -286,10 +283,10 @@ impl GitLogController {
                         )
                     };
                     self.async_git.pending_notices.push_back(msg);
-                } else if let Some(banner) = self.detect_conflict_banner() {
+                } else if stderr_mentions_conflict(&res.stderr_redacted) {
                     self.async_git.pending_notices.push_back(tr_args(
                         "git-merge-conflicts",
-                        &[("count", ArgValue::Int(banner.conflict_paths.len() as i64))],
+                        &[("count", ArgValue::Int(1))],
                     ));
                 } else {
                     let msg = if res.stderr_redacted.is_empty() {
@@ -319,13 +316,9 @@ impl GitLogController {
             }
         }
     }
+}
 
-    fn detect_conflict_banner(&self) -> Option<RepoOpBannerModel> {
-        let repo = self.repo.as_ref()?;
-        let next_op = detect_repo_op_state(repo);
-        let conflicts = capture_virtual_uncommitted(repo, self.w9.repo_gen)
-            .map(|row| row.conflict_paths())
-            .unwrap_or_default();
-        RepoOpBannerModel::from_repo_state(next_op, conflicts)
-    }
+fn stderr_mentions_conflict(stderr: &str) -> bool {
+    let upper = stderr.to_ascii_uppercase();
+    upper.contains("CONFLICT") || upper.contains("MERGE") && upper.contains("UNMERGED")
 }

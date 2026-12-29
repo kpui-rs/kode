@@ -163,15 +163,21 @@ pub(super) fn reduce_g3(
         }),
         WorkbenchMsg::GitLogSelectCommit(raw_handle) => {
             super::reduce::with_controller(state, |c| {
-                c.git_log_mut().select_commit(CommitHandle::new(raw_handle))
+                c.git_log_mut()
+                    .select_commit_async(CommitHandle::new(raw_handle), 0);
+                Ok(())
             })
         }
         WorkbenchMsg::GitLogSelectBranch(index) => super::reduce::with_controller(state, |c| {
-            c.git_log_mut().select_ref_index(index as usize)
+            c.git_log_mut().select_ref_index_async(index as usize);
+            Ok(())
         }),
-        WorkbenchMsg::GitLogSelectParent(index) => {
-            super::reduce::with_controller(state, |c| c.git_log_mut().select_parent(index as usize))
-        }
+        WorkbenchMsg::GitLogSelectParent(index) => super::reduce::with_controller(state, |c| {
+            if let Some(handle) = c.git_log().selected_handle_for_ui() {
+                c.git_log_mut().select_commit_async(handle, index as usize);
+            }
+            Ok(())
+        }),
         WorkbenchMsg::GitLogOpenCommitFile(raw_payload) => {
             super::reduce::with_controller(state, |c| {
                 let expected_gen = raw_payload >> 32;
@@ -302,9 +308,10 @@ fn reduce_diff_scroll_command(
 
 fn reduce_git_log_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Result<(), String> {
     match cmd {
-        G3Command::GitLogRefresh => {
-            super::reduce::with_controller(state, |c| c.git_log_mut().refresh())
-        }
+        G3Command::GitLogRefresh => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().refresh_async();
+            Ok(())
+        }),
         G3Command::GitLogFetch => {
             super::reduce::with_controller(state, |c| c.git_log_mut().fetch())
         }
@@ -329,19 +336,22 @@ fn reduce_git_log_command(state: &mut super::WorkbenchState, cmd: G3Command) -> 
             c.git_log_mut().collapse_all_dirs();
             Ok(())
         }),
-        G3Command::GitLogToggleRegex => {
-            super::reduce::with_controller(state, |c| c.git_log_mut().toggle_regex())
-        }
-        G3Command::GitLogToggleCase => {
-            super::reduce::with_controller(state, |c| c.git_log_mut().toggle_case())
-        }
+        G3Command::GitLogToggleRegex => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().toggle_regex_async();
+            Ok(())
+        }),
+        G3Command::GitLogToggleCase => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().toggle_case_async();
+            Ok(())
+        }),
         G3Command::GitLogToggleTreeFlat => super::reduce::with_controller(state, |c| {
             c.git_log_mut().toggle_tree_flat();
             Ok(())
         }),
-        G3Command::GitLogClearFilters => {
-            super::reduce::with_controller(state, |c| c.git_log_mut().clear_filters())
-        }
+        G3Command::GitLogClearFilters => super::reduce::with_controller(state, |c| {
+            c.git_log_mut().clear_filters_async();
+            Ok(())
+        }),
         G3Command::GitLogClearConsole => super::reduce::with_controller(state, |c| {
             c.git_log_mut().clear_console();
             Ok(())

@@ -101,6 +101,14 @@ pub(super) fn emit_quick_actions(
     context: &RenderContext<'_>,
     node: NodeKey,
 ) {
+    let multi = &context.shell.w6.git_multi;
+    let has_any_repo = !multi.repos.is_empty()
+        || !context.view.branches.local().is_empty()
+        || !context.view.branches.remote().is_empty()
+        || (!context.view.branch.trim().is_empty() && context.view.branch != "No repository");
+    if !has_any_repo {
+        return;
+    }
     let mut emitted = 0_u64;
     for (index, (icon, label, shortcut, bound, separator_before)) in
         quick_action_rows(context).into_iter().enumerate()

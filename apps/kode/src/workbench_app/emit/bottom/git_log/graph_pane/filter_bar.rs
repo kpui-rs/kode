@@ -67,6 +67,16 @@ pub(super) fn emit_filter_bar(
     writer.end();
 
     let compact = list_header_w < 540.0;
+    if context.shell.w6.git_multi.is_multi_repo() {
+        let multi = &context.shell.w6.git_multi;
+        let idx = multi.log_filter_repo_index.or(multi.active_index).unwrap_or(0);
+        if let Some(repo) = multi.repos.get(idx) {
+            let chip = node.child(4);
+            writer.begin_container(chip, styles.log_chip_active);
+            writer.text_styled(chip.child(1), context.styles.text.accent, &repo.name);
+            writer.end();
+        }
+    }
     emit_filter_dropdown_chips(writer, context, node, routes, compact);
 
     if data.active_filter_count > 0 {

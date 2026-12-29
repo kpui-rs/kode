@@ -23,13 +23,28 @@ use crate::workbench_app::geometry::{LEFT_CONTROLS_COMPACT_MAX, LEFT_CONTROLS_WI
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::{Command, WindowAction};
 
+/// Resolves the active branch label, falling back to multi-repo `.git/HEAD` hint while loading.
+fn effective_branch_label(context: &RenderContext<'_>) -> String {
+    if !context.view.branch.trim().is_empty() && context.view.branch != "No repository" {
+        return context.view.branch.clone();
+    }
+    context
+        .shell
+        .w6
+        .git_multi
+        .active_repo()
+        .map(|repo| repo.branch.clone())
+        .unwrap_or_default()
+}
+
 /// Returns the live `(x, width)` logical bounds of the topbar Branch pill trigger.
 ///
 /// Reuses [`plan_pills`] so anchored popups align flush with the rendered pill across
 /// arbitrary project names without duplicating width arithmetic.
 #[must_use]
 pub(crate) fn branch_pill_trigger_rect(context: &RenderContext<'_>) -> (f32, f32) {
-    let branch = branch_display_label(&context.view.branch);
+    let raw_branch = effective_branch_label(context);
+    let branch = branch_display_label(&raw_branch);
     let aux = branch_aux_label(&context.view.branches, context.view.repo_op_state);
     let plan = plan_pills(context.viewport.width.0, &context.view.title, &branch, &aux);
     let gap = crate::workbench_app::chrome::tokens::spacing().s4().0;
@@ -40,9 +55,10 @@ pub(crate) fn branch_pill_trigger_rect(context: &RenderContext<'_>) -> (f32, f32
 /// Emits the leading and trailing IDEA topbar groups (menu, project, branch | search, settings, captions).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
-    let has_branch = !context.view.branch.trim().is_empty();
+    let raw_branch = effective_branch_label(context);
+    let has_branch = !raw_branch.trim().is_empty();
     let pill_plan = (!context.shell.menu_bar.expanded).then(|| {
-        let branch = branch_display_label(&context.view.branch);
+        let branch = branch_display_label(&raw_branch);
         let aux = branch_aux_label(&context.view.branches, context.view.repo_op_state);
         (
             plan_pills(context.viewport.width.0, &context.view.title, &branch, &aux),
@@ -326,7 +342,13 @@ fn emit_branch_pill(
     writer.begin_container(node, styles.frame.topbar_pill);
     apply_fixed_height(writer, TOPBAR_PILL_HEIGHT_PX);
     writer.on_click(command_action(context, Command::ToggleBranchPopup));
-    let full_label = branch_tooltip_label(&context.view.branch, aux);
+    let raw_branch = effective_branch_label(context);
+    let multi = &context.shell.w6.git_multi;
+    let full_label = if multi.is_multi_repo() {
+        multi.multi_repo_tooltip()
+    } else {
+        branch_tooltip_label(&raw_branch, aux)
+    };
     writer.a11y(
         SemanticRole::Button,
         &tr_args(

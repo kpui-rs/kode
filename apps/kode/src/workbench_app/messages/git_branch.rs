@@ -35,7 +35,10 @@ pub(super) fn reduce_branch_merge(state: &mut WorkbenchState, ref_id: u64) -> Re
             &[("count", ArgValue::Int(paths.len() as i64))],
         ),
     };
-    let _ = reduce::with_controller(state, |c| c.git_log_mut().refresh());
+    let _ = reduce::with_controller(state, |c| {
+        c.git_log_mut().spawn_log_reload_async();
+        Ok(())
+    });
     state.shell.w6.branch_menu_ref = None;
     state.shell.notice = Some(notice);
     Ok(())
@@ -67,7 +70,10 @@ pub(super) fn reduce_branch_delete(
         return Ok(());
     }
     let name = reduce::controller_mut(state)?.delete_branch_checked(&full_ref, force)?;
-    let _ = reduce::with_controller(state, |c| c.git_log_mut().refresh());
+    let _ = reduce::with_controller(state, |c| {
+        c.git_log_mut().spawn_log_reload_async();
+        Ok(())
+    });
     state.shell.w6.branch_menu_ref = None;
     state.shell.notice = Some(if force {
         tr_args("git-branch-deleted-force", &[("name", ArgValue::Str(&name))])
@@ -150,15 +156,15 @@ pub(super) fn reduce_branch_rebase(state: &mut WorkbenchState, ref_id: u64) -> R
         }
         kode_git::RebaseOntoOutcome::Completed { .. } => {
             let mut c = reduce::controller_mut(state)?;
-            c.refresh_git_state();
-            let _ = c.git_log_mut().refresh();
+            c.request_git_async_refresh();
+            c.git_log_mut().spawn_log_reload_async();
             drop(c);
             state.shell.notice = Some(format!("Rebased '{current}' onto '{target}'")); // I18N-ALLOW: pending Gate 4 shared FTL key
         }
         kode_git::RebaseOntoOutcome::Conflict { conflict_paths, .. } => {
             let mut c = reduce::controller_mut(state)?;
-            c.refresh_git_state();
-            let _ = c.git_log_mut().refresh();
+            c.request_git_async_refresh();
+            c.git_log_mut().spawn_log_reload_async();
             if let Some(first) = conflict_paths.first() {
                 let _ = c
                     .git_log_mut()
@@ -204,8 +210,8 @@ pub(super) fn reduce_branch_checkout_tag(state: &mut WorkbenchState) -> Result<(
     kode_git::commit_flow::checkout_branch(&repo, &query)
         .map_err(|err| format!("checkout failed: {err}"))?;
     let mut c = reduce::controller_mut(state)?;
-    c.refresh_git_state();
-    let _ = c.git_log_mut().refresh();
+    c.request_git_async_refresh();
+    c.git_log_mut().spawn_log_reload_async();
     drop(c);
     state.shell.w6.branch_menu_ref = None;
     state.shell.branch_filter.clear();

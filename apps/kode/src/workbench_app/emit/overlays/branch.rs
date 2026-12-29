@@ -6,6 +6,7 @@
 mod actions_view;
 mod flow_banner;
 mod list_view;
+mod multi_repo;
 
 use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
 

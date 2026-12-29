@@ -201,6 +201,21 @@ mod tests {
         toggle_popup(&mut state, PopupKind::Branch)
             .unwrap_or_else(|error| panic!("open branch popup: {error}"));
 
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            let _ = state.controller.borrow_mut().poll_async_services();
+            if state
+                .controller
+                .borrow()
+                .local_branch_names_for_test()
+                .iter()
+                .any(|name| name == &branch)
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
         assert_eq!(state.shell.open_popup, Some(PopupKind::Branch));
         assert!(
             state

@@ -4,6 +4,8 @@
 //! Channel, wake handle, and cached snapshot state for non-blocking Git Log jobs.
 
 use std::collections::{BTreeSet, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::{self, Receiver, Sender};
 
 use super::branch::BranchOpState;
@@ -27,6 +29,10 @@ pub(crate) struct AsyncGitState {
     pub(crate) merged_in_flight: bool,
     pub(crate) initial_load_in_flight: bool,
     pub(crate) load_requested: bool,
+    pub(crate) latest_log_gen: u64,
+    pub(crate) latest_details_gen: u64,
+    pub(crate) log_cancel_gen: Arc<AtomicU64>,
+    pub(crate) details_cancel_gen: Arc<AtomicU64>,
     pub(crate) load_more_in_flight: Option<LoadMoreFence>,
     pub(crate) load_more_failed: bool,
     pub(crate) load_more_spawn_count: u64,
@@ -51,6 +57,10 @@ impl Default for AsyncGitState {
             merged_in_flight: false,
             initial_load_in_flight: false,
             load_requested: false,
+            latest_log_gen: 0,
+            latest_details_gen: 0,
+            log_cancel_gen: Arc::new(AtomicU64::new(0)),
+            details_cancel_gen: Arc::new(AtomicU64::new(0)),
             load_more_in_flight: None,
             load_more_failed: false,
             load_more_spawn_count: 0,

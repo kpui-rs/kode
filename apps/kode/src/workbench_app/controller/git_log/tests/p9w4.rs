@@ -143,9 +143,10 @@ fn graph_pane_steady_state_has_no_load_more_button_and_uses_outlined_ref_pills()
     session
         .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Git))
         .unwrap_or_else(|error| panic!("open Git panel failed: {error}"));
-    session
-        .dispatch_message(WorkbenchMsg::G3(G3Command::GitLogRefresh))
-        .unwrap_or_else(|error| panic!("refresh failed: {error}"));
+    session.dispatch_message(WorkbenchMsg::G3(G3Command::GitLogRefresh)).unwrap_or_else(|e| panic!("refresh failed: {e}"));
+    session.controller.borrow_mut().git_log_mut().drain_async_git_until_idle(Duration::from_secs(10));
+    session.dispatch_message(WorkbenchMsg::G3(G3Command::GitLogToggleOptions)).ok();
+    session.dispatch_message(WorkbenchMsg::G3(G3Command::GitLogToggleOptions)).ok();
 
     let texts = subtree_texts(&session, NodeKey::from_str("kode/git_log/root"));
     let load_more = crate::workbench_app::i18n::tr("git-log-load-more");

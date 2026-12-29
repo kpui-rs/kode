@@ -394,6 +394,17 @@ fn git_log_truncates_long_subjects_uses_ref_count_and_clamps_visible_rows() {
     session
         .dispatch_message(WorkbenchMsg::G3(G3Command::GitLogRefresh))
         .unwrap_or_else(|e| panic!("refresh failed: {e}"));
+    session
+        .controller
+        .borrow_mut()
+        .git_log_mut()
+        .drain_async_git_until_idle(std::time::Duration::from_secs(10));
+    session
+        .dispatch_message(WorkbenchMsg::G3(G3Command::GitLogToggleOptions))
+        .ok();
+    session
+        .dispatch_message(WorkbenchMsg::G3(G3Command::GitLogToggleOptions))
+        .ok();
 
     assert!(GitLogController::visible_graph_rows_for(600.0) >= 20);
     let ref_count = session.controller.borrow().git_log().refs.len();
