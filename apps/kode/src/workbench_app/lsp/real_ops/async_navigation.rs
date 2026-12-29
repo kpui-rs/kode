@@ -406,7 +406,7 @@ pub(super) fn query_failure(error: kode_lsp::LspError) -> QueryFailure {
 }
 
 const CONTENT_MODIFIED_CODE: i64 = -32801;
-const CONTENT_MODIFIED_BACKOFF_MS: [u64; 4] = [120, 220, 350, 500];
+const CONTENT_MODIFIED_BACKOFF_MS: [u64; 6] = [120, 220, 350, 500, 700, 900];
 
 /// Retries an LSP request transiently on JSON-RPC `-32801` (`content modified`).
 pub(in crate::workbench_app::lsp) fn retry_on_content_modified<T>(
@@ -470,14 +470,13 @@ fn run_request(
             .collect();
         Ok(InteractionValue::Navigation(kind, targets))
     } else {
-        let mut request = client
-            .hover(doc, position, cancellation)
-            .map_err(query_failure)?;
-        let hover = request
-            .recv_timeout(QUERY_TIMEOUT)
-            .map_err(query_failure)?
-            .into_value_for(doc.stamp())
-            .map_err(query_failure)?;
+        let hover = retry_on_content_modified(&cancellation, || {
+            client
+                .hover(doc, position, cancellation.clone())?
+                .recv_timeout(QUERY_TIMEOUT)?
+                .into_value_for(doc.stamp())
+        })
+        .map_err(query_failure)?;
         let card = kode_lsp::format_hover_card(Some(&hover), &[])
             .map(crate::workbench_app::lsp_bridge::intelligence::sanitize_hover_card)
             .filter(|model| !model.blocks.is_empty());

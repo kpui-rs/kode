@@ -45,7 +45,7 @@ pub(super) fn handle_settings_chord(
     true
 }
 
-/// Dispatches global `IntelliJ` IDEA shortcuts (`Alt+1/0/9/6/7/F12`, `Ctrl+Alt+S`, `Ctrl+Shift+F/R`,
+/// Dispatches global `IntelliJ` IDEA shortcuts (`Alt+1/0/9/6/7/F12`, `Ctrl+Alt+S`, `Ctrl+Shift+F/R/S`,
 /// `Ctrl+K`, `Ctrl+F4`, `Ctrl+E`, `Alt+J`, `Shift+Esc`, `Ctrl+Shift+F12`).
 ///
 /// Passive Notice toasts never block these shortcuts.
@@ -115,6 +115,12 @@ fn handle_ctrl_shift_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> O
             state.shell.w6.search_view.replace.expanded = true;
             open_find_in_files_modal(state, true);
             Some(true)
+        }
+        VK_S => {
+            state.shell.suppress_ctrl_char = Some('s');
+            Some(super::with_notice(state, |c| {
+                c.save_dirty_file_backed_documents().map(|_| ())
+            }))
         }
         VK_F12 => {
             // Hide or restore all tool windows so editor maximizes cleanly.
@@ -193,4 +199,160 @@ fn hide_active_tool_window(state: &mut WorkbenchState) -> bool {
     }
     state.shell.reconcile_active_input();
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use kpui::platform::PlatformEvent;
+    use kpui::types::WindowId;
+
+    use crate::workbench_app::controller::KodeWorkbench;
+    use crate::workbench_app::input::{MOD_CONTROL, MOD_SHIFT, handle_platform_event};
+    use crate::workbench_app::messages::WorkbenchState;
+    use crate::workbench_app::shell_state::ActiveInput;
+
+    #[test]
+    fn ctrl_shift_s_saves_both_active_and_inactive_dirty_file_tabs() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir =
+            std::env::temp_dir().join(format!("kode-save-all-{}-{nonce}", std::process::id()));
+        let src = dir.join("src");
+        std::fs::create_dir_all(&src).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let lib_path = src.join("lib.rs");
+        let main_path = src.join("main.rs");
+        std::fs::write(&lib_path, "pub fn old_name() {}\n")
+            .unwrap_or_else(|e| panic!("write lib: {e}"));
+        std::fs::write(&main_path, "fn main() { old_name(); }\n")
+            .unwrap_or_else(|e| panic!("write main: {e}"));
+
+        let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+        wb.open_file("src/lib.rs").unwrap_or_else(|e| panic!("open lib: {e}"));
+        let lib_len = wb.active_tab().map_or(0, |t| t.buffer().len());
+        wb.open_file("src/main.rs").unwrap_or_else(|e| panic!("open main: {e}"));
+        let main_len = wb.active_tab().map_or(0, |t| t.buffer().len());
+        // Apply a cross-file rename to both open buffers so lib.rs is inactive and main.rs is active.
+        let plan = crate::workbench_app::lsp::real_ops::PendingRenamePlan {
+            files: vec![
+                (
+                    lib_path.to_string_lossy().replace('\\', "/"),
+                    vec![kode_lsp::TextEdit::new(
+                        kode_lsp::Utf8Range::new(
+                            kode_lsp::Utf8Position::new(0, 0),
+                            kode_lsp::Utf8Position::new(0, lib_len as usize - 1),
+                        )
+                        .unwrap_or_else(|e| panic!("range: {e:?}")),
+                        "pub fn new_name() {}",
+                    )],
+                ),
+                (
+                    main_path.to_string_lossy().replace('\\', "/"),
+                    vec![kode_lsp::TextEdit::new(
+                        kode_lsp::Utf8Range::new(
+                            kode_lsp::Utf8Position::new(0, 0),
+                            kode_lsp::Utf8Position::new(0, main_len as usize - 1),
+                        )
+                        .unwrap_or_else(|e| panic!("range: {e:?}")),
+                        "fn main() { new_name(); }",
+                    )],
+                ),
+            ],
+        };
+        let count = wb
+            .lsp_apply_pending_rename(&plan)
+            .unwrap_or_else(|e| panic!("rename: {e}"));
+        assert_eq!(count, 2);
+
+        let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
+        state.shell.active_input = ActiveInput::Editor;
+        state.shell.w6.explorer_tree_focused = false;
+        assert_eq!(state.controller.borrow().evaluate_close().dirty_documents().len(), 2);
+
+        let ctrl_shift_s = PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: 0x53,
+            pressed: true,
+            modifiers: MOD_CONTROL | MOD_SHIFT,
+        };
+        assert!(handle_platform_event(&mut state, &ctrl_shift_s));
+        assert_eq!(state.shell.suppress_ctrl_char, Some('s'));
+        assert!(state.controller.borrow().evaluate_close().dirty_documents().is_empty());
+        assert_eq!(
+            std::fs::read_to_string(&lib_path).unwrap_or_default(),
+            "pub fn new_name() {}\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&main_path).unwrap_or_default(),
+            "fn main() { new_name(); }\n"
+        );
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn vscode_preset_ctrl_shift_s_saves_both_active_and_inactive_dirty_tabs() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir()
+            .join(format!("kode-save-all-vsc-{}-{nonce}", std::process::id()));
+        let src = dir.join("src");
+        std::fs::create_dir_all(&src).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let lib_path = src.join("lib.rs");
+        let main_path = src.join("main.rs");
+        std::fs::write(&lib_path, "pub fn a() {}\n").unwrap_or_else(|e| panic!("write lib: {e}"));
+        std::fs::write(&main_path, "fn main() { a(); }\n")
+            .unwrap_or_else(|e| panic!("write main: {e}"));
+        let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+        wb.open_file("src/lib.rs").unwrap_or_else(|e| panic!("open lib: {e}"));
+        wb.open_file("src/main.rs").unwrap_or_else(|e| panic!("open main: {e}"));
+        let plan = crate::workbench_app::lsp::real_ops::PendingRenamePlan {
+            files: vec![
+                (
+                    lib_path.to_string_lossy().replace('\\', "/"),
+                    vec![kode_lsp::TextEdit::new(
+                        kode_lsp::Utf8Range::new(
+                            kode_lsp::Utf8Position::new(0, 7),
+                            kode_lsp::Utf8Position::new(0, 8),
+                        )
+                        .unwrap_or_else(|e| panic!("range: {e:?}")),
+                        "b",
+                    )],
+                ),
+                (
+                    main_path.to_string_lossy().replace('\\', "/"),
+                    vec![kode_lsp::TextEdit::new(
+                        kode_lsp::Utf8Range::new(
+                            kode_lsp::Utf8Position::new(0, 12),
+                            kode_lsp::Utf8Position::new(0, 13),
+                        )
+                        .unwrap_or_else(|e| panic!("range: {e:?}")),
+                        "b",
+                    )],
+                ),
+            ],
+        };
+        assert_eq!(wb.lsp_apply_pending_rename(&plan), Ok(2));
+        let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
+        state.shell.active_input = ActiveInput::Editor;
+        state.shell.w6.explorer_tree_focused = false;
+        state.shell.w6.keymap_preset = crate::workbench_app::picker::KeymapPreset::VsCode;
+        let ctrl_shift_s = PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: 0x53,
+            pressed: true,
+            modifiers: MOD_CONTROL | MOD_SHIFT,
+        };
+        assert!(handle_platform_event(&mut state, &ctrl_shift_s));
+        assert!(state.controller.borrow().evaluate_close().dirty_documents().is_empty());
+        assert_eq!(std::fs::read_to_string(&lib_path).unwrap_or_default(), "pub fn b() {}\n");
+        assert_eq!(std::fs::read_to_string(&main_path).unwrap_or_default(), "fn main() { b(); }\n");
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

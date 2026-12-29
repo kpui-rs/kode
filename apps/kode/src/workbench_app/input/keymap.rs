@@ -56,6 +56,7 @@ pub(crate) enum ResolvedKeyAction {
     SelectNextOccurrence,
     SelectAllOccurrences,
     Save,
+    SaveAll,
     Undo,
     Redo,
     Find,
@@ -251,7 +252,8 @@ pub(crate) fn action_for_id(id: &str) -> ResolvedKeyAction {
         "find.replace" => ResolvedKeyAction::Replace,
         "search.findInFiles" => ResolvedKeyAction::FindInFiles,
         "search.replaceInFiles" => ResolvedKeyAction::ReplaceInFiles,
-        "file.save" | "file.saveAll" => ResolvedKeyAction::Save,
+        "file.save" => ResolvedKeyAction::Save,
+        "file.saveAll" => ResolvedKeyAction::SaveAll,
         "lsp.gotoDefinition" => ResolvedKeyAction::GotoDefinition,
         "lsp.findReferences" => ResolvedKeyAction::FindReferences,
         "lsp.rename" => ResolvedKeyAction::Rename,
@@ -327,15 +329,18 @@ fn augmented_preset_bindings(preset: KeymapPreset) -> Vec<KeyBinding> {
             ("Ctrl+Shift+L", "editor.selectAllOccurrences", Some("editorTextFocus")),
             ("Ctrl+Shift+/", "editor.blockComment", Some("editorTextFocus")),
             ("Ctrl+Space", "lsp.triggerCompletion", Some("editorTextFocus")),
+            ("Ctrl+Shift+S", "file.saveAll", None),
             ("Alt+Left", "view.prevTab", Some("!inDiffView")),
             ("Alt+Right", "view.nextTab", Some("!inDiffView")),
         ],
         KeymapPreset::IntelliJIdea => &[
             ("Ctrl+B", "lsp.gotoDefinition", Some("editorTextFocus")),
+            ("Ctrl+Shift+S", "file.saveAll", None),
         ],
         KeymapPreset::Eclipse => &[
             ("Ctrl+F", "find.open", Some("editorTextFocus")),
             ("Ctrl+Shift+/", "editor.blockComment", Some("editorTextFocus")),
+            ("Ctrl+Shift+S", "file.saveAll", None),
         ],
     };
     for &(chord_str, action, when_str) in extras {
@@ -452,5 +457,21 @@ mod tests {
             resolve_chord(KeymapPreset::VsCode, &overrides, FocusScope::Editor, "Shift+Alt+F"),
             None
         );
+    }
+
+    #[test]
+    fn save_all_action_and_ctrl_shift_s_stay_distinct_from_single_save() {
+        assert_eq!(action_for_id("file.save"), ResolvedKeyAction::Save);
+        assert_eq!(action_for_id("file.saveAll"), ResolvedKeyAction::SaveAll);
+        for preset in [
+            KeymapPreset::IntelliJIdea,
+            KeymapPreset::VsCode,
+            KeymapPreset::Eclipse,
+        ] {
+            assert_eq!(
+                resolve_chord(preset, &[], FocusScope::Editor, "Ctrl+Shift+S"),
+                Some(ResolvedKeyAction::SaveAll)
+            );
+        }
     }
 }

@@ -136,10 +136,11 @@ fn p1_03_modal_gating_exact_modifiers_and_ctrl_comma_suppression() {
         .unwrap_or_default();
     assert_eq!(after, initial_text);
 
-    // Close Settings, then verify Ctrl+Shift+S does not match plain Ctrl+S.
+    // Close Settings, then verify an unbound modified S chord does not match plain Ctrl+S.
+    // (`Ctrl+Shift+S` is bound to Save All across dirty file-backed tabs.)
     state.shell.settings_open = false;
-    let ctrl_shift_s = key_event(0x53, 3);
-    assert!(!handle_platform_event(&mut state, &ctrl_shift_s));
+    let ctrl_shift_alt_s = key_event(0x53, 7);
+    assert!(!handle_platform_event(&mut state, &ctrl_shift_alt_s));
     assert_paired_key_and_char_inputs(&mut state, &session, &initial_text);
 }
 

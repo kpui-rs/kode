@@ -351,8 +351,13 @@ fn query_quick_hover(
     pos: Utf8Position,
     cancel: CancellationToken,
 ) -> Result<AuxValue, QueryFailure> {
-    let req = client.hover(doc, pos, cancel).map_err(query_failure)?;
-    let hover = receive(req, doc)?;
+    let hover = super::async_navigation::retry_on_content_modified(&cancel, || {
+        client
+            .hover(doc, pos, cancel.clone())?
+            .recv_timeout(QUERY_TIMEOUT)?
+            .into_value_for(doc.stamp())
+    })
+    .map_err(query_failure)?;
     let card = kode_lsp::format_hover_card(Some(&hover), &[])
         .map(crate::workbench_app::lsp_bridge::intelligence::sanitize_hover_card)
         .filter(|model| !model.blocks.is_empty());

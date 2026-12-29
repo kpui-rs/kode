@@ -488,13 +488,11 @@ fn try_dispatch_live_keymap(state: &mut WorkbenchState, virtual_key: u32, exact:
             Some(super::diff_lsp_events::handle_find_references(state))
         }
         ResolvedKeyAction::Save => {
-            if let Ok(mut c) = state.controller.try_borrow_mut()
-                && let Err(err) = c.execute_command("kode.save")
-            {
-                state.shell.notice = Some(err);
-            }
-            Some(true)
+            Some(super::with_notice(state, |c| c.execute_command("kode.save")))
         }
+        ResolvedKeyAction::SaveAll => Some(super::with_notice(state, |c| {
+            c.save_dirty_file_backed_documents().map(|_| ())
+        })),
         _ => None,
     }
 }

@@ -338,3 +338,50 @@ fn edit_and_server_restart_invalidate_pending_results() {
     assert!(matches!(restarted.value, Err(QueryFailure::Stale)));
     assert_ne!(session.server_generation(), context.server_gen);
 }
+
+/// Mouse hover retries transient `-32801 content modified` responses and returns the real card.
+#[test]
+fn mouse_hover_retries_content_modified_and_returns_real_card() {
+    let (session, peer, doc, context) = server();
+    let wake = AsyncWakeHandle::default();
+    let mut slots = AsyncNavigation::default();
+    slots
+        .start(
+            session,
+            doc,
+            context,
+            3,
+            1,
+            None,
+            Utf8Position::new(0, 3),
+            None,
+            Some(wake.clone()),
+        )
+        .unwrap_or_else(|e| panic!("hover: {e}"));
+    for attempt in 1..=3 {
+        let req = expect_request(&peer, "textDocument/hover");
+        let RpcId::Number(id) = req.id else {
+            panic!("expected numeric request id");
+        };
+        let body = if attempt <= 2 {
+            format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"error\":{{\"code\":-32801,\"message\":\"content modified\"}}}}"
+            )
+        } else {
+            format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{{\"contents\":\"real mouse hover doc\"}}}}"
+            )
+        };
+        peer.send_raw_body(body.into_bytes())
+            .unwrap_or_else(|e| panic!("reply: {e:?}"));
+    }
+    let result = completed(&mut slots, 1, &wake).remove(0);
+    assert!(matches!(
+        &result.value,
+        Ok(InteractionValue::Hover(Some(card)))
+            if matches!(
+                card.blocks.as_slice(),
+                [kode_lsp::HoverBlock::TextLine(line)] if line == "real mouse hover doc"
+            )
+    ));
+}
