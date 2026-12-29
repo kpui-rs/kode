@@ -25,6 +25,7 @@ pub(crate) fn reduce_workbench(
     let impact_before = super::impact::ImpactSnapshot::capture(&state.0);
     super::menu_bar::sync_for_message(&mut state.0, &message);
     let persist = crate::workbench_app::controller::msg_affects_session(&message);
+    let session_before = crate::workbench_app::controller::SessionPersistKey::capture(&state.0);
     super::explorer_click::blur_for_message(&mut state.0, &message);
     let geom_before = crate::workbench_app::region_frame::capture_geometry_key_for_state(&state.0);
     let impact_msg = message.clone();
@@ -98,7 +99,7 @@ pub(crate) fn reduce_workbench(
             },
         },
     };
-    if let Err(error) = result { state.0.shell.notice = Some(error); } else if persist { crate::workbench_app::controller::persist_default_session(&state.0); }
+    if let Err(error) = result { state.0.shell.notice = Some(error); } else { crate::workbench_app::controller::persist_if_session_changed(&state.0, persist, session_before); }
     super::git_log_lsp::sync_lsp_active_doc(&mut state.0);
     state.0.shell.notifications.bridge_legacy_notice(state.0.shell.notice.as_deref(), super::feedback::current_epoch_ms());
     crate::workbench_app::region_frame::sync_geometry_if_changed_for_state(&state.0, geom_before);

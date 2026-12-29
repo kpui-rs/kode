@@ -174,7 +174,11 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
         VK_N => {
             state.shell.suppress_ctrl_char = Some('n');
             state.shell.active_input = ActiveInput::Editor;
-            Some(with_notice(state, KodeWorkbench::new_untitled))
+            let handled = with_notice(state, KodeWorkbench::new_untitled);
+            if handled {
+                crate::workbench_app::controller::persist_default_session(state);
+            }
+            Some(handled)
         }
         VK_W if editor_owns_input(state) => Some(word_select::extend_selection_by_word(state)),
         VK_Z if editor_owns_input(state) => {

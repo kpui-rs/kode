@@ -28,7 +28,7 @@ fn find_bound_slot(
     })
 }
 
-fn activate_key(session: &mut WorkbenchSession<HeadlessHost>, key: NodeKey) -> bool {
+pub(super) fn activate_key(session: &mut WorkbenchSession<HeadlessHost>, key: NodeKey) -> bool {
     let Some((scope, index)) = find_bound_slot(session, key) else {
         return false;
     };

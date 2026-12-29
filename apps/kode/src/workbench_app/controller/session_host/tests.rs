@@ -248,3 +248,73 @@ fn discarded_document_draft_is_purged_and_never_recreated() {
             .is_empty()
     );
 }
+
+#[test]
+fn explorer_drag_file_clicks_trigger_session_persist_key_and_restore_both_tabs() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use kpui::prelude::{Tx, ValueState, WindowId};
+
+    use super::super::session_host::persist::{SessionPersistKey, msg_affects_session};
+    use crate::workbench_app::messages::explorer_drag::encode_row_click;
+    use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState, reduce_workbench};
+
+    let ws = Scratch::new("w13-explorer-tabs");
+    let store = Scratch::new("w13-explorer-store");
+    let _ = fs::create_dir_all(ws.0.join("src"));
+    let _ = fs::write(ws.0.join("src/main.rs"), "fn main() {}\n");
+    let _ = fs::write(ws.0.join("src/two_hunks.rs"), "pub fn top() {}\n");
+
+    let controller = KodeWorkbench::new_skeleton(&ws.0).unwrap_or_else(|e| panic!("{e}"));
+    let mut state = ValueState(WorkbenchState::new(
+        Rc::new(RefCell::new(controller)),
+        WindowId::INVALID,
+    ));
+    let main_id = state.0.paths.borrow_mut().intern("src/main.rs");
+    let hunk_id = state.0.paths.borrow_mut().intern("src/two_hunks.rs");
+
+    // Explorer file clicks dispatch ExplorerDrag, not OpenFile; SessionPersistKey must detect them.
+    let click_main = WorkbenchMsg::ExplorerDrag(encode_row_click(main_id, false));
+    let click_hunk = WorkbenchMsg::ExplorerDrag(encode_row_click(hunk_id, false));
+    assert!(!msg_affects_session(&click_main));
+
+    let k0 = SessionPersistKey::capture(&state.0);
+    reduce_workbench(&mut state, click_main, &mut Tx::new())
+        .unwrap_or_else(|e| panic!("open main failed: {e:?}"));
+    let k1 = SessionPersistKey::capture(&state.0);
+    assert_ne!(k0, k1, "opening src/main.rs via ExplorerDrag must change SessionPersistKey");
+
+    reduce_workbench(&mut state, click_hunk, &mut Tx::new())
+        .unwrap_or_else(|e| panic!("open two_hunks failed: {e:?}"));
+    let k2 = SessionPersistKey::capture(&state.0);
+    assert_ne!(k1, k2, "opening src/two_hunks.rs via ExplorerDrag must change SessionPersistKey");
+
+    state
+        .0
+        .controller
+        .borrow()
+        .save_session_to_dir(&store.0, &state.0.shell, &state.0.w10)
+        .unwrap_or_else(|e| panic!("save failed: {e}"));
+
+    let mut wb2 = KodeWorkbench::new_skeleton(&ws.0).unwrap_or_else(|e| panic!("{e}"));
+    let mut shell2 = ShellState::default();
+    let mut w10_2 = W10State::default();
+    assert!(wb2.restore_session_from_dir(&store.0, &mut shell2, &mut w10_2));
+    let paths: Vec<String> = wb2
+        .registry
+        .documents()
+        .map(|d| d.display_path().to_owned())
+        .collect();
+    assert!(paths.iter().any(|p| p == "src/main.rs"), "tabs={paths:?}");
+    assert!(paths.iter().any(|p| p == "src/two_hunks.rs"), "tabs={paths:?}");
+    assert_eq!(
+        wb2.active_tab().map(|t| t.display_path()),
+        Some("src/two_hunks.rs")
+    );
+
+    // Quick Open, Tab Context Menu, and FocusSplitGroup must stay flagged as session-affecting.
+    assert!(msg_affects_session(&WorkbenchMsg::QuickOpenAcceptRow(0)));
+    assert!(msg_affects_session(&WorkbenchMsg::TabContextAction(0)));
+    assert!(msg_affects_session(&WorkbenchMsg::FocusSplitGroup(0)));
+}

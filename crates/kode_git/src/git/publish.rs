@@ -53,6 +53,7 @@ pub(super) fn publish_index_update(
 struct PreparedIndex {
     artifacts: TempArtifacts,
     original_index: Option<Vec<u8>>,
+    baseline_entries: Vec<IndexEntry>,
     verified_bytes: Vec<u8>,
     expected_entries: Vec<IndexEntry>,
     expected_fingerprint: IndexFingerprint,
@@ -80,11 +81,23 @@ fn prepare_preflight(
     )?;
     let mut artifacts = TempArtifacts::new(&repo.index_path)?;
     prepare_temp_index(repo, identity, original_index.as_deref(), &mut artifacts)?;
-    let copied_entries = repo.index_entries(Some(&artifacts.temp_index))?;
-    if copied_entries != baseline_entries {
-        return Err(GitError::Conflict {
-            hunk: identity.hunk_id,
-        });
+    if let Some(orig) = original_index.as_deref() {
+        let (copied_bytes, _) =
+            read_file_and_identity(&artifacts.temp_index)?.ok_or(GitError::Conflict {
+                hunk: identity.hunk_id,
+            })?;
+        if copied_bytes.as_slice() != orig {
+            return Err(GitError::Conflict {
+                hunk: identity.hunk_id,
+            });
+        }
+    } else {
+        let copied_entries = repo.index_entries(Some(&artifacts.temp_index))?;
+        if copied_entries != baseline_entries {
+            return Err(GitError::Conflict {
+                hunk: identity.hunk_id,
+            });
+        }
     }
     apply_update_to_temp_index(repo, identity, update, &mut artifacts)?;
 
@@ -116,6 +129,7 @@ fn prepare_preflight(
     Ok(PreparedIndex {
         artifacts,
         original_index,
+        baseline_entries,
         verified_bytes,
         expected_entries,
         expected_fingerprint,
@@ -133,7 +147,11 @@ fn publish_locked(
     repo.ensure_index_unlocked()?;
     prepared.artifacts.acquire_exclusive_index_lock()?;
     let locked_head_raw = repo.head_raw_snapshot();
-    let locked_original = validate_locked_snapshot(repo, identity)?;
+    let locked_original = validate_locked_snapshot(
+        repo,
+        identity,
+        Some((&prepared.original_index, &prepared.baseline_entries)),
+    )?;
     if locked_original != prepared.original_index {
         return Err(GitError::Conflict {
             hunk: identity.hunk_id,
@@ -152,7 +170,7 @@ fn publish_locked(
         && locked_head_raw == repo.head_raw_snapshot()
         && read_optional(&repo.index_path)? == locked_original;
     if !raw_unchanged {
-        let before_publish = validate_locked_snapshot(repo, identity)?;
+        let before_publish = validate_locked_snapshot(repo, identity, None)?;
         if before_publish != prepared.original_index {
             return Err(GitError::Conflict {
                 hunk: identity.hunk_id,
@@ -194,6 +212,7 @@ fn verify_and_observe_published(
     let published = verify_published_index(
         repo,
         identity,
+        &prepared.verified_bytes,
         &prepared.expected_entries,
         &prepared.expected_fingerprint,
         update,
@@ -323,6 +342,7 @@ fn verify_target_entry(
 fn validate_locked_snapshot(
     repo: &GitCliRepo,
     identity: &GitSnapshotIdentity,
+    cached_baseline: Option<(&Option<Vec<u8>>, &[IndexEntry])>,
 ) -> Result<Option<Vec<u8>>, GitError> {
     let observation = repo.observe(true)?;
     if observation.index_fingerprint != identity.index_fingerprint
@@ -334,13 +354,16 @@ fn validate_locked_snapshot(
         });
     }
     let bytes = read_optional(&repo.index_path)?;
-    let entries = repo.index_entries(None)?;
-    verify_target_entry(
-        &entries,
-        identity,
-        identity.staged_blob.as_ref(),
-        identity.mode,
-    )?;
+    // Skip re-spawning `git ls-files` when raw index bytes match the verified preflight baseline.
+    let reusable = cached_baseline.and_then(|(expected_bytes, entries)| {
+        (&bytes == expected_bytes).then_some(entries)
+    });
+    if let Some(entries) = reusable {
+        verify_target_entry(entries, identity, identity.staged_blob.as_ref(), identity.mode)?;
+    } else {
+        let entries = repo.index_entries(None)?;
+        verify_target_entry(&entries, identity, identity.staged_blob.as_ref(), identity.mode)?;
+    }
     Ok(bytes)
 }
 
@@ -348,14 +371,26 @@ fn validate_locked_snapshot(
 fn verify_published_index(
     repo: &GitCliRepo,
     identity: &GitSnapshotIdentity,
+    verified_bytes: &[u8],
     expected_entries: &[IndexEntry],
     expected_fingerprint: &IndexFingerprint,
     update: &IndexUpdate,
 ) -> Result<(), GitError> {
-    if repo.index_fingerprint()? != *expected_fingerprint {
+    let published_bytes = read_optional(&repo.index_path)?;
+    let published_fp = fingerprint_bytes(repo, published_bytes.as_deref())?;
+    if published_fp != *expected_fingerprint {
         return Err(GitError::Conflict {
             hunk: identity.hunk_id,
         });
+    }
+    // Skip re-spawning `git ls-files` when published bytes match the preflight verified index.
+    if published_bytes.as_deref() == Some(verified_bytes) {
+        return verify_target_entry(
+            expected_entries,
+            identity,
+            update.object_id.as_ref(),
+            update.mode,
+        );
     }
     let entries = repo.index_entries(None)?;
     verify_unrelated_entries(expected_entries, &entries, identity)?;
