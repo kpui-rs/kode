@@ -344,7 +344,7 @@ pub(crate) fn reduce_tab_context_action(
             if matches!(action, TabContextMenuAction::CloseOthers | TabContextMenuAction::CloseAll) {
                 for vid in c.split_layout().all_tabs(group) { let _ = c.close_view_in_split_group(group, vid); }
             }
-            if matches!(action, TabContextMenuAction::OpenInSecondarySplit | TabContextMenuAction::SplitDown) { c.open_active_in_secondary_split()?; }
+            if action == TabContextMenuAction::OpenInSecondarySplit { c.split_right()?; } else if action == TabContextMenuAction::SplitDown { c.split_down()?; }
             Ok(())
         });
     }
@@ -400,7 +400,7 @@ pub(crate) fn reduce_tab_context_action(
         }
         TabContextMenuAction::OpenInSecondarySplit => super::reduce::with_controller(state, |c| {
             let _ = c.activate_view(target_view);
-            c.open_active_in_secondary_split()
+            c.split_right()
         }),
         TabContextMenuAction::CloseToLeft => super::reduce::with_controller(state, |c| {
             let all = c.split_layout().all_tabs(group);
@@ -432,7 +432,7 @@ pub(crate) fn reduce_tab_context_action(
         }
         TabContextMenuAction::SplitDown => super::reduce::with_controller(state, |c| {
             let _ = c.activate_view(target_view);
-            c.open_active_in_secondary_split()
+            c.split_down()
         }),
         TabContextMenuAction::MoveToNewWindow => {
             state.shell.notice = Some(tr("dialog-move-tab-new-window"));

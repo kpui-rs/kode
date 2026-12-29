@@ -33,6 +33,8 @@ impl KodeWorkbench {
         else {
             return Err("active document is unavailable".to_string());
         };
+        // Sync live registry tabs before splitting so shortcut-driven splits preserve Primary tabs.
+        self.sync_split_layout();
         self.w8.split.set_axis(axis);
         let plan = self
             .w8

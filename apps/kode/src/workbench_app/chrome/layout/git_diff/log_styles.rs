@@ -39,6 +39,8 @@ pub(super) struct LogStyleGroup {
     pub(super) details_scroll: StyleId,
     pub(super) details_footer: StyleId,
     pub(super) filter_bar: StyleId,
+    pub(super) filter_text: StyleId,
+    pub(super) filter_placeholder: StyleId,
     pub(super) options_bar: StyleId,
     pub(super) row: StyleId,
     pub(super) row_selected: StyleId,
@@ -100,6 +102,8 @@ pub(super) fn register_log_styles(
         .with_overflow(OverflowAxes::all(Overflow::Clip));
     let filter = pad_row(grow_min_zero(), WINC_HEADER_H, 8.0, 10.0, 6.0)
         .with_overflow(OverflowAxes::all(Overflow::Clip));
+    let filter_text = register_single_line_text(setup, colors.text_body, fs.base())?;
+    let filter_placeholder = register_single_line_text(setup, colors.text_dim, fs.sm())?;
     let options = pad_col(grow(), Sizing::FitContent, 8.0, 10.0, 4.0, false);
     let meta = pad_col(
         grow_min_zero(),
@@ -151,6 +155,8 @@ pub(super) fn register_log_styles(
         details_scroll: container(setup, details_scroll, colors.card, colors.text_body, fs.sm())?,
         details_footer: container(setup, details_footer, colors.card, colors.text_muted, FONT_STATUS)?,
         filter_bar: container(setup, filter, colors.card, colors.text_muted, FONT_STATUS)?,
+        filter_text,
+        filter_placeholder,
         options_bar: card(
             setup,
             options,
@@ -212,6 +218,31 @@ fn register_lane_colors(
         super::extra_styles::lane_dot_style(setup, colors.syn_num)?,
         super::extra_styles::lane_dot_style(setup, colors.syn_type)?,
     ])
+}
+
+/// Registers a single-line ellipsized text style that stays clipped inside narrow input boxes.
+fn register_single_line_text(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    foreground: Color,
+    font_size: Px,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                LayoutStyle::new()
+                    .with_width(grow_min_zero())
+                    .with_height(Sizing::FitContent)
+                    .with_overflow(OverflowAxes::all(Overflow::Clip))
+                    .with_text_overflow(TextOverflow::Ellipsis),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_foreground(ColorVal::literal(foreground))
+                    .with_font_size(font_size)
+                    .with_white_space(WhiteSpace::NoWrap),
+            ),
+    )
 }
 
 /// Registers a wrapping text style constrained to its parent width so details never clip.

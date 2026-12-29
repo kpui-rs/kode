@@ -8,8 +8,8 @@ use kpui::prelude::{
     AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, LayoutStyle, PaintOverride, PaintStyle, Px,
     Sizing, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
 };
-use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
-use kpui::types::{Color, Corners, StateMask};
+use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes, TextOverflow};
+use kpui::types::{Color, Corners, StateMask, WhiteSpace};
 
 use crate::workbench_app::chrome::ChromeStyles;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -30,6 +30,10 @@ pub(crate) struct SearchPanelStyles {
     pub(crate) match_highlight_bg: StyleId,
     pub(crate) line_number_col: StyleId,
     pub(crate) dimmed_results: StyleId,
+    pub(crate) find_result_row: StyleId,
+    pub(crate) find_result_row_selected: StyleId,
+    pub(crate) find_result_loc: StyleId,
+    pub(crate) find_result_snippet: StyleId,
 }
 
 impl SearchPanelStyles {
@@ -52,6 +56,10 @@ impl SearchPanelStyles {
             ),
         )?;
         let line_number_col = register_line_number_col(setup, colors)?;
+        let find_result_row = register_find_result_row(setup, colors, false)?;
+        let find_result_row_selected = register_find_result_row(setup, colors, true)?;
+        let find_result_loc = register_find_result_text(setup, colors.text_body, false)?;
+        let find_result_snippet = register_find_result_text(setup, colors.text_muted, true)?;
         let dimmed_results = intern(
             setup,
             StyleEntry::new()
@@ -80,6 +88,10 @@ impl SearchPanelStyles {
             match_highlight_bg,
             line_number_col,
             dimmed_results,
+            find_result_row,
+            find_result_row_selected,
+            find_result_loc,
+            find_result_snippet,
         })
     }
 
@@ -97,6 +109,10 @@ impl SearchPanelStyles {
             match_highlight_bg: styles.editor_highlights.find_active_bg,
             line_number_col: styles.text.dim,
             dimmed_results: styles.shell.dock.body,
+            find_result_row: styles.shell.dock.tree_row,
+            find_result_row_selected: styles.shell.dock.tree_row_selected,
+            find_result_loc: styles.text.body,
+            find_result_snippet: styles.text.muted,
         }
     }
 }
@@ -227,6 +243,110 @@ fn register_line_number_col(
                 PaintStyle::new()
                     .with_foreground(ColorVal::literal(colors.text_dim))
                     .with_font_size(fs.xs()),
+            ),
+    )
+}
+
+/// Registers a clipped Find in Files match row with generous right padding.
+fn register_find_result_row(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    selected: bool,
+) -> Result<StyleId, RegisterError> {
+    let fs = kpui::style::tokens::FontScale::default();
+    let row_h = crate::workbench_app::geometry::TREE_ROW;
+    let base_bg = if selected {
+        colors.active_row
+    } else {
+        Color::TRANSPARENT
+    };
+    let hover_bg = if selected {
+        colors.active_row
+    } else {
+        colors.list_hover
+    };
+    let active_bg = if selected {
+        colors.active_row
+    } else {
+        colors.list_selected_unfocused
+    };
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                LayoutStyle::new()
+                    .with_display(DisplayMode::FlexRow)
+                    .with_width(Sizing::Grow {
+                        weight: 1.0,
+                        min: Some(Px(0.0)),
+                        max: None,
+                    })
+                    .with_height(Sizing::Fixed(Px(row_h)))
+                    .with_padding(Edges::new(Px(0.0), Px(12.0), Px(0.0), Px(8.0)))
+                    .with_align_items(AlignItems::Center)
+                    .with_gap(BADGE_PAD_X)
+                    .with_overflow(OverflowAxes::all(Overflow::Clip)),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(base_bg))
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_corner_radii(Corners::all(Px(
+                        crate::workbench_app::chrome::tokens::RADIUS_LIST_ROW,
+                    )))
+                    .with_font_size(fs.base()),
+            )
+            .with_variants(
+                VariantSet::new()
+                    .with_rule(
+                        StateMask::HOVER,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(hover_bg))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    )
+                    .with_rule(
+                        StateMask::ACTIVE,
+                        PaintOverride::new()
+                            .with_background(ColorVal::literal(active_bg))
+                            .with_foreground(ColorVal::literal(colors.text_body)),
+                    ),
+            )
+            .with_cursor(CursorIcon::Pointer)
+            .with_transition(TransitionSpec::micro()),
+    )
+}
+
+/// Registers single-line ellipsized text for Find in Files locations and match snippets.
+fn register_find_result_text(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    foreground: Color,
+    grow_to_fill: bool,
+) -> Result<StyleId, RegisterError> {
+    let fs = kpui::style::tokens::FontScale::default();
+    let width = if grow_to_fill {
+        Sizing::Grow {
+            weight: 1.0,
+            min: Some(Px(0.0)),
+            max: None,
+        }
+    } else {
+        Sizing::FitContent
+    };
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                LayoutStyle::new()
+                    .with_width(width)
+                    .with_height(Sizing::FitContent)
+                    .with_overflow(OverflowAxes::all(Overflow::Clip))
+                    .with_text_overflow(TextOverflow::Ellipsis),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_foreground(ColorVal::literal(foreground))
+                    .with_font_size(fs.base())
+                    .with_white_space(WhiteSpace::NoWrap),
             ),
     )
 }

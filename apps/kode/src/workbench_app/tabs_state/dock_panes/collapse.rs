@@ -155,9 +155,15 @@ pub(super) fn tree_from_projection(
         return (tree, panes);
     };
     let seed = DockTab::new(ScopeId::from_raw(first_sec.view_id.raw() + 1), 0);
-    if let Ok((first, second)) =
-        tree.split_node(root, SplitAxis::Horizontal, sec.ratio, seed, false)
-    {
+    let dock_axis = match sec.axis {
+        crate::workbench_app::controller::split_groups::SplitAxisKind::Horizontal => {
+            SplitAxis::Horizontal
+        }
+        crate::workbench_app::controller::split_groups::SplitAxisKind::Vertical => {
+            SplitAxis::Vertical
+        }
+    };
+    if let Ok((first, second)) = tree.split_node(root, dock_axis, sec.ratio, seed, false) {
         for (idx, tab) in sec.secondary_tabs.iter().enumerate().skip(1) {
             let _ = tree.add_tab(
                 second,
