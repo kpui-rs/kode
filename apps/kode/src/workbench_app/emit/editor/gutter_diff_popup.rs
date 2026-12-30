@@ -292,18 +292,57 @@ pub(crate) fn rollback_active_gutter_hunk(state: &mut WorkbenchState) {
     } else {
         hunk.end_line
     };
-    let reverted = state.controller.try_borrow_mut().ok().is_some_and(|mut c| {
-        c.revert_line_hunk_active(
-            hunk.start_line,
-            end_line,
-            &hunk.removed_lines,
-            hunk.added_lines.len(),
-        )
-        .unwrap_or(false)
-    });
-    if reverted {
-        let _ = super::gutter_diff::recompute_active_gutter(state);
+    let mut path = String::new();
+    let result = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| tr("dialog-lsp-controller-busy"))
+        .and_then(|mut c| {
+            path = c.active_display_path().unwrap_or_default();
+            c.revert_line_hunk_active(
+                hunk.start_line,
+                end_line,
+                &hunk.removed_lines,
+                hunk.added_lines.len(),
+            )
+        });
+    match result {
+        Ok(true) => {
+            let _ = super::gutter_diff::recompute_active_gutter(state);
+            let msg = crate::workbench_app::i18n::tr_args(
+                "git-diff-hunk-reverted",
+                &[("path", kode_core::i18n::ArgValue::Str(&path))],
+            );
+            push_gutter_hunk_toast(
+                state,
+                crate::workbench_app::services::notifications::ToastSeverity::Success,
+                &msg,
+            );
+        }
+        Ok(false) => {}
+        Err(err) => {
+            push_gutter_hunk_toast(
+                state,
+                crate::workbench_app::services::notifications::ToastSeverity::Error,
+                &err,
+            );
+        }
     }
+}
+
+/// Emits a Git-sourced toast notification and mirrors it into `shell.notice` for inline tests.
+pub(crate) fn push_gutter_hunk_toast(
+    state: &mut WorkbenchState,
+    severity: crate::workbench_app::services::notifications::ToastSeverity,
+    msg: &str,
+) {
+    state.shell.notifications.push_bridged_notice(
+        severity,
+        msg,
+        "Git",
+        crate::workbench_app::messages::feedback::current_epoch_ms(),
+    );
+    state.shell.notice = Some(msg.to_owned());
 }
 
 /// Copies the active gutter hunk's removed HEAD lines to the clipboard with a crisp toast notice.
@@ -381,3 +420,7 @@ fn find_diff_hunk_ordinal_for_line(rows: &[kode_git::DiffViewRow], target_line: 
 #[cfg(test)]
 #[path = "gutter_diff_popup_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "gutter_diff_popup_e2e_tests.rs"]
+mod e2e_tests;
