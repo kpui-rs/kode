@@ -3,8 +3,7 @@
 
 //! Display-path cleanup, Git dirty-dot propagation, and filename dimming helpers for Explorer rows.
 
-use kode_core::workspace::GitFileStatus;
-use kpui::prelude::{NodeKey, Point, Px, SlotWriter, StyleId};
+use kpui::prelude::{NodeKey, Point, Px, SlotWriter};
 
 use crate::explorer::is_dirty_status;
 use crate::theme::metrics::TREE_INDENT;
@@ -112,7 +111,7 @@ pub(super) fn emit_row_git_indicator(
     } else if row.has_children
         && (row.dirty_descendant
             || is_dirty_status(row.status)
-            || has_dirty_git_descendant(context, &row.path))
+            || super::git_dir_status::lookup_dir_git_status(context, &row.path).1)
     {
         let dot_style = if selected_dark {
             context.styles.shell.dock.explorer_dirty_dot_white
@@ -127,51 +126,8 @@ pub(super) fn emit_row_git_indicator(
     }
 }
 
-/// Checks live Git status entries across the active and secondary repos so collapsed folders show a dirty dot.
-fn has_dirty_git_descendant(context: &RenderContext<'_>, dir_path: &str) -> bool {
-    dir_has_dirty_git_entry(
-        &context.view.commit_folders,
-        &context.view.commit_entries,
-        dir_path,
-    ) || multi_repo_dir_has_dirty_entry(&context.shell.w6.git_multi, dir_path)
-}
-
-/// Checks whether any discovered sub-repository holds dirty changes under `dir_path`.
-fn multi_repo_dir_has_dirty_entry(
-    multi: &crate::workbench_app::controller::git_multi_repo::GitMultiRepoUi,
-    dir_path: &str,
-) -> bool {
-    if !multi.is_multi_repo() {
-        return false;
-    }
-    let normalized = dir_path.replace('\\', "/");
-    let trimmed = normalized.trim_end_matches('/');
-    multi.commit_groups.iter().any(|group| {
-        if group.entries.is_empty() {
-            return false;
-        }
-        let prefix = crate::workbench_app::controller::git_multi_repo::normalize_repo_prefix(
-            &group.relative_path,
-        );
-        if trimmed.is_empty() || prefix == trimmed {
-            return true;
-        }
-        if prefix.starts_with(trimmed) && prefix.as_bytes().get(trimmed.len()) == Some(&b'/') {
-            return true;
-        }
-        group.entries.iter().any(|entry| {
-            let rel = entry.path().replace('\\', "/");
-            let full = if prefix.is_empty() {
-                rel
-            } else {
-                format!("{prefix}/{rel}")
-            };
-            full.starts_with(trimmed) && full.as_bytes().get(trimmed.len()) == Some(&b'/')
-        })
-    })
-}
-
 /// Pure helper checking whether any uncommitted Git change sits under `dir_path`.
+#[cfg(test)]
 pub(crate) fn dir_has_dirty_git_entry(
     commit_folders: &std::collections::BTreeMap<String, kode_git::FolderStateSummary>,
     commit_entries: &[kode_git::ChangeTreeEntry],
@@ -194,28 +150,4 @@ pub(crate) fn dir_has_dirty_git_entry(
 /// Returns whether a filename should render dimmed regardless of Git status.
 pub(super) fn is_dimmed_filename(label: &str) -> bool {
     label.eq_ignore_ascii_case(".gitignore")
-}
-
-/// Applies `base`-sized dimmed styling for `.gitignore` / ignored files and Git status tints.
-///
-/// Using the dedicated `explorer_git_*` styles prevents filenames from shrinking to the `xs`/`sm`
-/// font sizes reserved for compact trailing `M`/`U` badges and secondary metadata.
-pub(super) fn file_label_style(
-    context: &RenderContext<'_>,
-    label: &str,
-    status: GitFileStatus,
-) -> StyleId {
-    let text = &context.styles.text;
-    if is_dimmed_filename(label) || status == GitFileStatus::Ignored {
-        return text.explorer_git_ignored;
-    }
-    match status {
-        GitFileStatus::Clean => text.body,
-        GitFileStatus::Added => text.explorer_git_added,
-        GitFileStatus::Modified => text.explorer_git_modified,
-        GitFileStatus::Deleted => text.explorer_git_deleted,
-        GitFileStatus::Untracked => text.explorer_git_untracked,
-        GitFileStatus::Ignored => text.explorer_git_ignored,
-        GitFileStatus::Conflict => text.explorer_git_conflict,
-    }
 }

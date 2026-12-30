@@ -10,6 +10,7 @@ use super::super::common::{RenderContext, key};
 use crate::theme::metrics::{LEFT_DOCK, TREE_INDENT, TREE_ROW as ROW_HEIGHT_PX};
 use crate::workbench_app::chrome::tokens::{FILE_ICON_GRID_PX, UI_FONT};
 
+mod git_dir_status;
 mod inline_widgets;
 mod label;
 mod row_helpers;
@@ -33,9 +34,7 @@ pub(crate) use self::label::explorer_row_tooltip_for_width;
 use self::label::{ROW_PILL_INSET_X_PX, emit_indent_guides, emit_row_label, fitted_row_label};
 #[cfg(test)]
 pub(crate) use self::row_helpers::dir_has_dirty_git_entry;
-use self::row_helpers::{
-    emit_row_git_indicator, file_label_style, is_active_editor_file, root_row_display_path,
-};
+use self::row_helpers::{emit_row_git_indicator, is_active_editor_file, root_row_display_path};
 #[cfg(test)]
 use self::row_helpers::{is_dimmed_filename, root_row_display_path_parts};
 #[cfg(test)]
@@ -227,7 +226,24 @@ fn emit_row(
     } else {
         context.styles.shell.dock.tree_row
     };
-    let label_style = file_label_style(context, &row.label, row.status);
+    let effective_status = if directory && row.depth > 0 {
+        let (propagated, _) = git_dir_status::lookup_dir_git_status(context, &row.path);
+        git_dir_status::merge_dir_status(row.status, propagated)
+    } else {
+        row.status
+    };
+    let label_kind = if directory {
+        git_dir_status::RowLabelKind::Directory
+    } else {
+        git_dir_status::RowLabelKind::File
+    };
+    let label_style = git_dir_status::row_label_git_style(
+        context,
+        &row.label,
+        effective_status,
+        label_kind,
+        is_selected,
+    );
     let entry_kind = if !directory {
         crate::icons::file_icons::EntryKind::File
     } else if row.expanded {

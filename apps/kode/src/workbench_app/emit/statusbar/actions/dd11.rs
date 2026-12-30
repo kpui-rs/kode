@@ -202,9 +202,15 @@ fn find_sibling_slice(
     None
 }
 
-/// Opens the anchored breadcrumb dropdown and actually loads sibling directory or symbol entries.
+/// Opens the anchored breadcrumb dropdown (or toggles it closed when re-clicking the active segment).
 pub(super) fn open_breadcrumb_dropdown(state: &mut WorkbenchState, idx: usize) {
     state.shell.statusbar_picker.close();
+    if state.shell.breadcrumb_dropdown.open
+        && state.shell.breadcrumb_dropdown.focused_index == Some(idx)
+    {
+        state.shell.breadcrumb_dropdown.close();
+        return;
+    }
     let Ok(c) = state.controller.try_borrow() else {
         return;
     };
@@ -225,14 +231,18 @@ pub(super) fn open_breadcrumb_dropdown(state: &mut WorkbenchState, idx: usize) {
     let Some(segment) = segments.get(idx) else {
         let dir = PathBuf::from(c.active_entry_base_dir());
         drop(c);
-        start_dir_load(state, idx, dir);
+        start_dir_load(state, idx, dir, None);
         return;
     };
     match &segment.kind {
         SegmentKind::Dir(rel) => {
             let target_dir = c.workspace_root_path().join(rel);
+            let preselect = segments
+                .get(idx + 1)
+                .filter(|next| matches!(next.kind, SegmentKind::Dir(_) | SegmentKind::File(_)))
+                .map(|next| next.label.clone());
             drop(c);
-            start_dir_load(state, idx, target_dir);
+            start_dir_load(state, idx, target_dir, preselect);
         }
         SegmentKind::File(rel) => {
             let full = c.workspace_root_path().join(rel);
@@ -240,8 +250,9 @@ pub(super) fn open_breadcrumb_dropdown(state: &mut WorkbenchState, idx: usize) {
                 || c.workspace_root_path().to_path_buf(),
                 Path::to_path_buf,
             );
+            let preselect = Some(segment.label.clone());
             drop(c);
-            start_dir_load(state, idx, target_dir);
+            start_dir_load(state, idx, target_dir, preselect);
         }
         SegmentKind::Special => {
             drop(c);
@@ -273,11 +284,20 @@ pub(super) fn open_breadcrumb_dropdown(state: &mut WorkbenchState, idx: usize) {
     }
 }
 
-fn start_dir_load(state: &mut WorkbenchState, idx: usize, target_dir: PathBuf) {
+fn start_dir_load(
+    state: &mut WorkbenchState,
+    idx: usize,
+    target_dir: PathBuf,
+    preselect: Option<String>,
+) {
     let (dir_gen, cancel) = state
         .shell
         .breadcrumb_dropdown
         .begin_load(idx, target_dir.clone());
+    state
+        .shell
+        .breadcrumb_dropdown
+        .set_preselect_label(preselect);
     // Perform small local scans on a background worker while honoring cancellation tokens.
     let (tx, rx) = mpsc::channel();
     PENDING_BREADCRUMB_LOAD.with(|slot| {
@@ -344,7 +364,7 @@ pub(super) fn accept_breadcrumb_entry(state: &mut WorkbenchState, index: usize) 
     };
     if entry.is_dir {
         let seg_idx = state.shell.breadcrumb_dropdown.focused_index.unwrap_or(0);
-        start_dir_load(state, seg_idx, entry.path);
+        start_dir_load(state, seg_idx, entry.path, None);
         return;
     }
     state.shell.breadcrumb_dropdown.close();

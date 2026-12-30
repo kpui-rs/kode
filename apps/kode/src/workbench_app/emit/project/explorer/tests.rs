@@ -125,18 +125,23 @@ fn active_editor_file_match_normalizes_separators_and_ignores_dirs() {
 
 #[test]
 fn explorer_row_labels_and_chain_separators_never_use_shrunk_dim_or_xs_styles() {
-    let helpers = include_str!("row_helpers.rs");
-    let fn_start = helpers
-        .find("pub(super) fn file_label_style(")
-        .unwrap_or_else(|| panic!("file_label_style missing"));
-    let body = &helpers[fn_start..];
+    let dir_git = include_str!("git_dir_status.rs");
+    let sig = "pub(super) fn row_label_git_style(";
+    let fn_start = dir_git
+        .find(sig)
+        .unwrap_or_else(|| panic!("row_label_git_style missing"));
+    let body_start = fn_start + sig.len();
+    let body_end = dir_git[body_start..]
+        .find("#[cfg(test)]")
+        .unwrap_or(dir_git.len() - body_start);
+    let body = &dir_git[body_start..body_start + body_end];
     assert!(
         !body.contains("git_style("),
-        "file_label_style must use base-sized explorer_git_* styles, never xs git_style"
+        "row_label_git_style must use base-sized explorer_git_* styles, never xs git_style"
     );
     assert!(
         !body.contains("text.dim"),
-        "file_label_style must use base-sized explorer_git_ignored, never sm text.dim"
+        "row_label_git_style must use base-sized explorer_git_ignored, never sm text.dim"
     );
     let label_src = include_str!("label.rs");
     let emit_start = label_src

@@ -196,6 +196,16 @@ pub(super) fn emit_drag_copy_badge(
     });
 }
 
+/// Returns whether the inline `NameInput` selection fill uses dark background ink polarity.
+///
+/// `tree_row_selected` renders dark neutral `#45474C` in Dark mode (white text) and pale sky-blue
+/// `#D4E0F5` in Light mode (dark body text) so the stem selection stays legible in both themes.
+pub(super) const fn inline_rename_selection_is_dark_bg(
+    theme: crate::workbench_app::theme::UiTheme,
+) -> bool {
+    matches!(theme, crate::workbench_app::theme::UiTheme::Dark)
+}
+
 /// Emits an inline editable `NameInput` inside the tree row (stem selection + caret + error).
 pub(super) fn emit_inline_name_input(
     writer: &mut SlotWriter,
@@ -213,11 +223,16 @@ pub(super) fn emit_inline_name_input(
         writer.text_styled(node.child(1), context.styles.text.body, before);
     }
     if !selected.is_empty() {
+        let sel_fg = if inline_rename_selection_is_dark_bg(context.shell.theme) {
+            context.styles.text.white
+        } else {
+            context.styles.text.body
+        };
         writer.container(
             node.child(2),
             context.styles.shell.dock.tree_row_selected,
             |writer| {
-                writer.text_styled(node.child(3), context.styles.text.white, selected);
+                writer.text_styled(node.child(3), sel_fg, selected);
             },
         );
     }
@@ -282,5 +297,12 @@ mod tests {
         assert!(long.ends_with(" (0)"), "count suffix missing: {long}");
         assert!(long.contains('\u{2026}'), "expected ellipsis truncation: {long}");
         assert!(long.chars().count() <= 24, "label too wide for 224px pill: {long}");
+    }
+
+    #[test]
+    fn inline_rename_selection_uses_dark_ink_on_light_theme() {
+        use crate::workbench_app::theme::UiTheme;
+        assert!(super::inline_rename_selection_is_dark_bg(UiTheme::Dark));
+        assert!(!super::inline_rename_selection_is_dark_bg(UiTheme::Light));
     }
 }
