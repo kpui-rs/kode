@@ -231,7 +231,12 @@ fn emit_stash_row(
         entry.message.clone()
     };
     let a11y_label = format!("{} {} {}", entry.selector, entry.branch, summary);
-    writer.begin_container(row, controls.menu_item);
+    let row_style = if selected {
+        context.styles.shell.dock.tree_row_selected
+    } else {
+        controls.menu_item
+    };
+    writer.begin_container(row, row_style);
     writer.a11y(SemanticRole::Button, &a11y_label);
     writer.a11y_value(if selected { "selected" } else { "unselected" });
     writer.on_click(sel(GitLogController::ref_stash_select_payload(index)));

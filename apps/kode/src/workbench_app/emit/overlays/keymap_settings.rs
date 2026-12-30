@@ -217,6 +217,34 @@ pub(crate) fn recordable_action_id(
         .map(|row| row.action_id)
 }
 
+/// Matches a Keymap row by localized label, raw or modifier-normalized chord, or action ID.
+///
+/// Normalizing `query` via `kode_core::keymap::parse_chord` lets users type `"Shift+Alt+F"` and
+/// match the canonical display string `"Alt+Shift+F"` without memorizing modifier order.
+#[must_use]
+pub(crate) fn shortcut_query_matches(
+    label: &str,
+    chord: &str,
+    action_id: &str,
+    query: &str,
+) -> bool {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return true;
+    }
+    if label.to_lowercase().contains(&needle)
+        || chord.to_lowercase().contains(&needle)
+        || action_id.to_lowercase().contains(&needle)
+    {
+        return true;
+    }
+    let Some(parsed) = kode_core::keymap::parse_chord(&needle) else {
+        return false;
+    };
+    let canonical = kode_core::keymap::format_chord(&parsed).to_lowercase();
+    chord.to_lowercase().contains(&canonical)
+}
+
 /// Collects preset bindings beyond the 7 canonical recordable rows matching `query`.
 pub(crate) fn extra_preset_bindings(
     preset: KeymapPreset,
@@ -235,9 +263,7 @@ pub(crate) fn extra_preset_bindings(
                 .when
                 .as_ref()
                 .map(kode_core::commands::WhenExpr::format_canonical);
-            let matches = label.to_lowercase().contains(query)
-                || chord.to_lowercase().contains(query)
-                || binding.action.contains(query);
+            let matches = shortcut_query_matches(&label, &chord, &binding.action, query);
             if query.is_empty() || show_all || matches {
                 Some(ExtraPresetBinding {
                     stable_idx,
