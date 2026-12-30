@@ -198,8 +198,9 @@ pub(crate) fn intercept_editor_key(
     const VK_DOWN: u32 = 0x28;
     const VK_HOME: u32 = 0x24;
     const VK_END: u32 = 0x23;
-    const MOD_SHIFT: u16 = 0x02;
-    const MOD_CONTROL: u16 = 0x01;
+    // Canonical PlatformEvent::KeyInput::modifiers bitmask (SHIFT=1, CTRL=2, ALT=4).
+    const MOD_SHIFT: u16 = 0x01;
+    const MOD_CONTROL: u16 = 0x02;
     const MOD_ALT: u16 = 0x04;
     if virtual_key == VK_ESCAPE {
         let (cancelled, cap) = super::handle_pointer_cancel_escape(state, pointer);
