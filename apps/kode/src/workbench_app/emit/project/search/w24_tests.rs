@@ -28,10 +28,10 @@ use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::shell_state::{PanelId, SettingsState};
 
 #[derive(Debug)]
-struct ModalTestHost {
-    window_id: WindowId,
-    viewport: Size<Px>,
-    platform: MockPlatformHost,
+pub(super) struct ModalTestHost {
+    pub(super) window_id: WindowId,
+    pub(super) viewport: Size<Px>,
+    pub(super) platform: MockPlatformHost,
 }
 
 impl kpui::host::RuntimeHost for ModalTestHost {

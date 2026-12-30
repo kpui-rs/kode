@@ -197,3 +197,118 @@ fn more_menu_toggles_filter_bar_sort_mode_and_dotfiles_and_dismisses_popup() {
     assert!(state.shell.w6.explorer_view_options.show_dotfiles);
     assert!(state.controller.borrow().explorer_view_options().show_dotfiles);
 }
+
+#[test]
+fn drag_move_of_file_and_folder_updates_open_tabs_preserving_dirty_cursor_and_scroll() {
+    let tmp = Scratch::new("tab-sync");
+    let _ = fs::create_dir_all(tmp.0.join("src/sub"));
+    let _ = fs::create_dir_all(tmp.0.join("dst"));
+    let initial = (0..40).map(|i| format!("line {i}\n")).collect::<String>();
+    let _ = fs::write(tmp.0.join("src/moved.rs"), &initial);
+    let _ = fs::write(tmp.0.join("src/sub/deep.rs"), &initial);
+
+    let mut state = make_state(&tmp.0);
+    {
+        let mut c = state.controller.borrow_mut();
+        let _ = c.open_file("src/moved.rs").unwrap_or_else(|e| panic!("{e}"));
+        let _ = c.open_file("src/sub/deep.rs").unwrap_or_else(|e| panic!("{e}"));
+        c.jump_to_line_col(12, 1);
+        c.scroll_active_vertical(5);
+        c.insert_text_at_cursor("// unsaved\n").unwrap_or_else(|e| panic!("{e}"));
+    }
+    let (saved_line, saved_col, saved_scroll) = {
+        let mut c = state.controller.borrow_mut();
+        let view = c.view();
+        let vs = c.active_view_state();
+        (view.cursor_line, view.cursor_column, vs.scroll_line)
+    };
+    let moved_id = state.paths.borrow_mut().intern("src/moved.rs");
+    let sub_id = state.paths.borrow_mut().intern("src/sub");
+    let dst_id = state.paths.borrow_mut().intern("dst");
+
+    // Drag individual file into dst/.
+    reduce_explorer_drag(&mut state, encode_drag_begin(moved_id)).unwrap_or_else(|e| panic!("{e}"));
+    reduce_explorer_drag(&mut state, encode_drag_hover(dst_id)).unwrap_or_else(|e| panic!("{e}"));
+    reduce_explorer_drag(&mut state, encode_drag_release()).unwrap_or_else(|e| panic!("{e}"));
+
+    // Drag folder containing dirty open deep.rs into dst/.
+    reduce_explorer_drag(&mut state, encode_drag_begin(sub_id)).unwrap_or_else(|e| panic!("{e}"));
+    reduce_explorer_drag(&mut state, encode_drag_hover(dst_id)).unwrap_or_else(|e| panic!("{e}"));
+    reduce_explorer_drag(&mut state, encode_drag_release()).unwrap_or_else(|e| panic!("{e}"));
+
+    let mut c = state.controller.borrow_mut();
+    let view = c.view();
+    let paths: Vec<String> = view.tabs.iter().map(|t| t.path.clone()).collect();
+    assert!(paths.contains(&"dst/moved.rs".to_owned()), "got {paths:?}");
+    assert!(paths.contains(&"dst/sub/deep.rs".to_owned()), "got {paths:?}");
+    let active = c.active_tab().unwrap_or_else(|| panic!("active tab missing"));
+    assert_eq!(active.display_path(), "dst/sub/deep.rs");
+    assert!(active.buffer().is_dirty(), "unsaved edits must stay dirty after move");
+    assert!(
+        active.buffer().read_text().unwrap_or_default().contains("// unsaved\n"),
+        "unsaved text must be preserved after folder move"
+    );
+    assert_eq!((view.cursor_line, view.cursor_column), (saved_line, saved_col));
+    assert_eq!(c.active_view_state().scroll_line, saved_scroll);
+}
+
+#[test]
+fn drop_target_validation_rejects_cycles_and_invalidates_left_region() {
+    use crate::workbench_app::messages::impact::{ImpactSnapshot, diff_impact_snapshots};
+    use crate::workbench_app::regions::RegionMask;
+    use crate::workbench_app::services::notifications::ToastSeverity;
+    use crate::workbench_app::shell_state::PanelId;
+
+    let sources = vec!["src".to_owned()];
+    assert!(!super::is_drop_target_valid(&sources, "src", false));
+    assert!(!super::is_drop_target_valid(&sources, "src/nested", false));
+    assert!(!super::is_drop_target_valid(&sources, "", false));
+    assert!(super::is_drop_target_valid(&sources, "dst", false));
+    assert!(super::is_drop_target_valid(&sources, "", true));
+
+    let tmp = Scratch::new("impact-toast");
+    let _ = fs::create_dir_all(tmp.0.join("src/nested"));
+    let _ = fs::create_dir_all(tmp.0.join("dst"));
+    let mut state = make_state(&tmp.0);
+    state.shell.activate_panel(PanelId::Project);
+    let src_id = state.paths.borrow_mut().intern("src");
+    let nested_id = state.paths.borrow_mut().intern("src/nested");
+    let dst_id = state.paths.borrow_mut().intern("dst");
+
+    let before_hover = ImpactSnapshot::capture(&state);
+    reduce_explorer_drag(&mut state, encode_drag_begin(src_id)).unwrap_or_else(|e| panic!("{e}"));
+    reduce_explorer_drag(&mut state, encode_drag_hover(dst_id)).unwrap_or_else(|e| panic!("{e}"));
+    let after_valid_hover = ImpactSnapshot::capture(&state);
+    assert!(
+        diff_impact_snapshots(&before_hover, &after_valid_hover).contains(RegionMask::LEFT),
+        "hovering a valid drop folder must invalidate REGION_LEFT"
+    );
+
+    reduce_explorer_drag(&mut state, encode_drag_hover(nested_id)).unwrap_or_else(|e| panic!("{e}"));
+    let after_invalid_hover = ImpactSnapshot::capture(&state);
+    assert!(
+        diff_impact_snapshots(&after_valid_hover, &after_invalid_hover).contains(RegionMask::LEFT),
+        "moving hover onto a blocked descendant must invalidate REGION_LEFT"
+    );
+
+    reduce_explorer_drag(&mut state, encode_drag_release()).unwrap_or_else(|e| panic!("{e}"));
+    let (toasts, _) = state.shell.notifications.visible_toasts();
+    assert_eq!(toasts.len(), 1, "cycle drop rejection must emit a warning toast");
+    assert_eq!(toasts[0].severity, ToastSeverity::Warning);
+    assert!(tmp.0.join("src/nested").is_dir());
+}
+
+#[test]
+fn drop_target_colors_use_accent_for_valid_and_error_for_invalid_in_both_themes() {
+    use crate::workbench_app::emit::project::explorer::drop_target_colors;
+    use crate::workbench_app::theme::UiTheme;
+    for theme in [UiTheme::Dark, UiTheme::Light] {
+        let colors = theme.colors();
+        let (valid_fill, valid_border) = drop_target_colors(true, colors);
+        assert_eq!(valid_border, colors.accent);
+        assert!(valid_fill.to_rgba8_premul()[3] > 0 && valid_fill.to_rgba8_premul()[3] < 255);
+        let (bad_fill, bad_border) = drop_target_colors(false, colors);
+        assert_eq!(bad_border, colors.err);
+        assert!(bad_fill.to_rgba8_premul()[3] > 0 && bad_fill.to_rgba8_premul()[3] < 255);
+    }
+}

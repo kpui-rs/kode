@@ -359,6 +359,15 @@ pub(super) fn gutter_popup_signature(shell: &ShellState) -> u64 {
     sig
 }
 
+/// Computes a stable left-region signature for Explorer drag hover and validity flags.
+pub(super) fn explorer_drag_signature(shell: &ShellState) -> u64 {
+    let flags = crate::workbench_app::emit::project::explorer::drag_impact_hash();
+    let Some(hover) = shell.w6.explorer_drag_hover.as_deref() else {
+        return flags << 48;
+    };
+    (flags << 48) ^ (1_u64 << 52) ^ super::hash_bytes(hover.as_bytes()).rotate_left(13)
+}
+
 /// Computes an `O(1)` editor-region signature for the Find Bar and its overview ruler matches.
 pub(super) fn find_bar_signature(shell: &ShellState) -> u64 {
     let find = &shell.w6.find_replace;

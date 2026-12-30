@@ -333,8 +333,7 @@ fn replace_search_file(state: &mut WorkbenchState, path_id: u64) -> Result<(), S
         let _ = c.refresh_workspace(); c.invalidate_quick_open_index(); out
     };
     for (p, l, col) in replaced { state.shell.w6.search_view.dismiss_hit(&p, l, col); }
-    let sev = if !report.failed.is_empty() { ToastSeverity::Error } else if !report.skipped.is_empty() { ToastSeverity::Warning } else { ToastSeverity::Success };
-    let msg = tr_args("search-summary-clean", &[("files", ArgValue::Int(report.replaced_files as i64)), ("hits", ArgValue::Int(report.replaced_matches as i64))]);
+    let (sev, msg) = crate::workbench_app::controller::KodeWorkbench::classify_replace_file_notice(&report, &actions);
     state.shell.w6.search_view.record_reload_actions(actions); state.shell.w6.search_view.replace.record_report(report);
     set_typed_notice(state, sev, msg, "Search"); Ok(())
 }

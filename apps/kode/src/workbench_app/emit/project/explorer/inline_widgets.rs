@@ -27,6 +27,7 @@ struct ExplorerUiMirror {
     cut_paths: Vec<String>,
     drag_active: bool,
     drag_copy_active: bool,
+    drag_hover_invalid: bool,
     speed_search_badge: Option<(String, usize, usize)>,
     inline_name: Option<InlineNameMirror>,
 }
@@ -49,6 +50,87 @@ pub(crate) fn set_drag_active_mirror(active: bool) {
 /// Publishes drag Copy mode flag for the `+ Copy` badge.
 pub(crate) fn set_drag_copy_mirror(active: bool) {
     EXPLORER_UI_MIRROR.with(|cell| cell.borrow_mut().drag_copy_active = active);
+}
+
+/// Publishes whether the currently hovered drag target is blocked (self, descendant, or no-op).
+pub(crate) fn set_drag_hover_invalid_mirror(invalid: bool) {
+    EXPLORER_UI_MIRROR.with(|cell| cell.borrow_mut().drag_hover_invalid = invalid);
+}
+
+/// Returns whether the currently hovered drag target is blocked from receiving the drop.
+pub(super) fn is_drag_hover_invalid() -> bool {
+    EXPLORER_UI_MIRROR.with(|cell| cell.borrow().drag_hover_invalid)
+}
+
+/// Returns a stable invalidation hash for transient Explorer drag highlight flags.
+pub(crate) fn drag_impact_hash() -> u64 {
+    EXPLORER_UI_MIRROR.with(|cell| {
+        let m = cell.borrow();
+        u64::from(m.drag_active)
+            | (u64::from(m.drag_copy_active) << 1)
+            | (u64::from(m.drag_hover_invalid) << 2)
+    })
+}
+
+/// Returns `(tint_fill, border_color)` for an Explorer drag drop-target indicator.
+///
+/// Valid drop targets receive a translucent accent tint and crisp accent border; blocked targets
+/// (self, descendant, or same-parent no-op) receive a subtle warning-error outline so the user
+/// immediately understands the drop will not mutate disk.
+#[must_use]
+pub(crate) fn drop_target_colors(
+    valid: bool,
+    colors: crate::workbench_app::theme::ThemeColors,
+) -> (kpui::types::Color, kpui::types::Color) {
+    if valid {
+        (kpui::kit::with_alpha(colors.accent, 0.16), colors.accent)
+    } else {
+        (kpui::kit::with_alpha(colors.err, 0.10), colors.err)
+    }
+}
+
+/// Emits the rounded drop-target tint and crisp border overlay inside a hovered Explorer row.
+pub(super) fn emit_drop_target_highlight(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    pill_w: f32,
+    pill_h: f32,
+    valid: bool,
+) {
+    let (fill, border) = drop_target_colors(valid, context.shell.theme.colors());
+    let radius = crate::workbench_app::chrome::tokens::RADIUS_LIST_ROW;
+    let pts = super::row_helpers::rounded_rect_points(pill_w.max(8.0), pill_h.max(8.0), radius);
+    let mut stroke = pts.clone();
+    if let Some(&first) = stroke.first() {
+        stroke.push(first);
+    }
+    writer.canvas(
+        node,
+        context.styles.shell.dock.body,
+        vec![
+            kpui::types::VectorCommand::FillPolygon {
+                points: pts,
+                color: fill,
+            },
+            kpui::types::VectorCommand::StrokePolyline {
+                points: stroke,
+                stroke_width: kpui::prelude::Px(1.5),
+                color: border,
+            },
+        ],
+    );
+    if let Ok(ov) = LayoutOverride::new_checked(
+        pill_w.max(8.0),
+        pill_h.max(8.0),
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_W
+            | LayoutOverrideFlags::FIXED_H
+            | LayoutOverrideFlags::LOCAL_OFFSET,
+    ) {
+        writer.set_layout_override(ov);
+    }
 }
 
 /// Publishes the active Speed Search badge snapshot (`None` hides the badge).

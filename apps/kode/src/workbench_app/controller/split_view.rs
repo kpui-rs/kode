@@ -143,23 +143,40 @@ impl KodeWorkbench {
         })
     }
 
-    /// Rebinds open document paths inside `DocumentRegistry` after rename/cut-paste moves.
+    /// Rebinds open document paths inside `DocumentRegistry` after rename/cut-paste/drag moves.
     ///
     /// Matches by canonical key when available and falls back to normalized `display_path`
-    /// (including descendants of renamed folders) because `old_path` no longer exists on disk
+    /// (including descendants of moved folders) because `old_path` no longer exists on disk
     /// after the filesystem rename completes.
     pub(crate) fn apply_path_rewrites(&mut self, rewrites: &[crate::explorer::ops::PathRewrite]) {
+        let root_norm = kode_core::strip_verbatim_prefix(&self.root.to_string_lossy())
+            .replace('\\', "/");
+        let root_trim = root_norm.trim_end_matches('/');
+        let norm_rel = |raw: &str| -> String {
+            let cleaned = kode_core::strip_verbatim_prefix(raw).replace('\\', "/");
+            let trimmed = cleaned.trim().trim_start_matches("./").trim_matches('/');
+            if let Some(rest) = trimmed.strip_prefix(root_trim)
+                && (rest.is_empty() || rest.starts_with('/'))
+            {
+                rest.trim_matches('/').to_owned()
+            } else {
+                trimmed.to_owned()
+            }
+        };
         let mut rebound = false;
         for rw in rewrites {
-            let old_norm = rw.old_path.replace('\\', "/");
-            let new_norm = rw.new_path.replace('\\', "/");
+            let old_norm = norm_rel(&rw.old_path);
+            let new_norm = norm_rel(&rw.new_path);
+            if old_norm.is_empty() || new_norm.is_empty() {
+                continue;
+            }
             let old_prefix = format!("{old_norm}/");
-            let old_abs = self.root.join(&rw.old_path);
+            let old_abs = self.root.join(&old_norm);
             let matches: Vec<(kode_core::services::ResourceId, std::path::PathBuf, String)> = self
                 .registry
                 .documents()
                 .filter_map(|doc| {
-                    let display_norm = doc.display_path().replace('\\', "/");
+                    let display_norm = norm_rel(doc.display_path());
                     let is_exact = doc.resource_key()
                         == &kode_core::services::ResourceKey::File(old_abs.clone())
                         || display_norm == old_norm;

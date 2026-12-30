@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use kode_core::i18n::ArgValue;
 use kode_core::search::{ReplaceReloadAction, SearchHit};
 use kode_core::services::{DocumentId, ResourceKey};
 
@@ -13,6 +14,8 @@ use super::{
     GlobalReplaceReport, ReplaceFileIssue, ReplaceMatchSpan, ReplacementTemplate, hit_byte_span,
 };
 use crate::search_panel::view_state::normalize_search_path;
+use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::services::notifications::ToastSeverity;
 
 type HitCoord = (String, u64, u64);
 
@@ -31,6 +34,65 @@ struct UntitledEditItem {
 }
 
 impl KodeWorkbench {
+    /// Classifies toast severity and localized summary text for a per-file replace outcome.
+    ///
+    /// Inspects both `report` and `actions` so external skips or dirty-buffer conflicts never
+    /// surface as a misleading `Success` toast reporting zero replaced matches.
+    #[must_use]
+    pub(crate) fn classify_replace_file_notice(
+        report: &GlobalReplaceReport,
+        actions: &[ReplaceReloadAction],
+    ) -> (ToastSeverity, String) {
+        let has_fail = !report.failed.is_empty()
+            || actions
+                .iter()
+                .any(|a| matches!(a, ReplaceReloadAction::Failed { .. }));
+        let has_warn = !report.skipped.is_empty()
+            || actions.iter().any(|a| {
+                matches!(
+                    a,
+                    ReplaceReloadAction::ConflictDirtyBuffer { .. }
+                        | ReplaceReloadAction::SkippedExternalModified(_)
+                )
+            });
+        if has_fail || has_warn {
+            let sev = if has_fail {
+                ToastSeverity::Error
+            } else {
+                ToastSeverity::Warning
+            };
+            let msg = tr_args(
+                "search-summary-issues",
+                &[
+                    ("files", ArgValue::Int(report.replaced_files as i64)),
+                    ("hits", ArgValue::Int(report.replaced_matches as i64)),
+                    (
+                        "skipped",
+                        ArgValue::Int(report.skipped.len().max(usize::from(has_warn)) as i64),
+                    ),
+                    (
+                        "failed",
+                        ArgValue::Int(report.failed.len().max(usize::from(has_fail)) as i64),
+                    ),
+                ],
+            );
+            (sev, msg)
+        } else if report.replaced_matches == 0 {
+            (ToastSeverity::Info, tr("dialog-replace-no-matches"))
+        } else {
+            (
+                ToastSeverity::Success,
+                tr_args(
+                    "search-summary-clean",
+                    &[
+                        ("files", ArgValue::Int(report.replaced_files as i64)),
+                        ("hits", ArgValue::Int(report.replaced_matches as i64)),
+                    ],
+                ),
+            )
+        }
+    }
+
     /// Replaces all non-dismissed search hits in `rel_path` atomically using `template`.
     ///
     /// Routes closed and clean open files through atomic disk CAS writes (reloading clean open
