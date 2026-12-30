@@ -56,3 +56,10 @@ syntax-backend-fallback-error = 内置回退（加载失败）
 
 # WP-P5-HYGIENE
 statusbar-lang-plain-text = 纯文本
+
+# Wave 25 Breadcrumbs
+statusbar-a11y-breadcrumb-ellipsis = 展开已折叠的路径文件夹
+statusbar-a11y-breadcrumb-folder = 在资源管理器中定位文件夹: { $label }
+statusbar-a11y-breadcrumb-file = 切换同级文件: { $label }
+statusbar-a11y-breadcrumb-symbol = 跳转到符号: { $label }
+statusbar-a11y-breadcrumb-special = 聚焦当前视图: { $label }

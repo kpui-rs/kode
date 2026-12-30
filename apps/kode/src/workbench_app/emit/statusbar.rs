@@ -23,10 +23,12 @@ use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use self::actions::StatusbarMsg;
 use self::breadcrumbs::{
-    CollapsedSegment, collapse_breadcrumb_segments, parse_breadcrumb_segments,
+    BREADCRUMB_ICON_PX, CollapsedSegment, collapse_breadcrumb_segments, parse_breadcrumb_segments,
+    special_breadcrumb,
 };
 use self::types::{
-    LspBadgeState, NoticeBadge, StatusDataSource, StatusSnapshot, compute_statusbar_layout,
+    LspBadgeState, NoticeBadge, SegmentKind, StatusDataSource, StatusSnapshot,
+    compute_statusbar_layout,
 };
 use super::common::{RenderContext, key};
 use crate::workbench_app::i18n::{tr, tr_args};
@@ -100,7 +102,7 @@ fn emit_vim_indicator(
     }
 }
 
-/// Resolves breadcrumb, language, and active-document state, preferring active Diff metadata.
+/// Resolves breadcrumb, language, and active-document state across Settings, Diff, Welcome, and files.
 fn resolve_document_readout(
     diff_path: Option<&str>,
     breadcrumb: &str,
@@ -109,14 +111,19 @@ fn resolve_document_readout(
     symbols: &[types::BreadcrumbSegment],
 ) -> (Vec<types::BreadcrumbSegment>, &'static str, bool) {
     if let Some(path) = diff_path {
-        let name = std::path::Path::new(path)
+        let cleaned = kode_core::format_display_path(std::path::Path::new(path));
+        let name = std::path::Path::new(&cleaned)
             .file_name()
             .and_then(|n| n.to_str())
             .filter(|s| !s.is_empty())
-            .unwrap_or(path);
+            .unwrap_or(cleaned.as_str());
         let label = tr_args("editor-diff-tab-label", &[("name", ArgValue::Str(name))]);
-        let lang = crate::workbench_app::syntax::language_label(path);
-        (parse_breadcrumb_segments(&label, &[]), lang, true)
+        let lang = crate::workbench_app::syntax::language_label(&cleaned);
+        (
+            special_breadcrumb(label, KodeIcon::GitCommit, &[]),
+            lang,
+            true,
+        )
     } else {
         (
             parse_breadcrumb_segments(breadcrumb, symbols),
@@ -150,13 +157,21 @@ fn build_snapshot(context: &RenderContext<'_>) -> StatusSnapshot {
         cursor_line: context.view.cursor_line,
     };
     let symbols = source.symbol_tail();
-    let (breadcrumbs, language, has_active_document) = resolve_document_readout(
-        context.view.diff_path.as_deref(),
-        &context.view.breadcrumb,
-        context.view.language,
-        context.view.has_active_document,
-        &symbols,
-    );
+    let (breadcrumbs, language, has_active_document) = if context.shell.settings_open {
+        (
+            special_breadcrumb(tr("settings-title"), KodeIcon::Settings, &[]),
+            context.view.language,
+            false,
+        )
+    } else {
+        resolve_document_readout(
+            context.view.diff_path.as_deref(),
+            &context.view.breadcrumb,
+            context.view.language,
+            context.view.has_active_document,
+            &symbols,
+        )
+    };
     // Derive the layout-facing LSP badge from the same bridge pill the emitter renders, so an idle
     // server reserves zero width and the right cluster stays aligned when the pill is suppressed.
     let lsp_state = if let Some(bridge) = context.lsp_bridge {
@@ -253,7 +268,7 @@ fn emit_diagnostics_pill(
     writer.end();
 }
 
-/// Emits the interactive breadcrumb trail with `22px` chevron gaps and middle collapse to `…`.
+/// Emits the interactive breadcrumb trail with icons, hover pills, `a11y` names, and leading `…` collapse.
 fn emit_breadcrumbs(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -269,6 +284,7 @@ fn emit_breadcrumbs(
             return;
         }
         let collapsed = collapse_breadcrumb_segments(&snapshot.breadcrumbs, available_width);
+        let last_pos = collapsed.len().saturating_sub(1);
         for (pos, entry) in collapsed.iter().enumerate() {
             if pos > 0 {
                 writer.container(node.child(200 + pos as u64), styles.breadcrumb_sep, |w| {
@@ -285,6 +301,10 @@ fn emit_breadcrumbs(
                             .statusbar
                             .bind(StatusbarMsg::BreadcrumbClick(0).encode()),
                     );
+                    writer.a11y(
+                        SemanticRole::Button,
+                        &tr("statusbar-a11y-breadcrumb-ellipsis"),
+                    );
                     writer.text_static(seg_key.child(1), styles.text_dim, "…");
                     writer.end();
                 }
@@ -292,23 +312,117 @@ fn emit_breadcrumbs(
                     original_index,
                     segment,
                 } => {
-                    writer.begin_container(seg_key, styles.breadcrumb_seg);
-                    writer.on_click(
-                        context
-                            .routes
-                            .statusbar
-                            .bind(StatusbarMsg::BreadcrumbClick(*original_index).encode()),
+                    emit_breadcrumb_item(
+                        writer,
+                        context,
+                        seg_key,
+                        *original_index,
+                        segment,
+                        pos == last_pos,
                     );
-                    let seg_label = crate::workbench_app::i18n::display_tab_label(
-                        &segment.label,
-                        &segment.label,
-                    );
-                    writer.text_styled(seg_key.child(1), styles.text_muted, &seg_label);
-                    writer.end();
                 }
             }
         }
     });
+}
+
+/// Emits one clickable breadcrumb segment with role-specific icon, foreground emphasis, and action.
+fn emit_breadcrumb_item(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    seg_key: NodeKey,
+    original_index: usize,
+    segment: &types::BreadcrumbSegment,
+    is_last: bool,
+) {
+    let styles = &context.styles.statusbar;
+    let raw_label = if matches!(segment.kind, SegmentKind::Symbol { .. }) {
+        segment.label.clone()
+    } else {
+        crate::workbench_app::i18n::display_tab_label(&segment.label, &segment.label)
+    };
+    let (action, a11y_label, text_style) = match &segment.kind {
+        SegmentKind::Dir(_) => (
+            StatusbarMsg::BreadcrumbRevealFolder(original_index),
+            tr_args(
+                "statusbar-a11y-breadcrumb-folder",
+                &[("label", ArgValue::Str(&raw_label))],
+            ),
+            styles.text_muted,
+        ),
+        SegmentKind::File(_) => (
+            StatusbarMsg::BreadcrumbClick(original_index),
+            tr_args(
+                "statusbar-a11y-breadcrumb-file",
+                &[("label", ArgValue::Str(&raw_label))],
+            ),
+            styles.text_body,
+        ),
+        SegmentKind::Symbol { .. } => (
+            StatusbarMsg::BreadcrumbOpenSymbols,
+            tr_args(
+                "statusbar-a11y-breadcrumb-symbol",
+                &[("label", ArgValue::Str(&raw_label))],
+            ),
+            if is_last {
+                styles.text_body
+            } else {
+                styles.text_muted
+            },
+        ),
+        SegmentKind::Special => (
+            StatusbarMsg::BreadcrumbFocusEditor,
+            tr_args(
+                "statusbar-a11y-breadcrumb-special",
+                &[("label", ArgValue::Str(&raw_label))],
+            ),
+            styles.text_body,
+        ),
+    };
+    writer.begin_container(seg_key, styles.breadcrumb_seg);
+    writer.on_click(context.routes.statusbar.bind(action.encode()));
+    writer.a11y(SemanticRole::Button, &a11y_label);
+    match &segment.kind {
+        SegmentKind::File(_) => {
+            let (icon_src, icon_style) = crate::icons::theme::resolve_entry_icon(
+                context.shell.settings.v5.icon_theme.as_str(),
+                context.styles,
+                &segment.label,
+                crate::icons::file_icons::EntryKind::File,
+            );
+            emit_uniform_breadcrumb_icon(writer, seg_key.child(1), icon_src, icon_style);
+        }
+        SegmentKind::Symbol { .. } | SegmentKind::Special => {
+            let icon_style = if is_last {
+                styles.text_muted
+            } else {
+                styles.text_dim
+            };
+            emit_uniform_breadcrumb_icon(writer, seg_key.child(1), segment.icon.source(), icon_style);
+        }
+        SegmentKind::Dir(_) => {}
+    }
+    writer.text_styled(seg_key.child(2), text_style, &raw_label);
+    writer.end();
+}
+
+/// Emits a fixed `13x13` icon inside a breadcrumb pill so varied glyph metrics never stretch row height.
+fn emit_uniform_breadcrumb_icon(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    source: kpui::render::IconSource,
+    style: kpui::prelude::StyleId,
+) {
+    writer.icon_source(node, source, style);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        BREADCRUMB_ICON_PX,
+        BREADCRUMB_ICON_PX,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W | kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
 }
 
 #[cfg(test)]

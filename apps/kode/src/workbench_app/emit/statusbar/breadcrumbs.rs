@@ -4,7 +4,7 @@
 //! Interactive breadcrumb parsing, middle-ellipsis collapsing, and generation-gated dir dropdown.
 
 use crate::icons::KodeIcon;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -15,6 +15,12 @@ use crate::workbench_app::chrome::tokens::{
     BREADCRUMB_ELLIPSIS_W_PX as ELLIPSIS_SEGMENT_WIDTH_PX,
     BREADCRUMB_SEGMENT_PAD_X_PX as SEGMENT_PAD_X_PX,
 };
+
+/// Uniform square pixel dimension for file and symbol icons rendered inside breadcrumb pills.
+pub(crate) const BREADCRUMB_ICON_PX: f32 = 13.0;
+
+/// Horizontal footprint reserved in width estimates for a file, special, or symbol icon + gap.
+const BREADCRUMB_ICON_ADVANCE_PX: f32 = 16.0;
 
 /// One row displayed inside a breadcrumb directory or symbol dropdown menu.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,12 +45,51 @@ pub(crate) enum CollapsedSegment {
     },
 }
 
+/// Returns whether a tab display path identifies an unsaved in-memory `Untitled-*` buffer.
+#[must_use]
+pub(crate) fn is_untitled_path(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    trimmed == "Untitled"
+        || trimmed
+            .strip_prefix("Untitled-")
+            .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Builds a single non-filesystem breadcrumb segment for `Welcome`, `Settings`, or `Untitled`.
+#[must_use]
+pub(crate) fn special_breadcrumb(
+    label: String,
+    icon: KodeIcon,
+    symbols: &[BreadcrumbSegment],
+) -> Vec<BreadcrumbSegment> {
+    let mut out = Vec::with_capacity(1 + symbols.len().min(2));
+    out.push(BreadcrumbSegment {
+        label,
+        kind: SegmentKind::Special,
+        icon,
+    });
+    for symbol in symbols.iter().take(2) {
+        out.push(symbol.clone());
+    }
+    out
+}
+
 /// Parses a path string plus optional symbol tail into typed breadcrumb segments.
+///
+/// Always strips Windows verbatim prefixes via `kode_core::format_display_path` so UI trails
+/// never leak `\\?\` segments, and classifies `Welcome` / `Untitled-*` as `SegmentKind::Special`.
 pub(crate) fn parse_breadcrumb_segments(
     raw: &str,
     symbols: &[BreadcrumbSegment],
 ) -> Vec<BreadcrumbSegment> {
-    let cleaned = kode_core::strip_verbatim_prefix(raw);
+    let cleaned = kode_core::format_display_path(Path::new(raw));
+    let trimmed = cleaned.trim();
+    if trimmed == "Welcome" {
+        return special_breadcrumb(trimmed.to_owned(), KodeIcon::File, &[]);
+    }
+    if is_untitled_path(trimmed) {
+        return special_breadcrumb(trimmed.to_owned(), KodeIcon::File, symbols);
+    }
     let parts: Vec<&str> = cleaned
         .split(['/', '\\'])
         .flat_map(|seg| seg.split(" > "))
@@ -81,10 +126,10 @@ pub(crate) fn parse_breadcrumb_segments(
     out
 }
 
-/// Collapses intermediate directory segments closest to root first when width overflows.
+/// Collapses leading directory segments to `…` when horizontal width overflows.
 ///
-/// Always retains the filename segment and the last symbol segment (when present) so users
-/// never lose track of the active document or enclosing function.
+/// Prefers retaining the closest parent folders, the active filename, and the enclosing symbol
+/// tail so narrow viewports never clip or collide with right-side statusbar pills.
 pub(crate) fn collapse_breadcrumb_segments(
     segments: &[BreadcrumbSegment],
     available_width_px: f32,
@@ -107,19 +152,18 @@ pub(crate) fn collapse_breadcrumb_segments(
 
     let file_idx = segments
         .iter()
-        .rposition(|seg| matches!(seg.kind, SegmentKind::File(_)))
+        .rposition(|seg| matches!(seg.kind, SegmentKind::File(_) | SegmentKind::Special))
         .unwrap_or_else(|| segments.len() - 1);
 
     let mut hidden_end = 0usize;
-    let max_hidden_end = file_idx;
-    while hidden_end < max_hidden_end {
+    while hidden_end < file_idx {
         hidden_end += 1;
-        let candidate = build_collapsed(segments, 1, hidden_end);
+        let candidate = build_collapsed(segments, 0, hidden_end);
         if measure_collapsed(&candidate) <= available_width_px {
             return candidate;
         }
     }
-    // Fall back to keeping root + ellipsis + file/symbol tail when still tight.
+    // Keep ellipsis + filename + enclosing symbol tail when even the closest parent overflows.
     if file_idx >= 1 {
         build_collapsed(segments, 0, file_idx)
     } else {
@@ -182,13 +226,14 @@ fn measure_collapsed(segments: &[CollapsedSegment]) -> f32 {
     items + gaps
 }
 
-/// Estimates horizontal span of a single breadcrumb label pill.
+/// Estimates horizontal span of a single breadcrumb label pill including icon width when shown.
 fn estimate_segment_width(segment: &BreadcrumbSegment) -> f32 {
     let chars = segment.label.chars().count().max(1) as f32;
-    let icon_w = if matches!(segment.kind, SegmentKind::Symbol { .. }) {
-        16.0
-    } else {
-        0.0
+    let icon_w = match segment.kind {
+        SegmentKind::Dir(_) => 0.0,
+        SegmentKind::File(_) | SegmentKind::Special | SegmentKind::Symbol { .. } => {
+            BREADCRUMB_ICON_ADVANCE_PX
+        }
     };
     SEGMENT_PAD_X_PX + icon_w + chars * CHAR_EST_PX
 }

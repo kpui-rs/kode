@@ -257,6 +257,7 @@ impl KodeWorkbench {
             diag_gen: self.lsp.diagnostics_gen(),
             diff_seq,
             grammar_gen: self.editor.grammar_generation() ^ self.editor.language_override_gen(),
+            outline_gen: self.outline_version(),
         }
     }
 

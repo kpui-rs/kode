@@ -277,6 +277,7 @@ impl KodeWorkbench {
             vim_pending: self.editor.vim_pending_seq(),
             vim_ex_line: self.editor.vim_ex_line(),
             diagnostics: DiagnosticCounts { errors, warnings },
+            outline: self.enclosing_outline_rows(self.cursor_line),
             service_error: self.oldest_service_error().map(str::to_string),
             version: self.status_version(),
         }
