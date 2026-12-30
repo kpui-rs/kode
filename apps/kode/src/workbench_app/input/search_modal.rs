@@ -154,6 +154,9 @@ fn handle_modal_query_key(
 }
 
 /// Applies the active modal scope (`Project` / `Directory` / `OpenFiles` / `CurrentFile`) globs.
+///
+/// Guards against silent widening to the entire project when `Directory` or `CurrentFile` is
+/// selected without an active file, or when `OpenFiles` has no file-backed open tabs.
 pub(crate) fn apply_modal_scope_filter(
     state: &WorkbenchState,
     mut query: kode_core::search::SearchQuery,
@@ -167,25 +170,42 @@ pub(crate) fn apply_modal_scope_filter(
         return query;
     };
     let mut includes = query.include_globs.clone();
+    let mut excludes = query.exclude_globs.clone();
+    let block_all = |inc: &mut Vec<String>, exc: &mut Vec<String>| {
+        inc.push(crate::workbench_app::emit::project::search::scope::NO_ACTIVE_FILE_SCOPE_GLOB.to_owned());
+        exc.push("**".to_owned());
+    };
     match scope {
         FindModalScope::Project => {}
         FindModalScope::CurrentFile => {
-            let rel = c.active_relative_path();
-            if !rel.is_empty() {
+            let rel = c.active_relative_path().replace('\\', "/");
+            if rel.is_empty() {
+                block_all(&mut includes, &mut excludes);
+            } else {
                 includes.push(rel);
             }
         }
         FindModalScope::Directory => {
-            let rel = c.active_relative_path();
-            if let Some((dir, _)) = rel.rsplit_once('/') {
+            let rel = c.active_relative_path().replace('\\', "/");
+            if rel.is_empty() {
+                block_all(&mut includes, &mut excludes);
+            } else if let Some((dir, _)) = rel.rsplit_once('/') {
                 includes.push(format!("{dir}/**"));
             }
         }
         FindModalScope::OpenFiles => {
-            includes.extend(c.open_file_relative_paths());
+            let open_paths = c.open_file_relative_paths();
+            if open_paths.is_empty() {
+                // Keep includes empty so open untitled buffers remain searchable while disk files stay excluded.
+                excludes.push("**".to_owned());
+            } else {
+                includes.extend(open_paths);
+            }
         }
     }
-    query = query.with_include_globs(includes);
+    query = query
+        .with_include_globs(includes)
+        .with_exclude_globs(excludes);
     query
 }
 
@@ -199,9 +219,15 @@ pub(crate) fn sync_modal_preview_context(state: &mut WorkbenchState) {
     state.shell.w6.search_view.modal.preview_context = ctx;
 }
 
-/// Mirrors controller validation state and refreshes preview context after search restarts.
+/// Mirrors controller validation state, syncs `modal.scope` -> `scope.kind`, and refreshes preview.
 pub(crate) fn sync_validation_and_preview(state: &mut WorkbenchState) {
     if let Ok(controller) = state.controller.try_borrow() {
+        let active_rel = controller.active_relative_path();
+        let active_opt = (!active_rel.is_empty()).then_some(active_rel.as_str());
+        let _ = crate::workbench_app::emit::project::search::scope::sync_modal_scope_to_kind(
+            &mut state.shell.w6.search_view,
+            active_opt,
+        );
         let (rx_err, stale, repl_ok) = controller.search_validation_state();
         state
             .shell

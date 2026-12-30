@@ -81,6 +81,9 @@ impl KodeWorkbench {
                 rel_path.to_owned(),
             ));
         };
+        if let Some(untitled_doc_id) = self.find_untitled_doc_for_hit(&hit.path) {
+            return self.replace_single_untitled_hit(untitled_doc_id, &hit, replacement);
+        }
         let full = self.root.join(&hit.path);
         let text = std::fs::canonicalize(&full)
             .ok()
@@ -93,25 +96,9 @@ impl KodeWorkbench {
             })
             .or_else(|| std::fs::read_to_string(&full).ok())
             .ok_or_else(|| format!("unable to read target file: {}", hit.path))?;
-        let line_idx = hit.line.saturating_sub(1) as usize;
-        let Some(line_start) = text
-            .split_inclusive('\n')
-            .take(line_idx)
-            .map(str::len)
-            .reduce(usize::saturating_add)
-            .or_else(|| (line_idx == 0).then_some(0))
-        else {
+        let Some((col_start, end)) = hit_byte_span(&text, &hit) else {
             return Ok(ReplaceReloadAction::SkippedExternalModified(hit.path));
         };
-        let col_start = line_start.saturating_add(hit.column.saturating_sub(1) as usize);
-        let end = col_start.saturating_add(hit.matched_text.len());
-        if end > text.len()
-            || !text.is_char_boundary(col_start)
-            || !text.is_char_boundary(end)
-            || &text[col_start..end] != hit.matched_text.as_str()
-        {
-            return Ok(ReplaceReloadAction::SkippedExternalModified(hit.path));
-        }
         let span = crate::search_panel::replace::ReplaceMatchSpan {
             start_byte: col_start,
             end_byte: end,
@@ -137,6 +124,99 @@ impl KodeWorkbench {
         } else {
             Ok(ReplaceReloadAction::SkippedExternalModified(hit.path))
         }
+    }
+
+    /// Matches an open `Untitled` document by display label or case-insensitive `untitled-<id>`.
+    fn find_untitled_doc_for_hit(&self, path: &str) -> Option<kode_core::services::DocumentId> {
+        let lower = path.to_ascii_lowercase();
+        let parsed_id = lower.strip_prefix("untitled-").and_then(|s| s.parse::<u64>().ok());
+        self.registry
+            .documents()
+            .find(|doc| {
+                matches!(doc.resource_key(), kode_core::services::ResourceKey::Untitled(_))
+                    && (doc.display_path() == path
+                        || parsed_id == Some(doc.document_id().raw()))
+            })
+            .map(|doc| doc.document_id())
+    }
+
+    /// Replaces one matched span inside an open `Untitled` buffer as a single undo step.
+    fn replace_single_untitled_hit(
+        &mut self,
+        doc_id: kode_core::services::DocumentId,
+        hit: &kode_core::search::SearchHit,
+        replacement: &str,
+    ) -> Result<ReplaceReloadAction, String> {
+        let Some(doc) = self.registry.document(doc_id) else {
+            return Ok(ReplaceReloadAction::SkippedExternalModified(hit.path.clone()));
+        };
+        if !matches!(doc.resource_key(), kode_core::services::ResourceKey::Untitled(_)) {
+            return Ok(ReplaceReloadAction::SkippedExternalModified(hit.path.clone()));
+        }
+        let Ok(text) = doc.buffer().read_text() else {
+            return Ok(ReplaceReloadAction::SkippedExternalModified(hit.path.clone()));
+        };
+        let Some((start, end)) = hit_byte_span(&text, hit) else {
+            return Ok(ReplaceReloadAction::SkippedExternalModified(hit.path.clone()));
+        };
+        match self.apply_untitled_span_tx(doc_id, &[(start, end)], replacement) {
+            Ok(()) => {
+                self.clamp_doc_views_utf8(doc_id);
+                self.request_analysis(doc_id);
+                Ok(ReplaceReloadAction::ReloadedClean(hit.path.clone()))
+            }
+            Err(reason) => Ok(ReplaceReloadAction::Failed {
+                path: hit.path.clone(),
+                reason,
+            }),
+        }
+    }
+
+    /// Applies descending byte-span edits to one untitled document as one undo step.
+    fn apply_untitled_span_tx(
+        &mut self,
+        doc_id: kode_core::services::DocumentId,
+        spans: &[(usize, usize)],
+        replacement: &str,
+    ) -> Result<(), String> {
+        let Some(doc) = self.registry.document(doc_id) else {
+            return Err("untitled document unavailable".to_owned());
+        };
+        let edits: Vec<kode_buffer::Edit> = spans
+            .iter()
+            .rev()
+            .map(|(s, e)| {
+                kode_buffer::Edit::new(
+                    kode_buffer::ByteOffset(*s as u64),
+                    kode_buffer::ByteOffset(*e as u64),
+                    replacement,
+                )
+            })
+            .collect();
+        let tx = kode_buffer::EditTransaction::new(doc.buffer().revision(), edits, None, None);
+        let deltas = crate::workbench_app::editor::deltas_for_edits(doc.buffer(), tx.edits());
+        let is_active = self.registry.active_document_id() == Some(doc_id);
+        let Some(doc_mut) = self.registry.document_mut(doc_id) else {
+            return Err("untitled document unavailable".to_owned());
+        };
+        self.undo_history
+            .entry(doc_id)
+            .or_default()
+            .apply_external_transaction(doc_mut.buffer_mut(), tx)?;
+        let buffer = doc_mut.buffer();
+        self.editor.apply_edit_deltas(
+            doc_id,
+            &deltas,
+            buffer.revision().raw(),
+            buffer.source_generation().raw(),
+            buffer.line_count(),
+        );
+        if is_active {
+            let _ = self.lsp.refresh_stamp(buffer, self.editor.grammar_generation());
+        } else {
+            self.lsp.invalidate_document_diagnostics(buffer.id().raw());
+        }
+        Ok(())
     }
 
     /// Replaces literal matches across open `Untitled` buffers strictly in memory as one undo step.
@@ -176,43 +256,7 @@ impl KodeWorkbench {
             if spans.is_empty() {
                 continue;
             }
-            let edits: Vec<kode_buffer::Edit> = spans
-                .iter()
-                .rev()
-                .map(|(s, e)| {
-                    kode_buffer::Edit::new(
-                        kode_buffer::ByteOffset(*s as u64),
-                        kode_buffer::ByteOffset(*e as u64),
-                        replacement,
-                    )
-                })
-                .collect();
-            let rev = doc.buffer().revision();
-            let tx = kode_buffer::EditTransaction::new(rev, edits, None, None);
-            let deltas = crate::workbench_app::editor::deltas_for_edits(doc.buffer(), tx.edits());
-            let is_active = self.registry.active_document_id() == Some(doc_id);
-            if let Some(doc_mut) = self.registry.document_mut(doc_id)
-                && self
-                    .undo_history
-                    .entry(doc_id)
-                    .or_default()
-                    .apply_external_transaction(doc_mut.buffer_mut(), tx)
-                    .is_ok()
-            {
-                let buffer = doc_mut.buffer();
-                self.editor.apply_edit_deltas(
-                    doc_id,
-                    &deltas,
-                    buffer.revision().raw(),
-                    buffer.source_generation().raw(),
-                    buffer.line_count(),
-                );
-                let grammar_generation = self.editor.grammar_generation();
-                if is_active {
-                    let _ = self.lsp.refresh_stamp(buffer, grammar_generation);
-                } else {
-                    self.lsp.invalidate_document_diagnostics(buffer.id().raw());
-                }
+            if self.apply_untitled_span_tx(doc_id, &spans, replacement).is_ok() {
                 docs_touched = docs_touched.saturating_add(1);
                 total_matches = total_matches.saturating_add(spans.len());
                 touched_docs.push(doc_id);
@@ -394,6 +438,27 @@ impl KodeWorkbench {
         }
         std::fs::read_to_string(full).ok()
     }
+}
+
+/// Resolves and verifies one hit's exact UTF-8 byte span inside `text`.
+fn hit_byte_span(text: &str, hit: &kode_core::search::SearchHit) -> Option<(usize, usize)> {
+    let line_idx = hit.line.saturating_sub(1) as usize;
+    let line_start = text
+        .split_inclusive('\n')
+        .take(line_idx)
+        .map(str::len)
+        .reduce(usize::saturating_add)
+        .or_else(|| (line_idx == 0).then_some(0))?;
+    let start = line_start.saturating_add(hit.column.saturating_sub(1) as usize);
+    let end = start.saturating_add(hit.matched_text.len());
+    if end > text.len()
+        || !text.is_char_boundary(start)
+        || !text.is_char_boundary(end)
+        || &text[start..end] != hit.matched_text.as_str()
+    {
+        return None;
+    }
+    Some((start, end))
 }
 
 /// Finds non-overlapping literal match byte spans in `text` for untitled in-memory replace.

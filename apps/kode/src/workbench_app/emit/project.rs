@@ -205,6 +205,33 @@ fn emit_panel(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Panel
     }
 }
 
+/// Binds the sidebar Replace button to the selected visible non-dismissed hit.
+fn bind_current_replace_action(
+    context: &RenderContext<'_>,
+    converted_hits: &[kode_core::search::SearchHit],
+) -> Option<kpui::prelude::BoundAction> {
+    let filter = context.shell.w6.search_view.filters.compile();
+    let visible_hits: Vec<&kode_core::search::SearchHit> = converted_hits
+        .iter()
+        .filter(|hit| {
+            !context
+                .shell
+                .w6
+                .search_view
+                .is_hit_dismissed(&hit.path, hit.line, hit.column)
+                && filter.matches(&hit.path)
+        })
+        .collect();
+    let selected_idx = context.shell.w6.search_view.modal.selected_index;
+    visible_hits
+        .get(selected_idx)
+        .or_else(|| visible_hits.first())
+        .map(|hit| {
+            let loc_id = context.intern_location(&hit.path, hit.line, hit.column);
+            context.routes.search_replace_current.bind(loc_id)
+        })
+}
+
 /// Shared zero-I/O Search panel renderer reused by side docks and the bottom dock (fixes D1/D3/D4).
 pub(super) fn emit_search_panel(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let mut snippets = std::collections::BTreeMap::new();
@@ -247,13 +274,14 @@ pub(super) fn emit_search_panel(writer: &mut SlotWriter, context: &RenderContext
             }
         })
         .collect();
+    let replace_current = bind_current_replace_action(context, &converted_hits);
     let actions = search::SearchPanelActions {
         toggle_filters: Some(command_action(context, Command::SearchToggleFilter)),
         focus_include_glob: Some(command_action(context, Command::SearchFocusInclude)),
         focus_exclude_glob: Some(command_action(context, Command::SearchFocusExclude)),
         toggle_replace: Some(command_action(context, Command::SearchToggleReplace)),
         focus_replace: Some(command_action(context, Command::SearchFocusReplace)),
-        replace_current: None,
+        replace_current,
         replace_current_route: Some(context.routes.search_replace_current),
         replace_all: Some(command_action(context, Command::SearchReplaceAll)),
         confirm_replace_all: Some(command_action(

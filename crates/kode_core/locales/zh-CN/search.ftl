@@ -53,3 +53,7 @@ search-label-exclude = 排除:
 search-label-replace = 替换:
 search-replace-regex-hint = 替换为（正则模式支持 $1、$2）
 search-query-a11y = 在文件中查找
+
+# Wave 24 Search
+search-scope-no-active-file = 当前范围没有活动文件
+search-replace-hit-a11y = 替换此匹配
