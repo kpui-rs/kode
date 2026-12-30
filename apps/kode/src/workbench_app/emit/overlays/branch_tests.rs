@@ -108,7 +108,17 @@ fn branch_action_search_filters_labels_and_shortcuts() {
     assert!(tr("git-branch-action-commit").ends_with('…'));
     assert!(tr("git-branch-action-push").ends_with('…'));
     assert!(tr("git-branch-action-new").ends_with('…'));
-    assert!(tr("git-branch-filter-placeholder").ends_with('…'));
+    assert_eq!(
+        tr("git-branch-filter-placeholder"),
+        "Search branches, actions, repositories"
+    );
+    assert_eq!(
+        crate::workbench_app::i18n::tr_in(
+            kode_core::i18n::LocaleId::ZhCn,
+            "git-branch-filter-placeholder"
+        ),
+        "搜索分支、操作、仓库"
+    );
 }
 
 /// Exercises the no-cap branch list, fuzzy ranking, shortcuts, and popup geometry.

@@ -12,16 +12,16 @@ use crate::workbench_app::emit::common::RenderContext;
 
 /// Shared 10-color repository badge palette matching Commit Panel and Git Log 100%.
 pub(super) const GIT_REPO_BADGE_PALETTE: [u32; 10] = [
-    0xFF3F_8E85, // TOKEN-ALLOW: shared Wave 21 repo badge palette
-    0xFF6E_63B5, // TOKEN-ALLOW: shared Wave 21 repo badge palette
-    0xFF8C_539E, // TOKEN-ALLOW: shared Wave 21 repo badge palette
-    0xFF4D_8A5A, // TOKEN-ALLOW: shared Wave 21 repo badge palette
-    0xFF8D_5E46, // TOKEN-ALLOW: shared Wave 21 repo badge palette
-    0xFF8A_7643, // TOKEN-ALLOW: shared Wave 21 repo badge palette
-    0xFF8A_566B, // TOKEN-ALLOW: shared Wave 21 repo badge palette
-    0xFF2B_8C5B, // TOKEN-ALLOW: shared Wave 21 repo badge palette
-    0xFF4C_7BBF, // TOKEN-ALLOW: shared Wave 21 repo badge palette
-    0xFF7D_6E5D, // TOKEN-ALLOW: shared Wave 21 repo badge palette
+    0xFF4D_8A5A, // TOKEN-ALLOW: shared Wave 21b repo badge palette
+    0xFF6E_63B5, // TOKEN-ALLOW: shared Wave 21b repo badge palette
+    0xFF3F_8E85, // TOKEN-ALLOW: shared Wave 21b repo badge palette
+    0xFF8C_539E, // TOKEN-ALLOW: shared Wave 21b repo badge palette
+    0xFF8D_5E46, // TOKEN-ALLOW: shared Wave 21b repo badge palette
+    0xFF8A_7643, // TOKEN-ALLOW: shared Wave 21b repo badge palette
+    0xFF8A_566B, // TOKEN-ALLOW: shared Wave 21b repo badge palette
+    0xFF2B_8C5B, // TOKEN-ALLOW: shared Wave 21b repo badge palette
+    0xFF4C_7BBF, // TOKEN-ALLOW: shared Wave 21b repo badge palette
+    0xFF7D_6E5D, // TOKEN-ALLOW: shared Wave 21b repo badge palette
 ];
 
 /// Warm amber color for the current HEAD tag icon matching the reference popup.
@@ -30,18 +30,41 @@ pub(super) const AMBER_HEAD_TAG_ARGB: u32 = 0xFFD9_A74A; // TOKEN-ALLOW: referen
 /// Reference dark-mode horizontal divider line color between popup sections.
 const DARK_DIVIDER_ARGB: u32 = 0xFF39_3B40; // TOKEN-ALLOW: reference dark popup divider
 
-/// Deterministic FNV-1a lowercase hash mapping repository name to its shared badge ARGB color.
-///
-/// Hashing by repository name keeps color squares identical across Commit Panel, Topbar Branch
-/// Popup, and Git Log regardless of repository order or dirty filtering.
+/// Deterministic FNV-1a lowercase hash fallback when no workspace repository list is present.
 #[must_use]
-pub(super) fn repo_badge_color_u32(repo_name: &str) -> u32 {
+fn repo_badge_hash_u32(repo_name: &str) -> u32 {
     let mut h: u32 = 2_166_136_261;
     for b in repo_name.bytes() {
         h ^= u32::from(b.to_ascii_lowercase());
         h = h.wrapping_mul(16_777_619);
     }
     GIT_REPO_BADGE_PALETTE[(h as usize) % GIT_REPO_BADGE_PALETTE.len()]
+}
+
+/// Maps a repository name to its deterministic badge ARGB color using sorted workspace indexing.
+///
+/// Sorting unique lowercase names across all discovered workspace repositories assigns distinct
+/// palette slots with zero collisions for up to ten repositories, falling back to FNV-1a only
+/// when the discovered list is empty or omits the requested name.
+#[must_use]
+pub(super) fn repo_badge_color_in_workspace_u32<'a>(
+    repo_name: &str,
+    workspace_repo_names: impl IntoIterator<Item = &'a str>,
+) -> u32 {
+    let mut sorted: Vec<String> = workspace_repo_names
+        .into_iter()
+        .map(str::to_lowercase)
+        .collect();
+    if sorted.is_empty() {
+        return repo_badge_hash_u32(repo_name);
+    }
+    sorted.sort();
+    sorted.dedup();
+    let target = repo_name.to_lowercase();
+    match sorted.binary_search(&target) {
+        Ok(idx) => GIT_REPO_BADGE_PALETTE[idx % GIT_REPO_BADGE_PALETTE.len()],
+        Err(_) => repo_badge_hash_u32(repo_name),
+    }
 }
 
 /// Converts a packed `0xAARRGGBB` integer into a KPUI `Color`.
@@ -61,7 +84,7 @@ pub(super) enum BranchActionGlyph {
     UpdateDownLeft,
     /// Diagonal top-right push arrow (`↗`).
     PushUpRight,
-    /// Compact header fetch/update inward diagonal arrows.
+    /// Compact header update down-left arrow into an open bottom-left bracket.
     HeaderUpdate,
 }
 
@@ -125,7 +148,14 @@ pub(super) fn emit_repo_color_square(
     node: NodeKey,
     repo_name: &str,
 ) {
-    let color = argb_to_color(repo_badge_color_u32(repo_name));
+    let all_names = context
+        .shell
+        .w6
+        .git_multi
+        .repos
+        .iter()
+        .map(|repo| repo.name.as_str());
+    let color = argb_to_color(repo_badge_color_in_workspace_u32(repo_name, all_names));
     let cmds = vec![VectorCommand::FillPolygon {
         points: rounded_rect_points(0.0, 0.0, 12.0, 12.0, 2.0),
         color,
@@ -209,34 +239,20 @@ pub(super) fn emit_action_glyph(
             },
         ],
         BranchActionGlyph::HeaderUpdate => vec![
+            // Single clean down-left arrow into a bottom-left bracket for razor-sharp 14-16px rendering.
             VectorCommand::Line {
-                from: Point::new(Px(12.8), Px(3.2)),
-                to: Point::new(Px(8.6), Px(7.4)),
-                stroke_width: sw,
+                from: Point::new(Px(12.0), Px(4.0)),
+                to: Point::new(Px(4.2), Px(11.8)),
+                stroke_width: Px(1.25),
                 color,
             },
             VectorCommand::StrokePolyline {
                 points: vec![
-                    Point::new(Px(8.5), Px(4.0)),
-                    Point::new(Px(8.5), Px(7.5)),
-                    Point::new(Px(12.0), Px(7.5)),
+                    Point::new(Px(4.0), Px(6.5)),
+                    Point::new(Px(4.0), Px(12.0)),
+                    Point::new(Px(9.5), Px(12.0)),
                 ],
-                stroke_width: sw,
-                color,
-            },
-            VectorCommand::Line {
-                from: Point::new(Px(3.2), Px(12.8)),
-                to: Point::new(Px(7.4), Px(8.6)),
-                stroke_width: sw,
-                color,
-            },
-            VectorCommand::StrokePolyline {
-                points: vec![
-                    Point::new(Px(4.0), Px(8.5)),
-                    Point::new(Px(7.5), Px(8.5)),
-                    Point::new(Px(7.5), Px(12.0)),
-                ],
-                stroke_width: sw,
+                stroke_width: Px(1.25),
                 color,
             },
         ],

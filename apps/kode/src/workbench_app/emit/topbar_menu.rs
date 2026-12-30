@@ -218,12 +218,34 @@ fn emit_selected_menu(
         writer.text_styled(row.child(2), context.styles.text.body, &label);
         let trailing = reason.as_deref().unwrap_or(entry.shortcut);
         if !trailing.is_empty() {
+            let fitted = bounded_menu_trailing(&label, trailing);
             writer.begin_container(row.child(3), context.styles.shell.frame.spacer);
             writer.end();
-            writer.text_styled(row.child(4), context.styles.text.dim, trailing);
+            writer.text_styled(row.child(4), context.styles.text.dim, &fitted);
         }
         writer.end();
     }
+}
+
+/// Bounds trailing menu hints or disabled reasons to fit `MENU_MAX_W` with crisp right padding.
+///
+/// The dropdown card clips overflow at `MENU_MAX_W` (`296px`). Measuring against the remaining
+/// inner width prevents long unavailable reasons from colliding with the right menu border while
+/// leaving standard shortcut labels untouched.
+fn bounded_menu_trailing(label: &str, trailing: &str) -> String {
+    if trailing.is_empty() {
+        return String::new();
+    }
+    let font_px = crate::workbench_app::chrome::tokens::font_scale().sm().0;
+    // MENU_MAX_W minus card border (2), card padding (12), row padding (20), icon (16), gaps (24), and safety (12).
+    let inner_budget = crate::workbench_app::chrome::tokens::MENU_MAX_W.0 - 86.0;
+    let label_w = crate::workbench_app::font_metrics::text_width_px(label, font_px);
+    let max_trailing_w = (inner_budget - label_w).max(48.0);
+    crate::workbench_app::font_metrics::truncate_prefix_with_ellipsis(
+        trailing,
+        max_trailing_w,
+        font_px,
+    )
 }
 
 /// Resolves one menu item's typed destination without hiding missing commands behind no-ops.
@@ -290,5 +312,18 @@ mod tests {
                 assert!(!tr(entry.label_key).is_empty());
             }
         }
+    }
+
+    /// Long disabled reasons truncate with ellipsis while short shortcuts stay intact.
+    #[test]
+    fn menu_trailing_hint_bounds_long_reasons_and_preserves_shortcuts() {
+        assert_eq!(bounded_menu_trailing("Settings", "Ctrl+Alt+S"), "Ctrl+Alt+S");
+        let reason = "Active document state is unavailable";
+        let fitted = bounded_menu_trailing("Save All", reason);
+        assert!(fitted.ends_with('…'), "expected ellipsis truncation, got {fitted}");
+        let font_px = crate::workbench_app::chrome::tokens::font_scale().sm().0;
+        let used = crate::workbench_app::font_metrics::text_width_px("Save All", font_px)
+            + crate::workbench_app::font_metrics::text_width_px(&fitted, font_px);
+        assert!(used <= crate::workbench_app::chrome::tokens::MENU_MAX_W.0 - 85.0);
     }
 }
