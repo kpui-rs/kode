@@ -5,6 +5,7 @@
 
 mod actions_view;
 mod flow_banner;
+mod inline_forms;
 mod list_view;
 mod multi_repo;
 mod widgets;
@@ -80,6 +81,7 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: N
     actions_view::emit_filter_input(writer, context, menu.child(1));
     actions_view::emit_quick_actions(writer, context, menu.child(2));
     flow_banner::emit_branch_flow_banner(writer, context, menu.child(3));
+    inline_forms::emit_inline_form(writer, context, menu.child(15));
     actions_view::emit_new_branch_section(writer, context, menu.child(20));
     list_view::emit_branch_list(writer, context, menu.child(40));
 }
@@ -90,6 +92,9 @@ mod flow_tests;
 #[cfg(test)]
 #[path = "branch/popup_tests.rs"]
 mod popup_tests;
+#[cfg(test)]
+#[path = "branch/w22_tests.rs"]
+mod w22_tests;
 #[cfg(test)]
 #[path = "branch_tests.rs"]
 mod tests;

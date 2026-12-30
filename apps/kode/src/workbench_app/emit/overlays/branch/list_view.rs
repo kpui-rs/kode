@@ -226,7 +226,18 @@ pub(super) fn emit_branch_list(
     }
     if let Some(fallback) = fallback {
         let fb_node = node.child(50_000);
-        writer.begin_container(fb_node, context.styles.shell.controls.menu_item);
+        let fb_selected = super::super::branch_actions::nav::is_selected(
+            context.shell,
+            &context.view.branches,
+            &context.view.branch,
+            &super::super::branch_actions::nav::NavTarget::CreateFallback(query.to_owned()),
+        );
+        let fb_style = if fb_selected {
+            context.styles.shell.dock.tree_row_selected
+        } else {
+            context.styles.shell.controls.menu_item
+        };
+        writer.begin_container(fb_node, fb_style);
         writer.on_click(command_action_toggle_new_branch(context));
         writer.icon_source(
             fb_node.child(1),
@@ -361,6 +372,19 @@ fn emit_scrollbar_gutter(
     writer.end();
 }
 
+/// Selects highlighted or default menu-item styling for one branch row.
+fn branch_row_style(context: &RenderContext<'_>, full_ref: &str, is_local: bool) -> kpui::prelude::StyleId {
+    let target = super::super::branch_actions::nav::NavTarget::BranchEntry {
+        full_ref: full_ref.to_owned(),
+        is_local,
+    };
+    if super::super::branch_actions::nav::is_selected(context.shell, &context.view.branches, &context.view.branch, &target) {
+        context.styles.shell.dock.tree_row_selected
+    } else {
+        context.styles.shell.controls.menu_item
+    }
+}
+
 /// Emits one clean IDEA branch row (`[icon] name  upstream >`) and its optional submenu.
 fn emit_branch_row(
     writer: &mut SlotWriter,
@@ -389,7 +413,7 @@ fn emit_branch_row(
     } else {
         context.styles.text.muted
     };
-    writer.begin_container(row, context.styles.shell.controls.menu_item);
+    writer.begin_container(row, branch_row_style(context, branch.full_ref(), is_local));
     apply_row_height(writer, BRANCH_POPUP_ROW_HEIGHT_PX);
     if !busy {
         writer.on_click(context.routes.extra_w9.branch_toggle_menu.bind(ref_id));

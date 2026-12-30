@@ -110,8 +110,8 @@ pub(super) fn reduce_branch_toggle_favorite(
         return Ok(());
     };
     let starred = state.shell.w6.branch_prefs.toggle_favorite(&full_ref);
-    let root = reduce::controller_mut(state)?.workspace_root_str();
-    if let Ok(repo) = kode_git::GitCliRepo::open(std::path::Path::new(&root)) {
+    let root = reduce::controller_mut(state)?.active_branch_repo_root();
+    if let Ok(repo) = kode_git::GitCliRepo::open(&root) {
         state
             .shell
             .w6
@@ -137,9 +137,8 @@ pub(super) fn reduce_branch_rebase(state: &mut WorkbenchState, ref_id: u64) -> R
         .or_else(|| full_ref.strip_prefix("refs/remotes/"))
         .unwrap_or(&full_ref)
         .to_owned();
-    let root = reduce::controller_mut(state)?.workspace_root_str();
-    let repo =
-        kode_git::GitCliRepo::open(std::path::Path::new(&root)).map_err(|err| err.to_string())?;
+    let root = reduce::controller_mut(state)?.active_branch_repo_root();
+    let repo = kode_git::GitCliRepo::open(&root).map_err(|err| err.to_string())?;
     let current = kode_git::list_branches(&repo)
         .ok()
         .and_then(|list| list.local().iter().find(|b| b.is_current()).map(|b| b.name().to_owned()))
@@ -183,9 +182,16 @@ pub(super) fn reduce_branch_rebase(state: &mut WorkbenchState, ref_id: u64) -> R
     Ok(())
 }
 
-/// Toggles the expanded IDEA-style submenu for one branch row inside the Branch popup.
-pub(super) fn reduce_branch_toggle_menu(state: &mut WorkbenchState, ref_id: u64) {
-    let Some(full_ref) = lookup_interned(state, ref_id) else {
+/// Toggles the expanded panel-style submenu or dispatches a tagged Wave 22 branch action.
+pub(super) fn reduce_branch_toggle_menu(state: &mut WorkbenchState, raw_id: u64) {
+    if let Ok(true) =
+        crate::workbench_app::controller::git_commit::branch_ops::w22_actions::dispatch_tagged_branch_action(
+            state, raw_id,
+        )
+    {
+        return;
+    }
+    let Some(full_ref) = lookup_interned(state, raw_id) else {
         return;
     };
     if state.shell.w6.branch_menu_ref.as_deref() == Some(full_ref.as_str()) {
@@ -195,50 +201,39 @@ pub(super) fn reduce_branch_toggle_menu(state: &mut WorkbenchState, ref_id: u64)
     }
 }
 
-/// Checks out a tag/revision entered in the Branch filter, or focuses the filter for input.
+/// Checks out a tag/revision from the filter box, or opens the inline Checkout Tag/Ref form.
 pub(super) fn reduce_branch_checkout_tag(state: &mut WorkbenchState) -> Result<(), String> {
     let query = state.shell.branch_filter.trim().to_owned();
     if query.is_empty() {
-        state.shell.new_branch_open = false;
-        state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::BranchFilter;
-        state.shell.notice = Some("Type a tag, branch, or commit OID in the search box".to_owned()); // I18N-ALLOW: pending shared FTL key
+        crate::workbench_app::controller::git_commit::branch_ops::w22_actions::open_checkout_tag_form(
+            state,
+        );
         return Ok(());
     }
-    let root = reduce::controller_mut(state)?.workspace_root_str();
-    let repo =
-        kode_git::GitCliRepo::open(std::path::Path::new(&root)).map_err(|err| err.to_string())?;
-    kode_git::commit_flow::checkout_branch(&repo, &query)
-        .map_err(|err| format!("checkout failed: {err}"))?;
+    let root = reduce::controller_mut(state)?.active_branch_repo_root();
+    crate::workbench_app::controller::git_commit::branch_ops::w22_actions::execute_checkout_ref(
+        &root, &query,
+    )
+    .map_err(|err| format!("checkout failed: {err}"))?;
     let mut c = reduce::controller_mut(state)?;
     c.request_git_async_refresh();
     c.git_log_mut().spawn_log_reload_async();
     drop(c);
     state.shell.w6.branch_menu_ref = None;
+    state.shell.branch_flow.reset_popup_nav();
     state.shell.branch_filter.clear();
     state.shell.close_popup();
-    state.shell.notice = Some(format!("Checked out {query}")); // I18N-ALLOW: pending shared FTL key
+    state.shell.notice = Some(tr_args(
+        "git-branch-switched",
+        &[("name", ArgValue::Str(&query))],
+    ));
     Ok(())
 }
 
-/// Lists real linked worktrees for the active repository via `kode_git::list_worktrees`.
+/// Opens the inline New Worktree form targeting the active sub-repository.
 pub(super) fn reduce_branch_open_worktrees(state: &mut WorkbenchState) -> Result<(), String> {
-    let root = reduce::controller_mut(state)?.workspace_root_str();
-    let repo =
-        kode_git::GitCliRepo::open(std::path::Path::new(&root)).map_err(|err| err.to_string())?;
-    let worktrees = kode_git::list_worktrees(&repo).map_err(|err| err.to_string())?;
-    let detached = tr("git-branch-detached");
-    let summary: Vec<String> = worktrees
-        .iter()
-        .map(|wt| format!("{} ({})", wt.dir_name(), wt.short_branch().unwrap_or(&detached)))
-        .collect();
-    let list = summary.join(", ");
-    state.shell.close_popup();
-    state.shell.notice = Some(tr_args(
-        "git-branch-worktrees-summary",
-        &[
-            ("count", ArgValue::Int(worktrees.len() as i64)),
-            ("list", ArgValue::Str(&list)),
-        ],
-    ));
+    crate::workbench_app::controller::git_commit::branch_ops::w22_actions::open_new_worktree_form(
+        state,
+    );
     Ok(())
 }

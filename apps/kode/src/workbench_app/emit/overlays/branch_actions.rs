@@ -3,12 +3,19 @@
 
 //! Branch picker ranking, virtual window sizing, and expandable IDEA branch action submenu.
 
+#[path = "branch/nav.rs"]
+pub(crate) mod nav;
+
 use kode_core::i18n::ArgValue;
 use kode_git::{BranchEntry, score_branch_query};
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
 use crate::workbench_app::chrome::tokens::{BRANCH_PICKER_MAX_HEIGHT_PX, BRANCH_ROW_HEIGHT_PX};
+use crate::workbench_app::controller::git_commit::branch_ops::w22_actions::{
+    ACTION_COMPARE_CURRENT, ACTION_NEW_FROM_HERE, ACTION_PUSH_BRANCH, ACTION_RENAME_OPEN,
+    encode_branch_action,
+};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
 use crate::workbench_app::i18n::{tr, tr_args};
@@ -197,6 +204,34 @@ pub(super) fn emit_submenu_toggle(
     writer.end();
 }
 
+/// Appends merge, rebase, favorite, and delete actions to a branch submenu item list.
+fn push_branch_tail_items(
+    context: &RenderContext<'_>,
+    branch: &BranchEntry,
+    is_local: bool,
+    ref_id: u64,
+    items: &mut Vec<(KodeIcon, String, kpui::prelude::StyleId, kpui::prelude::BoundAction)>,
+) {
+    let body = context.styles.text.body;
+    if !branch.is_current() {
+        let merge_lbl = tr_args("git-branch-merge-a11y", &[("branch", ArgValue::Str(branch.name()))]);
+        items.push((KodeIcon::MergeConflict, merge_lbl, body, context.routes.extra_w9.branch_merge.bind(ref_id)));
+        items.push((
+            KodeIcon::GitBranch,
+            tr_args("git-branch-rebase-onto", &[("branch", ArgValue::Str(branch.name()))]),
+            body,
+            context.routes.commit_e2.bind(CommitE2Msg::BranchRebase(ref_id).encode()),
+        ));
+    }
+    let is_fav = context.shell.w6.branch_prefs.favorites.contains(branch.full_ref());
+    let fav_lbl = if is_fav { tr("git-branch-fav-remove") } else { tr("git-branch-fav-add") };
+    items.push((KodeIcon::Tag, fav_lbl, context.styles.text.warn, context.routes.extra_w9.branch_toggle_favorite.bind(ref_id)));
+    if is_local && !branch.is_current() && !branch.occupied_by_other_worktree() {
+        let del_lbl = tr_args("git-branch-delete-a11y", &[("branch", ArgValue::Str(branch.name()))]);
+        items.push((KodeIcon::Trash, del_lbl, context.styles.text.error, context.routes.extra_w9.branch_delete.bind(ref_id)));
+    }
+}
+
 /// Collects the ordered submenu actions for one branch so every git op stays reachable.
 fn branch_submenu_items(
     context: &RenderContext<'_>,
@@ -204,69 +239,44 @@ fn branch_submenu_items(
     is_local: bool,
     ref_id: u64,
 ) -> Vec<(KodeIcon, String, kpui::prelude::StyleId, kpui::prelude::BoundAction)> {
-    let has_worktree = branch.occupied_by_other_worktree();
-    let is_fav = context
-        .shell
-        .w6
-        .branch_prefs
-        .favorites
-        .contains(branch.full_ref());
     let body = context.styles.text.body;
-    let mut items = Vec::with_capacity(6);
-    if !branch.is_current() && !has_worktree {
+    let menu_route = &context.routes.extra_w9.branch_toggle_menu;
+    let mut items = Vec::with_capacity(10);
+    if !branch.is_current() && !branch.occupied_by_other_worktree() {
+        items.push((KodeIcon::Check, tr("git-branch-checkout"), body, context.routes.checkout_branch.bind(ref_id)));
+    }
+    items.push((
+        KodeIcon::Plus,
+        tr("git-branch-new-from-here"),
+        body,
+        menu_route.bind(encode_branch_action(ACTION_NEW_FROM_HERE, ref_id)),
+    ));
+    if !branch.is_current() {
         items.push((
-            KodeIcon::Check,
-            tr("git-branch-checkout"),
+            KodeIcon::GitCommit,
+            tr("git-branch-compare-current"),
             body,
-            context.routes.checkout_branch.bind(ref_id),
+            menu_route.bind(encode_branch_action(ACTION_COMPARE_CURRENT, ref_id)),
         ));
     }
     if branch.upstream().is_some() {
+        items.push((KodeIcon::GitPull, tr("git-branch-action-update"), body, command_action(context, Command::UpdateProject)));
+    }
+    if is_local {
         items.push((
-            KodeIcon::GitPull,
-            tr("git-branch-action-update"),
+            KodeIcon::GitPush,
+            tr("git-branch-push-action"),
             body,
-            command_action(context, Command::UpdateProject),
+            menu_route.bind(encode_branch_action(ACTION_PUSH_BRANCH, ref_id)),
+        ));
+        items.push((
+            KodeIcon::Rename,
+            tr("git-branch-rename"),
+            body,
+            menu_route.bind(encode_branch_action(ACTION_RENAME_OPEN, ref_id)),
         ));
     }
-    if !branch.is_current() {
-        let merge_lbl = tr_args("git-branch-merge-a11y", &[("branch", ArgValue::Str(branch.name()))]);
-        items.push((
-            KodeIcon::MergeConflict,
-            merge_lbl,
-            body,
-            context.routes.extra_w9.branch_merge.bind(ref_id),
-        ));
-        items.push((
-            KodeIcon::GitBranch,
-            tr_args(
-                "git-branch-rebase-onto",
-                &[("branch", ArgValue::Str(branch.name()))],
-            ),
-            body,
-            context.routes.commit_e2.bind(CommitE2Msg::BranchRebase(ref_id).encode()),
-        ));
-    }
-    let fav_lbl = if is_fav {
-        tr("git-branch-fav-remove")
-    } else {
-        tr("git-branch-fav-add")
-    };
-    items.push((
-        KodeIcon::Tag,
-        fav_lbl,
-        context.styles.text.warn,
-        context.routes.extra_w9.branch_toggle_favorite.bind(ref_id),
-    ));
-    if is_local && !branch.is_current() && !has_worktree {
-        let del_lbl = tr_args("git-branch-delete-a11y", &[("branch", ArgValue::Str(branch.name()))]);
-        items.push((
-            KodeIcon::Trash,
-            del_lbl,
-            context.styles.text.error,
-            context.routes.extra_w9.branch_delete.bind(ref_id),
-        ));
-    }
+    push_branch_tail_items(context, branch, is_local, ref_id, &mut items);
     items
 }
 

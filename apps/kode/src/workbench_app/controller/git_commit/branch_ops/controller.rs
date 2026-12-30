@@ -9,12 +9,55 @@ use super::types::{BranchOpRequest, BranchRetry, PushConfirmRequest};
 use crate::workbench_app::i18n::tr;
 
 impl KodeWorkbench {
+    /// Returns the active sub-repository worktree root, falling back to the workspace root.
+    ///
+    /// Multi-repo switches update `git_multi.active_index` before the background
+    /// `GitCliRepo::open` finishes, so checking `git.repo()` then `git_multi` ensures every
+    /// branch popup operation targets the selected sub-repository.
+    pub(crate) fn active_branch_repo_root(&self) -> std::path::PathBuf {
+        if let Some(repo) = self.git.repo() {
+            return repo.worktree_dir().to_path_buf();
+        }
+        if let Some(idx) = self.git_multi.active_index
+            && let Some(entry) = self.git_multi.repos.get(idx)
+        {
+            return entry.dirs.worktree_root.clone();
+        }
+        std::path::PathBuf::from(self.workspace_root_str())
+    }
+
+    /// Returns the active branch inventory snapshot for keyboard navigation.
+    pub(crate) fn branch_inventory(&self) -> &kode_git::BranchList {
+        self.git.branches()
+    }
+
+    /// Returns the active branch short label for keyboard navigation.
+    pub(crate) fn active_branch_label(&self) -> &str {
+        self.git.branch()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_multi_repo_for_branch_test(
+        &mut self,
+        repos: Vec<kode_git::DiscoveredRepo>,
+        active_index: Option<usize>,
+    ) {
+        self.git_multi.repos = repos;
+        self.git_multi.active_index = active_index;
+        self.git.set_repo_and_service(None, None);
+    }
+
     /// Returns the active repository worktree root for branch operations.
     fn branch_repo_root(&self) -> Result<std::path::PathBuf, String> {
-        self.git
-            .repo()
-            .map(|repo| repo.worktree_dir().to_path_buf())
-            .ok_or_else(|| tr("git-repo-unavailable"))
+        if let Some(repo) = self.git.repo() {
+            return Ok(repo.worktree_dir().to_path_buf());
+        }
+        if let Some(idx) = self.git_multi.active_index
+            && let Some(entry) = self.git_multi.repos.get(idx)
+        {
+            return Ok(entry.dirs.worktree_root.clone());
+        }
+        Err(tr("git-repo-unavailable"))
     }
 
     /// Collects relative paths of open kode buffers with unsaved edits.

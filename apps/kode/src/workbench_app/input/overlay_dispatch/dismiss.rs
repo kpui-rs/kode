@@ -114,6 +114,8 @@ fn dismiss_transient_overlay(state: &mut WorkbenchState, overlay: TopmostOverlay
         TopmostOverlay::BranchPopup => {
             if state.shell.branch_flow.prompt.take().is_some() {
                 state.shell.branch_flow.error = None;
+            } else if state.shell.branch_flow.inline_form.take().is_some() {
+                state.shell.active_input = ActiveInput::BranchFilter;
             } else if state.shell.new_branch_open {
                 state.shell.new_branch_open = false;
                 state.shell.new_branch_error = None;
@@ -122,10 +124,12 @@ fn dismiss_transient_overlay(state: &mut WorkbenchState, overlay: TopmostOverlay
                 // First Esc clears the live search so a mistyped filter never closes the popup;
                 // a second, already-empty Esc then dismisses the whole overlay.
                 state.shell.branch_filter.clear();
+                state.shell.branch_flow.selected_row = None;
                 state.shell.w6.branch_scroll_offset = 0;
                 state.shell.w6.branch_popup_scroll = 0;
             } else {
                 state.shell.w6.branch_alt_held = false;
+                state.shell.branch_flow.reset_popup_nav();
                 state.shell.w6.branch_scroll_offset = 0;
                 state.shell.w6.branch_popup_scroll = 0;
                 state.shell.close_popup();

@@ -603,3 +603,23 @@ git-diff-opt-ignore-ws = Ignore Whitespace
 git-diff-opt-soft-wrap = Soft Wrap
 git-diff-opt-collapse-unchanged = Collapse Unchanged Lines
 git-diff-opt-expand-unchanged = Expand Unchanged Lines
+
+# Wave 22 Branch Caps
+git-branch-new-from-here = New Branch from Here…
+git-branch-compare-current = Compare with Current
+git-branch-rename = Rename…
+git-branch-push-action = Push
+git-w22-ref-placeholder = Tag, branch, or commit OID
+git-w22-ref-empty = Enter a tag, branch, or commit OID
+git-w22-worktree-branch-placeholder = Branch name (e.g. feat/worktree)
+git-w22-worktree-path-placeholder = Target worktree directory
+git-w22-worktree-create-branch = Create new branch (-b)
+git-w22-worktree-required = Branch name and target path are required
+git-w22-worktree-create-btn = Create Worktree
+git-w22-worktree-created = Created worktree for '{ $branch }' at { $path }
+git-w22-rename-placeholder = New branch name
+git-w22-rename-btn = Rename
+git-w22-rename-unchanged = Enter a different branch name
+git-w22-branch-renamed = Renamed branch '{ $old }' to '{ $new }'
+git-w22-branch-push-bg = Pushing '{ $branch }' in background…
+git-w22-worktree-tab-hint = Tab switches Branch / Path
