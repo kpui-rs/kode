@@ -86,10 +86,14 @@ pub(super) fn handle_platform_event(state: &mut WorkbenchState, event: &Platform
         event,
         PlatformEvent::KeyInput { .. } | PlatformEvent::TextInput { .. }
     ) {
+        if matches!(event, PlatformEvent::KeyInput { pressed: true, .. }) {
+            state.w10.tooltip.dismiss();
+        }
         return routing::handle_platform_input(state, event);
     }
     let w10_idle =
-        matches!(event, PlatformEvent::IdleTimeout) && chrome_shortcuts::poll_w10_idle(state);
+        matches!(event, PlatformEvent::IdleTimeout | PlatformEvent::WakeRequested)
+            && chrome_shortcuts::poll_w10_idle(state);
     if let Some(handled) = diff_lsp_events::try_handle_w9_event(state, None, event, false) {
         return handled || w10_idle;
     }

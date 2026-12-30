@@ -454,15 +454,12 @@ pub(crate) fn reconcile(state: &mut WorkbenchState) -> bool {
     next != scroll
 }
 
-/// Hit-tests visible compacted or truncated Explorer rows for full-path hover tooltips.
+/// Hit-tests visible compacted or truncated Explorer rows and returns the resolved full-path tooltip.
 pub(crate) fn hit_test_explorer_row_tooltip(
     state: &WorkbenchState,
     ctx: &kpui::prelude::EventCtx<'_>,
     pos: kpui::prelude::Point<kpui::prelude::Px>,
-) -> Option<(
-    crate::workbench_app::emit::overlays::tooltip::TooltipTargetId,
-    kpui::prelude::Rect<kpui::prelude::Px>,
-)> {
+) -> Option<(crate::workbench_app::emit::overlays::tooltip::TooltipTargetId, kpui::prelude::Rect<kpui::prelude::Px>, String)> {
     use crate::workbench_app::emit::overlays::tooltip::TooltipTargetId;
     use crate::workbench_app::emit::project::explorer::explorer_row_tooltip_for_width;
     use crate::workbench_app::shell_state::SideDockVisibility;
@@ -485,7 +482,7 @@ pub(crate) fn hit_test_explorer_row_tooltip(
                 && pos.y.0 >= rect.origin.y.0 && pos.y.0 < rect.origin.y.0 + rect.size.height.0;
             if inside {
                 return explorer_row_tooltip_for_width(dock_w, row)
-                    .map(|_| (TooltipTargetId::ExplorerRow(row.key.get().get()), rect));
+                    .map(|text| (TooltipTargetId::ExplorerRow(row.key.get().get()), rect, text));
             }
         }
         None

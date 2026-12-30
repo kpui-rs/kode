@@ -432,10 +432,7 @@ fn hash_output(shell: &ShellState) -> u64 {
     h
 }
 
-struct OverlayFlags {
-    has_close: bool,
-    terminal_menu: bool,
-}
+struct OverlayFlags { has_close: bool, terminal_menu: bool }
 
 fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
     let has_close = flags.has_close;
@@ -477,8 +474,10 @@ fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
     if let Some(top) = toasts.first() { h = h.rotate_left(5) ^ top.id; }
     if let Some(notice) = s.notice.as_deref() { h = h.rotate_left(3) ^ hash_bytes(notice.as_bytes()); }
     if let Some(menu_ref) = s.w6.branch_menu_ref.as_deref() { h = h.rotate_left(11) ^ hash_bytes(menu_ref.as_bytes()); }
-    if let Some(active_tip) = state.w10.tooltip.active() {
-        h = h.rotate_left(5) ^ active_tip.shown_gen() ^ hash_bytes(active_tip.label_key().as_bytes());
+    if let Some(t) = state.w10.tooltip.active() {
+        let a = t.anchor();
+        let rect_h = u64::from(a.origin.x.0.to_bits()) ^ u64::from(a.origin.y.0.to_bits()).rotate_left(16) ^ u64::from(a.size.width.0.to_bits()).rotate_left(32) ^ u64::from(a.size.height.0.to_bits()).rotate_left(48);
+        h = h.rotate_left(5) ^ t.shown_gen() ^ hash_bytes(t.label_key().as_bytes()) ^ t.dynamic_text().map_or(0, |s| hash_bytes(s.as_bytes())) ^ rect_h;
     }
     if let Some(prompt) = s.new_entry_prompt.as_ref() { h = h.rotate_left(3) ^ hash_bytes(prompt.input.as_bytes()); }
     // Track breadcrumb dropdown transitions so async wake polls invalidate `REGION_OVERLAY`.

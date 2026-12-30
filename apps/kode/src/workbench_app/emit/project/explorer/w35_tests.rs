@@ -199,3 +199,45 @@ fn clicking_compacted_empty_directory_chain_expands_and_collapses_in_one_click()
         "single click must collapse entire compacted empty chain back to src, got {collapsed:?}"
     );
 }
+
+#[test]
+fn six_level_single_child_package_compacts_on_load_with_file_visible_after_one_click() {
+    let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let root = std::env::temp_dir().join(format!("kode-w36-deep-{}-{nonce}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(root.join("src/main/java/ja/agent/observability"))
+        .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(root.join("src/main/java/ja/agent/observability/App.java"), "class App {}\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let mut wb = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("{e}"));
+    settle(&mut wb);
+
+    let rows = wb.explorer_projected_rows("");
+    let compacted = rows
+        .iter()
+        .find(|r| r.path == "src/main/java/ja/agent/observability")
+        .unwrap_or_else(|| panic!("expected 6-level compacted row on initial load, got {rows:?}"));
+    assert_eq!(compacted.label, "src/main/java/ja/agent/observability");
+    assert!(compacted.expanded, "compacted chain must be expanded on load");
+    assert!(
+        rows.iter().any(|r| r.path == "src/main/java/ja/agent/observability/App.java"),
+        "App.java must be immediately visible under the compacted row: {rows:?}"
+    );
+    assert_eq!(
+        explorer_row_tooltip_for_width(280.0, compacted).as_deref(),
+        Some("src/main/java/ja/agent/observability")
+    );
+    let (display, full) = super::label::fit_chain_label(&compacted.label, 220.0, |s| s.chars().count() as f32 * 6.8);
+    assert_eq!(full, "src / main / java / ja / agent / observability");
+    assert!(display.starts_with("src / ") && display.ends_with("observability"), "display={display}");
+
+    // Collapse the whole chain in one click, then expand straight back to App.java in one click.
+    assert!(!wb.toggle_directory(&compacted.path).unwrap_or_else(|e| panic!("{e}")));
+    let collapsed = wb.explorer_projected_rows("");
+    assert!(collapsed.iter().any(|r| r.path == "src" && !r.expanded));
+    assert!(wb.toggle_directory("src").unwrap_or_else(|e| panic!("{e}")));
+    settle(&mut wb);
+    let reopened = wb.explorer_projected_rows("");
+    assert!(reopened.iter().any(|r| r.path == "src/main/java/ja/agent/observability/App.java"));
+    let _ = fs::remove_dir_all(&root);
+}

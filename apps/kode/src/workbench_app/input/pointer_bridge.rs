@@ -114,6 +114,7 @@ pub(crate) fn handle_event_with_ctx(
     {
         return (true, cap);
     }
+    if matches!(event, PlatformEvent::KeyInput { pressed: true, .. }) { state.w10.tooltip.dismiss(); }
     if matches!(
         event,
         PlatformEvent::KeyInput { .. }
@@ -164,11 +165,12 @@ pub(crate) fn handle_event_with_ctx(
             cap,
         );
     }
-    let w10_idle = matches!(event, PlatformEvent::IdleTimeout)
-        && (super::chrome_shortcuts::poll_w10_idle(state)
-            || wheel_route::poll_explorer_drag_idle(state, ctx)
-            || session::poll_wheel_inertia(state, &mut bridge.editor, now_ms)
-            || session::poll_edge_scroll(state, &mut bridge.editor, ctx, now_ms));
+    let w10_idle = matches!(event, PlatformEvent::IdleTimeout | PlatformEvent::WakeRequested)
+        && super::chrome_shortcuts::poll_w10_idle(state)
+        || matches!(event, PlatformEvent::IdleTimeout)
+            && (wheel_route::poll_explorer_drag_idle(state, ctx)
+                || session::poll_wheel_inertia(state, &mut bridge.editor, now_ms)
+                || session::poll_edge_scroll(state, &mut bridge.editor, ctx, now_ms));
     if let Some(handled) =
         super::diff_lsp_events::try_handle_w9_event(state, Some(ctx), event, bridge.shift_held)
     {

@@ -3,12 +3,14 @@
 
 //! Single-child folder chain expansion (`expand_chain` / `sole_folder`) and collapse.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use kode_core::workspace::{WorkspaceError, WorkspaceTree};
 
+/// Maximum single-child directory chain depth followed eagerly on load or compaction.
+pub(super) const MAX_COMPACT_CHAIN_DEPTH: usize = 16;
 /// Safety bound preventing pathologically deep single-child folder chains from stalling UI ticks.
-const MAX_EXPAND_CHAIN_DEPTH: usize = 64;
+pub(super) const MAX_EXPAND_CHAIN_DEPTH: usize = 64;
 
 /// Returns the sole direct child directory of a loaded folder (non-symlink via `WorkspaceFs`).
 #[must_use]
@@ -22,19 +24,31 @@ pub(super) fn sole_folder(workspace: &WorkspaceTree, directory: &str) -> Option<
 /// so the caller can continue following the chain once that read settles in `poll_updates`.
 pub(super) fn expand_chain(
     workspace: &mut WorkspaceTree,
-    pending_chains: &mut HashSet<String>,
+    pending_chains: &mut HashMap<String, usize>,
     start: &str,
 ) -> Result<Option<String>, WorkspaceError> {
+    expand_chain_with_budget(workspace, pending_chains, start, MAX_EXPAND_CHAIN_DEPTH)
+}
+
+/// Expands `start` up to `max_depth` sole-child hops, preserving the remaining budget across async reads.
+pub(super) fn expand_chain_with_budget(
+    workspace: &mut WorkspaceTree,
+    pending_chains: &mut HashMap<String, usize>,
+    start: &str,
+    max_depth: usize,
+) -> Result<Option<String>, WorkspaceError> {
     let mut current = start.to_owned();
-    for _ in 0..MAX_EXPAND_CHAIN_DEPTH {
+    let mut remaining = max_depth;
+    while remaining > 0 {
         workspace.set_expanded(&current, true)?;
         if !workspace.is_loaded(&current) {
-            pending_chains.insert(current.clone());
+            pending_chains.insert(current.clone(), remaining);
             return Ok(Some(current));
         }
         let Some(next) = sole_folder(workspace, &current) else {
             return Ok(None);
         };
+        remaining = remaining.saturating_sub(1);
         current = next;
     }
     Ok(None)
@@ -162,7 +176,7 @@ mod tests {
         assert!(!ws.is_expanded("a/b/c"));
         assert!(ws.is_expanded(""));
 
-        let mut pending = HashSet::new();
+        let mut pending = HashMap::new();
         let needed = expand_chain(&mut ws, &mut pending, "a").unwrap_or_else(|e| panic!("{e}"));
         assert!(needed.is_none());
         assert!(ws.is_expanded("a"));
@@ -177,10 +191,10 @@ mod tests {
             .unwrap_or_else(|e| panic!("workspace init failed: {e}"));
         ws.expand_dir("").unwrap_or_else(|e| panic!("{e}"));
         ws.collapse_dir("a").unwrap_or_else(|e| panic!("{e}"));
-        let mut pending = HashSet::new();
+        let mut pending = HashMap::new();
         let needed = expand_chain(&mut ws, &mut pending, "a").unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(needed.as_deref(), Some("a"));
-        assert!(pending.contains("a"));
+        assert!(pending.contains_key("a"));
         assert!(ws.is_expanded("a"));
     }
 

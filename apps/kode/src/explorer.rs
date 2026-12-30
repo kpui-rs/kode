@@ -12,20 +12,11 @@ mod compact;
 mod error;
 pub(crate) mod filter;
 pub(crate) mod name_input;
-#[allow(
-    dead_code,
-    reason = "Integration Owner wires Explorer keyboard nav into input.rs."
-)]
+#[allow(dead_code, reason = "WP-27 wires these app-private adapters into the window")]
 mod navigation;
-#[allow(
-    dead_code,
-    reason = "Integration Owner wires Explorer right-click ops into controller.rs."
-)]
+#[allow(dead_code, reason = "Integration Owner wires Explorer right-click ops into controller.rs.")]
 pub(crate) mod ops;
-#[allow(
-    dead_code,
-    reason = "Integration Owner wires RecentProjectsService into project_switcher.rs."
-)]
+#[allow(dead_code, reason = "Integration Owner wires RecentProjectsService into project_switcher.rs.")]
 pub(crate) mod recent;
 mod refresh;
 pub(crate) mod scroll_anchor;
@@ -35,13 +26,10 @@ pub(crate) mod viewport;
 
 pub use self::compact::{compact_tree_rows, is_dirty_status, propagate_dirty_status};
 pub use self::error::ExplorerError;
-#[allow(
-    unused_imports,
-    reason = "Integration Owner wires Explorer keyboard nav into input.rs."
-)]
+#[allow(unused_imports, reason = "Integration Owner wires Explorer keyboard nav into input.rs.")]
 pub use self::navigation::{ExplorerKey, ExplorerKeyOutcome, handle_explorer_key};
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -97,7 +85,7 @@ pub struct ExplorerController {
     quick_open: QuickOpenIndex,
     pending: Vec<PendingExpansion>,
     pending_refresh: VecDeque<String>,
-    pending_chains: HashSet<String>,
+    pending_chains: HashMap<String, usize>,
     selection: selection::ExplorerSelection,
     speed_search: speed_search::SpeedSearchState,
     pending_locate: Option<String>,
@@ -129,7 +117,7 @@ impl ExplorerController {
             quick_open,
             pending: Vec::new(),
             pending_refresh: VecDeque::new(),
-            pending_chains: HashSet::new(),
+            pending_chains: HashMap::new(),
             selection: selection::ExplorerSelection::default(),
             speed_search: speed_search::SpeedSearchState::default(),
             pending_locate: None,
@@ -166,6 +154,19 @@ impl ExplorerController {
             return Ok(());
         }
         self.request_expand_internal(raw, false)
+    }
+
+    /// Queues a direct read and follows sole-child dirs up to `MAX_COMPACT_CHAIN_DEPTH`.
+    pub fn request_expand_chain(&mut self, directory: impl Into<String>) -> Result<(), ExplorerError> {
+        let dir = normalize_dir_path(&directory.into());
+        if self.workspace.is_loaded(&dir) {
+            let next = chain::expand_chain_with_budget(
+                &mut self.workspace, &mut self.pending_chains, &dir, chain::MAX_COMPACT_CHAIN_DEPTH,
+            )?;
+            return next.map_or(Ok(()), |n| self.request_expand(n));
+        }
+        self.pending_chains.insert(dir.clone(), chain::MAX_COMPACT_CHAIN_DEPTH);
+        self.request_expand(dir)
     }
 
     /// Spawns one directory worker that signals `wake` immediately after enqueuing results.
@@ -220,9 +221,9 @@ impl ExplorerController {
                 let prepared_dir = prepared.directory().to_owned();
                 if self.workspace.apply_prepared_if_current(prepared)? {
                     self.index_gen = self.index_gen.saturating_add(1);
-                    if self.pending_chains.remove(&prepared_dir)
-                        && let Some(next) = chain::expand_chain(
-                            &mut self.workspace, &mut self.pending_chains, &prepared_dir,
+                    if let Some(budget) = self.pending_chains.remove(&prepared_dir)
+                        && let Some(next) = chain::expand_chain_with_budget(
+                            &mut self.workspace, &mut self.pending_chains, &prepared_dir, budget,
                         )?
                     {
                         self.request_expand(next)?;
@@ -282,7 +283,7 @@ impl ExplorerController {
             return Err(WorkspaceError::InvalidRelativePath(directory.to_string()).into());
         }
         if self.workspace.is_expanded(directory) {
-            self.pending_chains.retain(|p| p != directory && !is_ancestor_or_self(directory, p));
+            self.pending_chains.retain(|p, _| p != directory && !is_ancestor_or_self(directory, p));
             chain::collapse_chain_ancestors(&mut self.workspace, directory)?;
             self.index_gen = self.index_gen.saturating_add(1);
             return Ok(false);
@@ -297,6 +298,7 @@ impl ExplorerController {
 
     /// Collapses every projected directory while retaining stable identities for restoration.
     pub fn collapse_all(&mut self) {
+        self.pending_chains.clear();
         let ws = &mut self.workspace;
         let dirs: Vec<String> = ws.known_paths().into_iter()
             .filter(|p| !p.is_empty() && ws.entry(p).is_some_and(|e| e.is_dir())).collect();
@@ -329,10 +331,7 @@ impl ExplorerController {
     }
 
     /// Sets or clears the current Explorer selection without touching the filesystem.
-    #[allow(
-        dead_code,
-        reason = "Integration Owner wires Explorer keyboard nav into input.rs."
-    )]
+    #[allow(dead_code, reason = "Integration Owner wires Explorer keyboard nav into input.rs.")]
     pub fn select_path(&mut self, path: Option<String>) {
         self.selection.select_single(path);
         self.index_gen = self.index_gen.saturating_add(1);
