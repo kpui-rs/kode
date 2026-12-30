@@ -19,7 +19,7 @@ mod highlights;
 pub(crate) mod ime_preedit;
 pub(crate) mod inlay_hints;
 pub(crate) mod missing_banner;
-mod overview_markers;
+pub(crate) mod overview_ruler;
 mod row_chrome;
 pub(crate) mod split;
 mod split_bridge;

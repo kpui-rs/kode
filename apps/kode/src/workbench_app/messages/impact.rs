@@ -206,14 +206,7 @@ impl ImpactSnapshot {
                 ^ (u64::from(shell.git_options_open) << 2) ^ (u64::from(shell.branch_flow.w23.reflog_active) << 3) ^ shell.branch_flow.w23.ui_rev.rotate_left(9),
             terminal_menu_open: terminal_menu,
             // Mirror `emit/editor.rs` modal suppression so closing Settings/Quick Open re-emits Find Bar.
-            find_bar_sig: hash_bytes(shell.w6.find_replace.query.as_bytes())
-                ^ hash_bytes(shell.w6.find_replace.replacement.as_bytes()).rotate_left(11)
-                ^ (u64::from(shell.w6.find_replace.open) << 40)
-                ^ (u64::from(shell.w6.find_replace.replace_open) << 41)
-                ^ (u64::from(
-                    (shell.w6.find_replace.open || shell.w6.find_open)
-                        && !(shell.w6.quick_open.open || shell.settings_open),
-                ) << 42),
+            find_bar_sig: impact_table::find_bar_signature(shell),
             inlay_sig,
             git_gutter_sig: impact_table::git_gutter_signature(shell),
             gutter_popup_sig: impact_table::gutter_popup_signature(shell),
@@ -413,7 +406,7 @@ pub(crate) fn diff_impact_snapshots(before: &ImpactSnapshot, after: &ImpactSnaps
     mask
 }
 
-fn hash_bytes(bytes: &[u8]) -> u64 {
+pub(super) fn hash_bytes(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
     for &b in bytes {
         hash ^= u64::from(b);

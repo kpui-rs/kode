@@ -240,6 +240,23 @@ impl KodeWorkbench {
         self.place_cursor_at_byte(byte, false);
     }
 
+    /// Jumps the active caret to a 0-based `(line, col)` and centers it vertically in the viewport.
+    pub(crate) fn jump_to_line_col_centered(&mut self, line: u64, col: u64) {
+        self.jump_to_line_col(line, col);
+        let Some(view_id) = self.registry.active_view() else {
+            return;
+        };
+        let target_display = self.display_row_for_line(self.cursor_line.saturating_sub(1));
+        let total_display = self.active_display_row_count();
+        let visible = self.visible_lines.max(1);
+        let max_scroll = total_display.saturating_sub(visible);
+        let centered_scroll = target_display.saturating_sub(visible / 2).min(max_scroll);
+        if let Some(state) = self.view_states.get_mut(&view_id) {
+            state.scroll_line = centered_scroll;
+            state.scroll_sub_line_px = 0.0;
+        }
+    }
+
     /// Opens the active document in the Secondary split pane using an independent `ViewId`.
     pub(crate) fn open_active_in_secondary_split(&mut self) -> Result<(), String> {
         let Some(source_view) = self.registry.active_view() else {
@@ -419,5 +436,30 @@ impl KodeWorkbench {
             return Vec::new();
         };
         crate::workbench_app::quick_open::extract_symbols(path, &text)
+    }
+}
+
+#[cfg(test)]
+mod tests_centered_jump {
+    use super::super::KodeWorkbench;
+
+    #[test]
+    fn jump_to_line_col_centered_centers_target_row() {
+        let dir = std::env::temp_dir().join(format!("kode-w25-center-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let content: String = (1..=200).map(|i| format!("let v_{i} = {i};\n")).collect();
+        std::fs::write(dir.join("big.rs"), content).unwrap_or_else(|e| panic!("write: {e}"));
+        let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+        wb.open_file("big.rs").unwrap_or_else(|e| panic!("open: {e}"));
+        wb.visible_lines = 40;
+        wb.jump_to_line_col_centered(99, 0);
+        let scroll = wb.active_view_state().scroll_line;
+        assert_eq!(wb.cursor_line, 100);
+        assert_eq!(scroll, 79);
+        wb.jump_to_line_col_centered(2, 0);
+        assert_eq!(wb.cursor_line, 3);
+        assert_eq!(wb.active_view_state().scroll_line, 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

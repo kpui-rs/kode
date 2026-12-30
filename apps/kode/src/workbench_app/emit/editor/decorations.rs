@@ -129,6 +129,7 @@ pub(crate) fn unmap_byte_from_whitespace_dots(
 }
 
 /// Computes quantized, deduplicated pixel Y offsets for Find matches on the scrollbar track (`FR-06`).
+#[cfg(test)]
 #[must_use]
 pub(crate) fn find_tick_offsets_px(
     match_lines_1based: &[u64],

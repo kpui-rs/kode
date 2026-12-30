@@ -62,7 +62,7 @@ pub(crate) fn reduce_workbench(
             Ok(())
         }),
         WorkbenchMsg::CloseVetoApprove => approve_close(&state.0, transaction),
-        WorkbenchMsg::JumpToLine(line) => with_controller(&state.0, |c| { c.jump_to_line_col(line.saturating_sub(1), 0); Ok(()) }),
+        WorkbenchMsg::JumpToLine(line) => with_controller(&state.0, |c| { c.jump_to_line_col_centered(line.saturating_sub(1), 0); Ok(()) }),
         WorkbenchMsg::TabRailAction(raw) => super::reduce_tools::handle_tab_rail_action(&mut state.0, raw),
         WorkbenchMsg::EditorContextAction(raw) => super::reduce_tools::handle_editor_context_action(&mut state.0, raw),
         WorkbenchMsg::WelcomeAction(raw) => crate::workbench_app::startup_view::reduce_welcome_action(&mut state.0, raw),

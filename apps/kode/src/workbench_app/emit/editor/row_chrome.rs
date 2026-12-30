@@ -174,6 +174,14 @@ pub(super) fn emit_editor_chrome_strips(
             split_width_px,
         );
     }
+    super::overview_ruler::emit_editor_overview_ruler(
+        writer,
+        context,
+        node.child(31),
+        first_row,
+        visible_lines,
+        total_rows,
+    );
 }
 
 /// Snaps a slice-local byte offset down to a valid UTF-8 grapheme boundary for `TextHighlight::caret`.
