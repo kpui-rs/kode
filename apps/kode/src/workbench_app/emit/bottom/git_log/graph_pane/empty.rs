@@ -33,6 +33,8 @@ pub(super) fn emit_combined_empty(
         }
         let (title, detail) = if data.loading || multi.scanning {
             (tr("git-log-loading"), None)
+        } else if let Some(err) = data.last_error.as_deref().filter(|s| !s.trim().is_empty()) {
+            (tr("git-log-no-matches"), Some(err.to_owned()))
         } else if multi.initializing {
             ("Initializing repository...".to_owned(), None)
         } else if !data.available && multi.repos.is_empty() {

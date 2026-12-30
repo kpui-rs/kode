@@ -492,3 +492,6 @@ fn merged_log_interleaves_repos_by_timestamp_with_full_hhmm() {
     assert_eq!(merged[0].record.date.len(), 16, "expected YYYY-MM-DD HH:mm, got {:?}", merged[0].record.date);
     assert!(merged[0].record.date.contains(':'));
 }
+
+#[path = "tests/date_filter.rs"]
+mod date_filter;

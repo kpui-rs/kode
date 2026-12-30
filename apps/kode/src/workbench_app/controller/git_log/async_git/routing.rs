@@ -64,6 +64,7 @@ impl GitLogController {
         self.w9.virtual_row_selected = false;
         self.w9.active_dropdown = super::super::filters::GitLogFilterDropdown::None;
         self.w9.active_date_preset = super::super::filters::DatePreset::All;
+        self.w9.filter_popover_query.clear();
         self.w9.known_authors.clear();
         self.w9.known_paths.clear();
         self.w9.commit_menu = None;
@@ -99,6 +100,7 @@ impl GitLogController {
         self.w9.virtual_row_selected = false;
         self.w9.active_dropdown = super::super::filters::GitLogFilterDropdown::None;
         self.w9.active_date_preset = super::super::filters::DatePreset::All;
+        self.w9.filter_popover_query.clear();
         self.w9.known_authors.clear();
         self.w9.known_paths.clear();
         self.w9.commit_menu = None;
@@ -223,12 +225,10 @@ impl GitLogController {
             return;
         };
         self.w9.selected_ref_index = Some(index);
-        let mut filter = self.paginator.filter().clone();
+        let mut filter = self.active_filter().clone();
         filter.branch = super::super::p9w4_helpers::branch_filter_for_ref(entry);
-        self.reset_paginator_filter(filter);
-        self.graph_scroll_offset = 0;
         self.details_scroll_offset = 0;
-        self.spawn_log_reload_async();
+        self.apply_filter_async(filter);
     }
 
     fn handle_ref_sentinel_payload(&mut self, raw: u64) -> bool {
@@ -325,20 +325,16 @@ impl GitLogController {
 
     /// Toggles regex matching and reloads the commit graph asynchronously.
     pub(crate) fn toggle_regex_async(&mut self) {
-        let mut filter = self.paginator.filter().clone();
+        let mut filter = self.active_filter().clone();
         filter.regex = !filter.regex;
-        self.reset_paginator_filter(filter);
-        self.graph_scroll_offset = 0;
-        self.spawn_log_reload_async();
+        self.apply_filter_async(filter);
     }
 
     /// Toggles case sensitivity and reloads the commit graph asynchronously.
     pub(crate) fn toggle_case_async(&mut self) {
-        let mut filter = self.paginator.filter().clone();
+        let mut filter = self.active_filter().clone();
         filter.case_sensitive = !filter.case_sensitive;
-        self.reset_paginator_filter(filter);
-        self.graph_scroll_offset = 0;
-        self.spawn_log_reload_async();
+        self.apply_filter_async(filter);
     }
 
     /// Clears all active Git Log filters and reloads the merged multi-repo commit graph asynchronously.
@@ -347,29 +343,23 @@ impl GitLogController {
         self.w9.selected_ref_index = None;
         self.e4.repo_filter_root = None;
         self.e4.selected_repo_section = None;
-        self.reset_paginator_filter(kode_git::GitLogFilter::default());
-        self.graph_scroll_offset = 0;
-        self.spawn_log_reload_async();
+        self.apply_filter_async(kode_git::GitLogFilter::default());
     }
 
     /// Applies a branch dropdown filter and reloads the graph asynchronously.
     pub(crate) fn select_branch_dropdown_async(&mut self, branch: Option<String>) {
-        self.w9.active_dropdown = super::super::filters::GitLogFilterDropdown::None;
-        let mut filter = self.paginator.filter().clone();
+        self.close_filter_dropdown();
+        let mut filter = self.active_filter().clone();
         filter.branch = branch.filter(|s| !s.trim().is_empty());
-        self.reset_paginator_filter(filter);
-        self.graph_scroll_offset = 0;
-        self.spawn_log_reload_async();
+        self.apply_filter_async(filter);
     }
 
     /// Applies an author dropdown filter and reloads the graph asynchronously.
     pub(crate) fn select_author_filter_async(&mut self, author: Option<String>) {
-        self.w9.active_dropdown = super::super::filters::GitLogFilterDropdown::None;
-        let mut filter = self.paginator.filter().clone();
+        self.close_filter_dropdown();
+        let mut filter = self.active_filter().clone();
         filter.author = author.filter(|s| !s.trim().is_empty());
-        self.reset_paginator_filter(filter);
-        self.graph_scroll_offset = 0;
-        self.spawn_log_reload_async();
+        self.apply_filter_async(filter);
     }
 
     /// Applies a date preset dropdown filter and reloads the graph asynchronously.
@@ -377,24 +367,20 @@ impl GitLogController {
         &mut self,
         preset: super::super::filters::DatePreset,
     ) {
-        self.w9.active_dropdown = super::super::filters::GitLogFilterDropdown::None;
+        self.close_filter_dropdown();
         self.w9.active_date_preset = preset;
-        let mut filter = self.paginator.filter().clone();
+        let mut filter = self.active_filter().clone();
         filter.date_from = preset.to_date_from(super::super::filters::current_epoch_secs());
         filter.date_to = None;
-        self.reset_paginator_filter(filter);
-        self.graph_scroll_offset = 0;
-        self.spawn_log_reload_async();
+        self.apply_filter_async(filter);
     }
 
     /// Applies a path dropdown filter and reloads the graph asynchronously.
     pub(crate) fn select_path_filter_async(&mut self, path: Option<String>) {
-        self.w9.active_dropdown = super::super::filters::GitLogFilterDropdown::None;
-        let mut filter = self.paginator.filter().clone();
+        self.close_filter_dropdown();
+        let mut filter = self.active_filter().clone();
         filter.path = path.filter(|s| !s.trim().is_empty());
-        self.reset_paginator_filter(filter);
-        self.graph_scroll_offset = 0;
-        self.spawn_log_reload_async();
+        self.apply_filter_async(filter);
     }
 
     /// Spawns a non-blocking generation-fenced Git Log reload (cancels stale prior results).
@@ -411,6 +397,7 @@ impl GitLogController {
             return AsyncGitPollResult::default();
         }
         self.async_git.initial_load_in_flight = false;
+        self.async_git.pending_filter = None;
         if let Some(repo) = payload.repo {
             self.repo = Some(repo);
         }

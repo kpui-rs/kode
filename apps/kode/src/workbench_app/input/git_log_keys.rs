@@ -172,3 +172,38 @@ pub(super) fn handle_git_log_modal_text(state: &mut WorkbenchState, text: &str) 
     c.git_log_mut().reword_prompt_push_text(text);
     true
 }
+
+/// Handles `KeyInput` inside the open `User` or `Paths` Git Log filter popover without trapping shortcuts.
+pub(super) fn handle_git_log_filter_popover_key(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    exact: u16,
+) -> bool {
+    if (exact & (MOD_CONTROL | MOD_ALT | MOD_META)) != 0 {
+        return false;
+    }
+    let Ok(mut c) = state.controller.try_borrow_mut() else {
+        return false;
+    };
+    let dropdown = c.git_log().active_filter_dropdown();
+    if !matches!(
+        dropdown,
+        crate::workbench_app::emit::bottom::git_log::log_models::GitLogFilterDropdown::Author
+            | crate::workbench_app::emit::bottom::git_log::log_models::GitLogFilterDropdown::Path
+    ) {
+        return false;
+    }
+    match virtual_key {
+        VK_BACK => c.git_log_mut().filter_popover_pop_char(),
+        VK_RETURN => c.git_log_mut().apply_filter_popover_query_async(),
+        _ => false,
+    }
+}
+
+/// Handles `TextInput` inside the open `User` or `Paths` Git Log filter popover.
+pub(super) fn handle_git_log_filter_popover_text(state: &mut WorkbenchState, text: &str) -> bool {
+    let Ok(mut c) = state.controller.try_borrow_mut() else {
+        return false;
+    };
+    c.git_log_mut().filter_popover_push_text(text)
+}

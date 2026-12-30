@@ -22,7 +22,7 @@ use self::hints::{CommitBlocker, CommitBlockerInput, RepoDraftStore, evaluate_co
 use super::actions::CommitE2Msg;
 use super::repo_palette::{
     COMMIT_COMPOSER_BG_DARK, COMMIT_DIVIDER_DARK, COMMIT_FOCUS_BLUE, checks_icon_commands,
-    effective_commit_panel_width, estimate_label_width, history_clock_commands,
+    effective_commit_panel_width, history_clock_commands, measure_button_label_width,
     rounded_rect_poly, rounded_rect_ring,
 };
 use super::widgets::{FIXED_ICON_PX, MINI_CHEVRON_PX, apply_fixed_size, emit_checkbox, emit_fixed_icon};
@@ -434,10 +434,10 @@ fn emit_critical_warning(
 
 /// Computes symmetric `[Commit]` and `[Commit and Push...]` widths that fit inside `panel_w`.
 pub(crate) fn action_bar_button_widths(panel_w: f32, commit_label: &str, push_label: &str) -> (f32, f32) {
-    let font_px = crate::workbench_app::chrome::tokens::font_scale().base().0;
-    let commit_w = (estimate_label_width(commit_label, font_px) + 36.0).clamp(76.0, 96.0);
-    let max_push_w = (panel_w - commit_w - 50.0).max(112.0);
-    let push_w = (estimate_label_width(push_label, font_px) + 46.0).clamp(112.0, max_push_w);
+    let font_px = crate::workbench_app::chrome::tokens::font_scale().sm().0;
+    let commit_w = (measure_button_label_width(commit_label, font_px) + 32.0).ceil().clamp(68.0, 92.0);
+    let max_push_w = (panel_w - commit_w - 46.0).max(112.0);
+    let push_w = (measure_button_label_width(push_label, font_px) + 36.0).ceil().clamp(112.0, max_push_w);
     (commit_w, push_w)
 }
 
@@ -450,8 +450,8 @@ fn emit_action_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
 
     writer.begin_container(node, context.styles.shell.frame.fit_row);
     apply_fixed_size(writer, panel_w, COMPOSER_ACTION_BAR_HEIGHT_PX);
-    // `fit_row` supplies 4px gaps; 4px outer boxes yield 8px left/right margins aligned with the box.
-    emit_gap_box(writer, context, node.child(1), 4.0);
+    // `fit_row` supplies 4px gaps; 2px outer boxes yield 6px left/right margins maximizing button room.
+    emit_gap_box(writer, context, node.child(1), 2.0);
     writer.begin_container(node.child(13), context.styles.shell.controls.button_for(&commit_label, true));
     apply_fixed_size(writer, commit_w, 26.0);
     writer.on_click(command_action(context, Command::CommitSelected));
@@ -459,7 +459,6 @@ fn emit_action_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
     writer.text_styled(node.child(13).child(1), context.styles.text.white, &commit_label);
     writer.end();
 
-    // Secondary bordered tier gives symmetric 12px horizontal padding and centered label.
     let push_style = context.styles.shell.controls.button_tiers[5];
     writer.begin_container(node.child(14), push_style);
     if let Ok(ov) = LayoutOverride::new_checked(push_w, 26.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H) {
@@ -471,16 +470,8 @@ fn emit_action_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
     writer.end();
 
     spacer(writer, context, node.child(17));
-    icon_button_a11y(
-        writer,
-        node.child(18),
-        context.styles.shell.controls.header_icon_button,
-        KodeIcon::Settings,
-        context.styles.text.muted,
-        e2.bind(CommitE2Msg::ToggleCommitOptions.encode()),
-        (SemanticRole::Button, &gear_label),
-    );
-    emit_gap_box(writer, context, node.child(19), 4.0);
+    icon_button_a11y(writer, node.child(18), context.styles.shell.controls.header_icon_button, KodeIcon::Settings, context.styles.text.muted, e2.bind(CommitE2Msg::ToggleCommitOptions.encode()), (SemanticRole::Button, &gear_label));
+    emit_gap_box(writer, context, node.child(19), 2.0);
     writer.end();
 }
 

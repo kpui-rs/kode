@@ -87,3 +87,55 @@ pub(super) fn collect_repo_folders(
     }
     folders.into_iter().collect()
 }
+
+impl super::GitLogController {
+    /// Returns the draft text typed inside the open `User` or `Paths` filter popover.
+    pub(crate) fn filter_popover_query(&self) -> &str {
+        &self.w9.filter_popover_query
+    }
+
+    /// Appends printable characters into the active `User` or `Paths` popover query.
+    pub(crate) fn filter_popover_push_text(&mut self, text: &str) -> bool {
+        if !matches!(
+            self.w9.active_dropdown,
+            GitLogFilterDropdown::Author | GitLogFilterDropdown::Path
+        ) {
+            return false;
+        }
+        let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
+        if filtered.is_empty() {
+            return false;
+        }
+        self.w9.filter_popover_query.push_str(&filtered);
+        true
+    }
+
+    /// Removes the last character from the active `User` or `Paths` popover query.
+    pub(crate) fn filter_popover_pop_char(&mut self) -> bool {
+        if !matches!(
+            self.w9.active_dropdown,
+            GitLogFilterDropdown::Author | GitLogFilterDropdown::Path
+        ) {
+            return false;
+        }
+        self.w9.filter_popover_query.pop();
+        true
+    }
+
+    /// Applies the typed `User` or `Paths` popover query asynchronously and closes the popover.
+    pub(crate) fn apply_filter_popover_query_async(&mut self) -> bool {
+        let query = self.w9.filter_popover_query.trim().to_owned();
+        let value = (!query.is_empty()).then_some(query);
+        match self.w9.active_dropdown {
+            GitLogFilterDropdown::Author => {
+                self.select_author_filter_async(value);
+                true
+            }
+            GitLogFilterDropdown::Path => {
+                self.select_path_filter_async(value);
+                true
+            }
+            _ => false,
+        }
+    }
+}

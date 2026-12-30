@@ -80,7 +80,9 @@ pub(crate) struct GitLogViewData {
     pub(crate) active_dropdown: GitLogFilterDropdown,
     pub(crate) active_date_preset: DatePreset,
     pub(crate) active_filter_count: usize,
+    pub(crate) filter_popover_query: String,
     pub(crate) filter_candidates: FilterCandidates,
+    pub(crate) last_error: Option<String>,
     #[allow(
         dead_code,
         reason = "Tracked repository operation state paired with repo_op_banner."
@@ -149,7 +151,9 @@ impl GitLogViewData {
             active_dropdown: GitLogFilterDropdown::None,
             active_date_preset: DatePreset::All,
             active_filter_count: 0,
+            filter_popover_query: String::new(),
             filter_candidates: FilterCandidates::default(),
+            last_error: None,
             repo_op_state: RepoOpState::Normal,
             repo_op_banner: None,
             commit_menu: None,

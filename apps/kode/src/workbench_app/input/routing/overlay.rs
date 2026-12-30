@@ -53,27 +53,7 @@ pub(super) fn route_overlay_key(
             super::super::settings_search::handle_settings_search_key(state, virtual_key, modifiers)
         }
         TopmostOverlay::QuickOpen => dialog_events_quick_open_key(state, virtual_key, modifiers),
-        TopmostOverlay::FindInFiles => {
-            if let Some(handled) =
-                super::super::dialog_events::search_modal::handle_find_in_files_modal_key(
-                    state,
-                    virtual_key,
-                    modifiers,
-                )
-            {
-                return handled;
-            }
-            if let Some(handled) =
-                super::super::dialog_events::search_modal::handle_search_aux_key(
-                    state,
-                    virtual_key,
-                    modifiers,
-                )
-            {
-                return handled;
-            }
-            route_without_overlay(state, virtual_key, exact, modifiers)
-        }
+        TopmostOverlay::FindInFiles => route_find_in_files_key(state, virtual_key, exact, modifiers),
         TopmostOverlay::BranchPopup => {
             super::super::branch::handle_branch_popup_key(state, virtual_key)
         }
@@ -89,6 +69,9 @@ pub(super) fn route_overlay_key(
         TopmostOverlay::MenuPopup => {
             super::super::topbar_menu_key::handle_menu_bar_key(state, virtual_key, modifiers)
         }
+        TopmostOverlay::ContextMenu => {
+            super::super::git_log_keys::handle_git_log_filter_popover_key(state, virtual_key, exact)
+        }
         TopmostOverlay::LspCompletion | TopmostOverlay::LspSignature | TopmostOverlay::LspHover => {
             if is_passive_lsp(overlay) {
                 return route_without_overlay(state, virtual_key, exact, modifiers);
@@ -97,6 +80,30 @@ pub(super) fn route_overlay_key(
         }
         _ => false,
     }
+}
+
+/// Routes a Find in Files modal key, falling through to underlying layers when unhandled.
+fn route_find_in_files_key(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    exact: u16,
+    modifiers: u16,
+) -> bool {
+    if let Some(handled) = super::super::dialog_events::search_modal::handle_find_in_files_modal_key(
+        state,
+        virtual_key,
+        modifiers,
+    ) {
+        return handled;
+    }
+    if let Some(handled) = super::super::dialog_events::search_modal::handle_search_aux_key(
+        state,
+        virtual_key,
+        modifiers,
+    ) {
+        return handled;
+    }
+    route_without_overlay(state, virtual_key, exact, modifiers)
 }
 
 /// Routes a quick-open key through the shared W8 adapter.

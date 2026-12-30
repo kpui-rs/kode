@@ -130,3 +130,19 @@ fn filter_and_refs_search_styles_clip_and_ellipsize_single_line() {
     drop(session);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn filter_bar_suppresses_zero_count_while_loading_and_strips_unicode_chevron_for_kit_bar() {
+    let mut data = crate::workbench_app::controller::GitLogViewData::empty();
+    data.available = true;
+    data.active_filter_count = 1;
+    data.loading = true;
+    assert_eq!(format_live_count_text(&data), "");
+
+    data.loading = false;
+    assert_eq!(format_live_count_text(&data), winc_palette::format_commit_count(0, false));
+
+    assert_eq!(format_chip_text("Date", None, false), "Date");
+    assert_eq!(format_chip_text("Date", Some("Last 7 days"), false), "Date: Last 7 days");
+    assert_eq!(format_chip_text("Date", Some("Last 7 days"), true), "Date");
+}

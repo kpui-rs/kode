@@ -52,6 +52,7 @@ pub(crate) struct CachedHeadMeta {
 pub(super) enum AsyncGitEvent {
     InitialLoad(Box<InitialLoadPayload>),
     BranchLogReload(Box<InitialLoadPayload>),
+    LogJobCancelled,
     CommitDetails(Box<routing::CommitDetailsPayload>),
     MenuOp {
         label: &'static str,
@@ -130,6 +131,7 @@ impl GitLogController {
         self.async_git.merged_in_flight = false;
         self.async_git.initial_load_in_flight = false;
         self.async_git.load_requested = false;
+        self.async_git.pending_filter = None;
         self.async_git.load_more_in_flight = None;
         self.async_git.load_more_failed = false;
         self.async_git.diff_extras_in_flight = None;

@@ -91,7 +91,9 @@ pub(super) fn handle_text_input(state: &mut WorkbenchState, text: &str, from_ime
     if super::super::has_pending_close(state) {
         return false;
     }
-    if super::super::git_log_keys::handle_git_log_modal_text(state, text) {
+    if super::super::git_log_keys::handle_git_log_modal_text(state, text)
+        || super::super::git_log_keys::handle_git_log_filter_popover_text(state, text)
+    {
         return true;
     }
     if super::super::overlay_dispatch::handle_git_log_tag_prompt_text(state, text) {

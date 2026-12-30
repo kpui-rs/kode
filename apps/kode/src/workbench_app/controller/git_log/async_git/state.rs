@@ -14,6 +14,8 @@ use super::{AsyncGitEvent, CachedHeadMeta, DiffExtrasKey};
 use crate::fixture::host::AsyncWakeHandle;
 use crate::workbench_app::git::exec_worker::DiffExtraPayloads;
 
+use kode_git::GitLogFilter;
+
 /// Per-controller queue and cached snapshots for non-blocking background Git jobs.
 #[derive(Debug)]
 pub(crate) struct AsyncGitState {
@@ -29,6 +31,7 @@ pub(crate) struct AsyncGitState {
     pub(crate) merged_in_flight: bool,
     pub(crate) initial_load_in_flight: bool,
     pub(crate) load_requested: bool,
+    pub(crate) pending_filter: Option<GitLogFilter>,
     pub(crate) latest_log_gen: u64,
     pub(crate) latest_details_gen: u64,
     pub(crate) log_cancel_gen: Arc<AtomicU64>,
@@ -58,6 +61,7 @@ impl Default for AsyncGitState {
             merged_in_flight: false,
             initial_load_in_flight: false,
             load_requested: false,
+            pending_filter: None,
             latest_log_gen: 0,
             latest_details_gen: 0,
             log_cancel_gen: Arc::new(AtomicU64::new(0)),

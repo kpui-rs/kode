@@ -45,10 +45,32 @@ impl GitLogController {
     /// completion from the previous generation is rejected by the fence comparison.
     pub(crate) fn reset_paginator_filter(&mut self, filter: GitLogFilter) {
         self.filter_generation = self.filter_generation.wrapping_add(1);
+        self.async_git.pending_filter = None;
         let mut paginator = self.paginator.clone();
         paginator.reset_with_filter(filter);
         self.paginator = paginator;
         self.cancel_in_flight_load_more();
+    }
+
+    /// Returns the active filter (pending async filter if a reload is in flight).
+    pub(crate) fn active_filter(&self) -> &GitLogFilter {
+        self.async_git
+            .pending_filter
+            .as_ref()
+            .unwrap_or_else(|| self.paginator.filter())
+    }
+
+    /// Schedules an async filter reload without wiping displayed rows before completion.
+    ///
+    /// Keeping the committed list visible while `loading == true` prevents flashing a false
+    /// `0 commits` empty state during the background `git log` round-trip.
+    pub(super) fn apply_filter_async(&mut self, filter: GitLogFilter) {
+        self.filter_generation = self.filter_generation.wrapping_add(1);
+        self.async_git.pending_filter = Some(filter);
+        self.last_error = None;
+        self.graph_scroll_offset = 0;
+        self.cancel_in_flight_load_more();
+        self.spawn_log_reload_async();
     }
 
     /// Installs an explicit paginator instance in unit tests with a fresh generation fence.

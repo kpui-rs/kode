@@ -350,6 +350,40 @@ pub(crate) fn estimate_label_width(label: &str, font_size: f32) -> f32 {
         .sum()
 }
 
+/// Measures the exact shaped advance width of `label` for button sizing without trailing-dot clips.
+///
+/// Uses DirectWrite shaping of the literal string on Windows (since average glyph width
+/// underestimates strings with wide capitals and ellipses such as `Commit and Push...`) and
+/// falls back to [`estimate_label_width`] on non-Windows targets.
+#[must_use]
+pub(crate) fn measure_button_label_width(label: &str, font_size: f32) -> f32 {
+    #[cfg(windows)]
+    {
+        use std::sync::OnceLock;
+        use kpui::text::{FontFamily, ParagraphRequest, TextBackend, TextSpanStyle};
+        static BACKEND: OnceLock<Option<kpui::text_windows::DirectWriteBackend>> = OnceLock::new();
+        let backend = BACKEND
+            .get_or_init(|| {
+                let fonts = crate::font_bundle::application_fonts();
+                kpui::text_windows::DirectWriteBackend::try_new_with_fonts_lenient(&fonts)
+                    .ok()
+                    .map(|(b, _)| b)
+            })
+            .as_ref();
+        if let Some(dwrite) = backend {
+            let req = ParagraphRequest::new(label, TextSpanStyle::new(Px(font_size)))
+                .with_font_family_spec(FontFamily::UiSans);
+            if let Ok(layout) = dwrite.layout_paragraph(&req) {
+                let width = layout.metrics().advance_bounds().width.0;
+                if width.is_finite() && width > 0.0 {
+                    return width;
+                }
+            }
+        }
+    }
+    estimate_label_width(label, font_size)
+}
+
 /// Returns the rounded branch pill surface color tuned for Dark and Light themes.
 #[must_use]
 pub(crate) fn branch_pill_bg(context: &RenderContext<'_>) -> Color {
