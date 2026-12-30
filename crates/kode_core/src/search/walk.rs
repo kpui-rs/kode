@@ -54,16 +54,39 @@ fn walk_disk(
     visit: &mut impl FnMut(SearchFile) -> bool,
 ) -> WalkStats {
     let mut builder = WalkBuilder::new(root);
+    let respect_gitignore = query.respect_gitignore;
+    let default_ignored_dirs: Vec<String> = if respect_gitignore {
+        GitignoreMatcher::new()
+            .default_directories()
+            .map(str::to_owned)
+            .collect()
+    } else {
+        Vec::new()
+    };
     builder
         .threads(configured_worker_threads())
         .hidden(false)
-        .git_ignore(query.respect_gitignore)
+        .git_ignore(respect_gitignore)
         .git_exclude(false)
         .git_global(false)
         .ignore(false)
         .parents(true)
         .require_git(false)
-        .follow_links(false);
+        .follow_links(false)
+        // Prune `.git` unconditionally and mirror `GitignoreMatcher` defaults (`target`,
+        // `node_modules`) before descending so monorepo scans never walk ignored trees.
+        .filter_entry(move |entry| {
+            if entry.depth() == 0 || !entry.file_type().is_some_and(|ft| ft.is_dir()) {
+                return true;
+            }
+            let Some(name) = entry.file_name().to_str() else {
+                return true;
+            };
+            if name == ".git" {
+                return false;
+            }
+            !(respect_gitignore && default_ignored_dirs.iter().any(|dir| dir == name))
+        });
     let filter = GlobFilter::new(&query.include_globs, &query.exclude_globs);
     let mut stats = WalkStats::default();
     for result in builder.build() {

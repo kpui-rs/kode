@@ -429,3 +429,6 @@ pub(crate) fn dispatch_multi_repo_action(
 #[cfg(test)]
 #[path = "git_multi_repo/tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "git_multi_repo/topbar_sync_tests.rs"]
+mod topbar_sync_tests;
