@@ -143,8 +143,7 @@ pub(crate) fn poll_drag_tick(
 pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
     let (tag, path_id) = (raw & 0xFF, raw >> 8);
     if matches!(tag, 10..=13 | 19 | 20) {
-        reduce_explorer_filter_action(state, tag);
-        return Ok(());
+        return reduce_explorer_filter_action(state, tag);
     }
     if let Some(handled) = dispatch_click_or_mode(state, tag, path_id)? {
         return Ok(handled);
@@ -302,17 +301,14 @@ fn commit_or_cancel_self(
 }
 
 /// Handles inline Explorer filter toggle/focus/clear/close and view-option actions without extra route slots.
-fn reduce_explorer_filter_action(state: &mut WorkbenchState, tag: u64) {
-    use crate::workbench_app::emit::project::explorer::{
-        toggle_explorer_dotfiles, toggle_explorer_sort_mode,
-    };
+fn reduce_explorer_filter_action(state: &mut WorkbenchState, tag: u64) -> Result<(), String> {
     use crate::workbench_app::shell_state::PopupKind;
     if matches!(tag, 10 | 19 | 20) && state.shell.open_popup == Some(PopupKind::ExplorerMore) {
         state.shell.open_popup = None;
     }
-    let w6 = &mut state.shell.w6;
     match tag {
         10 => {
+            let w6 = &mut state.shell.w6;
             if w6.explorer_filter_open {
                 w6.close_explorer_filter();
             } else {
@@ -321,10 +317,11 @@ fn reduce_explorer_filter_action(state: &mut WorkbenchState, tag: u64) {
             }
         }
         11 => {
-            w6.explorer_filter_open = true;
-            w6.explorer_filter_focused = true;
+            state.shell.w6.explorer_filter_open = true;
+            state.shell.w6.explorer_filter_focused = true;
         }
         12 => {
+            let w6 = &mut state.shell.w6;
             if w6.explorer_filter_query.is_empty() {
                 w6.close_explorer_filter();
             } else {
@@ -332,15 +329,30 @@ fn reduce_explorer_filter_action(state: &mut WorkbenchState, tag: u64) {
                 w6.explorer_filter_focused = true;
             }
         }
-        13 => w6.close_explorer_filter(),
+        13 => state.shell.w6.close_explorer_filter(),
         19 => {
-            let _ = toggle_explorer_sort_mode();
+            let mut next = None;
+            super::reduce::with_controller(state, |c| {
+                next = Some(c.toggle_explorer_sort_mode());
+                Ok(())
+            })?;
+            if let Some(options) = next {
+                state.shell.w6.explorer_view_options = options;
+            }
         }
         20 => {
-            let _ = toggle_explorer_dotfiles();
+            let mut next = None;
+            super::reduce::with_controller(state, |c| {
+                next = Some(c.toggle_explorer_dotfiles());
+                Ok(())
+            })?;
+            if let Some(options) = next {
+                state.shell.w6.explorer_view_options = options;
+            }
         }
         _ => {}
     }
+    Ok(())
 }
 
 /// Formats drag-and-drop rejection errors into localized user-facing copy (never raw `Debug`).

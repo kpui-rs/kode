@@ -4,6 +4,7 @@
 //! Generation-gated Explorer row projection cache avoiding per-frame snapshot cloning.
 
 use crate::explorer::ExplorerRow;
+use crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode;
 
 /// Cache key covering every input that can change Explorer row text, badges, or order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,6 +17,8 @@ pub(crate) struct ExplorerProjectionKey {
     pub(crate) dirty_set_rev: u64,
     pub(crate) filter_rev: u64,
     pub(crate) compact_folders: bool,
+    pub(crate) sort_mode: ExplorerSortMode,
+    pub(crate) show_dotfiles: bool,
 }
 
 /// Retains propagated Explorer rows across steady-state frames for `O(visible)` slicing.
@@ -71,6 +74,8 @@ mod tests {
             dirty_set_rev: 0,
             filter_rev: 0,
             compact_folders: true,
+            sort_mode: ExplorerSortMode::Name,
+            show_dotfiles: true,
         };
         let mut build_calls = 0_usize;
         for _ in 0..100 {
@@ -87,5 +92,23 @@ mod tests {
             Vec::new()
         });
         assert_eq!(build_calls, 2);
+        let type_key = ExplorerProjectionKey {
+            sort_mode: ExplorerSortMode::Type,
+            ..next
+        };
+        let _ = cache.get_or_rebuild(type_key, "", || {
+            build_calls += 1;
+            Vec::new()
+        });
+        assert_eq!(build_calls, 3);
+        let hidden_key = ExplorerProjectionKey {
+            show_dotfiles: false,
+            ..type_key
+        };
+        let _ = cache.get_or_rebuild(hidden_key, "", || {
+            build_calls += 1;
+            Vec::new()
+        });
+        assert_eq!(build_calls, 4);
     }
 }
