@@ -36,7 +36,8 @@ pub(crate) fn handle_key(state: &mut WorkbenchState, vk: u32, modifiers: u16) ->
     if let Some(handled) = handle_inline_name_key(state, vk, modifiers) { return Some(handled); }
     let has_ctrl = (modifiers & MOD_CONTROL) != 0;
     let has_shift = (modifiers & MOD_SHIFT) != 0;
-    if vk == 0x2D && modifiers == MOD_ALT && state.shell.w6.explorer_tree_focused && !state.shell.w6.explorer_filter_focused {
+    if vk == 0x2D && modifiers == MOD_ALT && !state.shell.w6.explorer_filter_focused
+        && (state.shell.w6.explorer_tree_focused || state.shell.panel_focus == Some(PanelId::Project)) {
         new_popup::open_for_state(state);
         return Some(true);
     }

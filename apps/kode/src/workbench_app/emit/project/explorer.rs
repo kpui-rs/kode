@@ -388,9 +388,11 @@ fn emit_row(
         }
         let inline_active = context.shell.w6.explorer_rename_prompt.is_some()
             || context.shell.new_entry_prompt.is_some();
+        let mut inline_emitted = false;
         if inline_active
             && let Some(mirror) = snapshot_inline_name(&row.path)
         {
+            inline_emitted = true;
             emit_inline_name_input(
                 writer,
                 context,
@@ -407,6 +409,7 @@ fn emit_row(
             .as_ref()
             .filter(|(target, _)| target == &row.path)
         {
+            inline_emitted = true;
             let (before, selected, after) = split_inline_rename_preview(draft, directory);
             emit_inline_name_input(
                 writer,
@@ -443,7 +446,7 @@ fn emit_row(
             };
             writer.text_styled(row_node.child(7), root_path_style, &path);
         }
-        super::super::common::spacer(writer, context, row_node.child(6));
+        if !inline_emitted { super::super::common::spacer(writer, context, row_node.child(6)); }
         if is_drop_hover && is_drag_copy_active() {
             emit_drag_copy_badge(writer, context, row_node.child(8));
         }

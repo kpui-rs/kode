@@ -198,8 +198,8 @@ pub(super) fn emit_drag_copy_badge(
 
 /// Returns whether the inline `NameInput` selection fill uses dark background ink polarity.
 ///
-/// `tree_row_selected` renders dark neutral `#45474C` in Dark mode (white text) and pale sky-blue
-/// `#D4E0F5` in Light mode (dark body text) so the stem selection stays legible in both themes.
+/// `explorer_rename_selection` renders `colors.selection_bg` (deep blue `#2D4568` in Dark mode
+/// paired with white text, pale sky-blue `#D4E0F5` in Light mode paired with dark body text).
 pub(super) const fn inline_rename_selection_is_dark_bg(
     theme: crate::workbench_app::theme::UiTheme,
 ) -> bool {
@@ -217,7 +217,7 @@ pub(super) fn emit_inline_name_input(
     error: Option<&str>,
 ) {
     let full_name = format!("{before}{selected}{after}");
-    writer.begin_container(node, context.styles.shell.editor.rename_input);
+    writer.begin_container(node, context.styles.shell.dock.explorer_rename_input);
     writer.a11y(kpui::prelude::SemanticRole::TextBox, &full_name);
     if !before.is_empty() {
         writer.text_styled(node.child(1), context.styles.text.body, before);
@@ -230,14 +230,14 @@ pub(super) fn emit_inline_name_input(
         };
         writer.container(
             node.child(2),
-            context.styles.shell.dock.tree_row_selected,
+            context.styles.shell.dock.explorer_rename_selection,
             |writer| {
                 writer.text_styled(node.child(3), sel_fg, selected);
             },
         );
     }
-    // Thin 1.5px caret bar anchored at the end of the selection/cursor.
-    writer.begin_container(node.child(4), context.styles.text.accent);
+    // Thin 1.5px caret bar anchored at the end of the selection/cursor with a real accent fill.
+    writer.begin_container(node.child(4), context.styles.shell.editor.caret);
     if let Ok(ov) = LayoutOverride::new_checked(
         1.5,
         (ROW_HEIGHT_PX - 8.0).max(10.0),

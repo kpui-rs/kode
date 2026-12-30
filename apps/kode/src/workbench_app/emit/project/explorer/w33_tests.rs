@@ -331,3 +331,120 @@ fn alt_insert_new_popup_navigates_creates_file_dir_rust_file_and_dismisses() {
     assert!(snapshot_inline_create().is_none());
     assert!(!scratch.0.join("src/ghost.txt").exists());
 }
+
+#[test]
+fn alt_insert_after_click_file_folder_and_alt_1_invalidates_overlay_and_left() {
+    use crate::workbench_app::input::invalidation::{
+        EventInvalidationExtras, classify_platform_invalidation,
+    };
+    use crate::workbench_app::messages::explorer_drag::encode_row_click;
+    use crate::workbench_app::messages::impact::ImpactSnapshot;
+    use crate::workbench_app::regions::{REGION_LEFT, REGION_OVERLAY};
+
+    let scratch = Scratch::new("alt-ins-inv");
+    let mut state = make_state(&scratch.0);
+    let demo_id = state.0.paths.borrow_mut().intern("demo.rs");
+    let src_id = state.0.paths.borrow_mut().intern("src");
+    let alt_ins_ev = PlatformEvent::KeyInput {
+        window: WindowId::INVALID,
+        virtual_key: 0x2D,
+        pressed: true,
+        modifiers: 4,
+    };
+    let extras = EventInvalidationExtras { rebuild: true, ..EventInvalidationExtras::default() };
+
+    // Clicking a file row keeps Project focus and Alt+Insert opens New popup + invalidates OVERLAY.
+    dispatch(&mut state, WorkbenchMsg::ExplorerDrag(encode_row_click(demo_id, false)));
+    assert!(state.0.shell.w6.explorer_tree_focused);
+    let before = ImpactSnapshot::capture(&state.0);
+    assert!(handle_platform_input(&mut state.0, &alt_ins_ev));
+    let after = ImpactSnapshot::capture(&state.0);
+    let popup = snapshot_new_popup().unwrap_or_else(|| panic!("Alt+Insert after file click"));
+    assert_eq!(popup.base_dir, "");
+    let inv = classify_platform_invalidation(&alt_ins_ev, &before, &after, extras);
+    assert!(
+        inv.work_for(REGION_OVERLAY).is_some(),
+        "opening New popup must invalidate REGION_OVERLAY, got {inv:?}"
+    );
+
+    // Selecting File transitions popup -> inline create and invalidates both OVERLAY and LEFT.
+    let before_enter = ImpactSnapshot::capture(&state.0);
+    assert!(key_down(&mut state.0, 0x0D, 0));
+    let after_enter = ImpactSnapshot::capture(&state.0);
+    let inv_enter = classify_platform_invalidation(&alt_ins_ev, &before_enter, &after_enter, extras);
+    assert!(inv_enter.work_for(REGION_OVERLAY).is_some());
+    assert!(inv_enter.work_for(REGION_LEFT).is_some());
+    assert!(key_down(&mut state.0, 0x1B, 0));
+
+    // Clicking a folder row and pressing Alt+Insert targets that folder and invalidates OVERLAY.
+    dispatch(&mut state, WorkbenchMsg::ExplorerDrag(encode_row_click(src_id, true)));
+    let before_dir = ImpactSnapshot::capture(&state.0);
+    assert!(handle_platform_input(&mut state.0, &alt_ins_ev));
+    let after_dir = ImpactSnapshot::capture(&state.0);
+    assert_eq!(snapshot_new_popup().map(|p| p.base_dir), Some("src".to_owned()));
+    assert!(
+        classify_platform_invalidation(&alt_ins_ev, &before_dir, &after_dir, extras)
+            .work_for(REGION_OVERLAY)
+            .is_some()
+    );
+    assert!(key_down(&mut state.0, 0x1B, 0));
+
+    // Alt+1 from Editor focuses Project and Alt+Insert opens the New popup immediately.
+    state.0.shell.focus_editor();
+    assert!(!state.0.shell.w6.explorer_tree_focused);
+    assert!(key_down(&mut state.0, 0x31, 4));
+    assert!(state.0.shell.w6.explorer_tree_focused);
+    assert!(handle_platform_input(&mut state.0, &alt_ins_ev));
+    assert!(snapshot_new_popup().is_some());
+}
+
+#[test]
+fn f2_inline_rename_uses_fit_content_zero_gap_selection_and_visible_caret() {
+    use kpui::style::Sizing;
+
+    let scratch = Scratch::new("f2-gap-fix");
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::default(),
+        HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+        &scratch.0,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime: {e}"));
+    let demo_id = session.runtime.state().unwrap_or_else(|e| panic!("{e}"))
+        .0.paths.borrow_mut().intern("demo.rs");
+    session.dispatch_message(WorkbenchMsg::OpenExplorerMenu(demo_id)).unwrap_or_else(|e| panic!("{e}"));
+    session.dispatch_message(WorkbenchMsg::ExplorerMenuAction(ExplorerMenuAction::Rename as u64))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let _ = session.runtime.rebuild_frame();
+    let slots = session.runtime.kernel().committed_scope_slots(session.scopes.left).unwrap_or(&[]);
+    let row_key = session
+        .controller
+        .borrow_mut()
+        .view()
+        .explorer_rows
+        .iter()
+        .find(|r| r.path == "demo.rs")
+        .map(|r| r.key)
+        .unwrap_or_else(|| panic!("missing demo.rs row"));
+    let rename_node = kpui::prelude::NodeKey::from_row(row_key).child(4);
+    let input_slot = slots.iter().find(|s| s.key == rename_node).unwrap_or_else(|| panic!("missing rename input"));
+    let sel_slot = slots.iter().find(|s| s.key == rename_node.child(2)).unwrap_or_else(|| panic!("missing selection box"));
+    let caret_slot = slots.iter().find(|s| s.key == rename_node.child(4)).unwrap_or_else(|| panic!("missing caret bar"));
+
+    let table = session.runtime.style_table();
+    let palette = crate::workbench_app::theme::palette_for_preset(crate::theme::KodeThemeId::KodeDark);
+    let input_res = table.resolve(input_slot.style, kpui::types::StateMask::NONE, &palette).unwrap_or_else(|e| panic!("{e:?}"));
+    let sel_res = table.resolve(sel_slot.style, kpui::types::StateMask::NONE, &palette).unwrap_or_else(|e| panic!("{e:?}"));
+    let caret_res = table.resolve(caret_slot.style, kpui::types::StateMask::NONE, &palette).unwrap_or_else(|e| panic!("{e:?}"));
+
+    assert_eq!(input_res.layout().gap(), Px(0.0), "inline rename box must have zero gap for flush stem+ext");
+    assert_eq!(sel_res.layout().width(), Sizing::FitContent, "selection highlight must hug selected glyphs, not grow");
+    assert_eq!(sel_res.layout().padding().left, Px(0.0));
+    assert_eq!(sel_res.layout().padding().right, Px(0.0));
+    assert_eq!(sel_res.layout().gap(), Px(0.0));
+    assert!(caret_res.background().to_rgba8_premul()[3] > 0, "inline rename caret must have a visible fill");
+    assert!(
+        sel_res.background() != kpui::types::Color::TRANSPARENT,
+        "inline rename selection must have a visible highlight fill"
+    );
+}

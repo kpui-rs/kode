@@ -237,6 +237,38 @@ pub(crate) fn close_new_popup() -> bool {
     NEW_POPUP_STATE.with(|cell| cell.borrow_mut().take().is_some())
 }
 
+/// Returns a lightweight hash of the thread-local `New` popup for `ImpactSnapshot` invalidation.
+#[must_use]
+pub(crate) fn new_popup_impact_hash() -> u64 {
+    NEW_POPUP_STATE.with(|cell| {
+        cell.borrow().as_ref().map_or(0, |p| {
+            let mut h = 0x9E37_79B9_7F4A_7C15_u64 ^ (1 + p.selected_index as u64);
+            h = h.rotate_left(7) ^ u64::from(p.anchor_x_px.to_bits());
+            h = h.rotate_left(7) ^ u64::from(p.anchor_y_px.to_bits());
+            for &b in p.base_dir.as_bytes() { h = h.rotate_left(5) ^ u64::from(b); }
+            h
+        })
+    })
+}
+
+/// Returns a lightweight hash of the thread-local inline creation row for `ImpactSnapshot`.
+#[must_use]
+pub(crate) fn inline_create_impact_hash() -> u64 {
+    INLINE_CREATE_STATE.with(|cell| {
+        cell.borrow().as_ref().map_or(0, |d| {
+            let mut h = 0xBF58_476D_1CE4_E5B9_u64
+                ^ (1 + (d.is_dir as u64) + ((d.rust_file as u64) << 1))
+                ^ ((d.cursor as u64) << 16) ^ ((d.anchor as u64) << 32);
+            for &b in d.base_dir.as_bytes() { h = h.rotate_left(5) ^ u64::from(b); }
+            for &b in d.text.as_bytes() { h = h.rotate_left(5) ^ u64::from(b); }
+            if let Some(err) = d.error.as_deref() {
+                for &b in err.as_bytes() { h = h.rotate_left(3) ^ u64::from(b); }
+            }
+            h
+        })
+    })
+}
+
 /// Returns a snapshot of the active `New` popup state.
 #[must_use]
 pub(crate) fn snapshot_new_popup() -> Option<NewPopupState> {

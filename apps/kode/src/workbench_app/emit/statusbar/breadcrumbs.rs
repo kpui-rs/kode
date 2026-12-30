@@ -126,10 +126,10 @@ pub(crate) fn parse_breadcrumb_segments(
     out
 }
 
-/// Collapses leading directory segments to `…` when horizontal width overflows.
+/// Collapses leading directory segments to `…` via `kpui::kit::BreadcrumbBar` when width overflows.
 ///
-/// Prefers retaining the closest parent folders, the active filename, and the enclosing symbol
-/// tail so narrow viewports never clip or collide with right-side statusbar pills.
+/// Reserves width for the active filename and enclosing symbol tail so narrow viewports never clip
+/// or collide with right-side statusbar pills while preserving interactive segment actions.
 pub(crate) fn collapse_breadcrumb_segments(
     segments: &[BreadcrumbSegment],
     available_width_px: f32,
@@ -137,7 +137,8 @@ pub(crate) fn collapse_breadcrumb_segments(
     if segments.is_empty() {
         return Vec::new();
     }
-    let full_width = measure_segments(segments);
+    let full_bar = build_kit_breadcrumb_bar(segments, f32::INFINITY);
+    let full_width = full_bar.layout_summary().estimated_width_px();
     if full_width <= available_width_px || segments.len() <= 2 {
         return segments
             .iter()
@@ -155,23 +156,61 @@ pub(crate) fn collapse_breadcrumb_segments(
         .rposition(|seg| matches!(seg.kind, SegmentKind::File(_) | SegmentKind::Special))
         .unwrap_or_else(|| segments.len() - 1);
 
-    let mut hidden_end = 0usize;
-    while hidden_end < file_idx {
-        hidden_end += 1;
-        let candidate = build_collapsed(segments, 0, hidden_end);
-        if measure_collapsed(&candidate) <= available_width_px {
-            return candidate;
-        }
+    if file_idx == 0 {
+        return segments
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(original_index, segment)| CollapsedSegment::Item {
+                original_index,
+                segment,
+            })
+            .collect();
     }
-    // Keep ellipsis + filename + enclosing symbol tail when even the closest parent overflows.
-    if file_idx >= 1 {
-        build_collapsed(segments, 0, file_idx)
+
+    // Reserve the trailing symbol segments so `kpui::kit::BreadcrumbBar` compacts only leading dirs.
+    let tail_segments = &segments[file_idx + 1..];
+    let tail_width = if tail_segments.is_empty() {
+        0.0
     } else {
-        vec![CollapsedSegment::Item {
-            original_index: file_idx,
-            segment: segments[file_idx].clone(),
-        }]
+        let tail_bar = build_kit_breadcrumb_bar(tail_segments, f32::INFINITY);
+        tail_bar.layout_summary().estimated_width_px() + BREADCRUMB_GAP_PX
+    };
+    let prefix_budget = (available_width_px - tail_width).max(0.0);
+    let prefix_bar = build_kit_breadcrumb_bar(&segments[..=file_idx], prefix_budget);
+    let hidden_end = prefix_bar.layout_summary().collapsed_count().min(file_idx);
+    if hidden_end == 0 {
+        segments
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(original_index, segment)| CollapsedSegment::Item {
+                original_index,
+                segment,
+            })
+            .collect()
+    } else {
+        build_collapsed(segments, 0, hidden_end)
     }
+}
+
+/// Adapts Kode breadcrumb segments with measured pill widths into a `kpui::kit::BreadcrumbBar`.
+fn build_kit_breadcrumb_bar(
+    segments: &[BreadcrumbSegment],
+    max_width_px: f32,
+) -> kpui::kit::BreadcrumbBar {
+    let kit_segments = segments
+        .iter()
+        .map(|seg| {
+            kpui::kit::BreadcrumbSegment::new(seg.label.clone())
+                .with_width_px(estimate_segment_width(seg))
+        })
+        .collect();
+    let config = kpui::kit::BreadcrumbBarConfig::new(kit_segments)
+        .with_max_width_px(max_width_px)
+        .with_ellipsis_width_px(ELLIPSIS_SEGMENT_WIDTH_PX)
+        .with_separator_width_px(BREADCRUMB_GAP_PX);
+    kpui::kit::BreadcrumbBar::new(config)
 }
 
 /// Builds a collapsed segment list replacing `start..end` with a single `…` button.
@@ -198,32 +237,6 @@ fn build_collapsed(
         });
     }
     out
-}
-
-/// Estimates width of one raw segment slice including chevron separator gaps.
-fn measure_segments(segments: &[BreadcrumbSegment]) -> f32 {
-    if segments.is_empty() {
-        return 0.0;
-    }
-    let items: f32 = segments.iter().map(estimate_segment_width).sum();
-    let gaps = BREADCRUMB_GAP_PX * segments.len().saturating_sub(1) as f32;
-    items + gaps
-}
-
-/// Estimates width of a collapsed segment list including chevron separator gaps.
-fn measure_collapsed(segments: &[CollapsedSegment]) -> f32 {
-    if segments.is_empty() {
-        return 0.0;
-    }
-    let items: f32 = segments
-        .iter()
-        .map(|entry| match entry {
-            CollapsedSegment::Item { segment, .. } => estimate_segment_width(segment),
-            CollapsedSegment::Ellipsis { .. } => ELLIPSIS_SEGMENT_WIDTH_PX,
-        })
-        .sum();
-    let gaps = BREADCRUMB_GAP_PX * segments.len().saturating_sub(1) as f32;
-    items + gaps
 }
 
 /// Estimates horizontal span of a single breadcrumb label pill including icon width when shown.

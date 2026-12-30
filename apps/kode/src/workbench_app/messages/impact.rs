@@ -193,7 +193,7 @@ impl ImpactSnapshot {
                 1 ^ hash_bytes(t.as_bytes()).rotate_left(7) ^ hash_bytes(d.as_bytes()).rotate_left(19)
             }) ^ shell.new_entry_prompt.as_ref().map_or(0, |p| {
                 (1_u64 << 32) ^ hash_bytes(p.input.as_bytes()).rotate_left(37)
-            }),
+            }) ^ crate::workbench_app::emit::project::explorer::new_popup::inline_create_impact_hash(),
             commit_ui_sig: hash_bytes(shell.commit_message.as_bytes())
                 ^ u64::from(shell.commit_amend)
                 ^ (shell.commit_collapsed_folders.len() as u64).rotate_left(17)
@@ -492,5 +492,5 @@ fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
     h = h.rotate_left(3) ^ hash_bytes(s.w6.quick_open.query.as_bytes());
     h = h.rotate_left(3) ^ (s.tab_overflow_page as u64);
     h = h.rotate_left(3) ^ state.lsp_bridge.overlay_impact_hash();
-    h
+    h ^ crate::workbench_app::emit::project::explorer::new_popup::new_popup_impact_hash()
 }
