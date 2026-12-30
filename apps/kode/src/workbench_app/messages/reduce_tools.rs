@@ -471,18 +471,10 @@ pub(crate) fn reduce_find_replace(state: &mut WorkbenchState, message: Workbench
             state.shell.active_input = ActiveInput::EditorFind;
         }
         WorkbenchMsg::FindPrev => {
-            let _ = crate::workbench_app::input::run_find_with_state(
-                state,
-                &mut find,
-                SearchDirection::Backward,
-            );
+            let _ = crate::workbench_app::input::run_find_with_state(state, &mut find, SearchDirection::Backward);
         }
         WorkbenchMsg::FindNext => {
-            let _ = crate::workbench_app::input::run_find_with_state(
-                state,
-                &mut find,
-                SearchDirection::Forward,
-            );
+            let _ = crate::workbench_app::input::run_find_with_state(state, &mut find, SearchDirection::Forward);
         }
         WorkbenchMsg::FindReplaceOne => {
             let _ = crate::workbench_app::input::replace_current_with_state(state, &mut find);
