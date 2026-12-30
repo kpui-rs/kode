@@ -359,6 +359,7 @@ fn same_preferences(a: &SettingsState, b: &SettingsState) -> bool {
         && a.terminal_shell == b.terminal_shell
         && a.confirm_close == b.confirm_close
         && a.respect_ignore_rules == b.respect_ignore_rules
+        && a.explorer_auto_reveal == b.explorer_auto_reveal
         && a.git_auto_refresh == b.git_auto_refresh
         && a.git_allow_repository_hooks == b.git_allow_repository_hooks
         && a.lsp_enabled == b.lsp_enabled

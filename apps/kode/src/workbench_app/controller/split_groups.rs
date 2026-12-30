@@ -425,6 +425,7 @@ impl SplitLayoutState {
         tabs.iter().copied().filter(|&id| id != view_id).collect()
     }
     /// Bulk planner: every tab strictly to the right of `view_id` in `group`.
+    #[cfg(test)]
     pub(crate) fn tabs_to_right_of(&self, group: EditorGroupId, view_id: ViewId) -> Vec<ViewId> {
         let g = self.group(group);
         g.index_of(view_id)

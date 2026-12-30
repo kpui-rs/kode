@@ -172,7 +172,10 @@ pub(crate) fn accept_selected(state: &mut WorkbenchState) {
                     Ok(())
                 });
             match res {
-                Ok(()) => state.shell.w6.tabs_ui.reveal_active_tab(active_raw),
+                Ok(()) => {
+                    state.shell.w6.tabs_ui.reveal_active_tab(active_raw);
+                    crate::workbench_app::messages::explorer_click::auto_reveal_active_file(state);
+                }
                 Err(err) => state.shell.notice = Some(err),
             }
         }

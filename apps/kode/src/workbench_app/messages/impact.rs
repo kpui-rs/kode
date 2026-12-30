@@ -184,11 +184,9 @@ impl ImpactSnapshot {
             problems_project: shell.problems_project,
             preview_active: shell.preview_active,
             explorer_filter_sig: hash_bytes(shell.w6.explorer_filter_query.as_bytes())
-                ^ u64::from(shell.w6.explorer_filter_open)
-                ^ (u64::from(shell.w6.explorer_filter_focused) << 1)
-                ^ (u64::from(shell.show_ignored_files) << 2)
-                ^ (u64::from(shell.w6.explorer_view_options.sort_mode as u8) << 3)
-                ^ (u64::from(shell.w6.explorer_view_options.show_dotfiles) << 4),
+                ^ u64::from(shell.w6.explorer_filter_open) ^ (u64::from(shell.w6.explorer_filter_focused) << 1)
+                ^ (u64::from(shell.show_ignored_files) << 2) ^ (u64::from(shell.w6.explorer_view_options.sort_mode as u8) << 3)
+                ^ (u64::from(shell.w6.explorer_view_options.show_dotfiles) << 4) ^ (u64::from(shell.settings.explorer_auto_reveal) << 5),
             explorer_rename_sig: shell.w6.explorer_rename_prompt.as_ref().map_or(0, |(t, d)| {
                 1 ^ hash_bytes(t.as_bytes()).rotate_left(7) ^ hash_bytes(d.as_bytes()).rotate_left(19)
             }) ^ shell.new_entry_prompt.as_ref().map_or(0, |p| {
@@ -204,7 +202,8 @@ impl ImpactSnapshot {
                 ^ (u64::from(shell.search_regex) << 2)
                 ^ (shell.w6.scroll.search as u64).rotate_left(19),
             tab_ui_sig: ((shell.w6.tabs_ui.scroll_offset as u64) << 16)
-                ^ (u64::from(shell.w6.tabs_ui.mru_overlay_open) << 48),
+                ^ (u64::from(shell.w6.tabs_ui.mru_overlay_open) << 48)
+                ^ shell.w6.tabs_ui.pinning_signature(),
             settings_cat: shell.settings_category,
             git_ui_sig: u64::from(shell.git_tree_collapsed)
                 ^ (u64::from(shell.git_filter_bar_open) << 1)

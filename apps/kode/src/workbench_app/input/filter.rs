@@ -166,10 +166,10 @@ pub(crate) fn reconcile_explorer_reveal(state: &mut super::WorkbenchState) -> bo
     drop(controller);
     state.shell.w6.pending_explorer_reveal = false;
     let cur = state.shell.w6.scroll.explorer;
-    let target = if selected < cur {
+    let target = if selected < cur || selected >= cur.saturating_add(visible) {
         selected
-    } else if selected >= cur.saturating_add(visible) {
-        selected.saturating_add(1).saturating_sub(visible).min(total.saturating_sub(visible))
+            .saturating_sub(visible / 2)
+            .min(total.saturating_sub(visible))
     } else {
         cur
     };

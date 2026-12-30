@@ -496,3 +496,5 @@ mod tests;
 mod w33_tests;
 #[cfg(test)]
 mod w35_tests;
+#[cfg(test)]
+mod w39_reveal_tests;

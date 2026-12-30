@@ -227,6 +227,7 @@ fn commit_mru_selection(state: &mut WorkbenchState) -> bool {
         let _ = c.activate_view(ViewId::new(view_raw));
     }
     state.shell.w6.tabs_ui.reveal_active_tab(Some(view_raw));
+    crate::workbench_app::messages::explorer_click::auto_reveal_active_file(state);
     true
 }
 
@@ -296,14 +297,12 @@ fn cycle_adjacent_tab(state: &mut WorkbenchState, forward: bool) -> bool {
     } else {
         (current + views.len() - 1) % views.len()
     };
+    let next_raw = views[next_idx].raw();
     let _ = c.activate_view(views[next_idx]);
-    state.shell.w6.tabs_ui.reveal_active_tab(Some(views[next_idx].raw()));
-    state
-        .shell
-        .w6
-        .tabs_ui
-        .mru
-        .commit_active(kpui::types::ScopeId::from_raw(views[next_idx].raw() + 1));
+    drop(c);
+    state.shell.w6.tabs_ui.reveal_active_tab(Some(next_raw));
+    state.shell.w6.tabs_ui.mru.commit_active(kpui::types::ScopeId::from_raw(next_raw + 1));
+    crate::workbench_app::messages::explorer_click::auto_reveal_active_file(state);
     true
 }
 

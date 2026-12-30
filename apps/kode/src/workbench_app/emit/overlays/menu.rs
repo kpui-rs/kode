@@ -288,7 +288,8 @@ fn emit_project_switcher(writer: &mut SlotWriter, context: &RenderContext<'_>, m
 fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
     use crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode;
     use crate::workbench_app::messages::explorer_drag::{
-        encode_filter_toggle, encode_toggle_dotfiles, encode_toggle_sort_mode,
+        encode_filter_toggle, encode_toggle_auto_reveal, encode_toggle_dotfiles,
+        encode_toggle_sort_mode,
     };
     let view_options = context.shell.w6.explorer_view_options;
     let filter_label = tr("explorer-menu-filter-files");
@@ -303,6 +304,8 @@ fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, men
     } else {
         "explorer-menu-show-dotfiles"
     });
+    let auto_reveal = context.shell.settings.explorer_auto_reveal;
+    let auto_reveal_label = tr("explorer-menu-always-select-opened");
     let ignored_label = tr(if context.shell.show_ignored_files {
         "explorer-menu-hide-ignored"
     } else {
@@ -339,6 +342,12 @@ fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, men
             &dotfiles_label,
             "",
             context.routes.explorer_drag.bind(encode_toggle_dotfiles()),
+        ),
+        ContextMenuItem::new(
+            if auto_reveal { KodeIcon::Check } else { KodeIcon::Locate },
+            &auto_reveal_label,
+            "",
+            context.routes.explorer_drag.bind(encode_toggle_auto_reveal()),
         ),
         ContextMenuItem::new(
             KodeIcon::File,

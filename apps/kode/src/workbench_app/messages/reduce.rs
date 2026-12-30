@@ -171,6 +171,7 @@ fn reduce_document_message(
             state.shell.active_input = ActiveInput::Editor;
             let res = super::reduce_tools::open_file(state, id);
             super::git_log_lsp::sync_lsp_active_doc(state);
+            super::explorer_click::auto_reveal_active_file(state);
             res
         }
         WorkbenchMsg::OpenLocation(id) => {
@@ -197,6 +198,7 @@ fn reduce_document_message(
                 out
             });
             if let Some(p) = opened_path { state.shell.w6.quick_open.mru.record_file(&p); }
+            super::explorer_click::auto_reveal_active_file(state);
             super::git_log_lsp::sync_lsp_active_doc(state); res
         }
         WorkbenchMsg::CloseTab(view) => {
@@ -228,17 +230,12 @@ fn reduce_document_message(
         WorkbenchMsg::TogglePreview => {
             if state.shell.preview_active {
                 state.shell.preview_active = false;
-                with_controller(state, |controller| {
-                    controller.clear_preview();
-                    Ok(())
-                })
+                with_controller(state, |c| { c.clear_preview(); Ok(()) })
             } else {
                 with_controller(state, KodeWorkbench::preview_active_markdown)?;
                 state.shell.preview_active = true;
                 state.shell.w6.close_find();
-                if state.shell.active_input == ActiveInput::EditorFind {
-                    state.shell.active_input = ActiveInput::Editor;
-                }
+                if state.shell.active_input == ActiveInput::EditorFind { state.shell.active_input = ActiveInput::Editor; }
                 Ok(())
             }
         }

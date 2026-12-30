@@ -70,3 +70,4 @@ explorer-new-popup-title = 新建
 explorer-new-popup-file = 文件
 explorer-new-popup-directory = 文件夹
 explorer-new-popup-rust-file = Rust 文件
+explorer-menu-always-select-opened = 始终定位已打开文件

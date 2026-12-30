@@ -133,6 +133,16 @@ pub const BUILTIN_SETTING_SPECS: &[SettingSpec] = &[
         tier_policy: SettingTierPolicy::WorkspaceAllowed,
     },
     SettingSpec {
+        key: "explorer.autoReveal",
+        category: SettingsCategory16::Files,
+        title_key: "explorer-menu-always-select-opened",
+        desc_key: "explorer-menu-always-select-opened",
+        keywords: "explorer auto reveal always select opened file sync",
+        kind: SettingKind::Bool,
+        default: SettingDefault::Bool(false),
+        tier_policy: SettingTierPolicy::WorkspaceAllowed,
+    },
+    SettingSpec {
         key: "markdown.previewSyncScroll",
         category: SettingsCategory16::Markdown,
         title_key: "settings.markdown.sync-scroll",

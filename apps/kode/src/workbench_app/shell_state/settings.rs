@@ -105,6 +105,7 @@ pub(crate) struct SettingsState {
     pub(crate) terminal_shell: TerminalShellChoice,
     pub(crate) confirm_close: ConfirmCloseChoice,
     pub(crate) respect_ignore_rules: bool,
+    pub(crate) explorer_auto_reveal: bool,
     pub(crate) git_auto_refresh: bool,
     pub(crate) git_allow_repository_hooks: bool,
     pub(crate) lsp_enabled: bool,
@@ -145,6 +146,7 @@ impl Default for SettingsState {
             },
             confirm_close: ConfirmCloseChoice::Running,
             respect_ignore_rules: true,
+            explorer_auto_reveal: false,
             git_auto_refresh: true,
             git_allow_repository_hooks: false,
             lsp_enabled: false,
@@ -407,12 +409,8 @@ fn hydrate_from_json(settings: &mut SettingsState, root: &kode_core::workbench::
             _ => ConfirmCloseChoice::Running,
         };
     }
-    if let Some(v) = root
-        .get("search.respectIgnoreFiles")
-        .and_then(|v| v.as_bool())
-    {
-        settings.respect_ignore_rules = v;
-    }
+    if let Some(v) = root.get("search.respectIgnoreFiles").and_then(|v| v.as_bool()) { settings.respect_ignore_rules = v; }
+    if let Some(v) = root.get("explorer.autoReveal").and_then(|v| v.as_bool()) { settings.explorer_auto_reveal = v; }
     if let Some(v) = root.get("git.autoRefresh").and_then(|v| v.as_bool()) {
         settings.git_auto_refresh = v;
     }

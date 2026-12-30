@@ -65,6 +65,66 @@ impl TabShellState {
         }
     }
 
+    /// Toggles pin state while keeping pinned tabs grouped as a contiguous left prefix.
+    ///
+    /// Pinning moves `view_raw` to the end of the pinned prefix; unpinning moves it immediately
+    /// after the remaining pinned prefix so the visual transition is deterministic.
+    pub(crate) fn toggle_pin_in_order(&mut self, view_raw: u64, live: &[u64]) -> bool {
+        self.sync_tab_order(live);
+        self.enforce_pinned_prefix();
+        let now_pinned = self.toggle_pin(view_raw);
+        if let Some(pos) = self.tab_order_override.iter().position(|&id| id == view_raw) {
+            let moved = self.tab_order_override.remove(pos);
+            let insert_at = self
+                .tab_order_override
+                .iter()
+                .take_while(|id| self.pinned_views.contains(id))
+                .count();
+            self.tab_order_override.insert(insert_at, moved);
+        }
+        now_pinned
+    }
+
+    /// Stably partitions pinned tabs ahead of unpinned tabs inside `tab_order_override`.
+    fn enforce_pinned_prefix(&mut self) {
+        let pinned = &self.pinned_views;
+        self.tab_order_override.sort_by_key(|id| !pinned.contains(id));
+    }
+
+    /// Returns the authoritative visual tab order with pinned tabs stably grouped on the left.
+    #[must_use]
+    pub(crate) fn visual_tab_order(&self, live: &[u64]) -> Vec<u64> {
+        let mut order: Vec<u64> = self
+            .tab_order_override
+            .iter()
+            .copied()
+            .filter(|id| live.contains(id))
+            .collect();
+        for &id in live {
+            if !order.contains(&id) {
+                order.push(id);
+            }
+        }
+        order.sort_by_key(|id| !self.pinned_views.contains(id));
+        order
+    }
+
+    /// Computes a lightweight hash of pin flags and tab order for scoped editor invalidation.
+    #[must_use]
+    pub(crate) fn pinning_signature(&self) -> u64 {
+        let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+        for &id in &self.pinned_views {
+            hash ^= id.rotate_left(13);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3_u64);
+        }
+        hash ^= 0x9e37_79b9_7f4a_7c15_u64;
+        for &id in &self.tab_order_override {
+            hash ^= id;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3_u64);
+        }
+        hash
+    }
+
     /// Returns whether `view_raw` is currently a temporary italic preview tab.
     pub(crate) fn is_preview(&self, view_raw: u64) -> bool {
         self.preview_views.contains(&view_raw) && !self.pinned_views.contains(&view_raw)
@@ -119,7 +179,7 @@ impl TabShellState {
         self.mru.cancel_cycle();
     }
 
-    /// Synchronizes `tab_order_override` with live view IDs (preserving custom order).
+    /// Synchronizes `tab_order_override` with live view IDs (preserving custom order and pinned prefix).
     pub(crate) fn sync_tab_order(&mut self, live: &[u64]) {
         self.tab_order_override.retain(|id| live.contains(id));
         for &id in live {
@@ -127,9 +187,10 @@ impl TabShellState {
                 self.tab_order_override.push(id);
             }
         }
+        self.enforce_pinned_prefix();
     }
 
-    /// Reorders `from_view` into `to_view`'s slot without unmounting either view.
+    /// Reorders `from_view` into `to_view`'s slot within its pinned/unpinned group without unmount.
     pub(crate) fn reorder_tab(&mut self, from_view: u64, to_view: u64, live: &[u64]) -> bool {
         if from_view == to_view {
             return false;
@@ -138,9 +199,22 @@ impl TabShellState {
         let Some(from_idx) = self.tab_order_override.iter().position(|&id| id == from_view) else {
             return false;
         };
-        let Some(to_idx) = self.tab_order_override.iter().position(|&id| id == to_view) else {
+        let Some(raw_to_idx) = self.tab_order_override.iter().position(|&id| id == to_view) else {
             return false;
         };
+        let pinned_count = self
+            .tab_order_override
+            .iter()
+            .take_while(|id| self.pinned_views.contains(id))
+            .count();
+        let to_idx = if self.is_pinned(from_view) {
+            raw_to_idx.min(pinned_count.saturating_sub(1))
+        } else {
+            raw_to_idx.max(pinned_count)
+        };
+        if from_idx == to_idx {
+            return false;
+        }
         let moved = self.tab_order_override.remove(from_idx);
         self.tab_order_override.insert(to_idx, moved);
         true

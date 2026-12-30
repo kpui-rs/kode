@@ -87,7 +87,7 @@ pub(super) fn reduce_tool_message(
 pub(super) fn handle_tab_rail_action(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
     use crate::workbench_app::emit::editor::tabs::{
         TAB_RAIL_DRAG_BEGIN_TAG, TAB_RAIL_DRAG_END, TAB_RAIL_DRAG_OVER_TAG, TAB_RAIL_SCROLL_LEFT,
-        TAB_RAIL_SCROLL_RIGHT,
+        TAB_RAIL_SCROLL_RIGHT, TAB_RAIL_TOGGLE_PIN_TAG,
     };
     let tag = raw & 0xff;
     let view_raw = raw >> 8;
@@ -107,6 +107,9 @@ pub(super) fn handle_tab_rail_action(state: &mut WorkbenchState, raw: u64) -> Re
             }
         }
         TAB_RAIL_DRAG_END => tab_ui.dragging_view = None,
+        TAB_RAIL_TOGGLE_PIN_TAG => {
+            let _ = tab_ui.toggle_pin_in_order(view_raw, &live);
+        }
         _ => {}
     }
     Ok(())

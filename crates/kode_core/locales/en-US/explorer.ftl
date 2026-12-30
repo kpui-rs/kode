@@ -70,3 +70,4 @@ explorer-new-popup-title = New
 explorer-new-popup-file = File
 explorer-new-popup-directory = Directory
 explorer-new-popup-rust-file = Rust File
+explorer-menu-always-select-opened = Always Select Opened File
