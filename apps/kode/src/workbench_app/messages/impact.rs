@@ -465,6 +465,9 @@ fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
     h ^= u64::from(has_close) << 26;
     h ^= u64::from(terminal_menu) << 27;
     h ^= u64::from(s.w6.editor_context_menu.is_some()) << 28;
+    if let Some((x, y)) = s.w6.editor_context_menu {
+        h ^= (u64::from(x.to_bits()) << 1).rotate_left(13) ^ u64::from(y.to_bits()).rotate_left(29);
+    }
     h ^= u64::from(s.notifications.drawer_open) << 29;
     h ^= u64::from(s.statusbar_picker != crate::workbench_app::emit::statusbar::pickers::StatusbarPickerState::default()) << 30;
     h ^= u64::from(state.w10.tooltip.active().is_some()) << 31;

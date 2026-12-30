@@ -22,6 +22,7 @@ pub(crate) enum EditorContextAction {
     SelectAll,
     GoToDefinition,
     GoToTypeDefinition,
+    FormatDocument,
     PluginItem(usize),
 }
 
@@ -37,6 +38,7 @@ impl EditorContextAction {
             Self::SelectAll => 4,
             Self::GoToDefinition => 5,
             Self::GoToTypeDefinition => 6,
+            Self::FormatDocument => 7,
             Self::PluginItem(idx) => 100 + idx as u64,
         }
     }
@@ -51,6 +53,7 @@ impl EditorContextAction {
             4 => Self::SelectAll,
             5 => Self::GoToDefinition,
             6 => Self::GoToTypeDefinition,
+            7 => Self::FormatDocument,
             n if n >= 100 => Self::PluginItem((n - 100) as usize),
             _ => Self::Dismiss,
         }
@@ -119,6 +122,7 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
     let select_all_lbl = crate::workbench_app::i18n::tr("editor-menu-select-all");
     let goto_lbl = crate::workbench_app::i18n::tr("cmd-lsp-goto-definition");
     let goto_type_lbl = crate::workbench_app::i18n::tr("cmd-lsp-goto-type-definition");
+    let format_lbl = crate::workbench_app::i18n::tr("km-act-format-document");
     let edit_items = [
         ContextMenuItem::new(
             KodeIcon::Cut,
@@ -160,6 +164,16 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
             "Ctrl+Shift+B",
             EditorContextAction::GoToTypeDefinition,
             goto_ready,
+        );
+        emit_lsp_nav_row(
+            writer,
+            context,
+            menu.child(7),
+            KodeIcon::Refresh,
+            &format_lbl,
+            "Shift+Alt+F",
+            EditorContextAction::FormatDocument,
+            context.view.has_active_document || context.view.tabs.iter().any(|t| t.active),
         );
         emit_plugin_editor_items(writer, context, menu);
     });

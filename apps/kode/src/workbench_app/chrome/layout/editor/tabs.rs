@@ -61,18 +61,49 @@ pub(super) fn with_alpha_factor(color: Color, factor: f32) -> Color {
     kpui::kit::with_alpha(color, scaled_alpha)
 }
 
+/// Shared outer flex layout for the `36px` editor tab bar shell.
+pub(in crate::workbench_app::chrome) fn tabbar_layout() -> kpui::prelude::LayoutStyle {
+    row(
+        grow_min_zero(),
+        fixed(TAB_HEIGHT),
+        Edges::new(Px(0.0), tokens::spacing().s4(), Px(0.0), tokens::spacing().s4()),
+        AlignItems::Center,
+    )
+}
+
+/// Shared vertical flex layout for every editor tab (`[content; 3px underline]`).
+///
+/// Sharing this exact builder between built-in themes and token-backed plugin themes prevents
+/// horizontal-layout regressions where the bottom underline competes with the tab title.
+pub(in crate::workbench_app::chrome) fn tab_layout() -> kpui::prelude::LayoutStyle {
+    let tab_bounds = ConstraintBounds::new()
+        .with_min_width(Px(TAB_MIN_WIDTH_PX))
+        .with_max_width(Px(TAB_MAX_WIDTH_PX));
+    // Keep Overflow::Clip on `tabs_scroll` (the parent strip) ONLY — in kpui's current
+    // clip emitter, a nested Overflow::Clip child replaces its parent clip without
+    // intersecting, which would let an overflowing tab escape `tabs_scroll.right`.
+    column(Sizing::FitContent, grow(), no_padding(), AlignItems::Stretch).with_bounds(tab_bounds)
+}
+
+/// Shared `3px` bottom accent indicator layout inside every editor tab.
+pub(in crate::workbench_app::chrome) fn tab_underline_layout() -> kpui::prelude::LayoutStyle {
+    column(
+        grow(),
+        fixed(tokens::DOCK_TAB_UNDERLINE),
+        no_padding(),
+        AlignItems::Stretch,
+    )
+}
+
 /// Registers the `36px` flat tab bar, `80..200px` tabs, `24px` edge fades, and MRU overlay.
 pub(super) fn register_tabs(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<TabBarStyles, RegisterError> {
-    let tab_bounds = ConstraintBounds::new()
-        .with_min_width(Px(TAB_MIN_WIDTH_PX))
-        .with_max_width(Px(TAB_MAX_WIDTH_PX));
     let tab_accent_dim = with_alpha_factor(colors.accent_fill, 0.5);
     let tab_fill_focused = colors.card;
     let (tabbar, tabs_scroll, tab, tab_active, tab_active_inactive) =
-        register_tab_shell(setup, colors, tab_bounds, tab_fill_focused)?;
+        register_tab_shell(setup, colors, tab_fill_focused)?;
     let (
         tab_accent,
         tab_accent_inactive,
@@ -121,31 +152,15 @@ pub(super) fn register_tabs(
 fn register_tab_shell(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-    tab_bounds: ConstraintBounds,
     tab_fill_focused: Color,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
-    let sp = tokens::spacing();
     let clip = OverflowAxes::all(Overflow::Clip);
-    // Keep Overflow::Clip on `tabs_scroll` (the parent strip) ONLY — in kpui's current
-    // clip emitter, a nested Overflow::Clip child replaces its parent clip without
-    // intersecting, which would let an overflowing tab escape `tabs_scroll.right`.
-    let tab_layout = column(
-        Sizing::FitContent,
-        grow(),
-        no_padding(),
-        AlignItems::Stretch,
-    )
-    .with_bounds(tab_bounds);
+    let tab_layout = tab_layout();
     Ok((
         intern(
             setup,
             StyleEntry::new()
-                .with_layout(row(
-                    grow_min_zero(),
-                    fixed(TAB_HEIGHT),
-                    Edges::new(Px(0.0), sp.s4(), Px(0.0), sp.s4()),
-                    AlignItems::Center,
-                ))
+                .with_layout(tabbar_layout())
                 .with_paint(
                     PaintStyle::new()
                         .with_background(ColorVal::literal(colors.dock))
@@ -252,12 +267,7 @@ fn register_tab_items(
     let rad = tokens::radii();
     let fs = tokens::font_scale();
     // Active tab indicator: 3px solid accent_fill bar directly along the 36px tab bottom.
-    let underline_layout = column(
-        grow(),
-        fixed(tokens::DOCK_TAB_UNDERLINE),
-        no_padding(),
-        AlignItems::Stretch,
-    );
+    let underline_layout = tab_underline_layout();
     Ok((
         container(
             setup,

@@ -293,6 +293,25 @@ fn point_in_rect(pt: Point<Px>, rect: kpui::prelude::Rect<Px>) -> bool {
         && pt.y.0 < rect.origin.y.0 + rect.size.height.0
 }
 
+/// Returns whether `position` falls inside the single-pane editor canvas surface.
+///
+/// Right-clicks must open the editor context menu anywhere inside the canvas — including empty
+/// space below the last line of a short file or inside an empty document — rather than requiring
+/// the pointer to land directly on a committed text row.
+fn point_inside_editor_surface(ctx: &EventCtx<'_>, position: Point<Px>) -> bool {
+    let surface_key = LocalNodeKey::semantic(NodeKey::from_str("kode/editor/surface"));
+    if let Some(hit) = ctx.hit_test(position)
+        && (hit.local_key() == surface_key
+            || ctx
+                .ancestors(hit)
+                .any(|ancestor| ancestor.local_key() == surface_key))
+    {
+        return true;
+    }
+    ctx.node_bounds(surface_key)
+        .is_some_and(|bounds| point_in_rect(position, bounds))
+}
+
 /// Opens the editor right-click context menu when secondary-clicking inside a single or split pane.
 pub(super) fn handle_editor_secondary_down(
     state: &mut WorkbenchState,
@@ -308,7 +327,16 @@ pub(super) fn handle_editor_secondary_down(
         return handle_split_editor_secondary_down(state, ctx, position);
     }
     let target = super::editor::pointer::resolve_pointer_target(ctx, position, visible_lines);
-    handle_editor_secondary_target(state, target, position)
+    if !matches!(target, super::editor::EditorPointerTarget::Outside) {
+        return handle_editor_secondary_target(state, target, position);
+    }
+    if !point_inside_editor_surface(ctx, position) || !super::focus::editor_document_active(state) {
+        return false;
+    }
+    state.shell.focus_editor();
+    state.shell.close_popup();
+    state.shell.w6.editor_context_menu = Some((position.x.0, position.y.0));
+    true
 }
 
 /// Focuses the right-clicked split pane and opens the editor context menu anchored at `position`.
@@ -387,109 +415,4 @@ fn terminal_col_to_byte(line: &str, target_col: usize) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    use kode_terminal::{GridDelta, TermCell, TerminalRevision, TerminalSnapshotMeta};
-    use kpui::host::HeadlessHost;
-    use kpui::prelude::{Px, Size};
-    use kpui::types::WindowId;
-
-    use crate::fixture::create_workbench_runtime;
-    use crate::workbench_app::messages::WorkbenchMsg;
-    use crate::workbench_app::shell_state::PanelId;
-    use kode_core::WorkbenchSettings;
-    use kode_terminal::driver::TerminalTransport;
-
-    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-    fn temp_dir(label: &str) -> PathBuf {
-        let seq = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("kode-p79b-{label}-{}-{seq}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("src")).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        dir
-    }
-
-    fn verify_ctrl_click_opens_newly_opened_file_at_line_3_col_1(label: &str, eol: &str) {
-        let dir = temp_dir(label);
-        let content =
-            format!("pub fn a() {{}}{eol}pub fn b() {{}}{eol}pub fn target_line_3() {{}}{eol}");
-        fs::write(dir.join("src/lib.rs"), content).unwrap_or_else(|e| panic!("write lib.rs: {e}"));
-        let host = HeadlessHost::new(Size::new(Px(1280.0), Px(720.0)));
-        let mut session =
-            create_workbench_runtime(&WorkbenchSettings::default(), host, &dir, WindowId::INVALID)
-                .unwrap_or_else(|e| panic!("runtime init: {e}"));
-        session
-            .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Terminal))
-            .unwrap_or_else(|e| panic!("toggle terminal: {e}"));
-        {
-            let mut c = session.controller.borrow_mut();
-            let id = c
-                .terminal_slot_mut()
-                .open(TerminalTransport::LoopbackForTests)
-                .unwrap_or_else(|e| panic!("open terminal: {e}"));
-            let line = "src/lib.rs:3:1";
-            let mut delta = GridDelta::new(
-                TerminalRevision::INITIAL,
-                TerminalSnapshotMeta::new(TerminalRevision::new(1), line.len() as u16, 8),
-            )
-            .with_full_repaint(true);
-            let cells: Vec<TermCell> = line
-                .chars()
-                .map(|ch| TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0))
-                .collect();
-            assert!(delta.push_dirty_row(0, &cells));
-            assert!(
-                c.terminal_slot_mut()
-                    .apply_mirror_delta_for_test(id, true, &delta)
-            );
-        }
-        let byte_off = super::terminal_col_to_byte("src/lib.rs:3:1", 4);
-        assert_eq!(byte_off, 4);
-        let link = session
-            .controller
-            .borrow()
-            .terminal_slot()
-            .resolve_link_at(0, byte_off, 8);
-        assert_eq!(
-            link,
-            Some(super::ResolvedLinkAction::OpenFile {
-                relative_path: "src/lib.rs".to_string(),
-                line: 3,
-                col: 1,
-            })
-        );
-        if let Some(super::ResolvedLinkAction::OpenFile {
-            relative_path,
-            line,
-            col,
-        }) = link
-        {
-            assert!(
-                session
-                    .controller
-                    .borrow_mut()
-                    .open_file_at(&relative_path, line, col)
-                    .is_ok()
-            );
-        }
-        let (ln, col_byte) = session
-            .controller
-            .borrow()
-            .active_cursor_line_and_slice_byte()
-            .unwrap_or_else(|| panic!("expected active cursor"));
-        assert_eq!((ln, col_byte), (3, 0));
-        drop(session);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn terminal_link_opens_lf_and_crlf_files_at_exact_line_and_col() {
-        verify_ctrl_click_opens_newly_opened_file_at_line_3_col_1("lf", "\n");
-        verify_ctrl_click_opens_newly_opened_file_at_line_3_col_1("crlf", "\r\n");
-    }
-}
+mod tests;
