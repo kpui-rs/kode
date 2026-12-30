@@ -87,6 +87,8 @@ pub(crate) struct Wave6ShellState {
     pub(crate) explorer_filter_open: bool,
     pub(crate) explorer_filter_focused: bool,
     pub(crate) explorer_filter_query: String,
+    pub(crate) explorer_view_options:
+        crate::workbench_app::emit::project::explorer::view_options::ExplorerViewOptions,
     pub(crate) ui_zoom_pct: Option<u8>,
     pub(crate) base_font_size: Option<u8>,
     pub(crate) explorer_rename_prompt: Option<(String, String)>,

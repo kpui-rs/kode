@@ -183,7 +183,9 @@ impl ImpactSnapshot {
             explorer_filter_sig: hash_bytes(shell.w6.explorer_filter_query.as_bytes())
                 ^ u64::from(shell.w6.explorer_filter_open)
                 ^ (u64::from(shell.w6.explorer_filter_focused) << 1)
-                ^ (u64::from(shell.show_ignored_files) << 2),
+                ^ (u64::from(shell.show_ignored_files) << 2)
+                ^ (u64::from(shell.w6.explorer_view_options.sort_mode as u8) << 3)
+                ^ (u64::from(shell.w6.explorer_view_options.show_dotfiles) << 4),
             explorer_rename_sig: shell.w6.explorer_rename_prompt.as_ref().map_or(0, |(t, d)| {
                 1 ^ hash_bytes(t.as_bytes()).rotate_left(7) ^ hash_bytes(d.as_bytes()).rotate_left(19)
             }) ^ shell.new_entry_prompt.as_ref().map_or(0, |p| {

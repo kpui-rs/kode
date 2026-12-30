@@ -218,18 +218,17 @@ fn emit_project_switcher(writer: &mut SlotWriter, context: &RenderContext<'_>, m
 
 /// Emits the Explorer header `⋮` popup with filter, sort, dotfiles, ignored-file, collapse, and refresh.
 fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
-    use crate::workbench_app::emit::project::explorer::{
-        explorer_show_dotfiles, explorer_sort_mode, view_options::ExplorerSortMode,
-    };
+    use crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode;
     use crate::workbench_app::messages::explorer_drag::{
         encode_filter_toggle, encode_toggle_dotfiles, encode_toggle_sort_mode,
     };
+    let view_options = context.shell.w6.explorer_view_options;
     let filter_label = tr("explorer-menu-filter-files");
-    let sort_label = tr(match explorer_sort_mode() {
+    let sort_label = tr(match view_options.sort_mode {
         ExplorerSortMode::Name => "explorer-menu-sort-type",
         ExplorerSortMode::Type => "explorer-menu-sort-name",
     });
-    let dotfiles_label = tr(if explorer_show_dotfiles() {
+    let dotfiles_label = tr(if view_options.show_dotfiles {
         "explorer-menu-hide-dotfiles"
     } else {
         "explorer-menu-show-dotfiles"

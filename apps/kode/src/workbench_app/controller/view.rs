@@ -16,6 +16,7 @@ pub(super) mod tabs;
 mod d5_region_tests;
 
 pub(crate) use self::explorer_cache::{ExplorerProjectionCache, ExplorerProjectionKey};
+pub(crate) use crate::workbench_app::emit::project::explorer::view_options::ExplorerViewOptions;
 pub(crate) use self::pane_heights::CommittedPaneHeights;
 #[cfg(test)]
 pub(crate) use self::region_versions::RegionBuildCounters;

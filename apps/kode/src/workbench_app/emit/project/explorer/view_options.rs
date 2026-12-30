@@ -28,6 +28,22 @@ impl ExplorerSortMode {
     }
 }
 
+/// Authoritative Explorer view options shared by projection cache, navigation, and menus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ExplorerViewOptions {
+    pub(crate) sort_mode: ExplorerSortMode,
+    pub(crate) show_dotfiles: bool,
+}
+
+impl Default for ExplorerViewOptions {
+    fn default() -> Self {
+        Self {
+            sort_mode: ExplorerSortMode::Name,
+            show_dotfiles: true,
+        }
+    }
+}
+
 /// Applies dotfile filtering and sibling sort ordering while keeping parent-child hierarchy intact.
 #[must_use]
 pub(crate) fn apply_explorer_view_options(
@@ -78,9 +94,20 @@ struct Subtree<'a> {
 }
 
 /// Recursively orders sibling subtrees with folders first, then files by lowercase extension/name.
+///
+/// When depth-0 workspace roots are present, root order is preserved so the primary workspace root
+/// stays pinned at row 0 even in multi-root sessions.
 fn sort_subtrees_by_type(rows: &[ExplorerRow]) -> Vec<ExplorerRow> {
     let (mut roots, _) = parse_subtrees(rows, 0, None);
-    sort_siblings(&mut roots);
+    if roots.iter().any(|node| node.row.depth == 0) {
+        for node in &mut roots {
+            if !node.children.is_empty() {
+                sort_siblings(&mut node.children);
+            }
+        }
+    } else {
+        sort_siblings(&mut roots);
+    }
     let mut out = Vec::with_capacity(rows.len());
     for node in &roots {
         flatten_subtree(node, &mut out);
@@ -211,6 +238,24 @@ mod tests {
         assert_eq!(
             paths,
             vec!["", "src", "src/a.md", "src/z.rs", "b.md", "a.rs", "c.rs", "z.toml"]
+        );
+    }
+
+    #[test]
+    fn sorts_children_without_reordering_distinct_depth_zero_roots() {
+        let rows = vec![
+            mk(1, "", "primary", 0, true),
+            mk(2, "z.toml", "z.toml", 1, false),
+            mk(3, "a.md", "a.md", 1, false),
+            mk(4, "C:/other", "alpha-secondary", 0, true),
+            mk(5, "C:/other/b.rs", "b.rs", 1, false),
+            mk(6, "C:/other/a.md", "a.md", 1, false),
+        ];
+        let sorted = apply_explorer_view_options(&rows, ExplorerSortMode::Type, true);
+        let paths: Vec<&str> = sorted.iter().map(|r| r.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            vec!["", "a.md", "z.toml", "C:/other", "C:/other/a.md", "C:/other/b.rs"]
         );
     }
 }

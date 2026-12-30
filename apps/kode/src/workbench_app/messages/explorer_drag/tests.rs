@@ -17,9 +17,8 @@ use super::{
     reduce_explorer_drag,
 };
 use crate::workbench_app::controller::KodeWorkbench;
-use crate::workbench_app::emit::project::explorer::{
-    explorer_show_dotfiles, explorer_sort_mode, reset_view_options_for_test,
-    view_options::ExplorerSortMode,
+use crate::workbench_app::emit::project::explorer::view_options::{
+    ExplorerSortMode, ExplorerViewOptions,
 };
 use crate::workbench_app::input::dismiss_overlays;
 use crate::workbench_app::messages::WorkbenchState;
@@ -160,7 +159,11 @@ fn normal_file_click_does_not_leave_sticky_drag() {
 fn more_menu_toggles_filter_bar_sort_mode_and_dotfiles_and_dismisses_popup() {
     let tmp = Scratch::new("more-menu");
     let mut state = make_state(&tmp.0);
-    reset_view_options_for_test();
+    assert_eq!(state.shell.w6.explorer_view_options, ExplorerViewOptions::default());
+    assert_eq!(
+        state.controller.borrow().explorer_view_options(),
+        ExplorerViewOptions::default()
+    );
 
     state.shell.open_popup = Some(PopupKind::ExplorerMore);
     reduce_explorer_drag(&mut state, encode_filter_toggle()).unwrap_or_else(|e| panic!("{e}"));
@@ -172,16 +175,25 @@ fn more_menu_toggles_filter_bar_sort_mode_and_dotfiles_and_dismisses_popup() {
 
     state.shell.open_popup = Some(PopupKind::ExplorerMore);
     reduce_explorer_drag(&mut state, encode_toggle_sort_mode()).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(explorer_sort_mode(), ExplorerSortMode::Type);
+    assert_eq!(state.shell.w6.explorer_view_options.sort_mode, ExplorerSortMode::Type);
+    assert_eq!(
+        state.controller.borrow().explorer_view_options().sort_mode,
+        ExplorerSortMode::Type
+    );
     assert!(state.shell.open_popup.is_none());
     reduce_explorer_drag(&mut state, encode_toggle_sort_mode()).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(explorer_sort_mode(), ExplorerSortMode::Name);
+    assert_eq!(state.shell.w6.explorer_view_options.sort_mode, ExplorerSortMode::Name);
+    assert_eq!(
+        state.controller.borrow().explorer_view_options().sort_mode,
+        ExplorerSortMode::Name
+    );
 
     state.shell.open_popup = Some(PopupKind::ExplorerMore);
     reduce_explorer_drag(&mut state, encode_toggle_dotfiles()).unwrap_or_else(|e| panic!("{e}"));
-    assert!(!explorer_show_dotfiles());
+    assert!(!state.shell.w6.explorer_view_options.show_dotfiles);
+    assert!(!state.controller.borrow().explorer_view_options().show_dotfiles);
     assert!(state.shell.open_popup.is_none());
     reduce_explorer_drag(&mut state, encode_toggle_dotfiles()).unwrap_or_else(|e| panic!("{e}"));
-    assert!(explorer_show_dotfiles());
-    reset_view_options_for_test();
+    assert!(state.shell.w6.explorer_view_options.show_dotfiles);
+    assert!(state.controller.borrow().explorer_view_options().show_dotfiles);
 }

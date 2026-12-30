@@ -5,8 +5,29 @@
 
 use super::super::KodeWorkbench;
 use crate::explorer::ExplorerRow;
+use crate::workbench_app::emit::project::explorer::view_options::{
+    ExplorerViewOptions, apply_explorer_view_options,
+};
 
 impl KodeWorkbench {
+    /// Returns the active Explorer view options (`sort_mode`, `show_dotfiles`).
+    #[cfg(test)]
+    pub(crate) const fn explorer_view_options(&self) -> ExplorerViewOptions {
+        self.explorer_view_options
+    }
+
+    /// Toggles Explorer sibling sort order between `Name` and `Type` on the authoritative controller.
+    pub(crate) fn toggle_explorer_sort_mode(&mut self) -> ExplorerViewOptions {
+        self.explorer_view_options.sort_mode = self.explorer_view_options.sort_mode.toggled();
+        self.explorer_view_options
+    }
+
+    /// Toggles Explorer dotfile visibility on the authoritative controller.
+    pub(crate) fn toggle_explorer_dotfiles(&mut self) -> ExplorerViewOptions {
+        self.explorer_view_options.show_dotfiles = !self.explorer_view_options.show_dotfiles;
+        self.explorer_view_options
+    }
+
     /// Selects an Explorer row without expanding it or changing editor state.
     pub(crate) fn select_explorer_path(&mut self, path: String) {
         self.explorer.select_path(Some(path));
@@ -75,6 +96,7 @@ impl KodeWorkbench {
         if !self.explorer.is_mounted() {
             return consume(&[]);
         }
+        let view_options = self.explorer_view_options;
         let key = super::ExplorerProjectionKey {
             workspace_gen: self.workspace_gen(),
             index_gen: self.explorer.index_gen(),
@@ -84,6 +106,8 @@ impl KodeWorkbench {
             dirty_set_rev: 0,
             filter_rev: 0,
             compact_folders: true,
+            sort_mode: view_options.sort_mode,
+            show_dotfiles: view_options.show_dotfiles,
         };
         let mut cache = self.explorer_cache.borrow_mut();
         let rows = cache.get_or_rebuild(key, filter, || {
@@ -141,7 +165,7 @@ impl KodeWorkbench {
             } else {
                 self.explorer.index_paths_with_root(self.workspace_root_path(), 4096)
             };
-            project_rows_with_index(&rows, filter, true, &idx_paths)
+            project_rows_with_options(&rows, filter, true, &idx_paths, view_options)
         });
         consume(rows)
     }
@@ -155,15 +179,20 @@ impl KodeWorkbench {
 /// Keeps filter ancestors before compaction so compact rows retain registered tree identities.
 #[cfg(test)]
 pub(crate) fn project_rows(rows: &[ExplorerRow], filter: &str, compact: bool) -> Vec<ExplorerRow> {
-    project_rows_with_index(rows, filter, compact, &[])
+    project_rows_with_options(rows, filter, compact, &[], ExplorerViewOptions::default())
 }
 
-/// Projects Explorer rows with optional workspace index paths to reveal collapsed matches.
-fn project_rows_with_index(
+/// Projects Explorer rows with filter, pre-compaction view options, and optional folder compaction.
+///
+/// Dotfile filtering and sibling type sorting run BEFORE compaction and viewport slicing so
+/// dot-directories scrolled above the viewport never leak children and `explorer_total_rows`,
+/// scrollbar geometry, keyboard navigation, and click hit-testing share one source of truth.
+fn project_rows_with_options(
     rows: &[ExplorerRow],
     filter: &str,
     compact: bool,
     index_paths: &[String],
+    view_options: ExplorerViewOptions,
 ) -> Vec<ExplorerRow> {
     let filtered = if filter.trim().is_empty() {
         rows.to_vec()
@@ -181,10 +210,15 @@ fn project_rows_with_index(
             filter,
         )
     };
+    let ordered = apply_explorer_view_options(
+        &filtered,
+        view_options.sort_mode,
+        view_options.show_dotfiles,
+    );
     if compact {
-        crate::explorer::compact_tree_rows(&filtered)
+        crate::explorer::compact_tree_rows(&ordered)
     } else {
-        filtered
+        ordered
     }
 }
 
