@@ -263,53 +263,40 @@ pub(super) fn open_breadcrumb_dropdown(state: &mut WorkbenchState, idx: usize) {
             let entries = collect_sibling_symbols(lsp_syms, &local_outline, active_abs, *line);
             let target_line = *line;
             drop(c);
-            let (dir_gen, _cancel) = state
-                .shell
-                .breadcrumb_dropdown
-                .begin_load(idx, active_rel.into());
-            let _ = state
-                .shell
-                .breadcrumb_dropdown
-                .apply_load_result(dir_gen, Ok(entries));
-            if let Some(pos) = state
-                .shell
-                .breadcrumb_dropdown
-                .entries
-                .iter()
-                .position(|e| e.line == Some(target_line))
-            {
+            let (dir_gen, _cancel) = state.shell.breadcrumb_dropdown.begin_load(idx, active_rel.into());
+            let _ = state.shell.breadcrumb_dropdown.apply_load_result(dir_gen, Ok(entries));
+            if let Some(pos) = state.shell.breadcrumb_dropdown.entries.iter().position(|e| e.line == Some(target_line)) {
                 state.shell.breadcrumb_dropdown.selected = pos;
             }
         }
     }
 }
 
-fn start_dir_load(
-    state: &mut WorkbenchState,
-    idx: usize,
-    target_dir: PathBuf,
-    preselect: Option<String>,
-) {
-    let (dir_gen, cancel) = state
-        .shell
-        .breadcrumb_dropdown
-        .begin_load(idx, target_dir.clone());
-    state
-        .shell
-        .breadcrumb_dropdown
-        .set_preselect_label(preselect);
-    // Perform small local scans on a background worker while honoring cancellation tokens.
+fn start_dir_load(state: &mut WorkbenchState, idx: usize, target_dir: PathBuf, preselect: Option<String>) {
+    let (dir_gen, cancel) = state.shell.breadcrumb_dropdown.begin_load(idx, target_dir.clone());
+    state.shell.breadcrumb_dropdown.set_preselect_label(preselect);
+    // Capture the wake handle before spawning so async completion always schedules a UI poll.
+    let wake = state.controller.try_borrow().ok().and_then(|c| c.wake_handle());
     let (tx, rx) = mpsc::channel();
-    PENDING_BREADCRUMB_LOAD.with(|slot| {
-        *slot.borrow_mut() = Some(PendingBreadcrumbLoad { dir_gen, rx });
-    });
+    PENDING_BREADCRUMB_LOAD.with(|slot| *slot.borrow_mut() = Some(PendingBreadcrumbLoad { dir_gen, rx }));
     let cancel_bg = Arc::clone(&cancel);
-    let _ = std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("kode-breadcrumb-dir".to_owned())
         .spawn(move || {
             let result = scan_dir_siblings(&target_dir, &cancel_bg);
             let _ = tx.send(result);
+            if let Some(wake) = wake {
+                wake.notify();
+            }
         });
+    if let Err(err) = spawned {
+        PENDING_BREADCRUMB_LOAD.with(|slot| *slot.borrow_mut() = None);
+        let _ = state.shell.breadcrumb_dropdown.apply_load_result(
+            dir_gen,
+            Err(format!("failed to scan directory: {err}")),
+        );
+        return;
+    }
     // Opportunistically drain fast local filesystem listings without blocking the UI thread.
     let _ = poll_breadcrumb_loads(state);
 }
