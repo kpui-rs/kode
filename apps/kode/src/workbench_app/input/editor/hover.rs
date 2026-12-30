@@ -205,13 +205,27 @@ fn pointer_over_hover_card(state: &WorkbenchState, point: Point<Px>) -> bool {
         && point.y.0 < rect.origin.y.0 + rect.size.height.0
 }
 
+/// Cheaply rejects points outside `kode/editor/surface` before borrowing the controller.
+fn pointer_inside_editor_surface(ctx: &EventCtx<'_>, point: Point<Px>) -> bool {
+    let Some(hit) = ctx.hit_test(point) else {
+        return false;
+    };
+    let surface_key = kpui::prelude::LocalNodeKey::semantic(super::pointer::EDITOR_SURFACE_KEY);
+    hit.local_key() == surface_key
+        || ctx
+            .ancestors(hit)
+            .any(|ancestor| ancestor.local_key() == surface_key)
+}
+
 /// Converts shaped editor hit geometry into a UTF-8 identifier span.
 fn hit_symbol(
     state: &WorkbenchState,
     ctx: &EventCtx<'_>,
     point: Point<Px>,
 ) -> Option<PointerHover> {
-    if !super::super::filter::editor_owns_input(state) {
+    if !super::super::filter::editor_owns_input(state)
+        || !pointer_inside_editor_surface(ctx, point)
+    {
         return None;
     }
     let visible = {
