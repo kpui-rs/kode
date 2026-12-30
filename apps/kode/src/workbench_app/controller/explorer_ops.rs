@@ -319,7 +319,9 @@ impl ExplorerOpsController {
             ExplorerMenuAction::OpenInTerminal => {
                 let abs = self.state.resolve_absolute_path(&base_dir, expected_gen)?;
                 self.state.close_context_menu();
-                Ok(ExplorerMenuDispatch::OpenTerminalAt(abs))
+                Ok(ExplorerMenuDispatch::OpenTerminalAt(PathBuf::from(
+                    kode_core::format_display_path(&abs),
+                )))
             }
             ExplorerMenuAction::RevealInFileManager => {
                 let abs = self
@@ -392,7 +394,12 @@ pub(crate) fn resolve_display_rel_path(workspace_root: &Path, raw: &str) -> Stri
     {
         return rel;
     }
-    kode_core::strip_verbatim_prefix(raw).into_owned()
+    let cleaned = kode_core::strip_verbatim_prefix(raw);
+    if is_absolute_display_path(&cleaned) {
+        cleaned.into_owned()
+    } else {
+        cleaned.replace('\\', "/")
+    }
 }
 
 /// Reports whether a verbatim-stripped path spelling is absolute on Windows or POSIX.

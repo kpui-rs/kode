@@ -3,13 +3,18 @@
 
 //! Validation and user-feedback helpers for Explorer drag-and-drop and Cut+Paste transfers.
 
+use std::path::Path;
+
 use kode_core::i18n::ArgValue;
 
 use super::WorkbenchState;
-use crate::explorer::ops::{DropRejectReason, ExplorerPasteOutcome, is_same_or_descendant};
+use crate::explorer::ops::{
+    DropRejectReason, ExplorerMenuAction, ExplorerPasteOutcome, is_same_or_descendant,
+};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::feedback;
 use crate::workbench_app::services::notifications::ToastSeverity;
+use crate::workbench_app::shell_state::{ActiveInput, PanelId};
 
 /// Formats drag-and-drop rejection errors into localized user-facing copy (never raw `Debug`).
 pub(super) fn format_drop_reject_reason(reason: &DropRejectReason) -> String {
@@ -102,4 +107,83 @@ pub(super) fn notify_paste_outcome(state: &mut WorkbenchState, outcome: &Explore
         "dialog-explorer-pasted",
         &[("count", ArgValue::Int(outcome.applied.len() as i64))],
     ));
+}
+
+/// Emits a crisp `Success` toast and notice displaying the copied file or directory path.
+pub(super) fn notify_copied_path(state: &mut WorkbenchState, text: &str) {
+    let msg = tr_args("explorer-copied-path", &[("path", ArgValue::Str(text))]);
+    state.shell.notifications.push_bridged_notice(
+        ToastSeverity::Success,
+        &msg,
+        "Explorer",
+        feedback::current_epoch_ms(),
+    );
+    state.shell.notice = Some(msg);
+}
+
+/// Emits a localized `Error` toast and notice when an Explorer context-menu action fails.
+pub(super) fn notify_explorer_error(
+    state: &mut WorkbenchState,
+    action: ExplorerMenuAction,
+    target: &str,
+    reason: &str,
+) {
+    let msg = match action {
+        ExplorerMenuAction::RevealInFileManager => tr_args(
+            "explorer-reveal-failed",
+            &[
+                ("path", ArgValue::Str(target)),
+                ("reason", ArgValue::Str(reason)),
+            ],
+        ),
+        ExplorerMenuAction::OpenInTerminal => tr_args(
+            "explorer-open-terminal-failed",
+            &[
+                ("path", ArgValue::Str(target)),
+                ("reason", ArgValue::Str(reason)),
+            ],
+        ),
+        _ => format!("{target}: {reason}"),
+    };
+    state.shell.notifications.push_bridged_notice(
+        ToastSeverity::Error,
+        &msg,
+        "Explorer",
+        feedback::current_epoch_ms(),
+    );
+    state.shell.notice = Some(msg);
+}
+
+/// Transitions keyboard and dock focus cleanly from Explorer to the bottom Terminal panel.
+pub(super) fn focus_terminal_from_explorer(state: &mut WorkbenchState) {
+    state.shell.w6.explorer_tree_focused = false;
+    state.shell.w6.explorer_filter_focused = false;
+    state.shell.activate_panel(PanelId::Terminal);
+    state.shell.panel_focus = Some(PanelId::Terminal);
+    state.shell.active_input = ActiveInput::Terminal;
+    crate::workbench_app::sync_terminal_geometry_for_state(state);
+}
+
+/// Opens or focuses a Terminal tab at `abs_dir`, reporting missing directories or spawn errors.
+pub(super) fn apply_open_terminal_at(state: &mut WorkbenchState, abs_dir: &Path) {
+    let display = kode_core::format_display_path(abs_dir);
+    if !abs_dir.is_dir() {
+        notify_explorer_error(
+            state,
+            ExplorerMenuAction::OpenInTerminal,
+            &display,
+            "directory does not exist",
+        );
+        return;
+    }
+    let cmd = state.shell.settings.terminal_shell.command();
+    focus_terminal_from_explorer(state);
+    let result = super::super::reduce::with_controller(state, |c| {
+        c.terminal_slot_mut()
+            .open_in_directory_preserving_root(cmd, abs_dir)
+            .map(|_| ())
+    });
+    if let Err(err) = result {
+        notify_explorer_error(state, ExplorerMenuAction::OpenInTerminal, &display, &err);
+    }
 }

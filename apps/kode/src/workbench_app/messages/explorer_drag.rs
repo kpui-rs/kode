@@ -404,14 +404,16 @@ pub(super) fn reduce_explorer_action(state: &mut WorkbenchState, action_raw: u64
     let is_dir = state.controller.try_borrow().ok().is_some_and(|c| {
         std::path::Path::new(&c.workspace_root_str()).join(&target).is_dir()
     });
-    let dispatch = {
+    let res = {
         let mut c = super::reduce::controller_mut(state)?;
         let expected_gen = c.workspace_gen();
         let file_ops_clone = FileOpLifecycle::new(PathBuf::from(c.workspace_root_str()));
         c.explorer_ops_mut().state_mut().open_context_menu(&target, is_dir, expected_gen)
-            .map_err(|e| e.to_string())?;
-        c.explorer_ops_mut().execute_menu_action(&file_ops_clone, window, desc.action, expected_gen)
-            .map_err(|e| e.to_string())?
+            .and_then(|()| c.explorer_ops_mut().execute_menu_action(&file_ops_clone, window, desc.action, expected_gen))
+    };
+    let dispatch = match res {
+        Ok(dispatch) => dispatch,
+        Err(err) => { helpers::notify_explorer_error(state, desc.action, &target, &err.to_string()); return Ok(()); }
     };
     apply_explorer_dispatch(state, dispatch, target, is_dir)
 }
@@ -424,25 +426,21 @@ fn apply_explorer_dispatch(
     is_dir: bool,
 ) -> Result<(), String> {
     use crate::explorer::ops::ExplorerClipboardMode;
-    use crate::workbench_app::controller::explorer_ops::ExplorerMenuDispatch;
+    use crate::workbench_app::controller::explorer_ops::ExplorerMenuDispatch as D;
     use crate::workbench_app::emit::project::explorer::set_cut_paths_mirror;
-    use crate::workbench_app::shell_state::{ActiveInput, NewEntryPrompt, PanelId};
+    use crate::workbench_app::shell_state::NewEntryPrompt;
     use kpui::platform::PlatformCommand;
     match dispatch {
-        ExplorerMenuDispatch::OpenNewEntryPrompt { is_dir, base_dir } => {
-            state.shell.new_entry_prompt = Some(NewEntryPrompt {
-                is_dir, base_dir, input: String::new(), error: None,
-            });
-        }
-        ExplorerMenuDispatch::RenameStarted => {
+        D::OpenNewEntryPrompt { is_dir, base_dir } => state.shell.new_entry_prompt = Some(NewEntryPrompt {
+            is_dir, base_dir, input: String::new(), error: None,
+        }),
+        D::RenameStarted => {
             let base_name = target.rsplit('/').next().unwrap_or(&target).to_owned();
             state.shell.w6.explorer_rename_prompt = Some((target, base_name));
             crate::workbench_app::input::explorer_view::sync_inline_name_mirror(state);
         }
-        ExplorerMenuDispatch::TrashConfirmationOpened => {
-            state.shell.w6.explorer_trash_confirm = Some((target, is_dir));
-        }
-        ExplorerMenuDispatch::ClipboardStaged(mode) => {
+        D::TrashConfirmationOpened => state.shell.w6.explorer_trash_confirm = Some((target, is_dir)),
+        D::ClipboardStaged(mode) => {
             let is_cut = mode == ExplorerClipboardMode::Cut;
             let key = if is_cut { "dialog-explorer-cut" } else { "dialog-explorer-copied" };
             state.shell.w6.explorer_clipboard_count = 1;
@@ -450,7 +448,7 @@ fn apply_explorer_dispatch(
             set_cut_paths_mirror(if is_cut { vec![target.clone()] } else { Vec::new() });
             state.shell.notice = Some(tr_args(key, &[("target", ArgValue::Str(&target))]));
         }
-        ExplorerMenuDispatch::PasteCompleted(outcome) => {
+        D::PasteCompleted(outcome) => {
             let rewrites = outcome.rewrites.clone();
             super::reduce::with_controller(state, |c| {
                 c.note_explorer_renames(&rewrites);
@@ -464,34 +462,28 @@ fn apply_explorer_dispatch(
             }
             helpers::notify_paste_outcome(state, &outcome);
         }
-        ExplorerMenuDispatch::Duplicated(dest) => {
+        D::Duplicated(dest) => {
             let selected = dest.clone();
             super::reduce::with_controller(state, |c| {
-                c.invalidate_quick_open_index();
-                c.refresh_workspace()?;
-                c.select_explorer_path(selected);
-                Ok(())
+                c.invalidate_quick_open_index(); c.refresh_workspace()?; c.select_explorer_path(selected); Ok(())
             })?;
             state.shell.notice = Some(tr_args("dialog-explorer-duplicated", &[("path", ArgValue::Str(&dest))]));
         }
-        ExplorerMenuDispatch::CopyClipboardText(text) => {
+        D::CopyClipboardText(text) => {
+            helpers::notify_copied_path(state, &text);
             state.pending_commands.push(PlatformCommand::SetClipboardText { text });
         }
-        ExplorerMenuDispatch::OpenTerminalAt(abs_dir) => {
-            let cmd = state.shell.settings.terminal_shell.command();
-            state.shell.activate_panel(PanelId::Terminal);
-            state.shell.active_input = ActiveInput::Terminal;
-            crate::workbench_app::sync_terminal_geometry_for_state(state);
-            let _ = super::reduce::with_controller(state, |c| {
-                c.terminal_slot_mut().open_in_directory_preserving_root(cmd, &abs_dir).map(|_| ())
-            });
-        }
-        ExplorerMenuDispatch::PlatformCommand(cmd) => state.pending_commands.push(cmd),
-        ExplorerMenuDispatch::ShowFileHistory(p) => super::palette_edit_ops::show_file_history_in_git_log(state, &p),
-        ExplorerMenuDispatch::CompareWithBranch(p) => crate::workbench_app::emit::overlays::compare_branch::open_for_path(state, &p),
+        D::OpenTerminalAt(abs_dir) => helpers::apply_open_terminal_at(state, &abs_dir),
+        D::PlatformCommand(cmd) => state.pending_commands.push(cmd),
+        D::ShowFileHistory(p) => super::palette_edit_ops::show_file_history_in_git_log(state, &p),
+        D::CompareWithBranch(p) => crate::workbench_app::emit::overlays::compare_branch::open_for_path(state, &p),
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "explorer_drag/action_tests.rs"]
+mod action_tests;
 
 #[cfg(test)]
 #[path = "explorer_drag/tests.rs"]

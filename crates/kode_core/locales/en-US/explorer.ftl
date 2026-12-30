@@ -71,3 +71,8 @@ explorer-new-popup-file = File
 explorer-new-popup-directory = Directory
 explorer-new-popup-rust-file = Rust File
 explorer-menu-always-select-opened = Always Select Opened File
+
+# Wave 48 Explorer depth
+explorer-copied-path = Copied path: { $path }
+explorer-reveal-failed = Failed to reveal "{ $path }": { $reason }
+explorer-open-terminal-failed = Failed to open terminal in "{ $path }": { $reason }
