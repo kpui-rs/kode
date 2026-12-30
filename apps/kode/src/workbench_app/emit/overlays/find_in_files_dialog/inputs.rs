@@ -68,7 +68,7 @@ pub(super) fn emit_compact_header_bar(
     } else {
         "common-find-title-find"
     });
-    let summary = format_header_match_summary(state);
+    let summary = format_header_match_summary(state, context.view.search.state);
     writer.begin_container(node.child(1), context.styles.shell.dock.header);
     apply_fixed_h(writer, 36.0);
     // Left: title + inline muted match/file count right next to it.

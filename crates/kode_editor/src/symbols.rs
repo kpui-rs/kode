@@ -9,16 +9,16 @@ use crate::navigation::{
     ByteSpan, NavigationIndex, NavigationTarget, ReferenceCandidate, SymbolKind,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum LexemeKind {
-    Word(String),
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LexemeKind<'a> {
+    Word(&'a str),
     Other,
     Excluded,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Lexeme {
-    kind: LexemeKind,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Lexeme<'a> {
+    kind: LexemeKind<'a>,
     range: ByteSpan,
     line: u64,
 }
@@ -45,10 +45,10 @@ impl LocalSymbolIndex {
     ) -> Result<Self, GrammarError> {
         let lexemes = collect_code_lexemes(source, tokens)?;
         let mut index = NavigationIndex::new();
-        let mut declarations = BTreeSet::new();
+        let mut declarations: BTreeSet<&str> = BTreeSet::new();
         let mut declaration_ranges = BTreeSet::new();
         for position in 0..lexemes.len() {
-            let LexemeKind::Word(word) = &lexemes[position].kind else {
+            let LexemeKind::Word(word) = lexemes[position].kind else {
                 continue;
             };
             let Some(kind) = declaration_kind(word) else {
@@ -57,17 +57,17 @@ impl LocalSymbolIndex {
             let Some(name_lexeme) = declaration_name(&lexemes, position, kind) else {
                 continue;
             };
-            let LexemeKind::Word(name) = &name_lexeme.kind else {
+            let LexemeKind::Word(name) = name_lexeme.kind else {
                 continue;
             };
             let target =
-                NavigationTarget::new(name.clone(), kind, name_lexeme.range, name_lexeme.line);
-            declarations.insert(name.clone());
+                NavigationTarget::new(name.to_owned(), kind, name_lexeme.range, name_lexeme.line);
+            declarations.insert(name);
             declaration_ranges.insert(name_lexeme.range);
             index.push_target(target);
         }
         for lexeme in &lexemes {
-            if let LexemeKind::Word(name) = &lexeme.kind
+            if let LexemeKind::Word(name) = lexeme.kind
                 && declarations.contains(name)
                 && !declaration_ranges.contains(&lexeme.range)
             {
@@ -114,11 +114,11 @@ impl LocalSymbolIndex {
     }
 }
 
-/// Collects identifiers and barriers while skipping every string, comment, and Markdown code span.
-fn collect_code_lexemes(
-    source: &str,
+/// Collects borrowed identifiers and barriers while skipping strings, comments, and code spans.
+fn collect_code_lexemes<'a>(
+    source: &'a str,
     tokens: &[SemanticToken],
-) -> Result<Vec<Lexeme>, GrammarError> {
+) -> Result<Vec<Lexeme<'a>>, GrammarError> {
     let mut lexemes = Vec::new();
     let mut token_index = 0_usize;
     let mut line = 0_u64;
@@ -182,7 +182,7 @@ fn collect_code_lexemes(
                 .get(start..cursor)
                 .ok_or(GrammarError::InvalidState)?;
             lexemes.push(Lexeme {
-                kind: LexemeKind::Word(name.to_owned()),
+                kind: LexemeKind::Word(name),
                 range: span(start, cursor)?,
                 line,
             });
@@ -199,7 +199,11 @@ fn collect_code_lexemes(
 }
 
 /// Finds a declaration's immediate identifier while respecting punctuation barriers.
-fn declaration_name(lexemes: &[Lexeme], keyword_index: usize, kind: SymbolKind) -> Option<&Lexeme> {
+fn declaration_name<'a>(
+    lexemes: &'a [Lexeme<'a>],
+    keyword_index: usize,
+    kind: SymbolKind,
+) -> Option<&'a Lexeme<'a>> {
     if kind == SymbolKind::Impl {
         let mut cursor = keyword_index.saturating_add(1);
         while let Some(lexeme) = lexemes.get(cursor) {

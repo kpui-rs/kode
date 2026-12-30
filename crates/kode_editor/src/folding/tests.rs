@@ -98,3 +98,15 @@ fn same_line_edit_preserves_revision_and_collapsed_header_expands() {
     assert!(map.revision() > rev_folded);
     assert!(map.collapsed_hidden_count(0).is_none());
 }
+
+/// Verifies `from_tokenized_source` rebuilds projection once and prefers brace regions on ties.
+#[test]
+fn tokenized_source_builds_in_single_pass_and_prefers_brace_kind() {
+    let source = "fn alpha() {\n    let value = 1;\n}\n";
+    let map = FoldingMap::from_tokenized_source(source, &[]).unwrap();
+    assert_eq!(map.revision(), 1);
+    assert_eq!(map.regions().len(), 1);
+    assert_eq!(map.regions()[0].start_line(), 0);
+    assert_eq!(map.regions()[0].end_line(), 2);
+    assert_eq!(map.regions()[0].kind(), FoldKind::Brace);
+}

@@ -320,8 +320,24 @@ fn emit_dialog_divider(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
     writer.end();
 }
 
+/// Reports whether the modal should display `(updating...)` and dim prior hits.
+///
+/// Only treats `view_state.refreshing` as active while the search controller is still
+/// `Searching`, preventing settled results from remaining dimmed or stuck updating.
+pub(super) fn is_results_updating(
+    search_state: crate::search_panel::SearchPanelState,
+    state: &FindInFilesDialogState<'_>,
+) -> bool {
+    state.results_stale
+        || (state.view_state.refreshing
+            && search_state == crate::search_panel::SearchPanelState::Searching)
+}
+
 /// Formats the header match/file summary (`2 matches in 1 file` / `No matches`).
-pub(super) fn format_header_match_summary(state: &FindInFilesDialogState<'_>) -> String {
+pub(super) fn format_header_match_summary(
+    state: &FindInFilesDialogState<'_>,
+    search_state: crate::search_panel::SearchPanelState,
+) -> String {
     if state.hits.is_empty() {
         return crate::workbench_app::i18n::tr("search-summary-no-matches");
     }
@@ -329,7 +345,7 @@ pub(super) fn format_header_match_summary(state: &FindInFilesDialogState<'_>) ->
     for hit in state.hits {
         unique_files.insert(hit.path.as_str());
     }
-    let key = if state.view_state.refreshing || state.results_stale {
+    let key = if is_results_updating(search_state, state) {
         "search-summary-matches-files-updating"
     } else {
         "search-summary-matches-files"
@@ -378,3 +394,7 @@ pub(crate) fn build_search_editor_snapshot(query: &str, hits: &[SearchHit]) -> (
     }
     (label, out)
 }
+
+#[cfg(test)]
+#[path = "find_in_files_dialog/contrast_tests.rs"]
+mod contrast_tests;

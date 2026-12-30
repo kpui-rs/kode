@@ -21,7 +21,8 @@ fn unicode_truncation_never_splits_multibyte_chars() {
 fn truncated_highlights_stay_within_valid_utf8_boundaries() {
     let title = "保存当前文件到磁盘非常长标题";
     let positions = vec![0_usize, 6, 30];
-    let (display, highlights) = build_truncated_highlights(title, &positions, 8, StyleId(42));
+    let (display, highlights) =
+        build_truncated_highlights(title, &positions, 8, StyleId(42), TextHighlightKind::Background);
     for hl in &highlights {
         let start = hl.start_byte() as usize;
         let end = hl.end_byte() as usize;
@@ -304,14 +305,126 @@ fn quick_open_accent_selection_clears_wcag_aa_in_dark_and_light() {
         };
         0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
     };
-    for theme in [
-        crate::workbench_app::theme::UiTheme::Dark,
-        crate::workbench_app::theme::UiTheme::Light,
-    ] {
-        let bg = theme.colors().accent_fill;
+    for preset in crate::theme::KodeThemeId::ALL {
+        let bg = crate::workbench_app::theme::theme_colors_for_preset(preset).accent_fill;
         let l1 = luminance(kpui::types::Color::WHITE);
         let l2 = luminance(bg);
         let ratio = (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05);
-        assert!(ratio >= 4.5, "{theme:?} accent_fill vs white contrast {ratio:.2}:1 < 4.5");
+        assert!(
+            ratio >= 4.5,
+            "{preset:?} accent_fill vs white text/underline contrast {ratio:.2}:1 < 4.5"
+        );
     }
+}
+
+#[derive(Debug)]
+struct PaletteHlTestHost {
+    window_id: kpui::prelude::WindowId,
+    viewport: kpui::prelude::Size<kpui::prelude::Px>,
+    platform: kpui::platform::MockPlatformHost,
+}
+
+impl kpui::host::RuntimeHost for PaletteHlTestHost {
+    fn window_id(&self) -> Option<kpui::prelude::WindowId> {
+        Some(self.window_id)
+    }
+    fn viewport(&self) -> kpui::prelude::Size<kpui::prelude::Px> {
+        self.viewport
+    }
+    fn scale_factor(&self) -> kpui::prelude::ScaleFactor {
+        kpui::prelude::ScaleFactor::STANDARD_1X
+    }
+    fn platform_host(&mut self) -> Option<&mut dyn kpui::platform::PlatformHost> {
+        Some(&mut self.platform)
+    }
+    fn capabilities(&self) -> kpui::host::HostCapabilities {
+        kpui::host::HostCapabilities {
+            platform_events: true,
+            text_shaping: false,
+            frame_presentation: false,
+        }
+    }
+}
+
+impl crate::fixture::host::HitTestHostExt for PaletteHlTestHost {}
+
+#[test]
+fn quick_open_active_row_uses_white_underline_instead_of_muddy_pill() {
+    use kpui::platform::{MockPlatformHost, PlatformEvent, PlatformHost, WindowConfig};
+    use kpui::prelude::{Px, Size};
+
+    let dir = std::env::temp_dir().join(format!("kode-w33-qo-hl-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("main.rs"), "fn main() {}\n");
+    let settings = kode_core::WorkbenchSettings::new();
+    let mut platform = MockPlatformHost::new();
+    let window = platform
+        .create_window(WindowConfig::new("qo-hl", Size::new(Px(1280.0), Px(820.0))))
+        .unwrap_or_else(|e| panic!("window create failed: {e}"));
+    let host = PaletteHlTestHost {
+        window_id: window,
+        viewport: Size::new(Px(1280.0), Px(820.0)),
+        platform: platform.clone(),
+    };
+    let mut session = crate::fixture::create_workbench_runtime(&settings, host, &dir, window)
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::SetTheme(
+            crate::workbench_app::theme::UiTheme::Light,
+        ))
+        .unwrap_or_else(|e| panic!("set light theme failed: {e}"));
+    platform.push_event(PlatformEvent::KeyInput {
+        window,
+        virtual_key: 0x50,
+        pressed: true,
+        modifiers: 0x0003,
+    });
+    platform.push_event(PlatformEvent::TextInput {
+        window,
+        text: "Toggle".to_owned(),
+        from_ime: false,
+    });
+    platform.push_event(PlatformEvent::CloseRequested { window });
+    session
+        .runtime
+        .run_until_close()
+        .unwrap_or_else(|e| panic!("run failed: {e}"));
+    session
+        .runtime
+        .rebuild_frame()
+        .unwrap_or_else(|e| panic!("rebuild failed: {e}"));
+    let overlay = session.scopes.overlay;
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(overlay)
+        .unwrap_or_else(|| panic!("missing overlay slots"));
+    let active_title_key = key("kode/quick_open/card").child(3).child(10).child(2);
+    let (slot_idx, _) = slots
+        .iter()
+        .enumerate()
+        .find(|(_, slot)| slot.key == active_title_key)
+        .unwrap_or_else(|| panic!("missing selected command palette title"));
+    let highlights = session
+        .runtime
+        .kernel()
+        .committed_text_highlights(overlay, slot_idx as u32)
+        .unwrap_or_default();
+    let palette = crate::workbench_app::theme::palette_for_preset(crate::theme::KodeThemeId::KodeLight);
+    assert!(!highlights.is_empty(), "expected matched prefix highlights on active row");
+    for hl in highlights {
+        assert_eq!(hl.kind(), TextHighlightKind::Underline);
+        let style = session
+            .runtime
+            .style_table()
+            .get(hl.style())
+            .unwrap_or_else(|e| panic!("missing highlight style: {e}"));
+        assert_eq!(
+            style.paint().foreground().resolve(&palette).unwrap(),
+            kpui::types::Color::WHITE
+        );
+    }
+    drop(session);
+    let _ = std::fs::remove_dir_all(&dir);
 }

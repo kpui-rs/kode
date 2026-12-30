@@ -239,7 +239,9 @@ mod tests {
                 results_stale: stale,
                 replace_enabled: true,
                 preview_context: None,
-            })
+            },
+            crate::search_panel::SearchPanelState::Complete,
+            )
         };
 
         crate::workbench_app::i18n::set_app_locale(LocaleId::EnUs);

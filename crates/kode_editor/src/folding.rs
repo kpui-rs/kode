@@ -128,56 +128,9 @@ impl FoldingMap {
     /// Discovers indentation blocks only when a language-aware token stream is unavailable.
     #[must_use]
     pub fn from_lines(lines: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
-        let mut map = Self::new(0);
-        let mut indent_stack: Vec<(u64, u32)> = Vec::new();
-        let mut previous_nonblank: Option<(u64, u32)> = None;
-        for (index, line) in lines.into_iter().enumerate() {
-            let line = line.as_ref();
-            let line_number = index as u64;
-            map.line_count = line_number.saturating_add(1);
-            let indent = indentation_columns(line);
-            if line.trim().is_empty() {
-                continue;
-            }
-            while indent_stack
-                .last()
-                .is_some_and(|(_, parent_indent)| indent <= *parent_indent)
-            {
-                if let Some((start, _)) = indent_stack.pop()
-                    && line_number > start.saturating_add(1)
-                {
-                    map.regions.push(FoldRegion {
-                        start_line: start,
-                        end_line: line_number,
-                        kind: FoldKind::Indentation,
-                        collapsed: false,
-                    });
-                }
-            }
-            if let Some((parent_line, parent_indent)) = previous_nonblank
-                && indent > parent_indent
-            {
-                indent_stack.push((parent_line, parent_indent));
-            }
-            previous_nonblank = Some((line_number, indent));
-        }
-        while let Some((start, _)) = indent_stack.pop() {
-            if map.line_count > start.saturating_add(1) {
-                map.regions.push(FoldRegion {
-                    start_line: start,
-                    end_line: map.line_count,
-                    kind: FoldKind::Indentation,
-                    collapsed: false,
-                });
-            }
-        }
-        map.regions
-            .sort_by_key(|region| (region.start_line, region.end_line));
-        map.regions.dedup_by(|left, right| {
-            left.start_line == right.start_line && left.end_line == right.end_line
-        });
-        map.rebuild_projection();
-        map
+        let mut regions = Vec::new();
+        let line_count = collect_indentation_regions(lines, &mut regions);
+        Self::finalize_regions(line_count, regions)
     }
 
     /// Builds structural folds from provider spans, ignoring braces inside strings and comments.
@@ -189,12 +142,14 @@ impl FoldingMap {
         Self::from_tokenized_source(source, &tokens)
     }
 
-    /// Combines indentation fallback with brace pairs outside excluded semantic token spans.
+    /// Combines indentation fallback with brace pairs outside excluded semantic token spans
+    /// using a single sort, dedup, and projection rebuild pass.
     pub fn from_tokenized_source(
         source: &str,
         tokens: &[SemanticToken],
     ) -> Result<Self, GrammarError> {
-        let mut map = Self::from_lines(source.split('\n'));
+        let mut regions = Vec::new();
+        let line_count = collect_indentation_regions(source.split('\n'), &mut regions);
         let mut brace_stack = Vec::new();
         let mut token_index = 0_usize;
         let mut line_number = 0_u64;
@@ -219,7 +174,7 @@ impl FoldingMap {
                     && let Some(start) = brace_stack.pop()
                     && line_number > start.saturating_add(1)
                 {
-                    map.regions.push(FoldRegion {
+                    regions.push(FoldRegion {
                         start_line: start,
                         end_line: line_number,
                         kind: FoldKind::Brace,
@@ -232,22 +187,35 @@ impl FoldingMap {
             }
         }
         while let Some(start) = brace_stack.pop() {
-            if map.line_count > start.saturating_add(1) {
-                map.regions.push(FoldRegion {
+            if line_count > start.saturating_add(1) {
+                regions.push(FoldRegion {
                     start_line: start,
-                    end_line: map.line_count,
+                    end_line: line_count,
                     kind: FoldKind::Brace,
                     collapsed: false,
                 });
             }
         }
-        map.regions
-            .sort_by_key(|region| (region.start_line, region.end_line, region.kind as u8));
-        map.regions.dedup_by(|left, right| {
+        Ok(Self::finalize_regions(line_count, regions))
+    }
+
+    /// Sorts regions so `Brace` wins over `Indentation` on identical spans, deduplicates once,
+    /// and builds the compact visible-row projection in a single pass.
+    fn finalize_regions(line_count: u64, mut regions: Vec<FoldRegion>) -> Self {
+        regions.sort_by_key(|region| (region.start_line, region.end_line, region.kind as u8));
+        regions.dedup_by(|left, right| {
             left.start_line == right.start_line && left.end_line == right.end_line
         });
+        let mut map = Self {
+            line_count,
+            regions,
+            visible_runs: Vec::new(),
+            display_rows: line_count,
+            revision: 0,
+            sticky_cache: OnceLock::new(),
+        };
         map.rebuild_projection();
-        Ok(map)
+        map
     }
 
     /// Builds structural folds directly using `FastLexer`, ignoring `{`/`}` in strings, raw strings, and comments.
@@ -351,6 +319,57 @@ impl FoldingMap {
         self.revision = self.revision.saturating_add(1);
         self.sticky_cache = OnceLock::new();
     }
+}
+
+/// Scans indentation blocks into `regions` and returns the total physical line count.
+fn collect_indentation_regions(
+    lines: impl IntoIterator<Item = impl AsRef<str>>,
+    regions: &mut Vec<FoldRegion>,
+) -> u64 {
+    let mut line_count = 0_u64;
+    let mut indent_stack: Vec<(u64, u32)> = Vec::new();
+    let mut previous_nonblank: Option<(u64, u32)> = None;
+    for (index, line) in lines.into_iter().enumerate() {
+        let line = line.as_ref();
+        let line_number = index as u64;
+        line_count = line_number.saturating_add(1);
+        let indent = indentation_columns(line);
+        if line.trim().is_empty() {
+            continue;
+        }
+        while indent_stack
+            .last()
+            .is_some_and(|(_, parent_indent)| indent <= *parent_indent)
+        {
+            if let Some((start, _)) = indent_stack.pop()
+                && line_number > start.saturating_add(1)
+            {
+                regions.push(FoldRegion {
+                    start_line: start,
+                    end_line: line_number,
+                    kind: FoldKind::Indentation,
+                    collapsed: false,
+                });
+            }
+        }
+        if let Some((parent_line, parent_indent)) = previous_nonblank
+            && indent > parent_indent
+        {
+            indent_stack.push((parent_line, parent_indent));
+        }
+        previous_nonblank = Some((line_number, indent));
+    }
+    while let Some((start, _)) = indent_stack.pop() {
+        if line_count > start.saturating_add(1) {
+            regions.push(FoldRegion {
+                start_line: start,
+                end_line: line_count,
+                kind: FoldKind::Indentation,
+                collapsed: false,
+            });
+        }
+    }
+    line_count
 }
 
 /// Counts leading spaces and tabs using a stable four-column tab stop.
