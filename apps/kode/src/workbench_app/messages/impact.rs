@@ -496,5 +496,5 @@ fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
     h = h.rotate_left(3) ^ s.w6.recent_files.impact_hash();
     h = h.rotate_left(3) ^ (s.tab_overflow_page as u64);
     h = h.rotate_left(3) ^ state.lsp_bridge.overlay_impact_hash();
-    h ^ crate::workbench_app::emit::project::explorer::new_popup::new_popup_impact_hash() ^ crate::workbench_app::emit::overlays::gutter_menu::gutter_menu_impact_hash(s).rotate_left(13)
+    h ^ crate::workbench_app::emit::project::explorer::new_popup::new_popup_impact_hash() ^ crate::workbench_app::emit::overlays::gutter_menu::gutter_menu_impact_hash(s).rotate_left(13) ^ crate::workbench_app::emit::overlays::branch::branch_popup_impact_hash(state).rotate_left(17)
 }

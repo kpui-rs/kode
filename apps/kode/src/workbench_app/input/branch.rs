@@ -333,9 +333,24 @@ fn activate_selected_row(state: &mut WorkbenchState) {
                 Ok(())
             }
         }
-        NavTarget::BranchEntry { full_ref, .. } => {
-            state.shell.w6.branch_menu_ref = Some(full_ref);
-            Ok(())
+        NavTarget::BranchEntry { full_ref, is_local } => {
+            let can_checkout = state.controller.try_borrow().ok().is_some_and(|c| {
+                let list = c.branch_inventory();
+                let pool = if is_local { list.local() } else { list.remote() };
+                pool.iter()
+                    .find(|entry| entry.full_ref() == full_ref)
+                    .is_some_and(|entry| !entry.is_current() && !entry.occupied_by_other_worktree())
+            });
+            if can_checkout {
+                let ref_id = state.paths.borrow_mut().intern(&full_ref);
+                state.shell.w6.branch_menu_ref = None;
+                state.shell.branch_flow.reset_popup_nav();
+                state.shell.close_popup();
+                reduce_git_commit_message(state, WorkbenchMsg::CheckoutBranch(ref_id))
+            } else {
+                state.shell.w6.branch_menu_ref = Some(full_ref);
+                Ok(())
+            }
         }
         NavTarget::CreateFallback(query) => {
             state.shell.new_branch_name = query;

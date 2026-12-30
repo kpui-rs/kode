@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Compact `160px` gutter Git Blame annotation column with hunk collapsing, 5-step age shading,
+//! Compact `176px` gutter Git Blame annotation column with hunk collapsing, 5-step age shading,
 //! hover tooltip formatting, and click-to-reveal commit lookup.
 //!
 //! Zero cost when closed: callers gate emission and hit-testing on `shell.w6.blame_visible`.
@@ -23,12 +23,21 @@ use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::theme::ThemeColors;
 
 /// Compact fixed width for the gutter blame annotation column (logical px).
-pub(crate) const BLAME_GUTTER_WIDTH_PX: f32 = 160.0;
+pub(crate) const BLAME_GUTTER_WIDTH_PX: f32 = 176.0;
+/// Left padding inside the blame annotation cell (logical px).
+pub(crate) const BLAME_LEFT_PAD_PX: f32 = 6.0;
+/// Right padding reserved before the `1px` right divider so text never grazes line numbers.
+pub(crate) const BLAME_RIGHT_PAD_PX: f32 = 8.0;
+/// Width of the crisp vertical divider separating blame annotations from line numbers.
+pub(crate) const BLAME_DIVIDER_WIDTH_PX: f32 = 1.0;
+/// Clipped inner text width guaranteeing `>= 8px` clearance before the right divider.
+pub(crate) const BLAME_TEXT_WIDTH_PX: f32 =
+    BLAME_GUTTER_WIDTH_PX - BLAME_LEFT_PAD_PX - BLAME_RIGHT_PAD_PX - BLAME_DIVIDER_WIDTH_PX;
 /// Reserved semantic child index for the blame gutter cell inside each editor visual row.
 pub(crate) const BLAME_CELL_CHILD_INDEX: u64 = 11;
 /// Base payload offset routed through `gutter_popup_op` when clicking a blame row.
 pub(crate) const BLAME_REVEAL_LINE_BASE: u64 = 1_000_000;
-/// Maximum horizontal author chars fitting beside `YYYY-MM-DD  ` inside `160px`.
+/// Maximum author chars emitted beside `YYYY-MM-DD  ` inside the `176px` gutter column.
 const BLAME_AUTHOR_MAX_CHARS: usize = 11;
 /// Number of distinct commit-age heat shading steps (0 = newest, 4 = oldest).
 pub(crate) const AGE_SHADE_STEPS: u8 = 5;
@@ -170,7 +179,7 @@ pub(crate) fn is_blame_gutter_active(context: &RenderContext<'_>) -> bool {
             .blame_matches_active(&context.view.active_path)
 }
 
-/// Emits one compact `160px` blame annotation cell as the leftmost slot inside the editor gutter.
+/// Emits one compact `176px` blame annotation cell as the leftmost slot inside the editor gutter.
 pub(crate) fn emit_blame_gutter_cell(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -238,20 +247,38 @@ pub(crate) fn emit_blame_gutter_cell(
         }
         let label = format_blame_gutter_label(info, continuation);
         if !label.is_empty() {
-            let fg = if info.is_uncommitted() {
-                context.styles.text.accent
-            } else {
-                context.editor_font_tier.gutter_dim
-            };
-            writer.begin_container(cell_node.child(1), context.styles.shell.frame.fit_row);
-            LocalOffset::apply_box(writer, 6.0, 0.0, BLAME_GUTTER_WIDTH_PX - 12.0, row_h);
-            writer.text_styled(cell_node.child(2), fg, &label);
-            writer.end();
+            emit_blame_label(writer, context, cell_node, row_h, info.is_uncommitted(), &label);
         }
     } else {
         let colors = context.shell.theme.colors();
         emit_cell_background(writer, cell_node.child(0), row_h, Color::TRANSPARENT, false, colors);
     }
+    writer.end();
+}
+
+/// Emits the clipped blame annotation text leaving `>= 8px` right clearance before the divider.
+fn emit_blame_label(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    cell_node: NodeKey,
+    row_h: f32,
+    is_uncommitted: bool,
+    label: &str,
+) {
+    let fg = if is_uncommitted {
+        context.styles.text.accent
+    } else {
+        context.styles.text.dim_ellipsis
+    };
+    let font_px = crate::workbench_app::chrome::tokens::font_scale().sm().0;
+    let fitted = crate::workbench_app::font_metrics::truncate_prefix_with_ellipsis(
+        label,
+        BLAME_TEXT_WIDTH_PX,
+        font_px,
+    );
+    writer.begin_container(cell_node.child(1), context.styles.shell.frame.fit_row);
+    LocalOffset::apply_box(writer, BLAME_LEFT_PAD_PX, 0.0, BLAME_TEXT_WIDTH_PX, row_h);
+    writer.text_styled(cell_node.child(2), fg, &fitted);
     writer.end();
 }
 
@@ -414,83 +441,8 @@ pub(crate) fn blame_gutter_cell_size() -> kpui::prelude::Size<Px> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::workbench_app::theme::UiTheme;
-
-    fn sample_blame(porcelain: &str, now_secs: i64) -> Vec<(u64, BlameLineInfo, i64)> {
-        kode_git::parse_blame_porcelain(porcelain)
-            .into_iter()
-            .enumerate()
-            .map(|(i, info)| ((i + 1) as u64, info, now_secs))
-            .collect()
-    }
-
-    #[test]
-    fn iso_date_and_consecutive_hunk_collapsing_work_accurately() {
-        assert_eq!(format_iso_date(0), "1970-01-01");
-        assert_eq!(format_iso_date(1_709_164_800), "2024-02-29");
-        assert_eq!(format_iso_date(1_798_588_800), "2026-12-30");
-
-        let porcelain = concat!(
-            "1111111111111111111111111111111111111111 1 1 2\n",
-            "author Alice Dev\n",
-            "author-time 1798588800\n",
-            "summary feat: add blame gutter\n",
-            "filename src/lib.rs\n",
-            "\tfn a() {}\n",
-            "1111111111111111111111111111111111111111 2 2\n",
-            "\tfn b() {}\n",
-            "2222222222222222222222222222222222222222 3 3 1\n",
-            "author Bob\n",
-            "author-time 1790000000\n",
-            "summary fix: spacing\n",
-            "filename src/lib.rs\n",
-            "\tfn c() {}\n",
-        );
-        let lines = sample_blame(porcelain, 1_798_588_800);
-        assert!(!is_hunk_continuation(&lines, 1, lines[0].1.oid.as_str()));
-        assert!(is_hunk_continuation(&lines, 2, lines[1].1.oid.as_str()));
-        assert!(!is_hunk_continuation(&lines, 3, lines[2].1.oid.as_str()));
-
-        let first = format_blame_gutter_label(&lines[0].1, false);
-        assert_eq!(first, "2026-12-30  Alice Dev");
-        assert!(format_blame_gutter_label(&lines[1].1, true).is_empty());
-        assert_eq!(
-            format_blame_tooltip(&lines[0].1),
-            "1111111 · Alice Dev · 2026-12-30\nfeat: add blame gutter"
-        );
-        assert!(format_blame_tooltip(&BlameLineInfo::uncommitted()).contains("Not Committed Yet"));
-    }
-
-    #[test]
-    fn five_step_age_shading_preserves_wcag_aa_in_dark_and_light_themes() {
-        let now = 2_000_000_000_i64;
-        assert_eq!(age_shade_bucket(now - 3_600, now), 0);
-        assert_eq!(age_shade_bucket(now - 3 * 86_400, now), 1);
-        assert_eq!(age_shade_bucket(now - 14 * 86_400, now), 2);
-        assert_eq!(age_shade_bucket(now - 90 * 86_400, now), 3);
-        assert_eq!(age_shade_bucket(now - 365 * 86_400, now), 4);
-
-        for theme in [UiTheme::Dark, UiTheme::Light] {
-            let colors = theme.colors();
-            let is_dark = is_dark_surface(colors);
-            let mut prev_alpha = u8::MAX;
-            for bucket in 0..AGE_SHADE_STEPS {
-                let tint = age_shade_color(bucket, is_dark, colors);
-                assert!(tint.alpha() <= prev_alpha, "shading alpha must decrease with age");
-                prev_alpha = tint.alpha();
-                let bg = alpha_blend(tint, colors.card);
-                let ratio = wcag_contrast_ratio(colors.text_body, bg);
-                assert!(
-                    ratio >= 4.5,
-                    "{theme:?} bucket {bucket}: contrast {ratio:.2} < 4.5"
-                );
-            }
-        }
-        assert_eq!(blame_gutter_cell_size().width.0, 160.0);
-    }
-}
+#[path = "blame_gutter_clearance_tests.rs"]
+mod clearance_tests;
 
 #[cfg(test)]
 #[path = "blame_gutter_tests.rs"]

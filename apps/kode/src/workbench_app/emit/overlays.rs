@@ -2,7 +2,7 @@
 
 //! Native overflow, Settings, and close-negotiation overlay composition.
 
-mod branch;
+pub(crate) mod branch;
 pub(crate) mod branch_actions;
 pub(crate) mod breadcrumb_popup;
 mod close;
