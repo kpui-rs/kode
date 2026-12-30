@@ -4,6 +4,7 @@
 
 mod async_git;
 mod branch_and_tag_ops;
+pub(crate) mod console_log;
 mod context_menu;
 mod dd14_state;
 mod diff;
@@ -24,7 +25,6 @@ mod w25_helpers;
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 use kode_git::{CommitDetails, CommitFileTreeNode, CommitHandle, DiffDocument, DiffViewLayout, GitCliRepo, GitConsoleLog, GitLogFilter, GitRefEntry, GraphPaginator, HunkId, INITIAL_LOG_BATCH, load_commit_details, load_refs};
-
 pub(crate) use self::context_menu::CommitMenuExecution;
 use self::diff::DEFAULT_DIFF_VISIBLE_ROWS;
 pub(crate) use self::diff::DIFF_HORIZONTAL_SCROLL_COLS;
@@ -156,7 +156,7 @@ impl GitLogController {
             selected_details: None,
             collapsed_dirs: BTreeSet::new(),
             tree_mode: true,
-            console: GitConsoleLog::default(),
+            console: GitConsoleLog::new(console_log::CONSOLE_RING_CAP),
             service,
             diff_doc: None,
             diff_layout: DiffViewLayout::SideBySide,

@@ -17,7 +17,7 @@ use crate::icons::KodeIcon;
 use crate::workbench_app::controller::git_commit::branch_ops::w23_safety::{
     ACTION_W23_REFLOG_CHECKOUT, ACTION_W23_REFLOG_CLEAR_FILTER, ACTION_W23_REFLOG_COPY_OID,
     ACTION_W23_REFLOG_FOCUS_FILTER, ACTION_W23_REFLOG_NEW_BRANCH, ACTION_W23_REFLOG_REFRESH,
-    ACTION_W23_REFLOG_SHOW_MORE, W23GitSafetyUi, encode_w23_action,
+    ACTION_W23_REFLOG_REVEAL, ACTION_W23_REFLOG_SHOW_MORE, W23GitSafetyUi, encode_w23_action,
 };
 use crate::workbench_app::i18n::{tr, tr_args};
 
@@ -70,6 +70,7 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             return;
         }
 
+        let reveal_lbl = tr("git-w26-reflog-reveal");
         let copy_lbl = tr("git-w26-reflog-copy-oid");
         let checkout_lbl = tr("git-w23-reflog-checkout");
         let new_branch_lbl = tr("git-w23-reflog-new-branch");
@@ -79,6 +80,7 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                 context,
                 root.child(100 + idx as u64),
                 entry,
+                &reveal_lbl,
                 &copy_lbl,
                 &checkout_lbl,
                 &new_branch_lbl,
@@ -273,11 +275,16 @@ fn emit_pager_footer(
     });
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Pre-translated action labels are hoisted outside the row loop to avoid repeat lookups"
+)]
 fn emit_reflog_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     row: NodeKey,
     entry: &ReflogEntry,
+    reveal_lbl: &str,
     copy_lbl: &str,
     checkout_lbl: &str,
     new_branch_lbl: &str,
@@ -285,22 +292,39 @@ fn emit_reflog_row(
     let styles = &context.styles.shell.git_diff;
     let route = context.routes.extra_w9.branch_toggle_menu;
     let oid_id = context.intern(&entry.oid);
-    let summary = if entry.subject.is_empty() {
-        format!("{} {} {}", entry.selector, entry.short_oid, entry.action)
-    } else {
-        format!(
-            "{} {} {}: {}",
-            entry.selector, entry.short_oid, entry.action, entry.subject
-        )
-    };
+    let reveal_a11y = tr_args(
+        "git-w26-reflog-reveal-a11y",
+        &[("short", ArgValue::Str(&entry.short_oid))],
+    );
     let copy_a11y = tr_args(
         "git-w26-reflog-copy-oid-a11y",
         &[("short", ArgValue::Str(&entry.short_oid))],
     );
+    let action_style = reflog_action_style(context, &entry.action);
     writer.container(row, styles.log_row, |writer| {
-        writer.text_styled(row.child(1), context.styles.text.body, &summary);
+        // Clickable lead area reveals the commit directly in Git Log without colliding with sibling buttons.
+        let lead = row.child(1);
+        writer.begin_container(lead, context.styles.shell.frame.fit_row);
+        writer.on_click(route.bind(encode_w23_action(ACTION_W23_REFLOG_REVEAL, oid_id)));
+        writer.a11y(SemanticRole::Button, &reveal_a11y);
+        writer.text_styled(lead.child(1), context.styles.text.accent, &entry.selector);
+        writer.text_styled(lead.child(2), context.styles.text.muted, &entry.short_oid);
+        writer.text_styled(lead.child(3), action_style, &entry.action);
+        if !entry.subject.is_empty() {
+            writer.text_styled(lead.child(4), context.styles.text.body, &entry.subject);
+        }
+        writer.end();
         spacer(writer, context, row.child(2));
         writer.text_styled(row.child(3), context.styles.text.dim, &entry.timestamp);
+        let reveal_btn = row.child(7);
+        writer.begin_container(
+            reveal_btn,
+            context.styles.shell.controls.button_for(reveal_lbl, false),
+        );
+        writer.on_click(route.bind(encode_w23_action(ACTION_W23_REFLOG_REVEAL, oid_id)));
+        writer.a11y(SemanticRole::Button, &reveal_a11y);
+        writer.text_styled(reveal_btn.child(1), context.styles.text.accent, reveal_lbl);
+        writer.end();
         let copy_btn = row.child(6);
         writer.begin_container(
             copy_btn,
@@ -308,7 +332,7 @@ fn emit_reflog_row(
         );
         writer.on_click(route.bind(encode_w23_action(ACTION_W23_REFLOG_COPY_OID, oid_id)));
         writer.a11y(SemanticRole::Button, &copy_a11y);
-        writer.text_styled(copy_btn.child(1), context.styles.text.muted, copy_lbl);
+        writer.text_styled(copy_btn.child(1), context.styles.text.body, copy_lbl);
         writer.end();
         text_button(
             writer,
@@ -335,6 +359,22 @@ fn emit_reflog_row(
             route.bind(encode_w23_action(ACTION_W23_REFLOG_NEW_BRANCH, oid_id)),
         );
     });
+}
+
+fn reflog_action_style(context: &RenderContext<'_>, action: &str) -> kpui::prelude::StyleId {
+    let lower = action.to_ascii_lowercase();
+    if lower.starts_with("commit") || lower.starts_with("merge") {
+        context.styles.text.git_a
+    } else if lower.starts_with("reset")
+        || lower.starts_with("rebase")
+        || lower.starts_with("revert")
+    {
+        context.styles.text.warn
+    } else if lower.starts_with("checkout") || lower.starts_with("branch") {
+        context.styles.text.accent
+    } else {
+        context.styles.text.muted
+    }
 }
 
 /// Returns the active sub-repository name when a workspace contains multiple repositories.
@@ -367,4 +407,49 @@ fn active_multi_repo_name(context: &RenderContext<'_>) -> Option<String> {
         return Some(context.view.git_log.repo_name.clone());
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::workbench_app::theme::{DARK, LIGHT};
+    use kpui::types::Color;
+
+    fn relative_luminance(color: Color) -> f32 {
+        let [r, g, b, _] = color.to_rgba8_premul();
+        let lin = |ch: u8| {
+            let s = f32::from(ch) / 255.0;
+            if s <= 0.04045 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+
+    fn contrast(fg: Color, bg: Color) -> f32 {
+        let a = relative_luminance(fg);
+        let b = relative_luminance(bg);
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn reflog_badges_and_actions_meet_wcag_aa_in_dark_and_light() {
+        for (name, c) in [("dark", DARK), ("light", LIGHT)] {
+            for (role, fg) in [
+                ("selector_accent", c.accent),
+                ("commit_badge_green", c.git_a),
+                ("reset_badge_warn", c.warn),
+                ("subject_body", c.text_body),
+                ("oid_muted", c.text_muted),
+                ("timestamp_dim", c.text_dim),
+            ] {
+                let ratio = contrast(fg, c.card);
+                assert!(
+                    ratio >= 4.5,
+                    "{name} reflog {role} contrast {ratio:.2}:1 is below WCAG AA 4.5:1"
+                );
+            }
+        }
+    }
 }

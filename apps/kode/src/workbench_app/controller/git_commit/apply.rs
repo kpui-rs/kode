@@ -85,8 +85,10 @@ pub(crate) fn apply_pending_commit(state: &mut WorkbenchState) -> bool {
 /// Applies a completed background commit to the shell state (composer, notices, retry banner).
 pub(crate) fn apply_commit_completion(state: &mut WorkbenchState, outcome: CommitJobOutcome) {
     let message = outcome.message;
+    let was_amend = state.shell.commit_amend;
+    let cmd_summary = crate::workbench_app::controller::git_log::console_log::format_commit_command_summary(&message, was_amend);
     let succeeded = outcome.result.is_ok();
-    match outcome.result {
+    let (console_exit, console_out) = match outcome.result {
         Ok(CommitJobResult::Committed { oid, pushed }) => {
             let short = oid.get(..7).unwrap_or(oid.as_str()).to_owned();
             clear_commit_draft_state(state, &message);
@@ -94,14 +96,16 @@ pub(crate) fn apply_commit_completion(state: &mut WorkbenchState, outcome: Commi
             state.shell.pending_push_retry = None;
             let notice = format_committed_notice(&short, &message, pushed);
             push_commit_toast(state, ToastSeverity::Success, &notice);
+            (Some(0), if pushed { format!("{short} (pushed)") } else { short })
         }
         Ok(CommitJobResult::HookModified { oid, warning }) => {
             let short = oid.get(..7).unwrap_or(oid.as_str()).to_owned();
             clear_commit_draft_state(state, &message);
             state.shell.pending_push_retry = None;
-            state.shell.commit_warning = Some(warning);
+            state.shell.commit_warning = Some(warning.clone());
             let notice = tr_args("git-committed-hook", &[("short", ArgValue::Str(&short))]);
             push_commit_toast(state, ToastSeverity::Warning, &notice);
+            (Some(0), warning)
         }
         Ok(CommitJobResult::CommittedPushPending {
             oid,
@@ -125,16 +129,21 @@ pub(crate) fn apply_commit_completion(state: &mut WorkbenchState, outcome: Commi
                 &[("short", ArgValue::Str(&short)), ("reason", ArgValue::Str(&reason))],
             );
             push_commit_toast(state, ToastSeverity::Warning, &notice);
+            (Some(1), reason)
         }
         Err(error) => {
             // Preserve the draft so the user can retry; surface the Git error separately.
             push_commit_toast(state, ToastSeverity::Error, &error);
+            (Some(1), error)
+        }
+    };
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        controller.git_log_mut().record_git_console_now(&cmd_summary, console_exit, &console_out);
+        if succeeded {
+            controller.refresh_git_state();
         }
     }
     if succeeded {
-        if let Ok(mut controller) = state.controller.try_borrow_mut() {
-            controller.refresh_git_state();
-        }
         let _ = crate::workbench_app::controller::git_multi_repo::sync_git_multi_ui(state);
         invalidate_and_refresh_editor_gutter(state);
     }

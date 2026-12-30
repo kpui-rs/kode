@@ -30,6 +30,49 @@ pub(crate) fn is_committed_oid(oid: &str) -> bool {
 }
 
 impl super::GitLogController {
+    /// Focuses or filters to `commit_oid` inside the currently active repository.
+    ///
+    /// Already-loaded commits scroll into view and select directly without hiding surrounding
+    /// history; unloaded commits clear competing filters and query the 7-char OID prefix.
+    pub(crate) fn reveal_commit_oid_in_active_repo(
+        &mut self,
+        commit_oid: &str,
+    ) -> Result<(String, bool), String> {
+        let oid = commit_oid.trim().to_ascii_lowercase();
+        if !is_committed_oid(&oid) {
+            return Err(tr("git-blame-commit-unavailable"));
+        }
+        let short = short_commit_oid(&oid).to_owned();
+        let owner_root = self
+            .e4
+            .repo_filter_root
+            .clone()
+            .unwrap_or_else(|| self.current_repo_root());
+        if let Some(handle) = find_loaded_handle(self, &oid, &owner_root) {
+            if let Some(index) = self
+                .paginator
+                .commits()
+                .iter()
+                .position(|commit| commit.handle == handle)
+            {
+                let window = Self::default_page_rows();
+                if index < self.graph_scroll_offset || index >= self.graph_scroll_offset + window {
+                    self.graph_scroll_offset = index;
+                }
+            }
+            let _ = self.select_commit(handle);
+            return Ok((short, true));
+        }
+        self.reset_w9_filters();
+        self.w9.selected_ref_index = None;
+        let filter = GitLogFilter {
+            query: short.clone(),
+            ..GitLogFilter::default()
+        };
+        self.apply_filter_async(filter);
+        Ok((short, false))
+    }
+
     /// Opens the owning sub-repository for `workspace_rel_path` and focuses or filters to `commit_oid`.
     ///
     /// Already-loaded commits in the target repository are scrolled into view and selected directly;
@@ -90,6 +133,48 @@ impl super::GitLogController {
         };
         self.apply_filter_async(filter);
         Ok(short)
+    }
+}
+
+/// Switches from Reflog to the Git Log tab and selects or filters to `commit_oid`.
+pub(crate) fn reveal_reflog_commit_in_git_log(state: &mut WorkbenchState, commit_oid: &str) {
+    let result = {
+        let Ok(mut c) = state.controller.try_borrow_mut() else {
+            return;
+        };
+        c.git_log_mut().reveal_commit_oid_in_active_repo(commit_oid)
+    };
+    state.shell.activate_panel(PanelId::Git);
+    state.shell.branch_flow.w23.reflog_active = false;
+    state.shell.git_console = false;
+    state.shell.branch_flow.w23.bump_rev();
+    match result {
+        Ok((short, was_loaded)) => {
+            if !was_loaded {
+                state.shell.git_filter_bar_open = true;
+                state.shell.w6.git_log_query = short.clone();
+            }
+            let notice = crate::workbench_app::i18n::tr_args(
+                "git-blame-revealed-commit",
+                &[("short", kode_core::i18n::ArgValue::Str(&short))],
+            );
+            state.shell.notifications.push_bridged_notice(
+                crate::workbench_app::services::notifications::ToastSeverity::Info,
+                &notice,
+                "Git",
+                crate::workbench_app::messages::feedback::current_epoch_ms(),
+            );
+            state.shell.notice = Some(notice);
+        }
+        Err(err) => {
+            state.shell.notifications.push_bridged_notice(
+                crate::workbench_app::services::notifications::ToastSeverity::Error,
+                &err,
+                "Git",
+                crate::workbench_app::messages::feedback::current_epoch_ms(),
+            );
+            state.shell.notice = Some(err);
+        }
     }
 }
 

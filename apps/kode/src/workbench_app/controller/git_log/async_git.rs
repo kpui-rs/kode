@@ -52,6 +52,7 @@ pub(crate) struct CachedHeadMeta {
 pub(super) struct MenuOpPayload {
     pub(super) repo_root: std::path::PathBuf,
     pub(super) label: &'static str,
+    pub(super) cmd_summary: String,
     pub(super) success_notice: String,
     pub(super) can_enter_conflict: bool,
     pub(super) backup_ref: Option<String>,
@@ -69,6 +70,7 @@ pub(super) enum AsyncGitEvent {
     StashOp(Box<super::stash_modal::StashOpPayload>),
     CommitOp {
         label: String,
+        cmd_summary: String,
         ok_notice: String,
         started: Instant,
         result: Result<GitOpResult, String>,
@@ -322,10 +324,12 @@ impl GitLogController {
         backup_ref: Option<String>,
     ) -> Result<(), String> {
         let target_root = repo_root.clone();
+        let cmd_summary = super::console_log::format_git_command_summary(&args);
         self.dispatch_git_job_in_repo(repo_root, args, false, move |started, result| {
             AsyncGitEvent::MenuOp(Box::new(MenuOpPayload {
                 repo_root: target_root,
                 label,
+                cmd_summary,
                 success_notice,
                 can_enter_conflict,
                 backup_ref,
@@ -343,9 +347,11 @@ impl GitLogController {
         label: String,
         ok_notice: String,
     ) -> Result<(), String> {
+        let cmd_summary = super::console_log::format_git_command_summary(&args);
         self.dispatch_git_job(args, literal_pathspecs, move |started, result| {
             AsyncGitEvent::CommitOp {
                 label,
+                cmd_summary,
                 ok_notice,
                 started,
                 result,

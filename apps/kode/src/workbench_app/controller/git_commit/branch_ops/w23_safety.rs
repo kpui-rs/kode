@@ -23,7 +23,7 @@ use super::w22_actions::{encode_branch_action, open_new_branch_from_here};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::WorkbenchState;
 
-/// High-bit tag namespace multiplexed onto `extra_w9.branch_toggle_menu` (`0x10..=0x1D`).
+/// High-bit tag namespace multiplexed onto `extra_w9.branch_toggle_menu` (`0x10..=0x1E`).
 pub(crate) const ACTION_W23_LOG_TAB: u64 = 0x10 << 56;
 pub(crate) const ACTION_W23_CONSOLE_TAB: u64 = 0x11 << 56;
 pub(crate) const ACTION_W23_REFLOG_TAB: u64 = 0x12 << 56;
@@ -38,6 +38,7 @@ pub(crate) const ACTION_W23_REFLOG_SHOW_MORE: u64 = 0x1A << 56;
 pub(crate) const ACTION_W23_REFLOG_COPY_OID: u64 = 0x1B << 56;
 pub(crate) const ACTION_W23_REFLOG_FOCUS_FILTER: u64 = 0x1C << 56;
 pub(crate) const ACTION_W23_REFLOG_CLEAR_FILTER: u64 = 0x1D << 56;
+pub(crate) const ACTION_W23_REFLOG_REVEAL: u64 = 0x1E << 56;
 
 /// Page step for incremental reflog loading, matching `load_reflog`'s bounded default.
 pub(crate) const REFLOG_PAGE_STEP: usize = 50;
@@ -260,7 +261,13 @@ pub(crate) fn poll_w23_safety(state: &mut WorkbenchState) -> bool {
             W23AsyncPayload::OpActionDone {
                 notice,
                 needs_refresh,
+                console_cmd,
+                exit_code,
+                output,
             } => {
+                if let Ok(mut c) = state.controller.try_borrow_mut() {
+                    c.git_log_mut().record_git_console_now(&console_cmd, exit_code, &output);
+                }
                 state.shell.notice = Some(notice);
                 state.shell.branch_flow.w23.bump_rev();
                 refresh_after_action |= needs_refresh;
@@ -358,14 +365,16 @@ pub(crate) fn dispatch_w23_action(
         }
         ACTION_W23_REFLOG_COPY_OID => {
             if let Some(oid) = lookup_interned(state, payload) {
-                state
-                    .pending_commands
-                    .push(kpui::platform::PlatformCommand::SetClipboardText { text: oid });
-                let item = tr("git-copy-hash-label");
-                state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
-                    "git-copied-item",
-                    &[("label", kode_core::i18n::ArgValue::Str(&item))],
-                ));
+                let short = crate::workbench_app::controller::git_log::reveal::short_commit_oid(&oid).to_owned();
+                state.pending_commands.push(kpui::platform::PlatformCommand::SetClipboardText { text: oid });
+                let notice = crate::workbench_app::i18n::tr_args("git-blame-copied-hash", &[("short", kode_core::i18n::ArgValue::Str(&short))]);
+                state.shell.notifications.push_bridged_notice(crate::workbench_app::services::notifications::ToastSeverity::Success, &notice, "Git", crate::workbench_app::messages::feedback::current_epoch_ms());
+                state.shell.notice = Some(notice);
+            }
+        }
+        ACTION_W23_REFLOG_REVEAL => {
+            if let Some(oid) = lookup_interned(state, payload) {
+                crate::workbench_app::controller::git_log::reveal::reveal_reflog_commit_in_git_log(state, &oid);
             }
         }
         ACTION_W23_REFLOG_FOCUS_FILTER => {

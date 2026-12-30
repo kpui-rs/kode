@@ -224,13 +224,16 @@ impl KodeWorkbench {
             .map_err(|err| err.to_string())?
             .output()
             .map_err(|err| err.to_string())?;
+            let cmd_summary = format!("git restore --worktree -- {normalized}");
             if !output.status.success() {
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                self.git_log.record_git_console_now(&cmd_summary, output.status.code().or(Some(1)), &stderr);
                 return Err(tr_args(
                     "git-notice-restore-label",
                     &[("path", ArgValue::Str(&format!("{normalized}: {stderr}")))],
                 ));
             }
+            self.git_log.record_git_console_now(&cmd_summary, Some(0), "");
             let _ = self.reload_open_buffers_after_checkout();
             self.refresh_git_state();
         }

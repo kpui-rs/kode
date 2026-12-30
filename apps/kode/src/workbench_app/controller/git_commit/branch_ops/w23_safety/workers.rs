@@ -31,6 +31,9 @@ pub(super) enum W23AsyncPayload {
     OpActionDone {
         notice: String,
         needs_refresh: bool,
+        console_cmd: String,
+        exit_code: Option<i32>,
+        output: String,
     },
 }
 
@@ -145,6 +148,11 @@ pub(super) fn spawn_op_action(state: &mut WorkbenchState, kind: OpActionKind) {
         .try_borrow()
         .ok()
         .and_then(|c| c.wake.clone());
+    let op_cmd = match kind {
+        OpActionKind::Continue => "git op --continue",
+        OpActionKind::Skip => "git op --skip",
+        OpActionKind::Abort => "git op --abort",
+    };
     let _ = std::thread::Builder::new()
         .name("kode-git-op-action".to_owned())
         .spawn(move || {
@@ -155,13 +163,20 @@ pub(super) fn spawn_op_action(state: &mut WorkbenchState, kind: OpActionKind) {
                     OpActionKind::Skip => skip_active_op(&repo).map_err(|e| e.to_string()),
                     OpActionKind::Abort => abort_active_op(&repo).map_err(|e| e.to_string()),
                 });
-            let notice = match res {
-                Ok(_) => tr_args("git-w23-op-done", &[("op", ArgValue::Str(&op_label))]),
-                Err(err) => err,
+            let (notice, exit_code, output) = match res {
+                Ok(out) => (
+                    tr_args("git-w23-op-done", &[("op", ArgValue::Str(&op_label))]),
+                    Some(0),
+                    out,
+                ),
+                Err(err) => (err.clone(), Some(1), err),
             };
             push_payload(W23AsyncPayload::OpActionDone {
                 notice,
                 needs_refresh: true,
+                console_cmd: op_cmd.to_owned(),
+                exit_code,
+                output,
             });
             if let Some(handle) = wake.as_ref() {
                 handle.notify();
@@ -185,16 +200,24 @@ pub(super) fn spawn_mark_resolved(state: &mut WorkbenchState, root: PathBuf, rel
                     let stamp = FileContentStamp::capture(&abs).ok();
                     mark_conflict_resolved(&repo, &rel_path, stamp).map_err(|e| e.to_string())
                 });
-            let notice = match res {
-                Ok(()) => tr_args(
-                    "git-w23-marked-resolved",
-                    &[("path", ArgValue::Str(&rel_path))],
+            let (notice, exit_code, output) = match res {
+                Ok(()) => (
+                    tr_args(
+                        "git-w23-marked-resolved",
+                        &[("path", ArgValue::Str(&rel_path))],
+                    ),
+                    Some(0),
+                    String::new(),
                 ),
-                Err(err) => err,
+                Err(err) => (err.clone(), Some(1), err),
             };
+            let console_cmd = format!("git add -- {rel_path}");
             push_payload(W23AsyncPayload::OpActionDone {
                 notice,
                 needs_refresh: true,
+                console_cmd,
+                exit_code,
+                output,
             });
             if let Some(handle) = wake.as_ref() {
                 handle.notify();
@@ -216,16 +239,24 @@ pub(super) fn spawn_reflog_checkout(state: &mut WorkbenchState, root: PathBuf, t
         .name("kode-git-reflog-co".to_owned())
         .spawn(move || {
             let res = super::super::w22_exec::execute_checkout_ref(&root, &target);
-            let notice = match res {
-                Ok(()) => tr_args(
-                    "git-w23-reflog-checkout-done",
-                    &[("target", ArgValue::Str(&target))],
+            let (notice, exit_code, output) = match res {
+                Ok(()) => (
+                    tr_args(
+                        "git-w23-reflog-checkout-done",
+                        &[("target", ArgValue::Str(&target))],
+                    ),
+                    Some(0),
+                    String::new(),
                 ),
-                Err(err) => err,
+                Err(err) => (err.clone(), Some(1), err),
             };
+            let short: String = target.chars().take(7).collect();
             push_payload(W23AsyncPayload::OpActionDone {
                 notice,
                 needs_refresh: true,
+                console_cmd: format!("git checkout {short}"),
+                exit_code,
+                output,
             });
             if let Some(handle) = wake.as_ref() {
                 handle.notify();

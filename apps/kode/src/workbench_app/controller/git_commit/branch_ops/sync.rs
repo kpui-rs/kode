@@ -128,6 +128,7 @@ pub(crate) fn resume_checkout_after_commit(state: &mut WorkbenchState) -> bool {
 )]
 fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord) {
     let result = record.result.clone();
+    let op_target = record.target.clone();
     state.shell.branch_flow.last_op = Some(record);
     match result {
         BranchOpResult::ListRefreshed { branch_count: _ } => {}
@@ -140,6 +141,7 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             state.shell.branch_flow.clear_prompt_and_error();
             reset_new_branch_form(state);
             let base = tr_args("git-branch-switched", &[("name", ArgValue::Str(&name))]);
+            log_branch_console(state, &format!("git checkout {name}"), Some(0), "");
             state.shell.notice = Some(with_tracking_suffix(base, upstream.as_deref()));
             remember_recent_branch(state, &full_ref);
             note_branch_transition(state, &name);
@@ -179,8 +181,10 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             reset_new_branch_form(state);
             let mut base = tr_args("git-branch-switched", &[("name", ArgValue::Str(&name))]);
             if stash_saved {
+                log_branch_console(state, "git stash push", Some(0), "saved");
                 base = format!("{base}; {}", tr("git-stash-saved"));
             }
+            log_branch_console(state, &format!("git checkout {name}"), Some(0), "");
             state.shell.notice = Some(with_tracking_suffix(base, upstream.as_deref()));
             remember_recent_branch(state, &target);
             note_branch_transition(state, &name);
@@ -203,6 +207,8 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             } else {
                 tr_args("git-branch-created", &[("name", ArgValue::Str(&name))])
             };
+            let cmd = if checked_out { format!("git checkout -b {name}") } else { format!("git branch {name}") };
+            log_branch_console(state, &cmd, Some(0), "");
             state.shell.notice = Some(with_tracking_suffix(base, upstream.as_deref()));
             if checked_out {
                 remember_recent_branch(state, &full_ref);
@@ -224,6 +230,7 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
         }
         BranchOpResult::Fetched { output } => {
             state.shell.branch_flow.error = None;
+            log_branch_console(state, "git fetch --prune", Some(0), &output);
             let base = tr("git-fetch-done");
             state.shell.notice = Some(match output.lines().next() {
                 Some(line) if !line.trim().is_empty() => {
@@ -236,6 +243,7 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
         BranchOpResult::UpdatedUpToDate => {
             state.shell.update_prompt = None;
             state.shell.branch_flow.error = None;
+            log_branch_console(state, "git pull --ff-only", Some(0), "Already up to date");
             state.shell.notice = Some(tr("git-update-up-to-date"));
             sync_remote_ref_change(state);
         }
@@ -243,6 +251,7 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             state.shell.update_prompt = None;
             state.shell.branch_flow.error = None;
             let short = to.as_str().get(..7).unwrap_or(to.as_str());
+            log_branch_console(state, "git pull --ff-only", Some(0), &format!("Fast-forward {short}"));
             state.shell.notice = Some(tr_args("git-update-ff", &[("short", ArgValue::Str(short))]));
             sync_worktree_change(state);
         }
@@ -252,6 +261,7 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             detail,
         } => {
             let message = format!("ahead {ahead}, behind {behind}; {detail}");
+            log_branch_console(state, "git pull --ff-only", Some(1), &message);
             state.shell.update_prompt = Some(UpdatePromptState {
                 title: "git-update-diverged-title",
                 message: message.clone(),
@@ -283,7 +293,7 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
         }
         BranchOpResult::Pushed {
             oid,
-            remote: _,
+            remote,
             branch,
             set_upstream,
             upstream_configured,
@@ -294,6 +304,7 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             state.shell.branch_flow.error = None;
             state.shell.pending_push_retry = None;
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
+            log_branch_console(state, &format!("git push {remote} {branch}"), Some(0), short);
             let mut notice = tr_args(
                 "git-pushed-ref",
                 &[
@@ -309,11 +320,12 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
         }
         BranchOpResult::PushRejected {
             oid: _,
-            remote: _,
-            branch: _,
+            remote,
+            branch,
             reason,
             retry,
         } => {
+            log_branch_console(state, &format!("git push {remote} {branch}"), Some(1), &reason);
             let message = tr_args("git-push-rejected", &[("reason", ArgValue::Str(&reason))]);
             let notice = tr_args(
                 "git-push-rejected-no-force",
@@ -327,11 +339,12 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
         }
         BranchOpResult::PushFailed {
             oid: _,
-            remote: _,
-            branch: _,
+            remote,
+            branch,
             reason,
             retry,
         } => {
+            log_branch_console(state, &format!("git push {remote} {branch}"), Some(1), &reason);
             let message = tr_args("git-push-failed", &[("reason", ArgValue::Str(&reason))]);
             state.shell.branch_flow.error = Some(BranchFlowErrorUi {
                 message: message.clone(),
@@ -344,6 +357,7 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             message,
             retry,
         } => {
+            log_branch_console(state, &format!("git {} {op_target}", kind.label()), Some(1), &message);
             state.shell.branch_flow.prompt = None;
             record_error(state, message, retry);
             if !matches!(kind, BranchOpKind::Push | BranchOpKind::PushPreview)
@@ -357,6 +371,13 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             state.shell.branch_flow.error = None;
             state.shell.notice = Some(tr("git-commit-cancel"));
         }
+    }
+}
+
+/// Records a completed branch, fetch, pull, or push mutation in `Git -> Console`.
+fn log_branch_console(state: &WorkbenchState, cmd: &str, exit_code: Option<i32>, output: &str) {
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        controller.git_log_mut().record_git_console_now(cmd, exit_code, output);
     }
 }
 

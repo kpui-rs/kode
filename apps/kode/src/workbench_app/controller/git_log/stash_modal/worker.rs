@@ -65,7 +65,7 @@ pub(super) enum StashOpOutcome {
 #[derive(Debug)]
 pub(in crate::workbench_app::controller::git_log) struct StashOpPayload {
     pub(super) repo_root: PathBuf,
-    pub(super) console_label: &'static str,
+    pub(super) console_label: String,
     pub(super) started: Instant,
     pub(super) outcome: StashOpOutcome,
     pub(super) refreshed_entries: Option<Vec<StashEntry>>,
@@ -74,6 +74,7 @@ pub(in crate::workbench_app::controller::git_log) struct StashOpPayload {
 struct ClassifiedOutcome {
     exit_code: Option<i32>,
     stderr: String,
+    console_output: String,
     notice: String,
     reload_buffers: bool,
     refresh_panel: bool,
@@ -88,6 +89,7 @@ impl GitLogController {
     ) -> Result<(), String> {
         let tx = self.async_git.tx.clone();
         let wake = self.async_git.wake.clone();
+        let cmd_summary = format_stash_summary(&kind, console_label);
         self.async_git.active_jobs = self.async_git.active_jobs.saturating_add(1);
         let spawn = std::thread::Builder::new()
             .name("kode-git-stash".to_owned())
@@ -99,7 +101,7 @@ impl GitLogController {
                     wake.as_ref(),
                     AsyncGitEvent::StashOp(Box::new(StashOpPayload {
                         repo_root,
-                        console_label,
+                        console_label: cmd_summary,
                         started,
                         outcome,
                         refreshed_entries,
@@ -119,11 +121,11 @@ impl GitLogController {
         payload: StashOpPayload,
     ) -> AsyncGitPollResult {
         let classified = classify_stash_outcome(payload.outcome);
-        self.record_console(
-            payload.console_label,
+        self.record_git_console(
+            &payload.console_label,
             payload.started,
             classified.exit_code,
-            &classified.stderr,
+            &classified.console_output,
         );
         self.last_error = (classified.exit_code != Some(0)).then(|| classified.notice.clone());
         self.refresh_open_unstash_list(&payload.repo_root, payload.refreshed_entries, &classified);
@@ -171,10 +173,12 @@ fn classify_stash_outcome(outcome: StashOpOutcome) -> ClassifiedOutcome {
             no_changes,
         } => {
             if no_changes {
+                let notice = tr("git-stash-no-changes");
                 ClassifiedOutcome {
                     exit_code: Some(0),
                     stderr: String::new(),
-                    notice: tr("git-stash-no-changes"),
+                    console_output: notice.clone(),
+                    notice,
                     reload_buffers: false,
                     refresh_panel: false,
                 }
@@ -190,6 +194,7 @@ fn classify_stash_outcome(outcome: StashOpOutcome) -> ClassifiedOutcome {
                 ClassifiedOutcome {
                     exit_code: Some(0),
                     stderr: String::new(),
+                    console_output: notice.clone(),
                     notice,
                     reload_buffers: true,
                     refresh_panel: true,
@@ -201,25 +206,34 @@ fn classify_stash_outcome(outcome: StashOpOutcome) -> ClassifiedOutcome {
             outcome,
             popped,
         } => classify_apply_outcome(&selector, outcome, popped),
-        StashOpOutcome::Dropped { selector } => ClassifiedOutcome {
-            exit_code: Some(0),
-            stderr: String::new(),
-            notice: tr_args(
+        StashOpOutcome::Dropped { selector } => {
+            let notice = tr_args(
                 "git-stash-dropped-sel",
                 &[("selector", ArgValue::Str(&selector))],
-            ),
-            reload_buffers: false,
-            refresh_panel: true,
-        },
-        StashOpOutcome::Empty => ClassifiedOutcome {
-            exit_code: Some(0),
-            stderr: String::new(),
-            notice: tr("git-stash-empty"),
-            reload_buffers: false,
-            refresh_panel: false,
-        },
+            );
+            ClassifiedOutcome {
+                exit_code: Some(0),
+                stderr: String::new(),
+                console_output: notice.clone(),
+                notice,
+                reload_buffers: false,
+                refresh_panel: true,
+            }
+        }
+        StashOpOutcome::Empty => {
+            let notice = tr("git-stash-empty");
+            ClassifiedOutcome {
+                exit_code: Some(0),
+                stderr: String::new(),
+                console_output: notice.clone(),
+                notice,
+                reload_buffers: false,
+                refresh_panel: false,
+            }
+        }
         StashOpOutcome::Failed { label, err } => ClassifiedOutcome {
             exit_code: Some(1),
+            console_output: err.clone(),
             stderr: err,
             notice: label,
             reload_buffers: false,
@@ -240,10 +254,12 @@ fn classify_apply_outcome(
             } else {
                 "git-stash-applied-sel"
             };
+            let notice = tr_args(key, &[("selector", ArgValue::Str(selector))]);
             ClassifiedOutcome {
                 exit_code: Some(0),
                 stderr: String::new(),
-                notice: tr_args(key, &[("selector", ArgValue::Str(selector))]),
+                console_output: notice.clone(),
+                notice,
                 reload_buffers: true,
                 refresh_panel: true,
             }
@@ -253,6 +269,7 @@ fn classify_apply_outcome(
             let msg = tr_args("git-stash-blocked", &[("paths", ArgValue::Str(&paths))]);
             ClassifiedOutcome {
                 exit_code: Some(1),
+                console_output: msg.clone(),
                 stderr: msg.clone(),
                 notice: msg,
                 reload_buffers: false,
@@ -264,6 +281,7 @@ fn classify_apply_outcome(
             let msg = tr_args("git-stash-conflict", &[("paths", ArgValue::Str(&paths))]);
             ClassifiedOutcome {
                 exit_code: Some(1),
+                console_output: msg.clone(),
                 stderr: msg.clone(),
                 notice: msg,
                 reload_buffers: true,
@@ -350,4 +368,42 @@ fn failed_stash(key: &str, selector: Option<&str>, err: GitError) -> StashOpOutc
         None => tr_args(key, &[("err", ArgValue::Str(&text))]),
     };
     StashOpOutcome::Failed { label, err: text }
+}
+
+fn format_stash_summary(kind: &StashOpKind, fallback: &str) -> String {
+    let mut args = vec!["stash".to_owned()];
+    match kind {
+        StashOpKind::Push {
+            message,
+            include_untracked,
+        } => {
+            args.push("push".to_owned());
+            if *include_untracked {
+                args.push("-u".to_owned());
+            }
+            if !message.trim().is_empty() {
+                args.push("-m".to_owned());
+                args.push(message.trim().to_owned());
+            }
+        }
+        StashOpKind::Apply { selector, .. } => {
+            args.push("apply".to_owned());
+            args.push(selector.clone());
+        }
+        StashOpKind::Pop { selector, .. } => {
+            args.push("pop".to_owned());
+            args.push(selector.clone());
+        }
+        StashOpKind::PopLatest => args.push("pop".to_owned()),
+        StashOpKind::Drop { selector, .. } => {
+            args.push("drop".to_owned());
+            args.push(selector.clone());
+        }
+    }
+    let summary = super::super::console_log::format_git_command_summary(&args);
+    if summary == "git" {
+        fallback.to_owned()
+    } else {
+        summary
+    }
 }
