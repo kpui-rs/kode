@@ -239,26 +239,29 @@ pub(super) fn emit_replace_rows(
             actions.focus_replace,
         );
         let replace_allowed = modal.can_replace_all(matched_hits);
+        let show_bar_buttons = actions.replace_current.is_some() || actions.replace_all.is_some();
         writer.container(
             node.child(45),
             context.styles.shell.frame.fit_row,
             |writer| {
-                emit_optional_text_button(
-                    writer,
-                    context,
-                    node.child(46),
-                    &tr("search-replace-one"),
-                    false,
-                    actions.replace_current,
-                );
-                emit_optional_text_button(
-                    writer,
-                    context,
-                    node.child(47),
-                    &tr("search-replace-all"),
-                    replace_allowed,
-                    replace_allowed.then_some(actions.replace_all).flatten(),
-                );
+                if show_bar_buttons {
+                    emit_replace_action_button(
+                        writer,
+                        context,
+                        node.child(46),
+                        &tr("search-replace-one"),
+                        false,
+                        replace_allowed.then_some(actions.replace_current).flatten(),
+                    );
+                    emit_replace_action_button(
+                        writer,
+                        context,
+                        node.child(47),
+                        &tr("search-replace-all"),
+                        replace_allowed,
+                        replace_allowed.then_some(actions.replace_all).flatten(),
+                    );
+                }
             },
         );
         if let Some((files, hits)) = replace.confirm_pending {
@@ -415,6 +418,24 @@ fn emit_input_row(
     } else {
         writer.text_styled(node.child(1), context.styles.text.body, display_val);
     }
+    writer.end();
+}
+
+/// Emits a Replace action pill button, rendered dimmed without a click binding when `None`.
+fn emit_replace_action_button(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    primary: bool,
+    action: Option<BoundAction>,
+) {
+    if let Some(bound) = action {
+        emit_optional_text_button(writer, context, node, label, primary, Some(bound));
+        return;
+    }
+    writer.begin_container(node, context.styles.shell.controls.button_for(label, false));
+    writer.text_styled(node.child(1), context.styles.text.dim, label);
     writer.end();
 }
 

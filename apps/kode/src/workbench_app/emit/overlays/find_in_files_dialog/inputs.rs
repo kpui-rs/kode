@@ -157,6 +157,15 @@ pub(super) fn emit_query_bar(
         writer.text_styled(node.child(61), context.styles.text.error, err);
         writer.end();
     }
+    if let Some(hint) = crate::workbench_app::emit::project::search::scope::empty_active_scope_hint(
+        modal.scope,
+        Some(context.view.active_path.as_str()),
+    ) {
+        writer.begin_container(node.child(62), context.styles.shell.dock.header);
+        apply_fixed_h(writer, 22.0);
+        writer.text_styled(node.child(63), context.styles.text.warn, &hint);
+        writer.end();
+    }
 }
 
 /// Emits Include/Exclude glob filter inputs and the built-in Replace input when `replace_mode` is active.
@@ -312,32 +321,46 @@ pub(super) fn emit_measured_btn(
     writer.end();
 }
 
-/// Emits the primary `Replace All` footer button with a measured width override.
-pub(super) fn emit_footer_replace_button(
+/// Emits compact footer `Replace` (selected match) and `Replace All` buttons side by side.
+#[allow(clippy::too_many_arguments, reason = "Flat footer emitter passes borrowed state and keys")]
+pub(super) fn emit_footer_replace_buttons(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    node: NodeKey,
+    replace_one_node: NodeKey,
+    gap_node: NodeKey,
+    replace_all_node: NodeKey,
     can_replace: bool,
+    replace_current: Option<BoundAction>,
     replace_all: Option<BoundAction>,
 ) {
     let controls = &context.styles.shell.controls;
-    if can_replace && let Some(act) = replace_all {
-        emit_measured_btn(
-            writer,
-            node,
-            controls,
-            "common-find-replace-all",
-            context.styles.text.white,
-            act,
-            true,
-        );
-    } else {
-        let label = crate::workbench_app::i18n::tr("common-find-replace-all");
-        writer.begin_container(node, controls.button_for(&label, false));
-        apply_fixed_w(writer, measured_pill_width(&label, 42.0, 72.0));
-        writer.text_styled(node.child(1), context.styles.text.dim, &label);
-        writer.end();
+    let one_label = crate::workbench_app::i18n::tr("search-replace-one");
+    let one_enabled = can_replace && replace_current.is_some();
+    writer.begin_container(replace_one_node, controls.button_for(&one_label, false));
+    apply_fixed_w(writer, measured_pill_width(&one_label, 28.0, 62.0));
+    if one_enabled && let Some(act) = replace_current {
+        writer.on_click(act);
+        writer.a11y(SemanticRole::Button, &one_label);
     }
+    let one_fg = if one_enabled { context.styles.text.body } else { context.styles.text.dim };
+    writer.text_styled(replace_one_node.child(1), one_fg, &one_label);
+    writer.end();
+
+    writer.begin_container(gap_node, context.styles.shell.frame.fit_row);
+    apply_fixed_w(writer, 0.0);
+    writer.end();
+
+    let all_label = crate::workbench_app::i18n::tr("common-find-replace-all");
+    let all_enabled = can_replace && replace_all.is_some();
+    writer.begin_container(replace_all_node, controls.button_for(&all_label, all_enabled));
+    apply_fixed_w(writer, measured_pill_width(&all_label, 30.0, 72.0));
+    if all_enabled && let Some(act) = replace_all {
+        writer.on_click(act);
+        writer.a11y(SemanticRole::Button, &all_label);
+    }
+    let all_fg = if all_enabled { context.styles.text.white } else { context.styles.text.dim };
+    writer.text_styled(replace_all_node.child(1), all_fg, &all_label);
+    writer.end();
 }
 
 #[cfg(test)]

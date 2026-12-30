@@ -3,7 +3,9 @@
 
 //! Controller-backed global Search panel with grouped collapsible hits, `GlobFilter`, and Replace UI.
 
+pub(crate) mod scope;
 pub(crate) mod styles;
+mod snippet;
 mod toolbar;
 pub(crate) mod tree;
 
@@ -13,6 +15,8 @@ mod d4_tests;
 mod dd13_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod w24_tests;
 
 use std::collections::BTreeMap;
 
@@ -86,7 +90,12 @@ pub(crate) fn emit_with_state(
     let (rows, _summaries, stats) =
         build_grouped_rows(&visible_hits, &filter, &state.view_state.tree);
     let node: NodeKey = key("kode/search");
-    let header_overhead = compute_header_overhead_px(state.view_state);
+    let scope_hint = scope::empty_active_scope_hint(
+        state.view_state.modal.scope,
+        Some(context.view.active_path.as_str()),
+    );
+    let header_overhead =
+        compute_header_overhead_px(state.view_state) + if scope_hint.is_some() { 20.0 } else { 0.0 };
 
     writer.container(node, context.styles.shell.dock.body, |writer| {
         emit_query_row(
@@ -102,6 +111,9 @@ pub(crate) fn emit_with_state(
             && let Some(error) = state.view_state.modal.regex_error.as_deref()
         {
             writer.text_styled(node.child(59), context.styles.text.error, error);
+        }
+        if let Some(hint) = scope_hint.as_deref() {
+            writer.text_styled(node.child(57), context.styles.text.warn, hint);
         }
         if !state.view_state.filters.exclude_spec.trim().is_empty() {
             let note = format!(

@@ -56,3 +56,7 @@ search-label-exclude = Exclude:
 search-label-replace = Replace:
 search-replace-regex-hint = Replacement ($1, $2 supported in regex mode)
 search-query-a11y = Find in Files query
+
+# Wave 24 Search
+search-scope-no-active-file = No active file for this scope
+search-replace-hit-a11y = Replace match

@@ -29,6 +29,26 @@ use super::KodeWorkbench;
 
 const HASH_CHUNK_BYTES: u64 = 64 * 1024;
 
+impl KodeWorkbench {
+    /// Synchronizes `modal.scope` (`FindModalScope`) into `scope.kind` (`SearchScopeKind`) using
+    /// the controller's live active file path before previewing or executing replace operations.
+    #[allow(
+        dead_code,
+        reason = "Controller entry point alongside input/search_modal sync"
+    )]
+    pub(crate) fn sync_replace_scope_kind(
+        &self,
+        view_state: &mut crate::search_panel::view_state::SearchPanelViewState,
+    ) -> kode_core::search::SearchScopeKind {
+        let active_rel = self.active_relative_path();
+        let active_opt = (!active_rel.is_empty()).then_some(active_rel.as_str());
+        crate::workbench_app::emit::project::search::scope::sync_modal_scope_to_kind(
+            view_state,
+            active_opt,
+        )
+    }
+}
+
 /// Computes a streaming 64-bit FNV-1a digest over a `TextBuffer` without duplicating the whole file.
 pub(crate) fn buffer_content_hash(buffer: &TextBuffer) -> Result<u64, String> {
     let total = buffer.len();

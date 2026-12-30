@@ -25,7 +25,7 @@ mod preview;
 mod results;
 
 use self::inputs::{
-    apply_fixed_h, emit_filter_and_replace_bars, emit_footer_replace_button, emit_measured_btn,
+    apply_fixed_h, emit_filter_and_replace_bars, emit_footer_replace_buttons, emit_measured_btn,
     emit_query_bar, emit_scope_pills,
 };
 use self::preview::emit_preview_pane;
@@ -102,6 +102,7 @@ pub(crate) struct FindDialogActions {
     pub(crate) dismiss: Option<BoundAction>,
     pub(crate) open_in_dock: Option<BoundAction>,
     pub(crate) open_in_editor_tab: Option<BoundAction>,
+    pub(crate) replace_current: Option<BoundAction>,
     pub(crate) replace_all: Option<BoundAction>,
     pub(crate) focus_include: Option<BoundAction>,
     pub(crate) focus_exclude: Option<BoundAction>,
@@ -158,26 +159,8 @@ pub(crate) fn emit_overlay_scrim(writer: &mut SlotWriter, context: &RenderContex
     writer.on_click(noop);
     let _ = kpui::kit::Anchored::apply_box(writer, x, y, card_w, card_h);
 
-    let projected_hits: Vec<SearchHit> = context
-        .view
-        .search
-        .hits
-        .iter()
-        .map(|h| SearchHit {
-            path: h.path.clone(),
-            line: h.line,
-            column: h.column,
-            matched_text: h.matched_text.clone(),
-            snippet: std::sync::Arc::clone(&h.snippet),
-            snippet_match_bytes: h.snippet_match_bytes.clone(),
-        })
-        .collect();
+    let (projected_hits, clamped_sel, replace_current) = collect_visible_modal_hits(context);
     let modal = &context.shell.w6.search_view.modal;
-    let clamped_sel = if projected_hits.is_empty() {
-        0
-    } else {
-        modal.selected_index.min(projected_hits.len() - 1)
-    };
     let dialog_state = FindInFilesDialogState {
         open: true,
         replace_mode: context.shell.w6.find_in_files_replace,
@@ -195,6 +178,7 @@ pub(crate) fn emit_overlay_scrim(writer: &mut SlotWriter, context: &RenderContex
         dismiss: Some(dismiss),
         open_in_dock: Some(command_action(context, Command::FocusSearch)),
         open_in_editor_tab: Some(command_action(context, Command::SearchOpenInEditorTab)),
+        replace_current,
         replace_all: Some(command_action(context, Command::SearchReplaceAll)),
         focus_include: Some(command_action(context, Command::SearchFocusInclude)),
         focus_exclude: Some(command_action(context, Command::SearchFocusExclude)),
@@ -210,6 +194,49 @@ pub(crate) fn emit_overlay_scrim(writer: &mut SlotWriter, context: &RenderContex
     emit(writer, context, &dialog_state, actions);
     writer.end();
     writer.end();
+}
+
+/// Filters dismissed hits, clamps the selected row, and binds single-match Replace.
+fn collect_visible_modal_hits(
+    context: &RenderContext<'_>,
+) -> (Vec<SearchHit>, usize, Option<BoundAction>) {
+    let projected_hits: Vec<SearchHit> = context
+        .view
+        .search
+        .hits
+        .iter()
+        .filter(|h| {
+            !context
+                .shell
+                .w6
+                .search_view
+                .is_hit_dismissed(&h.path, h.line, h.column)
+        })
+        .map(|h| SearchHit {
+            path: h.path.clone(),
+            line: h.line,
+            column: h.column,
+            matched_text: h.matched_text.clone(),
+            snippet: std::sync::Arc::clone(&h.snippet),
+            snippet_match_bytes: h.snippet_match_bytes.clone(),
+        })
+        .collect();
+    let clamped_sel = if projected_hits.is_empty() {
+        0
+    } else {
+        context
+            .shell
+            .w6
+            .search_view
+            .modal
+            .selected_index
+            .min(projected_hits.len() - 1)
+    };
+    let replace_current = projected_hits.get(clamped_sel).map(|hit| {
+        let loc_id = context.intern_location(&hit.path, hit.line, hit.column);
+        context.routes.search_replace_current.bind(loc_id)
+    });
+    (projected_hits, clamped_sel, replace_current)
 }
 
 /// Emits the IDEA-style floating `Find in Files` dialog using strictly in-memory precomputed snippets.
@@ -231,10 +258,16 @@ pub(crate) fn emit(
     let show_filters = state.view_state.modal.show_filters
         || !state.view_state.filters.include_spec.is_empty()
         || !state.view_state.filters.exclude_spec.is_empty();
+    let has_scope_hint = crate::workbench_app::emit::project::search::scope::empty_active_scope_hint(
+        state.view_state.modal.scope,
+        Some(context.view.active_path.as_str()),
+    )
+    .is_some();
     let overhead = 123.0
         + if show_filters { 32.0 } else { 0.0 }
         + if state.replace_mode { 34.0 } else { 0.0 }
-        + if state.regex_error.is_some() { 22.0 } else { 0.0 };
+        + if state.regex_error.is_some() { 22.0 } else { 0.0 }
+        + if has_scope_hint { 22.0 } else { 0.0 };
     let body_h = (geom.height - overhead).max(160.0);
     let results_h = (body_h * RESULTS_SPLIT_RATIO).floor();
     let preview_h = (body_h - results_h).max(60.0);
@@ -349,7 +382,16 @@ fn emit_dialog_footer(
             if need_gap {
                 emit_gap(fw, node.child(43));
             }
-            emit_footer_replace_button(fw, context, node.child(36), can_replace, actions.replace_all);
+            emit_footer_replace_buttons(
+                fw,
+                context,
+                node.child(35),
+                node.child(45),
+                node.child(36),
+                can_replace,
+                actions.replace_current,
+                actions.replace_all,
+            );
             need_gap = true;
         }
         if let Some(act) = actions.dismiss {
