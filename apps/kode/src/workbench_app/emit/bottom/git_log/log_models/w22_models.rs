@@ -143,3 +143,17 @@ pub(crate) fn format_epoch_date_utc(epoch_secs: i64) -> String {
     }
     format!("{year:04}-{month:02}-{day:02}")
 }
+
+/// Formats a Unix UTC timestamp (seconds) as an ISO-8601 UTC string (`YYYY-MM-DDTHH:MM:SSZ`).
+///
+/// Used by Git Log date presets so relative ranges such as `Last 24 hours` filter accurately
+/// against commit timestamps rather than truncating to midnight.
+pub(crate) fn format_epoch_iso_utc(epoch_secs: i64) -> String {
+    const SECS_PER_DAY: i64 = 86_400;
+    let date = format_epoch_date_utc(epoch_secs);
+    let secs_of_day = epoch_secs.rem_euclid(SECS_PER_DAY);
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+    format!("{date}T{hour:02}:{minute:02}:{second:02}Z")
+}

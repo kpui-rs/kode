@@ -62,6 +62,10 @@ impl GitLogController {
         }
         self.w9.virtual_uncommitted = None;
         self.w9.virtual_row_selected = false;
+        self.w9.active_dropdown = super::super::filters::GitLogFilterDropdown::None;
+        self.w9.active_date_preset = super::super::filters::DatePreset::All;
+        self.w9.known_authors.clear();
+        self.w9.known_paths.clear();
         self.w9.commit_menu = None;
         self.w9.destructive_guard = None;
         self.w9.reset_modal = None;
@@ -93,6 +97,10 @@ impl GitLogController {
         self.e4.selected_repo_section = None;
         self.w9.virtual_uncommitted = None;
         self.w9.virtual_row_selected = false;
+        self.w9.active_dropdown = super::super::filters::GitLogFilterDropdown::None;
+        self.w9.active_date_preset = super::super::filters::DatePreset::All;
+        self.w9.known_authors.clear();
+        self.w9.known_paths.clear();
         self.w9.commit_menu = None;
         self.w9.reset_modal = None;
         self.w9.reword_prompt = None;
@@ -370,6 +378,7 @@ impl GitLogController {
         preset: super::super::filters::DatePreset,
     ) {
         self.w9.active_dropdown = super::super::filters::GitLogFilterDropdown::None;
+        self.w9.active_date_preset = preset;
         let mut filter = self.paginator.filter().clone();
         filter.date_from = preset.to_date_from(super::super::filters::current_epoch_secs());
         filter.date_to = None;
@@ -423,6 +432,7 @@ impl GitLogController {
         self.selected_details = payload.selected_details;
         self.last_error = None;
         self.sync_w9_snapshot();
+        self.record_seen_candidates();
         self.sync_head_meta_from_commits();
         self.spawn_head_metadata_refresh();
         self.spawn_merged_refs_refresh();
@@ -448,6 +458,7 @@ impl GitLogController {
                 self.w9.virtual_row_selected = false;
                 self.selected_handle = Some(payload.handle);
                 self.selected_details = Some(details);
+                self.record_seen_candidates();
                 self.collapsed_dirs.clear();
                 self.details_scroll_offset = 0;
                 self.record_console("git show --no-patch", payload.started, Some(0), "");

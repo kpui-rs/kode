@@ -8,7 +8,7 @@ use kode_git::{
 };
 
 use super::context_menu::{CommitContextMenuState, DestructiveResetGuard, RepoOpBannerModel};
-use super::filters::{FilterCandidates, GitLogFilterDropdown};
+use super::filters::{DatePreset, FilterCandidates, GitLogFilterDropdown};
 use super::lane_navigation::{GitDetailsTab, LogPlacement};
 use super::virtual_row::VirtualUncommittedRow;
 
@@ -78,6 +78,7 @@ pub(crate) struct GitLogViewData {
     pub(crate) virtual_uncommitted: Option<VirtualUncommittedRow>,
     pub(crate) virtual_row_selected: bool,
     pub(crate) active_dropdown: GitLogFilterDropdown,
+    pub(crate) active_date_preset: DatePreset,
     pub(crate) active_filter_count: usize,
     pub(crate) filter_candidates: FilterCandidates,
     #[allow(
@@ -146,6 +147,7 @@ impl GitLogViewData {
             virtual_uncommitted: None,
             virtual_row_selected: false,
             active_dropdown: GitLogFilterDropdown::None,
+            active_date_preset: DatePreset::All,
             active_filter_count: 0,
             filter_candidates: FilterCandidates::default(),
             repo_op_state: RepoOpState::Normal,

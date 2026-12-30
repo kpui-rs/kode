@@ -789,3 +789,19 @@ git-w26-reflog-repo-a11y = Active reflog repository: { $repo }
 git-w26-reflog-count-filtered = ({ $count }/{ $total })
 git-w26-reflog-count-more = ({ $count }+)
 git-w26-diffstat-a11y = Diffstat: +{ $added } -{ $removed } lines
+
+# Wave 33 Git Log Filters
+git-date-24h = Last 24 hours
+git-filter-all-branches = All Branches
+git-filter-head-current = HEAD (Current)
+git-filter-all-users = All Users
+git-filter-all-paths = All Paths
+git-filter-clear-action = Clear
+git-filter-search-users = Quick filter users…
+git-filter-path-hint = Filter by path or folder…
+git-filter-popover-a11y = Git Log { $label } filter
+git-filter-section-repos = Repositories & Folders
+git-filter-section-files = Recent Paths
+git-filter-section-local = Local Branches
+git-filter-section-remote = Remote Branches
+git-filter-apply-query = Apply: { $query }

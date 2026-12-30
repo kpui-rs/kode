@@ -1,0 +1,132 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Layout, chip formatting, and single-line clipping tests for the Git Log filter bar.
+
+use super::*;
+use crate::workbench_app::emit::bottom::git_log::log_models::format_filter_chip_label;
+
+#[test]
+fn filter_bar_fits_1280px_viewport_cleanly() {
+    let list_w = 623.0;
+    for (repo, has_clear, count) in [
+        (None, false, "1 commit"),
+        (None, true, "100+ commits"),
+        (Some("repo-alpha"), false, "1 commit"),
+    ] {
+        let layout = compute_filter_bar_layout(list_w, repo, has_clear, count);
+        assert!(layout.estimated_total_w <= list_w + 0.5);
+        assert!(layout.search_w >= SEARCH_HARD_MIN_PX);
+    }
+}
+
+#[test]
+fn filter_bar_expands_on_wide_panes_and_stays_bounded_on_narrow_panes() {
+    let wide = compute_filter_bar_layout(920.0, None, false, "12 commits");
+    assert!(!wide.compact);
+    assert!(wide.estimated_total_w <= 920.0 + 0.5);
+
+    let narrow = compute_filter_bar_layout(380.0, Some("repo-alpha"), false, "1 commit");
+    assert!(narrow.compact);
+    assert_eq!(narrow.search_w, SEARCH_HARD_MIN_PX);
+}
+
+#[test]
+fn chip_labels_show_active_values_with_colon_and_preserve_compact_mode() {
+    assert_eq!(format_filter_chip_label("Date", None, false), "Date \u{25be}");
+    assert_eq!(
+        format_filter_chip_label("Date", Some("Last 7 days"), false),
+        "Date: Last 7 days \u{25be}"
+    );
+    assert_eq!(
+        format_filter_chip_label("Date", Some("Last 24 hours"), false),
+        "Date: Last 24 hours \u{25be}"
+    );
+    assert_eq!(
+        format_filter_chip_label("Date", Some("Last 30 days"), false),
+        "Date: Last 30 days \u{25be}"
+    );
+    assert_eq!(
+        format_filter_chip_label("Branch", Some("HEAD"), false),
+        "Branch: HEAD \u{25be}"
+    );
+    assert_eq!(
+        format_filter_chip_label("Date", Some("Last 7 days"), true),
+        "Date \u{25be}"
+    );
+}
+
+#[test]
+fn chip_display_value_prefers_human_date_preset_over_iso_timestamp() {
+    let preset_val = chip_display_value(
+        None,
+        None,
+        DatePreset::Last7Days,
+        Some("2026-12-23T12:00:00Z"),
+        None,
+        GitLogFilterDropdown::Date,
+    );
+    assert_eq!(preset_val, Some(DatePreset::Last7Days.label()));
+
+    let cleared_val = chip_display_value(
+        None,
+        None,
+        DatePreset::All,
+        None,
+        None,
+        GitLogFilterDropdown::Date,
+    );
+    assert_eq!(cleared_val, None);
+}
+
+#[test]
+fn filter_and_refs_search_styles_clip_and_ellipsize_single_line() {
+    use kpui::prelude::{HeadlessHost, Px, Size, Sizing, WindowId};
+    use kpui::style::{Overflow, OverflowAxes, TextOverflow};
+    use kpui::types::WhiteSpace;
+
+    let dir = std::env::temp_dir().join(format!(
+        "kode-w21-gitlog-filter-clip-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        host,
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    let table = session.runtime.style_table();
+    let expected_grow_min_zero = Sizing::Grow {
+        weight: 1.0,
+        min: Some(Px(0.0)),
+        max: None,
+    };
+    let clipped_input_count = (0..table.len())
+        .filter_map(|i| table.get(kpui::prelude::StyleId(i as u32)).ok())
+        .filter(|entry| {
+            entry.cursor() == Some(kpui::prelude::CursorIcon::Text)
+                && entry.paint().border_widths().left == Px(1.0)
+                && entry.layout().height() == Sizing::Fixed(Px(26.0))
+                && entry.layout().overflow() == OverflowAxes::all(Overflow::Clip)
+                && entry.layout().width() == expected_grow_min_zero
+        })
+        .count();
+    assert!(clipped_input_count >= 1);
+
+    let ellipsis_nowrap_count = (0..table.len())
+        .filter_map(|i| table.get(kpui::prelude::StyleId(i as u32)).ok())
+        .filter(|entry| {
+            entry.layout().overflow() == OverflowAxes::all(Overflow::Clip)
+                && entry.layout().text_overflow() == TextOverflow::Ellipsis
+                && entry.paint().white_space() == WhiteSpace::NoWrap
+                && entry.layout().width() == expected_grow_min_zero
+        })
+        .count();
+    assert!(ellipsis_nowrap_count >= 2);
+    drop(session);
+    let _ = std::fs::remove_dir_all(&dir);
+}

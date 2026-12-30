@@ -10,13 +10,10 @@ pub(super) use self::w22_overlays::{
 };
 
 use kode_core::i18n::ArgValue;
-use kpui::kit::Anchored;
-use kpui::prelude::{NodeKey, Point, Px, Rect, Route, Size, SlotWriter};
+use kpui::prelude::{NodeKey, Route, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action, spacer};
-use super::super::super::overlays::context_menu::solve_anchor_point;
-use super::log_models::{DestructiveResetGuard, GitLogFilterDropdown, RepoOpBannerModel};
-use crate::workbench_app::chrome::tokens;
+use super::log_models::{DestructiveResetGuard, RepoOpBannerModel};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 
@@ -97,151 +94,6 @@ pub(super) fn emit_repo_op_banner(
             writer.text_styled(node.child(2), context.styles.text.dim, &preview);
         }
     });
-}
-
-/// Emits the active filter dropdown menu as a floating anchored popup with dismiss scrim.
-pub(super) fn emit_filter_dropdown_popup(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    dropdown: GitLogFilterDropdown,
-    routes: GitLogW9Routes,
-) {
-    if !dropdown.is_open() {
-        return;
-    }
-    let controls = &context.styles.shell.controls;
-    let origin = context.shell.w6.last_pointer_pos.unwrap_or_else(|| {
-        Point::new(
-            Px((context.viewport.width.0 * 0.45).max(160.0)),
-            Px((context.viewport.height.0 - 260.0).max(80.0)),
-        )
-    });
-    let clamped = solve_anchor_point(
-        Rect {
-            origin,
-            size: Size::new(Px(1.0), tokens::GIT_LOG_FILTER_TRIGGER_H),
-        },
-        Size::new(tokens::GIT_LOG_POPUP_W, tokens::GIT_LOG_POPUP_H),
-        context.viewport,
-        context.shell.scale_factor,
-    );
-    writer.begin_container(node, controls.popup_scrim);
-    if let Some(route) = routes.toggle_dropdown {
-        writer.on_click(route.bind(GitLogFilterDropdown::None.raw()));
-    }
-    let menu = node.child(1);
-    writer.begin_container(menu, controls.menu);
-    apply_overlay_offset(writer, clamped);
-    writer.on_click(command_action(context, Command::Noop));
-    let label = dropdown.label();
-    let heading = tr_args("git-filter-heading", &[("label", ArgValue::Str(&label))]);
-    writer.text_styled(menu.child(1), context.styles.text.dim, &heading);
-    let clear_item = menu.child(2);
-    writer.begin_container(clear_item, controls.menu_item);
-    if let Some(route) = routes.clear_filter_dimension {
-        writer.on_click(route.bind(dropdown.raw()));
-    }
-    let clear_label = tr("git-filter-clear-dim");
-    writer.text_styled(clear_item.child(1), context.styles.text.muted, &clear_label);
-    writer.end();
-    emit_filter_dropdown_items(writer, context, menu, dropdown, routes);
-    writer.end();
-    writer.end();
-}
-
-fn emit_filter_dropdown_items(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    menu: NodeKey,
-    dropdown: GitLogFilterDropdown,
-    routes: GitLogW9Routes,
-) {
-    let data = &context.view.git_log;
-    let controls = &context.styles.shell.controls;
-    let candidates = &data.filter_candidates;
-    match dropdown {
-        GitLogFilterDropdown::Branch => emit_string_candidates(
-            writer,
-            context,
-            menu,
-            &candidates.branches,
-            data.filter.branch.as_deref(),
-            routes.select_branch_filter,
-        ),
-        GitLogFilterDropdown::Author => emit_string_candidates(
-            writer,
-            context,
-            menu,
-            &candidates.authors,
-            data.filter.author.as_deref(),
-            routes.select_author_filter,
-        ),
-        GitLogFilterDropdown::Date => {
-            for (idx, (preset, date_from)) in candidates.date_presets.iter().enumerate() {
-                let item = menu.child(10 + idx as u64);
-                let active = data.filter.date_from.as_deref() == date_from.as_deref();
-                writer.begin_container(item, controls.menu_item);
-                if let Some(route) = routes.select_date_preset {
-                    writer.on_click(route.bind(preset.raw()));
-                }
-                let fg = if active {
-                    context.styles.text.accent
-                } else {
-                    context.styles.text.body
-                };
-                let label = preset.label();
-                writer.text_styled(item.child(1), fg, &label);
-                writer.end();
-            }
-        }
-        GitLogFilterDropdown::Path => emit_string_candidates(
-            writer,
-            context,
-            menu,
-            &candidates.paths,
-            data.filter.path.as_deref(),
-            routes.select_path_filter,
-        ),
-        GitLogFilterDropdown::None => {}
-    }
-}
-
-/// Applies a checked offset override to the currently open floating overlay container.
-fn apply_overlay_offset(writer: &mut SlotWriter, point: Point<Px>) {
-    Anchored::apply_offset(writer, point.x.0, point.y.0);
-}
-
-fn emit_string_candidates(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    items: &[String],
-    selected: Option<&str>,
-    route: Option<Route<u64>>,
-) {
-    if items.is_empty() {
-        let empty = tr("git-filter-no-options");
-        writer.text_styled(node.child(9), context.styles.text.dim, &empty);
-        return;
-    }
-    let controls = &context.styles.shell.controls;
-    for (idx, value) in items.iter().take(12).enumerate() {
-        let item = node.child(10 + idx as u64);
-        let active = selected == Some(value.as_str());
-        writer.begin_container(item, controls.menu_item);
-        if let Some(bound_route) = route {
-            let id = context.intern(value);
-            writer.on_click(bound_route.bind(id));
-        }
-        let fg = if active {
-            context.styles.text.accent
-        } else {
-            context.styles.text.body
-        };
-        writer.text_styled(item.child(1), fg, value);
-        writer.end();
-    }
 }
 
 /// Emits the preflight destructive `Reset --hard` confirmation dialog as a modal scrim overlay.
