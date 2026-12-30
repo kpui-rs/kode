@@ -50,6 +50,8 @@ mod acceptance;
 mod d6_mount_regions_tests;
 #[cfg(test)]
 pub(crate) mod f1_single_editor_tests;
+#[cfg(test)]
+mod stack_size_tests;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

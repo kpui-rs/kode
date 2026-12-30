@@ -70,6 +70,10 @@ pub(crate) struct GitPanel {
     active_diff_revision: Option<DocumentRevision>,
     /// Background verified-commit job result channel (commit runs entirely off the UI thread).
     pending_commit: Option<Receiver<CommitJobOutcome>>,
+    /// Cancellation flag shared with active background Git snapshot/diff workers.
+    worker_cancel: Arc<std::sync::atomic::AtomicBool>,
+    /// Join handles retained so background Git workers terminate before CRT teardown.
+    worker_joins: Vec<std::thread::JoinHandle<()>>,
 }
 
 impl GitPanel {
@@ -129,8 +133,9 @@ impl GitPanel {
             updating: false,
             pending_diff: None,
             diff_ticket: 0,
-            active_diff_revision: None,
-            pending_commit: None,
+            active_diff_revision: None, pending_commit: None,
+            worker_cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            worker_joins: Vec::new(),
         }
     }
 

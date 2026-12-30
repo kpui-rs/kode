@@ -366,15 +366,18 @@ pub(crate) fn register_statusbar_ui_tiers(
 }
 
 /// Pre-registers syntax and gutter tiers for every built-in `MONO_FONT_PRESETS` family.
+///
+/// Boxes the outer table directly from its `Vec` allocation so Debug builds never materialize
+/// the multi-kilobyte `[EditorFontTier; 15]; 6` matrix on the main-thread stack.
 pub(crate) fn register_family_font_tiers(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     preset: crate::theme::KodeThemeId,
-) -> Result<[[super::EditorFontTier; super::EDITOR_FONT_TIER_COUNT]; 6], RegisterError> {
+) -> Result<Box<[[super::EditorFontTier; super::EDITOR_FONT_TIER_COUNT]; 6]>, RegisterError> {
     let mut by_family = Vec::with_capacity(6);
     for family in kode_core::workbench::MONO_FONT_PRESETS {
         by_family.push(register_font_tiers(setup, preset, family)?);
     }
-    by_family.try_into().map_err(|_| RegisterError::RegistryFull)
+    super::box_array(by_family)
 }
 
 /// Pre-registers syntax and gutter styles for `10..=24` px so size and family swap live.

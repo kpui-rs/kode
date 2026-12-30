@@ -104,13 +104,20 @@ impl Default for AutoLspState {
     }
 }
 
-impl Drop for AutoLspState {
-    /// Stops pending launches and parked server processes when the workbench closes.
-    fn drop(&mut self) {
+impl AutoLspState {
+    /// Cancels pending auto-start discovery and stops pooled LSP servers before exit.
+    pub(super) fn shutdown_for_exit(&mut self) {
         if let Some(pending) = &self.pending {
             pending.cancelled.store(true, Ordering::Release);
         }
         self.pool.stop_all();
+    }
+}
+
+impl Drop for AutoLspState {
+    /// Stops pending launches and parked server processes when the workbench closes.
+    fn drop(&mut self) {
+        self.shutdown_for_exit();
     }
 }
 

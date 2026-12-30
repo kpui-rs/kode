@@ -15,6 +15,18 @@ use kpui::CloseDecision;
 use super::KodeWorkbench;
 
 impl KodeWorkbench {
+    /// Deterministically cancels and joins owned background workers before process exit.
+    pub(crate) fn shutdown_for_exit(&mut self) {
+        self.stop_workspace_watcher();
+        self.w8.quick_open_index.shutdown_for_exit();
+        self.w8.sparse_indexer.cancel_all();
+        self.explorer.unmount();
+        self.editor.shutdown_for_exit();
+        self.git.shutdown_for_exit();
+        self.search.unmount();
+        self.lsp_auto.shutdown_for_exit();
+    }
+
     /// Collects all four close blocker categories without dropping buffers or terminals.
     #[allow(
         clippy::too_many_lines,

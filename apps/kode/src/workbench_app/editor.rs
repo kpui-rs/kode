@@ -203,6 +203,11 @@ impl EditorComposition {
         self.worker.set_wake_handle(wake);
     }
 
+    /// Cancels and joins the analysis worker before process exit.
+    pub(crate) fn shutdown_for_exit(&mut self) {
+        self.worker.shutdown_for_exit();
+    }
+
     /// Clears every cached projection after the final view closes.
     pub(crate) fn clear(&mut self) {
         self.worker.cancel_missing(&BTreeSet::new());

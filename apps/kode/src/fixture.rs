@@ -177,7 +177,7 @@ pub(crate) fn fixture_smoke_summary(
         .map_err(|_| "workbench controller is already borrowed".to_string())?
         .inspect_summary()
         .to_json();
-    Ok(format!(
+    let result = Ok(format!(
         "{{\"mode\":\"fixture-smoke\",\"window\":\"{}\",\"text_nodes\":{},\"quads\":{},\"viewport_px\":[{},{}],\"zero_panic\":true,\"semantic\":{}}}",
         descriptor.title(),
         text_nodes,
@@ -185,7 +185,11 @@ pub(crate) fn fixture_smoke_summary(
         frame.viewport().width.0,
         frame.viewport().height.0,
         semantic,
-    ))
+    ));
+    if let Ok(mut controller) = session.controller.try_borrow_mut() {
+        controller.shutdown_for_exit();
+    }
+    result
 }
 
 /// Runs the shared workbench application inside the platform-native KPUI host event loop.
@@ -293,6 +297,9 @@ pub(crate) fn run_native_workbench_with_launch(
             .map_err(|error| format!("native workbench event loop failed: {error}"));
         if let (Ok(controller), Ok(st)) = (session.controller.try_borrow(), session.runtime.state()) {
             controller.save_default_session(&st.0.shell, &st.0.w10);
+        }
+        if let Ok(mut controller) = session.controller.try_borrow_mut() {
+            controller.shutdown_for_exit();
         }
         loop_res
     }
