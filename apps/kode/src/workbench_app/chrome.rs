@@ -37,6 +37,9 @@ pub(crate) struct EditorFontTier {
     pub(crate) fold_slot: StyleId,
     pub(crate) caret: StyleId,
     pub(crate) sticky_root: StyleId,
+    pub(crate) sticky_row: StyleId,
+    pub(crate) sticky_gutter: StyleId,
+    pub(crate) sticky_code_layer: StyleId,
 }
 
 /// All 12 built-in Kode theme variants (`6 families × 2 polarities`) are registered up front so

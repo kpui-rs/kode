@@ -98,3 +98,5 @@ editor-missing-on-disk-close = Close Tab
 editor-tab-missing-on-disk = { $name } (missing on disk)
 editor-word-wrap-on = Word Wrap: On
 editor-word-wrap-off = Word Wrap: Off
+editor-nav-history-oldest = Already at the oldest navigation location
+editor-nav-history-newest = Already at the newest navigation location

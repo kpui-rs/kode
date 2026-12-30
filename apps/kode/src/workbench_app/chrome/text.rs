@@ -405,6 +405,9 @@ fn register_font_tiers(
             fold_slot: rows.fold_slot,
             caret: rows.caret,
             sticky_root: rows.sticky_root,
+            sticky_row: rows.sticky_row,
+            sticky_gutter: rows.sticky_gutter,
+            sticky_code_layer: rows.sticky_code_layer,
         });
     }
     tiers.try_into().map_err(|_| RegisterError::RegistryFull)

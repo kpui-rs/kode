@@ -142,6 +142,33 @@ pub(super) fn capture_current_nav_entry(state: &WorkbenchState) -> Option<Unifie
     Some(UnifiedNavEntry::new(path, line, col, scroll_line))
 }
 
+/// Records the active editor's exact 1-based `(path, line, col)` location and scroll offset.
+pub(crate) fn record_nav_location(state: &mut WorkbenchState) {
+    let Some(cur) = capture_current_nav_entry(state) else {
+        return;
+    };
+    let scroll_key = kode_lsp::NavLocation {
+        path: cur.path.to_string_lossy().replace('\\', "/"),
+        line: cur.line,
+        col: cur.col,
+    };
+    state
+        .lsp_bridge
+        .remember_origin_scroll(scroll_key, cur.scroll_line);
+    state
+        .shell
+        .w6
+        .tabs_ui
+        .nav_history
+        .record(cur.path, (cur.line as u32, cur.col as u32));
+    NAV_BACK_ORDER.with(|s| s.borrow_mut().push(NavSource::Tab));
+}
+
+fn is_near_lsp(a: &kode_lsp::NavLocation, b: &UnifiedNavEntry) -> bool {
+    let pb = b.path.to_string_lossy().replace('\\', "/");
+    a.path == pb && a.line.abs_diff(b.line) < u64::from(crate::workbench_app::tabs_state::NAV_DEDUP_LINE_DISTANCE)
+}
+
 fn try_step_lsp(
     state: &mut WorkbenchState,
     current: Option<&UnifiedNavEntry>,
@@ -155,36 +182,49 @@ fn try_step_lsp(
     };
     let checkpoint = state.lsp_bridge.navigation_checkpoint();
     let scroll_checkpoint = state.lsp_bridge.scroll_marks_snapshot();
-    let dest = if forward {
-        state.lsp_bridge.navigate_forward(loc)
-    } else {
-        state.lsp_bridge.navigate_back(loc)
-    };
-    let Some(target) = dest else {
-        state.lsp_bridge.restore_navigation_checkpoint(checkpoint);
-        state.lsp_bridge.restore_scroll_marks(scroll_checkpoint);
-        return None;
-    };
-    let saved_scroll = state.lsp_bridge.saved_scroll_for(&target);
-    let open_res = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| crate::workbench_app::i18n::tr("dialog-lsp-controller-busy"))
-        .and_then(|mut c| c.open_lsp_location(&target));
-    match open_res {
-        Ok(()) => {
-            if let Some(line) = saved_scroll
-                && let Ok(mut c) = state.controller.try_borrow_mut()
-            {
-                c.restore_lsp_scroll_line(line);
-            }
-            Some(true)
-        }
-        Err(err) => {
+    loop {
+        let dest = if forward {
+            state.lsp_bridge.navigate_forward(loc.clone())
+        } else {
+            state.lsp_bridge.navigate_back(loc.clone())
+        };
+        let Some(target) = dest else {
             state.lsp_bridge.restore_navigation_checkpoint(checkpoint);
             state.lsp_bridge.restore_scroll_marks(scroll_checkpoint);
-            state.shell.notice = Some(err);
-            Some(true)
+            return None;
+        };
+        if is_near_lsp(&target, cur) {
+            continue;
+        }
+        let saved_scroll = state.lsp_bridge.saved_scroll_for(&target);
+        let open_res = state
+            .controller
+            .try_borrow_mut()
+            .map_err(|_| crate::workbench_app::i18n::tr("dialog-lsp-controller-busy"))
+            .and_then(|mut c| {
+                c.open_lsp_location(&target)?;
+                if let Some(line) = saved_scroll {
+                    c.restore_lsp_scroll_line(line);
+                } else {
+                    c.center_active_cursor_in_viewport();
+                }
+                Ok(c.active_view_state().scroll_line)
+            });
+        match open_res {
+            Ok(next_scroll) => {
+                state.shell.editor_scroll_line = next_scroll;
+                return Some(true);
+            }
+            Err(err) if err == crate::workbench_app::i18n::tr("dialog-lsp-controller-busy") => {
+                state.lsp_bridge.restore_navigation_checkpoint(checkpoint);
+                state.lsp_bridge.restore_scroll_marks(scroll_checkpoint);
+                state.shell.notice = Some(err);
+                return Some(true);
+            }
+            Err(_) => {
+                // Gracefully skip deleted or moved files without corrupting the history stack.
+                continue;
+            }
         }
     }
 }
@@ -194,36 +234,56 @@ fn try_step_tab(
     current: Option<&UnifiedNavEntry>,
     forward: bool,
 ) -> Option<bool> {
-    let tab_cur = current.map(|cur| {
-        (
-            cur.path.clone(),
-            cur.line.saturating_sub(1) as u32,
-            cur.col.saturating_sub(1) as u32,
-        )
-    });
-    let tab_target = if forward {
-        state.shell.w6.tabs_ui.nav_history.go_forward(tab_cur)
-    } else {
-        state.shell.w6.tabs_ui.nav_history.go_back(tab_cur)
-    };
-    let (path, line, col) = tab_target?;
-    let scroll_key = kode_lsp::NavLocation {
-        path: path.to_string_lossy().replace('\\', "/"),
-        line: u64::from(line) + 1,
-        col: u64::from(col) + 1,
-    };
-    let saved_scroll = state.lsp_bridge.saved_scroll_for(&scroll_key);
-    if let Ok(mut c) = state.controller.try_borrow_mut() {
-        let _ = c.open_file_at(&scroll_key.path, scroll_key.line, scroll_key.col);
-        if let Some(scroll_line) = saved_scroll {
-            c.restore_lsp_scroll_line(scroll_line);
+    let tab_cur = current.map(|cur| (cur.path.clone(), cur.line as u32, cur.col as u32));
+    loop {
+        let candidate = if forward {
+            state.shell.w6.tabs_ui.nav_history.pop_forward_raw()
+        } else {
+            state.shell.w6.tabs_ui.nav_history.pop_back_raw()
+        };
+        let (path, line, col) = candidate?;
+        if tab_cur.as_ref().is_some_and(|cur| {
+            crate::workbench_app::tabs_state::NavigationHistory::is_near(
+                &(path.clone(), line, col),
+                cur,
+            )
+        }) {
+            continue;
         }
+        let scroll_key = kode_lsp::NavLocation {
+            path: path.to_string_lossy().replace('\\', "/"),
+            line: u64::from(line.max(1)),
+            col: u64::from(col.max(1)),
+        };
+        let saved_scroll = state.lsp_bridge.saved_scroll_for(&scroll_key);
+        let opened = state.controller.try_borrow_mut().ok().and_then(|mut c| {
+            c.open_file_at(&scroll_key.path, scroll_key.line, scroll_key.col).ok()?;
+            if let Some(scroll_line) = saved_scroll {
+                c.restore_lsp_scroll_line(scroll_line);
+            } else {
+                c.center_active_cursor_in_viewport();
+            }
+            Some(c.active_view_state().scroll_line)
+        });
+        let Some(next_scroll) = opened else {
+            // Gracefully skip deleted or unreadable files and continue walking history.
+            continue;
+        };
+        state.shell.editor_scroll_line = next_scroll;
+        if let Some(cur) = tab_cur {
+            if forward {
+                state.shell.w6.tabs_ui.nav_history.push_back_dedup(cur);
+            } else {
+                state.shell.w6.tabs_ui.nav_history.push_forward_dedup(cur);
+            }
+        }
+        return Some(true);
     }
-    Some(true)
 }
 
 /// Navigates backward or forward across both `lsp_bridge.nav` and `tabs_ui.nav_history`,
-/// preserving exact LIFO ordering and restoring `scroll_line`.
+/// preserving exact LIFO ordering, centering vertically, skipping missing files, and notifying
+/// when already at the oldest or newest entry.
 pub(crate) fn navigate_unified_history(state: &mut WorkbenchState, forward: bool) -> bool {
     let current = capture_current_nav_entry(state);
     if let Some(cur) = &current {
@@ -261,6 +321,12 @@ pub(crate) fn navigate_unified_history(state: &mut WorkbenchState, forward: bool
             return handled;
         }
     }
+    let key = if forward {
+        "editor-nav-history-newest"
+    } else {
+        "editor-nav-history-oldest"
+    };
+    state.shell.notice = Some(crate::workbench_app::i18n::tr(key));
     false
 }
 

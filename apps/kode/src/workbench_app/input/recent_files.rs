@@ -158,6 +158,7 @@ pub(crate) fn accept_selected(state: &mut WorkbenchState) {
                 return;
             };
             state.shell.w6.recent_files.close();
+            crate::workbench_app::messages::search_quick_open::record_current_nav_origin(state);
             state.shell.w6.quick_open.mru.record_file(&path);
             state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
@@ -175,6 +176,7 @@ pub(crate) fn accept_selected(state: &mut WorkbenchState) {
                 Ok(()) => {
                     state.shell.w6.tabs_ui.reveal_active_tab(active_raw);
                     crate::workbench_app::messages::explorer_click::auto_reveal_active_file(state);
+                    crate::workbench_app::messages::search_quick_open::record_post_nav_location(state);
                 }
                 Err(err) => state.shell.notice = Some(err),
             }

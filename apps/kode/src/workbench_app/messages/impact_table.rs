@@ -305,6 +305,7 @@ fn static_w10_mask(msg: W10Msg) -> RegionMask {
         | W10Msg::RebaseConfirm(_) => RegionMask::OVERLAY,
         W10Msg::GutterPopupOp(_) => RegionMask::EDITOR.union(RegionMask::OVERLAY),
         W10Msg::ToggleEditorFold(_) => RegionMask::EDITOR,
+        W10Msg::JumpToLineTop(_) => RegionMask::EDITOR.union(RegionMask::STATUS),
         W10Msg::NodeWheel(_) => RegionMask::NONE,
         #[cfg(test)]
         W10Msg::OpenFindCard => RegionMask::EDITOR,

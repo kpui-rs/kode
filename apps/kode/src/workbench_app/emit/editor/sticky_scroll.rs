@@ -260,11 +260,11 @@ pub(crate) fn emit_sticky_headers(
     }
     for (idx, header) in headers.iter().enumerate() {
         let row_node = root.child(idx as u64 + 1);
-        // Use the transparent row style so `sticky_root`'s elevated opaque surface shows
-        // cleanly without mimicking the active caret line highlight.
-        writer.begin_container(row_node, context.editor_font_tier.row);
-        writer.on_click(context.routes.jump_to_line.bind(header.line));
-        writer.begin_container(row_node.child(1), context.editor_font_tier.gutter);
+        // Use the pointer-cursor hover row style over `sticky_root`'s elevated surface so
+        // clicking jumps cleanly to the declaration line with zero extra canvas barriers.
+        writer.begin_container(row_node, context.editor_font_tier.sticky_row);
+        writer.on_click(context.routes.w10.jump_to_line_top.bind(header.line));
+        writer.begin_container(row_node.child(1), context.editor_font_tier.sticky_gutter);
         if let Some(over) = layout_override_fixed_w(gutter_w) {
             writer.set_layout_override(over);
         }
@@ -288,7 +288,7 @@ pub(crate) fn emit_sticky_headers(
         writer.end();
         writer.container(
             row_node.child(3),
-            context.editor_font_tier.code_layer,
+            context.editor_font_tier.sticky_code_layer,
             |writer| {
                 with_cached_sticky_spans(&context.view.active_path, &header.text, |source_spans| {
                     if context.view.editor_scroll_col == 0 && header.text.len() <= max_cols {
@@ -357,128 +357,5 @@ fn clip_header(raw: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn make_buffer(text: &str) -> TextBuffer {
-        TextBuffer::new(text).unwrap_or_else(|e| panic!("buffer build failed: {e:?}"))
-    }
-
-    #[test]
-    fn sticky_limit_matches_40pct_and_max_5_cap() {
-        assert_eq!(sticky_limit(0), 0);
-        assert_eq!(sticky_limit(2), 0);
-        assert_eq!(sticky_limit(5), 2);
-        assert_eq!(sticky_limit(10), 4);
-        assert_eq!(sticky_limit(40), 5);
-    }
-
-    #[test]
-    fn rust_nested_scopes_align_with_folding_map_outermost_to_innermost() {
-        let src = "\
-impl Engine {
-    pub fn run(&self) {
-        if self.ready {
-            let a = 1;
-            let b = 2;
-        }
-    }
-}
-";
-        let buf = make_buffer(src);
-        let folding = FoldingMap::from_lines(src.split('\n'));
-        assert!(compute_sticky_headers(&buf, "src/lib.rs", &folding, 1, 20).is_empty());
-        let headers = compute_sticky_headers(&buf, "src/lib.rs", &folding, 5, 20);
-        assert_eq!(headers.len(), 3);
-        assert_eq!(headers[0].line, 1);
-        assert!(headers[0].text.contains("impl Engine"));
-        assert_eq!(headers[1].line, 2);
-        assert!(headers[1].text.contains("pub fn run"));
-        assert_eq!(headers[2].line, 3);
-        assert!(headers[2].text.contains("if self.ready"));
-        assert_eq!(headers[2].depth, 2);
-    }
-
-    #[test]
-    fn clamp_keeps_outermost_headers_when_over_limit() {
-        let headers = (1..=6_u64)
-            .map(|line| StickyHeaderView {
-                line,
-                text: format!("scope {line}"),
-                depth: 0,
-            })
-            .collect();
-        let clamped = clamp_to_outermost(headers, 3);
-        assert_eq!(
-            clamped.iter().map(|header| header.line).collect::<Vec<_>>(),
-            vec![1, 2, 3]
-        );
-    }
-
-    #[test]
-    fn markdown_headers_respect_nesting_and_ignore_fenced_code_comments() {
-        let src = "\
-# Top
-Intro line
-```bash
-# not a heading
-```
-## Sub
-### Leaf
-body text
-";
-        let buf = make_buffer(src);
-        let folding = FoldingMap::new(1);
-        let headers = compute_sticky_headers(&buf, "README.md", &folding, 8, 20);
-        let lines: Vec<u64> = headers.iter().map(|h| h.line).collect();
-        assert_eq!(lines, vec![1, 6, 7]);
-        assert!(headers[0].text.starts_with("# Top"));
-        assert!(headers[1].text.starts_with("## Sub"));
-        assert!(headers[2].text.starts_with("#"));
-    }
-
-    #[test]
-    fn sticky_rows_emit_syntax_spans_divider_color_and_exact_non_overlapping_height() {
-        use kpui::prelude::{HeadlessHost, Px, Size, StateMask, WindowId};
-        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!("kode-w28-sticky-{}-{nonce}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        let mut src = String::from("fn item_00032(x: u32) -> u32 {\n");
-        for i in 0..80 { src.push_str(&format!("    let y_{i} = x.wrapping_add({i});\n")); }
-        src.push_str("    y_0\n}\n");
-        std::fs::write(dir.join("perf_sample.rs"), src).unwrap_or_else(|e| panic!("write: {e}"));
-        let settings = crate::workbench_app::shell_state::SettingsState { font_size: 13, ..Default::default() };
-        let mut session = crate::fixture::create_workbench_runtime_with_settings(
-            &kode_core::WorkbenchSettings::new(), settings,
-            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))), &dir, WindowId::INVALID,
-        ).unwrap_or_else(|e| panic!("{e}"));
-        let id = session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.paths.borrow_mut().intern("perf_sample.rs");
-        session.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::OpenFile(id)).unwrap_or_else(|e| panic!("{e}"));
-        session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.controller.borrow_mut().scroll_active_vertical(2);
-        session.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::FocusEditor).unwrap_or_else(|e| panic!("{e}"));
-        let colors = crate::workbench_app::theme::theme_colors_for_preset(crate::theme::KodeThemeId::KodeDark);
-        let palette = crate::workbench_app::theme::palette_for_preset(crate::theme::KodeThemeId::KodeDark);
-        let row_h = crate::theme::metrics::code_line_height_px(13.0);
-        let sticky_root = NodeKey::from_str("kode/editor/surface").child(10).child(9);
-        let kernel = session.runtime.kernel();
-        let slots = kernel.committed_scope_slots(session.scopes.editor).unwrap_or_else(|| panic!("missing editor slots"));
-        let text_idx = slots.iter().position(|s| s.key == sticky_root.child(1).child(4)).unwrap_or_else(|| panic!("missing sticky text"));
-        let paint_spans = kernel.committed_text_spans(session.scopes.editor, &slots[text_idx]).unwrap_or_else(|| panic!("missing sticky syntax spans"));
-        let distinct_styles: std::collections::HashSet<_> = paint_spans.iter().map(|s| s.style()).collect();
-        assert!(distinct_styles.len() >= 2, "expected multi-color syntax tokens on sticky row, got {paint_spans:?}");
-        let div_idx = slots.iter().position(|s| s.key == sticky_root.child(99)).unwrap_or_else(|| panic!("missing sticky divider"));
-        let div_res = session.runtime.style_table().resolve(slots[div_idx].style, StateMask::NONE, &palette).unwrap_or_else(|e| panic!("resolve divider: {e:?}"));
-        let white = kpui::types::Color::from_rgba8_unpremultiplied(0xFF, 0xFF, 0xFF, 0xFF);
-        assert_eq!(div_res.background(), colors.divider);
-        assert_ne!(div_res.background(), white);
-        assert_ne!(div_res.border_color(), white);
-        let content_top = crate::theme::metrics::TOP_BAR + crate::theme::metrics::TAB_HEIGHT;
-        let sticky_b = session.runtime.frame_plan().quads().iter().find(|q| q.bg_color_a == colors.card_elevated.0 && q.bounds[1] >= content_top - 1.0 && q.bounds[2] >= 400.0).map(|q| q.bounds).unwrap_or_else(|| panic!("missing sticky quad"));
-        assert!((sticky_b[3] - (row_h + 2.0)).abs() <= 0.5, "sticky height {} != {}", sticky_b[3], row_h + 2.0);
-        if let Some(code_b) = session.runtime.frame_plan().quads().iter().find(|q| q.bg_color_a == colors.active_line.0).map(|q| q.bounds) {
-            assert!(code_b[1] >= sticky_b[1] + sticky_b[3] - 0.5, "code row y={} overlaps sticky bottom={}", code_b[1], sticky_b[1] + sticky_b[3]);
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "sticky_scroll/tests.rs"]
+mod tests;
