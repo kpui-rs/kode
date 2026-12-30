@@ -299,6 +299,36 @@ pub(crate) fn emit_anchored_popup(
     }
 }
 
+/// Canonical rendered height of one `controls.menu_item` row (`chrome/layout/controls/buttons.rs`).
+pub(crate) const MENU_ITEM_HEIGHT_PX: f32 = 28.0;
+/// Canonical rendered height of one `controls.menu_separator` divider (`chrome/layout/controls.rs`).
+pub(crate) const MENU_SEPARATOR_HEIGHT_PX: f32 = 1.0;
+/// Top and bottom `1px` border total of `controls.menu` (`chrome/layout/controls/dialogs.rs`).
+const MENU_BORDER_V_PX: f32 = 2.0;
+
+/// Computes the exact outer rendered height of a `controls.menu` card containing `item_count`
+/// rows and `separator_count` dividers, matching `padding(s6)`, `gap(TIGHT_GAP)`, and `1px` border.
+#[must_use]
+pub(crate) fn estimate_menu_height(item_count: usize, separator_count: usize) -> f32 {
+    let child_count = item_count + separator_count;
+    let gap_total = child_count.saturating_sub(1) as f32 * tokens::TIGHT_GAP.0;
+    let pad_v = tokens::spacing().s6().0 * 2.0;
+    item_count as f32 * MENU_ITEM_HEIGHT_PX
+        + separator_count as f32 * MENU_SEPARATOR_HEIGHT_PX
+        + gap_total
+        + pad_v
+        + MENU_BORDER_V_PX
+}
+
+/// Subtracts the bottom status bar height so clamped menus never overlap status bar chrome.
+#[must_use]
+pub(crate) fn status_bar_safe_viewport(viewport: Size<Px>) -> Size<Px> {
+    Size::new(
+        viewport.width,
+        Px((viewport.height.0 - tokens::STATUS_HEIGHT).max(0.0)),
+    )
+}
+
 /// Computes a viewport-clamped placement using `kpui::kit::clamp_popover_origin`.
 ///
 /// Returns `None` when the anchor, content size, or viewport contains invalid dimensions.

@@ -8,7 +8,7 @@ use kpui::prelude::{NodeKey, Point, Px, SemanticRole, Size, SlotWriter};
 use super::super::super::common::{RenderContext, spacer};
 use super::{
     AnchorSlot, ContextMenuItem, clamp_menu_placement, emit_anchored_popup, emit_menu_items,
-    trigger_rect,
+    estimate_menu_height, status_bar_safe_viewport, trigger_rect,
 };
 use crate::icons::KodeIcon;
 use crate::workbench_app::chrome::tokens;
@@ -112,17 +112,41 @@ fn emit_disabled_menu_item(
     writer.end();
 }
 
+/// Fixed built-in row count (4 edit rows + 5 LSP/Git rows) before optional plugin entries.
+pub(super) const EDITOR_BASE_ITEM_COUNT: usize = 9;
+
+/// Collects active plugin-contributed entries targeting the editor context menu.
+fn collect_plugin_editor_items<'a>(
+    context: &'a RenderContext<'_>,
+) -> Vec<(usize, &'a kode_core::plugins::ActivePluginContextMenuItem)> {
+    let Some(snap) = context.plugin_snapshot else {
+        return Vec::new();
+    };
+    snap.contributions
+        .context_menu_items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.menu == kode_core::plugins::ContextMenuTarget::Editor)
+        .collect()
+}
+
 /// Emits the editor right-click context menu (`Cut`, `Copy`, `Paste`, `Select All`, `Go to Definition`).
 pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let Some((x, y)) = context.shell.w6.editor_context_menu else {
         return;
     };
-    // Anchor the card at the right-click point using `kpui::kit::clamp_popover_origin` so edge
-    // clamping and flipping never shove the menu back to the top-left Explorer corner.
+    let plugin_items = collect_plugin_editor_items(context);
+    let separator_count = 1 + usize::from(!plugin_items.is_empty());
+    let menu_height = estimate_menu_height(
+        EDITOR_BASE_ITEM_COUNT + plugin_items.len(),
+        separator_count,
+    );
+    // Anchor the card at the right-click point using the exact rendered menu height and a
+    // status-bar-safe viewport so bottom-edge clamping never covers the status bar or clips rows.
     let anchor = clamp_menu_placement(
         trigger_rect(x, y, 0.0, 0.0),
-        Size::new(tokens::MENU_MAX_W, tokens::POPUP_MENU_ANCHOR_H),
-        context.viewport,
+        Size::new(tokens::MENU_MAX_W, Px(menu_height)),
+        status_bar_safe_viewport(context.viewport),
         Px(DEFAULT_POPOVER_MARGIN_PX),
     )
     .map(|placement| placement.origin())
@@ -139,7 +163,7 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
         writer.a11y(SemanticRole::Menu, "Editor Context Menu");
         emit_edit_rows(writer, context, menu, route);
         emit_lsp_and_git_rows(writer, context, menu);
-        emit_plugin_editor_items(writer, context, menu);
+        emit_plugin_editor_items(writer, context, menu, &plugin_items);
     });
 }
 
@@ -202,23 +226,14 @@ fn emit_plugin_editor_items(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     menu: NodeKey,
+    items: &[(usize, &kode_core::plugins::ActivePluginContextMenuItem)],
 ) {
-    let Some(snap) = context.plugin_snapshot else {
-        return;
-    };
-    let items: Vec<_> = snap
-        .contributions
-        .context_menu_items
-        .iter()
-        .enumerate()
-        .filter(|(_, item)| item.menu == kode_core::plugins::ContextMenuTarget::Editor)
-        .collect();
     if items.is_empty() {
         return;
     }
     writer.begin_container(menu.child(199), context.styles.shell.controls.menu_separator);
     writer.end();
-    for (idx, item) in items {
+    for &(idx, item) in items {
         let row = menu.child(200 + idx as u64);
         writer.begin_container(row, context.styles.shell.controls.menu_item);
         writer.on_click(

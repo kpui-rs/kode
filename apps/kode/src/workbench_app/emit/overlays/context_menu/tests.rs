@@ -215,3 +215,35 @@ fn editor_context_menu_actions_decode_and_restore_editor_focus() {
     drop(session);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn estimate_menu_height_and_status_bar_safe_clamp_stay_above_status_bar() {
+    assert!((estimate_menu_height(9, 1) - 285.0).abs() < 0.01);
+    assert!((estimate_menu_height(11, 2) - 348.0).abs() < 0.01);
+    assert!((estimate_menu_height(13, 5) - 417.0).abs() < 0.01);
+
+    let vp = Size::new(Px(1440.0), Px(930.0));
+    let safe_vp = status_bar_safe_viewport(vp);
+    assert!((safe_vp.height.0 - (930.0 - tokens::STATUS_HEIGHT)).abs() < 0.01);
+
+    let menu_h = estimate_menu_height(9, 1);
+    let placement = clamp_menu_placement(
+        trigger_rect(1405.0, 871.0, 0.0, 0.0),
+        Size::new(tokens::MENU_MAX_W, Px(menu_h)),
+        safe_vp,
+        Px(DEFAULT_POPOVER_MARGIN_PX),
+    )
+    .unwrap_or_else(|| panic!("expected valid bottom-right clamp"));
+    let origin = placement.origin();
+    assert!(placement.flipped_above() && placement.flipped_left());
+    assert!(
+        origin.y.0 + menu_h <= vp.height.0 - tokens::STATUS_HEIGHT - DEFAULT_POPOVER_MARGIN_PX + 0.01,
+        "menu bottom {} overlapped status bar",
+        origin.y.0 + menu_h
+    );
+    assert!(
+        origin.x.0 + tokens::MENU_MAX_W.0 <= vp.width.0 - DEFAULT_POPOVER_MARGIN_PX + 0.01,
+        "menu right {} clipped viewport",
+        origin.x.0 + tokens::MENU_MAX_W.0
+    );
+}
