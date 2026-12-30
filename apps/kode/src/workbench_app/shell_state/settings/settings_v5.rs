@@ -86,6 +86,19 @@ impl SettingsV5State {
     }
 }
 
+/// Validates plugin theme identifiers shaped as `plugin:<plugin_id>:<theme_id>`.
+fn is_plugin_theme_id(raw: &str) -> bool {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    let Some(rest) = trimmed.strip_prefix("plugin:") else {
+        return false;
+    };
+    let Some((plugin_id, theme_id)) = rest.split_once(':') else {
+        return false;
+    };
+    kode_core::plugins::PluginId::parse(plugin_id).is_ok()
+        && kode_core::plugins::validate_safe_contribution_id(theme_id).is_ok()
+}
+
 /// Normalizes `editor.renderWhitespace` to `"none" | "selection" | "all"`.
 pub(crate) fn normalize_render_whitespace(raw: &str) -> &'static str {
     match raw.trim().to_ascii_lowercase().as_str() {
@@ -124,7 +137,7 @@ pub(crate) fn hydrate_v5(v5: &mut SettingsV5State, root: &JsonValue) {
         .get("workbench.colorTheme")
         .or_else(|| root.get("workbench.themeId"))
         .and_then(JsonValue::as_str)
-        && is_supported_theme_id(theme_id)
+        && (is_supported_theme_id(theme_id) || is_plugin_theme_id(theme_id))
     {
         v5.selected_theme_id = theme_id.trim().to_ascii_lowercase();
     }

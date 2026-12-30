@@ -96,15 +96,18 @@ impl<H: HitTestHostExt> WorkbenchSession<H> {
     }
 
     fn current_palette(&self) -> Result<Palette, String> {
-        let preset = {
-            let st = self
-                .runtime
-                .state()
-                .map_err(|error| format!("workbench state read failed: {error}"))?;
-            crate::theme::KodeThemeId::from_id(&st.0.shell.settings.v5.selected_theme_id)
-                .unwrap_or_else(|| st.0.shell.theme.preset())
-        };
-        Ok(crate::workbench_app::theme::palette_for_preset(preset))
+        let st = self
+            .runtime
+            .state()
+            .map_err(|error| format!("workbench state read failed: {error}"))?;
+        let controller = self
+            .controller
+            .try_borrow()
+            .map_err(|error| format!("controller busy during palette read: {error}"))?;
+        Ok(crate::workbench_app::theme::active_palette_for_state(
+            &controller,
+            &st.0,
+        ))
     }
 
     /// Finds the first committed slot matching `key` across all eight mounted scopes.

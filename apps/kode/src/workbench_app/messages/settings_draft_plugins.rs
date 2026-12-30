@@ -128,12 +128,30 @@ fn reload_plugins(state: &mut WorkbenchState) {
     let source = state.shell.settings.settings_view().jsonc_source.clone();
     let query = active_settings_query(state);
     let funnel = view_state::view_state().funnel_filter;
-    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+    let missing_active_theme = if let Ok(mut controller) = state.controller.try_borrow_mut() {
         controller.sync_plugins_from_settings(&source);
         sync_selected_plugin_to_visible(&mut controller, &query, funnel);
         if let Some(notice) = controller.plugin_snapshot().last_message.clone() {
             state.shell.notice = Some(notice);
         }
+        let selected = &state.shell.settings.v5.selected_theme_id;
+        selected.starts_with("plugin:")
+            && controller
+                .plugin_snapshot()
+                .find_plugin_theme(selected)
+                .is_none()
+    } else {
+        false
+    };
+    if missing_active_theme {
+        let fallback = builtin_fallback_for_polarity(state.shell.theme);
+        let cfg = PluginSettingsConfig::hydrate_from_jsonc(&source);
+        persist_plugin_toggle_settings(
+            state,
+            &cfg.to_disabled_json_array(),
+            &cfg.to_enabled_json_array(),
+            Some(fallback),
+        );
     }
     sync_quick_open_commands(state);
 }
@@ -259,6 +277,16 @@ fn toggle_plugin_by_index(state: &mut WorkbenchState, idx: usize) {
     sync_quick_open_commands(state);
 }
 
+fn builtin_fallback_for_polarity(
+    polarity: crate::workbench_app::theme::UiTheme,
+) -> (&'static str, &'static str, crate::workbench_app::theme::UiTheme) {
+    if polarity == crate::workbench_app::theme::UiTheme::Dark {
+        ("kode-dark", "\"dark\"", crate::workbench_app::theme::UiTheme::Dark)
+    } else {
+        ("kode-light", "\"light\"", crate::workbench_app::theme::UiTheme::Light)
+    }
+}
+
 fn active_plugin_theme_fallback(
     state: &WorkbenchState,
     plugin_id: &str,
@@ -270,13 +298,7 @@ fn active_plugin_theme_fallback(
         .v5
         .selected_theme_id
         .starts_with(&prefix)
-        .then(|| {
-            if state.shell.theme == crate::workbench_app::theme::UiTheme::Dark {
-                ("kode-dark", "\"dark\"", crate::workbench_app::theme::UiTheme::Dark)
-            } else {
-                ("kode-light", "\"light\"", crate::workbench_app::theme::UiTheme::Light)
-            }
-        })
+        .then(|| builtin_fallback_for_polarity(state.shell.theme))
 }
 
 /// Updates draft, persisted `settings.jsonc`, and baseline together so toggles leave no dirty draft.

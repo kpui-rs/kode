@@ -178,7 +178,7 @@ impl ThemeCatalogSnapshot {
             return Err(err);
         }
         let fallback = KodePalette::build(KodeThemeId::KodeDark.tokens());
-        match load_theme_file_with_includes(source.theme_path, source.plugin_root, &fallback) {
+        match load_plugin_theme_file_with_includes(source.theme_path, source.plugin_root, &fallback) {
             Ok(parsed) => {
                 let id = plugin_theme_catalog_id(source.plugin_id, source.theme_id);
                 let name = if source.label.trim().is_empty() {
@@ -323,6 +323,24 @@ pub(crate) fn load_theme_file_with_includes(
     allowed_root: &Path,
     fallback: &KodePalette,
 ) -> Result<super::kode_theme_json::ParsedTheme, ThemeJsonError> {
+    load_theme_file_impl(path, allowed_root, fallback, false)
+}
+
+/// Loads a plugin theme with graceful token recovery and polarity-matched default base.
+fn load_plugin_theme_file_with_includes(
+    path: &Path,
+    allowed_root: &Path,
+    fallback: &KodePalette,
+) -> Result<super::kode_theme_json::ParsedTheme, ThemeJsonError> {
+    load_theme_file_impl(path, allowed_root, fallback, true)
+}
+
+fn load_theme_file_impl(
+    path: &Path,
+    allowed_root: &Path,
+    fallback: &KodePalette,
+    graceful: bool,
+) -> Result<super::kode_theme_json::ParsedTheme, ThemeJsonError> {
     let canon_root = fs::canonicalize(allowed_root)
         .map_err(|err| ThemeJsonError::new(format!("theme root unavailable: {err}")))?;
     let mut ctx = IncludeCtx {
@@ -330,13 +348,15 @@ pub(crate) fn load_theme_file_with_includes(
         visited: BTreeSet::new(),
         bytes_read: 0,
         tokens: fallback.raw,
+        surfaces: super::kode_themes::SemanticSurfaceOverrides::default(),
         name: None,
         warnings: Vec::new(),
+        graceful,
     };
     ctx.load_recursive(path, 0)?;
     Ok(super::kode_theme_json::ParsedTheme {
         name: ctx.name,
-        palette: KodePalette::build(ctx.tokens),
+        palette: KodePalette::build(ctx.tokens).with_surfaces(ctx.surfaces),
         warnings: ctx.warnings,
     })
 }
@@ -346,8 +366,10 @@ struct IncludeCtx {
     visited: BTreeSet<PathBuf>,
     bytes_read: u64,
     tokens: super::kode_themes::KodeThemeTokens,
+    surfaces: super::kode_themes::SemanticSurfaceOverrides,
     name: Option<String>,
     warnings: Vec<String>,
+    graceful: bool,
 }
 
 impl IncludeCtx {
@@ -392,7 +414,14 @@ impl IncludeCtx {
             let child_path = parent.join(include_rel);
             self.load_recursive(&child_path, depth + 1)?;
         }
-        apply_theme_value_layer(&root, &mut self.tokens, &mut self.name, &mut self.warnings)?;
+        apply_theme_value_layer(
+            &root,
+            &mut self.tokens,
+            &mut self.surfaces,
+            &mut self.name,
+            &mut self.warnings,
+            self.graceful,
+        )?;
         self.visited.remove(&canon);
         Ok(())
     }

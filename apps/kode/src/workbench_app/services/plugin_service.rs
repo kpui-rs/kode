@@ -222,11 +222,10 @@ impl PluginServiceSnapshot {
     pub(crate) fn dynamic_tools(&self) -> &DynamicToolCatalog { &self.tools }
 }
 
-/// Estimates whether a loaded plugin theme palette has dark polarity from its card luminance.
+/// Returns whether a loaded plugin theme palette declares or inherits dark polarity.
 #[must_use]
 pub(crate) fn is_plugin_theme_dark(entry: &CatalogThemeEntry) -> bool {
-    let [r, g, b, _] = entry.palette.raw.card.to_rgba8_premul();
-    0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b) < 128.0
+    entry.palette.raw.dark
 }
 
 type ReloadOutcome = (PluginRegistry, PluginReloadReport);

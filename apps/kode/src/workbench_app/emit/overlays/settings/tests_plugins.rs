@@ -357,3 +357,5 @@ fn empty_filter_and_zero_match_search_hide_stale_detail_card() {
 
 #[path = "tests_plugins_ecosystem.rs"]
 mod ecosystem;
+#[path = "tests_plugins_custom_theme.rs"]
+mod custom_theme;

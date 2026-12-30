@@ -306,10 +306,13 @@ pub(crate) struct KodeThemeTokens {
     pub(crate) ansi: [Color; 16],
 }
 
+pub(crate) use super::kode_theme_surfaces::SemanticSurfaceOverrides;
+
 /// Fully derived runtime palette including sRGB mixes, diff ramps, ANSI, and 10-lane colors.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct KodePalette {
     pub(crate) raw: KodeThemeTokens,
+    pub(crate) surfaces: SemanticSurfaceOverrides,
     pub(crate) icon_palette: IconPalette,
     pub(crate) tab_fill: Color,
     pub(crate) tab_edge: Color,
@@ -349,6 +352,7 @@ impl KodePalette {
         let sel_inactive_base = mix(ink, card, if dark { 0.12 } else { 0.08 });
         Self {
             raw,
+            surfaces: SemanticSurfaceOverrides::default(),
             icon_palette,
             tab_fill: mix(raw.accent_fill, card, if dark { 0.24 } else { 0.10 }),
             tab_edge: mix(raw.accent_fill, card, if dark { 0.60 } else { 0.45 }),
@@ -373,6 +377,25 @@ impl KodePalette {
         }
     }
 
+    /// Attaches plugin-authored semantic surface overrides while keeping derived mixes intact.
+    pub(crate) fn with_surfaces(mut self, surfaces: SemanticSurfaceOverrides) -> Self {
+        self.surfaces = surfaces;
+        self
+    }
+
+    /// Returns the resolved titlebar background color.
+    pub(crate) const fn titlebar_bg(&self) -> Color { self.surfaces.titlebar_bg(&self.raw) }
+    /// Returns the resolved statusbar background color.
+    pub(crate) const fn statusbar_bg(&self) -> Color { self.surfaces.statusbar_bg(&self.raw) }
+    /// Returns the resolved sidebar background color.
+    pub(crate) const fn sidebar_bg(&self) -> Color { self.surfaces.sidebar_bg(&self.raw) }
+    /// Returns the resolved bottom/secondary panel background color.
+    pub(crate) const fn panel_bg(&self) -> Color { self.surfaces.panel_bg(&self.raw) }
+    /// Returns the resolved editor background color.
+    pub(crate) const fn editor_bg(&self) -> Color { self.surfaces.editor_bg(&self.raw) }
+    /// Returns the resolved accent hover color.
+    pub(crate) const fn accent_hover(&self) -> Color { self.surfaces.accent_hover(&self.raw) }
+
     /// Projects this palette into `kpui_kit`'s canonical 64-slot `ThemeColor`.
     pub(crate) fn to_kpui_theme_color(&self) -> ThemeColor {
         let base = if self.raw.dark {
@@ -381,9 +404,9 @@ impl KodePalette {
             ThemeColor::light()
         };
         let r = &self.raw;
-        base.with_chrome(r.chrome)
+        base.with_chrome(self.sidebar_bg())
             .with_slot(ThemeColor::SLOT_FRAME, r.frame)
-            .with_slot(ThemeColor::SLOT_CARD, r.card)
+            .with_slot(ThemeColor::SLOT_CARD, self.editor_bg())
             .with_slot(ThemeColor::SLOT_POPUP, r.popup)
             .with_slot(ThemeColor::SLOT_BORDER, r.border)
             .with_slot(ThemeColor::SLOT_DIVIDER, r.divider)
@@ -394,6 +417,7 @@ impl KodePalette {
             .with_slot(ThemeColor::SLOT_TEXT_ON_ACCENT, Color::WHITE)
             .with_slot(ThemeColor::SLOT_ACCENT, r.accent)
             .with_slot(ThemeColor::SLOT_ACCENT_FILL, r.accent_fill)
+            .with_slot(ThemeColor::SLOT_ACCENT_HOVER, self.accent_hover())
             .with_slot(ThemeColor::SLOT_SELECTION, r.selected)
             .with_slot(ThemeColor::SLOT_ROW_HOVER, self.hover)
             .with_slot(ThemeColor::SLOT_ERROR, r.error)

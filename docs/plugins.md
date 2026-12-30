@@ -182,21 +182,49 @@ Theme files are checked against the owning plugin root directory:
 - Must use `.json` or `.jsonc` extension.
 - Symlink escapes, `..` traversal, absolute paths, and drive prefixes are rejected.
 - Nested `include` chains allow up to depth `16`, detect cycles, and share a strict **1 MiB** (`1,048,576` B) total byte budget across the root theme and all included ancestors.
+- Hex colors accept `#RGB`, `#RGBA`, `#RRGGBB`, and `#RRGGBBAA`. Unknown keys are silently ignored; malformed individual color values emit warnings and fall back cleanly to the declared `base` (`"kode-dark"` / `"kode-light"`) or `dark` polarity.
 
-Minimal `.jsonc` theme file:
+Supported semantic color token keys (top-level or inside `"colors"`):
+
+| Group | Supported Keys |
+| --- | --- |
+| Surface / chrome | `background`, `surface`, `panel_background`, `sidebar_background`, `editor_background`, `titlebar_background`, `statusbar_background`, `border` |
+| Text / accents | `foreground`, `foreground_muted`, `accent`, `accent_hover`, `selection_background`, `selection_foreground` |
+| Syntax | `syntax_keyword`, `syntax_string`, `syntax_comment`, `syntax_function`, `syntax_type`, `syntax_number` (also accepted inside `"colors": { "syntax": { ... } }`) |
+
+Example custom `.jsonc` theme file:
 
 ```jsonc
 {
-  "name": "Ocean Slate",
-  "dark": false,
+  "name": "Emerald Nocturne",
+  "base": "kode-dark",
+  "dark": true,
   "colors": {
-    "frame": "#F2F4F8",
-    "chrome": "#FAFBFC",
-    "card": "#FFFFFF",
-    "accent": "#2E68DC"
+    "background": "#0B1614",
+    "surface": "#10201C",
+    "sidebar_background": "#0E1D19",
+    "panel_background": "#122621",
+    "editor_background": "#0A1412",
+    "titlebar_background": "#081210",
+    "statusbar_background": "#091815",
+    "border": "#1E3A33",
+    "foreground": "#E6F4F1",
+    "foreground_muted": "#8AB0A7",
+    "accent": "#10B981",
+    "accent_hover": "#34D399",
+    "selection_background": "#1B4D3E",
+    "selection_foreground": "#F0FDF4",
+    "syntax_keyword": "#F59E0B",
+    "syntax_string": "#6EE7B7",
+    "syntax_comment": "#6B8E85",
+    "syntax_function": "#38BDF8",
+    "syntax_type": "#C084FC",
+    "syntax_number": "#FB7185"
   }
 }
 ```
+
+When a plugin theme is active, Kode resolves these custom tokens live across the workbench via its token-backed palette layer. Disabling or removing the providing plugin immediately falls back to the built-in default theme and persists that fallback in `settings.jsonc`.
 
 ### 9. `[[settings_sections]]`
 

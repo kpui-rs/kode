@@ -10,6 +10,7 @@ pub(crate) mod kode_theme_json;
 pub(crate) mod kode_theme_manager;
 pub(crate) mod kode_theme_presets;
 pub(crate) mod kode_theme_presets_light;
+pub(crate) mod kode_theme_surfaces;
 pub(crate) mod kode_themes;
 pub(crate) mod metrics;
 pub(crate) mod project_badges;
