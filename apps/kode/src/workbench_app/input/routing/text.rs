@@ -451,7 +451,8 @@ mod tests {
             "unexpected text after Enter + typing: {after_enter:?}"
         );
 
-        // Position caret inside the first `alpha`, press Ctrl+D three times, and replace all 3.
+        // Position caret inside the first `alpha`, press Ctrl+D under VS Code preset, and replace all 3.
+        state.shell.w6.keymap_preset = crate::workbench_app::picker::KeymapPreset::VsCode;
         let pos = after_enter.find("alpha").unwrap_or(0) as u64;
         state.controller.borrow_mut().place_cursor_at_byte(pos + 2, false);
         send_chord_with_companion_char(&mut state, 0x44, MOD_CONTROL, "d");

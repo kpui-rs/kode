@@ -90,12 +90,13 @@ pub fn before_gap(next_char: Option<char>) -> bool {
     })
 }
 
-/// Reports whether a quote preceded by `prev_char` is likely an apostrophe or repeated fence.
+/// Reports whether a quote preceded by `prev_char` is likely an apostrophe, escape, or repeated fence.
 ///
-/// Rejects auto-closing after word characters (`don't`) and identical quotes (`"""`, `` ``` ``).
+/// Rejects auto-closing after word characters (`don't`), backslashes (`\"`), and identical quotes
+/// (`"""`, `` ``` ``).
 #[must_use]
 pub fn follows_word_or_quote(prev_char: Option<char>, quote: char) -> bool {
-    prev_char.is_some_and(|p| p.is_alphanumeric() || p == '_' || p == quote)
+    prev_char.is_some_and(|p| p.is_alphanumeric() || p == '_' || p == '\\' || p == quote)
 }
 
 /// Reports whether typing `open` with a collapsed caret should auto-insert its closing delimiter.

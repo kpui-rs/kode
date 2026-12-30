@@ -286,8 +286,8 @@ impl KodeWorkbench {
                 self.set_active_cursor_offset(restore.cursor);
             } else {
                 self.clamp_views_for_document(document_id);
+                self.clear_active_selection();
             }
-            self.clear_active_selection();
             self.sync_cursor_from_active_view();
             if applied_deltas {
                 self.request_analysis(document_id);

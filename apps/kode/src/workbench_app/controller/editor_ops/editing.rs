@@ -15,8 +15,7 @@ use kode_editor::editing_helpers::{
 use super::super::super::util::floor_utf8_boundary;
 use super::super::KodeWorkbench;
 use super::super::cursor::line_end_offset;
-use super::active_line_range;
-use super::history::minimal_byte_diff;
+use super::history::{active_line_range, minimal_byte_diff};
 
 /// Maximum local window scanned on each side of the caret for bracket matching.
 const MAX_BRACKET_WINDOW_BYTES: u64 = 16 * 1024;
@@ -366,42 +365,9 @@ impl KodeWorkbench {
         Ok(None)
     }
 
-    /// Duplicates the active line or selected line range preserving the buffer's `LineEnding`.
+    /// Duplicates the active partial selection inline or the covered line(s) directly below.
     pub(crate) fn duplicate_active_line(&mut self) -> Result<bool, String> {
-        let (insert_at, payload) = {
-            let tab = self
-                .active_tab()
-                .ok_or_else(|| "no active document".to_owned())?;
-            let buffer = tab.buffer();
-            let eol = buffer.metadata().line_ending().as_str();
-            let view = self.active_view_state();
-            let (start_line, end_line) = active_line_range(buffer, view);
-            let block_start = buffer
-                .line_to_offset(start_line)
-                .map_err(|e| format!("line start lookup failed: {e}"))?
-                .0;
-            let end_line_start = buffer
-                .line_to_offset(end_line)
-                .map_err(|e| format!("end line start lookup failed: {e}"))?
-                .0;
-            let raw_end = line_end_offset(buffer, end_line, end_line_start);
-            let bytes = buffer
-                .read_range(ByteOffset(block_start), ByteOffset(raw_end))
-                .map_err(|e| format!("line read failed: {e}"))?;
-            let text = String::from_utf8(bytes).unwrap_or_default();
-            let mut dup = String::with_capacity(eol.len() + text.len());
-            dup.push_str(eol);
-            dup.push_str(&text);
-            (raw_end, dup)
-        };
-        self.apply_tracked_edit_with_cursor(
-            ByteOffset(insert_at),
-            ByteOffset(insert_at),
-            &payload,
-            true,
-            Some(insert_at.saturating_add(payload.len() as u64)),
-        )?;
-        Ok(true)
+        self.duplicate_active_line_impl()
     }
 
     /// Deletes the active line (or selected lines) as one atomic Undo transaction (`dd`).

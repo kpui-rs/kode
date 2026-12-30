@@ -158,17 +158,45 @@ fn smart_auto_pairs_matrix_covers_backtick_rust_lifetime_apostrophe_quotes_and_w
     assert!(should_auto_close(Some(Language::Rust), '`', None, None));
     assert!(should_auto_close(Some(Language::Rust), '"', None, None));
 
-    // Apostrophe and repeated triple quotes do not auto-close.
+    // Apostrophe, escaped quote, and repeated triple quotes do not auto-close.
     assert!(!should_auto_close(Some(Language::Python), '\'', Some('n'), None));
+    assert!(!should_auto_close(Some(Language::Rust), '"', Some('\\'), None));
+    assert!(!should_auto_close(Some(Language::Python), '\'', Some('\\'), None));
     assert!(!should_auto_close(Some(Language::Python), '"', Some('"'), None));
     assert!(!should_auto_close(Some(Language::Markdown), '`', Some('`'), None));
 
+    // Overtyping closing delimiters skips over them instead of doubling.
+    for close in [')', ']', '}', '"', '`'] {
+        assert_eq!(
+            plan_pair_insert(Some(Language::Rust), close, false, None, Some(close)),
+            AutoPairDecision::SkipClosing
+        );
+    }
+    assert_eq!(
+        plan_pair_insert(Some(Language::Python), '\'', false, None, Some('\'')),
+        AutoPairDecision::SkipClosing
+    );
+
+    // Rust lifetime context `&'static` never auto-closes `'`.
+    assert_eq!(
+        plan_pair_insert(Some(Language::Rust), '\'', false, Some('&'), None),
+        AutoPairDecision::InsertLiteral
+    );
+    assert_eq!(
+        plan_pair_insert(Some(Language::Rust), '\'', false, Some('&'), Some(' ')),
+        AutoPairDecision::InsertLiteral
+    );
+
     // Empty-pair double-delete checks.
     assert!(inside_empty_pair(Some(Language::Rust), "()", 1));
+    assert!(inside_empty_pair(Some(Language::Rust), "[]", 1));
+    assert!(inside_empty_pair(Some(Language::Rust), "{}", 1));
     assert!(inside_empty_pair(Some(Language::Rust), "\"\"", 1));
+    assert!(inside_empty_pair(Some(Language::Python), "''", 1));
     assert!(inside_empty_pair(Some(Language::Markdown), "``", 1));
     assert!(!inside_empty_pair(Some(Language::Rust), "''", 1));
     assert!(!inside_empty_pair(Some(Language::Python), "\"a\"\"b\"", 3));
+    assert!(!inside_empty_pair(Some(Language::Rust), "\\\"\"", 2));
 
     // Selection wrapping chains `(` then `"`.
     assert_eq!(

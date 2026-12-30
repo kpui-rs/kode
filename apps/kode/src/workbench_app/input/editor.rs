@@ -11,6 +11,8 @@ pub(super) mod hover;
 pub(crate) mod ime_clipboard_wire;
 mod p7_keys;
 pub(super) mod pointer;
+#[cfg(test)]
+mod w35_ergonomics_tests;
 mod word_select;
 
 pub(super) use self::clipboard::{handle_clipboard_text, handle_clipboard_write_result};

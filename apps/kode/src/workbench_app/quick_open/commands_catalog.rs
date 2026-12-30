@@ -80,6 +80,12 @@ pub(crate) enum QuickOpenAction {
     SurroundBackticks,
     /// Joins selected lines (or current + next line) into one line.
     JoinLines,
+    /// Duplicates the active partial selection inline or the covered line block below.
+    DuplicateLine,
+    /// Moves the active line or selected line block up by one line.
+    MoveLineUp,
+    /// Moves the active line or selected line block down by one line.
+    MoveLineDown,
     /// Toggles line comments for the active line or selection.
     ToggleLineComment,
     /// Toggles block comments around the active selection.
@@ -222,6 +228,9 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("editor.surround_quotes", "cmd-edit-surround-quotes", "cmd-cat-edit", "surround wrap double quotes", QuickOpenAction::SurroundQuotes),
     def("editor.surround_backticks", "cmd-edit-surround-backticks", "cmd-cat-edit", "surround wrap backticks code", QuickOpenAction::SurroundBackticks),
     def("editor.join_lines", "cmd-edit-join-lines", "cmd-cat-edit", "join merge lines", QuickOpenAction::JoinLines),
+    def("editor.duplicate_line", "cmd-edit-duplicate-line", "cmd-cat-edit", "duplicate copy clone line selection", QuickOpenAction::DuplicateLine),
+    def("editor.move_line_up", "cmd-edit-move-line-up", "cmd-cat-edit", "move swap line up", QuickOpenAction::MoveLineUp),
+    def("editor.move_line_down", "cmd-edit-move-line-down", "cmd-cat-edit", "move swap line down", QuickOpenAction::MoveLineDown),
     def("editor.toggle_line_comment", "cmd-edit-line-comment", "cmd-cat-edit", "comment line toggle", QuickOpenAction::ToggleLineComment),
     def("editor.toggle_block_comment", "cmd-edit-block-comment", "cmd-cat-edit", "comment block toggle", QuickOpenAction::ToggleBlockComment),
     def("editor.fold_all", "cmd-edit-fold-all", "cmd-cat-edit", "fold collapse all regions", QuickOpenAction::FoldAll),
@@ -263,6 +272,9 @@ const fn preset_action_for_command(command_id: &str) -> Option<&'static str> {
         b"file.reopen_closed_tab" => Some("view.reopenClosedTab"),
         b"editor.undo" => Some("editor.undo"),
         b"editor.redo" => Some("editor.redo"),
+        b"editor.duplicate_line" => Some("editor.duplicateLine"),
+        b"editor.move_line_up" => Some("editor.moveLineUp"),
+        b"editor.move_line_down" => Some("editor.moveLineDown"),
         b"editor.toggle_line_comment" => Some("editor.lineComment"),
         b"editor.toggle_block_comment" => Some("editor.blockComment"),
         b"view.settings" => Some("settings.open"),
@@ -441,59 +453,5 @@ pub(crate) fn filter_commands(query: &str, limit: usize) -> Vec<CommandMatch> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::keymap::default_effective_keymap;
-    use kode_core::services::ContextKeyService;
-
-    /// Confirms preset-aware shortcut resolution switches dynamically across classic IDE / VS Code / Eclipse.
-    #[test]
-    fn preset_shortcut_for_command_syncs_across_all_three_presets() {
-        assert_eq!(
-            preset_shortcut_for_command(KeymapPreset::IntelliJIdea, "quickopen.files"),
-            "Ctrl+Shift+N"
-        );
-        assert_eq!(
-            preset_shortcut_for_command(KeymapPreset::VsCode, "quickopen.files"),
-            "Ctrl+P"
-        );
-        assert_eq!(
-            preset_shortcut_for_command(KeymapPreset::Eclipse, "quickopen.files"),
-            "Ctrl+Shift+R"
-        );
-        assert_eq!(
-            preset_shortcut_for_command(KeymapPreset::VsCode, "view.settings"),
-            "Ctrl+,"
-        );
-        assert_eq!(
-            preset_shortcut_for_command(KeymapPreset::IntelliJIdea, "view.settings"),
-            "Ctrl+Alt+S"
-        );
-        assert_eq!(
-            preset_shortcut_for_command(KeymapPreset::Eclipse, "lsp.goto_definition"),
-            "F3"
-        );
-        assert_eq!(
-            preset_shortcut_for_command(KeymapPreset::VsCode, "lsp.goto_definition"),
-            "F12"
-        );
-    }
-
-    /// Confirms palette badges and `UnifiedCommandRegistry` derive identically from the bundled Windows keymap asset.
-    #[test]
-    fn catalog_and_unified_registry_share_jsonc_shortcuts() {
-        let reg = unified_command_registry();
-        assert_eq!(reg.all().len(), resolved_commands().len());
-        let ctx = ContextKeyService::default();
-        let projected = reg.palette_entries(&ctx, "dev.toggle_perf_hud", Some(default_effective_keymap()), 5);
-        assert_eq!(projected.len(), 1);
-        assert_eq!(projected[0].shortcut, "Ctrl+Shift+Alt+P");
-
-        let by_id = |id: &str| resolved_commands().iter().find(|c| c.id == id);
-        assert_eq!(by_id("quickopen.files").map(|c| c.shortcut), Some("Ctrl+Shift+N"));
-        assert_eq!(by_id("editor.find").map(|c| c.shortcut), Some("Ctrl+F"));
-        assert_eq!(by_id("editor.replace").map(|c| c.shortcut), Some("Ctrl+R"));
-        assert_eq!(by_id("file.close_tab").map(|c| c.shortcut), Some("Ctrl+F4"));
-        assert_eq!(by_id("view.toggle_bottom_dock").map(|c| c.shortcut), Some("Alt+F12"));
-    }
-}
+#[path = "commands_catalog_tests.rs"]
+mod tests;

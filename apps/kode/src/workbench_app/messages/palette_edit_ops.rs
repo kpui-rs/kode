@@ -44,6 +44,18 @@ pub(super) fn apply_edit_palette_action(
         QuickOpenAction::JoinLines => {
             super::reduce::with_controller(state, |c| c.join_lines_active())
         }
+        QuickOpenAction::DuplicateLine => super::reduce::with_controller(state, |c| {
+            let _ = c.duplicate_active_line()?;
+            Ok(())
+        }),
+        QuickOpenAction::MoveLineUp => super::reduce::with_controller(state, |c| {
+            let _ = c.move_active_lines_up()?;
+            Ok(())
+        }),
+        QuickOpenAction::MoveLineDown => super::reduce::with_controller(state, |c| {
+            let _ = c.move_active_lines_down()?;
+            Ok(())
+        }),
         QuickOpenAction::ToggleLineComment => super::reduce::with_controller(state, |c| {
             let _ = c.toggle_line_comment_active()?;
             Ok(())
