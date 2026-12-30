@@ -120,7 +120,7 @@ pub(crate) fn dispatch_tagged_branch_action(
         ACTION_WT_FOCUS_BRANCH => set_worktree_focus(state, false),
         ACTION_WT_FOCUS_PATH => set_worktree_focus(state, true),
         ACTION_WT_TOGGLE_CREATE => toggle_worktree_create_branch(state),
-        _ => return Ok(false),
+        other => return super::w23_safety::dispatch_w23_action(state, other, payload),
     }
     Ok(true)
 }

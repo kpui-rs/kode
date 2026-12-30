@@ -4,9 +4,13 @@
 
 mod branch;
 mod commit;
+pub mod reflog;
 #[cfg(test)]
 mod regression_tests;
 mod remote;
+pub mod safety;
+#[cfg(test)]
+mod safety_tests;
 #[cfg(test)]
 mod tests;
 

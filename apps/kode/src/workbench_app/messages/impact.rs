@@ -192,7 +192,7 @@ impl ImpactSnapshot {
             commit_ui_sig: hash_bytes(shell.commit_message.as_bytes())
                 ^ u64::from(shell.commit_amend)
                 ^ (shell.commit_collapsed_folders.len() as u64).rotate_left(17)
-                ^ (u64::from(shell.commit_group as u8) << 40),
+                ^ (u64::from(shell.commit_group as u8) << 40) ^ shell.branch_flow.w23.ui_rev.rotate_left(9),
             search_ui_sig: hash_bytes(shell.search_query.as_bytes())
                 ^ u64::from(shell.search_case_sensitive)
                 ^ (u64::from(shell.search_whole_word) << 1)
@@ -203,7 +203,7 @@ impl ImpactSnapshot {
             settings_cat: shell.settings_category,
             git_ui_sig: u64::from(shell.git_tree_collapsed)
                 ^ (u64::from(shell.git_filter_bar_open) << 1)
-                ^ (u64::from(shell.git_options_open) << 2),
+                ^ (u64::from(shell.git_options_open) << 2) ^ (u64::from(shell.branch_flow.w23.reflog_active) << 3) ^ shell.branch_flow.w23.ui_rev.rotate_left(9),
             terminal_menu_open: terminal_menu,
             // Mirror `emit/editor.rs` modal suppression so closing Settings/Quick Open re-emits Find Bar.
             find_bar_sig: hash_bytes(shell.w6.find_replace.query.as_bytes())

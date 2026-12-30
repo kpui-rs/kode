@@ -82,6 +82,7 @@ impl KodeWorkbench {
 
     /// Stages one literal file path from disk without modifying open editor buffers.
     pub(crate) fn stage_file_disk(&mut self, relative_path: &str) -> Result<(), String> {
+        self.ensure_preflight_fresh()?;
         let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
         stage_whole_files(repo, &[relative_path])
             .map_err(|error| format!("stage failed: {error}"))?;
@@ -91,6 +92,7 @@ impl KodeWorkbench {
 
     /// Unstages one literal file path without altering worktree bytes.
     pub(crate) fn unstage_file(&mut self, relative_path: &str) -> Result<(), String> {
+        self.ensure_preflight_fresh()?;
         let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
         unstage_whole_files(repo, &[relative_path])
             .map_err(|error| format!("unstage failed: {error}"))?;
@@ -124,6 +126,7 @@ impl KodeWorkbench {
 
     /// Toggles staging across all non-conflict descendants of `folder` without clobbering partial staging.
     pub(crate) fn toggle_stage_folder(&mut self, folder: &str) -> Result<(), String> {
+        self.ensure_preflight_fresh()?;
         let repo = self.git.repo().ok_or_else(|| tr("git-repo-unavailable"))?;
         let entries = self.git.commit_entries().to_vec();
         let current = self

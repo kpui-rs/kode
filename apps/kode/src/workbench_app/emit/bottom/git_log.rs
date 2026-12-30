@@ -9,6 +9,7 @@ mod graph_lanes_ui;
 mod graph_pane;
 pub(crate) mod log_models;
 mod popups;
+mod reflog_view;
 mod refs_pane;
 mod repo_visuals;
 mod winc_icons;
@@ -296,6 +297,11 @@ pub(super) fn emit_console(writer: &mut SlotWriter, context: &RenderContext<'_>)
             });
         }
     });
+}
+
+/// Emits the bounded `Reflog` recovery tab inside the bottom `Git` tool body.
+pub(super) fn emit_reflog(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    reflog_view::emit(writer, context);
 }
 
 /// Resolves the Git Log palette for the active theme polarity.
