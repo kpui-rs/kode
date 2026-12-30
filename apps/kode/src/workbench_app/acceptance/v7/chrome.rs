@@ -49,19 +49,17 @@ fn forbidden_chrome_actions_are_absent_from_real_subtrees() {
 }
 
 #[test]
-fn project_toolbar_emits_all_five_exact_icons() {
+fn project_toolbar_emits_all_four_exact_icons() {
     let workspace =
         TempWorkspace::new().unwrap_or_else(|error| panic!("workspace setup failed: {error}"));
     let session = new_session(&workspace, 1440.0, 900.0);
     let dock = subtree(&session, key("kode/dock/left"));
     let icons = icon_sources(&session, &dock);
     for expected in [
-        KodeIcon::NewFile,
-        KodeIcon::NewFolder,
-        KodeIcon::Refresh,
-        KodeIcon::CollapseAll,
         KodeIcon::Locate,
-        KodeIcon::MoreHorizontal,
+        KodeIcon::CollapseAll,
+        KodeIcon::MoreVertical,
+        KodeIcon::Minus,
     ] {
         assert!(icons.contains(&expected.source()), "missing {expected:?}");
     }
