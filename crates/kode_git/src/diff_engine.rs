@@ -4,9 +4,12 @@
 
 mod align;
 mod geometry;
+mod moved;
 mod repo_diff;
 mod types;
 
+#[cfg(test)]
+mod moved_tests;
 #[cfg(test)]
 mod tests;
 
@@ -19,6 +22,10 @@ use crate::{DiffError, HunkId, RepositoryRevision};
 
 pub use self::geometry::{
     ConnectorKind, DiffAnchorPoint, DiffConnectorBand, DiffScrollMap, compute_visible_connectors,
+};
+pub use self::moved::{
+    MAX_MOVED_SCAN_LINES, MIN_MOVED_BLOCK_LINES, MovedBlockPair, MovedLineMask,
+    detect_moved_blocks,
 };
 pub use self::repo_diff::{
     RepoDiffRequest, compute_repo_diff_document, compute_repo_diff_document_with_request,

@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 
+use kode_git::diff_engine::MovedLineMask;
 use kode_git::{DiffRow, DiffViewRow};
 use kpui::prelude::{NodeKey, SlotWriter};
 
@@ -23,11 +24,18 @@ enum DiffPaneSide {
     Right,
 }
 
+#[derive(Clone, Copy)]
+struct SingleRowFlags {
+    whitespace_ignored: bool,
+    is_moved: bool,
+}
+
 /// Emits top (old) and bottom (new) diff panes separated by the horizontal connector strip.
 pub(super) fn emit_top_bottom(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     diff: &DiffViewData,
+    moved: &MovedLineMask,
     stream: StreamViewport,
     parent: NodeKey,
 ) {
@@ -46,6 +54,7 @@ pub(super) fn emit_top_bottom(
             context,
             top_node.child(2),
             diff,
+            moved,
             stream,
             DiffPaneSide::Left,
         );
@@ -65,6 +74,7 @@ pub(super) fn emit_top_bottom(
             context,
             bot_node.child(2),
             diff,
+            moved,
             stream,
             DiffPaneSide::Right,
         );
@@ -99,6 +109,7 @@ fn emit_single_side_stream(
     context: &RenderContext<'_>,
     parent: NodeKey,
     diff: &DiffViewData,
+    moved: &MovedLineMask,
     stream: StreamViewport,
     side: DiffPaneSide,
 ) {
@@ -116,6 +127,10 @@ fn emit_single_side_stream(
         }
         let row = &diff.rows[row_idx];
         let base_id = row.id().raw();
+        let is_moved = match side {
+            DiffPaneSide::Left => moved.is_removed_moved(row_idx),
+            DiffPaneSide::Right => moved.is_added_moved(row_idx),
+        };
         emitted += match row {
             DiffViewRow::UnchangedFold {
                 fold_id,
@@ -144,7 +159,10 @@ fn emit_single_side_stream(
                 base_id,
                 diff,
                 content,
-                *whitespace_ignored,
+                SingleRowFlags {
+                    whitespace_ignored: *whitespace_ignored,
+                    is_moved,
+                },
                 stream,
                 side,
                 seg_skip,
@@ -165,7 +183,7 @@ fn emit_single_content_row(
     base_id: u64,
     diff: &DiffViewData,
     content: &DiffRow,
-    whitespace_ignored: bool,
+    flags: SingleRowFlags,
     stream: StreamViewport,
     side: DiffPaneSide,
     seg_skip: usize,
@@ -173,8 +191,10 @@ fn emit_single_content_row(
 ) -> usize {
     let path = &diff.path;
     let styles = &context.styles.shell.git_diff;
-    let (left, right, left_bg, right_bg) = split_row_panes(styles, content, whitespace_ignored);
-    let (left_hl, right_hl) = row_intraline_highlights(styles, content, whitespace_ignored);
+    let (left, right, left_bg, right_bg) =
+        split_row_panes(styles, content, flags.whitespace_ignored);
+    let (left_hl, right_hl) = row_intraline_highlights(styles, content, flags.whitespace_ignored);
+    let is_moved = flags.is_moved;
     let (cell, bg_style, highlights) = match side {
         DiffPaneSide::Left => (left, left_bg, left_hl),
         DiffPaneSide::Right => (right, right_bg, right_hl),
@@ -210,6 +230,7 @@ fn emit_single_content_row(
                 show_checkbox_col,
                 select_line,
                 selected,
+                is_moved,
             },
         );
         return 1;
@@ -238,6 +259,7 @@ fn emit_single_content_row(
                 show_checkbox_col,
                 select_line,
                 selected,
+                is_moved,
             },
         );
         count += 1;

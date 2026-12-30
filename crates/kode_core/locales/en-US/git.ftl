@@ -661,3 +661,9 @@ git-w22-tag-label = git tag
 git-w22-tag-delete-label = git tag -d
 git-w22-kind-tag = tag
 git-w22-kind-branch = branch
+
+# Wave 23 Diff Ribbons
+git-diff-overview-ruler-a11y = Diff change overview ruler
+git-diff-overview-mark-a11y = Jump to change { $index }
+git-diff-moved-badge = Moved
+git-diff-moved-mark-label = Relocated code block

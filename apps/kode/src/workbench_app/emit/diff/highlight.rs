@@ -79,6 +79,7 @@ fn build_paint_spans(path: &str, text: &str, styles: &SyntaxStyles) -> Option<Ve
 }
 
 /// Selects a top, middle, or bottom slim scrollbar track alignment from viewport progress.
+#[allow(dead_code, reason = "Replaced by sleek 10px overview_marks ruler")]
 pub(super) fn scrollbar_track_style(
     styles: &GitDiffStyles,
     viewport: ListViewport,

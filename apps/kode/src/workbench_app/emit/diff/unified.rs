@@ -5,13 +5,14 @@
 
 use std::borrow::Cow;
 
+use kode_git::diff_engine::MovedLineMask;
 use kode_git::{DiffLine, DiffRow, DiffViewLayout, DiffViewRow};
 use kpui::prelude::{NodeKey, SlotWriter, StyleId, TextHighlight};
 
 use super::super::common::RenderContext;
 use super::gutter_widgets::emit_checkbox_slot;
 use super::highlight;
-use super::panes::{row_intraline_highlights, wrapped_row_key};
+use super::panes::{emit_moved_accent_strip, row_intraline_highlights, wrapped_row_key};
 use super::rows::{MAX_SINGLE_PANE_CHARS, emit_fold_bar};
 use super::viewport::{
     LineSlice, clip_highlights_to_slice, format_clipped_display, wrap_line_segments,
@@ -104,13 +105,14 @@ pub(super) fn emit_unified(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     diff: &crate::workbench_app::controller::DiffViewData,
+    moved: &MovedLineMask,
     vp: UnifiedViewport,
     parent: NodeKey,
 ) {
     let end = vp.start.saturating_add(vp.window);
     let mut cursor = 0_usize;
     let mut emitted = 0_usize;
-    for row in &diff.rows {
+    for (row_idx, row) in diff.rows.iter().enumerate() {
         let span = unified_row_span(row);
         if span == 0 {
             continue;
@@ -124,11 +126,13 @@ pub(super) fn emit_unified(
             break;
         }
         let allow_line_select = diff.can_stage_lines || diff.can_unstage_lines || diff.can_revert_lines;
+        let moved_flags = (moved.is_removed_moved(row_idx), moved.is_added_moved(row_idx));
         emitted += emit_unified_row(
             writer,
             context,
             diff,
             allow_line_select,
+            moved_flags,
             row,
             parent.child(row.id().raw()),
             cursor,
@@ -149,6 +153,7 @@ fn emit_unified_row(
     context: &RenderContext<'_>,
     diff: &crate::workbench_app::controller::DiffViewData,
     allow_line_select: bool,
+    moved_flags: (bool, bool),
     row: &DiffViewRow,
     node: NodeKey,
     cursor: usize,
@@ -185,6 +190,8 @@ fn emit_unified_row(
                     allow_line_select,
                     selected_lines: &diff.selected_lines,
                     whitespace_ignored: *whitespace_ignored,
+                    old_moved: moved_flags.0,
+                    new_moved: moved_flags.1,
                     row_start: cursor,
                     win_end,
                     remaining,
@@ -206,6 +213,8 @@ fn emit_unified_row(
             UnifiedRowFlags {
                 allow_line_select,
                 whitespace_ignored: *whitespace_ignored,
+                old_moved: moved_flags.0,
+                new_moved: moved_flags.1,
             },
             &diff.selected_lines,
             content,
@@ -220,6 +229,8 @@ struct UnifiedModifiedCtx<'a> {
     allow_line_select: bool,
     selected_lines: &'a std::collections::BTreeSet<kode_git::StageLine>,
     whitespace_ignored: bool,
+    old_moved: bool,
+    new_moved: bool,
     row_start: usize,
     win_end: usize,
     remaining: usize,
@@ -244,7 +255,7 @@ fn emit_unified_modified(
         emitted += emit_unified_line_entry(
             writer,
             context,
-            UnifiedLine { node: node.child(1), path: ctx.path, allow_line_select: ctx.allow_line_select, selected: sel, marker: "-", line_number: old.line_number(), line: old, bg_style: pick(styles.diff_row_del), highlights: ctx.old_highlights, vp: ctx.vp, remaining: ctx.remaining.saturating_sub(emitted) },
+            UnifiedLine { node: node.child(1), path: ctx.path, allow_line_select: ctx.allow_line_select, selected: sel, is_moved: ctx.old_moved, marker: "-", line_number: old.line_number(), line: old, bg_style: pick(styles.diff_row_del), highlights: ctx.old_highlights, vp: ctx.vp, remaining: ctx.remaining.saturating_sub(emitted) },
         );
     }
     let second = ctx.row_start.saturating_add(1);
@@ -253,14 +264,19 @@ fn emit_unified_modified(
         emitted += emit_unified_line_entry(
             writer,
             context,
-            UnifiedLine { node: node.child(2), path: ctx.path, allow_line_select: ctx.allow_line_select, selected: sel, marker: "+", line_number: new.line_number(), line: new, bg_style: pick(styles.diff_row_add), highlights: ctx.new_highlights, vp: ctx.vp, remaining: ctx.remaining.saturating_sub(emitted) },
+            UnifiedLine { node: node.child(2), path: ctx.path, allow_line_select: ctx.allow_line_select, selected: sel, is_moved: ctx.new_moved, marker: "+", line_number: new.line_number(), line: new, bg_style: pick(styles.diff_row_add), highlights: ctx.new_highlights, vp: ctx.vp, remaining: ctx.remaining.saturating_sub(emitted) },
         );
     }
     emitted
 }
 
 #[derive(Clone, Copy)]
-struct UnifiedRowFlags { allow_line_select: bool, whitespace_ignored: bool }
+struct UnifiedRowFlags {
+    allow_line_select: bool,
+    whitespace_ignored: bool,
+    old_moved: bool,
+    new_moved: bool,
+}
 
 #[allow(clippy::too_many_arguments, reason = "Passes unified viewport config without extra allocations")]
 fn emit_unified_content(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey, path: &str, flags: UnifiedRowFlags, selected_lines: &std::collections::BTreeSet<kode_git::StageLine>, content: &DiffRow, vp: UnifiedViewport, remaining: usize) -> usize {
@@ -268,15 +284,15 @@ fn emit_unified_content(writer: &mut SlotWriter, context: &RenderContext<'_>, no
     let pick = |active: StyleId| if flags.whitespace_ignored { styles.diff_row } else { active };
     match content {
         DiffRow::Equal(line) => emit_unified_line_entry(
-            writer, context, UnifiedLine { node, path, allow_line_select: false, selected: false, marker: " ", line_number: line.new_line_number(), line, bg_style: styles.diff_row, highlights: &[], vp, remaining },
+            writer, context, UnifiedLine { node, path, allow_line_select: false, selected: false, is_moved: false, marker: " ", line_number: line.new_line_number(), line, bg_style: styles.diff_row, highlights: &[], vp, remaining },
         ),
         DiffRow::Added(line) => {
             let sel = selected_lines.contains(&kode_git::StageLine::New(line.line_number().saturating_sub(1) as usize));
-            emit_unified_line_entry(writer, context, UnifiedLine { node, path, allow_line_select: flags.allow_line_select, selected: sel, marker: "+", line_number: line.line_number(), line, bg_style: pick(styles.diff_row_add), highlights: &[], vp, remaining })
+            emit_unified_line_entry(writer, context, UnifiedLine { node, path, allow_line_select: flags.allow_line_select, selected: sel, is_moved: flags.new_moved, marker: "+", line_number: line.line_number(), line, bg_style: pick(styles.diff_row_add), highlights: &[], vp, remaining })
         }
         DiffRow::Removed(line) => {
             let sel = selected_lines.contains(&kode_git::StageLine::Old(line.line_number().saturating_sub(1) as usize));
-            emit_unified_line_entry(writer, context, UnifiedLine { node, path, allow_line_select: flags.allow_line_select, selected: sel, marker: "-", line_number: line.line_number(), line, bg_style: pick(styles.diff_row_del), highlights: &[], vp, remaining })
+            emit_unified_line_entry(writer, context, UnifiedLine { node, path, allow_line_select: flags.allow_line_select, selected: sel, is_moved: flags.old_moved, marker: "-", line_number: line.line_number(), line, bg_style: pick(styles.diff_row_del), highlights: &[], vp, remaining })
         }
         DiffRow::Modified { .. } | DiffRow::Gap => 0,
     }
@@ -287,6 +303,7 @@ struct UnifiedLine<'a> {
     path: &'a str,
     allow_line_select: bool,
     selected: bool,
+    is_moved: bool,
     marker: &'a str,
     line_number: u64,
     line: &'a DiffLine,
@@ -350,6 +367,9 @@ fn emit_unified_segment(
     let styles = &context.styles.shell.git_diff;
     let clipped_hl = clip_highlights_to_slice(&slice, item.highlights);
     writer.container(node, item.bg_style, |writer| {
+        if item.is_moved {
+            emit_moved_accent_strip(writer, context, node.child(5));
+        }
         if item.allow_line_select {
             let toggle_action = first_segment
                 .then(|| match item.marker {

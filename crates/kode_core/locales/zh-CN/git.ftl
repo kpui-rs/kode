@@ -628,3 +628,9 @@ git-w22-tag-label = git tag
 git-w22-tag-delete-label = git tag -d
 git-w22-kind-tag = 标签
 git-w22-kind-branch = 分支
+
+# Wave 23 Diff Ribbons
+git-diff-overview-ruler-a11y = 差异变更概览标尺
+git-diff-overview-mark-a11y = 跳转到变更 { $index }
+git-diff-moved-badge = 已移动
+git-diff-moved-mark-label = 已移动代码块

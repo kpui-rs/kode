@@ -10,7 +10,7 @@ use super::super::viewport::wrap_line_segments;
 /// Computes the exact emitted visual row count for one aligned Side-by-Side row.
 ///
 /// Both panes emit `max(left_segs, right_segs)` lines so left and right stay lockstep-aligned.
-pub(super) fn sbs_visual_span(row: &DiffViewRow, word_wrap: bool, wrap_cols: usize) -> usize {
+pub(in crate::workbench_app::emit::diff) fn sbs_visual_span(row: &DiffViewRow, word_wrap: bool, wrap_cols: usize) -> usize {
     if !word_wrap {
         return 1;
     }
@@ -31,13 +31,13 @@ pub(super) fn sbs_visual_span(row: &DiffViewRow, word_wrap: bool, wrap_cols: usi
 
 /// Which pane side is being measured for single-pane wrapped height.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum WrapPaneSide {
+pub(in crate::workbench_app::emit::diff) enum WrapPaneSide {
     Left,
     Right,
 }
 
 /// Computes the exact emitted visual row count for one single-pane (`TopBottom`) row.
-pub(super) fn single_side_visual_span(
+pub(in crate::workbench_app::emit::diff) fn single_side_visual_span(
     row: &DiffViewRow,
     word_wrap: bool,
     wrap_cols: usize,
