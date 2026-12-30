@@ -6,8 +6,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use crate::search::SearchHit;
-use crate::workspace::glob_matches;
+use crate::search::{GlobFilter as CoreGlobFilter, SearchHit};
 
 /// Borrowed group of search hits belonging to one normalized workspace-relative file path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,98 +46,24 @@ pub struct SearchGroupSummary {
     pub first_line: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct GlobPattern {
-    pattern: String,
-    directory_only: bool,
-    match_filename_only: bool,
-}
-
-impl GlobPattern {
-    /// Matches this compiled pattern against a normalized workspace-relative file path.
-    fn matches_path(&self, normalized_path: &str) -> bool {
-        if self.directory_only {
-            return self.matches_directory_prefix(normalized_path);
-        }
-        if self.match_filename_only {
-            let filename = normalized_path
-                .rsplit_once('/')
-                .map_or(normalized_path, |(_, name)| name);
-            glob_matches(self.pattern.as_bytes(), filename.as_bytes())
-        } else {
-            glob_matches(self.pattern.as_bytes(), normalized_path.as_bytes())
-        }
-    }
-
-    /// Matches directory-scoped rules like `target/` or `src/gen/` against parent prefixes.
-    fn matches_directory_prefix(&self, normalized_path: &str) -> bool {
-        let Some((parent, _)) = normalized_path.rsplit_once('/') else {
-            return false;
-        };
-        if self.match_filename_only {
-            parent
-                .split('/')
-                .any(|segment| glob_matches(self.pattern.as_bytes(), segment.as_bytes()))
-        } else {
-            let mut prefix_end = 0_usize;
-            for segment in parent.split('/') {
-                if prefix_end > 0 {
-                    prefix_end += 1;
-                }
-                prefix_end += segment.len();
-                let prefix = &parent[..prefix_end];
-                if glob_matches(self.pattern.as_bytes(), prefix.as_bytes()) {
-                    return true;
-                }
-            }
-            false
-        }
-    }
-}
-
 /// Lightweight comma-separated include/exclude glob filter (for example `*.rs, *.toml, !target/`).
 ///
-/// Reuses the slash-aware DP matcher from `workspace::gitignore` without external crates.
+/// Delegates to [`crate::search::GlobFilter`] so UI filtering and workspace traversal share
+/// identical brace expansion, `!` negation, trailing `/` directory rules, and Windows casing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct GlobFilter {
-    includes: Vec<GlobPattern>,
-    excludes: Vec<GlobPattern>,
-}
+pub struct GlobFilter(CoreGlobFilter);
 
 impl GlobFilter {
     /// Parses a comma-separated list of include and `!`-prefixed exclude glob patterns.
     #[must_use]
     pub fn parse(spec: &str) -> Self {
-        let mut includes = Vec::new();
-        let mut excludes = Vec::new();
-        for raw in spec.split(',') {
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let (is_exclude, body) = match trimmed.strip_prefix('!') {
-                Some(rest) => (true, rest.trim()),
-                None => (false, trimmed),
-            };
-            if body.is_empty() {
-                continue;
-            }
-            let Some(compiled) = compile_pattern(body) else {
-                continue;
-            };
-            if is_exclude {
-                excludes.push(compiled);
-            } else {
-                includes.push(compiled);
-            }
-        }
-        Self { includes, excludes }
+        Self(CoreGlobFilter::parse_spec(spec))
     }
 
     /// Returns `true` when no include or exclude patterns were configured.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.includes.is_empty() && self.excludes.is_empty()
+        self.0.is_empty()
     }
 
     /// Returns `true` when `path` passes all configured include and exclude patterns.
@@ -146,19 +71,7 @@ impl GlobFilter {
     /// When no include patterns are present, all paths are included unless matched by an exclude.
     #[must_use]
     pub fn matches(&self, path: &str) -> bool {
-        let normalized = normalize_path_cow(path);
-        let included = self.includes.is_empty()
-            || self
-                .includes
-                .iter()
-                .any(|pattern| pattern.matches_path(normalized.as_ref()));
-        if !included {
-            return false;
-        }
-        !self
-            .excludes
-            .iter()
-            .any(|pattern| pattern.matches_path(normalized.as_ref()))
+        self.0.matches(path)
     }
 }
 
@@ -204,26 +117,6 @@ pub fn filter_hits_by_glob<'a>(hits: &'a [SearchHit], filter: &GlobFilter) -> Ve
     hits.iter()
         .filter(|hit| filter.matches(&hit.path))
         .collect()
-}
-
-/// Compiles one trimmed glob token into a slash-normalized pattern descriptor.
-fn compile_pattern(raw: &str) -> Option<GlobPattern> {
-    let mut normalized = raw.replace('\\', "/");
-    if let Some(stripped) = normalized.strip_prefix("./") {
-        normalized = stripped.to_owned();
-    }
-    let directory_only = normalized.ends_with('/');
-    let trimmed = normalized.trim_matches('/');
-    if trimmed.is_empty() {
-        return None;
-    }
-    let anchored = normalized.starts_with('/');
-    let match_filename_only = !anchored && !trimmed.contains('/');
-    Some(GlobPattern {
-        pattern: trimmed.to_owned(),
-        directory_only,
-        match_filename_only,
-    })
 }
 
 /// Normalizes `\` separators and strips leading `./` without allocating when already clean.

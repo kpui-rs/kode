@@ -150,7 +150,7 @@ fn emit_file_mask_box(
         context.styles.shell.settings.search_box
     };
     writer.begin_container(mask_box, box_style);
-    apply_fixed_size(writer, 96.0, 22.0);
+    apply_fixed_size(writer, 152.0, 22.0);
     if let Some(act) = focus_include
         && modal.file_mask_enabled
     {
@@ -270,9 +270,10 @@ pub(super) fn emit_query_bar(
     writer.end();
 
     if let Some(err) = state.regex_error {
+        let banner = crate::workbench_app::emit::project::search::format_regex_error_banner(err);
         writer.begin_container(node.child(60), context.styles.shell.dock.header);
         apply_fixed_h(writer, 20.0);
-        writer.text_styled(node.child(61), context.styles.text.warn, err);
+        writer.text_styled(node.child(61), context.styles.text.error, &banner);
         writer.end();
     }
 }

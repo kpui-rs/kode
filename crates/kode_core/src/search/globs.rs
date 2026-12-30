@@ -44,11 +44,18 @@ pub fn split_glob_patterns(text: &str) -> Vec<String> {
     patterns
 }
 
+/// Compiled glob entry tracking whether leading `/` anchored a basename pattern to workspace root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CompiledGlob {
+    pattern: String,
+    anchored: bool,
+}
+
 /// Compiled include/exclude glob filter applied to normalized `/`-separated relative paths.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GlobFilter {
-    includes: Vec<String>,
-    excludes: Vec<String>,
+    includes: Vec<CompiledGlob>,
+    excludes: Vec<CompiledGlob>,
 }
 
 impl GlobFilter {
@@ -75,10 +82,25 @@ impl GlobFilter {
         Self { includes, excludes }
     }
 
+    /// Parses a comma-separated mask string with optional `!` negation prefixes.
+    #[must_use]
+    pub fn parse_spec(spec: &str) -> Self {
+        Self::new(&[spec.to_owned()], &[])
+    }
+
     /// Returns `true` when no include or exclude patterns are active.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.includes.is_empty() && self.excludes.is_empty()
+    }
+
+    /// Returns `true` when at least one positive include pattern is active.
+    ///
+    /// Negation-only masks such as `!*.lock` return `false` so callers know non-excluded
+    /// entries (including untitled buffers) remain eligible.
+    #[must_use]
+    pub fn has_includes(&self) -> bool {
+        !self.includes.is_empty()
     }
 
     /// Returns `true` when normalized relative `path` satisfies include rules and avoids excludes.
@@ -94,16 +116,40 @@ impl GlobFilter {
 
 fn normalize_rel(path: &str) -> String {
     let slash = path.replace('\\', "/");
-    slash.strip_prefix("./").unwrap_or(&slash).to_owned()
+    let mut slice = slash.as_str();
+    while let Some(rest) = slice.strip_prefix("./") {
+        slice = rest;
+    }
+    slice.to_owned()
 }
 
-fn push_expanded(out: &mut Vec<String>, pattern: &str) {
+fn compile_pattern(raw: &str) -> Option<CompiledGlob> {
+    let norm = normalize_rel(raw);
+    let anchored = norm.starts_with('/');
+    let dir_only = norm.ends_with('/');
+    let trimmed = norm.trim_matches('/');
+    if trimmed.is_empty() {
+        return None;
+    }
+    let pattern = if dir_only {
+        if !anchored && !trimmed.contains('/') {
+            format!("**/{trimmed}/**")
+        } else {
+            format!("{trimmed}/**")
+        }
+    } else {
+        trimmed.to_owned()
+    };
+    Some(CompiledGlob { pattern, anchored })
+}
+
+fn push_expanded(out: &mut Vec<CompiledGlob>, pattern: &str) {
     if pattern.is_empty() {
         return;
     }
-    for expanded in expand_braces(&normalize_rel(pattern)) {
-        if !expanded.is_empty() {
-            out.push(expanded);
+    for expanded in expand_braces(pattern) {
+        if let Some(compiled) = compile_pattern(&expanded) {
+            out.push(compiled);
         }
     }
 }
@@ -176,13 +222,13 @@ fn split_unescaped_commas(text: &str) -> Vec<String> {
 }
 
 /// Matches a normalized glob pattern (`**`, `*`, `?`, bare filename) against a relative path.
-fn glob_matches(pattern: &str, path: &str) -> bool {
-    // A bare pattern without `/` matches the basename (matching standard ripgrep UX for `*.rs`).
-    if !pattern.contains('/') {
+fn glob_matches(rule: &CompiledGlob, path: &str) -> bool {
+    // Unanchored bare patterns without `/` match the basename (standard `*.rs` UX).
+    if !rule.anchored && !rule.pattern.contains('/') {
         let basename = path.rsplit('/').next().unwrap_or(path);
-        return wildcard_match(pattern.as_bytes(), basename.as_bytes());
+        return wildcard_match(rule.pattern.as_bytes(), basename.as_bytes());
     }
-    wildcard_match(pattern.as_bytes(), path.as_bytes())
+    wildcard_match(rule.pattern.as_bytes(), path.as_bytes())
 }
 
 /// Deterministic O(P*T) glob matcher supporting `**/` (zero or more dirs), `**`, `*`, and `?`.
@@ -198,18 +244,24 @@ fn wildcard_match(pat: &[u8], text: &[u8]) -> bool {
     while i < n {
         curr.fill(false);
         if i + 1 < n && pat[i] == b'*' && pat[i + 1] == b'*' {
-            let step = if i + 2 < n && pat[i + 2] == b'/' {
-                3
+            let is_dir_globstar = i + 2 < n && pat[i + 2] == b'/';
+            if is_dir_globstar {
+                // `**/` matches zero directories (`prev[j]`) or any prefix ending at `/`.
+                let mut seen_prev = false;
+                for j in 0..=m {
+                    seen_prev |= prev[j];
+                    curr[j] = prev[j] || (seen_prev && j > 0 && text[j - 1] == b'/');
+                }
+                i += 3;
             } else {
-                2
-            };
-            // `**` / `**/` matches zero or more arbitrary bytes (including `/`).
-            let mut matched = false;
-            for j in 0..=m {
-                matched |= prev[j];
-                curr[j] = matched;
+                // Trailing or standalone `**` matches zero or more arbitrary bytes (including `/`).
+                let mut matched = false;
+                for j in 0..=m {
+                    matched |= prev[j];
+                    curr[j] = matched;
+                }
+                i += 2;
             }
-            i += step;
         } else if pat[i] == b'*' {
             // Single `*` matches zero or more non-`/` bytes.
             curr[0] = prev[0];
@@ -280,6 +332,61 @@ mod tests {
         assert!(filter.matches("lib.rs"));
         assert!(!filter.matches("src/mod.rs"));
         assert!(!filter.matches("README.md"));
+    }
+
+    #[test]
+    fn multi_include_exclude_only_and_path_glob_exclusions() {
+        let multi = GlobFilter::parse_spec(" *.rs , *.toml ");
+        assert!(multi.has_includes());
+        assert!(multi.matches("src/lib.rs"));
+        assert!(multi.matches("Cargo.toml"));
+        assert!(!multi.matches("README.md"));
+
+        let inc_exc = GlobFilter::parse_spec("*.rs, !*_test.rs, !tests/**");
+        assert!(inc_exc.has_includes());
+        assert!(inc_exc.matches("src/search.rs"));
+        assert!(!inc_exc.matches("src/search_test.rs"));
+        assert!(!inc_exc.matches("tests/integration.rs"));
+        assert!(inc_exc.matches("mytests/keep.rs"));
+
+        let exc_only = GlobFilter::parse_spec(" !*.lock ");
+        assert!(!exc_only.is_empty());
+        assert!(!exc_only.has_includes());
+        assert!(exc_only.matches("src/main.rs"));
+        assert!(exc_only.matches("README.md"));
+        assert!(!exc_only.matches("Cargo.lock"));
+        assert!(!exc_only.matches("nested/package.lock"));
+
+        let path_exc = GlobFilter::parse_spec("!generated/**, !target/, !src/gen/");
+        assert!(!path_exc.matches("generated/schema.rs"));
+        assert!(path_exc.matches("src/generated/keep.rs"));
+        assert!(!path_exc.matches("target/debug/out.rs"));
+        assert!(!path_exc.matches("crates/a/target/out.rs"));
+        assert!(path_exc.matches("crates/a/mytarget/keep.rs"));
+        assert!(!path_exc.matches("src/gen/bindings.rs"));
+        assert!(path_exc.matches("other/src/gen/keep.rs"));
+    }
+
+    #[test]
+    fn globstar_dir_boundary_prevents_partial_name_matches() {
+        let filter = GlobFilter::new(&["**/skip.rs".to_owned()], &[]);
+        assert!(filter.matches("skip.rs"));
+        assert!(filter.matches("src/skip.rs"));
+        assert!(!filter.matches("src/autoskip.rs"));
+
+        let dir_filter = GlobFilter::new(&[], &["**/tests/**".to_owned()]);
+        assert!(!dir_filter.matches("tests/a.rs"));
+        assert!(!dir_filter.matches("src/tests/a.rs"));
+        assert!(dir_filter.matches("src/mytests/a.rs"));
+
+        let anchored = GlobFilter::parse_spec("/main.rs");
+        assert!(anchored.matches("main.rs"));
+        assert!(!anchored.matches("src/main.rs"));
+
+        let empty = GlobFilter::parse_spec(" ,  , !  ");
+        assert!(empty.is_empty());
+        assert!(!empty.has_includes());
+        assert!(empty.matches("anything.bin"));
     }
 
     #[test]

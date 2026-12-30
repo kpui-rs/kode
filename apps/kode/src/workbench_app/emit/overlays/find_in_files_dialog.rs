@@ -340,7 +340,11 @@ pub(super) fn format_header_match_summary(
     search_state: crate::search_panel::SearchPanelState,
 ) -> String {
     if state.hits.is_empty() {
-        return crate::workbench_app::i18n::tr("search-summary-no-matches");
+        return if state.regex_error.is_some() {
+            String::new()
+        } else {
+            crate::workbench_app::i18n::tr("search-summary-no-matches")
+        };
     }
     let mut unique_files = std::collections::BTreeSet::new();
     for hit in state.hits {
