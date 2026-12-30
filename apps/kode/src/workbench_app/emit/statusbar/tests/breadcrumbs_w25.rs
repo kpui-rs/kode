@@ -265,3 +265,232 @@ fn build_status_view_exposes_enclosing_local_outline_symbol_without_lsp() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+fn srgb_luminance(color: kpui::types::Color) -> f32 {
+    let [r, g, b, _] = color.to_rgba8_premul();
+    let lin = |ch: u8| {
+        let v = f32::from(ch) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+fn wcag_contrast(fg: kpui::types::Color, bg: kpui::types::Color) -> f32 {
+    let l1 = srgb_luminance(fg);
+    let l2 = srgb_luminance(bg);
+    (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+}
+
+#[derive(Debug)]
+struct PopupWakeHost {
+    viewport: kpui::prelude::Size<kpui::prelude::Px>,
+    wakes_left: std::sync::atomic::AtomicUsize,
+    wake_seen: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    drained: std::sync::atomic::AtomicBool,
+}
+
+impl kpui::host::RuntimeHost for PopupWakeHost {
+    fn viewport(&self) -> kpui::prelude::Size<kpui::prelude::Px> {
+        self.viewport
+    }
+    fn scale_factor(&self) -> kpui::prelude::ScaleFactor {
+        kpui::prelude::ScaleFactor::STANDARD_1X
+    }
+    fn present(&mut self, _: &kpui::prelude::FramePlan) -> Result<(), kpui::host::HostError> {
+        Ok(())
+    }
+    fn capabilities(&self) -> kpui::host::HostCapabilities {
+        kpui::host::HostCapabilities::default()
+    }
+    fn next_event(
+        &mut self,
+    ) -> Result<Option<kpui::platform::PlatformEvent>, kpui::host::HostError> {
+        if self.drained.load(Ordering::Acquire) || self.wakes_left.load(Ordering::Acquire) == 0 {
+            return Ok(None);
+        }
+        self.wakes_left.fetch_sub(1, Ordering::AcqRel);
+        if self.wake_seen.load(Ordering::Acquire) {
+            self.drained.store(true, Ordering::Release);
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Ok(Some(kpui::platform::PlatformEvent::WakeRequested))
+    }
+}
+
+impl crate::fixture::host::HitTestHostExt for PopupWakeHost {}
+
+fn open_popup_session(
+    tag: &str,
+) -> (
+    std::path::PathBuf,
+    crate::fixture::WorkbenchSession<PopupWakeHost>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    use kpui::prelude::{Px, Size};
+    let dir = temp_workspace(tag);
+    std::fs::create_dir_all(dir.join("src/nested/sub_pkg"))
+        .unwrap_or_else(|e| panic!("mkdir sub_pkg: {e}"));
+    std::fs::write(dir.join("src/nested/demo.rs"), "pub fn a() -> i32 { 1 }\n")
+        .unwrap_or_else(|e| panic!("write demo.rs: {e}"));
+    let wake_seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let host = PopupWakeHost {
+        viewport: Size::new(Px(1280.0), Px(820.0)),
+        wakes_left: std::sync::atomic::AtomicUsize::new(80),
+        wake_seen: std::sync::Arc::clone(&wake_seen),
+        drained: std::sync::atomic::AtomicBool::new(false),
+    };
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::default(),
+        host,
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("init failed: {e}"));
+    let wake = session
+        .controller
+        .borrow()
+        .wake_handle()
+        .unwrap_or_else(|| panic!("expected wake handle"));
+    let seen_bg = std::sync::Arc::clone(&wake_seen);
+    wake.attach_native_wake(move || seen_bg.store(true, Ordering::Release));
+    session
+        .controller
+        .borrow_mut()
+        .open_file("src/nested/demo.rs")
+        .unwrap_or_else(|e| panic!("open demo.rs: {e}"));
+    let _ = session.runtime.rebuild_frame();
+    (dir, session, wake_seen)
+}
+
+#[test]
+fn breadcrumb_popup_emits_themed_file_and_folder_icons_matching_explorer() {
+    use crate::icons::file_icons::{EntryKind, classify_entry_icon};
+    use crate::icons::theme::IconThemeId;
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use kpui::prelude::NodeKey;
+
+    let (dir, mut session, wake_seen) = open_popup_session("popup-icons");
+    let icon_theme = {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        IconThemeId::from_config(st.0.shell.settings.v5.icon_theme.as_str())
+    };
+    wake_seen.store(false, Ordering::Release);
+    let _ = session.dispatch_message(WorkbenchMsg::Statusbar(StatusbarMsg::BreadcrumbClick(2)));
+    let _ = session.runtime.run_until_close();
+
+    let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+    let labels: Vec<&str> = st
+        .0
+        .shell
+        .breadcrumb_dropdown
+        .entries
+        .iter()
+        .map(|e| e.label.as_str())
+        .collect();
+    assert_eq!(labels, vec!["sub_pkg", "demo.rs", "helper.rs", "mod.rs"]);
+    assert_eq!(st.0.shell.breadcrumb_dropdown.selected, 1, "demo.rs must be preselected");
+
+    let kernel = session.runtime.kernel();
+    let slots = kernel
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or_else(|| panic!("missing overlay scope slots"));
+    let card = NodeKey::from_str("kode/overlay/breadcrumb_popup/card");
+    let icon_at = |slot_idx: u64| {
+        let target = card.child(10 + slot_idx).child(1);
+        let slot = slots
+            .iter()
+            .find(|s| s.key == target)
+            .unwrap_or_else(|| panic!("missing icon slot {slot_idx}"));
+        kernel
+            .committed_icon_source(session.scopes.overlay, slot)
+            .unwrap_or_else(|| panic!("missing icon source for slot {slot_idx}"))
+    };
+
+    let dir_icon = icon_at(0);
+    let expected_dir =
+        icon_theme.icon_source(classify_entry_icon("sub_pkg", EntryKind::FolderCollapsed));
+    assert_eq!(dir_icon, expected_dir, "folder entry must use themed Folder icon");
+    assert_ne!(dir_icon, KodeIcon::Folder.source(), "must not emit generic Folder icon");
+
+    let rs_icon = icon_at(1);
+    let expected_rs = icon_theme.icon_source(classify_entry_icon("demo.rs", EntryKind::File));
+    assert_eq!(rs_icon, expected_rs, "demo.rs must use themed Rust icon");
+    assert_ne!(rs_icon, KodeIcon::File.source(), "must not emit generic File icon");
+
+    drop(session);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn breadcrumb_popup_selected_row_uses_wcag_blue_selection_in_dark_and_light() {
+    use crate::workbench_app::chrome::layout::docks::DARK_EXPLORER_SELECTED_BG;
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use crate::workbench_app::theme::UiTheme;
+    use kpui::prelude::NodeKey;
+    use kpui::types::StateMask;
+
+    let (dir, mut session, wake_seen) = open_popup_session("popup-blue-sel");
+    wake_seen.store(false, Ordering::Release);
+    let _ = session.dispatch_message(WorkbenchMsg::Statusbar(StatusbarMsg::BreadcrumbClick(2)));
+    let _ = session.runtime.run_until_close();
+
+    for theme in [UiTheme::Dark, UiTheme::Light] {
+        let _ = session.dispatch_message(WorkbenchMsg::SetTheme(theme));
+        let _ = session.runtime.rebuild_frame();
+        let selected_idx = {
+            let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+            st.0.shell.breadcrumb_dropdown.selected as u64
+        };
+        let slots = session
+            .runtime
+            .kernel()
+            .committed_scope_slots(session.scopes.overlay)
+            .unwrap_or_else(|| panic!("missing overlay scope slots"));
+        let card = NodeKey::from_str("kode/overlay/breadcrumb_popup/card");
+        let row_key = card.child(10 + selected_idx);
+        let sel_row = slots
+            .iter()
+            .find(|s| s.key == row_key)
+            .unwrap_or_else(|| panic!("missing selected row slot"));
+        let sel_label = slots
+            .iter()
+            .find(|s| s.key == row_key.child(2))
+            .unwrap_or_else(|| panic!("missing selected label slot"));
+
+        let palette = crate::workbench_app::theme::palette_for_preset(theme.preset());
+        let table = session.runtime.style_table();
+        let row_paint = table
+            .resolve(sel_row.style, StateMask::NONE, &palette)
+            .unwrap_or_else(|e| panic!("resolve row: {e:?}"));
+        let label_paint = table
+            .resolve(sel_label.style, StateMask::NONE, &palette)
+            .unwrap_or_else(|e| panic!("resolve label: {e:?}"));
+        let bg = row_paint.background();
+        let fg = label_paint.foreground();
+
+        match theme {
+            UiTheme::Dark => {
+                assert_eq!(bg, DARK_EXPLORER_SELECTED_BG, "Dark popup selection must be #2E436E");
+                assert_eq!(fg, kpui::types::Color::WHITE, "Dark popup selected text must be white");
+            }
+            UiTheme::Light => {
+                let [r, g, b, _] = bg.to_rgba8_premul();
+                assert!(b > r && b > g, "Light popup selection must be blue: ({r},{g},{b})");
+                assert_eq!(fg, theme.colors().text_body, "Light popup selected text must be dark ink");
+            }
+        }
+        let ratio = wcag_contrast(fg, bg);
+        assert!(
+            ratio >= 4.5,
+            "{theme:?} selected label contrast {ratio:.2}:1 must meet WCAG AA >= 4.5:1"
+        );
+    }
+
+    drop(session);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
