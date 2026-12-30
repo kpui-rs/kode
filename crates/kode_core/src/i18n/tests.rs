@@ -83,7 +83,7 @@ fn en_us_and_zh_cn_have_full_key_param_and_ref_parity() {
     }
 }
 
-const SAMPLE_I18N_ARGS: [(&str, ArgValue<'_>); 87] = [
+const SAMPLE_I18N_ARGS: [(&str, ArgValue<'_>); 92] = [
         ("count", ArgValue::Int(0)),
         ("limit", ArgValue::Int(65_536)),
         ("name", ArgValue::Str("main.rs")),
@@ -171,6 +171,11 @@ const SAMPLE_I18N_ARGS: [(&str, ArgValue<'_>); 87] = [
         ("upstream", ArgValue::Str("origin/main")),
         ("changes", ArgValue::Str("2 changes")),
         ("repos", ArgValue::Str("2 repos")),
+        ("checked", ArgValue::Int(2)),
+        ("kind", ArgValue::Str("branch")),
+        ("modified", ArgValue::Int(1)),
+        ("refs", ArgValue::Str("main, origin/main")),
+        ("selector", ArgValue::Str("stash@{0}")),
     ];
 
 #[test]
