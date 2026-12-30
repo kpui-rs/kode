@@ -116,7 +116,13 @@ fn emit_banners(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
             context.styles.shell.dock.commit_footer,
             |writer| {
                 writer.text_styled(node.child(2), context.styles.text.warn, &status);
-                writer.text_styled(node.child(3), context.styles.text.dim, &pending.reason);
+                writer.container(node.child(3), context.styles.shell.frame.fit_row, |writer| {
+                    writer.text_styled(
+                        node.child(7),
+                        context.styles.text.dim_ellipsis,
+                        &pending.reason,
+                    );
+                });
                 writer.container(
                     node.child(4),
                     context.styles.shell.frame.fit_row,
@@ -172,7 +178,13 @@ fn emit_update_banner(
     writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
         let title = tr(update.title);
         writer.text_styled(node.child(1), context.styles.text.warn, &title);
-        writer.text_styled(node.child(2), context.styles.text.dim, &update.message);
+        writer.container(node.child(2), context.styles.shell.frame.fit_row, |writer| {
+            writer.text_styled(
+                node.child(8),
+                context.styles.text.dim_ellipsis,
+                &update.message,
+            );
+        });
         writer.container(
             node.child(3),
             context.styles.shell.frame.fit_row,

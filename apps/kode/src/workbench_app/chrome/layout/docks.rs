@@ -2,6 +2,8 @@
 
 //! Side/bottom dock surfaces and content-row style registration.
 
+mod extra;
+
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
     AppSetup, ColorVal, CursorIcon, Edges, LayoutStyle, PaintOverride, PaintStyle, Px, Sizing,
@@ -156,6 +158,7 @@ pub(crate) fn register_for_ui_font(
     let (scrollbar_track, scrollbar_thumb) = register_scrollbar(setup, colors)?;
     // Flat transparent tool tabs (thin active underline) shared by the terminal session rail.
     let tool_tabs = register_tool_tabs_for_metrics(setup, colors, metrics)?;
+    let (centered_body, banner_bar) = extra::register_extra_surfaces(setup, colors)?;
     Ok(DockStyles {
         left,
         right,
@@ -163,6 +166,8 @@ pub(crate) fn register_for_ui_font(
         full,
         header,
         body,
+        centered_body,
+        banner_bar,
         input,
         commit_bar,
         commit_footer,

@@ -82,6 +82,10 @@ pub(crate) struct DockStyles {
     pub(crate) full: StyleId,
     pub(crate) header: StyleId,
     pub(crate) body: StyleId,
+    /// Full-bleed transparent flex container centering its single child on both axes.
+    pub(crate) centered_body: StyleId,
+    /// Calm editor recovery banner bar with vertical room to center standard pill buttons.
+    pub(crate) banner_bar: StyleId,
     pub(crate) input: StyleId,
     pub(crate) commit_bar: StyleId,
     pub(crate) commit_footer: StyleId,

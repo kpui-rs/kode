@@ -235,17 +235,14 @@ fn route_text_sink_key(
         | ActiveInput::SearchInclude
         | ActiveInput::SearchExclude
         | ActiveInput::SearchReplace => {
+            if input == ActiveInput::Commit && let Some(h) = text::handle_commit_key(state, virtual_key, exact) { return h; }
             if let Some(handled) =
                 super::dialog_events::search_modal::handle_search_aux_key(state, virtual_key, modifiers)
             {
                 return handled;
             }
-            if virtual_key == VK_BACK {
-                return super::handle_backspace(state);
-            }
-            if virtual_key == VK_RETURN {
-                return super::handle_enter(state);
-            }
+            if virtual_key == VK_BACK { return super::handle_backspace(state); }
+            if virtual_key == VK_RETURN { return super::handle_enter(state); }
             route_global_key(state, virtual_key, exact, modifiers)
         }
         ActiveInput::BranchFilter | ActiveInput::NewBranch => {
@@ -493,7 +490,7 @@ fn try_dispatch_live_keymap(state: &mut WorkbenchState, virtual_key: u32, exact:
         ResolvedKeyAction::SaveAll => Some(super::with_notice(state, |c| {
             c.save_dirty_file_backed_documents().map(|_| ())
         })),
-        ResolvedKeyAction::ReopenClosedTab => Some(crate::workbench_app::tabs_state::reopen::reopen_closed_tab(state)),
+        ResolvedKeyAction::ReopenClosedTab => { state.shell.suppress_ctrl_char = Some('t'); Some(crate::workbench_app::tabs_state::reopen::reopen_closed_tab(state)) }
         _ => None,
     }
 }

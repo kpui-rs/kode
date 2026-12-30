@@ -248,6 +248,7 @@ fn try_reopen_closed_tab_shortcut(
     ) {
         return None;
     }
+    state.shell.suppress_ctrl_char = Some('t');
     Some(crate::workbench_app::tabs_state::reopen::reopen_closed_tab(state))
 }
 

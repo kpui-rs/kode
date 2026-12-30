@@ -29,7 +29,7 @@ pub(crate) fn emit_image(
     };
     writer.container(node, backdrop_style, |writer| {
         let canvas = node.child(1);
-        writer.container(canvas, context.styles.shell.dock.body, |writer| {
+        writer.container(canvas, context.styles.shell.dock.centered_body, |writer| {
             if let Some(key) = image_key
                 && !bitmaps_released
             {
@@ -179,4 +179,38 @@ fn emit_image_toolbar(
             command_action(context, Command::ImageFitReset),
         );
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fitted_image_size_preserves_small_dimensions_and_scales_oversized_down() {
+        let small = ImageDrawOp {
+            width: 16,
+            height: 16,
+            rgba_bytes: 16 * 16 * 4,
+            zoom: 1.0,
+            fit_mode: true,
+            pan_px: (0.0, 0.0),
+            backdrop: ImageBackdrop::Checkerboard,
+            nearest_neighbor: false,
+            show_pixel_grid: false,
+        };
+        assert_eq!(fitted_image_size(&small, 900.0, 600.0), (16.0, 16.0));
+
+        let large = ImageDrawOp {
+            width: 2000,
+            height: 1000,
+            rgba_bytes: 2000 * 1000 * 4,
+            zoom: 1.0,
+            fit_mode: true,
+            pan_px: (0.0, 0.0),
+            backdrop: ImageBackdrop::Checkerboard,
+            nearest_neighbor: false,
+            show_pixel_grid: false,
+        };
+        assert_eq!(fitted_image_size(&large, 1000.0, 600.0), (1000.0, 500.0));
+    }
 }

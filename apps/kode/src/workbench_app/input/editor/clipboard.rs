@@ -354,7 +354,8 @@ fn paste_into_commit(state: &mut WorkbenchState, text: &str) -> bool {
     }
     if state
         .shell
-        .commit_message
+        .commit_composer
+        .text()
         .len()
         .saturating_add(normalized.len())
         > MAX_COMMIT_BYTES
@@ -364,7 +365,11 @@ fn paste_into_commit(state: &mut WorkbenchState, text: &str) -> bool {
         ));
         return true;
     }
-    state.shell.commit_message.push_str(&normalized);
+    let _ = state.shell.commit_composer.push_text(&normalized, 0);
+    state.shell.commit_message = state.shell.commit_composer.text().to_owned();
+    state
+        .amend_draft
+        .mark_draft_edited(&state.shell.commit_message);
     true
 }
 

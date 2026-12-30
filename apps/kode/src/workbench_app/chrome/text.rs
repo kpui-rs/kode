@@ -18,6 +18,8 @@ pub(crate) struct TextStyles {
     pub(crate) body: StyleId,
     pub(crate) muted: StyleId,
     pub(crate) dim: StyleId,
+    /// Single-line dim subtitle that clips cleanly with an ellipsis inside narrow sidebars.
+    pub(crate) dim_ellipsis: StyleId,
     pub(crate) accent: StyleId,
     /// On-accent ink for filled primary buttons and active pills (literal white by design).
     pub(crate) white: StyleId,
@@ -153,6 +155,23 @@ fn register_for_ui_size(
         body: text(setup, colors.text_body, base)?,
         muted: text(setup, colors.text_muted, base)?,
         dim: text(setup, colors.text_dim, sm)?,
+        dim_ellipsis: intern(
+            setup,
+            StyleEntry::new()
+                .with_layout(
+                    kpui::prelude::LayoutStyle::new()
+                        .with_width(super::grow_min_zero())
+                        .with_height(kpui::prelude::Sizing::FitContent)
+                        .with_overflow(kpui::style::OverflowAxes::all(kpui::style::Overflow::Clip))
+                        .with_text_overflow(kpui::style::TextOverflow::Ellipsis),
+                )
+                .with_paint(
+                    PaintStyle::new()
+                        .with_foreground(ColorVal::literal(colors.text_dim))
+                        .with_font_size(sm)
+                        .with_white_space(kpui::style::WhiteSpace::NoWrap),
+                ),
+        )?,
         accent: text(setup, colors.accent, base)?,
         white: text(setup, Color::WHITE, base)?,
         heading: text_bold(setup, colors.text_body, xl)?,
