@@ -5,7 +5,9 @@
 //! - Crisp `1px` horizontal splitter.
 //! - Bottom half (~38%): Commit Details (`bold title`, `[12x12 repo square] <hash> Author <name> <<email>>, <YYYY-MM-DD HH:mm>`, ref tags).
 
+mod diffstat;
 mod files;
+mod files_tree;
 
 use kode_core::i18n::ArgValue;
 use kode_git::{CommitDetails, merge_commit_refs};
@@ -198,16 +200,25 @@ fn emit_commit_details_content(
                 writer.text_styled(meta_row.child(2), styles.log_author_email, &meta_text);
             });
 
-            // Row 3: Deduplicated ref tags row (`HEAD`, `main`, `origin/main` — zero duplicate HEAD).
-            let ref_row = box_node.child(3);
-            let tags = collect_dedup_detail_tags(
-                data.commits
-                    .iter()
-                    .find(|c| c.oid == details.oid)
-                    .map(|c| c.refs.as_slice())
-                    .unwrap_or(&[]),
-                data.head_branch.as_deref(),
-            );
+            // Row 3: `In N branches: HEAD, main, origin/main` (localized, ellipsized if many).
+            let raw_refs = data
+                .commits
+                .iter()
+                .find(|c| c.oid == details.oid)
+                .map(|c| c.refs.as_slice())
+                .unwrap_or(&[]);
+            let is_head = raw_refs
+                .iter()
+                .any(|r| r == "HEAD" || r.starts_with("HEAD -> "));
+            if let Some(in_branches_line) =
+                format_in_branches_summary(&details.containing_branches, is_head)
+            {
+                writer.text_styled(box_node.child(3), styles.log_author_email, &in_branches_line);
+            }
+
+            // Row 4: Deduplicated ref tags row (`HEAD`, `main`, `origin/main` — zero duplicate HEAD).
+            let ref_row = box_node.child(4);
+            let tags = collect_dedup_detail_tags(raw_refs, data.head_branch.as_deref());
             if !tags.is_empty() {
                 writer.container(ref_row, context.styles.shell.frame.fit_row, |writer| {
                     for (idx, (label, is_head)) in tags.iter().enumerate() {
@@ -230,15 +241,53 @@ fn emit_commit_details_content(
 
             let body = details.body.trim();
             if !body.is_empty() {
-                writer.text_styled(box_node.child(4), styles.log_details_body, body);
+                writer.text_styled(box_node.child(5), styles.log_details_body, body);
             }
 
             // Optional clickable parent commit links inside scroll region below tags/body.
             if !details.parents.is_empty() {
-                emit_parent_links_row(writer, context, details, box_node.child(5));
+                emit_parent_links_row(writer, context, details, box_node.child(6));
             }
         });
     });
+}
+
+const MAX_INLINE_CONTAINING_BRANCHES: usize = 5;
+
+/// Formats `In N branches: HEAD, main, origin/main` with clean ellipsis when many branches contain the commit.
+fn format_in_branches_summary(branches: &[String], is_head: bool) -> Option<String> {
+    let mut normalized: Vec<&str> = Vec::with_capacity(branches.len() + usize::from(is_head));
+    if is_head {
+        normalized.push("HEAD");
+    }
+    for branch in branches {
+        let trimmed = branch.trim();
+        if trimmed.is_empty()
+            || trimmed.ends_with("/HEAD")
+            || trimmed.starts_with("(HEAD detached")
+            || normalized.contains(&trimmed)
+        {
+            continue;
+        }
+        normalized.push(trimmed);
+    }
+    let count = normalized.len();
+    if count == 0 {
+        return None;
+    }
+    let list = if count > MAX_INLINE_CONTAINING_BRANCHES {
+        let head = normalized[..MAX_INLINE_CONTAINING_BRANCHES].join(", ");
+        format!("{head}, \u{2026}")
+    } else {
+        normalized.join(", ")
+    };
+    Some(tr_args(
+        "git-log-in-branches",
+        &[
+            ("count", ArgValue::Int(count as i64)),
+            ("branches", ArgValue::Str(&list)),
+        ],
+    ))
 }
 
 fn collect_dedup_detail_tags(raw_refs: &[String], head_branch: Option<&str>) -> Vec<(String, bool)> {
@@ -364,5 +413,23 @@ mod tests {
         let labels: Vec<&str> = tags.iter().map(|(l, _)| l.as_str()).collect();
         assert_eq!(labels, vec!["HEAD", "main", "origin/main", "tag:v1.0.0"]);
         assert_eq!(labels.iter().filter(|l| **l == "HEAD").count(), 1);
+    }
+
+    #[test]
+    fn in_branches_summary_formats_count_dedups_head_and_ellipsizes() {
+        assert_eq!(super::format_in_branches_summary(&[], false), None);
+        let three = super::format_in_branches_summary(
+            &["main".to_owned(), "origin/main".to_owned(), "origin/HEAD".to_owned()],
+            true,
+        )
+        .unwrap_or_default();
+        assert!(three.contains("3"), "got {three:?}");
+        assert!(three.contains("HEAD, main, origin/main"), "got {three:?}");
+
+        let many: Vec<String> = (1..=7).map(|i| format!("b{i}")).collect();
+        let truncated = super::format_in_branches_summary(&many, false).unwrap_or_default();
+        assert!(truncated.contains("7"), "got {truncated:?}");
+        assert!(truncated.contains('\u{2026}'), "got {truncated:?}");
+        assert!(!truncated.contains("b6"), "got {truncated:?}");
     }
 }

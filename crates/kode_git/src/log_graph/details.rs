@@ -50,6 +50,8 @@ pub struct CommitFileTreeNode {
     pub collapsed: bool,
     /// Status badge for files (`""` for directories).
     pub status: String,
+    /// True for binary files reported as `-\t-` by `--numstat`.
+    pub binary: bool,
     /// Aggregated added line count.
     pub added: u64,
     /// Aggregated deleted line count.
@@ -132,6 +134,7 @@ pub fn flatten_commit_files(files: &[CommitChangedFile]) -> Vec<CommitFileTreeNo
             is_dir: false,
             collapsed: false,
             status: file.status.clone(),
+            binary: file.binary,
             added: file.added,
             removed: file.removed,
             bars: file.bars,
@@ -226,6 +229,7 @@ fn emit_file_tree_dir(
             is_dir: true,
             collapsed,
             status: String::new(),
+            binary: false,
             added,
             removed,
             bars: compute_diffstat_bars(added, removed),
@@ -248,6 +252,7 @@ fn emit_file_tree_dir(
                 is_dir: false,
                 collapsed: false,
                 status: file.status.clone(),
+                binary: file.binary,
                 added: file.added,
                 removed: file.removed,
                 bars: file.bars,
@@ -446,22 +451,39 @@ fn parse_status_map_z(raw: &[u8]) -> BTreeMap<String, (String, Option<String>)> 
 fn load_containing_branches(repo: &GitCliRepo, oid: &GitOid) -> Vec<String> {
     let args = [
         OsString::from("branch"),
+        OsString::from("--all"),
         OsString::from("--contains"),
         OsString::from(oid.as_str()),
         OsString::from("--format=%(refname:short)"),
     ];
-    repo.run_readonly_output(&args, "git branch --contains")
+    repo.run_readonly_output(&args, "git branch --all --contains")
         .ok()
         .filter(|out| out.status.success())
-        .map(|out| {
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .map(ToOwned::to_owned)
-                .collect()
-        })
+        .map(|out| parse_containing_branches(&String::from_utf8_lossy(&out.stdout)))
         .unwrap_or_default()
+}
+
+/// Normalizes `git branch --all --contains` output by removing symbolic HEAD/backup refs and deduplicating.
+fn parse_containing_branches(stdout: &str) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed == "HEAD"
+            || trimmed.ends_with("/HEAD")
+            || trimmed.starts_with("(HEAD detached")
+            || trimmed.contains("refs/kode-backup/")
+            || trimmed.contains("refs/kode-backups/")
+        {
+            continue;
+        }
+        let owned = trimmed.to_owned();
+        if seen.insert(owned.clone()) {
+            out.push(owned);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

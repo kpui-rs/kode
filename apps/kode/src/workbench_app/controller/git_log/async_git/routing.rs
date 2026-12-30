@@ -243,6 +243,27 @@ impl GitLogController {
             h::REF_CANCEL_TAG_PROMPT_PAYLOAD => self.cancel_tag_prompt(),
             h::REF_HIDE_CONSOLE_TAB_PAYLOAD => self.hide_console_tab(),
             h::REF_SHOW_CONSOLE_TAB_PAYLOAD => self.show_console_tab(),
+            super::super::w25_helpers::REF_CANCEL_RESET_MODAL_PAYLOAD => self.cancel_reset_modal(),
+            super::super::w25_helpers::REF_CONFIRM_RESET_MODAL_PAYLOAD => {
+                match self.confirm_reset_modal() {
+                    Ok(super::super::context_menu::CommitMenuExecution::Completed { notice })
+                    | Ok(super::super::context_menu::CommitMenuExecution::Rejected {
+                        reason: notice,
+                    }) if !notice.is_empty() => {
+                        self.async_git.pending_notices.push_back(notice);
+                    }
+                    Err(err) => self.async_git.pending_notices.push_back(err),
+                    _ => {}
+                }
+            }
+            super::super::w25_helpers::REF_CANCEL_REWORD_PROMPT_PAYLOAD => {
+                self.cancel_reword_prompt();
+            }
+            super::super::w25_helpers::REF_CONFIRM_REWORD_PROMPT_PAYLOAD => {
+                match self.confirm_reword_prompt() {
+                    Ok(notice) | Err(notice) => self.async_git.pending_notices.push_back(notice),
+                }
+            }
             _ => return self.handle_ref_range_sentinel(raw),
         }
         true
@@ -250,6 +271,10 @@ impl GitLogController {
 
     fn handle_ref_range_sentinel(&mut self, raw: u64) -> bool {
         use super::super::p9w4_helpers as h;
+        if let Some(mode) = super::super::w25_helpers::ref_select_reset_mode_from_payload(raw) {
+            self.select_reset_mode(mode);
+            return true;
+        }
         if let Some(action_raw) = h::ref_branch_menu_action_from_payload(raw) {
             if let Some(action) = crate::workbench_app::emit::bottom::git_log::log_models::BranchMenuAction::from_raw(action_raw)
                 && let Err(err) = self.execute_branch_menu_action(action)

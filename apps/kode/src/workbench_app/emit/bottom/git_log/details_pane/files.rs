@@ -1,11 +1,14 @@
 // @author kongweiguang
 
 //! Top half of the right Git Log pane: `26px` mini toolbar (`Show Diff`, `Group by Dir`,
-//! `Expand/Collapse All`, `Options`), `[12x12 color square] <repo>  N files`, and directory tree.
+//! `Expand/Collapse All`, `Options`), `[12x12 color square] <repo>  N files changed  +A -D`, and directory tree.
 
 use kode_core::i18n::ArgValue;
 use kode_git::{CommitDetails, CommitFileTreeNode};
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
+
+use super::diffstat::{emit_header_diffstat, emit_row_diffstat, sum_commit_diffstat};
+use super::files_tree::compact_and_order_file_rows;
 
 use super::super::super::super::common::{RenderContext, command_action, g3_action, spacer};
 use super::super::log_models::VirtualUncommittedRow;
@@ -75,24 +78,15 @@ pub(super) fn emit_files_pane(
     writer.container(scroll, styles.log_details_scroll, |writer| {
         let list = scroll.child(1);
         writer.container(list, styles.log_files_box, |writer| {
-            // Root repo summary header: `[12x12 color square] <repo>  N files`.
-            let repo_hdr = list.child(1);
-            writer.begin_container(repo_hdr, styles.log_row);
-            apply_fixed_h(writer, LOG_FILE_ROW_HEIGHT_PX);
-            emit_repo_square(
+            emit_repo_summary_header(
                 writer,
-                repo_hdr.child(1),
-                context.styles.shell.frame.fit_row,
-                12.0,
-                repo_badge_color_in_workspace(repo_name, workspace_names),
+                context,
+                list.child(1),
+                repo_name,
+                workspace_names,
+                file_count,
+                details,
             );
-            writer.text_styled(repo_hdr.child(2), context.styles.text.title, repo_name);
-            let count_txt = tr_args(
-                "git-w21-files-count",
-                &[("count", ArgValue::Int(file_count as i64))],
-            );
-            writer.text_styled(repo_hdr.child(3), context.styles.text.dim, &count_txt);
-            writer.end();
 
             let display_nodes = compact_and_order_file_rows(&data.file_nodes, data.tree_mode);
             let start = data
@@ -120,6 +114,39 @@ struct FilesToolbarState {
     show_diff_payload: u64,
     tree_mode: bool,
     any_open: bool,
+}
+
+fn emit_repo_summary_header(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    repo_hdr: NodeKey,
+    repo_name: &str,
+    workspace_names: &[String],
+    file_count: usize,
+    details: Option<&CommitDetails>,
+) {
+    let styles = &context.styles.shell.git_diff;
+    writer.begin_container(repo_hdr, styles.log_row);
+    apply_fixed_h(writer, LOG_FILE_ROW_HEIGHT_PX);
+    emit_repo_square(
+        writer,
+        repo_hdr.child(1),
+        context.styles.shell.frame.fit_row,
+        12.0,
+        repo_badge_color_in_workspace(repo_name, workspace_names),
+    );
+    writer.text_styled(repo_hdr.child(2), context.styles.text.title, repo_name);
+    let count_txt = tr_args(
+        "git-w25-files-changed-header",
+        &[("count", ArgValue::Int(file_count as i64))],
+    );
+    writer.text_styled(repo_hdr.child(3), context.styles.text.dim, &count_txt);
+    if let Some(d) = details {
+        spacer(writer, context, repo_hdr.child(4));
+        let totals = sum_commit_diffstat(&d.files);
+        emit_header_diffstat(writer, context, repo_hdr.child(5), totals);
+    }
+    writer.end();
 }
 
 fn show_diff_payload(is_virtual: bool, uncommitted: Option<&VirtualUncommittedRow>) -> u64 {
@@ -300,8 +327,18 @@ fn emit_file_tree_row(
         "!" => context.styles.text.error,
         _ => context.styles.text.git_m,
     };
-    let label = truncate_path_tail_cols(&item.label, 34_usize.saturating_sub(depth * 2).max(14));
+    let label = truncate_path_tail_cols(&item.label, 28_usize.saturating_sub(depth * 2).max(12));
     writer.text_styled(node.child(4), name_style, &label);
+    spacer(writer, context, node.child(5));
+    emit_row_diffstat(
+        writer,
+        context,
+        node.child(6),
+        item.added,
+        item.removed,
+        item.binary,
+        item.bars,
+    );
     writer.end();
 }
 
@@ -351,84 +388,6 @@ fn truncate_path_tail_cols(text: &str, max_cols: usize) -> String {
     format!("\u{2026}{tail}")
 }
 
-struct TreeBucket {
-    node: CommitFileTreeNode,
-    dirs: Vec<Self>,
-    files: Vec<CommitFileTreeNode>,
-}
-
-/// Compacts single-child directory chains and lists direct files before nested subdirectories
-/// so actual changed files stay visible at default dock height.
-fn compact_and_order_file_rows(nodes: &[CommitFileTreeNode], tree_mode: bool) -> Vec<CommitFileTreeNode> {
-    if !tree_mode || nodes.is_empty() {
-        return nodes.to_vec();
-    }
-    let mut roots: Vec<TreeBucket> = Vec::new();
-    let mut root_files: Vec<CommitFileTreeNode> = Vec::new();
-    let mut stack: Vec<TreeBucket> = Vec::new();
-
-    let flush_to = |depth: usize, stack: &mut Vec<TreeBucket>, roots: &mut Vec<TreeBucket>| {
-        while stack.len() > depth {
-            if let Some(done) = stack.pop() {
-                if let Some(parent) = stack.last_mut() {
-                    parent.dirs.push(done);
-                } else {
-                    roots.push(done);
-                }
-            }
-        }
-    };
-
-    for item in nodes {
-        flush_to(item.depth, &mut stack, &mut roots);
-        if item.is_dir {
-            stack.push(TreeBucket { node: item.clone(), dirs: Vec::new(), files: Vec::new() });
-        } else if let Some(parent) = stack.last_mut() {
-            parent.files.push(item.clone());
-        } else {
-            root_files.push(item.clone());
-        }
-    }
-    flush_to(0, &mut stack, &mut roots);
-
-    let mut out = Vec::with_capacity(nodes.len());
-    for mut file in root_files {
-        file.depth = 0;
-        out.push(file);
-    }
-    for dir in roots {
-        flatten_compacted_bucket(dir, 0, &mut out);
-    }
-    out
-}
-
-fn flatten_compacted_bucket(mut bucket: TreeBucket, depth: usize, out: &mut Vec<CommitFileTreeNode>) {
-    let mut label = bucket.node.label.clone();
-    while !bucket.node.collapsed && bucket.files.is_empty() && bucket.dirs.len() == 1 {
-        let Some(child) = bucket.dirs.pop() else {
-            break;
-        };
-        label.push('/');
-        label.push_str(&child.node.label);
-        bucket = child;
-    }
-    let mut dir_row = bucket.node;
-    dir_row.label = label;
-    dir_row.depth = depth;
-    let collapsed = dir_row.collapsed;
-    out.push(dir_row);
-    if collapsed {
-        return;
-    }
-    for mut file in bucket.files {
-        file.depth = depth + 1;
-        out.push(file);
-    }
-    for child in bucket.dirs {
-        flatten_compacted_bucket(child, depth + 1, out);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use kode_git::DiffstatBlock;
@@ -438,14 +397,14 @@ mod tests {
     fn dir(path: &str, label: &str, depth: usize, collapsed: bool) -> CommitFileTreeNode {
         CommitFileTreeNode {
             path: path.to_owned(), label: label.to_owned(), depth, is_dir: true, collapsed,
-            status: String::new(), added: 1, removed: 0, bars: [DiffstatBlock::Empty; 5],
+            status: String::new(), binary: false, added: 1, removed: 0, bars: [DiffstatBlock::Empty; 5],
         }
     }
 
     fn file(path: &str, label: &str, depth: usize) -> CommitFileTreeNode {
         CommitFileTreeNode {
             path: path.to_owned(), label: label.to_owned(), depth, is_dir: false, collapsed: false,
-            status: "M".to_owned(), added: 1, removed: 0, bars: [DiffstatBlock::Empty; 5],
+            status: "M".to_owned(), binary: false, added: 1, removed: 0, bars: [DiffstatBlock::Empty; 5],
         }
     }
 

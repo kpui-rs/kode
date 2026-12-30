@@ -17,6 +17,8 @@ use self::p9w4_helpers as file_nodes;
 mod tests;
 mod types;
 mod virtual_row;
+mod w25_actions;
+mod w25_helpers;
 
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
@@ -474,6 +476,8 @@ impl GitLogController {
             branch_delete_confirm: self.w9.branch_delete_confirm.clone(),
             console_tab_hidden: self.w9.console_tab_hidden,
             selected_ref_index: self.w9.selected_ref_index,
+            reset_modal: self.w9.reset_modal.clone(),
+            reword_prompt: self.w9.reword_prompt.clone(),
         }
     }
 

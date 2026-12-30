@@ -142,6 +142,7 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
     if state.ime_composing && super::ime::ime_should_consume_key(state, virtual_key, modifiers) {
         return false;
     }
+    if let Some(handled) = super::git_log_keys::handle_git_log_modal_key(state, virtual_key) { return handled; }
     if let Some(handled) = super::overlay_dispatch::handle_git_log_tag_prompt_key(state, virtual_key) { return handled; }
     if state.shell.w6.git_log_refs_filter_focused {
         return route_git_refs_filter_key(state, virtual_key);
@@ -276,6 +277,7 @@ fn route_panel_key(
             return handled;
         }
     }
+    if panel == PanelId::Git && let Some(h) = super::git_log_keys::handle_git_log_panel_key(state, virtual_key, exact) { return h; }
     if panel == PanelId::Git && virtual_key == VK_TAB && (exact & (MOD_CONTROL | MOD_ALT | MOD_META)) == 0 { return super::editor::toggle_git_details_tab(state); }
     if panel == PanelId::Commit && let Some(h) = crate::workbench_app::emit::project::commit::tree::nav::try_handle_commit_panel_vk(state, virtual_key, exact) { return h; }
     if virtual_key == VK_BACK {

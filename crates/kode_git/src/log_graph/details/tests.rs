@@ -93,3 +93,48 @@ fn stops_compaction_at_branching_or_file_containing_directories() {
         ]
     );
 }
+
+#[test]
+fn parse_numstat_z_handles_text_binary_and_rename_entries() {
+    use std::collections::BTreeMap;
+    use super::{DiffstatBlock, parse_numstat_z, parse_status_map_z};
+
+    let status_raw = b"M\0src/app.rs\0A\0assets/logo.png\0R100\0old/name.rs\0new/name.rs\0";
+    let status_map = parse_status_map_z(status_raw);
+    let numstat_raw = b"12\t3\tsrc/app.rs\0-\t-\tassets/logo.png\x004\t1\t\0old/name.rs\0new/name.rs\0";
+    let files = parse_numstat_z(numstat_raw, &status_map);
+    assert_eq!(files.len(), 3);
+
+    assert_eq!(files[0].path, "src/app.rs");
+    assert_eq!(files[0].status, "M");
+    assert!(!files[0].binary);
+    assert_eq!((files[0].added, files[0].removed), (12, 3));
+    assert_eq!(
+        files[0].bars,
+        [
+            DiffstatBlock::Added,
+            DiffstatBlock::Added,
+            DiffstatBlock::Added,
+            DiffstatBlock::Added,
+            DiffstatBlock::Deleted,
+        ]
+    );
+
+    assert_eq!(files[1].path, "assets/logo.png");
+    assert_eq!(files[1].status, "A");
+    assert!(files[1].binary);
+    assert_eq!((files[1].added, files[1].removed), (0, 0));
+
+    assert_eq!(files[2].path, "new/name.rs");
+    assert_eq!(files[2].old_path.as_deref(), Some("old/name.rs"));
+    assert_eq!(files[2].status, "R");
+    assert_eq!((files[2].added, files[2].removed), (4, 1));
+    assert!(parse_numstat_z(b"", &BTreeMap::new()).is_empty());
+}
+
+#[test]
+fn parse_containing_branches_filters_symbolic_head_and_deduplicates() {
+    let raw = "HEAD\nmain\norigin/HEAD\norigin/main\nmain\n(HEAD detached at 1234567)\nfeat/a\n";
+    let branches = super::parse_containing_branches(raw);
+    assert_eq!(branches, vec!["main", "origin/main", "feat/a"]);
+}

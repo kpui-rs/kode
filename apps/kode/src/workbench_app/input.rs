@@ -20,6 +20,7 @@ mod explorer_filter;
 pub(crate) mod explorer_view;
 mod filter;
 pub(crate) mod focus;
+mod git_log_keys;
 mod idea_shortcuts;
 pub(crate) mod ime;
 pub(crate) mod keymap;

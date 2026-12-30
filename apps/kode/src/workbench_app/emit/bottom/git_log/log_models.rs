@@ -3,6 +3,7 @@
 //! Shared pure Wave 9 Git Log view-model types consumed by both controller and emitters.
 
 mod w22_models;
+mod w25_models;
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -10,6 +11,9 @@ use std::path::PathBuf;
 pub(crate) use self::w22_models::{
     BranchDeleteConfirmState, BranchMenuAction, BranchMenuState, GitLogSortOrder, TagPromptState,
     format_epoch_date_utc,
+};
+pub(crate) use self::w25_models::{
+    CommitContextMenuState, CommitMenuAction, ResetBranchModalState, ResetMode, RewordPromptState,
 };
 
 use kode_git::{
@@ -352,90 +356,6 @@ pub(crate) fn count_active_filters(filter: &GitLogFilter) -> usize {
         count += 1;
     }
     count
-}
-
-/// Typed action offered by the Commit row right-click context menu.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum CommitMenuAction {
-    CopyHash,
-    CopyMessage,
-    CreateBranchHere,
-    Checkout,
-    CherryPick,
-    Revert,
-    ResetMixed,
-    ResetHard,
-    CreateTag,
-    ResetSoft,
-    ShowDiffWithLocal,
-}
-
-impl CommitMenuAction {
-    /// Canonical display order inside the commit context menu.
-    pub(crate) const ALL: [Self; 11] = [
-        Self::CopyHash,
-        Self::CopyMessage,
-        Self::CreateBranchHere,
-        Self::CreateTag,
-        Self::Checkout,
-        Self::CherryPick,
-        Self::Revert,
-        Self::ShowDiffWithLocal,
-        Self::ResetSoft,
-        Self::ResetMixed,
-        Self::ResetHard,
-    ];
-
-    /// Returns the localized menu item label.
-    pub(crate) fn label(self) -> String {
-        match self {
-            Self::CopyHash => tr("git-menu-copy-hash"),
-            Self::CopyMessage => tr("git-menu-copy-msg"),
-            Self::CreateBranchHere => tr("git-menu-branch-here"),
-            Self::CreateTag => tr("git-w22-menu-new-tag"),
-            Self::Checkout => tr("git-menu-checkout"),
-            Self::CherryPick => tr("git-menu-cherry-pick"),
-            Self::Revert => tr("git-menu-revert"),
-            Self::ShowDiffWithLocal => tr("git-w22-menu-diff-local"),
-            Self::ResetSoft => tr("git-w22-menu-reset-soft"),
-            Self::ResetMixed => tr("git-menu-reset-mixed"),
-            Self::ResetHard => tr("git-menu-reset-hard"),
-        }
-    }
-
-    /// Returns `true` for destructive actions requiring explicit preflight confirmation.
-    pub(crate) const fn is_destructive(self) -> bool {
-        matches!(self, Self::ResetHard)
-    }
-
-    /// Encodes this menu action as a compact route payload matching `ALL` index order.
-    pub(crate) const fn raw(self) -> u64 {
-        match self {
-            Self::CopyHash => 0,
-            Self::CopyMessage => 1,
-            Self::CreateBranchHere => 2,
-            Self::CreateTag => 3,
-            Self::Checkout => 4,
-            Self::CherryPick => 5,
-            Self::Revert => 6,
-            Self::ShowDiffWithLocal => 7,
-            Self::ResetSoft => 8,
-            Self::ResetMixed => 9,
-            Self::ResetHard => 10,
-        }
-    }
-}
-
-/// Active right-click context menu anchored to one validated commit row and `repo_gen`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CommitContextMenuState {
-    pub(crate) handle: CommitHandle,
-    pub(crate) oid: String,
-    pub(crate) short_oid: String,
-    pub(crate) subject: String,
-    pub(crate) repo_gen: u64,
-    pub(crate) is_head: bool,
-    pub(crate) repo_root: PathBuf,
 }
 
 /// Preflight guard required before executing `git reset --hard`.

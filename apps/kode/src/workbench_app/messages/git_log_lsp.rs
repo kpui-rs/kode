@@ -167,6 +167,8 @@ pub(super) fn try_reduce_w9(
             log.cancel_tag_prompt();
             log.close_branch_menu();
             log.cancel_branch_delete();
+            log.cancel_reset_modal();
+            log.cancel_reword_prompt();
         }
         state.lsp_bridge.close_popups();
         state.shell.w6.branch_menu_ref = None;
@@ -256,6 +258,8 @@ fn reduce_git_log_w9(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), Strin
         W9Msg::GitLogClearFilterDim(raw) => reduce_clear_filter_dim(state, raw)?,
         W9Msg::GitLogOpenCommitMenu(raw) => {
             super::menu_bar::dismiss_competing_popups(state);
+            state.shell.panel_focus = Some(PanelId::Git);
+            state.shell.w6.explorer_tree_focused = false;
             super::reduce::with_controller(state, |c| c.git_log_mut().open_commit_menu(CommitHandle::new(raw)))?;
         }
         W9Msg::GitLogCommitMenuAction(raw) => reduce_commit_menu_action(state, raw)?,
@@ -317,7 +321,7 @@ fn reduce_commit_menu_action(state: &mut WorkbenchState, raw: u64) -> Result<(),
     let outcome = {
         let mut c = super::reduce::controller_mut(state)?;
         let res = c.git_log_mut().execute_commit_menu_action(action)?;
-        if action == CommitMenuAction::ShowDiffWithLocal {
+        if action == CommitMenuAction::CompareWithLocal {
             c.sync_diff_active();
         }
         if matches!(
@@ -335,11 +339,16 @@ fn reduce_commit_menu_action(state: &mut WorkbenchState, raw: u64) -> Result<(),
 fn apply_commit_menu_outcome(state: &mut WorkbenchState, outcome: CommitMenuExecution) {
     match outcome {
         CommitMenuExecution::CopiedToClipboard { label, text } => {
+            let notice = if label == "git-w25-patch-created" {
+                tr_args(label, &[("path", ArgValue::Str(&text))])
+            } else {
+                let item = tr(label);
+                tr_args("git-copied-item", &[("label", ArgValue::Str(&item))])
+            };
             state
                 .pending_commands
                 .push(PlatformCommand::SetClipboardText { text });
-            let item = tr(label);
-            state.shell.notice = Some(tr_args("git-copied-item", &[("label", ArgValue::Str(&item))]));
+            state.shell.notice = Some(notice);
         }
         CommitMenuExecution::RequestCreateBranch { target_oid, short_oid } => {
             state.shell.open_popup = Some(PopupKind::Branch);

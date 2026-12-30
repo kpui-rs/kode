@@ -11,7 +11,7 @@ use super::super::graph_lanes_ui::truncate_width;
 use super::super::log_models::GitLogFilterDropdown;
 use super::super::popups::GitLogW9Routes;
 use super::super::repo_visuals::{CompactGlyph, emit_compact_glyph};
-use super::super::winc_icons::{apply_fixed_h, apply_fixed_size};
+use super::super::winc_icons::{apply_fixed_h, apply_fixed_size, apply_fixed_w};
 use super::super::winc_palette;
 use crate::icons::KodeIcon;
 use crate::workbench_app::i18n::tr;
@@ -56,6 +56,9 @@ pub(super) fn compute_filter_bar_layout(
         fixed += approx_text_w("Clear") + CHIP_PAD_X_PX + FILTER_BAR_GAP_PX;
     }
     let show_count = !compact && !count_text.is_empty();
+    if show_count {
+        fixed += approx_text_w(count_text) + 12.0;
+    }
     let avail = (list_header_w - fixed).max(SEARCH_HARD_MIN_PX);
     let search_w = desired_search.min(avail).max(SEARCH_HARD_MIN_PX);
     FilterBarLayout {
@@ -83,7 +86,17 @@ pub(super) fn emit_filter_bar(
     let styles = &context.styles.shell.git_diff;
     let palette = winc_palette(context);
     let data = &context.view.git_log;
-    let bar = compute_filter_bar_layout(list_header_w, None, data.active_filter_count > 0, "");
+    let count_text = if data.commits.is_empty() {
+        String::new()
+    } else {
+        winc_palette::format_commit_count(data.commits.len(), data.has_more)
+    };
+    let bar = compute_filter_bar_layout(
+        list_header_w,
+        None,
+        data.active_filter_count > 0,
+        &count_text,
+    );
     writer.begin_container(node, styles.log_filter_bar);
     apply_fixed_h(writer, LOG_HEADER_HEIGHT_PX);
 
@@ -131,6 +144,28 @@ pub(super) fn emit_filter_bar(
 
     spacer(writer, context, node.child(10));
 
+    emit_right_utility_controls(writer, context, node, routes, bar.show_count, &count_text);
+    writer.end();
+}
+
+fn emit_right_utility_controls(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    routes: GitLogW9Routes,
+    show_count: bool,
+    count_text: &str,
+) {
+    let data = &context.view.git_log;
+    // Right-aligned muted total commit counter (localized via `git-log-commit-count`).
+    if show_count {
+        writer.text_styled(node.child(15), context.styles.text.dim, count_text);
+        let gap = node.child(16);
+        writer.begin_container(gap, context.styles.shell.frame.fit_row);
+        apply_fixed_w(writer, 6.0);
+        writer.end();
+    }
+
     // Right utility icons: Refresh, Cherry-Pick, View/Filter options.
     emit_right_icon(
         writer,
@@ -166,7 +201,6 @@ pub(super) fn emit_filter_bar(
         context.shell.git_options_open,
         g3_action(context, G3Command::GitLogToggleOptions),
     );
-    writer.end();
 }
 
 fn emit_filter_search_box(
