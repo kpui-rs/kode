@@ -33,6 +33,7 @@ pub(super) fn try_reduce_w8_ops(
     message: WorkbenchMsg,
 ) -> Result<Option<WorkbenchMsg>, String> {
     match message {
+        WorkbenchMsg::ExplorerMenuAction(raw) if super::palette_edit_ops::try_handle_explorer_file_history(state, raw) => Ok(None),
         WorkbenchMsg::ExplorerMenuAction(action_raw) => {
             super::explorer_drag::reduce_explorer_action(state, action_raw)?;
             Ok(None)

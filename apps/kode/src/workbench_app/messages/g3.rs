@@ -487,9 +487,8 @@ fn reduce_git_log_branch_payload(
         if let Some((target_oid, short_oid)) = requested {
             super::menu_bar::dismiss_competing_popups(state);
             state.shell.open_popup = Some(crate::workbench_app::shell_state::PopupKind::Branch);
-            state.shell.new_branch_open = true;
-            state.shell.new_branch_error = None;
-            state.shell.w6.pending_branch_base = Some((target_oid, short_oid));
+            state.shell.new_branch_name.clear(); state.shell.new_branch_open = true; state.shell.new_branch_error = None;
+            state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::NewBranch; state.shell.w6.pending_branch_base = Some((target_oid, short_oid));
         }
         return Ok(());
     }

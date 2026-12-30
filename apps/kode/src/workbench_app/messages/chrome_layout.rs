@@ -427,10 +427,8 @@ pub(crate) fn reduce_gutter_popup_op(state: &mut WorkbenchState, op: u64) {
             }
         }
         3 => {
-            state.shell.w6.blame_visible = !state.shell.w6.blame_visible;
-            if state.shell.w6.blame_visible {
-                crate::workbench_app::emit::editor::gutter_diff::request_blame_async(state, None);
-            }
+            let next = !state.shell.w6.blame_visible;
+            crate::workbench_app::emit::editor::gutter_diff::set_blame_visible(state, next);
         }
         4 => stage_active_gutter_hunk(state),
         5 => state.shell.w6.gutter_popup_hunk = None,

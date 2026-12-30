@@ -194,3 +194,4 @@ km-act-git-prev-file = Previous Changed File
 km-act-git-next-file = Next Changed File
 km-act-git-toggle-blame = Toggle Inline Git Blame
 km-act-open-keymaps = Open Keymap Settings
+cmd-git-file-history = Git: Show File History

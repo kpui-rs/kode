@@ -194,3 +194,4 @@ km-act-git-prev-file = 上一个变更文件
 km-act-git-next-file = 下一个变更文件
 km-act-git-toggle-blame = 切换行内 Git 追溯
 km-act-open-keymaps = 打开快捷键设置
+cmd-git-file-history = Git: 显示文件历史

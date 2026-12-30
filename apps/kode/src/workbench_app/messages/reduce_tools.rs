@@ -177,6 +177,9 @@ pub(super) fn handle_editor_context_action(
         EditorContextAction::FormatDocument => {
             let _ = crate::workbench_app::input::diff_lsp_events::handle_format_document(state);
         }
+        EditorContextAction::ShowFileHistory => {
+            super::palette_edit_ops::show_active_file_history(state);
+        }
         EditorContextAction::PluginItem(idx) => {
             if let Ok(c) = state.controller.try_borrow()
                 && let Some(item) = c.plugin_snapshot().contributions.context_menu_items.get(idx)

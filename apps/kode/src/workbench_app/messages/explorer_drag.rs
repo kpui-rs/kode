@@ -487,6 +487,9 @@ fn apply_explorer_dispatch(
             });
         }
         ExplorerMenuDispatch::PlatformCommand(cmd) => state.pending_commands.push(cmd),
+        ExplorerMenuDispatch::ShowFileHistory(path) => {
+            super::palette_edit_ops::show_file_history_in_git_log(state, &path);
+        }
     }
     Ok(())
 }

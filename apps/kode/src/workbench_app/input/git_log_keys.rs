@@ -66,24 +66,7 @@ pub(super) fn handle_git_log_panel_key(
         }
     }
     if virtual_key == VK_N && exact == (MOD_CONTROL | MOD_ALT) {
-        let selected = state
-            .controller
-            .try_borrow()
-            .ok()
-            .and_then(|c| c.git_log().selected_commit_oid());
-        if let Some(target_oid) = selected {
-            let short_oid: String = target_oid.chars().take(7).collect();
-            state.shell.open_popup = Some(PopupKind::Branch);
-            state.shell.new_branch_open = true;
-            state.shell.new_branch_error = None;
-            state.shell.w6.pending_branch_base = Some((target_oid, short_oid.clone()));
-            state.shell.notice = Some(tr_args(
-                "git-create-branch-from",
-                &[("short", ArgValue::Str(&short_oid))],
-            ));
-            return Some(true);
-        }
-        return Some(false);
+        return Some(open_new_branch_for_selected_commit(state));
     }
     if (exact & (MOD_CONTROL | MOD_ALT | MOD_META | MOD_SHIFT)) == 0 {
         if virtual_key == VK_LEFT {
@@ -108,6 +91,30 @@ pub(super) fn handle_git_log_panel_key(
         }
     }
     None
+}
+
+/// Opens the focused `New Branch` form pre-targeted at the currently selected commit.
+fn open_new_branch_for_selected_commit(state: &mut WorkbenchState) -> bool {
+    let selected = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|c| c.git_log().selected_commit_oid());
+    let Some(target_oid) = selected else {
+        return false;
+    };
+    let short_oid: String = target_oid.chars().take(7).collect();
+    state.shell.open_popup = Some(PopupKind::Branch);
+    state.shell.new_branch_name.clear();
+    state.shell.new_branch_open = true;
+    state.shell.new_branch_error = None;
+    state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::NewBranch;
+    state.shell.w6.pending_branch_base = Some((target_oid, short_oid.clone()));
+    state.shell.notice = Some(tr_args(
+        "git-create-branch-from",
+        &[("short", ArgValue::Str(&short_oid))],
+    ));
+    true
 }
 
 /// Handles `KeyInput` for the unified Reset Current Branch modal and `Edit Commit Message…` modal.

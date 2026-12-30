@@ -6,19 +6,20 @@
 
 use kode_core::i18n::ArgValue;
 use kpui::kit::Anchored;
-use kpui::prelude::{NodeKey, Point, Px, Rect, Size, SlotWriter};
+use kpui::prelude::{NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
 
-use super::super::super::super::common::{RenderContext, command_action, spacer};
+use super::super::super::super::common::{RenderContext, command_action, spacer, text_button};
 use super::super::super::super::overlays::context_menu::solve_anchor_point;
 use super::super::log_models::{
     BranchDeleteConfirmState, BranchMenuAction, BranchMenuState, TagPromptState,
 };
+use crate::icons::KodeIcon;
 use crate::workbench_app::chrome::tokens;
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 
-/// Emits the modal inline `New Tag…` prompt dialog anchored to the target commit.
+/// Emits the centered `New Tag…` modal dialog matching the Wave 36 Stash modal polish.
 pub(in crate::workbench_app::emit::bottom::git_log) fn emit_tag_prompt_dialog(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -28,45 +29,65 @@ pub(in crate::workbench_app::emit::bottom::git_log) fn emit_tag_prompt_dialog(
     let controls = &context.styles.shell.controls;
     let styles = &context.styles.shell.git_diff;
     let sel = |raw| context.routes.git_log_select_branch.bind(raw);
-    writer.begin_container(node, controls.scrim);
-    writer.on_click(sel(GitLogController::ref_cancel_tag_prompt_payload()));
-    let dialog = node.child(1);
-    writer.begin_container(dialog, controls.dialog);
-    writer.on_click(command_action(context, Command::Noop));
     let title = tr_args(
         "git-w22-tag-prompt-title",
         &[("short", ArgValue::Str(&prompt.short_oid))],
     );
-    writer.text_styled(dialog.child(1), context.styles.text.title, &title);
-    let input = dialog.child(2);
-    writer.container(input, context.styles.shell.dock.input, |writer| {
-        let placeholder = tr("git-w22-tag-prompt-placeholder");
-        let (shown, style) = if prompt.input.is_empty() {
-            (placeholder.as_str(), styles.log_filter_placeholder)
-        } else {
-            (prompt.input.as_str(), styles.log_filter_text)
-        };
-        writer.text_styled(input.child(1), style, shown);
+    let repo_name = prompt
+        .repo_root
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("");
+    writer.begin_container(node, controls.scrim);
+    writer.on_click(sel(GitLogController::ref_cancel_tag_prompt_payload()));
+    let dialog = node.child(1);
+    writer.begin_container(dialog, controls.dialog);
+    writer.a11y(SemanticRole::Dialog, &title);
+    writer.on_click(command_action(context, Command::Noop));
+    let header = dialog.child(1);
+    writer.container(header, context.styles.shell.frame.fit_row, |writer| {
+        writer.icon_source(header.child(1), KodeIcon::Tag.source(), context.styles.text.accent);
+        writer.text_styled(header.child(2), context.styles.text.title, &title);
+        spacer(writer, context, header.child(3));
+        if !repo_name.is_empty() {
+            writer.text_styled(header.child(4), context.styles.text.dim, repo_name);
+        }
     });
+    let input = dialog.child(2);
+    writer.begin_container(input, context.styles.shell.dock.input);
+    writer.a11y(SemanticRole::TextBox, &title);
+    let placeholder = tr("git-w22-tag-prompt-placeholder");
+    let (shown, style) = if prompt.input.is_empty() {
+        (placeholder.as_str(), styles.log_filter_placeholder)
+    } else {
+        (prompt.input.as_str(), styles.log_filter_text)
+    };
+    writer.text_styled(input.child(1), style, shown);
+    writer.end();
     if let Some(err) = prompt.error.as_deref() {
         writer.text_styled(dialog.child(3), context.styles.text.error, err);
     }
-    writer.container(dialog.child(4), context.styles.shell.frame.fit_row, |writer| {
-        spacer(writer, context, dialog.child(4).child(1));
-        let cancel = dialog.child(4).child(2);
-        writer.begin_container(cancel, styles.log_chip);
-        writer.on_click(sel(GitLogController::ref_cancel_tag_prompt_payload()));
-        writer.text_styled(cancel.child(1), context.styles.text.body, &tr("common-cancel"));
-        writer.end();
-        let confirm = dialog.child(4).child(3);
-        writer.begin_container(confirm, styles.log_chip_active);
-        writer.on_click(sel(GitLogController::ref_confirm_tag_prompt_payload()));
-        writer.text_styled(
-            confirm.child(1),
-            context.styles.text.accent,
-            &tr("git-w22-tag-prompt-create"),
+    let footer = dialog.child(4);
+    writer.container(footer, context.styles.shell.frame.fit_row, |writer| {
+        spacer(writer, context, footer.child(1));
+        let cancel_lbl = tr("common-cancel");
+        text_button(
+            writer,
+            footer.child(2),
+            controls.button,
+            &cancel_lbl,
+            context.styles.text.body,
+            sel(GitLogController::ref_cancel_tag_prompt_payload()),
         );
-        writer.end();
+        let create_lbl = tr("git-w22-tag-prompt-create");
+        text_button(
+            writer,
+            footer.child(3),
+            controls.button_for(&create_lbl, true),
+            &create_lbl,
+            context.styles.text.white,
+            sel(GitLogController::ref_confirm_tag_prompt_payload()),
+        );
     });
     writer.end();
     writer.end();

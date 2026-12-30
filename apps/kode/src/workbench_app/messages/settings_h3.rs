@@ -195,8 +195,7 @@ fn toggle_git_inline_blame(state: &mut WorkbenchState) -> Result<(), String> {
     let next = !state.shell.w6.blame_visible;
     let lit = if next { "true" } else { "false" };
     state.shell.settings.apply_jsonc_update("git.inlineBlame", lit)?;
-    state.shell.w6.blame_visible = next;
-    if next { crate::workbench_app::emit::editor::gutter_diff::request_blame_async(state, None); }
+    crate::workbench_app::emit::editor::gutter_diff::set_blame_visible(state, next);
     Ok(())
 }
 

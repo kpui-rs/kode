@@ -194,10 +194,8 @@ pub(crate) fn reduce_commit_e2(
         CommitE2Msg::FileHistory => super::stash_history::load_active_file_history(state),
         CommitE2Msg::ToggleBlame => {
             state.shell.commit_drawers.active_menu = CommitMenuKind::None;
-            state.shell.w6.blame_visible = !state.shell.w6.blame_visible;
-            if state.shell.w6.blame_visible {
-                crate::workbench_app::emit::editor::gutter_diff::request_blame_async(state, None);
-            }
+            let next = !state.shell.w6.blame_visible;
+            crate::workbench_app::emit::editor::gutter_diff::set_blame_visible(state, next);
             Ok(())
         }
         CommitE2Msg::CherryPickLatest => super::stash_history::cherry_pick_latest_history(state),

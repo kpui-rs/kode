@@ -19,8 +19,8 @@ use crate::workbench_app::messages::Command;
 /// Fallback anchor used only when a context menu is opened without a recorded pointer position.
 const FALLBACK_MENU_ANCHOR: (f32, f32) = (220.0, 74.0);
 
-/// Estimated Explorer menu card height (13 rows + 4 separators + padding) for viewport flip.
-const EXPLORER_MENU_EST_HEIGHT_PX: f32 = 368.0;
+/// Estimated Explorer menu card height (14 rows + 4 separators + padding) for viewport flip.
+const EXPLORER_MENU_EST_HEIGHT_PX: f32 = 396.0;
 
 /// Resolves the logical origin for the currently open Explorer menu target.
 fn resolve_menu_anchor(context: &RenderContext<'_>) -> (f32, f32) {
@@ -38,6 +38,7 @@ const MENU_GROUPS: &[&[ExplorerMenuAction]] = &[
     &[
         ExplorerMenuAction::RevealInFileManager,
         ExplorerMenuAction::OpenInTerminal,
+        ExplorerMenuAction::ShowFileHistory,
     ],
     &[
         ExplorerMenuAction::Cut,
@@ -317,6 +318,7 @@ const fn icon_for_action(action: ExplorerMenuAction) -> KodeIcon {
         ExplorerMenuAction::NewFile => KodeIcon::NewFile,
         ExplorerMenuAction::NewFolder => KodeIcon::NewFolder,
         ExplorerMenuAction::RevealInFileManager => KodeIcon::FolderOpen,
+        ExplorerMenuAction::ShowFileHistory => KodeIcon::GitLog,
         ExplorerMenuAction::OpenInTerminal => KodeIcon::Terminal,
         ExplorerMenuAction::Cut => KodeIcon::Cut,
         ExplorerMenuAction::Copy => KodeIcon::Copy,
