@@ -24,6 +24,14 @@ pub(crate) const HOVER_CARD_OPEN_MS: u64 = 120;
 #[allow(dead_code, reason = "Blueprint hover card timing constant.")]
 pub(crate) const HOVER_CARD_CLOSE_MS: u64 = 160;
 
+/// Compact recent-commit entry displayed in the `Last commit` history picker popover.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RecentCommitMessage {
+    pub(crate) short_oid: String,
+    pub(crate) subject: String,
+    pub(crate) full_message: String,
+}
+
 /// Expand/collapse state for Commit drawers, Discard confirmation, stash management, and tree nav.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CommitDrawersState {
@@ -35,6 +43,7 @@ pub(crate) struct CommitDrawersState {
     pub(crate) hover_card_visible: bool,
     pub(crate) stash_entries: Vec<String>,
     pub(crate) stash_items: Vec<StashEntry>,
+    pub(crate) recent_commits: Vec<RecentCommitMessage>,
     pub(crate) pending_drop_stash: Option<usize>,
     pub(crate) stash_diff_preview: Option<(String, String)>,
     pub(crate) pending_discard_path: Option<String>,

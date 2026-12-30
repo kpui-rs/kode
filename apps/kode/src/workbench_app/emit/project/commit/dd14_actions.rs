@@ -67,6 +67,8 @@ pub(super) fn confirm_discard_file(state: &mut WorkbenchState, path_id: u64) -> 
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_owned())?
         .discard_file_with_backup(&path)?;
+    let _ = crate::workbench_app::controller::git_multi_repo::sync_git_multi_ui(state);
+    crate::workbench_app::controller::git_commit::apply::invalidate_and_refresh_editor_gutter(state);
     state.shell.notice = Some(if record.backup_path.is_dir() {
         tr_args(
             "git-discard-restored-deleted",

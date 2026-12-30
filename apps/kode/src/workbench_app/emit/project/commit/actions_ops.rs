@@ -138,41 +138,44 @@ pub(super) fn commit_staged_only(state: &mut WorkbenchState) -> Result<(), Strin
     state.shell.commit_message.clear();
     state.shell.commit_amend = false;
     state.amend_draft = AmendDraftState::default();
+    state.shell.commit_drawers.recent_commits.clear();
+    use crate::workbench_app::controller::git_commit::apply::{
+        format_committed_notice, invalidate_and_refresh_editor_gutter, push_commit_toast,
+    };
+    use crate::workbench_app::services::notifications::ToastSeverity;
     match outcome {
-        CommitExecution::Committed { oid, .. } => {
+        CommitExecution::Committed { oid, pushed } => {
             state.shell.commit_warning = None;
             state.shell.pending_push_retry = None;
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-            state.shell.notice = Some(tr_args("git-commit-staged-done", &[("short", ArgValue::Str(short))]));
+            let notice = format_committed_notice(short, &message, pushed);
+            push_commit_toast(state, ToastSeverity::Success, &notice);
         }
         CommitExecution::HookModified { oid, warning } => {
             state.shell.pending_push_retry = None;
             state.shell.commit_warning = Some(warning);
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-            state.shell.notice = Some(tr_args("git-commit-staged-hook", &[("short", ArgValue::Str(short))]));
+            let notice = tr_args("git-commit-staged-hook", &[("short", ArgValue::Str(short))]);
+            push_commit_toast(state, ToastSeverity::Warning, &notice);
         }
-        CommitExecution::CommittedPushPending {
-            oid,
-            remote,
-            branch,
-            reason,
-            rejected,
-        } => {
+        CommitExecution::CommittedPushPending { oid, remote, branch, reason, rejected } => {
             state.shell.commit_warning = None;
             state.shell.pending_push_retry = Some(PendingPushRetry {
-                oid: oid.as_str().to_owned(),
-                remote,
-                branch,
-                reason: reason.clone(),
-                rejected,
+                oid: oid.as_str().to_owned(), remote, branch, reason: reason.clone(), rejected,
             });
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-            state.shell.notice = Some(tr_args(
+            let notice = tr_args(
                 "git-commit-push-pending",
                 &[("short", ArgValue::Str(short)), ("reason", ArgValue::Str(&reason))],
-            ));
+            );
+            push_commit_toast(state, ToastSeverity::Warning, &notice);
         }
     }
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        controller.git_log_mut().refresh_after_commit_async(None);
+    }
+    let _ = crate::workbench_app::controller::git_multi_repo::sync_git_multi_ui(state);
+    invalidate_and_refresh_editor_gutter(state);
     refresh_undo_snapshot(state);
     Ok(())
 }

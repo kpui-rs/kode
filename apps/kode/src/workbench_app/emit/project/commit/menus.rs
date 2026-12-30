@@ -24,6 +24,7 @@ pub(crate) enum CommitMenuKind {
     More,
     StashList,
     PreCommitChecks,
+    LastCommitHistory,
     FileHistory {
         path: String,
     },
@@ -58,6 +59,15 @@ pub(crate) fn emit_toolbar_menu(writer: &mut SlotWriter, context: &RenderContext
         CommitMenuKind::FileHistory { path } => emit_floating_menu_box(writer, context, node, (8.0, menu_y, menu_w, 220.0), |w| {
             super::w22_menus::emit_file_history_menu(w, context, node.child(100), path);
         }),
+        CommitMenuKind::LastCommitHistory => {
+            let count = context.shell.commit_drawers.recent_commits.len().clamp(1, 8);
+            let menu_h = (36.0 + count as f32 * 26.0).min(260.0);
+            let est_toolbar_y = (context.viewport.height.0 - 296.0).max(36.0);
+            let y = (est_toolbar_y - menu_h).clamp(36.0, (context.viewport.height.0 - menu_h - 48.0).max(36.0));
+            emit_floating_menu_box(writer, context, node, (8.0, y, menu_w.max(220.0), menu_h), |w| {
+                emit_last_commit_history_menu(w, context, node.child(100));
+            });
+        }
         _ => {}
     }
 }
@@ -93,10 +103,66 @@ fn emit_floating_menu_box(
     body: impl FnOnce(&mut SlotWriter),
 ) {
     let (x, y, w, h) = rect;
+    let dismiss_label = tr("common-settings-sc-dismiss");
+    writer.begin_container(node.child(50), context.styles.shell.controls.popup_scrim);
+    let _ = Anchored::apply_box(
+        writer,
+        0.0,
+        0.0,
+        context.viewport.width.0.max(1.0),
+        context.viewport.height.0.max(1.0),
+    );
+    writer.a11y(SemanticRole::Region, &dismiss_label);
+    writer.on_click(context.routes.commit_e2.bind(CommitE2Msg::CloseMenu.encode()));
+    writer.end();
     writer.begin_container(node, context.styles.shell.controls.popup_scrim);
     let _ = Anchored::apply_box(writer, x, y, w, h);
     body(writer);
     writer.end();
+}
+
+/// Emits the anchored `Last commit` popover listing recent commit messages for one-click recall.
+fn emit_last_commit_history_menu(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+) {
+    let e2 = &context.routes.commit_e2;
+    let title = tr("git-commit-last-history-title");
+    let close_lbl = tr("git-commit-close");
+    let items = &context.shell.commit_drawers.recent_commits;
+    writer.container(node, context.styles.shell.controls.menu, |writer| {
+        emit_menu_header(
+            writer,
+            context,
+            node.child(1),
+            &title,
+            e2.bind(CommitE2Msg::CloseMenu.encode()),
+            &close_lbl,
+        );
+        if items.is_empty() {
+            let empty = tr("git-commit-last-history-empty");
+            writer.text_styled(node.child(2), context.styles.text.dim, &empty);
+            return;
+        }
+        for (idx, item) in items.iter().take(8).enumerate() {
+            let row_node = node.child(10 + idx as u64);
+            let label = if item.short_oid.is_empty() {
+                item.subject.clone()
+            } else {
+                format!("{} · {}", item.short_oid, item.subject)
+            };
+            writer.begin_container(row_node, context.styles.shell.controls.menu_item);
+            writer.on_click(e2.bind(CommitE2Msg::PickLastCommit(idx as u64).encode()));
+            writer.a11y(SemanticRole::MenuItem, &label);
+            if !item.short_oid.is_empty() {
+                writer.text_styled(row_node.child(1), context.styles.text.dim, &item.short_oid);
+            }
+            writer.text_styled(row_node.child(2), context.styles.text.body, &item.subject);
+            spacer(writer, context, row_node.child(3));
+            writer.end();
+        }
+    });
 }
 
 /// Visual emphasis state for a menu row without colliding boolean parameters.
@@ -191,16 +257,20 @@ fn emit_file_row_menu(
     };
     let e2 = &context.routes.commit_e2;
     let path_id = context.intern(path);
-    let diff_lbl = tr("git-diff-title");
-    let open_lbl = tr("git-tree-open-file");
+    let diff_lbl = tr("git-commit-ctx-show-diff");
+    let open_lbl = tr("git-commit-jump-to-source-a11y");
     let copy_lbl = tr("git-commit-copy-path");
     let history_lbl = tr("git-commit-show-history");
     let stash_lbl = tr("git-commit-stash-file");
-    let stage_lbl = tr("git-tree-stage-toggle");
-    let gitignore_lbl = tr("git-tree-gitignore");
-    let rollback_lbl = tr("git-tree-discard");
-    let close_lbl = tr("git-commit-close");
     let state = entry.stage_state();
+    let stage_lbl = if state == StageCheckState::FullyStaged {
+        tr("git-commit-ctx-unstage-file")
+    } else {
+        tr("git-commit-ctx-stage-file")
+    };
+    let gitignore_lbl = tr("git-tree-gitignore");
+    let rollback_lbl = tr("git-commit-ctx-rollback");
+    let close_lbl = tr("git-commit-close");
     let stage_tone = if state == StageCheckState::FullyStaged {
         MenuRowTone::Checked
     } else {
@@ -208,9 +278,8 @@ fn emit_file_row_menu(
     };
     writer.container(node, context.styles.shell.controls.menu, |writer| {
         emit_menu_header(writer, context, node.child(1), path, e2.bind(CommitE2Msg::CloseMenu.encode()), &close_lbl);
-        emit_menu_row(writer, context, node.child(2), KodeIcon::DiffSideBySide, &diff_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::OpenDiff(path_id).encode()));
-        let open_path_id = super::tree_rows::intern_workspace_open_path(context, path);
-        emit_menu_row(writer, context, node.child(3), KodeIcon::File, &open_lbl, MenuRowTone::Normal, context.routes.open_file.bind(open_path_id));
+        emit_menu_row_spec(writer, context, node.child(2), MenuRowSpec { icon: KodeIcon::DiffSideBySide, label: &diff_lbl, shortcut: Some("Ctrl+D"), tone: MenuRowTone::Normal, action: e2.bind(CommitE2Msg::OpenDiff(path_id).encode()) });
+        emit_menu_row(writer, context, node.child(3), KodeIcon::GoToDef, &open_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::JumpToSourcePath(path_id).encode()));
         emit_menu_row(writer, context, node.child(9), KodeIcon::CopyPath, &copy_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::CopyFilePath(path_id).encode()));
         emit_menu_row(writer, context, node.child(10), KodeIcon::Refresh, &history_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::ShowFileHistory(path_id).encode()));
         emit_menu_sep(writer, context, node.child(4));
@@ -287,6 +356,14 @@ pub(super) fn emit_menu_sep(writer: &mut SlotWriter, context: &RenderContext<'_>
     writer.end();
 }
 
+struct MenuRowSpec<'a> {
+    icon: KodeIcon,
+    label: &'a str,
+    shortcut: Option<&'a str>,
+    tone: MenuRowTone,
+    action: BoundAction,
+}
+
 pub(super) fn emit_menu_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -296,23 +373,39 @@ pub(super) fn emit_menu_row(
     tone: MenuRowTone,
     action: BoundAction,
 ) {
-    let fg = match tone {
+    emit_menu_row_spec(writer, context, node, MenuRowSpec { icon, label, shortcut: None, tone, action });
+}
+
+fn emit_menu_row_spec(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    spec: MenuRowSpec<'_>,
+) {
+    let fg = match spec.tone {
         MenuRowTone::Danger => context.styles.text.error,
         MenuRowTone::Checked => context.styles.text.accent,
         MenuRowTone::Normal => context.styles.text.body,
     };
-    let icon_fg = match tone {
+    let icon_fg = match spec.tone {
         MenuRowTone::Danger => context.styles.text.error,
         MenuRowTone::Checked => context.styles.text.accent,
         MenuRowTone::Normal => context.styles.text.muted,
     };
+    let a11y_label = match spec.shortcut {
+        Some(sc) => format!("{} ({sc})", spec.label),
+        None => spec.label.to_owned(),
+    };
     writer.begin_container(node, context.styles.shell.controls.menu_item);
-    writer.on_click(action);
-    writer.a11y(SemanticRole::MenuItem, label);
-    emit_fixed_icon(writer, context, node.child(1), icon.source(), icon_fg, FIXED_ICON_PX);
-    writer.text_styled(node.child(2), fg, label);
+    writer.on_click(spec.action);
+    writer.a11y(SemanticRole::MenuItem, &a11y_label);
+    emit_fixed_icon(writer, context, node.child(1), spec.icon.source(), icon_fg, FIXED_ICON_PX);
+    writer.text_styled(node.child(2), fg, spec.label);
     spacer(writer, context, node.child(3));
-    if tone == MenuRowTone::Checked {
+    if let Some(sc) = spec.shortcut {
+        writer.text_styled(node.child(5), context.styles.text.dim, sc);
+    }
+    if spec.tone == MenuRowTone::Checked {
         emit_fixed_icon(writer, context, node.child(4), KodeIcon::Check.source(), context.styles.text.accent, MINI_CHEVRON_PX);
     }
     writer.end();

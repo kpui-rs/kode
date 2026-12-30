@@ -136,7 +136,7 @@ fn commit_panel_replaces_raw_unicode_glyphs_and_row_button_clutter() {
     // All displaced actions remain reachable inside menus.rs.
     let menus_src = include_str!("menus.rs");
     for action in [
-        "CommitE2Msg::OpenDiff", "context.routes.open_file", "context.routes.toggle_stage_file",
+        "CommitE2Msg::OpenDiff", "CommitE2Msg::JumpToSourcePath", "context.routes.toggle_stage_file",
         "CommitE2Msg::AddToGitignore", "context.routes.extra_w9.commit_discard_file",
         "CommitE2Msg::StashApply", "CommitE2Msg::StashPopAt", "CommitE2Msg::StashDiff",
         "CommitE2Msg::StashDropPrompt", "CommitE2Msg::StashSave", "CommitE2Msg::StashPop",

@@ -44,6 +44,8 @@ git-stage-conflict = Resolve conflicts before staging: { $path }
 git-stage-folder-conflict = Folder contains conflicts; resolve them before staging: { $path }
 git-committed-and-pushed = Committed and pushed { $short }
 git-committed = Committed { $short }
+git-committed-and-pushed-subject = Committed and pushed { $short }: { $subject }
+git-committed-subject = Committed { $short }: { $subject }
 git-committing = Committing…
 git-committed-hook = Committed { $short } (hook modified or unexpected state; auto-push paused)
 git-committed-push-failed = Committed { $short }, push failed: { $reason }
@@ -596,6 +598,12 @@ git-commit-checks-summary = Pre-commit checks: checked { $checked } file(s), for
 git-commit-checks-none = No staged text files to check
 git-commit-history-title = History: { $path }
 git-commit-back = Back
+git-commit-ctx-show-diff = Show Diff
+git-commit-ctx-stage-file = Stage File
+git-commit-ctx-unstage-file = Unstage File
+git-commit-ctx-rollback = Rollback…
+git-commit-last-history-title = Recent Commit Messages
+git-commit-last-history-empty = No previous commit messages
 
 # Wave 22 Diff Gutter
 git-diff-opt-side-by-side = Side-by-Side Viewer

@@ -2,7 +2,7 @@
 
 //! Controller operations for tri-state staging, oid-bound commit/push, updates, and branches.
 
-mod apply;
+pub(crate) mod apply;
 pub(crate) mod branch_ops;
 mod commit_worker;
 pub(crate) mod pre_commit;
@@ -306,6 +306,7 @@ impl KodeWorkbench {
                     .git
                     .repo()
                     .map(|repo| repo.worktree_dir().to_path_buf());
+                self.refresh_git_state();
                 self.git_log_mut()
                     .refresh_after_commit_async(committed_root.as_deref());
             }
