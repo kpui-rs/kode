@@ -38,14 +38,14 @@ pub(super) fn emit_with_scroll(
         SettingsPageId::EditorFormatting => {
             super::pages_formatting::emit_live(writer, context, node);
         }
-        SettingsPageId::Plugins => super::pages_services_idea::plugins(writer, context, node),
-        SettingsPageId::VersionControlGit => super::pages_services_idea::git(writer, context, node),
+        SettingsPageId::Plugins => super::pages_services::plugins(writer, context, node),
+        SettingsPageId::VersionControlGit => super::pages_services::git(writer, context, node),
         SettingsPageId::LanguagesLsp => super::pages_lsp::emit_live(writer, context, node),
         SettingsPageId::ToolsTerminal => {
-            super::pages_services_idea::terminal(writer, context, node);
+            super::pages_services::terminal(writer, context, node);
         }
         SettingsPageId::ToolsPluginsAbout => {
-            super::pages_services_idea::plugins_about(writer, context, node);
+            super::pages_services::plugins_about(writer, context, node);
         }
     }
 }

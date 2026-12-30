@@ -8,7 +8,7 @@
 use kpui::prelude::{NodeKey, SlotWriter, StyleId};
 use kpui::types::{Color, Point, Px, Rect, Size, VectorCommand};
 
-use super::winc_icons::emit_canvas;
+use super::graph_icons::emit_canvas;
 
 fn pt(x: f32, y: f32) -> Point<Px> {
     Point::new(Px(x), Px(y))

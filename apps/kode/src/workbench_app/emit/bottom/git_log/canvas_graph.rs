@@ -13,8 +13,8 @@ use kpui::prelude::{NodeKey, SlotWriter, StyleId};
 use kpui::types::{Color, Point, Px, VectorCommand};
 
 use super::GIT_LOG_COMMIT_ROW_HEIGHT_PX as ROW_HEIGHT_PX;
-use super::winc_icons::apply_fixed_size;
-use super::winc_palette::{GRAPH_FADED_ALPHA, blend_over};
+use super::graph_icons::apply_fixed_size;
+use super::graph_palette::{GRAPH_FADED_ALPHA, blend_over};
 
 /// Horizontal spacing between adjacent commit graph lanes (logical pixels).
 pub(crate) const LANE_WIDTH_PX: f32 = 12.0;

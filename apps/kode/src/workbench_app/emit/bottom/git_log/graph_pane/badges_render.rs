@@ -11,8 +11,8 @@ use kpui::types::{Color, Point, Px, VectorCommand};
 
 use super::super::super::super::super::common::RenderContext;
 use super::super::super::graph_lanes_ui::truncate_width;
-use super::super::super::winc_icons::{WincRefMark, apply_fixed_size, apply_fixed_w, emit_canvas, emit_ref_mark};
-use super::super::super::winc_palette::WincLogPalette;
+use super::super::super::graph_icons::{GraphRefMark, apply_fixed_size, apply_fixed_w, emit_canvas, emit_ref_mark};
+use super::super::super::graph_palette::GraphLogPalette;
 use super::{
     PILL_GAP_PX, PILL_HEIGHT_PX, PILL_RADIUS_PX, RefChipShape, RefChipSpec, RefChipStyle,
     RefChipVisual, STASH_COLOR_DARK, STASH_COLOR_LIGHT, chip_style, is_stash_decoration,
@@ -45,7 +45,7 @@ pub(in crate::workbench_app::emit::bottom::git_log::graph_pane) fn emit_ref_chip
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     chips: &[RefChipSpec],
-    palette: &WincLogPalette,
+    palette: &GraphLogPalette,
     node: NodeKey,
 ) {
     let git_styles = &context.styles.shell.git_diff;
@@ -118,17 +118,17 @@ fn emit_chip_mark(
         RefChipVisual::Stash => emit_stash_mark(writer, node, style, ink),
         RefChipVisual::Head => {
             let mark = if chip.label == "HEAD" {
-                WincRefMark::Commit
+                GraphRefMark::Commit
             } else {
-                WincRefMark::Branch
+                GraphRefMark::Branch
             };
             emit_ref_mark(writer, node, style, mark, ink);
         }
         RefChipVisual::Local | RefChipVisual::LocalRemotePair => {
-            emit_ref_mark(writer, node, style, WincRefMark::Branch, ink);
+            emit_ref_mark(writer, node, style, GraphRefMark::Branch, ink);
         }
-        RefChipVisual::Remote => emit_ref_mark(writer, node, style, WincRefMark::Remote, ink),
-        RefChipVisual::Tag => emit_ref_mark(writer, node, style, WincRefMark::Tag, ink),
+        RefChipVisual::Remote => emit_ref_mark(writer, node, style, GraphRefMark::Remote, ink),
+        RefChipVisual::Tag => emit_ref_mark(writer, node, style, GraphRefMark::Tag, ink),
         RefChipVisual::Overflow => {}
     }
 }
@@ -242,7 +242,7 @@ pub(in crate::workbench_app::emit::bottom::git_log::graph_pane) fn emit_overflow
         context.shell.theme,
         crate::workbench_app::theme::UiTheme::Dark
     );
-    let palette = WincLogPalette::from_theme(context.shell.theme.colors(), is_dark);
+    let palette = GraphLogPalette::from_theme(context.shell.theme.colors(), is_dark);
     writer.container(node, styles.log_options_bar, |writer| {
         let heading = tr_args(
             "git-log-all-refs",
@@ -266,11 +266,11 @@ pub(in crate::workbench_app::emit::bottom::git_log::graph_pane) fn emit_overflow
                     );
                 } else {
                     let mark = if r.starts_with("tag:") {
-                        WincRefMark::Tag
+                        GraphRefMark::Tag
                     } else if r.contains('/') {
-                        WincRefMark::Remote
+                        GraphRefMark::Remote
                     } else {
-                        WincRefMark::Branch
+                        GraphRefMark::Branch
                     };
                     emit_ref_mark(
                         writer,

@@ -17,7 +17,7 @@ pub mod editing_helpers;
 pub mod find;
 pub mod folding;
 pub mod grammars;
-pub mod idea_ops;
+pub mod editing_ops;
 pub mod ime_clipboard;
 pub mod layout_map;
 pub mod modal;
@@ -68,7 +68,7 @@ pub use grammars::{
     Snippet, SnippetEngine, SnippetExpansion, SnippetVariables, SyntaxProvider,
     SyntaxProviderAdapter, Tabstop, TokenizeReport,
 };
-pub use idea_ops::{
+pub use editing_ops::{
     SortLinesOptions, delete_lines, extend_semantic_selection, join_lines, sort_lines,
     trim_trailing_whitespace, wrap_or_close_pair,
 };

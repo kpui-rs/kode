@@ -9,7 +9,7 @@ use kode_git::{GitCliRepo, GitLogFilter, GitRefEntry, GitRefKind, GraphPaginator
 
 use super::{CollectRefRowsArgs, RefRow, collect_ref_rows, ref_matches, refs_row_count};
 use crate::workbench_app::controller::git_multi_repo::GitRepoUiEntry;
-use crate::workbench_app::emit::bottom::git_log::winc_palette::{
+use crate::workbench_app::emit::bottom::git_log::graph_palette::{
     GIT_REPO_BADGE_PALETTE, repo_badge_color_u32, repo_badge_color_u32_in_workspace,
 };
 

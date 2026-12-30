@@ -4,7 +4,7 @@
 //! Wave D / WP-D1b regression tests: multi-cursor, soft-wrap `VisualLayoutMap`, gutter, IME, edit ops.
 
 use crate::commands::{duplicate_lines, move_lines_up};
-use crate::idea_ops::{
+use crate::editing_ops::{
     SortLinesOptions, delete_lines, extend_semantic_selection, join_lines, sort_lines,
     trim_trailing_whitespace, wrap_or_close_pair,
 };

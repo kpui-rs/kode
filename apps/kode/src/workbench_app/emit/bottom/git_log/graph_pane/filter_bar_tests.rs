@@ -140,7 +140,7 @@ fn filter_bar_suppresses_zero_count_while_loading_and_strips_unicode_chevron_for
     assert_eq!(format_live_count_text(&data), "");
 
     data.loading = false;
-    assert_eq!(format_live_count_text(&data), winc_palette::format_commit_count(0, false));
+    assert_eq!(format_live_count_text(&data), graph_palette::format_commit_count(0, false));
 
     assert_eq!(format_chip_text("Date", None, false), "Date");
     assert_eq!(format_chip_text("Date", Some("Last 7 days"), false), "Date: Last 7 days");

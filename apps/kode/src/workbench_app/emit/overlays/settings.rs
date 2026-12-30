@@ -17,7 +17,7 @@ pub(crate) mod pages_formatting;
 mod pages_workbench;
 pub(crate) mod pages_lsp;
 pub(crate) mod pages_plugins;
-mod pages_services_idea;
+mod pages_services;
 pub(crate) mod provenance;
 #[cfg(test)]
 mod redesign_tests;
@@ -26,7 +26,7 @@ pub(crate) mod scroll;
 #[cfg(test)]
 mod tests_dd16;
 #[cfg(test)]
-mod tests_idea;
+mod tests_workbench;
 #[cfg(test)]
 mod tests_k3;
 #[cfg(test)]
@@ -78,6 +78,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.on_click(route(context, actions::CANCEL));
     let card = key("kode/settings/card");
     writer.begin_container(card, context.styles.shell.settings.dialog);
+    writer.a11y(SemanticRole::Region, &tr("settings-title"));
     writer.on_click(widgets::h3_action(
         context,
         SettingsH3Action::AbsorbCardClick,

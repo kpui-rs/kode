@@ -13,9 +13,9 @@ use super::files_tree::compact_and_order_file_rows;
 use super::super::super::super::common::{RenderContext, command_action, g3_action, spacer};
 use super::super::log_models::VirtualUncommittedRow;
 use super::super::repo_visuals::{CompactGlyph, emit_compact_glyph, emit_repo_square};
-use super::super::winc_icons::{apply_fixed_h, apply_fixed_size, apply_fixed_w};
-use super::super::winc_palette::repo_badge_color_in_workspace;
-use super::super::{LOG_FILE_ROW_HEIGHT_PX, LOG_MINI_TOOLBAR_HEIGHT_PX, winc_palette};
+use super::super::graph_icons::{apply_fixed_h, apply_fixed_size, apply_fixed_w};
+use super::super::graph_palette::repo_badge_color_in_workspace;
+use super::super::{LOG_FILE_ROW_HEIGHT_PX, LOG_MINI_TOOLBAR_HEIGHT_PX, graph_palette};
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::i18n::{tr, tr_args};
@@ -172,7 +172,7 @@ fn emit_files_mini_toolbar(
     bar: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let palette = winc_palette(context);
+    let palette = graph_palette(context);
     writer.begin_container(bar, styles.log_filter_bar);
     apply_fixed_h(writer, LOG_MINI_TOOLBAR_HEIGHT_PX);
 

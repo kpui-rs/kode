@@ -3,7 +3,7 @@
 
 //! Command Palette executors for Domain A atomic editing and inline Git blame toggles.
 
-use kode_editor::idea_ops::SortLinesOptions;
+use kode_editor::editing_ops::SortLinesOptions;
 
 use super::WorkbenchState;
 use crate::workbench_app::quick_open::QuickOpenAction;

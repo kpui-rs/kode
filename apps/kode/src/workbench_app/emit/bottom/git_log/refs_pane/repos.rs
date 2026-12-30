@@ -8,8 +8,8 @@ use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use super::super::super::super::common::RenderContext;
 use super::super::repo_visuals::emit_repo_square;
-use super::super::winc_icons::{apply_fixed_h, apply_fixed_w};
-use super::super::winc_palette::repo_badge_color_in_workspace;
+use super::super::graph_icons::{apply_fixed_h, apply_fixed_w};
+use super::super::graph_palette::repo_badge_color_in_workspace;
 use super::super::GIT_LOG_COMMIT_ROW_HEIGHT_PX;
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::GitLogController;

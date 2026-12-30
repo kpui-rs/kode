@@ -15,7 +15,7 @@ use kpui::types::Color;
 
 pub(super) use self::render::{emit_overflow_ref_popover, emit_ref_chips};
 use super::super::graph_lanes_ui::{display_width, truncate_width};
-use super::super::winc_palette::{AMBER_TAG_COLOR, TEAL_REF_COLOR, WincLogPalette};
+use super::super::graph_palette::{AMBER_TAG_COLOR, TEAL_REF_COLOR, GraphLogPalette};
 use crate::workbench_app::chrome::tokens;
 use crate::workbench_app::font_metrics::text_width_px;
 use crate::workbench_app::i18n::tr_args;
@@ -96,7 +96,7 @@ pub(super) fn is_stash_decoration(raw: &str) -> bool {
 
 /// Maps a ref chip visual role to its filled or hollow paint specification.
 #[must_use]
-pub(super) fn chip_style(visual: RefChipVisual, is_dark: bool, palette: &WincLogPalette) -> RefChipStyle {
+pub(super) fn chip_style(visual: RefChipVisual, is_dark: bool, palette: &GraphLogPalette) -> RefChipStyle {
     match visual {
         RefChipVisual::Head => RefChipStyle {
             shape: RefChipShape::Filled,

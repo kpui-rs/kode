@@ -32,12 +32,12 @@ use super::graph_lanes_ui::{emit_lane_cell, lane_cells_for_row, truncate_width};
 use super::log_models::{VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedRow};
 use super::popups::{GitLogW9Routes, emit_repo_op_banner};
 use super::repo_visuals::emit_repo_stripe;
-use super::winc_icons::{apply_fixed_h, apply_fixed_w};
-use super::winc_palette::{
+use super::graph_icons::{apply_fixed_h, apply_fixed_w};
+use super::graph_palette::{
     collect_workspace_repo_names, format_full_timestamp, repo_badge_color_in_workspace,
     selected_log_primary_style, selected_log_row_bg, selected_log_secondary_style,
 };
-use super::{GIT_LOG_COMMIT_ROW_HEIGHT_PX, LOG_HEADER_HEIGHT_PX, winc_palette};
+use super::{GIT_LOG_COMMIT_ROW_HEIGHT_PX, LOG_HEADER_HEIGHT_PX, graph_palette};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::G3Command;
 
@@ -274,7 +274,7 @@ fn emit_virtual_uncommitted_row(
     node: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let palette = winc_palette(context);
+    let palette = graph_palette(context);
     let selected = context.view.git_log.virtual_row_selected;
     let row_bg = if selected { selected_log_row_bg(palette.is_dark, context.shell.theme.colors()) } else { palette.bg };
     writer.begin_container(node, if selected { styles.log_row_selected } else { styles.log_row });
@@ -341,7 +341,7 @@ fn emit_commit_row(
     routes: GitLogW9Routes,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let palette = winc_palette(context);
+    let palette = graph_palette(context);
     let selected = !context.view.git_log.virtual_row_selected
         && context.view.git_log.selected_handle == Some(commit.handle);
     writer.begin_container(node, if selected { styles.log_row_selected } else { styles.log_row });

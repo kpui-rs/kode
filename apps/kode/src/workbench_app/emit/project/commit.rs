@@ -21,7 +21,7 @@ pub(crate) mod widgets;
 #[cfg(test)]
 mod tests_b9;
 #[cfg(test)]
-mod tests_w6_commit_idea;
+mod tests_w6_commit_panel;
 #[cfg(test)]
 mod tests_w22_commit_caps;
 #[cfg(test)]

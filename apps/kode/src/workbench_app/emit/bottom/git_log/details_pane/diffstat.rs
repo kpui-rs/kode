@@ -9,8 +9,8 @@ use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 use kpui::types::{Color, Point, Px, Rect, Size, VectorCommand};
 
 use super::super::super::super::common::RenderContext;
-use super::super::winc_icons::{apply_fixed_w, emit_canvas};
-use super::super::winc_palette;
+use super::super::graph_icons::{apply_fixed_w, emit_canvas};
+use super::super::graph_palette;
 use crate::workbench_app::i18n::{tr, tr_args};
 
 const MICRO_BLOCK_W_PX: f32 = 4.5;
@@ -85,7 +85,7 @@ pub(in crate::workbench_app::emit::bottom::git_log) fn emit_row_diffstat(
     if added == 0 && removed == 0 {
         return;
     }
-    let palette = winc_palette(context);
+    let palette = graph_palette(context);
     writer.container(node, context.styles.shell.frame.fit_row, |writer| {
         if added > 0 {
             let add_txt = format!("+{added}");

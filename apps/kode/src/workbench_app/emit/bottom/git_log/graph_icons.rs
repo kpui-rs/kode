@@ -10,11 +10,11 @@ use kode_git::DiffstatBlock;
 use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter, StyleId};
 use kpui::types::{Color, Point, Px, Rect, VectorCommand};
 
-use super::winc_palette::WincLogPalette;
+use super::graph_palette::GraphLogPalette;
 
 /// Reference kind glyph drawn at `9x9` inside soft-tinted ref badges and branch rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WincRefMark {
+pub(crate) enum GraphRefMark {
     Branch,
     Remote,
     Tag,
@@ -24,7 +24,7 @@ pub(crate) enum WincRefMark {
 /// Exact rail icon shapes for the 3-group, 10-icon vertical utility rail.
 #[allow(dead_code, reason = "Retained legacy rail glyph enum")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WincRailGlyph {
+pub(crate) enum GraphRailGlyph {
     Refresh,
     Fetch,
     CompareWorktree,
@@ -153,7 +153,7 @@ pub(crate) fn emit_rail_glyph(
     writer: &mut SlotWriter,
     node: NodeKey,
     style: StyleId,
-    glyph: WincRailGlyph,
+    glyph: GraphRailGlyph,
     color: Color,
 ) {
     let cmds = rail_glyph_commands(glyph, color);
@@ -161,10 +161,10 @@ pub(crate) fn emit_rail_glyph(
 }
 
 #[allow(dead_code, reason = "Retained legacy rail glyph commands")]
-fn rail_glyph_commands(glyph: WincRailGlyph, c: Color) -> Vec<VectorCommand> {
+fn rail_glyph_commands(glyph: GraphRailGlyph, c: Color) -> Vec<VectorCommand> {
     let sw = 1.3;
     match glyph {
-        WincRailGlyph::Refresh => {
+        GraphRailGlyph::Refresh => {
             let mut pts = Vec::new();
             for i in 0..=11 {
                 let a = -0.3 + core::f32::consts::TAU * 0.78 * (i as f32 / 11.0);
@@ -175,29 +175,29 @@ fn rail_glyph_commands(glyph: WincRailGlyph, c: Color) -> Vec<VectorCommand> {
                 poly(&[(10.2, 3.1), (12.6, 3.4), (12.2, 5.8)], sw, c),
             ]
         }
-        WincRailGlyph::Fetch => vec![
+        GraphRailGlyph::Fetch => vec![
             line(8.0, 2.5, 8.0, 10.2, sw, c),
             poly(&[(5.0, 7.6), (8.0, 10.6), (11.0, 7.6)], sw, c),
             poly(&[(3.0, 11.0), (3.0, 13.0), (13.0, 13.0), (13.0, 11.0)], sw, c),
         ],
-        WincRailGlyph::CompareWorktree => vec![
+        GraphRailGlyph::CompareWorktree => vec![
             line(3.5, 5.5, 11.5, 5.5, sw, c),
             poly(&[(9.2, 3.2), (11.8, 5.5), (9.2, 7.8)], sw, c),
             line(12.5, 10.5, 4.5, 10.5, sw, c),
             poly(&[(6.8, 8.2), (4.2, 10.5), (6.8, 12.8)], sw, c),
         ],
-        WincRailGlyph::CherryPick => vec![
+        GraphRailGlyph::CherryPick => vec![
             poly(&[(5.2, 9.6), (7.6, 4.2), (11.2, 9.6)], sw, c),
             line(7.6, 4.2, 10.0, 2.6, sw, c),
             circle_ring(5.0, 11.4, 2.0, sw, c),
             circle_ring(11.0, 11.4, 2.0, sw, c),
         ],
-        WincRailGlyph::Columns => vec![
+        GraphRailGlyph::Columns => vec![
             VectorCommand::FillCircle { center: pt(4.0, 8.0), radius: Px(1.1), color: c },
             VectorCommand::FillCircle { center: pt(8.0, 8.0), radius: Px(1.1), color: c },
             VectorCommand::FillCircle { center: pt(12.0, 8.0), radius: Px(1.1), color: c },
         ],
-        WincRailGlyph::BranchesToggle { active } => {
+        GraphRailGlyph::BranchesToggle { active } => {
             let mut v = vec![
                 poly(&[(2.5, 3.0), (13.5, 3.0), (13.5, 13.0), (2.5, 13.0), (2.5, 3.0)], sw, c),
                 line(6.0, 3.0, 6.0, 13.0, sw, c),
@@ -207,7 +207,7 @@ fn rail_glyph_commands(glyph: WincRailGlyph, c: Color) -> Vec<VectorCommand> {
             }
             v
         }
-        WincRailGlyph::DetailsToggle { active } => {
+        GraphRailGlyph::DetailsToggle { active } => {
             let mut v = vec![
                 poly(&[(2.5, 3.0), (13.5, 3.0), (13.5, 13.0), (2.5, 13.0), (2.5, 3.0)], sw, c),
                 line(10.0, 3.0, 10.0, 13.0, sw, c),
@@ -217,7 +217,7 @@ fn rail_glyph_commands(glyph: WincRailGlyph, c: Color) -> Vec<VectorCommand> {
             }
             v
         }
-        WincRailGlyph::LocateHead => vec![
+        GraphRailGlyph::LocateHead => vec![
             circle_ring(8.0, 8.0, 4.0, sw, c),
             line(8.0, 1.8, 8.0, 4.0, sw, c),
             line(8.0, 12.0, 8.0, 14.2, sw, c),
@@ -225,11 +225,11 @@ fn rail_glyph_commands(glyph: WincRailGlyph, c: Color) -> Vec<VectorCommand> {
             line(12.0, 8.0, 14.2, 8.0, sw, c),
             VectorCommand::FillCircle { center: pt(8.0, 8.0), radius: Px(1.1), color: c },
         ],
-        WincRailGlyph::ExpandAll => vec![
+        GraphRailGlyph::ExpandAll => vec![
             poly(&[(4.5, 6.6), (8.0, 3.4), (11.5, 6.6)], sw, c),
             poly(&[(4.5, 9.4), (8.0, 12.6), (11.5, 9.4)], sw, c),
         ],
-        WincRailGlyph::CollapseAll => vec![
+        GraphRailGlyph::CollapseAll => vec![
             poly(&[(4.5, 3.6), (8.0, 6.8), (11.5, 3.6)], sw, c),
             poly(&[(4.5, 12.4), (8.0, 9.2), (11.5, 12.4)], sw, c),
         ],
@@ -241,30 +241,30 @@ pub(crate) fn emit_ref_mark(
     writer: &mut SlotWriter,
     node: NodeKey,
     style: StyleId,
-    mark: WincRefMark,
+    mark: GraphRefMark,
     color: Color,
 ) {
     let sw = 1.05;
     let cmds = match mark {
-        WincRefMark::Branch => vec![
+        GraphRefMark::Branch => vec![
             circle_ring(2.2, 2.0, 1.15, sw, color),
             circle_ring(2.2, 7.0, 1.15, sw, color),
             circle_ring(6.8, 2.6, 1.15, sw, color),
             line(2.2, 3.1, 2.2, 5.9, sw, color),
             poly(&[(6.8, 3.8), (6.8, 5.0), (5.5, 5.6), (2.3, 5.6)], sw, color),
         ],
-        WincRefMark::Remote => vec![
+        GraphRefMark::Remote => vec![
             poly(
                 &[(1.6, 6.5), (7.4, 6.5), (7.9, 5.5), (7.1, 4.3), (5.9, 4.2), (5.0, 2.6), (3.4, 2.8), (2.8, 4.2), (1.4, 4.6), (1.0, 5.6), (1.6, 6.5)],
                 sw,
                 color,
             ),
         ],
-        WincRefMark::Tag => vec![
+        GraphRefMark::Tag => vec![
             poly(&[(1.5, 4.8), (4.8, 1.5), (7.7, 1.5), (7.7, 4.4), (4.4, 7.7), (1.5, 4.8)], sw, color),
             VectorCommand::FillCircle { center: pt(6.0, 3.2), radius: Px(0.75), color },
         ],
-        WincRefMark::Commit => vec![
+        GraphRefMark::Commit => vec![
             circle_ring(4.5, 4.5, 2.2, sw, color),
             line(0.5, 4.5, 2.3, 4.5, sw, color),
             line(6.7, 4.5, 8.5, 4.5, sw, color),
@@ -322,12 +322,12 @@ pub(crate) fn emit_star_mark(
 
 /// Emits `5` `6x6 r=1.5` diffstat blocks with `1px` gaps (`34x6` logical pixels).
 #[allow(dead_code, reason = "Retained diffstat blocks primitive")]
-pub(crate) fn emit_winc_diffstat_blocks(
+pub(crate) fn emit_diffstat_blocks(
     writer: &mut SlotWriter,
     node: NodeKey,
     style: StyleId,
     bars: [DiffstatBlock; 5],
-    palette: &WincLogPalette,
+    palette: &GraphLogPalette,
 ) {
     let mut cmds = Vec::with_capacity(5);
     for (idx, block) in bars.iter().enumerate() {
@@ -361,7 +361,7 @@ pub(crate) fn emit_author_avatar(
     style: StyleId,
     author: &str,
     email: &str,
-    palette: &WincLogPalette,
+    palette: &GraphLogPalette,
 ) {
     let (fill, ink) = palette.avatar_colors(email);
     let mut cmds = vec![VectorCommand::FillCircle {

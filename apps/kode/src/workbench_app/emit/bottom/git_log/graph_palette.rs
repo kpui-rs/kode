@@ -156,7 +156,7 @@ pub(crate) fn format_full_timestamp(raw_date: &str) -> String {
 /// Resolved Git Log color slots derived from the active Kode theme (`Dark` or `Light`).
 #[allow(dead_code, reason = "Full theme-derived palette table retained for sub-emitters")]
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct WincLogPalette {
+pub(crate) struct GraphLogPalette {
     pub(crate) is_dark: bool,
     pub(crate) bg: Color,
     pub(crate) selected_bg: Color,
@@ -172,7 +172,7 @@ pub(crate) struct WincLogPalette {
     pub(crate) badges: [(Color, Color); 8],
 }
 
-impl WincLogPalette {
+impl GraphLogPalette {
     /// Builds the palette directly from the active `ThemeColors` token table.
     #[must_use]
     pub(crate) const fn from_theme(colors: ThemeColors, is_dark: bool) -> Self {

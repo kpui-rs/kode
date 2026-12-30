@@ -47,7 +47,7 @@ pub(super) fn route_overlay_key(
             super::super::diff_lsp_events::route_popup_key(state, virtual_key, exact)
         }
         TopmostOverlay::Settings => {
-            if super::super::idea_shortcuts::handle_settings_chord(state, virtual_key, modifiers) {
+            if super::super::workbench_shortcuts::handle_settings_chord(state, virtual_key, modifiers) {
                 return true;
             }
             super::super::settings_search::handle_settings_search_key(state, virtual_key, modifiers)

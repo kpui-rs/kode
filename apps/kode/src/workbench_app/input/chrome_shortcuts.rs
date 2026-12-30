@@ -233,7 +233,7 @@ pub(super) fn handle_w10_key(
         state.w10.stripe_menu.close();
         return Some((true, CaptureRequest::Keep));
     }
-    if super::idea_shortcuts::handle_settings_chord(state, virtual_key, modifiers) {
+    if super::workbench_shortcuts::handle_settings_chord(state, virtual_key, modifiers) {
         return Some((true, CaptureRequest::Keep));
     }
     if handle_shift_alt_format_shortcut(state, virtual_key, modifiers, exact) {
