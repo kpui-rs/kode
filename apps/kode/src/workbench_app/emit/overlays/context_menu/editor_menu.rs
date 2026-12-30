@@ -128,11 +128,12 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
         style: context.styles.shell.controls.menu,
         offset: anchor,
     };
-    let scrim = super::super::super::common::key("kode/editor_menu/scrim");
-    let menu = super::super::super::common::key("kode/editor_menu/menu");
+    let scrim = NodeKey::from_str("kode/editor_menu/scrim");
+    let menu = NodeKey::from_str("kode/editor_menu/menu");
     let route = context.routes.editor_context_action;
     let dismiss = route.bind(EditorContextAction::Dismiss.encode());
     emit_anchored_popup(writer, context, scrim, menu, slot, dismiss, |writer| {
+        writer.a11y(SemanticRole::Menu, "Editor Context Menu");
         emit_edit_rows(writer, context, menu, route);
         emit_lsp_and_git_rows(writer, context, menu);
         emit_plugin_editor_items(writer, context, menu);
@@ -162,7 +163,11 @@ fn emit_edit_rows(
 /// Emits LSP navigation, formatting, and Git file history rows beneath the edit group.
 fn emit_lsp_and_git_rows(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
     let goto_ready = lsp_ready_for_navigation(context);
-    let has_doc = context.view.has_active_document || context.view.tabs.iter().any(|t| t.active);
+    // `OverlayView` omits `has_active_document` and only populates `tabs` for tab popups,
+    // while always carrying `editor_total_lines` for the active document (matching `gutter_menu`).
+    let has_doc = context.view.has_active_document
+        || context.view.editor_total_lines > 0
+        || context.view.tabs.iter().any(|t| t.active);
     let goto_lbl = crate::workbench_app::i18n::tr("cmd-lsp-goto-definition");
     let goto_type_lbl = crate::workbench_app::i18n::tr("cmd-lsp-goto-type-definition");
     let format_lbl = crate::workbench_app::i18n::tr("km-act-format-document");

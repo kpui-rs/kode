@@ -3,8 +3,8 @@
 //! `EventCtx` bridge for editor/terminal pointer selection, `Shift` gestures, and IME alignment.
 use super::editor::pointer::{
     PointerSelectionState, handle_pointer_cancel_escape, handle_pointer_cancel_or_blur,
-    handle_pointer_down_with_mods, handle_pointer_move, handle_pointer_up, resolve_pointer_target_with_state,
-    scrollbar, session,
+    handle_pointer_down_with_mods, handle_pointer_move, handle_pointer_up,
+    resolve_pointer_target_with_state, scrollbar, session,
 };
 use super::focus::editor_document_active;
 use super::ime;
@@ -15,9 +15,42 @@ use super::pointer_terminal::{
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::ActiveInput;
 use kpui::platform::{PlatformCommand, PlatformEvent, PointerButton};
-use kpui::prelude::{CaptureRequest, EventCtx, NodeKey, Point, Px, Rect};
+use kpui::prelude::{CaptureRequest, EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect};
 const EDITOR_SURFACE_KEY: NodeKey = NodeKey::from_str("kode/editor/surface");
 mod wheel_route;
+/// Returns `true` if `pos` lands inside `card_key`'s bounds or hit-test subtree.
+fn point_inside_card(ctx: &EventCtx<'_>, pos: Point<Px>, card_key: NodeKey) -> bool {
+    let key = LocalNodeKey::semantic(card_key);
+    ctx.node_bounds(key).is_some_and(|r| {
+        pos.x.0 >= r.origin.x.0
+            && pos.x.0 < r.origin.x.0 + r.size.width.0
+            && pos.y.0 >= r.origin.y.0
+            && pos.y.0 < r.origin.y.0 + r.size.height.0
+    }) || ctx.hit_test(pos).is_some_and(|hit| {
+        hit.local_key() == key || ctx.ancestors(hit).any(|a| a.local_key() == key)
+    })
+}
+/// Guards every open popup/context-menu card so primary-down never dismisses or steals capture
+/// before pointer-up dispatches the clicked item's `on_click` route.
+fn keep_open_menu_card_on_primary_down(state: &WorkbenchState, ctx: &EventCtx<'_>, pos: Point<Px>) -> bool {
+    use crate::workbench_app::emit::overlays::gutter_menu;
+    use crate::workbench_app::emit::project::explorer::new_popup;
+    let (term_open, commit_open) = state.controller.try_borrow().ok().map_or((false, false), |c| {
+        (c.terminal_slot().is_menu_open(), c.git_log().commit_menu().is_some())
+    });
+    let cards: &[(bool, NodeKey)] = &[
+        (state.shell.w6.editor_context_menu.is_some(), NodeKey::from_str("kode/editor_menu/menu")),
+        (state.shell.w6.explorer_menu_target.is_some(), NodeKey::from_str("kode/explorer_menu/menu")),
+        (state.shell.w6.tab_menu.is_open(), NodeKey::from_str("kode/editor/tab-menu/card")),
+        (term_open, NodeKey::from_str("kode/overlay/terminal_menu")),
+        (commit_open, NodeKey::from_str("kode/git_log/commit_menu_overlay").child(1)),
+        (state.shell.w6.compare_branch.open, NodeKey::from_str("kode/compare_branch/card")),
+        (state.shell.breadcrumb_dropdown.open, NodeKey::from_str("kode/overlay/breadcrumb_popup/card")),
+        (new_popup::snapshot_new_popup().is_some(), NodeKey::from_str("kode/explorer_new/menu")),
+    ];
+    gutter_menu::keep_open_on_primary_down(state, ctx, pos)
+        || cards.iter().any(|&(open, key)| open && point_inside_card(ctx, pos, key))
+}
 /// Tracks transient pointer gesture state owned by `WorkbenchApp`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct PointerBridgeState {
@@ -105,11 +138,7 @@ pub(crate) fn handle_event_with_ctx(
     now_ms: u64,
 ) -> (bool, CaptureRequest) {
     let owner_capture = reconcile_capture_owner(state, bridge);
-    if let PlatformEvent::KeyInput {
-        virtual_key: 0x1B,
-        pressed: true,
-        ..
-    } = event
+    if let PlatformEvent::KeyInput { virtual_key: 0x1B, pressed: true, .. } = event
         && let Some(cap) = cancel_capture_on_escape(state, bridge)
     {
         return (true, cap);
@@ -117,10 +146,8 @@ pub(crate) fn handle_event_with_ctx(
     if matches!(event, PlatformEvent::KeyInput { pressed: true, .. }) { state.w10.tooltip.dismiss(); }
     if matches!(
         event,
-        PlatformEvent::KeyInput { .. }
-            | PlatformEvent::TextInput { .. }
-            | PlatformEvent::ImeComposition { .. }
-            | PlatformEvent::ImeCompositionUpdate { .. }
+        PlatformEvent::KeyInput { .. } | PlatformEvent::TextInput { .. }
+            | PlatformEvent::ImeComposition { .. } | PlatformEvent::ImeCompositionUpdate { .. }
     ) {
         let (rebuild, capture) =
             super::pointer_input::handle_input_event_routed(state, bridge, event, ctx);
@@ -131,39 +158,19 @@ pub(crate) fn handle_event_with_ctx(
         if state.window_id.is_defined() {
             super::ime_area::sync_ime_cursor_area(state, ctx, state.window_id, last_ime_area);
         }
-        let capture = if changed_owner.is_some() || owner_capture.is_some() {
-            CaptureRequest::Release
-        } else {
-            capture
-        };
+        let capture = if changed_owner.is_some() || owner_capture.is_some() { CaptureRequest::Release } else { capture };
         return (rebuild || term_hover || changed_owner.is_some(), capture);
     }
-    let overlay_changed =
-        super::notification_pointer::sync_notification_overlay_pointer(state, event, ctx);
-    let (link_changed, link_consumed) =
-        super::editor::hover::handle_event(state, bridge.ctrl_held, event, ctx);
-    let link_changed = link_changed
-        || (!link_consumed
-            && super::pointer_terminal::sync_hover_for_event(state, ctx, event, bridge.ctrl_held));
-    if link_consumed {
-        return (true, CaptureRequest::Keep);
-    }
-    if let Some((rebuild, cap)) =
-        super::chrome_shortcuts::try_handle_w10_event(state, Some(ctx), event)
-    {
-        let reset_changed = state
-            .w10
-            .splitter_drag
-            .take_pending_reset()
-            .is_some_and(|prefs| {
-                state.w10.layout_prefs = prefs;
-                true
-            });
+    let overlay_changed = super::notification_pointer::sync_notification_overlay_pointer(state, event, ctx);
+    let (link_changed, link_consumed) = super::editor::hover::handle_event(state, bridge.ctrl_held, event, ctx);
+    let link_changed = link_changed || (!link_consumed && super::pointer_terminal::sync_hover_for_event(state, ctx, event, bridge.ctrl_held));
+    if link_consumed { return (true, CaptureRequest::Keep); }
+    if let Some((rebuild, cap)) = super::chrome_shortcuts::try_handle_w10_event(state, Some(ctx), event) {
+        let reset_changed = state.w10.splitter_drag.take_pending_reset().is_some_and(|prefs| {
+            state.w10.layout_prefs = prefs; true
+        });
         session::sync_scroll_mirrors(state, &mut bridge.editor);
-        return (
-            rebuild || reset_changed || link_changed || overlay_changed,
-            cap,
-        );
+        return (rebuild || reset_changed || link_changed || overlay_changed, cap);
     }
     let w10_idle = matches!(event, PlatformEvent::IdleTimeout | PlatformEvent::WakeRequested)
         && super::chrome_shortcuts::poll_w10_idle(state)
@@ -171,26 +178,18 @@ pub(crate) fn handle_event_with_ctx(
             && (wheel_route::poll_explorer_drag_idle(state, ctx)
                 || session::poll_wheel_inertia(state, &mut bridge.editor, now_ms)
                 || session::poll_edge_scroll(state, &mut bridge.editor, ctx, now_ms));
-    if let Some(handled) =
-        super::diff_lsp_events::try_handle_w9_event(state, Some(ctx), event, bridge.shift_held)
-    {
+    if let Some(handled) = super::diff_lsp_events::try_handle_w9_event(state, Some(ctx), event, bridge.shift_held) {
         session::sync_scroll_mirrors(state, &mut bridge.editor);
-        return (
-            handled || w10_idle || link_changed || overlay_changed,
-            CaptureRequest::Keep,
-        );
+        return (handled || w10_idle || link_changed || overlay_changed, CaptureRequest::Keep);
     }
     if let Some(handled) = super::dialog_events::try_handle_w8_event(state, event) {
         session::sync_scroll_mirrors(state, &mut bridge.editor);
-        return (
-            handled || w10_idle || link_changed || overlay_changed,
-            CaptureRequest::Keep,
-        );
+        return (handled || w10_idle || link_changed || overlay_changed, CaptureRequest::Keep);
     }
     let mut capture = CaptureRequest::Keep;
     let rebuild = match event {
         PlatformEvent::PointerButton { button: PointerButton::Primary, pressed: true, position, .. } if !super::has_blocking_overlay(state) => {
-            if crate::workbench_app::emit::overlays::gutter_menu::keep_open_on_primary_down(state, ctx, *position) { return (false, CaptureRequest::Keep); }
+            if keep_open_menu_card_on_primary_down(state, ctx, *position) { return (false, CaptureRequest::Keep); }
             state.shell.w6.editor_context_menu = None;
             let _ = crate::workbench_app::emit::overlays::gutter_menu::close_gutter_menu(state);
             handle_primary_down(state, bridge, ctx, now_ms, *position, &mut capture)
@@ -420,7 +419,7 @@ fn handle_pointer_moved(
     if bridge.editor.active_drag().is_some() {
         let visible = visible_editor_line_numbers(state);
         let target = resolve_pointer_target_with_state(state, ctx, position, &visible);
-        let bounds = ctx.node_bounds(kpui::prelude::LocalNodeKey::semantic(EDITOR_SURFACE_KEY));
+        let bounds = ctx.node_bounds(LocalNodeKey::semantic(EDITOR_SURFACE_KEY));
         *capture = handle_pointer_move(state, &mut bridge.editor, now_ms, position, target, bounds);
         return true;
     }
