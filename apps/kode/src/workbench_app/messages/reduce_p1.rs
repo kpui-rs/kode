@@ -192,10 +192,12 @@ fn reduce_service_settings(
             state.shell.settings.search_query.clear();
             state.shell.settings.search_select_all = false;
             state.shell.settings.search_focused = true;
+            state.shell.settings.keymap_filter.blur();
             Ok(())
         }
         WorkbenchMsg::SettingsFocusSearch => {
             state.shell.settings.search_focused = true;
+            state.shell.settings.keymap_filter.blur();
             Ok(())
         }
         _ => Ok(()),

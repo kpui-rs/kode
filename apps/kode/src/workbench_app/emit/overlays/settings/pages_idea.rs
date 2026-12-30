@@ -124,10 +124,15 @@ pub(super) fn visible_keymap_row_count(context: &RenderContext<'_>) -> usize {
 }
 
 fn active_keymap_query(context: &RenderContext<'_>) -> String {
-    if context.shell.settings.font_size_editing {
+    let settings = &context.shell.settings;
+    let inline = settings.keymap_filter.query.trim();
+    if !inline.is_empty() {
+        return inline.to_lowercase();
+    }
+    if settings.font_size_editing {
         String::new()
     } else {
-        context.shell.settings.search_query.trim().to_lowercase()
+        settings.search_query.trim().to_lowercase()
     }
 }
 
@@ -213,34 +218,31 @@ fn emit_keymap_rows(
     });
 }
 
-/// Emits the inline Keymap search/filter input reusing the live Settings search field state.
+/// Emits the isolated inline Keymap search/filter input with its own focus and UIA name.
 fn emit_keymap_filter_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     use crate::icons::KodeIcon;
-    use crate::workbench_app::emit::common::{command_action, icon_button_a11y};
-    use crate::workbench_app::messages::Command;
+    use crate::workbench_app::emit::common::icon_button_a11y;
     use kpui::prelude::SemanticRole;
-    let settings = &context.shell.settings;
-    let style = if settings.search_focused {
+    let filter = &context.shell.settings.keymap_filter;
+    let style = if filter.focused {
         context.styles.shell.settings.search_box_active
     } else {
         context.styles.shell.settings.search_box
     };
     writer.begin_container(node, style);
-    writer.on_click(command_action(context, Command::SettingsFocusSearch));
-    writer.a11y(SemanticRole::TextBox, &tr("settings-search-a11y"));
+    writer.on_click(super::route(context, draft_actions::FOCUS_KEYMAP_FILTER));
+    writer.a11y(SemanticRole::TextBox, &tr("settings-keymap-filter-a11y"));
     writer.icon_source(
         node.child(1),
         KodeIcon::Search.source(),
         context.styles.text.dim,
     );
     let placeholder = tr("settings-keymap-filter-placeholder");
-    let visible = if settings.font_size_editing {
-        ""
-    } else {
-        settings.search_query.as_str()
-    };
+    let visible = filter.query.as_str();
     let text_style = if visible.is_empty() {
         context.styles.text.dim
+    } else if filter.select_all {
+        context.styles.text.accent
     } else {
         context.styles.text.body
     };
@@ -260,8 +262,8 @@ fn emit_keymap_filter_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, 
             context.styles.shell.controls.header_icon_button,
             KodeIcon::Close,
             context.styles.text.dim,
-            command_action(context, Command::SettingsClearSearch),
-            (SemanticRole::Button, &tr("settings-clear-search")),
+            super::route(context, draft_actions::CLEAR_KEYMAP_FILTER),
+            (SemanticRole::Button, &tr("settings-keymap-filter-clear")),
         );
     }
     writer.end();
@@ -339,4 +341,137 @@ pub(super) fn toggle(
         value,
         action,
     );
+}
+
+#[cfg(test)]
+mod w42_keymap_filter_tests {
+    use std::collections::VecDeque;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use kpui::platform::PlatformEvent;
+    use kpui::prelude::{HeadlessHost, NodeKey, Px, SemanticRole, Size, WindowId};
+
+    use super::super::schema::SettingsPageId;
+    use crate::workbench_app::input::handle_platform_event;
+    use crate::workbench_app::input::invalidation::{EventInvalidationExtras, classify_platform_invalidation};
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use crate::workbench_app::messages::impact::ImpactSnapshot;
+    use crate::workbench_app::messages::settings_h3::settings_draft as actions;
+    use crate::workbench_app::regions::REGION_OVERLAY;
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+    #[derive(Debug)]
+    struct QueueHost(Size<Px>, VecDeque<PlatformEvent>);
+    impl kpui::host::RuntimeHost for QueueHost {
+        fn window_id(&self) -> Option<WindowId> { Some(WindowId::INVALID) }
+        fn viewport(&self) -> Size<Px> { self.0 }
+        fn scale_factor(&self) -> kpui::prelude::ScaleFactor { kpui::prelude::ScaleFactor::STANDARD_1X }
+        fn next_event(&mut self) -> Result<Option<PlatformEvent>, kpui::host::HostError> { Ok(self.1.pop_front()) }
+        fn capabilities(&self) -> kpui::host::HostCapabilities {
+            kpui::host::HostCapabilities { platform_events: true, text_shaping: false, frame_presentation: false }
+        }
+    }
+    impl crate::fixture::host::HitTestHostExt for QueueHost {}
+
+    struct TempDir(std::path::PathBuf);
+    impl TempDir {
+        fn new() -> Self {
+            let p = std::env::temp_dir().join(format!("kode-w42-kmf-{}-{}", std::process::id(), NEXT_ID.fetch_add(1, Ordering::Relaxed)));
+            let _ = fs::remove_dir_all(&p);
+            fs::create_dir_all(&p).unwrap_or_else(|e| panic!("mkdir: {e}"));
+            Self(p)
+        }
+    }
+    impl Drop for TempDir { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+
+    fn slot_at<H: kpui::host::RuntimeHost + crate::fixture::host::HitTestHostExt>(
+        session: &crate::fixture::WorkbenchSession<H>,
+        key: NodeKey,
+    ) -> Option<(usize, kpui::prelude::StyleId)> {
+        session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[])
+            .iter().enumerate().find(|(_, s)| s.key == key).map(|(i, s)| (i, s.style))
+    }
+
+    fn overlay_has_a11y<H: kpui::host::RuntimeHost + crate::fixture::host::HitTestHostExt>(
+        session: &crate::fixture::WorkbenchSession<H>,
+        needle: &str,
+    ) -> bool {
+        let len = session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[]).len();
+        (0..len).any(|i| session.runtime.kernel().committed_a11y(session.scopes.overlay, i as u32).is_some_and(|(_, n)| n.contains(needle)))
+    }
+
+    #[test]
+    fn keymap_filter_focus_a11y_invalidation_and_live_filtering_e2e() {
+        let dir = TempDir::new();
+        let card = NodeKey::from_str("kode/settings/card");
+        let sidebar_box = card.child(2).child(1).child(100);
+        let keymap_box = card.child(2).child(2).child(3).child(7);
+
+        let mut session = crate::fixture::create_workbench_runtime(
+            &kode_core::WorkbenchSettings::new(),
+            HeadlessHost::new(Size::new(Px(1440.0), Px(900.0))),
+            &dir.0,
+            WindowId::INVALID,
+        ).unwrap_or_else(|e| panic!("runtime: {e}"));
+        session.dispatch_message(WorkbenchMsg::ToggleSettings).unwrap_or_else(|e| panic!("{e}"));
+        session.dispatch_message(WorkbenchMsg::SettingsH3(actions::SELECT_PAGE | SettingsPageId::KeymapOverview as u64)).unwrap_or_else(|e| panic!("{e}"));
+        session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+
+        let (sb_idx, sb_unfocused) = slot_at(&session, sidebar_box).unwrap_or_else(|| panic!("sidebar missing"));
+        let (km_idx, km_unfocused) = slot_at(&session, keymap_box).unwrap_or_else(|| panic!("keymap filter missing"));
+        let sb_a11y = session.runtime.kernel().committed_a11y(session.scopes.overlay, sb_idx as u32);
+        let km_a11y = session.runtime.kernel().committed_a11y(session.scopes.overlay, km_idx as u32);
+        assert!(matches!(sb_a11y, Some((SemanticRole::TextBox, "Search settings" | "搜索设置"))), "unexpected sidebar a11y: {sb_a11y:?}");
+        assert!(matches!(km_a11y, Some((SemanticRole::TextBox, "Filter actions or shortcuts" | "筛选操作或快捷键"))), "unexpected keymap a11y: {km_a11y:?}");
+        assert_ne!(sb_a11y, km_a11y);
+
+        // Click Keymap filter -> ONLY Keymap filter shows focused style.
+        session.activate_in(session.scopes.overlay, km_idx).unwrap_or_else(|e| panic!("{e}"));
+        session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(slot_at(&session, sidebar_box).map(|x| x.1), Some(sb_unfocused));
+        assert_ne!(slot_at(&session, keymap_box).map(|x| x.1), Some(km_unfocused));
+
+        // TextInput("Shift+Alt+F") invalidates REGION_OVERLAY and routes strictly into keymap_filter.
+        let text_ev = PlatformEvent::TextInput { window: WindowId::INVALID, text: "Shift+Alt+F".to_owned(), from_ime: false };
+        let mut st = session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.clone();
+        let before = ImpactSnapshot::capture(&st);
+        assert!(handle_platform_event(&mut st, &text_ev));
+        let inv = classify_platform_invalidation(&text_ev, &before, &ImpactSnapshot::capture(&st), EventInvalidationExtras { rebuild: true, ..Default::default() });
+        assert!(inv.work_for(REGION_OVERLAY).is_some(), "typing must invalidate REGION_OVERLAY");
+        assert_eq!(st.shell.settings.keymap_filter.query, "Shift+Alt+F");
+        assert!(st.shell.settings.search_query.is_empty());
+
+        // Click sidebar Search settings -> focus ring moves exclusively back to sidebar.
+        let (sb_idx2, _) = slot_at(&session, sidebar_box).unwrap_or_else(|| panic!("sidebar missing"));
+        session.activate_in(session.scopes.overlay, sb_idx2).unwrap_or_else(|e| panic!("{e}"));
+        session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+        assert_ne!(slot_at(&session, sidebar_box).map(|x| x.1), Some(sb_unfocused));
+        assert_eq!(slot_at(&session, keymap_box).map(|x| x.1), Some(km_unfocused));
+
+        // Full AppRuntime + EventCtx path: open Settings -> Keymap -> focus filter -> type "Shift+Alt+F" -> verify Format Document rendered.
+        let events = VecDeque::from([
+            text_ev,
+            PlatformEvent::WindowDestroyed { window: WindowId::INVALID },
+        ]);
+        let mut q = crate::fixture::create_workbench_runtime(
+            &kode_core::WorkbenchSettings::new(),
+            QueueHost(Size::new(Px(1440.0), Px(900.0)), events),
+            &dir.0,
+            WindowId::INVALID,
+        ).unwrap_or_else(|e| panic!("q runtime: {e}"));
+        q.dispatch_message(WorkbenchMsg::ToggleSettings).unwrap_or_else(|e| panic!("{e}"));
+        q.dispatch_message(WorkbenchMsg::SettingsH3(actions::SELECT_PAGE | SettingsPageId::KeymapOverview as u64)).unwrap_or_else(|e| panic!("{e}"));
+        q.dispatch_message(WorkbenchMsg::SettingsH3(actions::FOCUS_KEYMAP_FILTER)).unwrap_or_else(|e| panic!("{e}"));
+        q.runtime.run_until_close().unwrap_or_else(|e| panic!("run_until_close: {e}"));
+        q.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+        let q_state = &q.runtime.state().unwrap_or_else(|e| panic!("{e}")).0;
+        assert_eq!(q_state.shell.settings.keymap_filter.query, "Shift+Alt+F");
+        assert!(q_state.shell.settings.search_query.is_empty());
+        assert!(slot_at(&q, keymap_box.child(3)).is_some(), "keymap clear button must appear");
+        assert!(slot_at(&q, sidebar_box.child(3)).is_none(), "sidebar clear button must stay hidden");
+        assert!(overlay_has_a11y(&q, "editor.formatDocument"), "Format Document must match Shift+Alt+F");
+        assert!(!overlay_has_a11y(&q, "search.everywhere"), "unrelated rows must be filtered out");
+    }
 }

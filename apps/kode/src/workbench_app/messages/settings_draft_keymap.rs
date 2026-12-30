@@ -162,3 +162,29 @@ fn live_keymap(state: &WorkbenchState) -> UserKeymapFile {
         overrides: state.shell.w6.keymap_overrides.clone(),
     }
 }
+
+/// Switches Settings text focus exclusively onto the Keymap inline filter input.
+pub(super) fn focus_filter(state: &mut WorkbenchState) {
+    state.shell.settings.search_focused = false;
+    state.shell.settings.search_select_all = false;
+    state.shell.settings.keymap_filter.focused = true;
+}
+
+/// Clears the Keymap inline filter query, resets scroll to the top, and keeps focus inside it.
+pub(super) fn clear_filter(state: &mut WorkbenchState) {
+    state.shell.settings.search_focused = false;
+    state.shell.settings.search_select_all = false;
+    state.shell.settings.keymap_filter.clear_keeping_focus();
+    state.shell.w6.settings_body_scroll = 0;
+}
+
+/// Drops Keymap filter focus whenever navigation leaves the Keymap page.
+pub(super) fn blur_filter_if_off_page(state: &mut WorkbenchState) {
+    let on_keymap = state.shell.settings.draft_session.as_ref().is_some_and(|s| {
+        s.navigation.current()
+            == crate::workbench_app::emit::overlays::settings::schema::SettingsPageId::KeymapOverview
+    });
+    if !on_keymap {
+        state.shell.settings.keymap_filter.blur();
+    }
+}
