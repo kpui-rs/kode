@@ -66,6 +66,9 @@ pub(crate) fn handle_escape(state: &mut WorkbenchState) -> bool {
     if state.shell.w6.gutter_popup_hunk.take().is_some() {
         return true;
     }
+    if super::super::explorer_view::try_handle_escape(state) {
+        return true;
+    }
     if unwind_multicursor_or_panel_focus(state) {
         return true;
     }

@@ -64,3 +64,9 @@ explorer-menu-sort-name = Sort by Name
 explorer-menu-sort-type = Sort by Type
 explorer-menu-show-dotfiles = Show Dotfiles
 explorer-menu-hide-dotfiles = Hide Dotfiles
+
+# Wave 33 Explorer UX
+explorer-new-popup-title = New
+explorer-new-popup-file = File
+explorer-new-popup-directory = Directory
+explorer-new-popup-rust-file = Rust File

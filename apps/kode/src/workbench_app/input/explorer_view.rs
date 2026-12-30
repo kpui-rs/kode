@@ -9,18 +9,37 @@ use crate::explorer::scroll_anchor::ExplorerScrollAnchor;
 use crate::explorer::{ExplorerKey, ExplorerKeyOutcome};
 use crate::theme::metrics::TREE_ROW;
 use crate::workbench_app::emit::project::explorer::{
-    InlineNameMirror, set_cut_paths_mirror, set_inline_name_mirror, set_speed_search_badge_mirror,
+    InlineNameMirror, new_popup, set_cut_paths_mirror, set_inline_name_mirror,
+    set_speed_search_badge_mirror,
 };
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::PanelId;
 
-/// Routes Explorer keys including `Ctrl+C/X/V/A`, `Shift+Up/Down`, inline `NameInput`, and Speed Search.
+/// Returns the initial byte selection range for inline Explorer rename (`F2` / context menu).
+#[cfg(test)]
+#[must_use]
+pub(crate) fn rename_initial_selection(name: &str, is_dir: bool) -> (usize, usize) {
+    crate::explorer::name_input::stem_selection_range(name, is_dir)
+}
+
+/// Unwinds Explorer `New` popup, inline creation, or `Ctrl+X` cut state on `Escape`.
+pub(crate) fn try_handle_escape(state: &mut WorkbenchState) -> bool {
+    new_popup::try_handle_escape(state)
+}
+
+/// Routes Explorer keys including `Ctrl+C/X/V/A`, `Alt+Insert`, `Shift+Up/Down`, and Speed Search.
 pub(crate) fn handle_key(state: &mut WorkbenchState, vk: u32, modifiers: u16) -> Option<bool> {
     use super::{MOD_ALT, MOD_CONTROL, MOD_META, MOD_SHIFT};
     if !state.shell.is_active(PanelId::Project) { return None; }
+    if let Some(handled) = new_popup::handle_popup_key(vk, modifiers, MOD_ALT) { return Some(handled); }
+    if let Some(handled) = new_popup::handle_create_key(state, vk, modifiers) { return Some(handled); }
     if let Some(handled) = handle_inline_name_key(state, vk, modifiers) { return Some(handled); }
     let has_ctrl = (modifiers & MOD_CONTROL) != 0;
     let has_shift = (modifiers & MOD_SHIFT) != 0;
+    if vk == 0x2D && modifiers == MOD_ALT && state.shell.w6.explorer_tree_focused && !state.shell.w6.explorer_filter_focused {
+        new_popup::open_for_state(state);
+        return Some(true);
+    }
     if (modifiers & (MOD_ALT | MOD_META)) != 0 { return None; }
     // Ctrl+Shift+E toggles the inline Explorer file filter bar whenever Project dock is active.
     if vk == 0x45 && has_ctrl && has_shift {
@@ -35,6 +54,7 @@ pub(crate) fn handle_key(state: &mut WorkbenchState, vk: u32, modifiers: u16) ->
     }
     if !state.shell.w6.explorer_tree_focused || state.shell.w6.explorer_filter_focused { return None; }
     if !has_ctrl && let Some(handled) = handle_speed_search_key(state, vk) { return Some(handled); }
+    if vk == 0x1B && try_handle_escape(state) { return Some(true); }
     let key = match (vk, has_ctrl, has_shift) {
         (0x43, true, false) => ExplorerKey::Copy,
         (0x58, true, false) => ExplorerKey::Cut,
@@ -164,6 +184,7 @@ fn paste_explorer_clipboard(state: &mut WorkbenchState, dest_dir: &str) -> Resul
 /// Routes committed text into inline `NameInput` or Speed Search when the tree is focused.
 pub(crate) fn try_handle_speed_search_text(state: &mut WorkbenchState, text: &str) -> Option<bool> {
     if !state.shell.is_active(PanelId::Project) { return None; }
+    if let Some(handled) = new_popup::handle_create_text(text) { return Some(handled); }
     if let Some(handled) = handle_inline_name_text(state, text) { return Some(handled); }
     let held_chord = (state.shell.held_mods & (super::MOD_CONTROL | super::MOD_ALT | super::MOD_META)) != 0;
     if held_chord

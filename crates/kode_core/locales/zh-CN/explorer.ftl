@@ -64,3 +64,9 @@ explorer-menu-sort-name = 按名称排序
 explorer-menu-sort-type = 按类型排序
 explorer-menu-show-dotfiles = 显示点文件
 explorer-menu-hide-dotfiles = 隐藏点文件
+
+# Wave 33 Explorer UX
+explorer-new-popup-title = 新建
+explorer-new-popup-file = 文件
+explorer-new-popup-directory = 文件夹
+explorer-new-popup-rust-file = Rust 文件

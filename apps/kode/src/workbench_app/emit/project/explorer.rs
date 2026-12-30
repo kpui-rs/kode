@@ -13,6 +13,7 @@ use crate::workbench_app::chrome::tokens::{FILE_ICON_GRID_PX, UI_FONT};
 mod git_dir_status;
 mod inline_widgets;
 mod label;
+pub(crate) mod new_popup;
 mod row_helpers;
 pub(crate) mod view_options;
 
@@ -121,12 +122,7 @@ pub(crate) fn emit_with_context_menu(
         }
         let dock_w = left_dock_width_px(context);
         let filter_h = crate::explorer::viewport::filter_height_px(filter_open);
-        let intra = context.view.explorer_intra_row_offset_px;
-        for (index, row) in rows.iter().enumerate() {
-            let row_top_y = filter_h + badge_h + index as f32 * ROW_HEIGHT_PX - intra;
-            let pill = explorer_row_pill_geometry(dock_w, row_top_y);
-            emit_row(writer, context, row, secondary_route, pill);
-        }
+        emit_tree_rows(writer, context, node, secondary_route, dock_w, filter_h + badge_h);
         if let Some(thumb) = overlay_thumb {
             let live_left_w = left_dock_width_px(context);
             let track_x = (live_left_w
@@ -143,6 +139,47 @@ pub(crate) fn emit_with_context_menu(
         }
     }
     writer.end();
+}
+
+/// Emits visible Explorer rows along with any active inline creation row beneath its target directory.
+fn emit_tree_rows(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: kpui::prelude::NodeKey,
+    secondary_route: Option<Route<u64>>,
+    dock_w: f32,
+    top_y: f32,
+) {
+    let rows = &context.view.explorer_rows;
+    let intra = context.view.explorer_intra_row_offset_px;
+    let inline_create = new_popup::snapshot_inline_create();
+    let mut create_emitted = false;
+    let anchor_visible = inline_create
+        .as_ref()
+        .is_some_and(|draft| rows.iter().any(|row| row.path == draft.base_dir));
+    let mut row_shift = 0.0_f32;
+    if let Some(ref draft) = inline_create
+        && !anchor_visible
+    {
+        let pill = explorer_row_pill_geometry(dock_w, top_y - intra);
+        new_popup::emit_inline_create_row(writer, context, node.child(22), draft, pill);
+        create_emitted = true;
+        row_shift = ROW_HEIGHT_PX;
+    }
+    for (index, row) in rows.iter().enumerate() {
+        let row_top_y = top_y + row_shift + index as f32 * ROW_HEIGHT_PX - intra;
+        let pill = explorer_row_pill_geometry(dock_w, row_top_y);
+        emit_row(writer, context, row, secondary_route, pill);
+        if let Some(ref draft) = inline_create
+            && !create_emitted
+            && row.path == draft.base_dir
+        {
+            let create_pill = explorer_row_pill_geometry(dock_w, row_top_y + ROW_HEIGHT_PX);
+            new_popup::emit_inline_create_row(writer, context, node.child(22), draft, create_pill);
+            create_emitted = true;
+            row_shift = ROW_HEIGHT_PX;
+        }
+    }
 }
 
 /// Mirrors the live left-dock width used by Explorer rows and overlay scrollbars.
@@ -251,12 +288,22 @@ fn emit_row(
     } else {
         crate::icons::file_icons::EntryKind::FolderCollapsed
     };
-    let (entry_icon_src, entry_icon_style) = crate::icons::theme::resolve_entry_icon(
-        context.shell.settings.v5.icon_theme.as_str(),
-        context.styles,
-        &row.label,
-        entry_kind,
-    );
+    let is_cut = is_cut_row(context, &row.path);
+    let (entry_icon_src, entry_icon_style) = if is_cut {
+        // Switch cut entries to monochrome outline so polychrome sets also dim visibly.
+        let kind = crate::icons::file_icons::classify_entry_icon(&row.label, entry_kind);
+        (
+            crate::icons::theme::IconThemeId::Minimal.icon_source(kind),
+            context.styles.text.explorer_git_ignored,
+        )
+    } else {
+        crate::icons::theme::resolve_entry_icon(
+            context.shell.settings.v5.icon_theme.as_str(),
+            context.styles,
+            &row.label,
+            entry_kind,
+        )
+    };
     let icon_px = explorer_entry_icon_px(context.shell.settings.v5.ui_font_size);
     let expand_state = if !directory {
         SemanticExpandState::Leaf
@@ -297,7 +344,9 @@ fn emit_row(
             } else {
                 KodeIcon::ChevronRight
             };
-            let chevron_style = if selected_dark {
+            let chevron_style = if is_cut {
+                context.styles.text.explorer_git_ignored
+            } else if selected_dark {
                 context.styles.text.white
             } else if is_selected {
                 context.styles.text.body
@@ -433,3 +482,6 @@ pub(crate) fn bind_row_secondary_click(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod w33_tests;
