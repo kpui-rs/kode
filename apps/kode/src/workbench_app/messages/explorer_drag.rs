@@ -40,7 +40,6 @@ pub(crate) const fn encode_drag_hover_clear(path_id: u64) -> u64 {
 }
 
 /// Encodes toggling the inline Explorer file filter bar.
-#[cfg(test)]
 pub(crate) const fn encode_filter_toggle() -> u64 {
     10
 }
@@ -77,6 +76,16 @@ pub(crate) const fn encode_row_click_ctrl(path_id: u64) -> u64 {
 #[cfg(test)]
 pub(crate) const fn encode_row_click_shift(path_id: u64) -> u64 {
     18 | (path_id << 8)
+}
+
+/// Encodes toggling Explorer sibling sort mode between Name and Type.
+pub(crate) const fn encode_toggle_sort_mode() -> u64 {
+    19
+}
+
+/// Encodes toggling Explorer dotfile visibility.
+pub(crate) const fn encode_toggle_dotfiles() -> u64 {
+    20
 }
 
 /// Encodes selecting an Explorer row without reusing a directory toggle action.
@@ -133,7 +142,7 @@ pub(crate) fn poll_drag_tick(
 /// Dispatches Explorer pointer drag begin, hover, leave, release, drop, cancel, and filter payloads.
 pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
     let (tag, path_id) = (raw & 0xFF, raw >> 8);
-    if matches!(tag, 10..=13) {
+    if matches!(tag, 10..=13 | 19 | 20) {
         reduce_explorer_filter_action(state, tag);
         return Ok(());
     }
@@ -292,8 +301,15 @@ fn commit_or_cancel_self(
     }
 }
 
-/// Handles inline Explorer filter toggle/focus/clear/close actions without extra route slots.
+/// Handles inline Explorer filter toggle/focus/clear/close and view-option actions without extra route slots.
 fn reduce_explorer_filter_action(state: &mut WorkbenchState, tag: u64) {
+    use crate::workbench_app::emit::project::explorer::{
+        toggle_explorer_dotfiles, toggle_explorer_sort_mode,
+    };
+    use crate::workbench_app::shell_state::PopupKind;
+    if matches!(tag, 10 | 19 | 20) && state.shell.open_popup == Some(PopupKind::ExplorerMore) {
+        state.shell.open_popup = None;
+    }
     let w6 = &mut state.shell.w6;
     match tag {
         10 => {
@@ -317,6 +333,12 @@ fn reduce_explorer_filter_action(state: &mut WorkbenchState, tag: u64) {
             }
         }
         13 => w6.close_explorer_filter(),
+        19 => {
+            let _ = toggle_explorer_sort_mode();
+        }
+        20 => {
+            let _ = toggle_explorer_dotfiles();
+        }
         _ => {}
     }
 }
@@ -335,153 +357,110 @@ fn format_drop_reject_reason(reason: &DropRejectReason) -> String {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::RefCell;
-    use std::fs;
-    use std::rc::Rc;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    use kpui::prelude::WindowId;
-
-    use crate::workbench_app::input::dismiss_overlays;
-
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(tag: &str) -> Self {
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0);
-            let dir = std::env::temp_dir().join(format!(
-                "kode-drag-msg-{tag}-{}-{nanos}",
-                std::process::id()
-            ));
-            let _ = fs::remove_dir_all(&dir);
-            let _ = fs::create_dir_all(&dir);
-            Self(dir)
-        }
+/// Dispatches an Explorer context-menu item through `ExplorerOpsController`.
+pub(super) fn reduce_explorer_action(state: &mut WorkbenchState, action_raw: u64) -> Result<(), String> {
+    use crate::explorer::ops::EXPLORER_CONTEXT_MENU;
+    let Some(target) = state.shell.w6.explorer_menu_target.take() else { return Ok(()); };
+    let Some(desc) = EXPLORER_CONTEXT_MENU.iter().find(|d| d.action as u64 == action_raw) else { return Ok(()); };
+    let is_root = target.trim().trim_matches('/').is_empty();
+    let has_clipboard = state.shell.w6.explorer_clipboard_count > 0;
+    if (desc.requires_non_root && is_root) || (desc.requires_clipboard && !has_clipboard) {
+        return Ok(());
     }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn make_state(root: &std::path::Path) -> WorkbenchState {
-        let controller = KodeWorkbench::new(root).unwrap_or_else(|e| panic!("{e}"));
-        let win_gen = std::num::NonZeroU32::new(1).unwrap_or_else(|| panic!("nonzero"));
-        WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::new(1, win_gen))
-    }
-
-    #[test]
-    fn reducer_handles_drag_move_hover_reject_and_escape_cancel() {
-        let tmp = Scratch::new("lifecycle");
-        let _ = fs::create_dir_all(tmp.0.join("src/nested"));
-        let _ = fs::create_dir_all(tmp.0.join("dst"));
-        let _ = fs::write(tmp.0.join("src/item.rs"), "fn f() {}\n");
-
-        let mut state = make_state(&tmp.0);
-        let src_id = state.paths.borrow_mut().intern("src/item.rs");
-        let dir_src_id = state.paths.borrow_mut().intern("src");
-        let nested_id = state.paths.borrow_mut().intern("src/nested");
-        let dst_id = state.paths.borrow_mut().intern("dst");
-
-        // Reject dropping a directory into its own descendant via captured release.
-        reduce_explorer_drag(&mut state, encode_drag_begin(dir_src_id))
-            .unwrap_or_else(|e| panic!("{e}"));
-        reduce_explorer_drag(&mut state, encode_drag_hover(nested_id))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(state.shell.w6.explorer_drag_hover.as_deref(), Some("src/nested"));
-        reduce_explorer_drag(&mut state, encode_drag_release())
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert!(state.shell.w6.explorer_drag_hover.is_none());
-        assert!(state.shell.notice.is_some());
-
-        // Hovering away before releasing cancels cleanly without moving.
-        reduce_explorer_drag(&mut state, encode_drag_begin(src_id))
-            .unwrap_or_else(|e| panic!("{e}"));
-        reduce_explorer_drag(&mut state, encode_drag_hover(dst_id))
-            .unwrap_or_else(|e| panic!("{e}"));
-        reduce_explorer_drag(&mut state, encode_drag_hover_clear(dst_id))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert!(state.shell.w6.explorer_drag_hover.is_none());
-        reduce_explorer_drag(&mut state, encode_drag_release())
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert!(!state.controller.borrow().explorer_ops().drag_is_active());
-        assert!(tmp.0.join("src/item.rs").exists());
-
-        // Escape cancels an active drag even before any hover occurs.
-        reduce_explorer_drag(&mut state, encode_drag_begin(src_id))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert!(state.controller.borrow().explorer_ops().drag_is_active());
-        assert!(dismiss_overlays(&mut state));
-        assert!(!state.controller.borrow().explorer_ops().drag_is_active());
-
-        // Valid captured drag-and-drop moves the file onto the hovered directory.
-        reduce_explorer_drag(&mut state, encode_drag_begin(src_id))
-            .unwrap_or_else(|e| panic!("{e}"));
-        reduce_explorer_drag(&mut state, encode_drag_hover(dst_id))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(state.shell.w6.explorer_drag_hover.as_deref(), Some("dst"));
-        reduce_explorer_drag(&mut state, encode_drag_release())
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert!(state.shell.w6.explorer_drag_hover.is_none());
-        assert!(tmp.0.join("dst/item.rs").exists());
-        assert!(!tmp.0.join("src/item.rs").exists());
-    }
-
-    #[test]
-    fn normal_folder_click_cancels_silently_without_notice() {
-        let tmp = Scratch::new("folder-click");
-        let _ = fs::create_dir_all(tmp.0.join("crates"));
-        let mut state = make_state(&tmp.0);
-        let dir_id = state.paths.borrow_mut().intern("crates");
-
-        // Self-drop via explicit tag 3 cancels silently.
-        reduce_explorer_drag(&mut state, encode_drag_begin(dir_id))
-            .unwrap_or_else(|e| panic!("{e}"));
-        reduce_explorer_drag(&mut state, encode_drag_drop(dir_id))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert!(!state.controller.borrow().explorer_ops().drag_is_active());
-        assert!(state.shell.notice.is_none());
-        assert!(tmp.0.join("crates").is_dir());
-
-        // Normal folder click via captured release cancels silently.
-        reduce_explorer_drag(&mut state, encode_drag_begin(dir_id))
-            .unwrap_or_else(|e| panic!("{e}"));
-        reduce_explorer_drag(&mut state, encode_drag_release())
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert!(!state.controller.borrow().explorer_ops().drag_is_active());
-        assert!(state.shell.w6.explorer_drag_hover.is_none());
-        assert!(state.shell.notice.is_none());
-        assert!(tmp.0.join("crates").is_dir());
-    }
-
-    #[test]
-    fn normal_file_click_does_not_leave_sticky_drag() {
-        let tmp = Scratch::new("file-click");
-        let _ = fs::create_dir_all(tmp.0.join("dst"));
-        let _ = fs::write(tmp.0.join("Cargo.toml"), "[package]\n");
-        let mut state = make_state(&tmp.0);
-        let file_id = state.paths.borrow_mut().intern("Cargo.toml");
-        let dst_id = state.paths.borrow_mut().intern("dst");
-
-        reduce_explorer_drag(&mut state, encode_drag_begin(file_id))
-            .unwrap_or_else(|e| panic!("{e}"));
-        reduce_explorer_drag(&mut state, encode_drag_release())
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert!(!state.controller.borrow().explorer_ops().drag_is_active());
-
-        // Subsequent hover over a folder must not arm a drop highlight or move.
-        reduce_explorer_drag(&mut state, encode_drag_hover(dst_id))
-            .unwrap_or_else(|e| panic!("{e}"));
-        assert!(state.shell.w6.explorer_drag_hover.is_none());
-        assert!(state.shell.notice.is_none());
-        assert!(tmp.0.join("Cargo.toml").exists());
-        assert!(!tmp.0.join("dst/Cargo.toml").exists());
-    }
+    let window = state.window_id;
+    let is_dir = state.controller.try_borrow().ok().is_some_and(|c| {
+        std::path::Path::new(&c.workspace_root_str()).join(&target).is_dir()
+    });
+    let dispatch = {
+        let mut c = super::reduce::controller_mut(state)?;
+        let expected_gen = c.workspace_gen();
+        let file_ops_clone = FileOpLifecycle::new(PathBuf::from(c.workspace_root_str()));
+        c.explorer_ops_mut().state_mut().open_context_menu(&target, is_dir, expected_gen)
+            .map_err(|e| e.to_string())?;
+        c.explorer_ops_mut().execute_menu_action(&file_ops_clone, window, desc.action, expected_gen)
+            .map_err(|e| e.to_string())?
+    };
+    apply_explorer_dispatch(state, dispatch, target, is_dir)
 }
+
+/// Applies the typed outcome returned by `ExplorerOpsController::execute_menu_action`.
+fn apply_explorer_dispatch(
+    state: &mut WorkbenchState,
+    dispatch: crate::workbench_app::controller::explorer_ops::ExplorerMenuDispatch,
+    target: String,
+    is_dir: bool,
+) -> Result<(), String> {
+    use crate::explorer::ops::ExplorerClipboardMode;
+    use crate::workbench_app::controller::explorer_ops::ExplorerMenuDispatch;
+    use crate::workbench_app::emit::project::explorer::set_cut_paths_mirror;
+    use crate::workbench_app::shell_state::{ActiveInput, NewEntryPrompt, PanelId};
+    use kpui::platform::PlatformCommand;
+    match dispatch {
+        ExplorerMenuDispatch::OpenNewEntryPrompt { is_dir, base_dir } => {
+            state.shell.new_entry_prompt = Some(NewEntryPrompt {
+                is_dir, base_dir, input: String::new(), error: None,
+            });
+        }
+        ExplorerMenuDispatch::RenameStarted => {
+            let base_name = target.rsplit('/').next().unwrap_or(&target).to_owned();
+            state.shell.w6.explorer_rename_prompt = Some((target, base_name));
+            crate::workbench_app::input::explorer_view::sync_inline_name_mirror(state);
+        }
+        ExplorerMenuDispatch::TrashConfirmationOpened => {
+            state.shell.w6.explorer_trash_confirm = Some((target, is_dir));
+        }
+        ExplorerMenuDispatch::ClipboardStaged(mode) => {
+            let is_cut = mode == ExplorerClipboardMode::Cut;
+            let key = if is_cut { "dialog-explorer-cut" } else { "dialog-explorer-copied" };
+            state.shell.w6.explorer_clipboard_count = 1;
+            state.shell.w6.explorer_clipboard_cut = is_cut;
+            set_cut_paths_mirror(if is_cut { vec![target.clone()] } else { Vec::new() });
+            state.shell.notice = Some(tr_args(key, &[("target", ArgValue::Str(&target))]));
+        }
+        ExplorerMenuDispatch::PasteCompleted(outcome) => {
+            let rewrites = outcome.rewrites;
+            super::reduce::with_controller(state, |c| {
+                c.note_explorer_renames(&rewrites);
+                c.apply_path_rewrites(&rewrites);
+                c.invalidate_quick_open_index();
+                c.refresh_workspace()
+            })?;
+            if state.shell.w6.explorer_clipboard_cut && !outcome.applied.is_empty() {
+                state.shell.w6.explorer_clipboard_cut = false;
+                set_cut_paths_mirror(Vec::new());
+            }
+            state.shell.notice = Some(tr_args(
+                "dialog-explorer-pasted",
+                &[("count", ArgValue::Int(outcome.applied.len() as i64))],
+            ));
+        }
+        ExplorerMenuDispatch::Duplicated(dest) => {
+            let selected = dest.clone();
+            super::reduce::with_controller(state, |c| {
+                c.invalidate_quick_open_index();
+                c.refresh_workspace()?;
+                c.select_explorer_path(selected);
+                Ok(())
+            })?;
+            state.shell.notice = Some(tr_args("dialog-explorer-duplicated", &[("path", ArgValue::Str(&dest))]));
+        }
+        ExplorerMenuDispatch::CopyClipboardText(text) => {
+            state.pending_commands.push(PlatformCommand::SetClipboardText { text });
+        }
+        ExplorerMenuDispatch::OpenTerminalAt(abs_dir) => {
+            let cmd = state.shell.settings.terminal_shell.command();
+            state.shell.activate_panel(PanelId::Terminal);
+            state.shell.active_input = ActiveInput::Terminal;
+            crate::workbench_app::sync_terminal_geometry_for_state(state);
+            let _ = super::reduce::with_controller(state, |c| {
+                c.terminal_slot_mut().open_in_directory_preserving_root(cmd, &abs_dir).map(|_| ())
+            });
+        }
+        ExplorerMenuDispatch::PlatformCommand(cmd) => state.pending_commands.push(cmd),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "explorer_drag/tests.rs"]
+mod tests;

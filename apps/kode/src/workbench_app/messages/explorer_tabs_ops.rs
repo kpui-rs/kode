@@ -5,13 +5,10 @@
 //! and grouped Search / safe Global Replace.
 
 use kode_core::i18n::ArgValue;
-use kpui::platform::PlatformCommand;
 
 use super::{WorkbenchMsg, WorkbenchState};
-use crate::explorer::ops::EXPLORER_CONTEXT_MENU;
-use crate::workbench_app::controller::explorer_ops::ExplorerMenuDispatch;
 use crate::workbench_app::i18n::{tr, tr_args};
-use crate::workbench_app::shell_state::{ActiveInput, NewEntryPrompt, PanelId};
+use crate::workbench_app::shell_state::ActiveInput;
 
 /// Handles Explorer rename/trash/clipboard and Search/Replace commands.
 pub(super) fn try_reduce_w8_ops(
@@ -20,7 +17,7 @@ pub(super) fn try_reduce_w8_ops(
 ) -> Result<Option<WorkbenchMsg>, String> {
     match message {
         WorkbenchMsg::ExplorerMenuAction(action_raw) => {
-            reduce_explorer_action(state, action_raw)?;
+            super::explorer_drag::reduce_explorer_action(state, action_raw)?;
             Ok(None)
         }
         WorkbenchMsg::ExplorerDrag(raw) => {
@@ -34,6 +31,7 @@ pub(super) fn try_reduce_w8_ops(
         WorkbenchMsg::ExplorerTrashCancel => {
             state.shell.w6.explorer_trash_confirm = None;
             let _ = super::reduce::with_controller(state, |c| {
+                c.explorer_ops_mut().clear_pending_trash_batch();
                 c.explorer_ops_mut().state_mut().cancel_trash();
                 Ok(())
             });
@@ -135,110 +133,6 @@ fn try_reduce_search_ops(
     }
 }
 
-/// Dispatches an Explorer context-menu item through `ExplorerOpsController`.
-fn reduce_explorer_action(state: &mut WorkbenchState, action_raw: u64) -> Result<(), String> {
-    let Some(target) = state.shell.w6.explorer_menu_target.take() else {
-        return Ok(());
-    };
-    let Some(desc) = EXPLORER_CONTEXT_MENU
-        .iter()
-        .find(|d| d.action as u64 == action_raw)
-    else {
-        return Ok(());
-    };
-    let window = state.window_id;
-    let is_dir = state.controller.try_borrow().ok().is_some_and(|c| {
-        std::path::Path::new(&c.workspace_root_str())
-            .join(&target)
-            .is_dir()
-    });
-    let dispatch = {
-        let mut c = super::reduce::controller_mut(state)?;
-        let expected_gen = c.workspace_gen();
-        let file_ops_clone = kode_core::workspace::FileOpLifecycle::new(std::path::PathBuf::from(
-            c.workspace_root_str(),
-        ));
-        c.explorer_ops_mut()
-            .state_mut()
-            .open_context_menu(&target, is_dir, expected_gen)
-            .map_err(|e| e.to_string())?;
-        c.explorer_ops_mut()
-            .execute_menu_action(&file_ops_clone, window, desc.action, expected_gen)
-            .map_err(|e| e.to_string())?
-    };
-    apply_explorer_dispatch(state, dispatch, target, is_dir)
-}
-
-/// Applies the typed outcome returned by `ExplorerOpsController::execute_menu_action`.
-fn apply_explorer_dispatch(
-    state: &mut WorkbenchState,
-    dispatch: ExplorerMenuDispatch,
-    target: String,
-    is_dir: bool,
-) -> Result<(), String> {
-    match dispatch {
-        ExplorerMenuDispatch::OpenNewEntryPrompt { is_dir, base_dir } => {
-            state.shell.new_entry_prompt = Some(NewEntryPrompt {
-                is_dir,
-                base_dir,
-                input: String::new(),
-                error: None,
-            });
-        }
-        ExplorerMenuDispatch::RenameStarted => {
-            let base_name = target.rsplit('/').next().unwrap_or(&target).to_owned();
-            state.shell.w6.explorer_rename_prompt = Some((target, base_name));
-        }
-        ExplorerMenuDispatch::TrashConfirmationOpened => {
-            state.shell.w6.explorer_trash_confirm = Some((target, is_dir));
-        }
-        ExplorerMenuDispatch::ClipboardStaged(mode) => {
-            let key = match mode {
-                crate::explorer::ops::ExplorerClipboardMode::Cut => "dialog-explorer-cut",
-                crate::explorer::ops::ExplorerClipboardMode::Copy => "dialog-explorer-copied",
-            };
-            state.shell.w6.explorer_clipboard_count = 1;
-            state.shell.w6.explorer_clipboard_cut =
-                mode == crate::explorer::ops::ExplorerClipboardMode::Cut;
-            state.shell.notice = Some(tr_args(key, &[("target", ArgValue::Str(&target))]));
-        }
-        ExplorerMenuDispatch::PasteCompleted(outcome) => {
-            let rewrites = outcome.rewrites;
-            super::reduce::with_controller(state, |c| {
-                c.note_explorer_renames(&rewrites);
-                c.apply_path_rewrites(&rewrites);
-                c.invalidate_quick_open_index();
-                c.refresh_workspace()
-            })?;
-            state.shell.notice = Some(tr_args(
-                "dialog-explorer-pasted",
-                &[("count", ArgValue::Int(outcome.applied.len() as i64))],
-            ));
-        }
-        ExplorerMenuDispatch::CopyClipboardText(text) => {
-            state
-                .pending_commands
-                .push(PlatformCommand::SetClipboardText { text });
-        }
-        ExplorerMenuDispatch::OpenTerminalAt(abs_dir) => {
-            let cmd = state.shell.settings.terminal_shell.command();
-            state.shell.activate_panel(PanelId::Terminal);
-            state.shell.active_input = ActiveInput::Terminal;
-            crate::workbench_app::sync_terminal_geometry_for_state(state);
-            let _ = super::reduce::with_controller(state, |c| {
-                // Never overwrite global workspace_root; open or reuse strictly matching cwd.
-                c.terminal_slot_mut()
-                    .open_in_directory_preserving_root(cmd, &abs_dir)
-                    .map(|_| ())
-            });
-        }
-        ExplorerMenuDispatch::PlatformCommand(cmd) => {
-            state.pending_commands.push(cmd);
-        }
-    }
-    Ok(())
-}
-
 /// Executes the confirmed inline `F2` rename and rebinds open document paths.
 pub(crate) fn confirm_explorer_rename(state: &mut WorkbenchState) -> Result<(), String> {
     let Some((_, draft)) = state.shell.w6.explorer_rename_prompt.take() else { return Ok(()); };
@@ -262,39 +156,37 @@ pub(crate) fn confirm_explorer_rename(state: &mut WorkbenchState) -> Result<(), 
     Ok(())
 }
 
-/// Executes the confirmed OS Recycle Bin move, escalating strictly on `TrashOutcome::Unavailable`.
+/// Executes the confirmed OS Recycle Bin move across single or batched selections.
 pub(crate) fn confirm_explorer_trash(state: &mut WorkbenchState) -> Result<(), String> {
+    use crate::workbench_app::controller::explorer_ops::ExplorerBatchTrashOutcome;
     use crate::workbench_app::emit::statusbar::pickers::PermanentDeleteConfirmState;
-
     let _ = state.shell.w6.explorer_trash_confirm.take();
     let (expected_gen, outcome) = {
         let mut c = super::reduce::controller_mut(state)?;
         let expected_gen = c.workspace_gen();
-        (expected_gen, c.attempt_explorer_trash(expected_gen))
+        (expected_gen, c.attempt_explorer_trash_batch(expected_gen))
     };
     match outcome {
-        Ok(Ok(trashed)) => {
-            state.shell.notice = Some(tr_args(
-                "dialog-explorer-trashed",
-                &[("path", ArgValue::Str(&trashed))],
-            ));
+        ExplorerBatchTrashOutcome::Trashed(paths) => {
+            state.shell.notice = match paths.as_slice() {
+                [only] => Some(tr_args("dialog-explorer-trashed", &[("path", ArgValue::Str(only))])),
+                many if !many.is_empty() => Some(tr_args("explorer-trashed-batch", &[("count", ArgValue::Int(many.len() as i64))])),
+                _ => None,
+            };
             Ok(())
         }
-        Ok(Err((path, is_dir))) => {
-            state.shell.statusbar_picker.permanent_delete_confirm =
-                Some(PermanentDeleteConfirmState {
-                    path,
-                    is_dir,
-                    expected_gen,
-                    focused_cancel: true,
-                });
-            state.shell.notice = Some(
-                "Recycle Bin is unavailable on this volume; confirm permanent delete or cancel"
-                    .to_string(),
-            );
+        ExplorerBatchTrashOutcome::Unavailable { path, is_dir, remaining, .. } => {
+            state.shell.statusbar_picker.permanent_delete_confirm = Some(PermanentDeleteConfirmState {
+                path, is_dir, expected_gen, focused_cancel: true,
+            });
+            state.shell.notice = Some(if remaining > 0 {
+                format!("Recycle Bin unavailable; confirm permanent delete or cancel ({remaining} remaining skipped)")
+            } else {
+                "Recycle Bin is unavailable on this volume; confirm permanent delete or cancel".to_string()
+            });
             Ok(())
         }
-        Err(err) => Err(err),
+        ExplorerBatchTrashOutcome::Failed { error, .. } => Err(error),
     }
 }
 

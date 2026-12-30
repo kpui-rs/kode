@@ -22,13 +22,28 @@ pub(crate) struct InlineNameMirror {
 }
 
 /// Transient UI-only mirror populated by Explorer input/drag reducers for read-only emission.
-#[derive(Default)]
 struct ExplorerUiMirror {
     cut_paths: Vec<String>,
     drag_active: bool,
     drag_copy_active: bool,
     speed_search_badge: Option<(String, usize, usize)>,
     inline_name: Option<InlineNameMirror>,
+    sort_mode: super::view_options::ExplorerSortMode,
+    show_dotfiles: bool,
+}
+
+impl Default for ExplorerUiMirror {
+    fn default() -> Self {
+        Self {
+            cut_paths: Vec::new(),
+            drag_active: false,
+            drag_copy_active: false,
+            speed_search_badge: None,
+            inline_name: None,
+            sort_mode: super::view_options::ExplorerSortMode::Name,
+            show_dotfiles: true,
+        }
+    }
 }
 
 thread_local! {
@@ -59,6 +74,53 @@ pub(crate) fn set_speed_search_badge_mirror(badge: Option<(String, usize, usize)
 /// Publishes the active inline `NameInput` cursor, selection, and validation error.
 pub(crate) fn set_inline_name_mirror(mirror: Option<InlineNameMirror>) {
     EXPLORER_UI_MIRROR.with(|cell| cell.borrow_mut().inline_name = mirror);
+}
+
+/// Returns the active Explorer sibling sort mode (`Name` or `Type`).
+pub(crate) fn explorer_sort_mode() -> super::view_options::ExplorerSortMode {
+    EXPLORER_UI_MIRROR.with(|cell| cell.borrow().sort_mode)
+}
+
+/// Toggles the Explorer sibling sort mode between `Name` and `Type`.
+pub(crate) fn toggle_explorer_sort_mode() -> super::view_options::ExplorerSortMode {
+    EXPLORER_UI_MIRROR.with(|cell| {
+        let mut mirror = cell.borrow_mut();
+        mirror.sort_mode = mirror.sort_mode.toggled();
+        mirror.sort_mode
+    })
+}
+
+/// Returns whether dotfiles (names starting with `.`) are visible in Explorer.
+pub(crate) fn explorer_show_dotfiles() -> bool {
+    EXPLORER_UI_MIRROR.with(|cell| cell.borrow().show_dotfiles)
+}
+
+/// Toggles dotfile visibility in the Explorer tree.
+pub(crate) fn toggle_explorer_dotfiles() -> bool {
+    EXPLORER_UI_MIRROR.with(|cell| {
+        let mut mirror = cell.borrow_mut();
+        mirror.show_dotfiles = !mirror.show_dotfiles;
+        mirror.show_dotfiles
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn reset_view_options_for_test() {
+    EXPLORER_UI_MIRROR.with(|cell| {
+        let mut mirror = cell.borrow_mut();
+        mirror.sort_mode = super::view_options::ExplorerSortMode::Name;
+        mirror.show_dotfiles = true;
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn has_inline_name_mirror_for_test(target_path: &str) -> bool {
+    snapshot_inline_name(target_path).is_some()
+}
+
+#[cfg(test)]
+pub(crate) fn has_cut_path_mirror_for_test(path: &str) -> bool {
+    EXPLORER_UI_MIRROR.with(|cell| cell.borrow().cut_paths.iter().any(|p| p == path))
 }
 
 /// Checks whether `path` is currently dimmed for an active `Ctrl+X` cut clipboard.

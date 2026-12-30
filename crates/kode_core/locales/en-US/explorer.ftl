@@ -54,3 +54,13 @@ explorer-drag-collision = An item already exists at "{ $dest }"
 explorer-drag-stale = Workspace changed during drag; please retry
 explorer-drag-root-protected = The workspace root folder cannot be moved
 explorer-drag-invalid-dest = Invalid destination folder
+
+# Wave 24 Explorer
+explorer-menu-duplicate = Duplicate
+dialog-explorer-duplicated = Duplicated to: { $path }
+explorer-trashed-batch = Moved { $count } items to Recycle Bin
+explorer-menu-filter-files = Filter Files…
+explorer-menu-sort-name = Sort by Name
+explorer-menu-sort-type = Sort by Type
+explorer-menu-show-dotfiles = Show Dotfiles
+explorer-menu-hide-dotfiles = Hide Dotfiles

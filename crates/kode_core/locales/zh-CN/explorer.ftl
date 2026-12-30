@@ -54,3 +54,13 @@ explorer-drag-collision = 目标位置「{ $dest }」已存在同名项
 explorer-drag-stale = 拖拽期间工作区已变更，请重试
 explorer-drag-root-protected = 工作区根目录不可移动
 explorer-drag-invalid-dest = 目标文件夹无效
+
+# Wave 24 Explorer
+explorer-menu-duplicate = 创建副本
+dialog-explorer-duplicated = 已创建副本：{ $path }
+explorer-trashed-batch = 已将 { $count } 项移至回收站
+explorer-menu-filter-files = 筛选文件…
+explorer-menu-sort-name = 按名称排序
+explorer-menu-sort-type = 按类型排序
+explorer-menu-show-dotfiles = 显示点文件
+explorer-menu-hide-dotfiles = 隐藏点文件

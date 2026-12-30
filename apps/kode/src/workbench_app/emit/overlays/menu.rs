@@ -216,8 +216,24 @@ fn emit_project_switcher(writer: &mut SlotWriter, context: &RenderContext<'_>, m
     );
 }
 
-/// Emits the Explorer header `⋮` popup with ignored-file toggle, collapse, and refresh.
+/// Emits the Explorer header `⋮` popup with filter, sort, dotfiles, ignored-file, collapse, and refresh.
 fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
+    use crate::workbench_app::emit::project::explorer::{
+        explorer_show_dotfiles, explorer_sort_mode, view_options::ExplorerSortMode,
+    };
+    use crate::workbench_app::messages::explorer_drag::{
+        encode_filter_toggle, encode_toggle_dotfiles, encode_toggle_sort_mode,
+    };
+    let filter_label = tr("explorer-menu-filter-files");
+    let sort_label = tr(match explorer_sort_mode() {
+        ExplorerSortMode::Name => "explorer-menu-sort-type",
+        ExplorerSortMode::Type => "explorer-menu-sort-name",
+    });
+    let dotfiles_label = tr(if explorer_show_dotfiles() {
+        "explorer-menu-hide-dotfiles"
+    } else {
+        "explorer-menu-show-dotfiles"
+    });
     let ignored_label = tr(if context.shell.show_ignored_files {
         "explorer-menu-hide-ignored"
     } else {
@@ -226,6 +242,24 @@ fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, men
     let collapse_label = tr("explorer-header-collapse-all");
     let refresh_label = tr("common-refresh");
     let items = [
+        ContextMenuItem::new(
+            KodeIcon::Search,
+            &filter_label,
+            "Ctrl+Shift+E",
+            context.routes.explorer_drag.bind(encode_filter_toggle()),
+        ),
+        ContextMenuItem::new(
+            KodeIcon::ListFlat,
+            &sort_label,
+            "",
+            context.routes.explorer_drag.bind(encode_toggle_sort_mode()),
+        ),
+        ContextMenuItem::new(
+            KodeIcon::File,
+            &dotfiles_label,
+            "",
+            context.routes.explorer_drag.bind(encode_toggle_dotfiles()),
+        ),
         ContextMenuItem::new(
             KodeIcon::File,
             &ignored_label,

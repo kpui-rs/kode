@@ -15,6 +15,9 @@ use kode_core::workspace::FileOpLifecycle;
 use kpui::platform::PlatformCommand;
 use kpui::prelude::WindowId;
 
+mod batch_and_duplicate;
+
+pub(crate) use self::batch_and_duplicate::ExplorerBatchTrashOutcome;
 pub(crate) use crate::explorer::name_input::{NameInputOutcome, NameInputState};
 pub(crate) use crate::explorer::ops::{
     DragDropOutcome, DropRejectReason, ExplorerClipboardMode, ExplorerDragState,
@@ -31,6 +34,7 @@ pub(crate) enum ExplorerMenuDispatch {
     TrashConfirmationOpened,
     ClipboardStaged(ExplorerClipboardMode),
     PasteCompleted(ExplorerPasteOutcome),
+    Duplicated(String),
     CopyClipboardText(String),
     OpenTerminalAt(PathBuf),
     PlatformCommand(PlatformCommand),
@@ -185,6 +189,16 @@ impl ExplorerOpsController {
         &mut self.state
     }
 
+    /// Drains any queued multi-select trash batch so callers trash every selected item.
+    pub(crate) fn take_pending_trash_batch(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pending_trash_batch)
+    }
+
+    /// Clears any queued multi-select trash batch on cancel or single-target replacement.
+    pub(crate) fn clear_pending_trash_batch(&mut self) {
+        self.pending_trash_batch.clear();
+    }
+
     /// Returns read-only access to the recent-projects persistence service.
     #[must_use]
     pub(crate) const fn recent(&self) -> &RecentProjectsService {
@@ -242,6 +256,7 @@ impl ExplorerOpsController {
                 Ok(ExplorerMenuDispatch::RenameStarted)
             }
             ExplorerMenuAction::Trash => {
+                self.pending_trash_batch.clear();
                 self.state
                     .request_trash(&target.path, target.is_dir, expected_gen)?;
                 Ok(ExplorerMenuDispatch::TrashConfirmationOpened)
@@ -272,6 +287,13 @@ impl ExplorerOpsController {
                 let outcome = self.state.paste_into(file_ops, &base_dir, expected_gen)?;
                 self.state.close_context_menu();
                 Ok(ExplorerMenuDispatch::PasteCompleted(outcome))
+            }
+            ExplorerMenuAction::Duplicate => {
+                let dest =
+                    batch_and_duplicate::next_duplicate_destination(file_ops.root(), &target.path)?;
+                file_ops.copy(Path::new(&target.path), Path::new(&dest))?;
+                self.state.close_context_menu();
+                Ok(ExplorerMenuDispatch::Duplicated(dest))
             }
             ExplorerMenuAction::CopyPath => {
                 let abs = self
@@ -439,3 +461,7 @@ impl super::KodeWorkbench {
 #[cfg(test)]
 #[path = "explorer_ops/path_hygiene_tests.rs"]
 mod path_hygiene_tests;
+
+#[cfg(test)]
+#[path = "explorer_ops/w24_tests.rs"]
+mod w24_tests;

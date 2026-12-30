@@ -47,6 +47,7 @@ fn context_menu_contains_all_eleven_required_actions_in_order() {
         (ExplorerMenuAction::Cut, "explorer-menu-cut"),
         (ExplorerMenuAction::Copy, "explorer-menu-copy"),
         (ExplorerMenuAction::Paste, "explorer-menu-paste"),
+        (ExplorerMenuAction::Duplicate, "explorer-menu-duplicate"),
         (ExplorerMenuAction::CopyPath, "explorer-menu-copy-path"),
         (ExplorerMenuAction::CopyRelativePath, "explorer-menu-copy-rel-path"),
         (ExplorerMenuAction::CopyAsPrompt, "explorer-menu-copy-prompt"),

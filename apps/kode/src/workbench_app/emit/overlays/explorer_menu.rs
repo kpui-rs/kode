@@ -9,20 +9,18 @@ use kpui::prelude::{NodeKey, SemanticRole, Size, SlotWriter};
 
 use crate::icons::KodeIcon;
 
-use super::super::common::{RenderContext, command_action, key, text_button};
+use super::super::common::{RenderContext, command_action, key, spacer, text_button};
 use super::super::statusbar::actions::StatusbarMsg;
-use super::context_menu::{
-    AnchorSlot, ContextMenuItem, emit_anchored_popup, emit_menu_items, solve_anchor_point,
-};
-use crate::explorer::ops::{EXPLORER_CONTEXT_MENU, ExplorerMenuAction};
+use super::context_menu::{AnchorSlot, emit_anchored_popup, solve_anchor_point};
+use crate::explorer::ops::{EXPLORER_CONTEXT_MENU, ExplorerMenuAction, ExplorerMenuDescriptor};
 use crate::workbench_app::chrome::tokens;
 use crate::workbench_app::messages::Command;
 
 /// Fallback anchor used only when a context menu is opened without a recorded pointer position.
 const FALLBACK_MENU_ANCHOR: (f32, f32) = (220.0, 74.0);
 
-/// Estimated Explorer menu card height (12 rows + 4 separators + padding) for viewport flip.
-const EXPLORER_MENU_EST_HEIGHT_PX: f32 = 340.0;
+/// Estimated Explorer menu card height (13 rows + 4 separators + padding) for viewport flip.
+const EXPLORER_MENU_EST_HEIGHT_PX: f32 = 368.0;
 
 /// Resolves the logical origin for the currently open Explorer menu target.
 fn resolve_menu_anchor(context: &RenderContext<'_>) -> (f32, f32) {
@@ -45,6 +43,7 @@ const MENU_GROUPS: &[&[ExplorerMenuAction]] = &[
         ExplorerMenuAction::Cut,
         ExplorerMenuAction::Copy,
         ExplorerMenuAction::Paste,
+        ExplorerMenuAction::Duplicate,
     ],
     &[
         ExplorerMenuAction::CopyPath,
@@ -99,8 +98,33 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     });
 }
 
+/// Returns true when `target` refers to the workspace root row.
+pub(crate) fn is_root_target(target: &str) -> bool {
+    target.trim().trim_matches('/').is_empty()
+}
+
+/// Target and clipboard flags controlling Explorer context-menu item eligibility.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MenuEnableContext {
+    pub(crate) is_root: bool,
+    pub(crate) has_clipboard: bool,
+}
+
+/// Evaluates whether an Explorer context-menu item should be interactive for the current target.
+pub(crate) const fn is_menu_action_enabled(
+    desc: &ExplorerMenuDescriptor,
+    ctx: MenuEnableContext,
+) -> bool {
+    (!desc.requires_non_root || !ctx.is_root) && (!desc.requires_clipboard || ctx.has_clipboard)
+}
+
 /// Emits all Explorer context menu entries organized into logical groups with dividers.
 fn emit_items(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
+    let target = context.shell.w6.explorer_menu_target.as_deref().unwrap_or("");
+    let enable_ctx = MenuEnableContext {
+        is_root: is_root_target(target),
+        has_clipboard: context.shell.w6.explorer_clipboard_count > 0,
+    };
     for (group_idx, actions) in MENU_GROUPS.iter().enumerate() {
         if group_idx > 0 {
             writer.begin_container(
@@ -109,35 +133,63 @@ fn emit_items(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKe
             );
             writer.end();
         }
-        let labels: Vec<String> = actions
-            .iter()
-            .filter_map(|action| {
-                EXPLORER_CONTEXT_MENU
-                    .iter()
-                    .find(|desc| desc.action == *action)
-                    .map(|desc| crate::workbench_app::i18n::tr(desc.label))
-            })
-            .collect();
-        let items: Vec<ContextMenuItem<'_>> = actions
-            .iter()
-            .filter_map(|action| {
-                EXPLORER_CONTEXT_MENU
-                    .iter()
-                    .find(|desc| desc.action == *action)
-            })
-            .zip(labels.iter())
-            .map(|(desc, label)| {
-                let bound = context.routes.explorer_menu_action.bind(desc.action as u64);
-                ContextMenuItem::new(
-                    icon_for_action(desc.action),
-                    label.as_str(),
-                    desc.shortcut,
-                    bound,
-                )
-            })
-            .collect();
-        emit_menu_items(writer, context, menu.child(100 + group_idx as u64), &items);
+        let parent = menu.child(100 + group_idx as u64);
+        for (index, action) in actions.iter().enumerate() {
+            let Some(desc) = EXPLORER_CONTEXT_MENU.iter().find(|d| d.action == *action) else {
+                continue;
+            };
+            let label = crate::workbench_app::i18n::tr(desc.label);
+            let enabled = is_menu_action_enabled(desc, enable_ctx);
+            emit_explorer_menu_row(
+                writer,
+                context,
+                parent.child(1 + index as u64),
+                desc,
+                &label,
+                enabled,
+            );
+        }
     }
+}
+
+/// Emits one Explorer menu item row, dimming and disabling click routing when ineligible.
+fn emit_explorer_menu_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row: NodeKey,
+    desc: &ExplorerMenuDescriptor,
+    label: &str,
+    enabled: bool,
+) {
+    let icon_style = if enabled {
+        context.styles.text.muted
+    } else {
+        context.styles.text.dim
+    };
+    let text_style = if enabled {
+        context.styles.text.body
+    } else {
+        context.styles.text.dim
+    };
+    let bound = if enabled {
+        context.routes.explorer_menu_action.bind(desc.action as u64)
+    } else {
+        command_action(context, Command::Noop)
+    };
+    writer.begin_container(row, context.styles.shell.controls.menu_item);
+    writer.a11y(SemanticRole::MenuItem, label);
+    if !enabled {
+        writer.a11y_value("disabled");
+        writer.set_disabled(true);
+    }
+    writer.on_click(bound);
+    writer.icon_source(row.child(1), icon_for_action(desc.action).source(), icon_style);
+    writer.text_styled(row.child(2), text_style, label);
+    if !desc.shortcut.is_empty() {
+        spacer(writer, context, row.child(3));
+        writer.text_styled(row.child(4), context.styles.text.dim, desc.shortcut);
+    }
+    writer.end();
 }
 
 /// Emits the explicit OS Recycle Bin confirmation dialog (never silent hard-delete).
@@ -269,6 +321,7 @@ const fn icon_for_action(action: ExplorerMenuAction) -> KodeIcon {
         ExplorerMenuAction::Cut => KodeIcon::Cut,
         ExplorerMenuAction::Copy => KodeIcon::Copy,
         ExplorerMenuAction::Paste => KodeIcon::Paste,
+        ExplorerMenuAction::Duplicate => KodeIcon::Copy,
         ExplorerMenuAction::CopyPath => KodeIcon::CopyPath,
         ExplorerMenuAction::CopyRelativePath => KodeIcon::ListFlat,
         ExplorerMenuAction::CopyAsPrompt => KodeIcon::Code,
@@ -385,3 +438,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "explorer_menu/w24_tests.rs"]
+mod w24_tests;
