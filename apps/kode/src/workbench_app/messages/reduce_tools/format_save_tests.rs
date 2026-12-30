@@ -205,10 +205,13 @@ fn format_document_with_lsp_off_runs_async_external_formatter_and_preserves_undo
         6,
         "cursor before minimal diff must be preserved"
     );
+    let (toasts, _) = state.shell.notifications.visible_toasts();
     assert!(
-        state.shell.notice.is_none(),
-        "successful format must stay quiet, got notice {:?}",
-        state.shell.notice
+        toasts.iter().any(|t| {
+            t.severity == crate::workbench_app::services::notifications::ToastSeverity::Success
+                && t.body.contains("Formatted lib.rs")
+        }),
+        "expected Success toast for formatted lib.rs, got {toasts:?}"
     );
 
     let undone = state
@@ -273,12 +276,106 @@ fn async_external_format_rejects_stale_revision_after_user_typing() {
 
 #[test]
 fn format_document_with_lsp_off_reports_notice_when_no_formatter_configured() {
+    use crate::workbench_app::services::notifications::ToastSeverity;
     let (root, mut state) = setup_state("no-fmt", "notes.txt", "hello world\n");
     assert!(super::format_selection_or_document(&mut state));
     assert_eq!(
         state.shell.notice.as_deref(),
         Some("No formatter configured for this language")
     );
+    let (toasts, _) = state.shell.notifications.visible_toasts();
+    assert!(toasts.iter().any(|t| {
+        t.severity == ToastSeverity::Info
+            && t.body.contains("No formatter configured for this language")
+    }));
     drop(state);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn builtin_json_formatter_respects_tab_size_preserves_order_and_undo() {
+    use super::json_format::pretty_format_json;
+    use crate::workbench_app::services::notifications::ToastSeverity;
+
+    let minified = r#"{"z":1.00,"a":[1,2,3],"empty":{},"arr":[],"big":99999999999999999999,"esc":"\u0041"}"#;
+    let expected_2 = "{\n  \"z\": 1.00,\n  \"a\": [\n    1,\n    2,\n    3\n  ],\n  \"empty\": {},\n  \"arr\": [],\n  \"big\": 99999999999999999999,\n  \"esc\": \"\\u0041\"\n}\n";
+    assert_eq!(pretty_format_json(minified, 2).unwrap_or_default(), expected_2);
+
+    let (root, mut state) = setup_state("json-fmt", "data.json", minified);
+    state.shell.settings.tab_size = 2;
+    state
+        .controller
+        .borrow_mut()
+        .set_active_cursor_offset_for_wrap(4, None, None, 2);
+    assert!(super::try_format_json_builtin(&mut state, "data.json", minified));
+    let (after, _) = state
+        .controller
+        .borrow()
+        .active_document_snapshot()
+        .unwrap_or_else(|| panic!("missing snapshot"));
+    assert_eq!(after, expected_2);
+    let caret_offset = state.controller.borrow().active_view_state().offset as usize;
+    let caret_line = after[..caret_offset].bytes().filter(|&b| b == b'\n').count();
+    assert_eq!(caret_line, 0, "cursor line must stay preserved after JSON format");
+    let (toasts, _) = state.shell.notifications.visible_toasts();
+    assert!(toasts.iter().any(|t| {
+        t.severity == ToastSeverity::Success && t.body.contains("Formatted data.json")
+    }));
+
+    // Re-running on already formatted JSON reports Info without modifying buffer.
+    assert!(super::try_format_json_builtin(&mut state, "data.json", &after));
+    let (toasts_after, _) = state.shell.notifications.visible_toasts();
+    assert!(toasts_after.iter().any(|t| {
+        t.severity == ToastSeverity::Info && t.body.contains("Already formatted data.json")
+    }));
+
+    // Single atomic Undo reverts the entire JSON pretty-format cleanly.
+    let undone = state
+        .controller
+        .borrow_mut()
+        .undo_active()
+        .unwrap_or_else(|e| panic!("undo failed: {e}"));
+    assert!(undone);
+    let (reverted, _) = state
+        .controller
+        .borrow()
+        .active_document_snapshot()
+        .unwrap_or_else(|| panic!("missing reverted snapshot"));
+    assert_eq!(reverted, minified);
+
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn builtin_json_formatter_rejects_syntax_error_with_error_toast() {
+    use crate::workbench_app::services::notifications::ToastSeverity;
+
+    let broken = "{\n  \"a\": 1,\n}\n";
+    let (root, mut state) = setup_state("json-bad", "bad.json", broken);
+    assert!(super::try_format_json_builtin(&mut state, "bad.json", broken));
+    let (after, _) = state
+        .controller
+        .borrow()
+        .active_document_snapshot()
+        .unwrap_or_else(|| panic!("missing snapshot"));
+    assert_eq!(after, broken, "invalid JSON must not be mutated");
+    let (toasts, _) = state.shell.notifications.visible_toasts();
+    assert!(toasts.iter().any(|t| {
+        t.severity == ToastSeverity::Error && t.body.contains("Trailing comma")
+    }));
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn cursor_line_preserved_when_caret_is_inside_multiline_json_replacement() {
+    use super::cursor::map_cursor_after_format;
+
+    let old = "{\n  \"a\":1,\n  \"b\":2,\n  \"c\":3\n}\n";
+    let new = "{\n  \"a\": 1,\n  \"b\": 2,\n  \"c\": 3\n}\n";
+    let cursor = old.find("\"b\"").unwrap_or(0);
+    let mapped = map_cursor_after_format(old, Some(new), cursor, 0, old.len(), new);
+    let line = new[..mapped].bytes().filter(|&b| b == b'\n').count();
+    assert_eq!(line, 2, "cursor on line 2 must stay on line 2 after formatting");
 }

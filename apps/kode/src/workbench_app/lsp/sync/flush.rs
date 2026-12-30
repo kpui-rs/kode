@@ -45,6 +45,9 @@ impl LspIntegration {
             return Ok(());
         };
         self.sync_coalescer.clear();
+        if let Some(len) = self.tracked.get(&document_id).map(|d| d.source.len() as u64) {
+            self.refresh_builtin_json_diagnostics(document_id, len);
+        }
         if !self.initialized {
             return Ok(());
         }

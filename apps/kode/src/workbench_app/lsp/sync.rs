@@ -6,6 +6,7 @@
 mod flush;
 pub(crate) mod hover_query;
 pub(crate) mod incremental;
+pub(crate) mod json_diag;
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -361,6 +362,7 @@ impl LspIntegration {
             }
             self.pending_sync = Some(document_id);
             self.sync_coalescer.record_edit(Instant::now());
+            self.refresh_builtin_json_diagnostics(document_id, buffer.len());
         }
         Ok(stamp)
     }
@@ -438,6 +440,7 @@ impl LspIntegration {
         );
         self.pending_sync = None;
         self.sync_coalescer.clear();
+        self.refresh_builtin_json_diagnostics(document_id, buffer.len());
         if self.is_external_running() && opened_on_server {
             self.schedule_intel_fetch();
         }
