@@ -60,3 +60,7 @@ search-query-a11y = Find in Files query
 # Wave 24 Search
 search-scope-no-active-file = No active file for this scope
 search-replace-hit-a11y = Replace match
+
+# Wave 26 Search Engine
+search-preserve-case-a11y = Preserve case when replacing
+search-include-ignored-a11y = Include ignored files (.gitignore)

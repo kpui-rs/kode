@@ -253,6 +253,8 @@ pub(crate) enum WorkbenchMsg {
     SearchReplaceAll,
     SearchOpenInEditorTab,
     SearchSetScope(u64),
+    SearchTogglePreserveCase,
+    SearchToggleIncludeIgnored,
     SearchConfirmReplaceAll,
     SearchCancelReplaceAll,
     SearchCollapseAll,

@@ -401,19 +401,21 @@ fn match_atom(
         RxAtom::Group { index, alts, .. } => {
             for alt in alts {
                 let mut child = spans.to_vec();
-                if let Some(end) = find_seq_end(alt, 0, chars, pos, case_sensitive, &mut child, steps)
-                {
+                let mut group_ends = Vec::new();
+                collect_seq_ends(alt, 0, chars, pos, case_sensitive, &mut child, steps, &mut group_ends);
+                for (end, mut final_spans) in group_ends {
                     if let Some(idx) = *index {
-                        child[idx] = Some((pos, end));
+                        final_spans[idx] = Some((pos, end));
                     }
-                    out.push((end, child));
+                    out.push((end, final_spans));
                 }
             }
         }
     }
 }
 
-fn find_seq_end(
+#[allow(clippy::too_many_arguments, reason = "Backtracking collector yields all valid group end positions")]
+fn collect_seq_ends(
     seq: &[RxNode],
     node_idx: usize,
     chars: &[char],
@@ -421,13 +423,15 @@ fn find_seq_end(
     case_sensitive: bool,
     spans: &mut [Option<(usize, usize)>],
     steps: &mut usize,
-) -> Option<usize> {
+    out: &mut Vec<RepEnd>,
+) {
     *steps += 1;
     if *steps > 8_000 {
-        return None;
+        return;
     }
     if node_idx >= seq.len() {
-        return Some(pos);
+        out.push((pos, spans.to_vec()));
+        return;
     }
     let node = &seq[node_idx];
     let max_reps = node.max.unwrap_or(chars.len().saturating_sub(pos));
@@ -443,18 +447,14 @@ fn find_seq_end(
         steps,
         &mut ends,
     );
-    if !node.lazy {
+    // Keep ascending order because collect_rep_ends callers reverse for greedy priority.
+    if node.lazy {
         ends.reverse();
     }
     for (end_pos, saved) in ends {
         spans.copy_from_slice(&saved);
-        if let Some(final_end) =
-            find_seq_end(seq, node_idx + 1, chars, end_pos, case_sensitive, spans, steps)
-        {
-            return Some(final_end);
-        }
+        collect_seq_ends(seq, node_idx + 1, chars, end_pos, case_sensitive, spans, steps, out);
     }
-    None
 }
 
 fn chars_equal(a: char, b: char, case_sensitive: bool) -> bool {

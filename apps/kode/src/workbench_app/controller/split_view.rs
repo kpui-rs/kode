@@ -260,12 +260,26 @@ impl KodeWorkbench {
         by_file.into_iter().collect()
     }
 
-    /// Executes verified global replace routing dirty buffers through `UndoTree` and reloading
-    /// clean open buffers after atomic disk writes.
+    /// Executes verified global replace using a literal replacement string.
+    #[cfg(test)]
     pub(crate) fn execute_confirmed_global_replace(
         &mut self,
         snapshots: &[crate::search_panel::replace::ReplaceSnapshot],
         replacement: &str,
+    ) -> (
+        crate::search_panel::replace::GlobalReplaceReport,
+        Vec<std::path::PathBuf>,
+    ) {
+        let template = crate::search_panel::replace::ReplacementTemplate::literal(replacement);
+        self.execute_confirmed_global_replace_with_template(snapshots, &template)
+    }
+
+    /// Executes verified global replace with `template`, routing dirty buffers through `UndoTree`
+    /// and reloading clean open buffers after atomic disk writes.
+    pub(crate) fn execute_confirmed_global_replace_with_template(
+        &mut self,
+        snapshots: &[crate::search_panel::replace::ReplaceSnapshot],
+        template: &crate::search_panel::replace::ReplacementTemplate,
     ) -> (
         crate::search_panel::replace::GlobalReplaceReport,
         Vec<std::path::PathBuf>,
@@ -309,7 +323,9 @@ impl KodeWorkbench {
                     Ok(())
                 },
             );
-            crate::search_panel::replace::execute_global_replace(snapshots, replacement, &mut host)
+            crate::search_panel::replace::execute_global_replace_with_template(
+                snapshots, template, &mut host,
+            )
         };
         for doc_id in touched_dirty_docs {
             self.clamp_doc_views_utf8(doc_id);

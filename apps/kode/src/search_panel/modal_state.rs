@@ -89,6 +89,83 @@ pub(crate) struct ModalPreviewContext {
     pub(crate) lines: Vec<ModalPreviewLine>,
 }
 
+/// Maximum number of deduplicated search queries retained in MRU history.
+pub(crate) const MAX_SEARCH_HISTORY: usize = 32;
+
+/// Bounded, deduplicated MRU search query history with draft preservation during Up/Down cycling.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SearchHistory {
+    entries: Vec<String>,
+    cursor: Option<usize>,
+    draft: String,
+}
+
+impl SearchHistory {
+    /// Creates an empty search query history ring.
+    #[must_use]
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Inserts `query` at the front (deduped), ignoring blank strings and enforcing the MRU cap.
+    pub(crate) fn push(&mut self, query: &str) {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        self.entries.retain(|item| item != query);
+        self.entries.insert(0, query.to_owned());
+        if self.entries.len() > MAX_SEARCH_HISTORY {
+            self.entries.truncate(MAX_SEARCH_HISTORY);
+        }
+        self.reset_cursor();
+    }
+
+    /// Steps backward to an older query (Up arrow), stashing `current` when leaving live input.
+    pub(crate) fn step_prev(&mut self, current: &str) -> Option<String> {
+        if self.entries.is_empty() {
+            return None;
+        }
+        let next_idx = match self.cursor {
+            None => {
+                self.draft = current.to_owned();
+                0
+            }
+            Some(idx) => idx.saturating_add(1).min(self.entries.len() - 1),
+        };
+        if self.cursor == Some(next_idx) {
+            return None;
+        }
+        self.cursor = Some(next_idx);
+        self.entries.get(next_idx).cloned()
+    }
+
+    /// Steps forward to a newer query (Down arrow), restoring the stashed draft past index `0`.
+    pub(crate) fn step_next(&mut self) -> Option<String> {
+        let idx = self.cursor?;
+        if idx == 0 {
+            self.cursor = None;
+            return Some(std::mem::take(&mut self.draft));
+        }
+        let next_idx = idx - 1;
+        self.cursor = Some(next_idx);
+        self.entries.get(next_idx).cloned()
+    }
+
+    /// Exits history navigation after direct user editing.
+    pub(crate) fn reset_cursor(&mut self) {
+        self.cursor = None;
+        self.draft.clear();
+    }
+
+    /// Returns stored queries ordered newest-first.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn entries(&self) -> &[String] {
+        &self.entries
+    }
+}
+
 /// Interactive state for the floating Find/Replace in Files modal and live validation banner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SearchModalState {
@@ -110,6 +187,7 @@ pub(crate) struct SearchModalState {
     /// Mirrored directly from `SearchPanelController::replace_enabled()`.
     pub(crate) replace_enabled: bool,
     pub(crate) preview_context: Option<ModalPreviewContext>,
+    pub(crate) history: SearchHistory,
 }
 
 impl Default for SearchModalState {
@@ -130,6 +208,7 @@ impl Default for SearchModalState {
             results_stale: false,
             replace_enabled: true,
             preview_context: None,
+            history: SearchHistory::new(),
         }
     }
 }

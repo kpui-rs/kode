@@ -147,6 +147,69 @@ fn scan_char_class_syntax(bytes: &[u8], start: usize) -> (usize, bool, Option<St
     )
 }
 
+/// Shared replacement resolver used identically by previews, disk writes, dirty buffers, and single-hit edits.
+///
+/// Threading one template value across all execution paths guarantees preview text and committed
+/// mutations stay byte-for-byte identical for regex capture groups and `preserve_case`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReplacementTemplate {
+    pub(crate) pattern: String,
+    pub(crate) replacement: String,
+    pub(crate) case_sensitive: bool,
+    pub(crate) is_regex: bool,
+    pub(crate) preserve_case: bool,
+}
+
+impl ReplacementTemplate {
+    /// Builds a plain literal replacement template without regex capture expansion or case folding.
+    #[must_use]
+    pub(crate) fn literal(replacement: impl Into<String>) -> Self {
+        Self {
+            pattern: String::new(),
+            replacement: replacement.into(),
+            case_sensitive: true,
+            is_regex: false,
+            preserve_case: false,
+        }
+    }
+
+    /// Builds a template from query matching options and raw replacement text.
+    #[must_use]
+    pub(crate) fn new(
+        pattern: impl Into<String>,
+        replacement: impl Into<String>,
+        options: super::replace::preview::ReplacePreviewOptions,
+    ) -> Self {
+        Self {
+            pattern: pattern.into(),
+            replacement: replacement.into(),
+            case_sensitive: options.case_sensitive,
+            is_regex: options.is_regex,
+            preserve_case: options.preserve_case,
+        }
+    }
+
+    /// Resolves the concrete replacement string for one matched slice.
+    #[must_use]
+    pub(crate) fn resolve(&self, matched_text: &str) -> String {
+        let expanded = expand_replacement_preview(
+            &self.pattern,
+            &self.replacement,
+            matched_text,
+            super::replace::preview::ReplacePreviewOptions {
+                case_sensitive: self.case_sensitive,
+                is_regex: self.is_regex,
+                preserve_case: self.preserve_case,
+            },
+        );
+        if self.preserve_case {
+            kode_editor::preserve_case(&expanded, matched_text)
+        } else {
+            expanded
+        }
+    }
+}
+
 /// Expands a replacement template for one matched substring, supporting `$0`, `$1`, `${name}`, `$$`, `\n`, `\t`.
 #[must_use]
 pub(crate) fn expand_replacement_preview(
@@ -286,6 +349,7 @@ mod tests {
         let rx = ReplacePreviewOptions {
             case_sensitive: true,
             is_regex: true,
+            preserve_case: false,
         };
         assert_eq!(
             expand_replacement_preview(
@@ -295,6 +359,10 @@ mod tests {
                 rx
             ),
             "pub fn add(x_val) // fn add(x)"
+        );
+        assert_eq!(
+            expand_replacement_preview(r"(\w+)_old", "$1_new", "alpha_old", rx),
+            "alpha_new"
         );
         assert_eq!(
             expand_replacement_preview(
@@ -313,10 +381,23 @@ mod tests {
                 ReplacePreviewOptions {
                     case_sensitive: true,
                     is_regex: false,
+                    preserve_case: false,
                 }
             ),
             "$1"
         );
+        let pc = ReplacementTemplate::new(
+            "foo",
+            "bar",
+            ReplacePreviewOptions {
+                case_sensitive: false,
+                is_regex: false,
+                preserve_case: true,
+            },
+        );
+        assert_eq!(pc.resolve("foo"), "bar");
+        assert_eq!(pc.resolve("Foo"), "Bar");
+        assert_eq!(pc.resolve("FOO"), "BAR");
     }
 
     #[test]

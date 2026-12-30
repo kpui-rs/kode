@@ -162,6 +162,7 @@ fn emit_hit_row(
             ReplacePreviewOptions {
                 case_sensitive: context.shell.search_case_sensitive,
                 is_regex: context.shell.search_regex,
+                preserve_case: state.view_state.replace.preserve_case,
             },
         );
         let old_lbl = format!("  {} → ", preview.old_text);

@@ -264,7 +264,13 @@ fn emit_file_header(
         writer.on_click(toggle_route.bind(context.intern(path)));
     }
     writer.icon_source(row_node.child(1), chevron.source(), context.styles.text.muted);
-    writer.icon_source(row_node.child(2), KodeIcon::File.source(), context.styles.text.muted);
+    let (file_icon_src, file_icon_style) = crate::icons::theme::resolve_entry_icon(
+        context.shell.settings.v5.icon_theme.as_str(),
+        context.styles,
+        basename,
+        crate::icons::file_icons::EntryKind::File,
+    );
+    writer.icon_source(row_node.child(2), file_icon_src, file_icon_style);
     let shown_name = truncate_chars(basename, 16);
     writer.text_styled(row_node.child(3), context.styles.text.body, &shown_name);
     if !parent_dir.is_empty() {

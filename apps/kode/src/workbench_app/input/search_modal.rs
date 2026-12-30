@@ -10,15 +10,16 @@ use crate::search_panel::modal_state::{
     ControllerValidationSnapshot, MatchDirection, SearchModalField,
 };
 use crate::search_panel::single_line_input::SingleLineOutcome;
-use crate::workbench_app::input::{MOD_SHIFT, VK_RETURN, filter};
+use crate::workbench_app::input::{MOD_ALT, MOD_SHIFT, VK_RETURN, filter};
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::ActiveInput;
 
 const VK_UP: u32 = 0x26;
 const VK_DOWN: u32 = 0x28;
 const VK_TAB: u32 = 0x09;
+const VK_F3: u32 = 0x72;
 
-/// Handles `Up`/`Down`/`Enter`/`Tab` navigation inside the floating Find/Replace in Files modal.
+/// Handles `Up`/`Down`/`Enter`/`Tab` navigation and query-history cycling inside Find in Files.
 pub(crate) fn handle_find_in_files_modal_key(
     state: &mut WorkbenchState,
     virtual_key: u32,
@@ -26,11 +27,15 @@ pub(crate) fn handle_find_in_files_modal_key(
 ) -> Option<bool> {
     match virtual_key {
         VK_DOWN | VK_UP => {
-            let delta = if virtual_key == VK_DOWN { 1 } else { -1 };
-            let hit_count = state
-                .controller
-                .try_borrow()
-                .map_or(0, |c| c.search_hit_count());
+            let forward = virtual_key == VK_DOWN;
+            let hit_count = visible_modal_hit_count(state);
+            let on_query = state.shell.w6.search_view.modal.focused_field == SearchModalField::Query;
+            let cycle_history = on_query && ((modifiers & MOD_ALT != 0) || hit_count == 0);
+            if cycle_history {
+                let _ = cycle_query_history(state, !forward);
+                return Some(true);
+            }
+            let delta = if forward { 1 } else { -1 };
             state
                 .shell
                 .w6
@@ -62,12 +67,15 @@ pub(crate) fn handle_find_in_files_modal_key(
             Some(true)
         }
         VK_RETURN => {
+            state
+                .shell
+                .w6
+                .search_view
+                .modal
+                .history
+                .push(&state.shell.search_query);
             let selected = state.shell.w6.search_view.modal.selected_index;
-            let target = state
-                .controller
-                .try_borrow()
-                .ok()
-                .and_then(|c| c.all_search_hits().get(selected).cloned());
+            let target = visible_modal_hit_at(state, selected);
             if let Some(hit) = target {
                 state.shell.w6.find_in_files_open = false;
                 state.shell.active_input = ActiveInput::Editor;
@@ -79,8 +87,93 @@ pub(crate) fn handle_find_in_files_modal_key(
             }
             Some(true)
         }
+        VK_F3 => {
+            let _ = step_search_dock_match(state, modifiers & MOD_SHIFT == 0);
+            Some(true)
+        }
         _ => handle_modal_query_key(state, virtual_key, modifiers),
     }
+}
+
+/// Returns the non-dismissed hit count using the shared `SearchPanelViewState::visible_hits` SSOT.
+fn visible_modal_hit_count(state: &WorkbenchState) -> usize {
+    let view_state = &state.shell.w6.search_view;
+    state
+        .controller
+        .try_borrow()
+        .map_or(0, |c| view_state.visible_hit_count(c.all_search_hits()))
+}
+
+/// Returns the clamped non-dismissed hit at `index` using the shared SSOT.
+fn visible_modal_hit_at(
+    state: &WorkbenchState,
+    index: usize,
+) -> Option<kode_core::search::SearchHit> {
+    let view_state = &state.shell.w6.search_view;
+    state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|c| view_state.visible_hit_at(c.all_search_hits(), index).map(|(h, _)| h.clone()))
+}
+
+/// Steps Search query history backward (`older = true`) or forward (`older = false`).
+pub(crate) fn cycle_query_history(state: &mut WorkbenchState, older: bool) -> bool {
+    let modal = &mut state.shell.w6.search_view.modal;
+    let next = if older {
+        modal.history.step_prev(&state.shell.search_query)
+    } else {
+        modal.history.step_next()
+    };
+    let Some(query) = next else {
+        return false;
+    };
+    state.shell.search_query = query;
+    modal.query_input.sync_from_external(&state.shell.search_query);
+    modal.selected_index = 0;
+    filter::restart_search(state);
+    true
+}
+
+/// Steps forward (`F3`) or backward (`Shift+F3`) through visible Search dock matches.
+pub(crate) fn step_search_dock_match(state: &mut WorkbenchState, forward: bool) -> bool {
+    let hit_count = visible_modal_hit_count(state);
+    if hit_count == 0 {
+        return false;
+    }
+    let current = state.shell.w6.search_view.modal.selected_index % hit_count;
+    let next = if forward {
+        (current + 1) % hit_count
+    } else {
+        (current + hit_count - 1) % hit_count
+    };
+    state.shell.w6.search_view.modal.selected_index = next;
+    let Some(hit) = visible_modal_hit_at(state, next) else {
+        return false;
+    };
+    sync_modal_preview_context(state);
+    let _ = state.controller.try_borrow_mut().map(|mut c| {
+        if c.open_search_hit(&hit.path).is_ok() {
+            c.jump_to_line_col(hit.line.saturating_sub(1), hit.column.saturating_sub(1));
+        }
+    });
+    true
+}
+
+/// Dispatches Search dock `F3`/`Shift+F3` stepping, Query `Up`/`Down` history, and aux editing keys.
+pub(crate) fn handle_search_dock_key(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    modifiers: u16,
+) -> Option<bool> {
+    if virtual_key == VK_F3 {
+        return Some(step_search_dock_match(state, modifiers & MOD_SHIFT == 0));
+    }
+    if state.shell.active_input == ActiveInput::Search && matches!(virtual_key, VK_UP | VK_DOWN) {
+        let older = virtual_key == VK_UP;
+        return Some(cycle_query_history(state, older));
+    }
+    handle_search_aux_key(state, virtual_key, modifiers)
 }
 
 /// Routes character text directly into the active Find in Files modal input buffer.
@@ -99,6 +192,7 @@ pub(crate) fn handle_find_in_files_modal_text(state: &mut WorkbenchState, text: 
     }
     state.shell.search_query = modal.query_input.text().to_owned();
     modal.selected_index = 0;
+    modal.history.reset_cursor();
     filter::restart_search(state);
     true
 }
@@ -122,6 +216,7 @@ fn handle_modal_query_key(
         SingleLineOutcome::Changed => {
             state.shell.search_query = modal.query_input.text().to_owned();
             modal.selected_index = 0;
+            modal.history.reset_cursor();
             filter::restart_search(state);
             Some(true)
         }
@@ -134,6 +229,7 @@ fn handle_modal_query_key(
         SingleLineOutcome::Cut(text) => {
             state.shell.search_query = modal.query_input.text().to_owned();
             modal.selected_index = 0;
+            modal.history.reset_cursor();
             state
                 .pending_commands
                 .push(PlatformCommand::SetClipboardText { text });
@@ -209,11 +305,16 @@ pub(crate) fn apply_modal_scope_filter(
     query
 }
 
-/// Refreshes the cached syntax-highlighted preview context for the selected modal hit.
+/// Refreshes the cached syntax-highlighted preview context for the selected visible modal hit.
 pub(crate) fn sync_modal_preview_context(state: &mut WorkbenchState) {
     let selected = state.shell.w6.search_view.modal.selected_index;
     let ctx = state.controller.try_borrow().ok().and_then(|c| {
-        let hit = c.all_search_hits().get(selected)?;
+        let (hit, clamped) = state
+            .shell
+            .w6
+            .search_view
+            .visible_hit_at(c.all_search_hits(), selected)?;
+        let _ = clamped;
         c.load_search_preview_context(&hit.path, hit.line, 4, &hit.matched_text)
     });
     state.shell.w6.search_view.modal.preview_context = ctx;
@@ -302,121 +403,5 @@ pub(crate) fn handle_search_aux_key(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-    use kpui::platform::PlatformEvent;
-    use kpui::types::WindowId;
-
-    use crate::search_panel::modal_state::SearchModalField;
-    use crate::workbench_app::controller::KodeWorkbench;
-    use crate::workbench_app::input::routing::handle_platform_input;
-    use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
-    use crate::workbench_app::shell_state::{ActiveInput, PanelId};
-
-    fn wait_for_search(state: &mut WorkbenchState) {
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while Instant::now() < deadline {
-            if let Ok(mut c) = state.controller.try_borrow_mut() {
-                let _ = c.poll_async_services();
-                if c.search_hit_count() > 0 {
-                    return;
-                }
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    #[test]
-    fn ctrl_shift_f_keeps_left_dock_and_routes_query_typing_backspace_and_enter() {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!("kode-w9-find-{}-{nonce}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("alpha.rs"), "pub fn alpha_finder() {}\n").unwrap();
-
-        let controller = Rc::new(RefCell::new(KodeWorkbench::new(&dir).unwrap()));
-        let mut state = WorkbenchState::new(controller, WindowId::INVALID);
-        state.shell.left.open = true;
-        state.shell.left.active = PanelId::Project;
-
-        // Open Find in Files via Ctrl+Shift+F (left dock must remain on Project).
-        handle_platform_input(
-            &mut state,
-            &PlatformEvent::KeyInput {
-                window: WindowId::INVALID,
-                virtual_key: 0x46,
-                pressed: true,
-                modifiers: 0x0003,
-            },
-        );
-        assert!(state.shell.w6.find_in_files_open);
-        assert!(!state.shell.w6.find_in_files_replace);
-        assert!(state.shell.left.open);
-        assert_eq!(state.shell.left.active, PanelId::Project);
-        assert_eq!(
-            state.shell.w6.search_view.modal.focused_field,
-            SearchModalField::Query
-        );
-
-        // Typing immediately enters the modal query buffer and finds matches.
-        handle_platform_input(
-            &mut state,
-            &PlatformEvent::TextInput {
-                window: WindowId::INVALID,
-                text: "alpha_finder".to_owned(),
-                from_ime: false,
-            },
-        );
-        assert_eq!(state.shell.search_query, "alpha_finder");
-        assert_eq!(state.shell.w6.search_view.modal.query_input.text(), "alpha_finder");
-        wait_for_search(&mut state);
-        assert!(
-            state.controller.borrow().search_hit_count() >= 1,
-            "expected live search match for alpha_finder"
-        );
-
-        // Backspace edits the modal query buffer even with the left Search dock closed.
-        handle_platform_input(
-            &mut state,
-            &PlatformEvent::KeyInput {
-                window: WindowId::INVALID,
-                virtual_key: 0x08,
-                pressed: true,
-                modifiers: 0,
-            },
-        );
-        assert_eq!(state.shell.search_query, "alpha_finde");
-        assert_eq!(state.shell.w6.search_view.modal.query_input.text(), "alpha_finde");
-        wait_for_search(&mut state);
-        assert!(state.controller.borrow().search_hit_count() >= 1);
-
-        // Command::SearchFocusQuery round-trips cleanly without colliding with FocusSearch.
-        let focus_cmd = crate::workbench_app::messages::Command::SearchFocusQuery;
-        assert_eq!(
-            crate::workbench_app::messages::Command::decode(focus_cmd.raw()),
-            WorkbenchMsg::SearchFocusQuery
-        );
-        assert_eq!(state.shell.left.active, PanelId::Project);
-
-        // Pressing Enter opens the matched file at line 1 and closes the modal.
-        handle_platform_input(
-            &mut state,
-            &PlatformEvent::KeyInput {
-                window: WindowId::INVALID,
-                virtual_key: 0x0D,
-                pressed: true,
-                modifiers: 0,
-            },
-        );
-        assert!(!state.shell.w6.find_in_files_open);
-        assert_eq!(state.shell.active_input, ActiveInput::Editor);
-        assert_eq!(state.controller.borrow().active_relative_path(), "alpha.rs");
-        assert_eq!(state.controller.borrow().cursor_line_1based(), 1);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "search_modal_tests.rs"]
+mod tests;
