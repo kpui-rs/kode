@@ -38,6 +38,8 @@ mod tests_w17_zh;
 #[cfg(test)]
 mod tests_w25_parity;
 #[cfg(test)]
+mod tests_w41_light_contrast;
+#[cfg(test)]
 mod tests_wp_g3;
 #[cfg(test)]
 mod tests_wp_h3;

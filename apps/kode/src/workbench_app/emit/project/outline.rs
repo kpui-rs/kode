@@ -362,7 +362,11 @@ fn emit_outline_row(
         writer.icon_source(row.child(5), chevron.source(), context.styles.text.dim);
         writer.end();
     }
-    let kind_fg = symbol_kind_style(context, &symbol.kind);
+    let kind_fg = if symbol.active_cursor {
+        context.styles.text.accent
+    } else {
+        symbol_kind_style(context, &symbol.kind)
+    };
     writer.icon_source(row.child(6), symbol_kind_icon(&symbol.kind).source(), kind_fg);
     writer.text_styled(row.child(1), kind_fg, &kind_label);
     let name_style = if symbol.active_cursor {

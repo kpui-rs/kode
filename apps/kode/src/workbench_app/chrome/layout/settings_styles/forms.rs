@@ -164,6 +164,14 @@ fn register_checkbox(
             .with_paint(PaintStyle::new().with_background(ColorVal::literal(Color::TRANSPARENT)))
             .with_cursor(CursorIcon::Pointer),
     )?;
+    let [cr, cg, cb, _] = colors.card.to_rgba8_premul();
+    let is_dark = u16::from(cr) + u16::from(cg) + u16::from(cb) < 384;
+    // Keep unchecked checkbox borders above 3.0:1 non-text contrast on light modal surfaces.
+    let unchecked_border = if is_dark {
+        colors.input_border
+    } else {
+        kpui::kit::mix(colors.text_muted, colors.input_border, 0.65)
+    };
     let box_off = intern(
         setup,
         StyleEntry::new()
@@ -175,7 +183,7 @@ fn register_checkbox(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(colors.input_bg))
                     .with_foreground(ColorVal::literal(colors.text_body))
-                    .with_border_color(ColorVal::literal(colors.input_border))
+                    .with_border_color(ColorVal::literal(unchecked_border))
                     .with_border_widths(Edges::all(Px(1.0)))
                     .with_corner_radii(Corners::all(Px(3.0))),
             )

@@ -41,7 +41,10 @@ fn build(specs: &[(&str, &str, Option<&str>)]) -> Vec<KeyBinding> {
 /// Canonical default Windows desktop IDE preset (zero hard conflicts).
 #[must_use]
 pub fn intellij_idea_preset() -> Vec<KeyBinding> {
-    build(&[
+    build(DEFAULT_PRESET_SPECS)
+}
+
+const DEFAULT_PRESET_SPECS: &[(&str, &str, Option<&str>)] = &[
         // Navigation
         ("Double Shift", "workbench.searchEverywhere", None),
         ("Ctrl+Shift+N", "workbench.quickOpen", None),
@@ -84,8 +87,11 @@ pub fn intellij_idea_preset() -> Vec<KeyBinding> {
         ("Ctrl+/", "editor.lineComment", Some("editorTextFocus")),
         ("Ctrl+Shift+/", "editor.blockComment", Some("editorTextFocus")),
         ("Ctrl+Alt+L", "editor.formatDocument", Some("editorTextFocus")),
-        ("Ctrl+-", "editor.collapseFold", Some("editorTextFocus")),
-        ("Ctrl+=", "editor.expandFold", Some("editorTextFocus")),
+        ("Shift+Alt+F", "editor.formatDocument", Some("editorTextFocus")),
+        ("Ctrl+Shift+-", "editor.collapseFold", Some("editorTextFocus")),
+        ("Ctrl+Shift+=", "editor.expandFold", Some("editorTextFocus")),
+        ("Ctrl+Shift+[", "editor.foldAll", Some("editorTextFocus")),
+        ("Ctrl+Shift+]", "editor.unfoldAll", Some("editorTextFocus")),
         ("Ctrl+F", "find.open", Some("editorTextFocus")),
         ("Ctrl+R", "find.replace", Some("editorTextFocus")),
         ("F3", "find.next", Some("editorTextFocus || findWidgetVisible")),
@@ -119,10 +125,13 @@ pub fn intellij_idea_preset() -> Vec<KeyBinding> {
         ("F4", "workbench.jumpToSource", None),
         ("Ctrl+Shift+`", "git.openBranchesPopup", Some("isGitRepo")),
         ("Ctrl+Alt+Shift+A", "git.toggleBlame", Some("editorTextFocus && isGitRepo")),
+        // Explorer & Terminal
+        ("Alt+Insert", "file.new", Some("projectFocus")),
+        ("Ctrl+Shift+T", "terminal.new", Some("terminalFocus")),
+        ("Ctrl+Shift+W", "terminal.close", Some("terminalFocus")),
         // Chord binding example for user-extensible 2-step workflow
         ("Ctrl+K Ctrl+S", "settings.openKeymaps", None),
-    ])
-}
+    ];
 
 /// Optional VS Code preset (zero hard conflicts).
 #[must_use]

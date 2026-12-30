@@ -228,3 +228,38 @@ fn fuzzy_scorer_boosts_open_tab_basename_exact_and_word_boundary() {
     assert!(ranked[0].score > ranked[1].score);
     assert!(ranked[1].score > ranked[2].score);
 }
+
+#[test]
+fn default_preset_includes_wave35_to_40_daily_driver_shortcuts_without_conflicts() {
+    let engine = KeymapEngine::default();
+    assert!(engine.detect_conflicts().is_empty());
+
+    let expected = [
+        ("Ctrl+E", &[][..], "workbench.recentFiles"),
+        ("Ctrl+F12", &["editorTextFocus"], "editor.gotoSymbol"),
+        ("F2", &["editorTextFocus"], "lsp.nextDiagnostic"),
+        ("Shift+F2", &["editorTextFocus"], "lsp.prevDiagnostic"),
+        ("Ctrl+Shift+-", &["editorTextFocus"], "editor.collapseFold"),
+        ("Ctrl+Shift+=", &["editorTextFocus"], "editor.expandFold"),
+        ("Ctrl+Shift+[", &["editorTextFocus"], "editor.foldAll"),
+        ("Ctrl+Shift+]", &["editorTextFocus"], "editor.unfoldAll"),
+        ("Ctrl+/", &["editorTextFocus"], "editor.lineComment"),
+        ("Shift+Alt+F", &["editorTextFocus"], "editor.formatDocument"),
+        ("Ctrl+Alt+L", &["editorTextFocus"], "editor.formatDocument"),
+        ("Ctrl+Alt+Shift+A", &["editorTextFocus", "isGitRepo"], "git.toggleBlame"),
+        ("Ctrl+Shift+T", &["terminalFocus"], "terminal.new"),
+        ("Ctrl+Shift+W", &["terminalFocus"], "terminal.close"),
+        ("Alt+Insert", &["projectFocus"], "file.new"),
+        ("F7", &["inDiffView"], "git.nextHunk"),
+        ("Shift+F7", &["inDiffView"], "git.prevHunk"),
+    ];
+    for (spec, flags, action) in expected {
+        let chord = parse_chord(spec).unwrap_or_else(|| panic!("bad chord {spec}"));
+        let ctx = WhenContext::flags(flags);
+        assert_eq!(
+            engine.match_chord_slice(&chord, &ctx),
+            Some(action),
+            "expected {spec} with {flags:?} to resolve to {action}"
+        );
+    }
+}

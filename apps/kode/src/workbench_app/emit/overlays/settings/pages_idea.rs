@@ -316,11 +316,9 @@ fn effective_chord(context: &RenderContext<'_>, command: &str) -> String {
     )
 }
 
-/// Matches the displayed shortcut label, effective chord, or stable command ID.
+/// Matches the displayed shortcut label, effective/normalized chord, or stable command ID.
 fn shortcut_matches(label: &str, chord: &str, command: &str, query: &str) -> bool {
-    label.to_lowercase().contains(query)
-        || chord.to_lowercase().contains(query)
-        || command.contains(query)
+    super::super::keymap_settings::shortcut_query_matches(label, chord, command, query)
 }
 
 /// Shares one crisp checkbox row across non-Plugin boolean controls.
