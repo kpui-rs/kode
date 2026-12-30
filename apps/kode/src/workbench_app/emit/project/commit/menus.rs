@@ -209,7 +209,8 @@ fn emit_file_row_menu(
     writer.container(node, context.styles.shell.controls.menu, |writer| {
         emit_menu_header(writer, context, node.child(1), path, e2.bind(CommitE2Msg::CloseMenu.encode()), &close_lbl);
         emit_menu_row(writer, context, node.child(2), KodeIcon::DiffSideBySide, &diff_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::OpenDiff(path_id).encode()));
-        emit_menu_row(writer, context, node.child(3), KodeIcon::File, &open_lbl, MenuRowTone::Normal, context.routes.open_file.bind(path_id));
+        let open_path_id = super::tree_rows::intern_workspace_open_path(context, path);
+        emit_menu_row(writer, context, node.child(3), KodeIcon::File, &open_lbl, MenuRowTone::Normal, context.routes.open_file.bind(open_path_id));
         emit_menu_row(writer, context, node.child(9), KodeIcon::CopyPath, &copy_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::CopyFilePath(path_id).encode()));
         emit_menu_row(writer, context, node.child(10), KodeIcon::Refresh, &history_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::ShowFileHistory(path_id).encode()));
         emit_menu_sep(writer, context, node.child(4));

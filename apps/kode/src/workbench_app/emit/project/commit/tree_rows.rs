@@ -231,6 +231,32 @@ pub(super) fn emit_folder_row(
     writer.end();
 }
 
+/// Resolves a repository-relative Commit path to a workspace-relative path for `open_file`.
+///
+/// Commit entries store paths relative to the active sub-repo (`beta.rs`), whereas `open_file`
+/// resolves relative to the workspace root (`repo-beta/beta.rs`).
+pub(super) fn workspace_open_path(
+    git_multi: &crate::workbench_app::controller::git_multi_repo::GitMultiRepoUi,
+    repo_rel: &str,
+) -> String {
+    let normalized = repo_rel.replace('\\', "/");
+    git_multi
+        .active_repo()
+        .map(|repo| {
+            crate::workbench_app::controller::git_multi_repo::normalize_repo_prefix(
+                &repo.relative_path,
+            )
+        })
+        .filter(|prefix| !prefix.is_empty())
+        .filter(|prefix| normalized != *prefix && !normalized.starts_with(&format!("{prefix}/")))
+        .map_or_else(|| normalized.clone(), |prefix| format!("{prefix}/{normalized}"))
+}
+
+/// Interns the workspace-relative path backing `context.routes.open_file` actions.
+pub(super) fn intern_workspace_open_path(context: &RenderContext<'_>, repo_rel: &str) -> u64 {
+    context.intern(&workspace_open_path(&context.shell.w6.git_multi, repo_rel))
+}
+
 /// Emits one clean 1:1 file row: `[checkbox] [16x16 file icon] <colored filename>`.
 ///
 /// Right-aligned `M`/`D`/`U` letter badges are intentionally omitted to match the reference panel.
@@ -243,6 +269,7 @@ pub(super) fn emit_file_row(
     indent_px: f32,
 ) {
     let path_id = context.intern(entry.path());
+    let open_path_id = intern_workspace_open_path(context, entry.path());
     let state = entry.stage_state();
     let status = entry_file_status(entry);
     let selected = context.shell.commit_drawers.tree_nav.selected_path() == Some(entry.path());
@@ -257,7 +284,7 @@ pub(super) fn emit_file_row(
     let e2 = &context.routes.commit_e2;
     let wrapped = begin_selectable_row(writer, context, row, selected);
     writer.on_click(e2.bind(CommitE2Msg::OpenDiff(path_id).encode()));
-    writer.on_double_click(context.routes.open_file.bind(path_id));
+    writer.on_double_click(context.routes.open_file.bind(open_path_id));
     writer.on_secondary_click(e2.bind(CommitE2Msg::OpenRowContextMenu(path_id).encode()));
     writer.a11y(SemanticRole::TreeItem, entry.path());
 

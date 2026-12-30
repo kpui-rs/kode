@@ -105,9 +105,9 @@ pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
     let anchored = super::explorer_view::reconcile(state);
     let revealed = reconcile_explorer_reveal(state);
     let wake = state.controller.try_borrow().ok().and_then(|c| c.wake_handle());
-    crate::workbench_app::emit::editor::gutter_diff::ensure_head_blob_requested(state, wake);
+    crate::workbench_app::emit::editor::gutter_diff::ensure_head_blob_requested(state, wake.clone());
     let gutter_changed = crate::workbench_app::emit::editor::gutter_diff::poll_gutter_async(state)
-        | crate::workbench_app::emit::editor::gutter_diff::refresh_active_gutter_if_stale(state);
+        | crate::workbench_app::emit::editor::gutter_diff::refresh_active_gutter_debounced(state, wake);
     let _ = super::explorer_view::reconcile(state);
     changed || intel_changed || revealed || gutter_changed || anchored
 }
