@@ -47,10 +47,38 @@ pub const fn comment_prefix_for(
         | Language::CMake => Some(("# ", "")),
         Language::Sql | Language::Lua => Some(("-- ", "")),
         Language::Ini => Some(("; ", "")),
-        Language::Html | Language::Xml => Some(("<!-- ", " -->")),
+        Language::Html | Language::Xml | Language::Markdown => Some(("<!-- ", " -->")),
         Language::Css => Some(("/* ", " */")),
-        Language::Markdown => None,
     }
+}
+
+/// Returns the `(prefix, suffix)` line-comment delimiters for a file path.
+///
+/// Falls back to case-insensitive extension matching for languages not yet represented in
+/// [`Language`] (such as Haskell `.hs`/`.lhs`) so comment toggling stays language-aware.
+#[must_use]
+pub fn comment_prefix_for_path(path: &str) -> Option<(&'static str, &'static str)> {
+    if let Some(pair) = comment_prefix_for(Language::from_path(path)) {
+        return Some(pair);
+    }
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let ext = name.rsplit_once('.').map(|(_, ext)| ext)?;
+    if ext.eq_ignore_ascii_case("hs") || ext.eq_ignore_ascii_case("lhs") {
+        Some(("-- ", ""))
+    } else {
+        None
+    }
+}
+
+/// Per-line prefix byte edit used to preserve caret and selection offsets across line commands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LinePrefixDelta {
+    /// Byte offset inside the line where the prefix was inserted or removed.
+    pub pos: usize,
+    /// Signed byte length change (`> 0` for insert, `< 0` for removal).
+    pub delta_bytes: isize,
+    /// Whether commenting appended a non-empty suffix at the end of the line.
+    pub appended_suffix: bool,
 }
 
 /// Uniformly comments or uncomments `lines` using `(prefix, suffix)`.
@@ -60,8 +88,21 @@ pub const fn comment_prefix_for(
 /// non-empty lines so blocks stay visually aligned and round-trip cleanly.
 #[must_use]
 pub fn toggle_line_comments(lines: &[&str], prefix: &str, suffix: &str) -> Vec<String> {
+    toggle_line_comments_with_deltas(lines, prefix, suffix).0
+}
+
+/// Same as [`toggle_line_comments`], also returning per-line prefix edit deltas for cursor mapping.
+#[must_use]
+pub fn toggle_line_comments_with_deltas(
+    lines: &[&str],
+    prefix: &str,
+    suffix: &str,
+) -> (Vec<String>, Vec<LinePrefixDelta>) {
     if lines.is_empty() || (prefix.is_empty() && suffix.is_empty()) {
-        return lines.iter().map(|line| (*line).to_owned()).collect();
+        return (
+            lines.iter().map(|line| (*line).to_owned()).collect(),
+            vec![LinePrefixDelta::default(); lines.len()],
+        );
     }
     let mut has_non_empty = false;
     let mut all_commented = true;
@@ -78,37 +119,118 @@ pub fn toggle_line_comments(lines: &[&str], prefix: &str, suffix: &str) -> Vec<S
         min_indent = min_indent.min(indent);
     }
     if !has_non_empty {
-        return lines.iter().map(|line| (*line).to_owned()).collect();
+        return (
+            lines.iter().map(|line| (*line).to_owned()).collect(),
+            vec![LinePrefixDelta::default(); lines.len()],
+        );
     }
-    if all_commented {
-        lines
-            .iter()
-            .map(|line| {
-                if line.trim().is_empty() {
-                    (*line).to_owned()
+    let mut out_lines = Vec::with_capacity(lines.len());
+    let mut deltas = Vec::with_capacity(lines.len());
+    for line in lines {
+        if line.trim().is_empty() {
+            out_lines.push((*line).to_owned());
+            deltas.push(LinePrefixDelta::default());
+        } else if all_commented {
+            let (next, delta) = uncomment_line_with_delta(line, prefix, suffix);
+            out_lines.push(next);
+            deltas.push(delta);
+        } else {
+            let insert_at = super::clamp_char_boundary(line, min_indent);
+            let mut out = String::with_capacity(line.len() + prefix.len() + suffix.len());
+            out.push_str(&line[..insert_at]);
+            out.push_str(prefix);
+            out.push_str(&line[insert_at..]);
+            out.push_str(suffix);
+            out_lines.push(out);
+            deltas.push(LinePrefixDelta {
+                pos: insert_at,
+                delta_bytes: prefix.len() as isize,
+                appended_suffix: !suffix.is_empty(),
+            });
+        }
+    }
+    (out_lines, deltas)
+}
+
+/// Maps block-relative `(anchor, head)` byte offsets across a line-by-line prefix/suffix transform.
+///
+/// Offsets beyond `old_block.len()` (such as a selection ending at column 0 of the following line)
+/// preserve their trailing distance past `new_block.len()`.
+#[must_use]
+pub fn map_block_offsets(
+    old_block: &str,
+    new_block: &str,
+    rel_anchor: usize,
+    rel_head: usize,
+    deltas: &[LinePrefixDelta],
+) -> (usize, usize) {
+    let is_collapsed = rel_anchor == rel_head;
+    let sel_start = rel_anchor.min(rel_head);
+    let pin_start_col0 = !is_collapsed && sel_start == 0;
+    let map_one = |rel: usize, is_sel_start: bool, is_sel_end: bool| -> usize {
+        if rel > old_block.len() {
+            return new_block.len().saturating_add(rel - old_block.len());
+        }
+        let mut old_pos = 0_usize;
+        let mut new_pos = 0_usize;
+        let mut old_iter = old_block.split('\n');
+        let mut new_iter = new_block.split('\n');
+        let mut idx = 0_usize;
+        loop {
+            let (Some(old_raw), Some(new_raw)) = (old_iter.next(), new_iter.next()) else {
+                return new_block.len();
+            };
+            let old_body = old_raw.strip_suffix('\r').unwrap_or(old_raw);
+            let new_body = new_raw.strip_suffix('\r').unwrap_or(new_raw);
+            let old_line_end = old_pos + old_raw.len();
+            if rel <= old_line_end {
+                let col = rel.saturating_sub(old_pos).min(old_body.len());
+                let delta = deltas.get(idx).copied().unwrap_or_default();
+                let pin_col0 = is_sel_start && pin_start_col0 && col == 0;
+                let mapped_col = if is_sel_end
+                    && !is_collapsed
+                    && delta.appended_suffix
+                    && col == old_body.len()
+                {
+                    new_body.len()
                 } else {
-                    uncomment_line(line, prefix, suffix)
-                }
-            })
-            .collect()
+                    map_line_col(col, new_body, delta, pin_col0)
+                };
+                return new_pos + mapped_col;
+            }
+            old_pos = old_line_end + 1;
+            new_pos = new_pos + new_raw.len() + 1;
+            idx += 1;
+        }
+    };
+    let anchor_is_start = rel_anchor <= rel_head;
+    let head_is_start = rel_head < rel_anchor;
+    let new_anchor = map_one(rel_anchor, anchor_is_start, !anchor_is_start);
+    let new_head = map_one(rel_head, head_is_start, !head_is_start);
+    (new_anchor, new_head)
+}
+
+fn map_line_col(col: usize, new_body: &str, delta: LinePrefixDelta, pin_col0: bool) -> usize {
+    let raw = if delta.delta_bytes > 0 {
+        let added = delta.delta_bytes as usize;
+        if col < delta.pos || (col == delta.pos && pin_col0) {
+            col
+        } else {
+            col.saturating_add(added)
+        }
+    } else if delta.delta_bytes < 0 {
+        let removed = delta.delta_bytes.unsigned_abs();
+        if col <= delta.pos {
+            col
+        } else if col <= delta.pos.saturating_add(removed) {
+            delta.pos
+        } else {
+            col.saturating_sub(removed)
+        }
     } else {
-        lines
-            .iter()
-            .map(|line| {
-                if line.trim().is_empty() {
-                    (*line).to_owned()
-                } else {
-                    let insert_at = super::clamp_char_boundary(line, min_indent);
-                    let mut out = String::with_capacity(line.len() + prefix.len() + suffix.len());
-                    out.push_str(&line[..insert_at]);
-                    out.push_str(prefix);
-                    out.push_str(&line[insert_at..]);
-                    out.push_str(suffix);
-                    out
-                }
-            })
-            .collect()
-    }
+        col
+    };
+    super::clamp_char_boundary(new_body, raw)
 }
 
 /// Reports whether a non-empty line already carries the comment prefix (and suffix, if any).
@@ -129,7 +251,7 @@ fn line_is_commented(line: &str, prefix: &str, suffix: &str) -> bool {
 }
 
 /// Removes one comment prefix/suffix pair from a line previously validated by `line_is_commented`.
-fn uncomment_line(line: &str, prefix: &str, suffix: &str) -> String {
+fn uncomment_line_with_delta(line: &str, prefix: &str, suffix: &str) -> (String, LinePrefixDelta) {
     let leading_len = line.len() - line.trim_start().len();
     let leading = &line[..leading_len];
     let body = &line[leading_len..];
@@ -142,6 +264,7 @@ fn uncomment_line(line: &str, prefix: &str, suffix: &str) -> String {
                 .flatten()
         })
         .unwrap_or(body);
+    let removed_prefix = body.len().saturating_sub(after_prefix.len());
     let inner = if suffix.is_empty() {
         after_prefix
     } else {
@@ -160,5 +283,10 @@ fn uncomment_line(line: &str, prefix: &str, suffix: &str) -> String {
     let mut out = String::with_capacity(leading.len() + inner.len());
     out.push_str(leading);
     out.push_str(inner);
-    out
+    let delta = LinePrefixDelta {
+        pos: leading_len,
+        delta_bytes: -(removed_prefix as isize),
+        appended_suffix: false,
+    };
+    (out, delta)
 }

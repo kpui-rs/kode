@@ -232,6 +232,48 @@ fn toggle_line_comment_and_select_next_occurrence_work() {
 }
 
 #[test]
+fn toggle_line_comment_covers_languages_min_indent_selection_and_atomic_undo() {
+    let cases = [
+        ("script.py", "def f():\n    return 1\n", "# def f():\n#     return 1\n"),
+        ("Cargo.toml", "name = \"x\"\nver = \"1\"\n", "# name = \"x\"\n# ver = \"1\"\n"),
+        ("query.sql", "SELECT 1;\nSELECT 2;\n", "-- SELECT 1;\n-- SELECT 2;\n"),
+        ("Main.hs", "main = putStrLn \"hi\"\nfoo = 1\n", "-- main = putStrLn \"hi\"\n-- foo = 1\n"),
+        ("page.html", "<div>\n  <span>hi</span>\n</div>\n", "<!-- <div> -->\n<!--   <span>hi</span> -->\n<!-- </div> -->\n"),
+        ("README.md", "hello\nworld\n", "<!-- hello -->\n<!-- world -->\n"),
+    ];
+    for (file, body, expected) in cases {
+        let ws = TempWorkspace::new(&format!("cmt-{file}"));
+        ws.write(file, body);
+        let mut wb = ws.open_workbench();
+        wb.open_file(file).unwrap_or_else(|e| panic!("open {file}: {e}"));
+        wb.select_byte_range(0, body.len() as u64);
+        assert_eq!(wb.toggle_line_comment_active(), Ok(true), "{file}");
+        assert_eq!(active_text(&wb), expected, "{file}");
+        assert!(wb.active_view_state().selection_range().is_some(), "selection lost on {file}");
+        // One atomic undo restores exact original body and selection.
+        assert_eq!(wb.undo_active(), Ok(true), "undo {file}");
+        assert_eq!(active_text(&wb), body, "undo text {file}");
+        assert_eq!(wb.active_view_state().selection_range(), Some((0, body.len() as u64)), "undo sel {file}");
+        // Re-comment then uncomment round-trips cleanly.
+        assert_eq!(wb.toggle_line_comment_active(), Ok(true), "recomment {file}");
+        assert_eq!(wb.toggle_line_comment_active(), Ok(true), "uncomment {file}");
+        assert_eq!(active_text(&wb), body, "round-trip {file}");
+    }
+
+    // Mixed commented/uncommented block comments all lines at min indent, skipping blank lines.
+    let ws = TempWorkspace::new("cmt-mixed");
+    let mixed = "    let a = 1;\n\n  // already\n";
+    ws.write("mixed.rs", mixed);
+    let mut wb = ws.open_workbench();
+    wb.open_file("mixed.rs").unwrap_or_else(|e| panic!("open: {e}"));
+    wb.select_byte_range(0, mixed.len() as u64);
+    assert_eq!(wb.toggle_line_comment_active(), Ok(true));
+    assert_eq!(active_text(&wb), "  //   let a = 1;\n\n  // // already\n");
+    assert_eq!(wb.toggle_line_comment_active(), Ok(true));
+    assert_eq!(active_text(&wb), mixed);
+}
+
+#[test]
 fn line_scroll_byte_offset_handles_zwj_emoji_combining_and_tabs_past_4x_col() {
     let ws = TempWorkspace::new("scroll-grapheme");
     let line = "a👨‍👩‍👧‍👦e\u{0301}中\tb";

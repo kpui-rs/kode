@@ -9,7 +9,7 @@ use kode_buffer::{ByteOffset, DocumentRevision, Edit, EditTransaction, LineEndin
 
 use super::{AtomicTextEdit, CursorId, CursorRange, MultiCursorEditOutcome, SelectionSet};
 use crate::Language;
-use crate::editing_helpers::comment_prefix_for;
+use crate::editing_helpers::{comment_prefix_for, map_block_offsets};
 use planners::{
     clamp_char_boundary, indent_block, lines_byte_span, merge_line_groups, outdent_block,
     plan_backspace_unit, plan_delete_unit, plan_enter_unit, plan_insert_unit, plan_single_tab_unit,
@@ -45,6 +45,11 @@ pub enum MultiCursorCommand {
     OutdentTab,
     /// Toggle language-aware line comments per merged line group.
     ToggleLineComment,
+    /// Toggle line comments using explicit `(prefix, suffix)` delimiters per merged line group.
+    ToggleLineCommentWith {
+        prefix: &'static str,
+        suffix: &'static str,
+    },
     /// Paste clipboard text, distributing one line per cursor when line count matches cursor count.
     Paste(String),
 }
@@ -133,7 +138,9 @@ impl MultiCursorEditOutcome {
 #[must_use]
 pub fn scope_of(command: &MultiCursorCommand, text: &str, selections: &[CursorRange]) -> EditScope {
     match command {
-        MultiCursorCommand::OutdentTab | MultiCursorCommand::ToggleLineComment => EditScope::Lines,
+        MultiCursorCommand::OutdentTab
+        | MultiCursorCommand::ToggleLineComment
+        | MultiCursorCommand::ToggleLineCommentWith { .. } => EditScope::Lines,
         MultiCursorCommand::IndentTab => {
             let any_multiline_or_nonempty = selections.iter().any(|sel| {
                 !sel.is_empty()
@@ -240,29 +247,45 @@ impl SelectionSet {
     ) -> Vec<PlannedUnit> {
         let groups = merge_line_groups(text, &self.selections, self.primary_idx);
         let mut units = Vec::with_capacity(groups.len());
-        for (first_line, last_line, group_primary_id, is_primary) in groups {
+        for (first_line, last_line, group_primary_id, is_primary, group_anchor, group_head) in groups
+        {
             let (block_start, block_end) = lines_byte_span(text, first_line, last_line);
             let block = &text[block_start..block_end];
-            let replacement = match command {
-                MultiCursorCommand::IndentTab => indent_block(block, options),
-                MultiCursorCommand::OutdentTab => outdent_block(block, options),
+            let rel_anchor = group_anchor.saturating_sub(block_start);
+            let rel_head = group_head.saturating_sub(block_start);
+            let transformed = match command {
+                MultiCursorCommand::IndentTab => Some(indent_block(block, options)),
+                MultiCursorCommand::OutdentTab => Some(outdent_block(block, options)),
                 MultiCursorCommand::ToggleLineComment => {
-                    let Some((prefix, suffix)) = comment_prefix_for(options.language) else {
-                        continue;
-                    };
-                    toggle_comment_block(block, prefix, suffix)
+                    comment_prefix_for(options.language)
+                        .map(|(prefix, suffix)| toggle_comment_block(block, prefix, suffix))
+                }
+                MultiCursorCommand::ToggleLineCommentWith { prefix, suffix } => {
+                    Some(toggle_comment_block(block, prefix, suffix))
                 }
                 _ => continue,
             };
-            if replacement == block {
+            let Some((replacement, deltas)) = transformed else {
+                units.push(PlannedUnit {
+                    start: block_start,
+                    end: block_end,
+                    replacement: block.to_owned(),
+                    result_cursor: (rel_anchor, rel_head),
+                    primary_id: group_primary_id,
+                    is_primary,
+                });
                 continue;
-            }
-            let len = replacement.len();
+            };
+            let result_cursor = if replacement == block {
+                (rel_anchor, rel_head)
+            } else {
+                map_block_offsets(block, &replacement, rel_anchor, rel_head, &deltas)
+            };
             units.push(PlannedUnit {
                 start: block_start,
                 end: block_end,
                 replacement,
-                result_cursor: (0, len),
+                result_cursor,
                 primary_id: group_primary_id,
                 is_primary,
             });
@@ -316,7 +339,8 @@ impl SelectionSet {
         let mut new_text = text.to_owned();
         let mut edits = Vec::with_capacity(merged.len());
         for unit in merged.iter().rev() {
-            if unit.start != unit.end || !unit.replacement.is_empty() {
+            let unchanged = text.get(unit.start..unit.end) == Some(unit.replacement.as_str());
+            if !unchanged && (unit.start != unit.end || !unit.replacement.is_empty()) {
                 new_text.replace_range(unit.start..unit.end, &unit.replacement);
                 edits.push(AtomicTextEdit {
                     start: unit.start,

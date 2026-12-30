@@ -7,8 +7,8 @@ use kode_buffer::LineEnding;
 
 use super::{CursorId, CursorRange, MultiCursorEditOptions, PlannedUnit};
 use crate::editing_helpers::{
-    AutoPairDecision, inside_empty_pair, newline_between_brackets, plan_pair_insert,
-    toggle_line_comments,
+    AutoPairDecision, LinePrefixDelta, inside_empty_pair, newline_between_brackets,
+    plan_pair_insert, toggle_line_comments_with_deltas,
 };
 
 pub(super) fn plan_insert_unit(
@@ -264,8 +264,8 @@ pub(super) fn merge_line_groups(
     text: &str,
     selections: &[CursorRange],
     primary_idx: usize,
-) -> Vec<(usize, usize, CursorId, bool)> {
-    let mut groups: Vec<(usize, usize, CursorId, bool)> = Vec::new();
+) -> Vec<(usize, usize, CursorId, bool, usize, usize)> {
+    let mut groups: Vec<(usize, usize, CursorId, bool, usize, usize)> = Vec::new();
     for (idx, sel) in selections.iter().enumerate() {
         let first = line_index_of(text, sel.start());
         let mut last = line_index_of(text, sel.end());
@@ -280,10 +280,12 @@ pub(super) fn merge_line_groups(
             if is_primary {
                 prev.2 = sel.id;
                 prev.3 = true;
+                prev.4 = sel.anchor;
+                prev.5 = sel.head;
             }
             continue;
         }
-        groups.push((first, last, sel.id, is_primary));
+        groups.push((first, last, sel.id, is_primary, sel.anchor, sel.head));
     }
     groups
 }
@@ -314,13 +316,17 @@ pub(super) fn lines_byte_span(text: &str, first_line: usize, last_line: usize) -
     (start.min(text.len()), end.min(text.len()))
 }
 
-pub(super) fn indent_block(block: &str, options: &MultiCursorEditOptions) -> String {
+pub(super) fn indent_block(
+    block: &str,
+    options: &MultiCursorEditOptions,
+) -> (String, Vec<LinePrefixDelta>) {
     let unit = if options.use_tabs {
         "\t".to_owned()
     } else {
         " ".repeat(options.tab_width.max(1))
     };
     let mut out = String::with_capacity(block.len() + unit.len() * 2);
+    let mut deltas = Vec::new();
     for (idx, part) in block.split('\n').enumerate() {
         if idx > 0 {
             out.push('\n');
@@ -328,40 +334,60 @@ pub(super) fn indent_block(block: &str, options: &MultiCursorEditOptions) -> Str
         let (body, cr) = part.strip_suffix('\r').map_or((part, ""), |b| (b, "\r"));
         if !body.trim().is_empty() {
             out.push_str(&unit);
+            deltas.push(LinePrefixDelta {
+                pos: 0,
+                delta_bytes: unit.len() as isize,
+                appended_suffix: false,
+            });
+        } else {
+            deltas.push(LinePrefixDelta::default());
         }
         out.push_str(body);
         out.push_str(cr);
     }
-    out
+    (out, deltas)
 }
 
-pub(super) fn outdent_block(block: &str, options: &MultiCursorEditOptions) -> String {
+pub(super) fn outdent_block(
+    block: &str,
+    options: &MultiCursorEditOptions,
+) -> (String, Vec<LinePrefixDelta>) {
     let width = options.tab_width.max(1);
     let mut out = String::with_capacity(block.len());
+    let mut deltas = Vec::new();
     for (idx, part) in block.split('\n').enumerate() {
         if idx > 0 {
             out.push('\n');
         }
         let (body, cr) = part.strip_suffix('\r').map_or((part, ""), |b| (b, "\r"));
-        let stripped = if let Some(rest) = body.strip_prefix('\t') {
-            rest
+        let (stripped, removed) = if let Some(rest) = body.strip_prefix('\t') {
+            (rest, 1_usize)
         } else {
             let spaces = body.bytes().take(width).take_while(|&b| b == b' ').count();
-            &body[spaces..]
+            (&body[spaces..], spaces)
         };
+        deltas.push(LinePrefixDelta {
+            pos: 0,
+            delta_bytes: -(removed as isize),
+            appended_suffix: false,
+        });
         out.push_str(stripped);
         out.push_str(cr);
     }
-    out
+    (out, deltas)
 }
 
-pub(super) fn toggle_comment_block(block: &str, prefix: &str, suffix: &str) -> String {
+pub(super) fn toggle_comment_block(
+    block: &str,
+    prefix: &str,
+    suffix: &str,
+) -> (String, Vec<LinePrefixDelta>) {
     let cr_flags: Vec<bool> = block.split('\n').map(|l| l.ends_with('\r')).collect();
     let stripped: Vec<&str> = block
         .split('\n')
         .map(|l| l.strip_suffix('\r').unwrap_or(l))
         .collect();
-    let toggled = toggle_line_comments(&stripped, prefix, suffix);
+    let (toggled, deltas) = toggle_line_comments_with_deltas(&stripped, prefix, suffix);
     let mut out = String::with_capacity(block.len() + 16);
     for (idx, (line, has_cr)) in toggled.into_iter().zip(cr_flags).enumerate() {
         if idx > 0 {
@@ -372,7 +398,7 @@ pub(super) fn toggle_comment_block(block: &str, prefix: &str, suffix: &str) -> S
             out.push('\r');
         }
     }
-    out
+    (out, deltas)
 }
 
 fn line_index_of(text: &str, offset: usize) -> usize {

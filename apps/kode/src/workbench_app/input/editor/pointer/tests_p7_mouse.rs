@@ -131,6 +131,32 @@ fn alt_click_toggles_multi_cursors_and_respects_primary() {
     );
     assert!(state.shell.w6.editor_extra_carets.is_empty());
     assert_eq!(state.shell.w6.multi_cursor_count, 1);
+
+    // Ctrl+Alt+Click must not add a secondary caret.
+    let ctrl_alt = PointerModKeys { shift: false, ctrl: true, alt: true };
+    assert!(try_p7_primary_down(&mut state, &mut ptr, 1300, Point::new(Px(10.0), Px(30.0)), ctrl_alt, target).is_none());
+    assert_eq!(state.shell.w6.multi_cursor_count, 1);
+
+    // Alt+Click adds caret on line 2, typing inserts at both carets simultaneously, Escape collapses,
+    // and a subsequent Alt+Click on line 3 does not resurrect the collapsed line 2 caret.
+    let _ = try_p7_primary_down(&mut state, &mut ptr, 1400, Point::new(Px(10.0), Px(30.0)), alt, target);
+    let _ = try_p7_pointer_up(&mut state, &mut ptr, false);
+    assert_eq!(state.shell.w6.multi_cursor_count, 2);
+    let _ = crate::workbench_app::input::routing::handle_platform_input(
+        &mut state,
+        &kpui::platform::PlatformEvent::TextInput { window: WindowId::INVALID, text: "!".to_owned(), from_ime: false },
+    );
+    assert_eq!(state.controller.borrow().active_buffer_text().unwrap_or_default(), "!alpha\n!beta\ngamma\n");
+    let _ = crate::workbench_app::input::routing::handle_platform_input(
+        &mut state,
+        &kpui::platform::PlatformEvent::KeyInput { window: WindowId::INVALID, virtual_key: 0x1B, pressed: true, modifiers: 0 },
+    );
+    assert_eq!(state.shell.w6.multi_cursor_count, 1);
+    assert!(state.shell.w6.editor_extra_carets.is_empty());
+    let line3 = EditorPointerTarget::CodeLine { line_number: 3, byte_in_line: Some(0), rel_x_px: None, seg_idx: 0 };
+    let _ = try_p7_primary_down(&mut state, &mut ptr, 1600, Point::new(Px(10.0), Px(50.0)), alt, line3);
+    assert_eq!(state.shell.w6.multi_cursor_count, 2);
+    assert_eq!(state.shell.w6.editor_extra_carets, vec![13]);
     let _ = fs::remove_dir_all(&dir);
 }
 
