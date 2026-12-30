@@ -118,13 +118,17 @@ fn idea_tabbar_is_flat_36px_with_3px_accent_indicator_and_zero_back_forward_clut
             .any(|s| s.key == tabbar.child(20) || s.key == tabbar.child(21)),
         "no Back/Forward arrows or divider clutter in tab strip"
     );
-    let accent = colors.accent.0;
+    let accent = colors.accent_fill.0;
     let indicator = session.runtime.frame_plan().quads().iter().find(|q| {
         q.bg_color_a == accent && (q.bounds[3] - TAB_ACTIVE_INDICATOR_HEIGHT_PX).abs() < 0.01
     });
     assert!(
         indicator.is_some(),
-        "expected 3px #3574F0-family accent bar along active tab bottom"
+        "expected 3px accent_fill bar along active tab bottom"
+    );
+    assert!(
+        !slots.iter().any(|s| s.key == tabbar.child(2).child(4)),
+        "editor tab bar must omit the stray + (New Tab) button"
     );
     let _ = fs::remove_dir_all(&dir);
 }

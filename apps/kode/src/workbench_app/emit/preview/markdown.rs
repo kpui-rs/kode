@@ -1,8 +1,8 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Rich GFM Markdown preview emitter with a single clean header, genuine pixel-offset scrolling
-//! via clipped `LocalOffset`, reserved scrollbar gutter, and docked/floating TOC rail.
+//! Rich GFM Markdown preview emitter sitting flush under the editor tab bar with genuine
+//! pixel-offset scrolling via clipped `LocalOffset`, reserved scrollbar gutter, and TOC rail.
 
 mod blocks;
 mod inline_emit;
@@ -20,7 +20,6 @@ use self::blocks::{
     emit_mermaid_card,
 };
 use self::inline_emit::emit_rich_inline;
-use crate::icons::KodeIcon;
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::emit::scrollbar::{
     SCROLLBAR_THUMB_INSET_PX, SCROLLBAR_TRACK_WIDTH_PX, compute_thumb,
@@ -52,7 +51,11 @@ pub(crate) struct MarkdownEmitProps<'a> {
     pub(crate) local_svgs: &'a BTreeMap<String, SvgValidation>,
 }
 
-/// Emits the single-header Markdown viewer with clipped pixel scrolling and collapsible TOC rail.
+/// Emits the flush Markdown viewer with clipped pixel scrolling and collapsible TOC rail.
+///
+/// The redundant top `Markdown Preview | TOC` sub-bar is omitted so rendered content sits
+/// completely flush at the top of the editor pane. The TOC rail remains toggleable via
+/// `PreviewAction` / Outline commands.
 pub(crate) fn emit_markdown(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -61,7 +64,7 @@ pub(crate) fn emit_markdown(
 ) {
     let ps = &context.styles.shell.preview;
     let pane_w = preview_pane_width(context);
-    let view_h = (context.viewport.height.0 - 130.0).max(120.0);
+    let view_h = (context.viewport.height.0 - 100.0).max(120.0);
     let show_toc = props.toc_expanded && !props.toc.is_empty();
     let dock_toc = show_toc && props.toc_pinned && pane_w >= DOCKED_TOC_MIN_PANE_W;
     let stream_w = if dock_toc {
@@ -76,7 +79,6 @@ pub(crate) fn emit_markdown(
     };
 
     writer.container(node, ps.surface, |writer| {
-        emit_single_header(writer, context, node.child(1), props, pane_w);
         let body_row = node.child(4);
         writer.container(body_row, ps.body_row, |writer| {
             let viewport_node = node.child(2);
@@ -111,39 +113,6 @@ pub(crate) fn emit_markdown(
             } else if show_toc {
                 let (float_w, float_x) = toc::floating_toc_width_and_x(pane_w);
                 toc::emit_toc_rail(writer, context, node.child(3), props.toc, props.active_toc, Some((float_x, float_w)), view_h);
-            }
-        });
-    });
-}
-
-fn emit_single_header(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    props: &MarkdownEmitProps<'_>,
-    pane_w: f32,
-) {
-    let ps = &context.styles.shell.preview;
-    writer.container(node, ps.header, |writer| {
-        writer.container(node.child(1), context.styles.shell.frame.topbar_group, |writer| {
-            writer.icon_source(node.child(2), KodeIcon::Preview.source(), context.styles.text.muted);
-            writer.text_styled(node.child(3), context.styles.text.title, context.view.preview_label);
-        });
-        writer.container(node.child(4), ps.header_actions, |writer| {
-            let toc_style = if props.toc_expanded { ps.header_chip_active } else { ps.header_chip };
-            writer.begin_container(node.child(4).child(1), toc_style);
-            writer.a11y(SemanticRole::Button, "TOC");
-            writer.on_click(context.routes.preview_action.bind(preview_actions::encode_toggle_toc()));
-            writer.text_styled(node.child(4).child(1).child(1), context.styles.text.inherit_sm, "TOC");
-            writer.end();
-
-            if props.toc_expanded && pane_w >= DOCKED_TOC_MIN_PANE_W {
-                let pin_style = if props.toc_pinned { ps.header_chip_active } else { ps.header_chip };
-                writer.begin_container(node.child(4).child(2), pin_style);
-                writer.a11y(SemanticRole::Button, "Pin TOC");
-                writer.on_click(context.routes.preview_action.bind(preview_actions::encode_pin_toc()));
-                writer.text_styled(node.child(4).child(2).child(1), context.styles.text.inherit_sm, "Pin");
-                writer.end();
             }
         });
     });

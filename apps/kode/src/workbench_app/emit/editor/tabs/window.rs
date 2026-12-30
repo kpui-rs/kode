@@ -78,7 +78,7 @@ pub(super) fn hidden_tab_count(context: &RenderContext<'_>) -> usize {
 /// Computes the single authoritative tab-rail window using a clean 2-pass check.
 ///
 /// Pass 1 tests all tabs against the full rail width without reserving `[v]`. Only when
-/// tabs genuinely overflow does Pass 2 reserve `[v]` and fill tightly up to `[v] [+] [split]`.
+/// tabs genuinely overflow does Pass 2 reserve `[v]` and fill tightly up to `[v] [split]`.
 pub(super) fn rail_window(context: &RenderContext<'_>) -> RailWindow {
     let tab_ui = &context.shell.w6.tabs_ui;
     let ordered = ordered_tabs(&context.view.tabs, &tab_ui.tab_order_override);
@@ -118,7 +118,7 @@ enum OverflowBtnSlot {
 ///
 /// Reads the responsive side-dock widths the shell actually lays out (via `W10` prefs),
 /// subtracts the two activity stripes and splitter handles, then removes the tabbar's
-/// `2 * 4px` horizontal padding and the trailing `[+] [split]` (+ optional Markdown) cluster.
+/// `2 * 4px` horizontal padding and the trailing `[split]` (+ optional Markdown) cluster.
 pub(super) fn tab_rail_budget_px(context: &RenderContext<'_>) -> f32 {
     tab_rail_budget_for_overflow(context, OverflowBtnSlot::Hidden)
 }
@@ -216,12 +216,12 @@ fn dock_block_px(width: f32, visible: bool) -> f32 {
     }
 }
 
-/// Computes the trailing `[+] [split]` (plus `[v]` when overflowing and optional Markdown track).
+/// Computes the trailing `[split]` (plus `[v]` when overflowing and optional Markdown track).
 fn tab_actions_width_px(has_md: bool, overflow_slot: OverflowBtnSlot) -> f32 {
     let sp = tokens::spacing();
     let btn_count = match overflow_slot {
-        OverflowBtnSlot::Reserved => 3.0_f32,
-        OverflowBtnSlot::Hidden => 2.0_f32,
+        OverflowBtnSlot::Reserved => 2.0_f32,
+        OverflowBtnSlot::Hidden => 1.0_f32,
     };
     let mut width = 24.0 * btn_count;
     let mut count = btn_count;
@@ -235,18 +235,13 @@ fn tab_actions_width_px(has_md: bool, overflow_slot: OverflowBtnSlot) -> f32 {
 
 /// Computes trailing chrome width reserved inside a split-pane tab bar.
 ///
-/// Accounts for `tabbar` padding (`2 * 4px`), `tab_actions` left padding (`4px`), `26px`
-/// `controls.icon_button` entries separated by `2px` gaps, and a small rounding cushion.
+/// Accounts for `tabbar` padding (`2 * 4px`), optional secondary `tab_actions` left padding
+/// (`4px`) plus the `26px` `controls.icon_button` split control, and a rounding cushion.
 pub(crate) fn split_tab_actions_width_px(is_secondary: bool) -> f32 {
     let sp = tokens::spacing();
     let tabbar_pad = 2.0 * sp.s4().0;
-    let actions_pad = sp.s4().0;
-    let buttons = if is_secondary {
-        26.0 * 2.0 + TIGHT_GAP.0
-    } else {
-        26.0
-    };
-    tabbar_pad + actions_pad + buttons + TAB_WIDTH_SAFETY_PX
+    let trailing = if is_secondary { sp.s4().0 + 26.0 } else { 0.0 };
+    tabbar_pad + trailing + TAB_WIDTH_SAFETY_PX
 }
 
 /// Returns the reserved width of the split-pane `+N` overflow badge pill (`controls.button`).

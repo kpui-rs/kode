@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Editor `36px` flat IDEA tab bar with `3px` active accent indicator, edge fades, and MRU styles.
+//! Editor `36px` flat tab bar with `3px` active accent indicator, edge fades, and MRU styles.
 
 mod controls;
 
@@ -61,7 +61,7 @@ pub(super) fn with_alpha_factor(color: Color, factor: f32) -> Color {
     kpui::kit::with_alpha(color, scaled_alpha)
 }
 
-/// Registers the `36px` flat IDEA tab bar, `80..200px` tabs, `24px` edge fades, and MRU overlay.
+/// Registers the `36px` flat tab bar, `80..200px` tabs, `24px` edge fades, and MRU overlay.
 pub(super) fn register_tabs(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -69,7 +69,7 @@ pub(super) fn register_tabs(
     let tab_bounds = ConstraintBounds::new()
         .with_min_width(Px(TAB_MIN_WIDTH_PX))
         .with_max_width(Px(TAB_MAX_WIDTH_PX));
-    let tab_accent_dim = with_alpha_factor(colors.accent, 0.5);
+    let tab_accent_dim = with_alpha_factor(colors.accent_fill, 0.5);
     let tab_fill_focused = colors.card;
     let (tabbar, tabs_scroll, tab, tab_active, tab_active_inactive) =
         register_tab_shell(setup, colors, tab_bounds, tab_fill_focused)?;
@@ -251,10 +251,10 @@ fn register_tab_items(
     let sp = tokens::spacing();
     let rad = tokens::radii();
     let fs = tokens::font_scale();
-    // IDEA active tab indicator: 2px solid accent bar directly along the 36px tab bottom.
+    // Active tab indicator: 3px solid accent_fill bar directly along the 36px tab bottom.
     let underline_layout = column(
         grow(),
-        fixed(tokens::TAB_UNDERLINE),
+        fixed(tokens::DOCK_TAB_UNDERLINE),
         no_padding(),
         AlignItems::Stretch,
     );
@@ -262,8 +262,8 @@ fn register_tab_items(
         container(
             setup,
             underline_layout,
-            colors.accent,
-            colors.accent,
+            colors.accent_fill,
+            colors.accent_fill,
             fs.sm(),
         )?,
         container(
@@ -286,7 +286,7 @@ fn register_tab_items(
                 .with_layout(
                     row(
                         grow_min_zero(),
-                        fixed(TAB_HEIGHT - tokens::TAB_UNDERLINE),
+                        fixed(TAB_HEIGHT - tokens::DOCK_TAB_UNDERLINE),
                         Edges::new(Px(0.0), PANEL_INSET, Px(0.0), PANEL_INSET),
                         AlignItems::Center,
                     )
