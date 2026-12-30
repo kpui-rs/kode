@@ -135,6 +135,13 @@ fn handle_w8_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
     if state.shell.w6.explorer_trash_confirm.is_some() {
         return Some(handle_trash_key(state, virtual_key));
     }
+    if state.shell.w6.recent_files.open {
+        return Some(super::recent_files::handle_recent_files_key(
+            state,
+            virtual_key,
+            modifiers,
+        ));
+    }
     if state.shell.w6.quick_open.open {
         return match handle_quick_open_key(&mut state.shell.w6.quick_open, virtual_key, modifiers) {
             QuickOpenInputOutcome::Ignored => None,
@@ -158,7 +165,11 @@ fn handle_w8_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
             0x50 => Some('p'),
             _ => None,
         };
-        open_quick_open(state, mode);
+        if mode == crate::workbench_app::quick_open::QuickOpenMode::RecentFiles {
+            super::recent_files::open_recent_files(state);
+        } else {
+            open_quick_open(state, mode);
+        }
         return Some(true);
     }
     if state.shell.w6.find_in_files_open
@@ -371,6 +382,9 @@ pub(super) fn handle_w8_text(state: &mut WorkbenchState, text: &str) -> Option<b
             draft.push_str(&filtered);
         }
         return Some(true);
+    }
+    if state.shell.w6.recent_files.open {
+        return Some(super::recent_files::handle_recent_files_text(state, text));
     }
     if state.shell.w6.quick_open.open {
         if let Some(suppressed) = state.shell.suppress_ctrl_char.take()

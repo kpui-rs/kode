@@ -59,6 +59,7 @@ pub(super) fn dispatch_wheel(
         }
         TopmostOverlay::Settings => scroll_settings(state, step),
         TopmostOverlay::QuickOpen => scroll_quick_open(state, step),
+        TopmostOverlay::RecentFiles => state.shell.w6.recent_files.scroll_files(step),
         TopmostOverlay::FindInFiles => scroll_find_in_files(state, step),
         TopmostOverlay::FloatingPicker => scroll_floating_picker(state, step),
         TopmostOverlay::BranchPopup => scroll_branch_popup(state, step),

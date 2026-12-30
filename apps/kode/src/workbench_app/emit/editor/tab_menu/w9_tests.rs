@@ -12,8 +12,11 @@ use kpui::platform::{MockPlatformHost, PlatformCommand, PlatformHost, WindowConf
 use kpui::prelude::{NodeKey, Px, SemanticRole, Size, WindowId};
 
 use super::{
-    DIFF_TAB_MENU_VIEW_RAW, TAB_MENU_CARD_KEY, TabContextMenuAction, TabContextMenuState,
+    DIFF_TAB_MENU_VIEW_RAW, TAB_MENU_CARD_KEY, TAB_MENU_HEIGHT_PX, TAB_MENU_WIDTH_PX,
+    TabContextMenuAction, TabContextMenuState, clamp_menu_origin,
 };
+use crate::workbench_app::controller::split_groups::EditorGroupId;
+use kode_core::services::ViewId;
 use crate::fixture::create_workbench_runtime_with_settings;
 use crate::workbench_app::WorkbenchSettings;
 use crate::workbench_app::messages::WorkbenchMsg;
@@ -174,7 +177,7 @@ fn assert_secondary_binding(
 
 fn assert_regular_tab_menu(session: &mut crate::fixture::WorkbenchSession<TabTestHost>, view_a: u64) {
     assert_secondary_binding(session, NodeKey::from_str("kode/editor/tabbar").child(1).child(view_a), "regular tab");
-    session.dispatch_message(WorkbenchMsg::OpenTabMenu(kode_core::services::ViewId::new(view_a))).unwrap_or_else(|e| panic!("{e}"));
+    session.dispatch_message(WorkbenchMsg::OpenTabMenu(ViewId::new(view_a))).unwrap_or_else(|e| panic!("{e}"));
     session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
     let overlay_slots = session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[]);
     let (card_idx, _) = overlay_slots
@@ -200,17 +203,17 @@ fn assert_regular_tab_menu(session: &mut crate::fixture::WorkbenchSession<TabTes
         assert!(roles.iter().any(|r| r == required), "missing MenuItem {required:?} in {roles:?}");
     }
     let mut direct_state = crate::workbench_app::messages::WorkbenchState::new(std::rc::Rc::clone(&session.controller), WindowId::INVALID);
-    direct_state.shell.w6.tab_menu.open_at(kode_core::services::ViewId::new(view_a), crate::workbench_app::controller::split_groups::EditorGroupId::Primary, "a.rs", Some((180.0, 60.0)));
+    direct_state.shell.w6.tab_menu.open_at(ViewId::new(view_a), EditorGroupId::Primary, "a.rs", Some((180.0, 60.0)));
     crate::workbench_app::messages::search_quick_open::reduce_tab_context_action(&mut direct_state, TabContextMenuAction::CopyPath).unwrap_or_else(|e| panic!("{e}"));
     assert!(direct_state.pending_commands.iter().any(|cmd| matches!(cmd, PlatformCommand::SetClipboardText { text } if text.ends_with("a.rs") && !text.starts_with(r"\\?\") && !text.starts_with("//?/"))));
     direct_state.pending_commands.clear();
-    direct_state.shell.w6.tab_menu.open_at(kode_core::services::ViewId::new(view_a), crate::workbench_app::controller::split_groups::EditorGroupId::Primary, r"\\?\C:\foo\bar.rs", Some((180.0, 60.0)));
+    direct_state.shell.w6.tab_menu.open_at(ViewId::new(view_a), EditorGroupId::Primary, r"\\?\C:\foo\bar.rs", Some((180.0, 60.0)));
     crate::workbench_app::messages::search_quick_open::reduce_tab_context_action(&mut direct_state, TabContextMenuAction::CopyPath).unwrap_or_else(|e| panic!("{e}"));
     assert!(direct_state.pending_commands.iter().any(|cmd| matches!(cmd, PlatformCommand::SetClipboardText { text } if text == r"C:\foo\bar.rs")));
     direct_state.pending_commands.clear();
     let ws_root = session.controller.borrow().workspace_root_str();
     let abs_a = format!(r"{ws_root}\a.rs");
-    direct_state.shell.w6.tab_menu.open_at(kode_core::services::ViewId::new(view_a), crate::workbench_app::controller::split_groups::EditorGroupId::Primary, &abs_a, Some((180.0, 60.0)));
+    direct_state.shell.w6.tab_menu.open_at(ViewId::new(view_a), EditorGroupId::Primary, &abs_a, Some((180.0, 60.0)));
     crate::workbench_app::messages::search_quick_open::reduce_tab_context_action(&mut direct_state, TabContextMenuAction::CopyRelativePath).unwrap_or_else(|e| panic!("{e}"));
     assert!(direct_state.pending_commands.iter().any(|cmd| matches!(cmd, PlatformCommand::SetClipboardText { text } if text == "a.rs")));
     session.dispatch_message(WorkbenchMsg::CloseOverlays).unwrap_or_else(|e| panic!("{e}"));
@@ -221,7 +224,7 @@ fn assert_diff_tab_menu(session: &mut crate::fixture::WorkbenchSession<TabTestHo
     session.controller.borrow_mut().sync_diff_active();
     session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
     assert_secondary_binding(session, NodeKey::from_str("kode/editor/tabbar").child(1).child(998_000), "Diff tab");
-    session.dispatch_message(WorkbenchMsg::OpenTabMenu(kode_core::services::ViewId::new(DIFF_TAB_MENU_VIEW_RAW))).unwrap_or_else(|e| panic!("{e}"));
+    session.dispatch_message(WorkbenchMsg::OpenTabMenu(ViewId::new(DIFF_TAB_MENU_VIEW_RAW))).unwrap_or_else(|e| panic!("{e}"));
     assert!(session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.w6.tab_menu.is_diff);
     session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
     let diff_overlay = session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[]);
@@ -239,4 +242,224 @@ fn assert_diff_tab_menu(session: &mut crate::fixture::WorkbenchSession<TabTestHo
     session.dispatch_message(WorkbenchMsg::TabContextAction(TabContextMenuAction::Close.raw())).unwrap_or_else(|e| panic!("{e}"));
     assert!(!session.controller.borrow().git_log().is_diff_active());
     assert_eq!(session.controller.borrow().live_tab_view_ids().len(), tabs_before_diff_close);
+}
+
+#[test]
+fn menu_actions_round_trip_and_expose_shortcuts() {
+    assert_eq!(TabContextMenuAction::Close.shortcut(), "Ctrl+F4");
+    assert_eq!(TabContextMenuAction::Rename.shortcut(), "Shift+F6");
+    for action in TabContextMenuAction::ALL {
+        assert_eq!(TabContextMenuAction::from_raw(action.raw()), Some(action));
+    }
+    assert_eq!(TabContextMenuAction::from_raw(99), None);
+}
+
+#[test]
+fn state_open_close_and_path_enablement() {
+    let mut state = TabContextMenuState::closed();
+    assert!(!state.is_open());
+    state.open_at(
+        ViewId::new(7),
+        EditorGroupId::Secondary,
+        "src/main.rs",
+        Some((120.0, 48.0)),
+    );
+    assert!(state.is_open());
+    assert!(TabContextMenuAction::CopyPath.is_enabled(&state));
+    assert!(TabContextMenuAction::CopyRelativePath.is_enabled(&state));
+    assert!(TabContextMenuAction::Rename.is_enabled(&state));
+    state.open_at(ViewId::new(8), EditorGroupId::Primary, "", None);
+    assert!(!TabContextMenuAction::CopyPath.is_enabled(&state));
+    assert!(!TabContextMenuAction::Rename.is_enabled(&state));
+    assert!(TabContextMenuAction::TogglePin.is_enabled(&state));
+    state.close();
+    assert!(!state.is_open());
+}
+
+#[test]
+fn clamp_menu_origin_keeps_card_inside_viewport() {
+    let vp = Size::new(Px(1280.0), Px(720.0));
+    let edge = clamp_menu_origin(Some((1250.0, 700.0)), vp, 1.0);
+    assert!(edge.x.0 >= 0.0 && edge.y.0 >= 0.0);
+    assert!(edge.x.0 + TAB_MENU_WIDTH_PX <= vp.width.0 + 0.5);
+    assert!(edge.y.0 + TAB_MENU_HEIGHT_PX <= vp.height.0 + 0.5);
+}
+
+fn open_four_tabs(
+    root: &Path,
+) -> (
+    crate::workbench_app::messages::WorkbenchState,
+    Vec<(ViewId, String)>,
+) {
+    for name in ["c.rs", "d.rs"] {
+        std::fs::write(root.join(name), format!("fn {}() {{}}\n", &name[..1]))
+            .unwrap_or_else(|e| panic!("write {name}: {e}"));
+    }
+    let mut wb = crate::workbench_app::controller::KodeWorkbench::new(root)
+        .unwrap_or_else(|e| panic!("wb: {e}"));
+    let mut opened = Vec::new();
+    for name in ["a.rs", "b.rs", "c.rs", "d.rs"] {
+        let vid = wb.open_file(name).unwrap_or_else(|e| panic!("open {name}: {e}")).view_id();
+        opened.push((vid, name.to_owned()));
+    }
+    let mut platform = MockPlatformHost::new();
+    let window_id = platform
+        .create_window(WindowConfig::new("tab-ops", Size::new(Px(1280.0), Px(820.0))))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let state = crate::workbench_app::messages::WorkbenchState::new(
+        std::rc::Rc::new(std::cell::RefCell::new(wb)),
+        window_id,
+    );
+    (state, opened)
+}
+
+fn run_tab_action(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+    target_view: ViewId,
+    path: &str,
+    action: TabContextMenuAction,
+) {
+    state
+        .shell
+        .w6
+        .tab_menu
+        .open_at(target_view, EditorGroupId::Primary, path, Some((180.0, 56.0)));
+    crate::workbench_app::messages::search_quick_open::reduce_tab_context_action(state, action)
+        .unwrap_or_else(|e| panic!("{action:?}: {e}"));
+    assert!(!state.shell.w6.tab_menu.is_open(), "{action:?} must close menu");
+}
+
+#[test]
+fn inactive_tab_close_others_right_saved_all_and_reveal_operate_on_clicked_tab() {
+    let root = init_repo();
+    let (mut state, tabs) = open_four_tabs(&root);
+    // Active tab is d.rs; right-click inactive b.rs for CloseToRight.
+    let initial = state.controller.borrow().live_tab_view_ids();
+    let (vid_a, vid_b, vid_c, vid_d) = (tabs[0].0, tabs[1].0, tabs[2].0, tabs[3].0);
+    run_tab_action(&mut state, vid_b, "b.rs", TabContextMenuAction::CloseToRight);
+    let mut expected_after_right = initial.iter().copied().filter(|&id| id != vid_c.raw() && id != vid_d.raw()).collect::<Vec<_>>();
+    expected_after_right.retain(|_| true);
+    assert_eq!(
+        state.controller.borrow().live_tab_view_ids(),
+        expected_after_right,
+        "CloseToRight on inactive b.rs must close c.rs and d.rs"
+    );
+    assert_eq!(state.controller.borrow().active_view_id(), Some(vid_b));
+
+    // Reopen c.rs, copy path & reveal inactive a.rs while b.rs stays active.
+    let _ = state.controller.borrow_mut().open_file("c.rs").unwrap_or_else(|e| panic!("{e}"));
+    state.controller.borrow_mut().activate_view(vid_b).unwrap_or_else(|e| panic!("{e}"));
+    state.pending_commands.clear();
+    run_tab_action(&mut state, vid_a, "a.rs", TabContextMenuAction::CopyPath);
+    assert!(state.pending_commands.iter().any(|cmd| {
+        matches!(cmd, PlatformCommand::SetClipboardText { text } if text.ends_with("a.rs"))
+    }));
+    state.pending_commands.clear();
+    run_tab_action(&mut state, vid_a, "a.rs", TabContextMenuAction::RevealInExplorer);
+    assert!(state.pending_commands.iter().any(|cmd| {
+        matches!(cmd, PlatformCommand::RevealInFileManager { path, .. } if path.ends_with("a.rs"))
+    }));
+    assert_eq!(state.controller.borrow().active_view_id(), Some(vid_b));
+
+    // CloseOthers on inactive a.rs keeps only a.rs.
+    run_tab_action(&mut state, vid_a, "a.rs", TabContextMenuAction::CloseOthers);
+    assert_eq!(state.controller.borrow().live_tab_view_ids(), vec![vid_a.raw()]);
+    assert_eq!(state.controller.borrow().active_view_id(), Some(vid_a));
+
+    // CloseAll closes the last clean tab.
+    let _ = (vid_c, vid_d);
+    run_tab_action(&mut state, vid_a, "a.rs", TabContextMenuAction::CloseAll);
+    assert!(state.controller.borrow().live_tab_view_ids().is_empty());
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn close_saved_and_close_all_preserve_dirty_tabs_without_overwriting_blocker() {
+    let root = init_repo();
+    let (mut state, tabs) = open_four_tabs(&root);
+    let (vid_a, vid_b, vid_c, vid_d) = (tabs[0].0, tabs[1].0, tabs[2].0, tabs[3].0);
+    // Dirty b.rs and c.rs; keep a.rs and d.rs clean.
+    {
+        let mut c = state.controller.borrow_mut();
+        c.activate_view(vid_b).unwrap_or_else(|e| panic!("{e}"));
+        c.insert_text_at_cursor("// unsaved b\n").unwrap_or_else(|e| panic!("{e}"));
+        c.activate_view(vid_c).unwrap_or_else(|e| panic!("{e}"));
+        c.insert_text_at_cursor("// unsaved c\n").unwrap_or_else(|e| panic!("{e}"));
+        c.activate_view(vid_d).unwrap_or_else(|e| panic!("{e}"));
+    }
+
+    // CloseSaved keeps dirty b.rs and c.rs and removes clean a.rs and d.rs.
+    run_tab_action(&mut state, vid_a, "a.rs", TabContextMenuAction::CloseSaved);
+    assert_eq!(
+        state.controller.borrow().live_tab_view_ids(),
+        vec![vid_b.raw(), vid_c.raw()]
+    );
+    assert!(state.controller.borrow().pending_close_report().is_none());
+
+    // CloseAll with two dirty tabs raises the blocker for the FIRST dirty tab (b.rs) and keeps both alive.
+    run_tab_action(&mut state, vid_b, "b.rs", TabContextMenuAction::CloseAll);
+    assert_eq!(
+        state.controller.borrow().live_tab_view_ids(),
+        vec![vid_b.raw(), vid_c.raw()]
+    );
+    assert_eq!(state.controller.borrow().pending_close_tab(), Some(vid_b));
+    assert!(state.controller.borrow().pending_close_report().is_some());
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn tab_menu_renders_real_dividers_and_split_right_targets_inactive_tab() {
+    let root = init_repo();
+    let mut session = open_session(&root);
+    let (id_a, id_b) = {
+        let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        let mut paths = state.0.paths.borrow_mut();
+        (paths.intern("a.rs"), paths.intern("b.rs"))
+    };
+    session.dispatch_message(WorkbenchMsg::OpenFile(id_a)).unwrap_or_else(|e| panic!("{e}"));
+    session.dispatch_message(WorkbenchMsg::OpenFile(id_b)).unwrap_or_else(|e| panic!("{e}"));
+    let view_a = session
+        .controller
+        .borrow()
+        .live_tab_view_ids()
+        .into_iter()
+        .map(ViewId::new)
+        .find(|&vid| session.controller.borrow().display_path_for_view(vid).as_deref() == Some("a.rs"))
+        .unwrap_or_else(|| panic!("missing a.rs tab"));
+    session.dispatch_message(WorkbenchMsg::OpenTabMenu(view_a)).unwrap_or_else(|e| panic!("{e}"));
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+
+    let overlay_slots = session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[]);
+    let sep_slots: Vec<_> = overlay_slots
+        .iter()
+        .filter(|s| s.key != TAB_MENU_CARD_KEY)
+        .filter(|s| {
+            session
+                .runtime
+                .style_table()
+                .get(s.style)
+                .is_ok_and(|st| st.layout().height() == kpui::prelude::Sizing::Fixed(Px(1.0)))
+        })
+        .collect();
+    assert!(
+        sep_slots.len() >= 3,
+        "tab context menu must render crisp 1px group dividers (found {})",
+        sep_slots.len()
+    );
+
+    // Trigger Split Right on inactive tab a.rs and confirm secondary pane opens a.rs.
+    session
+        .dispatch_message(WorkbenchMsg::TabContextAction(
+            TabContextMenuAction::OpenInSecondarySplit.raw(),
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let ctrl = session.controller.borrow();
+    assert!(ctrl.split_layout().split_active);
+    let sec_active = ctrl.split_layout().secondary.active_view.unwrap_or_else(|| panic!("no secondary view"));
+    assert_eq!(ctrl.display_path_for_view(sec_active).as_deref(), Some("a.rs"));
+    drop(ctrl);
+    drop(session);
+    let _ = std::fs::remove_dir_all(&root);
 }

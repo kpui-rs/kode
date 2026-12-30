@@ -53,6 +53,9 @@ pub(super) fn route_overlay_key(
             super::super::settings_search::handle_settings_search_key(state, virtual_key, modifiers)
         }
         TopmostOverlay::QuickOpen => dialog_events_quick_open_key(state, virtual_key, modifiers),
+        TopmostOverlay::RecentFiles => {
+            super::super::recent_files::handle_recent_files_key(state, virtual_key, modifiers)
+        }
         TopmostOverlay::FindInFiles => route_find_in_files_key(state, virtual_key, exact, modifiers),
         TopmostOverlay::BranchPopup => {
             super::super::branch::handle_branch_popup_key(state, virtual_key)
@@ -166,6 +169,7 @@ pub(super) fn route_overlay_text(
             super::super::dialog_events::route_quick_open_text(state, text);
             true
         }
+        TopmostOverlay::RecentFiles => super::super::recent_files::handle_recent_files_text(state, text),
         TopmostOverlay::FindInFiles => {
             super::super::dialog_events::search_modal::handle_find_in_files_modal_text(state, text)
         }

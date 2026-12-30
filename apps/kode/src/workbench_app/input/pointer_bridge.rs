@@ -195,7 +195,7 @@ pub(crate) fn handle_event_with_ctx(
             handle_primary_down(state, bridge, ctx, now_ms, *position, &mut capture)
         }
         PlatformEvent::PointerButton { button: PointerButton::Secondary, pressed: true, position, .. } if !super::has_blocking_overlay(state) && !super::notification_pointer::pointer_over_notification_overlay(ctx, *position) => {
-            super::pointer_terminal::record_terminal_secondary_anchor(state, ctx, *position);
+            state.shell.w6.last_pointer_pos = Some(*position); super::pointer_terminal::record_terminal_secondary_anchor(state, ctx, *position);
             handle_editor_secondary_down(state, ctx, *position, &visible_editor_line_numbers(state))
         }
         PlatformEvent::PointerMoved { position, .. } => {

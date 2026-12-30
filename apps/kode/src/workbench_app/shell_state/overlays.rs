@@ -75,6 +75,7 @@ pub(crate) struct Wave6ShellState {
     pub(crate) pending_explorer_reveal: bool,
     pub(crate) folder_dialog_req_id: u64,
     pub(crate) quick_open: crate::workbench_app::quick_open::QuickOpenState,
+    pub(crate) recent_files: crate::workbench_app::emit::overlays::recent_files::RecentFilesState,
     pub(crate) tab_menu: crate::workbench_app::emit::editor::tab_menu::TabContextMenuState,
     pub(crate) tabs_ui: crate::workbench_app::tabs_state::TabShellState,
     pub(crate) search_view: crate::search_panel::view_state::SearchPanelViewState,

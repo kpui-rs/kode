@@ -36,6 +36,7 @@ mod pointer_terminal;
 #[cfg(test)]
 pub(crate) use self::pointer_terminal::handle_editor_secondary_target;
 mod quick_open;
+pub(crate) mod recent_files;
 pub(crate) mod routing;
 mod settings_search;
 pub(crate) mod splitters;
@@ -209,6 +210,7 @@ fn has_blocking_overlay(state: &WorkbenchState) -> bool {
         || state.shell.overflow_zone.is_some()
         || state.shell.new_entry_prompt.is_some()
         || state.shell.w6.quick_open.open
+        || state.shell.w6.recent_files.open
         || state.shell.w6.floating_picker.open
         || state.shell.w6.find_in_files_open
         || state.shell.w6.rebase_dialog.is_some()
