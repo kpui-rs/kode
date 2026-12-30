@@ -8,11 +8,15 @@ mod empty;
 mod filter_bar;
 mod layout_math;
 
-use kode_git::{GitLogCommit, GraphRowLayout, MAX_VISIBLE_LANES, merge_commit_refs};
+use std::collections::HashMap;
+
+use kode_git::{GitLogCommit, GitOid, GraphRowLayout, MAX_VISIBLE_LANES};
 use kpui::prelude::{NodeKey, SlotWriter};
 
-pub(super) use self::badges::emit_winc_ref_badges;
-use self::badges::{emit_overflow_ref_popover, estimate_badges_width};
+use self::badges::{
+    build_commit_ref_chips, emit_overflow_ref_popover, emit_ref_chips, estimate_chips_width,
+    is_stash_full_ref,
+};
 use self::filter_bar::emit_filter_bar;
 use self::layout_math::{
     AUTHOR_COL_WIDTH_PX, DATE_COL_WIDTH_PX, compute_git_log_list_width, compute_subject_cols,
@@ -163,6 +167,14 @@ fn emit_commit_rows(
     let workspace_names = collect_workspace_repo_names(context);
     let fallback_repo = active_repo_name(context);
     let default_stripe = repo_badge_color_in_workspace(fallback_repo, &workspace_names);
+    let mut stash_by_oid: HashMap<&GitOid, Vec<&str>> = HashMap::new();
+    for entry in &data.refs {
+        if is_stash_full_ref(&entry.full_ref)
+            && let Some(target) = entry.target.as_ref()
+        {
+            stash_by_oid.entry(target).or_default().push(entry.name.as_str());
+        }
+    }
     writer.container(rows, styles.log_center_pane, |writer| {
         if let Some(uncommitted) = data.virtual_uncommitted.as_ref()
             && params.show_virtual
@@ -195,6 +207,7 @@ fn emit_commit_rows(
                 .get(&commit.handle)
                 .map_or(fallback_repo, String::as_str);
             let stripe_color = repo_badge_color_in_workspace(owner_name, &workspace_names);
+            let stash_labels = stash_by_oid.get(&commit.oid).map_or(&[][..], Vec::as_slice);
             emit_commit_row(
                 writer,
                 context,
@@ -205,6 +218,7 @@ fn emit_commit_rows(
                     list_w: params.list_w,
                     highlight_lane: selected_lane,
                     stripe_color,
+                    stash_labels,
                 },
                 rows.child(100 + commit.handle.raw()),
                 routes,
@@ -241,11 +255,12 @@ fn find_head_lane(data: &crate::workbench_app::controller::GitLogViewData) -> (u
 }
 
 #[derive(Clone, Copy)]
-struct RowRenderParams {
+struct RowRenderParams<'a> {
     lanes: usize,
     list_w: f32,
     highlight_lane: Option<u8>,
     stripe_color: kpui::types::Color,
+    stash_labels: &'a [&'a str],
 }
 
 fn emit_virtual_uncommitted_row(
@@ -319,7 +334,7 @@ fn emit_commit_row(
     context: &RenderContext<'_>,
     commit: &GitLogCommit,
     graph_layout: Option<&GraphRowLayout>,
-    params: RowRenderParams,
+    params: RowRenderParams<'_>,
     node: NodeKey,
     routes: GitLogW9Routes,
 ) {
@@ -346,26 +361,17 @@ fn emit_commit_row(
         GIT_LOG_COMMIT_ROW_HEIGHT_PX,
         params.stripe_color,
     );
-    let ref_summary = merge_commit_refs(&commit.refs, context.view.git_log.head_branch.as_deref());
+    let ref_chips = build_commit_ref_chips(
+        &commit.refs,
+        params.stash_labels,
+        context.view.git_log.head_branch.as_deref(),
+    );
     let row_bg = if selected { VIVID_SELECT_BG } else { palette.bg };
-    let is_head = ref_summary.visible.iter().any(|badge| badge.is_head);
+    let is_head = ref_chips.visible.iter().any(|chip| chip.is_head);
     if let Some(layout) = graph_layout {
-        emit_row_graph_canvas(
-            writer,
-            node.child(1),
-            context.styles.shell.frame.fit_row,
-            layout,
-            params.lanes,
-            RowGraphStyle {
-                is_merge_commit: commit.parents.len() > 1,
-                is_dark: palette.is_dark,
-            },
-            RowNodeStyle {
-                is_head,
-                background: row_bg,
-                highlight_lane: params.highlight_lane,
-            },
-        );
+        let style = RowGraphStyle { is_merge_commit: commit.parents.len() > 1, is_dark: palette.is_dark };
+        let node_style = RowNodeStyle { is_head, background: row_bg, highlight_lane: params.highlight_lane };
+        emit_row_graph_canvas(writer, node.child(1), context.styles.shell.frame.fit_row, layout, params.lanes, style, node_style);
     } else {
         emit_row_lane_fallback(writer, context, commit, graph_layout, params.lanes, node.child(1));
     }
@@ -378,14 +384,14 @@ fn emit_commit_row(
     } else {
         context.styles.text.muted
     };
-    let has_badges = !ref_summary.visible.is_empty();
-    let badge_w = estimate_badges_width(&ref_summary.visible);
+    let has_badges = !ref_chips.visible.is_empty();
+    let badge_w = estimate_chips_width(&ref_chips.visible);
     let subject_cols = compute_subject_cols(params.list_w, params.lanes, badge_w, has_badges);
     let short_subject = truncate_width(&commit.subject, subject_cols);
     writer.text_styled(node.child(2), subject_style, &short_subject);
     spacer(writer, context, node.child(3));
-    if !ref_summary.visible.is_empty() {
-        emit_winc_ref_badges(writer, context, &ref_summary.visible, &palette, node.child(4));
+    if has_badges {
+        emit_ref_chips(writer, context, &ref_chips.visible, &palette, node.child(4));
     }
     emit_author_and_date_cells(writer, context, commit, selected, node);
     writer.end();

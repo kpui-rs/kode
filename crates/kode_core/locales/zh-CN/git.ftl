@@ -628,3 +628,11 @@ git-w22-tag-label = git tag
 git-w22-tag-delete-label = git tag -d
 git-w22-kind-tag = 标签
 git-w22-kind-branch = 分支
+
+# Wave 23 Ref Grammar
+git-w23-ref-overflow-a11y = 全部引用（{ $count }）：{ $refs }
+git-w23-ref-head-a11y = 当前 HEAD：{ $name }
+git-w23-ref-local-a11y = 本地分支：{ $name }
+git-w23-ref-remote-a11y = 远程分支：{ $name }
+git-w23-ref-tag-a11y = 标签：{ $name }
+git-w23-ref-stash-a11y = 贮藏：{ $name }

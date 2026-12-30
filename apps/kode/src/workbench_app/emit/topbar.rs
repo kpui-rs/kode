@@ -16,12 +16,56 @@ use crate::icons::KodeIcon;
 
 use self::topbar_layout::{
     PillPlan, branch_aux_label, branch_display_label, branch_tooltip_label, plan_pills,
+    repo_op_label_key,
 };
 use super::common::{RenderContext, command_action, key};
 #[cfg(test)]
 use crate::workbench_app::geometry::{LEFT_CONTROLS_COMPACT_MAX, LEFT_CONTROLS_WIDE_MAX};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::{Command, WindowAction};
+
+/// Formats compact `↑A` / `↓B` tracking counts, returning `None` when both counts are zero.
+#[must_use]
+fn format_ahead_behind(ahead: u64, behind: u64) -> Option<String> {
+    match (ahead, behind) {
+        (0, 0) => None,
+        (a, 0) => Some(format!("↑{a}")),
+        (0, b) => Some(format!("↓{b}")),
+        (a, b) => Some(format!("↑{a} ↓{b}")),
+    }
+}
+
+/// Builds the compact topbar branch aux text (`↑A`, `↓B`, `↑A ↓B`, and/or active repo op).
+fn topbar_branch_aux_label(context: &RenderContext<'_>) -> String {
+    let mut parts = Vec::new();
+    let ref_counts = context
+        .view
+        .git_log
+        .refs
+        .iter()
+        .find(|entry| entry.kind == kode_git::GitRefKind::Local && entry.is_current)
+        .map(|entry| (u64::from(entry.ahead), u64::from(entry.behind)));
+    let counts = context
+        .view
+        .branches
+        .local()
+        .iter()
+        .find(|branch| branch.is_current())
+        .map(|branch| (branch.ahead(), branch.behind()))
+        .filter(|&(a, b)| a > 0 || b > 0)
+        .or(ref_counts)
+        .unwrap_or((0, 0));
+    if counts.0 == 0 && counts.1 == 0 {
+        return branch_aux_label(&context.view.branches, context.view.repo_op_state);
+    }
+    if let Some(badge) = format_ahead_behind(counts.0, counts.1) {
+        parts.push(badge);
+    }
+    if let Some(key) = repo_op_label_key(context.view.repo_op_state) {
+        parts.push(tr(key));
+    }
+    parts.join(" ")
+}
 
 /// Resolves the active branch label, falling back to multi-repo `.git/HEAD` hint while loading.
 fn effective_branch_label(context: &RenderContext<'_>) -> String {
@@ -45,7 +89,7 @@ fn effective_branch_label(context: &RenderContext<'_>) -> String {
 pub(crate) fn branch_pill_trigger_rect(context: &RenderContext<'_>) -> (f32, f32) {
     let raw_branch = effective_branch_label(context);
     let branch = branch_display_label(&raw_branch);
-    let aux = branch_aux_label(&context.view.branches, context.view.repo_op_state);
+    let aux = topbar_branch_aux_label(context);
     let plan = plan_pills(context.viewport.width.0, &context.view.title, &branch, &aux);
     let gap = crate::workbench_app::chrome::tokens::spacing().s4().0;
     let x = crate::workbench_app::geometry::STRIPE_W + gap + plan.project_width + gap;
@@ -59,7 +103,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let has_branch = !raw_branch.trim().is_empty();
     let pill_plan = (!context.shell.menu_bar.expanded).then(|| {
         let branch = branch_display_label(&raw_branch);
-        let aux = branch_aux_label(&context.view.branches, context.view.repo_op_state);
+        let aux = topbar_branch_aux_label(context);
         (
             plan_pills(context.viewport.width.0, &context.view.title, &branch, &aux),
             aux,
@@ -381,3 +425,17 @@ pub(crate) use self::topbar_layout::plan_pills as plan_pills_for_test;
 #[cfg(test)]
 #[path = "topbar_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod w23_tests {
+    use super::*;
+
+    #[test]
+    fn topbar_ahead_behind_omits_zeros_and_formats_compactly() {
+        assert_eq!(format_ahead_behind(0, 0), None);
+        assert_eq!(format_ahead_behind(2, 0), Some("↑2".to_owned()));
+        assert_eq!(format_ahead_behind(0, 3), Some("↓3".to_owned()));
+        assert_eq!(format_ahead_behind(2, 3), Some("↑2 ↓3".to_owned()));
+        assert!(plan_pills_for_test(1280.0, "kode", "main", "↑2").show_aux);
+    }
+}

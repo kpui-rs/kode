@@ -16,10 +16,10 @@ use self::chrome::{
 };
 
 use self::repos::{RepoHeaderProps, emit_repo_header_row};
-use self::rows::{CollectRefRowsArgs, RefRow, collect_ref_rows};
+use self::rows::{CollectRefRowsArgs, RefRow, collect_ref_rows, format_ahead_behind};
 #[cfg(test)]
 use self::rows::ref_matches;
-use super::super::super::common::{RenderContext, g3_action};
+use super::super::super::common::{RenderContext, g3_action, spacer};
 use super::graph_lanes_ui;
 use super::repo_visuals::emit_filled_tag;
 use super::winc_icons::{apply_fixed_h, apply_fixed_w, emit_star_mark};
@@ -297,6 +297,27 @@ struct GroupedRowProps<'a> {
     first_ref_index: Option<usize>,
 }
 
+/// Emits a branch row label plus an optional right-aligned compact `↑A` / `↓B` indicator.
+fn emit_label_with_sync(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    label_style: kpui::prelude::StyleId,
+    sync_badge: Option<&str>,
+) {
+    let shown = if sync_badge.is_some() {
+        graph_lanes_ui::truncate_width(label, 20)
+    } else {
+        graph_lanes_ui::truncate_width(label, 28)
+    };
+    writer.text_styled(node.child(3), label_style, &shown);
+    if let Some(sync) = sync_badge {
+        spacer(writer, context, node.child(4));
+        writer.text_styled(node.child(5), context.styles.text.dim, sync);
+    }
+}
+
 fn emit_grouped_entry_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -342,7 +363,11 @@ fn emit_grouped_entry_row(
     } else {
         styles.log_filter_placeholder
     };
-    writer.text_styled(node.child(3), text_style, &display_label);
+    let sync_badge = (props.kind == GitRefKind::Local)
+        .then(|| props.first_ref_index.and_then(|i| context.view.git_log.refs.get(i)))
+        .flatten()
+        .and_then(|r| format_ahead_behind(r.ahead, r.behind));
+    emit_label_with_sync(writer, context, node, &display_label, text_style, sync_badge.as_deref());
     writer.end();
 }
 
@@ -376,11 +401,15 @@ fn emit_repo_branch_row(
         if is_current { AMBER_TAG_COLOR } else { palette.text_muted },
         palette.bg,
     );
-    writer.text_styled(
-        node.child(3),
-        if is_current { context.styles.text.body } else { context.styles.text.muted },
-        branch_name,
-    );
+    let sync_badge = context
+        .view
+        .git_log
+        .refs
+        .iter()
+        .find(|r| r.kind == GitRefKind::Local && r.name == branch_name)
+        .and_then(|r| format_ahead_behind(r.ahead, r.behind));
+    let label_style = if is_current { context.styles.text.body } else { context.styles.text.muted };
+    emit_label_with_sync(writer, context, node, branch_name, label_style, sync_badge.as_deref());
     writer.end();
 }
 
@@ -422,12 +451,11 @@ fn emit_ref_entry(
     } else {
         emit_filled_tag(writer, node.child(2), context.styles.shell.frame.fit_row, tag_color, palette.bg);
     }
-    let shown = graph_lanes_ui::truncate_width(label, 28);
-    writer.text_styled(
-        node.child(3),
-        if selected || entry.is_current { context.styles.text.body } else { context.styles.text.muted },
-        &shown,
-    );
+    let sync_badge = (entry.kind == GitRefKind::Local)
+        .then(|| format_ahead_behind(entry.ahead, entry.behind))
+        .flatten();
+    let label_style = if selected || entry.is_current { context.styles.text.body } else { context.styles.text.muted };
+    emit_label_with_sync(writer, context, node, label, label_style, sync_badge.as_deref());
     writer.end();
 }
 
