@@ -231,11 +231,16 @@ impl TerminalSlot {
         else {
             return Vec::new();
         };
-        let is_active_pane = self.manager.active_session_id() == Some(id);
+        // Compare against global active match identity `(abs_row, start_byte, end_byte)` instead
+        // of the window-local index so scrolling never highlights match #0 in-view by mistake.
+        let active_match = if self.manager.active_session_id() == Some(id) {
+            self.extras.find.active_match()
+        } else {
+            None
+        };
         matches
             .into_iter()
-            .enumerate()
-            .map(|(idx, m)| (m, is_active_pane && idx == self.extras.find.active_idx))
+            .map(|m| (m, active_match == Some(m)))
             .collect()
     }
 }
@@ -277,4 +282,68 @@ fn word_cell_span_at(line: &str, target_col: usize) -> Option<(usize, usize)> {
         right += 1;
     }
     Some((cells[left].0, cells[right].1))
+}
+
+#[cfg(test)]
+mod tests {
+    use kode_terminal::driver::TerminalTransport;
+    use kode_terminal::{GridDelta, TermCell, TerminalRevision, TerminalSnapshotMeta};
+
+    use super::*;
+    use crate::workbench_app::terminal::layout_state::SplitAxis;
+
+    #[test]
+    fn split_pane_find_highlights_exact_global_active_match_when_scrolled() {
+        let mut slot = TerminalSlot::new();
+        let pane_a = slot
+            .open(TerminalTransport::LoopbackForTests)
+            .unwrap_or_else(|e| panic!("open A failed: {e}"));
+        let pane_b = slot
+            .split_active_with_transport(SplitAxis::Vertical, TerminalTransport::LoopbackForTests)
+            .unwrap_or_else(|e| panic!("split B failed: {e}"));
+        assert!(slot.switch_session(pane_a));
+
+        // Seed 6 rows containing "hit" on rows 0, 1, 3, 5 in pane A and row 0 in pane B.
+        for (id, lines) in [
+            (pane_a, ["hit0", "hit1", "none", "hit3", "none", "hit5"]),
+            (pane_b, ["hitB", "none", "none", "none", "none", "none"]),
+        ] {
+            let mut delta = GridDelta::new(
+                TerminalRevision::INITIAL,
+                TerminalSnapshotMeta::new(TerminalRevision::new(1), 16, 6),
+            )
+            .with_full_repaint(true);
+            for (row_idx, text) in lines.iter().enumerate() {
+                let mut cells = vec![TermCell::BLANK; 16];
+                for (i, ch) in text.chars().enumerate() {
+                    cells[i] = TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0);
+                }
+                assert!(delta.push_dirty_row(row_idx as u16, &cells));
+            }
+            assert!(slot.apply_mirror_delta_for_test(id, id == pane_a, &delta));
+        }
+
+        slot.open_find_with_query("hit".to_string());
+        // Global matches in pane A: 0 (row 0), 1 (row 1), 2 (row 3), 3 (row 5).
+        // Select match #3 (row 5).
+        let _ = slot.find_next_match();
+        let _ = slot.find_next_match();
+        let active = slot.find_next_match();
+        assert_eq!(active.map(|m| m.abs_row), Some(5));
+
+        // Scrolled window covering rows [2..6): matches on rows 3 and 5 are visible; only row 5
+        // must be marked active (never row 3 which is window-local idx 0).
+        let visible_a = slot.pane_visible_find_matches(pane_a, 2, 4);
+        assert_eq!(visible_a.len(), 2);
+        assert_eq!((visible_a[0].0.abs_row, visible_a[0].1), (3, false));
+        assert_eq!((visible_a[1].0.abs_row, visible_a[1].1), (5, true));
+
+        // Window [0..4) does not contain global active match (row 5) -> none active.
+        let scrolled_away = slot.pane_visible_find_matches(pane_a, 0, 4);
+        assert!(scrolled_away.iter().all(|&(_, is_active)| !is_active));
+
+        // Inactive split pane B never highlights active match.
+        let visible_b = slot.pane_visible_find_matches(pane_b, 0, 6);
+        assert!(visible_b.iter().all(|&(_, is_active)| !is_active));
+    }
 }

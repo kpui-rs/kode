@@ -178,8 +178,8 @@ fn terminal_find_gen_fences_and_wraps() {
     assert_eq!(find.active_idx, 0);
     assert_eq!(find.select_next().map(|m| m.abs_row), Some(1));
     assert_eq!(find.active_idx, 1);
-    assert_eq!(find.select_next().map(|m| m.start_col), Some(0));
-    assert_eq!(find.select_prev().map(|m| m.start_col), Some(10));
+    assert_eq!(find.select_next().map(|m| m.start_byte), Some(0));
+    assert_eq!(find.select_prev().map(|m| m.start_byte), Some(10));
 }
 
 #[test]

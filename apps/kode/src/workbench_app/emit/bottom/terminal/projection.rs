@@ -129,7 +129,7 @@ fn push_find_match_highlights(
         if m.abs_row != abs_row as u64 {
             continue;
         }
-        let (Ok(s32), Ok(e32)) = (u32::try_from(m.start_col), u32::try_from(m.end_col)) else {
+        let (Ok(s32), Ok(e32)) = (u32::try_from(m.start_byte), u32::try_from(m.end_byte)) else {
             continue;
         };
         let Some((s, e)) = clamp_to_grapheme_bounds(s32, e32, boundaries) else {
@@ -383,16 +383,16 @@ mod tests {
             (
                 TerminalFindMatch {
                     abs_row: 5,
-                    start_col: 0,
-                    end_col: 3,
+                    start_byte: 0,
+                    end_byte: 3,
                 },
                 true,
             ),
             (
                 TerminalFindMatch {
                     abs_row: 5,
-                    start_col: 4,
-                    end_col: 7,
+                    start_byte: 4,
+                    end_byte: 7,
                 },
                 false,
             ),

@@ -329,7 +329,7 @@ fn terminal_find_supports_case_sensitive_regex_and_cursor_editing() {
     )
     .unwrap_or_else(|e| panic!("regex failed: {e}"));
     assert_eq!(rx.len(), 2);
-    assert_eq!((rx[0].start_col, rx[0].end_col), (7, 11));
+    assert_eq!((rx[0].start_byte, rx[0].end_byte), (7, 11));
 
     let rx_cs = TerminalFindState::scan_lines_with_mode(
         r"E\d+",

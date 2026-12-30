@@ -3,20 +3,17 @@
 
 //! Multi-pane terminal split emission rendering independent leaf mirrors without crosstalk.
 
-use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SlotWriter, StyleId};
+use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SlotWriter};
 
-use super::projection::{RowOverlays, format_line_with_cursor, project_row_decorations_with_overlays};
-use super::{TerminalEmitExtras, emit_styled_text};
+use super::TerminalEmitExtras;
+use super::row_emit::{TerminalRowSpec, emit_terminal_row};
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::messages::terminal_g1::RAW_RESET_SPLIT_BASE;
 use crate::workbench_app::terminal::TerminalSplitPaneView;
-use crate::workbench_app::terminal::find::TerminalFindMatch;
 use crate::workbench_app::terminal::layout_state::SplitAxis;
-use crate::workbench_app::terminal::links::visible_link_ranges;
-use crate::workbench_app::terminal::TerminalSelection;
 
 /// Minimum width or height (logical px) reserved for each split terminal pane.
-const MIN_PANE_PX: f32 = 80.0;
+pub(super) const MIN_PANE_PX: f32 = 80.0;
 
 /// Emits two or more split terminal leaf panes side-by-side (`Vertical`) or stacked (`Horizontal`).
 #[allow(
@@ -30,6 +27,7 @@ pub(super) fn emit_split_grid(
     axis: Option<SplitAxis>,
     split_ratio: f32,
     focused: bool,
+    bar_overhead_px: f32,
     visible_budget: usize,
     switch_session_route: Option<Route<u64>>,
     extras: &TerminalEmitExtras<'_>,
@@ -44,77 +42,125 @@ pub(super) fn emit_split_grid(
         SplitAxis::Vertical => visible_budget.max(1),
         SplitAxis::Horizontal => (visible_budget / panes.len().max(1)).max(1),
     };
-    let safe_ratio = if split_ratio.is_finite() {
-        split_ratio.clamp(0.15, 0.85)
-    } else {
-        0.5
-    };
-    let first_extent = compute_first_pane_extent_px(context, orientation, panes.len(), safe_ratio);
+    let (dock_w, dock_h) = live_dock_size_px(context, bar_overhead_px);
+    let first_extent =
+        compute_first_pane_extent_px(orientation, dock_w, dock_h, panes.len(), split_ratio);
     writer.container(node, container_style, |writer| {
         for (idx, pane) in panes.iter().enumerate() {
             if idx > 0 {
                 let divider_idx = idx - 1;
                 emit_split_divider(writer, context, node, orientation, divider_idx);
             }
-            let pane_node = node.child(500 + idx as u64);
-            writer.begin_container(pane_node, context.styles.shell.editor.lines_col);
-            if idx == 0
-                && panes.len() == 2
-                && let Some(extent) = first_extent
-            {
-                let (w, h, flags) = match orientation {
-                    SplitAxis::Vertical => (extent, 0.0, LayoutOverrideFlags::FIXED_W),
-                    SplitAxis::Horizontal => (0.0, extent, LayoutOverrideFlags::FIXED_H),
-                };
-                if let Ok(ov) = LayoutOverride::new_checked(w, h, 0.0, 0.0, flags) {
-                    writer.set_layout_override(ov);
-                }
-            }
-            if let Some(route) = switch_session_route {
-                writer.on_click(route.bind(pane.id.raw()));
-            }
-            let header_fg = if pane.active && focused {
-                context.styles.text.accent
-            } else if pane.active {
-                context.styles.text.white
-            } else {
-                context.styles.text.dim
-            };
-            writer.text_styled(pane_node.child(1), header_fg, &pane.label);
-            let cursor_style = if pane.active && focused {
-                context.styles.text.accent
-            } else {
-                context.styles.text.dim
-            };
-            let base_style = extras
-                .palette
-                .map_or(context.styles.syntax.body, |p| p.fg[0]);
-            for (row_idx, line) in pane.lines.iter().take(pane_rows).enumerate() {
-                let row_node = pane_node.child(100 + row_idx as u64);
-                let runs = pane.style_runs.get(row_idx).map_or(&[][..], Vec::as_slice);
-                let cursor_col = pane
-                    .cursor
-                    .and_then(|(c_row, c_col)| (c_row == row_idx).then_some(c_col));
-                emit_split_row(
-                    writer,
-                    context,
-                    row_node,
-                    SplitRow {
-                        line,
-                        runs,
-                        abs_row: pane.first_abs_row.saturating_add(row_idx),
-                        cursor_col,
-                        cursor_style,
-                        base_style,
-                        selection: pane.selection.as_ref(),
-                        find_matches: &pane.find_matches,
-                    },
-                    extras,
-                );
-            }
-            writer.end();
+            emit_split_leaf(
+                writer,
+                context,
+                pane,
+                orientation,
+                focused,
+                pane_rows,
+                (idx == 0 && panes.len() == 2).then_some(first_extent).flatten(),
+                switch_session_route,
+                extras,
+                node.child(500 + idx as u64),
+            );
         }
     });
+}
+
+/// Emits one split leaf pane with focus accent bar, header, and shared row emission.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "single leaf emitter avoids heap wrapper allocation inside frame loop"
+)]
+fn emit_split_leaf(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    pane: &TerminalSplitPaneView,
+    orientation: SplitAxis,
+    focused: bool,
+    pane_rows: usize,
+    first_extent: Option<f32>,
+    switch_session_route: Option<Route<u64>>,
+    extras: &TerminalEmitExtras<'_>,
+    pane_node: NodeKey,
+) {
+    writer.begin_container(pane_node, context.styles.shell.editor.lines_col);
+    if let Some(extent) = first_extent {
+        let (w, h, flags) = match orientation {
+            SplitAxis::Vertical => (extent, 0.0, LayoutOverrideFlags::FIXED_W),
+            SplitAxis::Horizontal => (0.0, extent, LayoutOverrideFlags::FIXED_H),
+        };
+        if let Ok(ov) = LayoutOverride::new_checked(w, h, 0.0, 0.0, flags) {
+            writer.set_layout_override(ov);
+        }
+    }
+    if let Some(route) = switch_session_route {
+        writer.on_click(route.bind(pane.id.raw()));
+    }
+    // Emit a constant-height 2px focus indicator so switching panes causes zero layout jitter.
+    let accent_style = if pane.active && focused {
+        context.styles.shell.editor.tab_accent
+    } else if pane.active {
+        context.styles.shell.editor.tab_accent_inactive
+    } else {
+        context.styles.shell.editor.tab_accent_idle
+    };
+    writer.begin_container(pane_node.child(2), accent_style);
+    writer.end();
+
+    let header_fg = if pane.active && focused {
+        context.styles.text.accent
+    } else if pane.active {
+        context.styles.text.body
+    } else {
+        context.styles.text.dim
+    };
+    writer.text_styled(pane_node.child(1), header_fg, &pane.label);
+
+    let cursor_style = if pane.active && focused {
+        context.styles.text.accent
+    } else {
+        context.styles.text.dim
+    };
+    // Subtle monospace dimming distinguishes inactive split panes across both Dark and Light themes.
+    let base_style = if pane.active {
+        extras
+            .palette
+            .map_or(context.styles.syntax.body, |p| p.fg[0])
+    } else {
+        context.styles.text.gutter_dim
+    };
+    for (row_idx, line) in pane.lines.iter().take(pane_rows).enumerate() {
+        let row_node = pane_node.child(100 + row_idx as u64);
+        let runs = pane.style_runs.get(row_idx).map_or(&[][..], Vec::as_slice);
+        let cursor_col = pane
+            .cursor
+            .and_then(|(c_row, c_col)| (c_row == row_idx).then_some(c_col));
+        let abs_row = pane.first_abs_row.saturating_add(row_idx);
+        let block = pane
+            .command_blocks
+            .iter()
+            .find(|b| b.abs_row == abs_row as u64);
+        emit_terminal_row(
+            writer,
+            context,
+            TerminalRowSpec {
+                line,
+                runs,
+                abs_row,
+                cursor_col,
+                cursor_style,
+                base_style,
+                block,
+                selection: pane.selection.as_ref(),
+                find_matches: &pane.find_matches,
+                allow_ime_preedit: pane.active && focused,
+            },
+            extras,
+            row_node,
+        );
+    }
+    writer.end();
 }
 
 /// Emits the draggable/double-click-resettable divider separating two split terminal panes.
@@ -158,10 +204,73 @@ fn emit_split_divider(
     writer.end();
 }
 
-/// Computes the primary pane extent in logical pixels respecting `MIN_PANE_PX` (`80 px`).
-fn compute_first_pane_extent_px(
-    context: &RenderContext<'_>,
+/// Reads the live committed terminal dock `(width, height)` in logical pixels, falling back to
+/// viewport geometry before the first layout commit.
+fn live_dock_size_px(context: &RenderContext<'_>, bar_overhead_px: f32) -> (f32, f32) {
+    use crate::theme::metrics::{LEFT_DOCK, RIGHT_DOCK, STRIPE_W, TOP_BAR};
+    use crate::workbench_app::shell_state::{
+        DIFF_TOOLBAR_HEIGHT_PX, DockArea, DrawerMode, PanelId, STATUSBAR_HEIGHT_PX,
+        VERTICAL_CHROME_GAPS_PX, split_bottom_height,
+    };
+    let area = context.shell.placement(PanelId::Terminal).zone.dock_area();
+    let heights = context.view.pane_heights;
+    let fallback_w = match area {
+        DockArea::Bottom => (context.viewport.width.0 - STRIPE_W * 2.0).max(0.0),
+        DockArea::Left => LEFT_DOCK,
+        DockArea::Right => RIGHT_DOCK,
+    };
+    let dock_w = heights
+        .terminal_content_w_px
+        .filter(|w| w.is_finite() && *w > 0.0)
+        .unwrap_or(fallback_w);
+    let fallback_h = match area {
+        DockArea::Bottom => {
+            if context.drawer == DrawerMode::Hidden {
+                0.0
+            } else {
+                (split_bottom_height(context.viewport.height.0, context.diff_toolbar) - 32.0)
+                    .max(0.0)
+            }
+        }
+        DockArea::Left | DockArea::Right => {
+            let bottom_h = if context.drawer == DrawerMode::Split {
+                split_bottom_height(context.viewport.height.0, context.diff_toolbar)
+            } else {
+                0.0
+            };
+            let diff_extra = if context.drawer == DrawerMode::Split && context.diff_toolbar {
+                DIFF_TOOLBAR_HEIGHT_PX
+            } else {
+                0.0
+            };
+            (context.viewport.height.0
+                - TOP_BAR
+                - STATUSBAR_HEIGHT_PX
+                - VERTICAL_CHROME_GAPS_PX
+                - bottom_h
+                - diff_extra
+                - 32.0)
+                .max(0.0)
+        }
+    };
+    let raw_h = heights
+        .terminal_px
+        .filter(|h| h.is_finite() && *h > 0.0)
+        .unwrap_or(fallback_h);
+    let overhead = if bar_overhead_px.is_finite() {
+        bar_overhead_px.max(0.0)
+    } else {
+        0.0
+    };
+    (dock_w, (raw_h - overhead).max(0.0))
+}
+
+/// Computes the primary pane extent in logical pixels from live dock dimensions, respecting
+/// `MIN_PANE_PX` (`80 px`).
+pub(super) fn compute_first_pane_extent_px(
     orientation: SplitAxis,
+    dock_width_px: f32,
+    dock_height_px: f32,
     pane_count: usize,
     ratio: f32,
 ) -> Option<f32> {
@@ -169,67 +278,21 @@ fn compute_first_pane_extent_px(
         return None;
     }
     let gap = crate::workbench_app::chrome::tokens::PANEL_GAP.max(4.0);
-    let total = match orientation {
-        SplitAxis::Vertical => (context.viewport.width.0 - 96.0 - gap).max(0.0),
-        SplitAxis::Horizontal => (240.0 - gap).max(0.0),
+    let raw_extent = match orientation {
+        SplitAxis::Vertical => dock_width_px,
+        SplitAxis::Horizontal => dock_height_px,
     };
+    if !raw_extent.is_finite() {
+        return None;
+    }
+    let total = (raw_extent - gap).max(0.0);
     if total < MIN_PANE_PX * 2.0 {
         return None;
     }
-    Some((total * ratio).clamp(MIN_PANE_PX, total - MIN_PANE_PX))
-}
-
-/// Per-row emission inputs inside one split terminal leaf pane.
-struct SplitRow<'a> {
-    line: &'a str,
-    runs: &'a [crate::workbench_app::terminal::AnsiStyleRun],
-    abs_row: usize,
-    cursor_col: Option<usize>,
-    cursor_style: StyleId,
-    base_style: StyleId,
-    selection: Option<&'a TerminalSelection>,
-    find_matches: &'a [(TerminalFindMatch, bool)],
-}
-
-/// Emits one monospace row inside a split terminal leaf with its own selection, find, ANSI, and links.
-fn emit_split_row(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    row: SplitRow<'_>,
-    extras: &TerminalEmitExtras<'_>,
-) {
-    let link_ranges = visible_link_ranges(row.line);
-    let overlays = RowOverlays {
-        find_matches: row.find_matches,
-        link_ranges: &link_ranges,
+    let safe_ratio = if ratio.is_finite() {
+        ratio.clamp(0.15, 0.85)
+    } else {
+        0.5
     };
-    writer.container(node, context.styles.shell.editor.row, |writer| {
-        if let Some(col) = row.cursor_col {
-            let (rendered, cursor_range) = format_line_with_cursor(row.line, col);
-            let (spans, highlights) = project_row_decorations_with_overlays(
-                &rendered,
-                row.runs,
-                row.abs_row,
-                Some((cursor_range, row.cursor_style)),
-                extras.palette,
-                row.selection,
-                overlays,
-            );
-            emit_styled_text(writer, node.child(2), &rendered, row.base_style, &spans, &highlights);
-        } else if row.line.is_empty() {
-            writer.text_static(node.child(2), row.base_style, "");
-        } else {
-            let (spans, highlights) = project_row_decorations_with_overlays(
-                row.line,
-                row.runs,
-                row.abs_row,
-                None,
-                extras.palette,
-                row.selection,
-                overlays,
-            );
-            emit_styled_text(writer, node.child(2), row.line, row.base_style, &spans, &highlights);
-        }
-    });
+    Some((total * safe_ratio).clamp(MIN_PANE_PX, total - MIN_PANE_PX))
 }

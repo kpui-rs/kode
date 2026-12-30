@@ -264,7 +264,7 @@ impl TerminalSlot {
                 self.extras.find.matches.len()
             )
         };
-        let available_profiles = self.visible_profile_labels();
+        let (available_profiles, active_profile_idx) = self.visible_profiles_with_active();
         let split_ratio = self.split_ratio_at(0).unwrap_or(0.5);
         TerminalScreenView {
             status_label: self.status_label(),
@@ -281,6 +281,7 @@ impl TerminalSlot {
             menu_open: self.extras.menu_open,
             profile_menu_open: self.extras.profile_menu_open,
             available_profiles,
+            active_profile_idx,
             find_open: self.extras.find.open,
             find_query: self.extras.find.query.clone(),
             find_cursor_byte: self.extras.find.cursor_byte,
@@ -365,7 +366,7 @@ impl TerminalSlot {
     }
 
     /// Projects OSC-133 command blocks intersecting the visible viewport row range.
-    fn visible_command_blocks(
+    pub(super) fn visible_command_blocks(
         &self,
         first_abs_row: u64,
         row_count: usize,
@@ -405,13 +406,19 @@ impl TerminalSlot {
             .is_some_and(TermScreenMirror::snap_to_bottom)
     }
 
-    /// Returns discovered shell labels only while the inline profile picker is expanded.
-    fn visible_profile_labels(&self) -> Vec<String> {
-        if self.extras.profile_menu_open {
-            self.available_shells().into_iter().map(|p| p.label).collect()
-        } else {
-            Vec::new()
+    /// Returns discovered shell labels and the active/default index while the picker is open.
+    fn visible_profiles_with_active(&self) -> (Vec<String>, Option<usize>) {
+        if !self.extras.profile_menu_open {
+            return (Vec::new(), None);
         }
+        let shells = self.available_shells();
+        let active_idx = self
+            .active_shell_command
+            .as_deref()
+            .and_then(|cmd| shells.iter().position(|p| p.command == cmd))
+            .or_else(|| (!shells.is_empty()).then_some(0));
+        let labels = shells.into_iter().map(|p| p.label).collect();
+        (labels, active_idx)
     }
 
     /// Summarizes the active session lifecycle tuple `(starting, exited, live, failure_reason)`.
