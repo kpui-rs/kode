@@ -84,6 +84,27 @@ fn schema_queries_and_secret_invariants_hold() {
 }
 
 #[test]
+fn layered_config_accepts_plugin_arrays_and_object_and_rejects_bad_types() {
+    let valid = r#"{
+        "plugins.enabled": ["ext-demo"],
+        "plugins.disabled": [],
+        "pluginSettings": { "ext-demo": { "auto_format": true } }
+    }"#;
+    let res = load_layered_config(&[(ConfigTier5::Global, "user/settings.jsonc", valid)]);
+    assert!(res.problems.is_empty(), "unexpected problems: {:?}", res.problems);
+    assert!(res.effective.get("plugins.enabled").is_some());
+    assert!(res.effective.get("pluginSettings").is_some());
+
+    let bad = r#"{
+        "plugins.enabled": 123,
+        "plugins.disabled": ["ok", 9],
+        "pluginSettings": "bad"
+    }"#;
+    let bad_res = load_layered_config(&[(ConfigTier5::Global, "user/settings.jsonc", bad)]);
+    assert_eq!(bad_res.problems.len(), 3, "got {:?}", bad_res.problems);
+}
+
+#[test]
 fn atomic_write_refuses_corrupt_external_modified_and_secrets() {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)

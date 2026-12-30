@@ -27,6 +27,10 @@ pub enum SettingKind {
     String,
     Path,
     Keymap,
+    /// JSON array of strings (for example `plugins.enabled` and `plugins.disabled`).
+    StringArray,
+    /// Nested JSON object (for example per-plugin `pluginSettings` overrides).
+    Object,
     /// Credentials are never stored in JSONC or assigned a schema default.
     Secret,
 }
@@ -47,6 +51,8 @@ pub enum SettingDefault {
     Bool(bool),
     Int(i64),
     Str(&'static str),
+    /// Empty JSON array `[]` default for list-valued settings.
+    EmptyArray,
 }
 
 impl SettingDefault {
@@ -56,6 +62,7 @@ impl SettingDefault {
             Self::Bool(v) => JsonValueKind::Bool(v),
             Self::Int(v) => JsonValueKind::Number(v.to_string()),
             Self::Str(s) => JsonValueKind::String(s.to_owned()),
+            Self::EmptyArray => JsonValueKind::Array(Vec::new()),
         };
         Some(JsonValue {
             kind,
@@ -209,7 +216,13 @@ fn flatten_object(
             format!("{prefix}.{key}")
         };
         if let Some(nested) = value.as_object() {
-            flatten_object(&full, nested, out);
+            // Preserve schema-typed object settings (such as `pluginSettings`) intact so
+            // validation checks the container type instead of flattening arbitrary plugin keys.
+            if setting_spec(&full).is_some_and(|spec| spec.kind == SettingKind::Object) {
+                out.insert(full, value.clone());
+            } else {
+                flatten_object(&full, nested, out);
+            }
         } else {
             out.insert(full, value.clone());
         }
@@ -293,6 +306,15 @@ fn validate_value(kind: SettingKind, value: &JsonValue) -> Result<(), String> {
             .as_str()
             .map(|_| ())
             .ok_or_else(|| "expected string value".to_owned()),
+        SettingKind::StringArray => value
+            .as_array()
+            .filter(|items| items.iter().all(|item| item.as_str().is_some()))
+            .map(|_| ())
+            .ok_or_else(|| "expected array of strings".to_owned()),
+        SettingKind::Object => value
+            .as_object()
+            .map(|_| ())
+            .ok_or_else(|| "expected JSON object".to_owned()),
         SettingKind::Secret => Err("secret settings cannot appear in JSONC".to_owned()),
     }
 }

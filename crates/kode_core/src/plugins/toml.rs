@@ -76,12 +76,21 @@ impl TomlValue {
     }
 }
 
+/// One resolved path step pointing into either a map entry or a specific array-of-tables element.
+#[derive(Clone, Debug)]
+enum PathStep {
+    Key(String),
+    ArrayIndex(String, usize),
+}
+
 /// Active insertion target inside the root TOML table.
 #[derive(Clone, Debug)]
-enum Cursor {
-    Root,
-    Table(Vec<String>),
-    ArrayTable(Vec<String>, usize),
+struct Cursor(Vec<PathStep>);
+
+impl Cursor {
+    const fn root() -> Self {
+        Self(Vec::new())
+    }
 }
 
 /// Parses a `plugin.toml` source string after stripping an optional UTF-8 BOM.
@@ -94,7 +103,7 @@ pub fn parse_toml(raw: &str) -> Result<BTreeMap<String, TomlValue>, PluginManife
         });
     }
     let mut root: BTreeMap<String, TomlValue> = BTreeMap::new();
-    let mut cursor = Cursor::Root;
+    let mut cursor = Cursor::root();
     let lines: Vec<&str> = source.lines().collect();
     let mut idx = 0_usize;
 
@@ -107,14 +116,12 @@ pub fn parse_toml(raw: &str) -> Result<BTreeMap<String, TomlValue>, PluginManife
         }
         if let Some(inner) = stripped.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
             let path = parse_header_path(inner, line_no)?;
-            let new_idx = push_array_table(&mut root, &path, line_no)?;
-            cursor = Cursor::ArrayTable(path, new_idx);
+            cursor = Cursor(push_array_table(&mut root, &path, line_no)?);
             continue;
         }
         if let Some(inner) = stripped.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
             let path = parse_header_path(inner, line_no)?;
-            ensure_table_path(&mut root, &path, line_no)?;
-            cursor = Cursor::Table(path);
+            cursor = Cursor(ensure_table_path(&mut root, &path, line_no)?);
             continue;
         }
         let Some((raw_key, raw_val)) = stripped.split_once('=') else {
@@ -162,18 +169,41 @@ fn parse_header_path(inner: &str, line_no: usize) -> Result<Vec<String>, PluginM
     Ok(parts)
 }
 
-fn ensure_table_path(
-    root: &mut BTreeMap<String, TomlValue>,
-    path: &[String],
+/// Descends through `prefix`, attaching to the most recent element when crossing an array-of-tables.
+fn descend_parent_path<'a>(
+    root: &'a mut BTreeMap<String, TomlValue>,
+    prefix: &[String],
     line_no: usize,
-) -> Result<(), PluginManifestError> {
+) -> Result<(&'a mut BTreeMap<String, TomlValue>, Vec<PathStep>), PluginManifestError> {
     let mut cur = root;
-    for seg in path {
+    let mut steps = Vec::with_capacity(prefix.len() + 1);
+    for seg in prefix {
         let entry = cur
             .entry(seg.clone())
             .or_insert_with(|| TomlValue::Table(BTreeMap::new()));
         match entry {
-            TomlValue::Table(map) => cur = map,
+            TomlValue::Table(map) => {
+                steps.push(PathStep::Key(seg.clone()));
+                cur = map;
+            }
+            TomlValue::Array(items) => {
+                let last_idx = items.len().checked_sub(1).ok_or_else(|| {
+                    PluginManifestError::ParseError(format!(
+                        "line {line_no}: array `{seg}` has no parent table entry"
+                    ))
+                })?;
+                match items.get_mut(last_idx) {
+                    Some(TomlValue::Table(map)) => {
+                        steps.push(PathStep::ArrayIndex(seg.clone(), last_idx));
+                        cur = map;
+                    }
+                    _ => {
+                        return Err(PluginManifestError::ParseError(format!(
+                            "line {line_no}: array `{seg}` does not contain tables"
+                        )));
+                    }
+                }
+            }
             _ => {
                 return Err(PluginManifestError::ParseError(format!(
                     "line {line_no}: path segment `{seg}` is not a table"
@@ -181,31 +211,26 @@ fn ensure_table_path(
             }
         }
     }
-    Ok(())
+    Ok((cur, steps))
+}
+
+fn ensure_table_path(
+    root: &mut BTreeMap<String, TomlValue>,
+    path: &[String],
+    line_no: usize,
+) -> Result<Vec<PathStep>, PluginManifestError> {
+    descend_parent_path(root, path, line_no).map(|(_, steps)| steps)
 }
 
 fn push_array_table(
     root: &mut BTreeMap<String, TomlValue>,
     path: &[String],
     line_no: usize,
-) -> Result<usize, PluginManifestError> {
+) -> Result<Vec<PathStep>, PluginManifestError> {
     let (last, prefix) = path.split_last().ok_or_else(|| {
         PluginManifestError::ParseError(format!("line {line_no}: empty array table header"))
     })?;
-    let mut cur = root;
-    for seg in prefix {
-        let entry = cur
-            .entry(seg.clone())
-            .or_insert_with(|| TomlValue::Table(BTreeMap::new()));
-        match entry {
-            TomlValue::Table(map) => cur = map,
-            _ => {
-                return Err(PluginManifestError::ParseError(format!(
-                    "line {line_no}: path segment `{seg}` is not a table"
-                )));
-            }
-        }
-    }
+    let (cur, mut steps) = descend_parent_path(root, prefix, line_no)?;
     let arr_entry = cur
         .entry(last.clone())
         .or_insert_with(|| TomlValue::Array(Vec::new()));
@@ -219,8 +244,10 @@ fn push_array_table(
             "line {line_no}: exceeded maximum array-of-tables limit ({MAX_ARRAY_TABLES})"
         )));
     }
+    let new_idx = items.len();
     items.push(TomlValue::Table(BTreeMap::new()));
-    Ok(items.len() - 1)
+    steps.push(PathStep::ArrayIndex(last.clone(), new_idx));
+    Ok(steps)
 }
 
 fn target_table_mut<'a>(
@@ -228,50 +255,35 @@ fn target_table_mut<'a>(
     cursor: &Cursor,
     line_no: usize,
 ) -> Result<&'a mut BTreeMap<String, TomlValue>, PluginManifestError> {
-    match cursor {
-        Cursor::Root => Ok(root),
-        Cursor::Table(path) => {
-            let mut cur = root;
-            for seg in path {
-                match cur.get_mut(seg) {
-                    Some(TomlValue::Table(map)) => cur = map,
-                    _ => {
-                        return Err(PluginManifestError::ParseError(format!(
-                            "line {line_no}: table `{seg}` missing"
-                        )));
-                    }
+    let mut cur = root;
+    for step in &cursor.0 {
+        match step {
+            PathStep::Key(seg) => match cur.get_mut(seg) {
+                Some(TomlValue::Table(map)) => cur = map,
+                _ => {
+                    return Err(PluginManifestError::ParseError(format!(
+                        "line {line_no}: table `{seg}` missing"
+                    )));
                 }
-            }
-            Ok(cur)
-        }
-        Cursor::ArrayTable(path, index) => {
-            let (last, prefix) = path.split_last().ok_or_else(|| {
-                PluginManifestError::ParseError(format!("line {line_no}: empty array cursor"))
-            })?;
-            let mut cur = root;
-            for seg in prefix {
-                match cur.get_mut(seg) {
-                    Some(TomlValue::Table(map)) => cur = map,
-                    _ => {
-                        return Err(PluginManifestError::ParseError(format!(
-                            "line {line_no}: parent table `{seg}` missing"
-                        )));
-                    }
-                }
-            }
-            match cur.get_mut(last) {
+            },
+            PathStep::ArrayIndex(seg, index) => match cur.get_mut(seg) {
                 Some(TomlValue::Array(items)) => match items.get_mut(*index) {
-                    Some(TomlValue::Table(map)) => Ok(map),
-                    _ => Err(PluginManifestError::ParseError(format!(
-                        "line {line_no}: array table index missing"
-                    ))),
+                    Some(TomlValue::Table(map)) => cur = map,
+                    _ => {
+                        return Err(PluginManifestError::ParseError(format!(
+                            "line {line_no}: array table index missing"
+                        )));
+                    }
                 },
-                _ => Err(PluginManifestError::ParseError(format!(
-                    "line {line_no}: array table `{last}` missing"
-                ))),
-            }
+                _ => {
+                    return Err(PluginManifestError::ParseError(format!(
+                        "line {line_no}: array table `{seg}` missing"
+                    )));
+                }
+            },
         }
     }
+    Ok(cur)
 }
 
 fn parse_value(raw: &str, line_no: usize) -> Result<TomlValue, PluginManifestError> {
@@ -479,3 +491,7 @@ fn has_balanced_brackets(raw: &str) -> bool {
     }
     !in_basic && !in_literal && depth == 0
 }
+
+#[cfg(test)]
+#[path = "toml_tests.rs"]
+mod tests;

@@ -74,6 +74,10 @@ pub fn validate_single_setting(key: &str, value: &JsonValue) -> Option<SettingVa
         SettingKind::String | SettingKind::Path | SettingKind::Keymap | SettingKind::Secret => {
             matches!(value.kind(), JsonValueKind::String(_))
         }
+        SettingKind::StringArray => value
+            .as_array()
+            .is_some_and(|items| items.iter().all(|item| item.as_str().is_some())),
+        SettingKind::Object => matches!(value.kind(), JsonValueKind::Object(_)),
     };
     if valid {
         None
@@ -94,6 +98,7 @@ pub fn default_setting_value(key: &str) -> Option<JsonValue> {
         SettingDefault::Bool(b) => JsonValueKind::Bool(b),
         SettingDefault::Int(n) => JsonValueKind::Number(n.to_string()),
         SettingDefault::Str(s) => JsonValueKind::String(s.to_owned()),
+        SettingDefault::EmptyArray => JsonValueKind::Array(Vec::new()),
     };
     Some(JsonValue {
         kind,
@@ -162,6 +167,38 @@ mod tests {
         assert_eq!(map.len(), 2);
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].key, "files.autoSave");
+    }
+
+    #[test]
+    fn validates_plugin_string_arrays_and_plugin_settings_object() {
+        let valid = r#"{
+            "plugins.enabled": ["ext-demo"],
+            "plugins.disabled": [],
+            "pluginSettings": {
+                "ext-demo": {
+                    "auto_format": true,
+                    "mode": "balanced"
+                }
+            }
+        }"#;
+        let (map, errors) = validate_settings_jsonc(valid);
+        assert_eq!(map.len(), 3);
+        assert!(errors.is_empty(), "unexpected errors: {errors:?}");
+
+        let invalid = r#"{
+            "plugins.enabled": 123,
+            "plugins.disabled": ["ok", 42],
+            "pluginSettings": ["not-an-object"]
+        }"#;
+        let (_, errors) = validate_settings_jsonc(invalid);
+        assert_eq!(errors.len(), 3, "expected 3 errors, got: {errors:?}");
+        assert_eq!(errors[0].key, "pluginSettings");
+        assert_eq!(errors[1].key, "plugins.disabled");
+        assert_eq!(errors[2].key, "plugins.enabled");
+
+        let default_enabled = default_setting_value("plugins.enabled")
+            .unwrap_or_else(|| panic!("missing default for plugins.enabled"));
+        assert_eq!(default_enabled.as_array().map(<[_]>::len), Some(0));
     }
 
     #[test]

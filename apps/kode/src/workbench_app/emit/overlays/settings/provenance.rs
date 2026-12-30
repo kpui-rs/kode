@@ -104,12 +104,17 @@ pub(super) fn emit_jsonc_validation_banner(
         ],
     );
     writer.container(node, context.styles.shell.settings.setting_row, |w| {
+        // Use the clipped `grow_min_zero()` text column instead of `FitContent` `header_group`
+        // so `text.error`'s `WhiteSpace::Normal` wraps cleanly inside the right content pane.
         w.container(
             node.child(1),
-            context.styles.shell.settings.header_group,
+            context.styles.shell.settings.setting_text_col,
             |w| {
-                w.text_static(node.child(2), context.styles.text.error, "!");
-                w.text_styled(node.child(3), context.styles.text.error, &banner);
+                w.text_styled(
+                    node.child(3),
+                    context.styles.text.error,
+                    &format!("! {banner}"),
+                );
             },
         );
     });
@@ -233,5 +238,163 @@ mod tests {
             assert_eq!(resettable_key_code(key), Some(idx as u8));
             assert_eq!(resettable_key_by_code(idx as u8), Some(key));
         }
+    }
+
+    fn overlay_rect(
+        snapshot: &kpui::runtime::DerivedFrameSnapshot,
+        kernel: &kpui::kernel::Kernel,
+        scope: kpui::types::ScopeId,
+        key: NodeKey,
+        label: &str,
+    ) -> kpui::types::Rect<kpui::types::DevicePx> {
+        let slots = kernel.committed_scope_slots(scope).unwrap_or(&[]);
+        let idx = slots
+            .iter()
+            .position(|s| s.key == key)
+            .unwrap_or_else(|| panic!("missing slot for {label}"));
+        let node_id = kernel
+            .committed_scope_node_id(scope, idx)
+            .unwrap_or_else(|| panic!("missing node id for {label}"));
+        snapshot
+            .snapped_bounds()
+            .iter()
+            .find(|(id, _)| *id == node_id)
+            .map(|(_, rect)| *rect)
+            .unwrap_or_else(|| panic!("missing bounds for {label}"))
+    }
+
+    fn open_plugins_with_invalid_jsonc(
+        dir: &std::path::Path,
+        viewport: kpui::prelude::Size<kpui::prelude::Px>,
+    ) -> crate::fixture::WorkbenchSession<kpui::prelude::HeadlessHost> {
+        let settings_path = dir.join("settings.jsonc");
+        std::fs::write(
+            &settings_path,
+            "{\n  \"plugins.enabled\": \"not-an-array-value-and-very-long-invalid-payload-for-wrap-check\"\n}\n",
+        )
+        .unwrap_or_else(|e| panic!("write: {e}"));
+        let settings =
+            crate::workbench_app::shell_state::SettingsState::load_from_file(&settings_path)
+                .unwrap_or_else(|e| panic!("load: {e}"));
+        let mut session = crate::fixture::create_workbench_runtime_with_settings(
+            &kode_core::WorkbenchSettings::new(),
+            settings,
+            kpui::prelude::HeadlessHost::new(viewport),
+            dir,
+            kpui::prelude::WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime: {e}"));
+        session
+            .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::ToggleSettings)
+            .unwrap_or_else(|e| panic!("open settings: {e}"));
+        session
+            .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::SetSettingsCategory(8))
+            .unwrap_or_else(|e| panic!("open plugins: {e}"));
+        session
+            .runtime
+            .rebuild_frame()
+            .unwrap_or_else(|e| panic!("rebuild: {e}"));
+        session
+    }
+
+    fn snapshot_overlay(
+        session: &crate::fixture::WorkbenchSession<kpui::prelude::HeadlessHost>,
+        viewport: kpui::prelude::Size<kpui::prelude::Px>,
+    ) -> kpui::runtime::DerivedFrameSnapshot {
+        let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        let scopes = session.scopes.all();
+        let palette = {
+            let c = state.0.controller.borrow();
+            crate::workbench_app::theme::active_palette_for_state(&c, &state.0)
+        };
+        let input = kpui::runtime::CommittedFrameInput::new(
+            session.runtime.kernel(),
+            &scopes,
+            session.runtime.style_table(),
+            &palette,
+            viewport,
+            kpui::types::ScaleFactor::STANDARD_1X,
+        );
+        let mut pipeline = kpui::runtime::FramePipeline::default();
+        pipeline
+            .project_snapshot(&input)
+            .unwrap_or_else(|e| panic!("project_snapshot: {e}"))
+    }
+
+    #[test]
+    fn validation_banner_stays_strictly_inside_right_content_column() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "kode-w38-banner-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let viewport = kpui::prelude::Size::new(kpui::prelude::Px(900.0), kpui::prelude::Px(640.0));
+        let session = open_plugins_with_invalid_jsonc(&dir, viewport);
+        let snapshot = snapshot_overlay(&session, viewport);
+
+        let kernel = session.runtime.kernel();
+        let scope = session.scopes.overlay;
+        let card = NodeKey::from_str("kode/settings/card");
+        let sidebar = overlay_rect(&snapshot, kernel, scope, card.child(2).child(1), "sidebar");
+        let content = overlay_rect(&snapshot, kernel, scope, card.child(2).child(2), "right_pane");
+        let banner_node = card.child(2).child(2).child(2).child(9);
+        let banner_row = overlay_rect(&snapshot, kernel, scope, banner_node, "banner_row");
+        let banner_inner = overlay_rect(
+            &snapshot,
+            kernel,
+            scope,
+            banner_node.child(1),
+            "banner_inner",
+        );
+        let banner_text = overlay_rect(
+            &snapshot,
+            kernel,
+            scope,
+            banner_node.child(3),
+            "banner_text",
+        );
+        let sidebar_right = sidebar.origin.x.0 + sidebar.size.width.0;
+        let content_right = content.origin.x.0 + content.size.width.0;
+        let _ = std::fs::remove_dir_all(&dir);
+        for (name, rect) in [
+            ("banner", banner_row),
+            ("inner", banner_inner),
+            ("text", banner_text),
+        ] {
+            let left = rect.origin.x.0;
+            let right = left + rect.size.width.0;
+            assert!(
+                left >= sidebar_right && right <= content_right,
+                "{name}=({left}..{right}) escaped [{sidebar_right}..{content_right}]"
+            );
+        }
+        let band_top = banner_row.origin.y.0 as f32;
+        let band_bot = (banner_row.origin.y.0 + banner_row.size.height.0) as f32;
+        let leaked: Vec<(f32, f32)> = session
+            .runtime
+            .frame_plan()
+            .glyph_instances()
+            .iter()
+            .filter(|g| {
+                g.pos[1] >= band_top
+                    && g.pos[1] <= band_bot
+                    && g.pos[0] >= sidebar.origin.x.0 as f32
+                    && g.pos[0] < sidebar_right as f32
+            })
+            .map(|g| (g.pos[0], g.pos[1]))
+            .collect();
+        assert!(
+            leaked.is_empty(),
+            "banner glyphs leaked left of sidebar_right={sidebar_right}: {leaked:?}"
+        );
+        assert!(
+            banner_inner.size.width.0 <= banner_row.size.width.0,
+            "banner_inner width {} > banner_row width {}",
+            banner_inner.size.width.0,
+            banner_row.size.width.0
+        );
     }
 }
