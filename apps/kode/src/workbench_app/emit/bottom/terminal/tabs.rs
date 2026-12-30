@@ -15,10 +15,9 @@ use crate::workbench_app::terminal::TerminalTabView;
 
 /// Emits the terminal session tabs inline inside the shared single-row bottom header.
 ///
-/// The active tab uses a flat transparent style with a thin `3px` accent underline and always
-/// shows a close (`×`) affordance; inactive tabs stay flat without a solid pill fill and reveal
-/// no close affordance until they become active. Horizontal scrolling chevrons appear only when
-/// the tab rail overflows the allocated header budget.
+/// The active tab uses a flat transparent style with a thin `3px` accent underline; every
+/// non-renaming tab keeps a consistent close (`×`) affordance matching the editor tab bar.
+/// Horizontal scrolling chevrons appear only when the tab rail overflows the allocated budget.
 pub(crate) fn emit_session_tabs_inline(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -105,7 +104,7 @@ fn emit_tab_chip(
         } else {
             writer.text_styled(chip_node.child(1), fg, &tab.label);
         }
-        if tab.active && !tab.renaming {
+        if !tab.renaming {
             let close = chip_node.child(2);
             writer.begin_container(close, context.styles.shell.controls.icon_button);
             writer.on_click(context.routes.terminal_g1.bind(

@@ -41,11 +41,7 @@ impl TerminalSlot {
         if self.manager.summary(target).is_none() {
             return Err("terminal session not found".to_string());
         }
-        let saved_cwd = self
-            .session_cwds
-            .get(&target)
-            .cloned()
-            .or_else(|| self.workspace_root.clone());
+        let saved_cwd = self.effective_spawn_cwd(Some(target));
         let saved_title = self.custom_titles.get(&target).cloned();
         let saved_suppressed = self.is_paste_confirm_suppressed(target);
         let saved_pos = self.tab_order.iter().position(|&id| id == target);

@@ -56,6 +56,53 @@ pub(crate) struct TerminalMenuState {
     pub(crate) has_live_session: bool,
 }
 
+/// Resolves a spawn working directory in priority order under a `workspace_gen` fence:
+/// 1. `preferred_session_cwd` (e.g. active split leaf or restarted session), if valid on disk.
+/// 2. `workspace_root`, if valid on disk.
+/// 3. User home directory (`USERPROFILE` / `HOME`) when `fallback_to_home` is true, else `None`.
+///
+/// Returns `None` when `workspace_gen != current_gen` so stale requests never spawn processes.
+pub(crate) fn resolve_effective_spawn_cwd(
+    preferred_session_cwd: Option<&Path>,
+    workspace_root: Option<&Path>,
+    workspace_gen: u64,
+    current_gen: u64,
+    fallback_to_home: bool,
+) -> Option<ResolvedSpawnCwd> {
+    if workspace_gen != current_gen {
+        return None;
+    }
+    if let Some(dir) = resolve_working_dir(preferred_session_cwd) {
+        return Some(ResolvedSpawnCwd {
+            workspace_gen,
+            working_dir: Some(dir),
+            fell_back: false,
+        });
+    }
+    if let Some(dir) = resolve_working_dir(workspace_root) {
+        return Some(ResolvedSpawnCwd {
+            workspace_gen,
+            working_dir: Some(dir),
+            fell_back: false,
+        });
+    }
+    let fell_back = preferred_session_cwd.is_some() || workspace_root.is_some();
+    let working_dir = fallback_to_home.then(user_home_dir).flatten();
+    Some(ResolvedSpawnCwd {
+        workspace_gen,
+        working_dir,
+        fell_back,
+    })
+}
+
+/// Returns the current user's validated home directory as a safe spawn fallback.
+pub(crate) fn user_home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+        .and_then(|dir| resolve_working_dir(Some(&dir)))
+}
+
 /// Resolves a spawn working directory only when `workspace_gen` matches the live fence.
 ///
 /// Returns `None` for stale requests whose workspace generation no longer matches. Valid requests
@@ -66,16 +113,7 @@ pub(crate) fn resolve_spawn_cwd(
     workspace_gen: u64,
     current_gen: u64,
 ) -> Option<ResolvedSpawnCwd> {
-    if workspace_gen != current_gen {
-        return None;
-    }
-    let resolved = resolve_working_dir(workspace_root);
-    let fell_back = workspace_root.is_some() && resolved.is_none();
-    Some(ResolvedSpawnCwd {
-        workspace_gen,
-        working_dir: resolved,
-        fell_back,
-    })
+    resolve_effective_spawn_cwd(None, workspace_root, workspace_gen, current_gen, false)
 }
 
 /// Lists validated interactive shell profiles discovered on the current host.
