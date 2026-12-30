@@ -407,6 +407,7 @@ fn activate_quick_action(state: &mut WorkbenchState, action: QuickActionId) -> R
                 let root = state.controller.try_borrow().map_err(|_| "controller busy".to_owned())?.active_branch_repo_root();
                 w22_actions::execute_checkout_ref(&root, &query)?;
                 if let Ok(mut c) = state.controller.try_borrow_mut() {
+                    c.sync_branch_label_from_head();
                     c.request_git_async_refresh();
                     c.git_log_mut().spawn_log_reload_async();
                 }

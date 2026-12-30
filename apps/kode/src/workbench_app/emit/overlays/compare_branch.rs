@@ -337,8 +337,7 @@ fn emit_header(
     writer.text_styled(title_node.child(4), context.styles.text.dim, display_path);
     writer.end();
     writer.begin_container(input_node, context.styles.shell.dock.input);
-    apply_height(writer, 26.0);
-    apply_width(writer, PICKER_WIDTH_PX - 12.0);
+    apply_size(writer, PICKER_WIDTH_PX - 12.0, 26.0);
     writer.a11y(SemanticRole::TextBox, &placeholder);
     writer.icon_source(
         input_node.child(1),
@@ -383,8 +382,7 @@ fn emit_branch_rows(
             context.styles.shell.controls.menu_item
         };
         writer.begin_container(row, style);
-        apply_height(writer, PICKER_ROW_H_PX);
-        apply_width(writer, PICKER_WIDTH_PX - 12.0);
+        apply_size(writer, PICKER_WIDTH_PX - 12.0, PICKER_ROW_H_PX);
         writer.on_click(
             context
                 .routes
@@ -474,8 +472,14 @@ fn apply_width(writer: &mut SlotWriter, width_px: f32) {
     }
 }
 
-fn apply_height(writer: &mut SlotWriter, height_px: f32) {
-    if let Ok(ov) = LayoutOverride::new_checked(0.0, height_px, 0.0, 0.0, LayoutOverrideFlags::FIXED_H) {
+fn apply_size(writer: &mut SlotWriter, width_px: f32, height_px: f32) {
+    if let Ok(ov) = LayoutOverride::new_checked(
+        width_px,
+        height_px,
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
+    ) {
         writer.set_layout_override(ov);
     }
 }
@@ -483,3 +487,7 @@ fn apply_height(writer: &mut SlotWriter, height_px: f32) {
 #[cfg(test)]
 #[path = "compare_branch_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "compare_branch_runtime_tests.rs"]
+mod runtime_tests;

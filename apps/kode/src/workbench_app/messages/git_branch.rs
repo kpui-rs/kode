@@ -254,6 +254,7 @@ pub(super) fn reduce_branch_checkout_tag(state: &mut WorkbenchState) -> Result<(
     )
     .map_err(|err| format!("checkout failed: {err}"))?;
     let mut c = reduce::controller_mut(state)?;
+    c.sync_branch_label_from_head();
     c.request_git_async_refresh();
     c.git_log_mut().spawn_log_reload_async();
     drop(c);

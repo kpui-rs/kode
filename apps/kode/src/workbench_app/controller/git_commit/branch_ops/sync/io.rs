@@ -17,6 +17,7 @@ impl KodeWorkbench {
     pub(crate) fn sync_after_branch_worktree_change(&mut self) {
         let _ = self.reload_open_buffers_after_checkout();
         let _ = self.refresh_workspace();
+        self.request_git_async_refresh();
         self.git_log_mut().spawn_log_reload_async();
         self.git_refresh_dirty = true;
     }
