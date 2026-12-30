@@ -190,6 +190,7 @@ pub(crate) fn handle_event_with_ctx(
     let mut capture = CaptureRequest::Keep;
     let rebuild = match event {
         PlatformEvent::PointerButton { button: PointerButton::Primary, pressed: true, position, .. } if !super::has_blocking_overlay(state) => {
+            if crate::workbench_app::emit::overlays::gutter_menu::keep_open_on_primary_down(state, ctx, *position) { return (false, CaptureRequest::Keep); }
             state.shell.w6.editor_context_menu = None;
             let _ = crate::workbench_app::emit::overlays::gutter_menu::close_gutter_menu(state);
             handle_primary_down(state, bridge, ctx, now_ms, *position, &mut capture)

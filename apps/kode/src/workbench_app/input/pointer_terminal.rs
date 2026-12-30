@@ -338,6 +338,32 @@ fn point_inside_editor_surface(ctx: &EventCtx<'_>, position: Point<Px>) -> bool 
         .is_some_and(|bounds| point_in_rect(position, bounds))
 }
 
+/// Resolves the logical line number when secondary-clicking anywhere inside a row's gutter bounds
+/// (including the fold-chevron slot and expanded blame column) even if primary hit-testing returns `Outside`.
+fn resolve_gutter_line_at_point(
+    ctx: &EventCtx<'_>,
+    position: Point<Px>,
+    visible_lines: &[u64],
+) -> Option<u64> {
+    let lines_key = NodeKey::from_str("kode/editor/surface").child(10);
+    for &line_number in visible_lines {
+        for seg_idx in 0..32_u16 {
+            let row_key = kode_editor::visual_row_node_key(lines_key, line_number, seg_idx);
+            let Some(gutter_bounds) = ctx.node_bounds(LocalNodeKey::semantic(row_key.child(1)))
+            else {
+                if seg_idx == 0 {
+                    continue;
+                }
+                break;
+            };
+            if point_in_rect(position, gutter_bounds) {
+                return Some(line_number);
+            }
+        }
+    }
+    None
+}
+
 /// Opens the editor right-click context menu when secondary-clicking inside a single or split pane.
 pub(super) fn handle_editor_secondary_down(
     state: &mut WorkbenchState,
@@ -355,6 +381,13 @@ pub(super) fn handle_editor_secondary_down(
     let target = super::editor::pointer::resolve_pointer_target(ctx, position, visible_lines);
     if !matches!(target, super::editor::EditorPointerTarget::Outside) {
         return handle_editor_secondary_target(state, target, position);
+    }
+    if let Some(line_number) = resolve_gutter_line_at_point(ctx, position, visible_lines) {
+        return handle_editor_secondary_target(
+            state,
+            super::editor::EditorPointerTarget::Gutter { line_number },
+            position,
+        );
     }
     if !point_inside_editor_surface(ctx, position) || !super::focus::editor_document_active(state) {
         return false;

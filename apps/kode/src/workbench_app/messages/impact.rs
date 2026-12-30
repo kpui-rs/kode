@@ -213,7 +213,7 @@ impl ImpactSnapshot {
             // Mirror `emit/editor.rs` modal suppression so closing Settings/Quick Open re-emits Find Bar.
             find_bar_sig: impact_table::find_bar_signature(shell),
             inlay_sig,
-            git_gutter_sig: impact_table::git_gutter_signature(shell),
+            git_gutter_sig: impact_table::git_gutter_signature(shell) ^ crate::workbench_app::emit::editor::gutter_diff::blame_gutter_impact_hash(shell).rotate_left(17),
             gutter_popup_sig: impact_table::gutter_popup_signature(shell),
             missing_on_disk_sig,
         }
@@ -496,5 +496,5 @@ fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
     h = h.rotate_left(3) ^ s.w6.recent_files.impact_hash();
     h = h.rotate_left(3) ^ (s.tab_overflow_page as u64);
     h = h.rotate_left(3) ^ state.lsp_bridge.overlay_impact_hash();
-    h ^ crate::workbench_app::emit::project::explorer::new_popup::new_popup_impact_hash()
+    h ^ crate::workbench_app::emit::project::explorer::new_popup::new_popup_impact_hash() ^ crate::workbench_app::emit::overlays::gutter_menu::gutter_menu_impact_hash(s).rotate_left(13)
 }
