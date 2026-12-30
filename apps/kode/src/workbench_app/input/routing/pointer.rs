@@ -34,11 +34,12 @@ pub(crate) fn focus_find_bar_from_pointer(
         focus_inline_replace(state, true);
         return true;
     }
-    let query_text = FIND_CARD_KEY.child(1).child(1);
-    if ctx
-        .node_bounds(LocalNodeKey::semantic(query_text))
-        .is_some_and(|bounds| contains_point(bounds, point))
-    {
+    let query_box = FIND_CARD_KEY.child(1);
+    let query_text = query_box.child(1);
+    if [query_text, query_box].into_iter().any(|key| {
+        ctx.node_bounds(LocalNodeKey::semantic(key))
+            .is_some_and(|bounds| contains_point(bounds, point))
+    }) {
         focus_inline_replace(state, false);
         return true;
     }

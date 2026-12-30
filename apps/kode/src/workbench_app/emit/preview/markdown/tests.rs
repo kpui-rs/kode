@@ -172,6 +172,11 @@ fn markdown_preview_single_header_scroll_offset_toc_and_no_wedge() {
         .kernel()
         .committed_scope_slots(session.scopes.editor)
         .unwrap_or_else(|| panic!("missing editor slots"));
+    let preview_header_key = NodeKey::from_str("kode/preview/surface").child(2).child(1);
+    assert!(
+        editor_slots.iter().all(|s| s.key != preview_header_key),
+        "redundant Markdown Preview | TOC top sub-bar must be omitted so preview sits flush"
+    );
     for slot in editor_slots {
         if let Some(txt) = session.runtime.kernel().committed_text(session.scopes.editor, slot) {
             assert!(!txt.contains("blocks ·"), "debug counter HUD must be removed, found: {txt}");

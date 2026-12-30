@@ -93,6 +93,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     {
             tabs::emit_tabbar_v5(writer, context, key("kode/editor/tabbar"));
             missing_banner::emit_if_active(writer, context);
+    find_card::emit_docked_find_bar_if_open(writer, context);
             match surface {
                 ActiveCenterSurface::Diff => {
                     if let Some(diff_data) = &context.view.diff {
@@ -147,7 +148,6 @@ pub(crate) struct EditorOverlayInput<'a> {
     pub(crate) active_doc_rev: u64,
     pub(crate) active_repo_gen: u64,
     pub(crate) highlight_styles: Option<&'a EditorHighlightStyles>,
-    pub(crate) find_bar: Option<&'a FindBarProps<'a>>,
     pub(crate) split_width_px: Option<f32>,
     pub(crate) exact_squiggles: &'a [crate::workbench_app::lsp::sync::DiagnosticSquiggle],
 }
@@ -158,37 +158,6 @@ fn emit_code_with_width(
     context: &RenderContext<'_>,
     split_width_px: Option<f32>,
 ) {
-    let find_state = &context.shell.w6.find_replace;
-    // A status cached for a previous document must not leak across a tab switch; the
-    // match view fence is already stamped by `run_find_with_state`/replace-apply.
-    let active_view_raw = context
-        .view
-        .tabs
-        .iter()
-        .find(|tab| tab.active)
-        .map_or(u64::MAX, |tab| tab.view_id.raw());
-    let status = find_state.match_status.as_deref().filter(|_| {
-        find_bar_layout::status_matches_active_view(find_state.match_view_raw, active_view_raw)
-    });
-    let find_props = find_state.open.then(|| FindBarProps {
-        query: find_state.query.as_str(), replacement: find_state.replacement.as_str(),
-        replace_open: find_state.replace_open, focus_replace: find_state.focus_replace,
-        case_sensitive: find_state.case_sensitive, whole_word: find_state.whole_word,
-        regex: find_state.regex, in_selection: find_state.in_selection,
-        match_status: status, error: find_state.error.as_deref(),
-        actions: FindBarActions {
-            focus_query: Some(command_action(context, Command::FindFocusQuery)),
-            toggle_case: Some(command_action(context, Command::FindToggleCase)),
-            toggle_whole_word: Some(command_action(context, Command::FindToggleWholeWord)),
-            toggle_regex: Some(command_action(context, Command::FindToggleRegex)),
-            toggle_in_selection: Some(command_action(context, Command::FindToggleInSelection)),
-            prev_match: Some(command_action(context, Command::FindPrev)),
-            next_match: Some(command_action(context, Command::FindNext)),
-            replace_one: Some(command_action(context, Command::FindReplaceOne)),
-            replace_all: Some(command_action(context, Command::FindReplaceAll)),
-            close: Some(command_action(context, Command::FindClose)),
-        },
-    });
     let overlay = EditorOverlayInput {
         selection: context.editor_selection,
         find_matches: context.editor_find_matches,
@@ -196,7 +165,6 @@ fn emit_code_with_width(
         bracket_pair: context.editor_bracket_pair,
         git_gutter: gutter_diff::active_git_gutter(context),
         highlight_styles: Some(&context.styles.editor_highlights),
-        find_bar: find_props.as_ref(),
         split_width_px,
         exact_squiggles: context.diagnostics_fanout.map_or(&[], |f| f.editor_squiggles.as_slice()),
         ..EditorOverlayInput::default()
@@ -276,7 +244,7 @@ pub(crate) fn editor_row_budget(context: &RenderContext<'_>) -> usize {
     }
 }
 
-/// Emits active gutter diff popover and floating Find card strictly after chrome strips.
+/// Emits the active gutter diff popover strictly after chrome strips.
 fn emit_editor_overlays_after_strips(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -284,17 +252,6 @@ fn emit_editor_overlays_after_strips(
     overlay: &EditorOverlayInput<'_>,
 ) {
     gutter_diff::emit_gutter_diff_popup_if_open(writer, context, node.child(90), overlay.git_gutter);
-    // Hide the floating Find card while a top-level modal owns focus so its chips never
-    // compete visually or interactively with Quick Open / Settings (`#1012`).
-    if context.shell.w6.quick_open.open || context.shell.settings_open {
-        return;
-    }
-    if let Some(find_props) = overlay.find_bar {
-        find_card::emit_find_card_live(writer, context, find_props, overlay.split_width_px);
-    } else if context.shell.w6.find_open {
-        let find_props = FindBarProps::from_wave6_shell(context);
-        find_card::emit_find_card_live(writer, context, &find_props, overlay.split_width_px);
-    }
 }
 
 /// Emits one physical line (or bounded wrapped segments) with active-line caret bar.

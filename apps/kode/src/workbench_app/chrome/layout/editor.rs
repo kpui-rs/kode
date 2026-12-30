@@ -2,6 +2,7 @@
 
 //! Editor card, tab bar, gutter, caret, scrollbar, and code-surface style registration.
 
+pub(crate) mod find_bar;
 mod tabs;
 
 use kpui::kernel::RegisterError;
@@ -13,8 +14,8 @@ use kpui::prelude::{
 use kpui::style::{AlignItems, JustifyContent, OverflowAxes};
 use kpui::types::Color;
 
-use super::super::tokens::{self, PANEL_INSET};
-use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
+use super::super::tokens::{self};
+use super::super::{column, container, fixed, grow_min_zero, intern, no_padding, row};
 use super::EditorStyles;
 use crate::workbench_app::geometry::{PANEL_GAP, RADIUS_PANEL};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
@@ -31,7 +32,7 @@ type SurfaceStyles = (
 );
 
 type ExtraStyles = (
-    StyleId, StyleId, StyleId, StyleId, StyleId,
+    StyleId, StyleId, StyleId, StyleId, find_bar::DockedFindBarStyles,
     StyleId, StyleId, StyleId, StyleId, StyleId,
 );
 
@@ -48,7 +49,7 @@ pub(crate) fn register(
         caret_block,
         caret_underline,
         selection_bg,
-        find_bar,
+        fb,
         _fold_slot,
         indent_guide,
         indent_guide_active,
@@ -91,7 +92,16 @@ pub(crate) fn register(
         caret_block,
         caret_underline,
         selection_bg,
-        find_bar,
+        find_bar: fb.root,
+        find_bar_row: fb.find_row,
+        find_bar_replace_row: fb.replace_row,
+        find_bar_input: fb.input,
+        find_bar_input_focused: fb.input_focused,
+        find_bar_leading_slot: fb.leading_slot,
+        find_bar_chip: fb.chip,
+        find_bar_chip_active: fb.chip_active,
+        find_bar_btn: fb.action_btn,
+        find_bar_error_row: fb.error_row,
         indent_guide,
         indent_guide_active,
         column_ruler,
@@ -385,7 +395,7 @@ fn register_extras(
                 .with_border_widths(Edges::new(Px(0.0), Px(0.0), tokens::TIGHT_GAP, Px(0.0))),
         ),
     )?;
-    let find_bar = register_find_bar(setup, colors)?;
+    let find_bar = find_bar::register_docked_find_bar(setup, colors)?;
     let row_h = crate::theme::metrics::code_line_height_px(tokens::CODE_FONT);
     let fold_slot = container(
         setup,
@@ -467,29 +477,4 @@ fn register_caret_and_selection(
         fs.md(),
     )?;
     Ok((caret, selection_bg))
-}
-
-/// Registers the floating find-and-replace bar style.
-fn register_find_bar(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<StyleId, RegisterError> {
-    let sp = tokens::spacing();
-    let rad = tokens::radii();
-    let fs = tokens::font_scale();
-    card(
-        setup,
-        row(
-            grow(),
-            fixed(34.0),
-            Edges::new(Px(0.0), PANEL_INSET, Px(0.0), PANEL_INSET),
-            AlignItems::Center,
-        )
-        .with_gap(sp.s6()),
-        colors.card_elevated,
-        colors.text_body,
-        fs.sm(),
-        colors.popup_border,
-        rad.md(),
-    )
 }

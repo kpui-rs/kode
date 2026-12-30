@@ -424,25 +424,69 @@ fn emit_chip(
     text_button(writer, node, style, label, fg, action);
 }
 
-/// Emits the live floating Find & Replace card anchored strictly inside the editor pane
-/// (`[editor_left + 8, editor_right - 16]`) using pre-registered chrome styles.
-pub(crate) fn emit_find_card_live(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    props: &super::find_bar::FindBarProps<'_>,
-    editor_width_override: Option<f32>,
-) {
-    let editor_w = editor_width_override
-        .unwrap_or_else(|| super::helpers::compute_editor_surface_width(context))
-        .max(FIND_CARD_MIN_W + FIND_CARD_RIGHT_CLEARANCE_PX);
-    let q_lines = props.query.split('\n').count();
-    let r_lines = props.replacement.split('\n').count();
-    let geom = FindCardGeometry::compute(editor_w, props.replace_open, q_lines, r_lines);
-    super::find_bar::emit_find_replace_bar_anchored(
-        writer,
-        context,
-        FIND_CARD_KEY,
-        props,
-        (geom.x, geom.y, geom.width, geom.height),
-    );
+/// Emits the docked full-width Find & Replace bar directly below the editor tab bar when open.
+///
+/// Hidden while top-level modals own focus so its chips never compete visually with Quick Open
+/// or Settings. Also skipped on Welcome, Diff, and pure Preview surfaces.
+pub(crate) fn emit_docked_find_bar_if_open(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    if context.shell.w6.quick_open.open || context.shell.settings_open {
+        return;
+    }
+    let inputs = crate::workbench_app::shell_state::CenterSurfaceInputs {
+        diff_active: context.view.diff.is_some(),
+        has_preview_snapshot: context.view.preview_snapshot.is_some(),
+    };
+    let surface = context.shell.active_center_surface(inputs);
+    if surface != crate::workbench_app::shell_state::ActiveCenterSurface::Editor
+        || super::welcome_page::is_active(context)
+    {
+        return;
+    }
+    let find_state = &context.shell.w6.find_replace;
+    if !find_state.open && !context.shell.w6.find_open {
+        return;
+    }
+    let editor_w = super::helpers::compute_editor_surface_width(context).max(FIND_CARD_MIN_W);
+    if find_state.open {
+        let active_view_raw = context
+            .view
+            .tabs
+            .iter()
+            .find(|tab| tab.active)
+            .map_or(u64::MAX, |tab| tab.view_id.raw());
+        let status = find_state.match_status.as_deref().filter(|_| {
+            super::find_bar_layout::status_matches_active_view(
+                find_state.match_view_raw,
+                active_view_raw,
+            )
+        });
+        let props = super::find_bar::FindBarProps {
+            query: find_state.query.as_str(),
+            replacement: find_state.replacement.as_str(),
+            replace_open: find_state.replace_open,
+            focus_replace: find_state.focus_replace,
+            case_sensitive: find_state.case_sensitive,
+            whole_word: find_state.whole_word,
+            regex: find_state.regex,
+            in_selection: find_state.in_selection,
+            match_status: status,
+            error: find_state.error.as_deref(),
+            actions: super::find_bar::FindBarActions {
+                focus_query: Some(command_action(context, Command::FindFocusQuery)),
+                toggle_case: Some(command_action(context, Command::FindToggleCase)),
+                toggle_whole_word: Some(command_action(context, Command::FindToggleWholeWord)),
+                toggle_regex: Some(command_action(context, Command::FindToggleRegex)),
+                toggle_in_selection: Some(command_action(context, Command::FindToggleInSelection)),
+                prev_match: Some(command_action(context, Command::FindPrev)),
+                next_match: Some(command_action(context, Command::FindNext)),
+                replace_one: Some(command_action(context, Command::FindReplaceOne)),
+                replace_all: Some(command_action(context, Command::FindReplaceAll)),
+                close: Some(command_action(context, Command::FindClose)),
+            },
+        };
+        super::find_bar::emit_find_replace_bar_docked(writer, context, FIND_CARD_KEY, &props, editor_w);
+    } else {
+        let props = super::find_bar::FindBarProps::from_wave6_shell(context);
+        super::find_bar::emit_find_replace_bar_docked(writer, context, FIND_CARD_KEY, &props, editor_w);
+    }
 }

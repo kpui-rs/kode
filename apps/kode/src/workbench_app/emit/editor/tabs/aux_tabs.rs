@@ -3,7 +3,7 @@
 
 //! Diff and non-buffer preview tab emitters rendered alongside the registry tab strip.
 //!
-//! These share the flat `36px` tab shell and the shared `2px` bottom accent indicator with the
+//! These share the flat `36px` tab shell and the shared `3px` bottom accent indicator with the
 //! real registry tabs, but are driven by transient preview/diff projections rather than the
 //! live `DocumentRegistry` tab list.
 
@@ -16,7 +16,7 @@ use crate::icons::KodeIcon;
 use crate::workbench_app::i18n::tr_args;
 use crate::workbench_app::messages::Command;
 
-/// Emits the active Diff tab with its `2px` bottom accent indicator.
+/// Emits the active Diff tab with its `3px` bottom accent indicator.
 pub(super) fn emit_diff_tab(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

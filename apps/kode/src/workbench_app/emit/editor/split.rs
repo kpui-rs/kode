@@ -24,7 +24,7 @@ pub(crate) use self::keys::{
     SPLIT_DIVIDER_KEY, split_pane_node_key, split_surface_node_key, split_tabbar_node_key,
 };
 use super::super::common::{
-    RenderContext, command_action, icon_button, icon_source_button, key, text_button,
+    RenderContext, command_action, icon_source_button, key, text_button,
 };
 use super::gutter_bars::GitGutterSnapshot;
 use super::highlight_styles::EditorHighlightStyles;
@@ -340,19 +340,11 @@ fn emit_pane_tabbar(
             }
         },
     );
-    writer.container(
-        node.child(2),
-        context.styles.shell.editor.tab_actions,
-        |writer| {
-            icon_button(
-                writer,
-                node.child(3),
-                context.styles.shell.controls.icon_button,
-                KodeIcon::Plus,
-                context.styles.text.muted,
-                command_action(context, Command::NewTab),
-            );
-            if pane.group_id == EditorGroupId::Secondary {
+    if pane.group_id == EditorGroupId::Secondary {
+        writer.container(
+            node.child(2),
+            context.styles.shell.editor.tab_actions,
+            |writer| {
                 icon_source_button(
                     writer,
                     node.child(4),
@@ -361,9 +353,9 @@ fn emit_pane_tabbar(
                     context.styles.text.muted,
                     command_action(context, Command::SplitEditor),
                 );
-            }
-        },
-    );
+            },
+        );
+    }
     writer.end();
 }
 

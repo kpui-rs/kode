@@ -31,6 +31,41 @@ fn make_temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
+fn assert_docked_find_bar_above_row1(plan: &kpui::prelude::FramePlan) {
+    let editor_rect = plan
+        .quads()
+        .iter()
+        .find(|q| q.bounds[2] >= 700.0 && q.bounds[2] <= 1150.0 && q.bounds[3] >= 500.0)
+        .map(|q| q.bounds)
+        .unwrap_or_else(|| panic!("expected editor card quad at 1280x820"));
+    let find_rect = plan
+        .quads()
+        .iter()
+        .find(|q| {
+            (q.bounds[2] - editor_rect[2]).abs() <= 1.0
+                && q.bounds[3] >= 31.0
+                && q.bounds[3] <= 34.0
+                && (q.bounds[0] - editor_rect[0]).abs() <= 1.0
+                && (q.bounds[1] - (editor_rect[1] + 36.0)).abs() <= 1.5
+        })
+        .map(|q| q.bounds)
+        .unwrap_or_else(|| panic!("expected docked Find bar quad inside {editor_rect:?}"));
+    assert!(find_rect[1] >= editor_rect[1] + 35.0, "must sit below 36px tab bar: {find_rect:?}");
+    assert!(find_rect[0] + find_rect[2] <= 1280.0, "clipped past window edge: {find_rect:?}");
+    let row1 = plan
+        .quads()
+        .iter()
+        .find(|q| {
+            q.bounds[0] >= editor_rect[0] - 1.0
+                && q.bounds[0] <= editor_rect[0] + 1.0
+                && q.bounds[2] >= editor_rect[2] - 20.0
+                && (q.bounds[3] - 22.0).abs() <= 2.0
+        })
+        .map(|q| q.bounds)
+        .unwrap_or_else(|| panic!("expected active line 1 row quad below {find_rect:?}"));
+    assert!(row1[1] >= find_rect[1] + find_rect[3] - 0.5, "line 1 overlapped Find bar");
+}
+
 #[test]
 fn wp_h10a_find_card_stays_strictly_inside_editor_card_at_1280x820() {
     let dir = make_temp_dir("find-bounds");
@@ -43,72 +78,14 @@ fn wp_h10a_find_card_stays_strictly_inside_editor_card_at_1280x820() {
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("{e}"));
-    let id = session
-        .runtime
-        .state()
-        .unwrap_or_else(|e| panic!("{e}"))
-        .0
-        .paths
-        .borrow_mut()
-        .intern("main.rs");
-    session
-        .dispatch_message(WorkbenchMsg::OpenFile(id))
-        .unwrap_or_else(|e| panic!("{e}"));
-    session
-        .dispatch_message(WorkbenchMsg::W10(W10Msg::OpenFindCard))
-        .unwrap_or_else(|e| panic!("{e}"));
-
-    let slots = session
-        .runtime
-        .kernel()
-        .committed_scope_slots(session.scopes.editor)
-        .unwrap_or(&[]);
-    assert!(
-        slots.iter().any(|s| s.key == FIND_CARD_KEY),
-        "expected FIND_CARD_KEY to be emitted when Find card is open"
-    );
-
-    let editor_rect = session
-        .runtime
-        .frame_plan()
-        .quads()
-        .iter()
-        .find(|q| q.bounds[2] >= 700.0 && q.bounds[2] <= 1150.0 && q.bounds[3] >= 500.0)
-        .map(|q| q.bounds)
-        .unwrap_or_else(|| panic!("expected editor card quad at 1280x820"));
-    let find_rect = session
-        .runtime
-        .frame_plan()
-        .quads()
-        .iter()
-        .find(|q| {
-            q.bounds[2] >= 280.0
-                && q.bounds[2] <= 513.0
-                && q.bounds[3] >= 34.0
-                && q.bounds[3] <= 40.0
-                && q.bounds[0] >= editor_rect[0]
-                && q.bounds[1] >= editor_rect[1]
-        })
-        .map(|q| q.bounds)
-        .unwrap_or_else(|| {
-            panic!("expected real emitted Find card quad inside editor {editor_rect:?}")
-        });
-    assert!(
-        find_rect[0] >= editor_rect[0] + 8.0 - 1.0,
-        "emitted find card left escaped: {find_rect:?} vs {editor_rect:?}"
-    );
-    assert!(
-        find_rect[0] + find_rect[2] <= editor_rect[0] + editor_rect[2] - 16.0 + 1.0,
-        "emitted find card right escaped: {find_rect:?} vs {editor_rect:?}"
-    );
-    assert!(
-        find_rect[0] + find_rect[2] <= 1280.0,
-        "emitted find card clipped past window edge: {find_rect:?}"
-    );
-
+    let id = session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.paths.borrow_mut().intern("main.rs");
+    session.dispatch_message(WorkbenchMsg::OpenFile(id)).unwrap_or_else(|e| panic!("{e}"));
+    session.dispatch_message(WorkbenchMsg::W10(W10Msg::OpenFindCard)).unwrap_or_else(|e| panic!("{e}"));
+    let slots = session.runtime.kernel().committed_scope_slots(session.scopes.editor).unwrap_or(&[]);
+    assert!(slots.iter().any(|s| s.key == FIND_CARD_KEY), "expected FIND_CARD_KEY when Find is open");
+    assert_docked_find_bar_above_row1(session.runtime.frame_plan());
     let narrow = FindCardGeometry::compute(320.0, false, 1, 0);
-    assert!(narrow.x >= 8.0);
-    assert!(narrow.x + narrow.width <= 320.0 - 16.0 + 0.5);
+    assert!(narrow.x >= 8.0 && narrow.x + narrow.width <= 320.0 - 16.0 + 0.5);
     let _ = fs::remove_dir_all(&dir);
 }
 

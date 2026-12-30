@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Flat IDEA `36px` tab bar emission with a `2px` active accent indicator, edge fades, and toggles.
+//! Flat `36px` tab bar emission with a `3px` active accent indicator and trailing toggles.
 
 mod aux_tabs;
 mod measure;
@@ -14,7 +14,7 @@ pub(crate) use self::window::{
     visible_tab_window,
 };
 use self::window::{hidden_tab_count, rail_window, truncate_tab_label};
-use crate::workbench_app::chrome::tokens::TAB_UNDERLINE;
+use crate::workbench_app::chrome::tokens::DOCK_TAB_UNDERLINE;
 
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
@@ -27,17 +27,17 @@ use crate::workbench_app::messages::Command;
 use crate::workbench_app::model::TabView;
 use crate::workbench_app::tabs_state::PreviewMode;
 
-/// Semantic key prefix for the active tab's bottom `2px` accent indicator.
+/// Semantic key prefix for the active tab's bottom `3px` accent indicator.
 pub(crate) const TAB_UNDERLINE_CHILD: u64 = 1;
-/// Height of IDEA's solid active-tab bottom accent bar (shared `2px` underline token).
-pub(crate) const TAB_ACTIVE_INDICATOR_HEIGHT_PX: f32 = TAB_UNDERLINE;
+/// Height of the solid active-tab bottom accent bar (`3px` underline token).
+pub(crate) const TAB_ACTIVE_INDICATOR_HEIGHT_PX: f32 = DOCK_TAB_UNDERLINE;
 /// Semantic key prefix for the Markdown 3-icon `[Source | Split | Preview]` segmented track.
 pub(crate) const PREVIEW_SEG_TRACK_KEY: u64 = 10;
 
-/// Emits the flat IDEA `36px` tab bar: `tabs + 24px fade | [v] [Src|Split|Prev] [+] [split]`.
+/// Emits the flat `36px` tab bar: `tabs | [v] [Src|Split|Prev] [split]`.
 ///
-/// Back/Forward navigation stays bound to `Alt+Left` / `Alt+Right` and the Navigate menu,
-/// so the rail starts cleanly with the first tab like `idea-ref-4-main-shell.png`.
+/// Back/Forward navigation stays bound to `Alt+Left` / `Alt+Right` and the Navigate menu.
+/// New untitled tabs remain bound to `Ctrl+N` and the File menu so the tab strip stays clean.
 /// The `[v]` trigger is emitted only when this frame actually has hidden tabs.
 pub(super) fn emit_tabbar_v5(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     writer.begin_container(node, context.styles.shell.editor.tabbar);
@@ -142,7 +142,7 @@ fn emit_tab_rail(
     );
 }
 
-/// Emits `[v]` overflow, Markdown 3 pure-icon `[Source | Split | Preview]`, `[+]`, and `[split]`.
+/// Emits `[v]` overflow, Markdown 3 pure-icon `[Source | Split | Preview]`, and `[split]`.
 fn emit_tab_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     writer.container(node, context.styles.shell.editor.tab_actions, |writer| {
         // Only emit the `[v]` trigger when this exact frame actually hides tabs. When nothing
@@ -170,16 +170,6 @@ fn emit_tab_actions(writer: &mut SlotWriter, context: &RenderContext<'_>, node: 
                 active_tab,
             );
         }
-        let new_tab_lbl = tr("editor-tab-new");
-        icon_button_a11y(
-            writer,
-            node.child(4),
-            context.styles.shell.editor.tab_nav_btn,
-            KodeIcon::Plus,
-            context.styles.text.muted,
-            command_action(context, Command::NewTab),
-            (SemanticRole::Button, &new_tab_lbl),
-        );
         let split_lbl = tr("editor-tab-split");
         icon_source_button_a11y(
             writer,
@@ -346,7 +336,7 @@ fn emit_tab_in_pane_with_lock(
         writer.on_secondary_click(action);
     }
     emit_tab_inner(writer, context, node, tab, &display_label, renaming.map(|r| r.draft.as_str()), [is_preview, is_missing, is_pinned, is_hovered]);
-    // Bottom 2px IDEA accent bar: 100% accent when pane focused, 50% dimmed when inactive.
+    // Bottom 3px accent bar: 100% accent_fill when pane focused, 50% dimmed when inactive.
     let underline = if is_active && pane_focused {
         context.styles.shell.editor.tab_accent
     } else if is_active {

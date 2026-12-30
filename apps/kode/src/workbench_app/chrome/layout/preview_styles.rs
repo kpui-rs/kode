@@ -9,14 +9,14 @@ mod toc;
 use kpui::kernel::RegisterError;
 use kpui::kit::with_alpha;
 use kpui::prelude::{
-    AppSetup, ColorVal, CursorIcon, Edges, LayoutStyle, PaintOverride, PaintStyle, Px, Sizing,
-    StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
+    AppSetup, ColorVal, Edges, LayoutStyle, PaintStyle, Px, Sizing, StyleEntry, StyleId,
+    ValueState,
 };
 use kpui::style::{
     AlignItems, FontFamily, FontStyle, JustifyContent, Overflow, OverflowAxes, TextAlign,
     WhiteSpace,
 };
-use kpui::types::{Color, Corners, FontWeight, StateMask};
+use kpui::types::{Color, Corners, FontWeight};
 
 use super::super::tokens;
 use super::super::{column, container, fixed, grow_min_zero, intern, no_padding, row};
@@ -29,9 +29,6 @@ use crate::workbench_app::theme::ThemeColors;
 pub(crate) struct PreviewStyles {
     pub(crate) surface: StyleId,
     pub(crate) header: StyleId,
-    pub(crate) header_actions: StyleId,
-    pub(crate) header_chip: StyleId,
-    pub(crate) header_chip_active: StyleId,
     pub(crate) body_row: StyleId,
     pub(crate) stream_viewport: StyleId,
     pub(crate) stream_content: StyleId,
@@ -99,9 +96,8 @@ pub(crate) fn register(
     colors: ThemeColors,
 ) -> Result<PreviewStyles, RegisterError> {
     let fs = tokens::font_scale();
-    let (surface, header, header_actions, body_row, stream_viewport, stream_content) =
+    let (surface, header, body_row, stream_viewport, stream_content) =
         register_surfaces(setup, colors)?;
-    let (header_chip, header_chip_active) = register_header_chips(setup, colors)?;
     let (heading1_row, blockquote_box, code_card, code_header, code_body, table_card) =
         register_cards(setup, colors)?;
     let (table_header_row, table_row_even, table_row_odd, table_cell_left, table_cell_center, table_cell_right) =
@@ -109,16 +105,13 @@ pub(crate) fn register(
     let cards = register_rich_cards(setup, colors)?;
     let (toc_rail, toc_floating, toc_item, toc_item_active, toc_item_text, toc_item_text_active) =
         toc::register_toc_styles(setup, colors)?;
-    // Neutral subtle pill tint matching Winc/GitHub so inline code never resembles blue links.
+    // Neutral subtle pill tint so inline code never resembles blue hyperlinks.
     let code_pill_bg = with_alpha(colors.text_body, 0.09);
     let code_pill_border = with_alpha(colors.text_body, 0.14);
     let strike_bg = with_alpha(colors.text_dim, 0.12);
     Ok(PreviewStyles {
         surface,
         header,
-        header_actions,
-        header_chip,
-        header_chip_active,
         body_row,
         stream_viewport,
         stream_content,
@@ -170,7 +163,7 @@ pub(crate) fn register(
 fn register_surfaces(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
+) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
     let sp = tokens::spacing();
     let fs = tokens::font_scale();
     let clip = OverflowAxes::all(Overflow::Clip);
@@ -187,9 +180,6 @@ fn register_surfaces(
     .with_overflow(clip);
     let bottom_line = Edges::new(Px(0.0), Px(0.0), tokens::DIVIDER_PX, Px(0.0));
     let header = bordered_box(setup, header_layout, colors.dock, colors.text_body, colors.divider, bottom_line, Corners::all(Px(0.0)), fs.sm())?;
-    let actions_layout = row(Sizing::FitContent, Sizing::FitContent, no_padding(), AlignItems::Center)
-        .with_gap(sp.s6());
-    let header_actions = container(setup, actions_layout, Color::TRANSPARENT, colors.text_body, fs.sm())?;
     let body_layout = row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip);
     let body_row = container(setup, body_layout, colors.card, colors.text_body, fs.base())?;
     let viewport_layout = column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip);
@@ -205,67 +195,7 @@ fn register_surfaces(
     .with_gap(sp.s8())
     .with_overflow(clip);
     let stream_content = container(setup, content_layout, Color::TRANSPARENT, colors.text_body, fs.base())?;
-    Ok((surface, header, header_actions, body_row, stream_viewport, stream_content))
-}
-
-fn register_header_chips(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<(StyleId, StyleId), RegisterError> {
-    let rad = tokens::radii();
-    let fs = tokens::font_scale();
-    let chip_layout = row(
-        Sizing::FitContent,
-        fixed(22.0),
-        Edges::new(Px(0.0), tokens::CONTROL_GAP, Px(0.0), tokens::CONTROL_GAP),
-        AlignItems::Center,
-    );
-    let build = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, active: bool| {
-        let (bg, fg, border) = if active {
-            (colors.accent_soft, colors.accent, colors.accent)
-        } else {
-            (Color::TRANSPARENT, colors.text_muted, colors.divider)
-        };
-        intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(chip_layout)
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(bg))
-                        .with_foreground(ColorVal::literal(fg))
-                        .with_border_color(ColorVal::literal(border))
-                        .with_border_widths(Edges::all(tokens::DIVIDER_PX))
-                        .with_corner_radii(Corners::all(rad.sm()))
-                        .with_font_size(fs.xs()),
-                )
-                .with_variants(
-                    VariantSet::new()
-                        .with_rule(
-                            StateMask::HOVER,
-                            PaintOverride::new()
-                                .with_background(ColorVal::literal(if active {
-                                    colors.accent_soft
-                                } else {
-                                    colors.hover_row
-                                }))
-                                .with_foreground(ColorVal::literal(if active {
-                                    colors.accent
-                                } else {
-                                    colors.text_body
-                                }))
-                                .with_border_color(ColorVal::literal(if active {
-                                    colors.accent
-                                } else {
-                                    colors.border_hover
-                                })),
-                        ),
-                )
-                .with_cursor(CursorIcon::Pointer)
-                .with_transition(TransitionSpec::fast()),
-        )
-    };
-    Ok((build(setup, false)?, build(setup, true)?))
+    Ok((surface, header, body_row, stream_viewport, stream_content))
 }
 
 fn register_cards(

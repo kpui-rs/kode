@@ -28,11 +28,14 @@ const TAG_TOGGLE_TASK: u64 = 4;
 const TAG_JUMP_HEADING: u64 = 5;
 
 /// Encodes toggling the Markdown TOC rail visibility.
+#[cfg(test)]
 pub(crate) const fn encode_toggle_toc() -> u64 {
     TAG_TOGGLE_TOC << TAG_SHIFT
 }
 
 /// Encodes pinning or unpinning the Markdown TOC rail.
+#[cfg(test)]
+#[allow(dead_code, reason = "Retained test encoder for TOC pin route")]
 pub(crate) const fn encode_pin_toc() -> u64 {
     TAG_PIN_TOC << TAG_SHIFT
 }
