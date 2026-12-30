@@ -58,6 +58,8 @@ pub(crate) enum QuickOpenAction {
     Redo,
     /// Closes the active editor tab.
     CloseActiveTab,
+    /// Reopens the most recently closed editor tab.
+    ReopenClosedTab,
     /// Cycles keyboard focus to the active workspace panel.
     ToggleRightDock,
     /// Toggles the zero-overhead `320px` Perf HUD overlay.
@@ -177,6 +179,7 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("file.new_folder", "cmd-file-new-folder", "cmd-cat-file", "new folder dir directory", QuickOpenAction::Command(Command::NewFolder)),
     def("file.new_tab", "cmd-file-new-tab", "cmd-cat-file", "new tab untitled", QuickOpenAction::Command(Command::NewTab)),
     def("file.close_tab", "cmd-file-close-active-tab", "cmd-cat-file", "close tab", QuickOpenAction::CloseActiveTab),
+    def("file.reopen_closed_tab", "cmd-file-reopen-closed-tab", "cmd-cat-file", "reopen restore closed tab undo", QuickOpenAction::ReopenClosedTab),
     def("editor.undo", "cmd-edit-undo", "cmd-cat-edit", "undo revert", QuickOpenAction::Undo),
     def("editor.redo", "cmd-edit-redo", "cmd-cat-edit", "redo", QuickOpenAction::Redo),
     def("editor.split", "cmd-view-split-editor", "cmd-cat-view", "split editor pane", QuickOpenAction::Command(Command::SplitEditor)),
@@ -257,6 +260,7 @@ const fn preset_action_for_command(command_id: &str) -> Option<&'static str> {
         b"lsp.format_document" => Some("editor.formatDocument"),
         b"file.save" => Some("file.save"),
         b"file.close_tab" => Some("view.closeTab"),
+        b"file.reopen_closed_tab" => Some("view.reopenClosedTab"),
         b"editor.undo" => Some("editor.undo"),
         b"editor.redo" => Some("editor.redo"),
         b"editor.toggle_line_comment" => Some("editor.lineComment"),

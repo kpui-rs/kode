@@ -493,6 +493,7 @@ fn try_dispatch_live_keymap(state: &mut WorkbenchState, virtual_key: u32, exact:
         ResolvedKeyAction::SaveAll => Some(super::with_notice(state, |c| {
             c.save_dirty_file_backed_documents().map(|_| ())
         })),
+        ResolvedKeyAction::ReopenClosedTab => Some(crate::workbench_app::tabs_state::reopen::reopen_closed_tab(state)),
         _ => None,
     }
 }

@@ -17,6 +17,7 @@ pub(super) const VK_CONTROL: u32 = 0x11;
 const VK_B: u32 = 0x42;
 const VK_E: u32 = 0x45;
 const VK_L: u32 = 0x4C;
+const VK_T: u32 = 0x54;
 const VK_F4: u32 = 0x73;
 const VK_F6: u32 = 0x75;
 
@@ -101,6 +102,11 @@ pub(super) fn handle_tab_key_down(
         return Some(close_active_tab(state));
     }
 
+    // Ctrl+Shift+T: reopen last closed tab in IDEA default mode (overrides & Eclipse go via live keymap).
+    if let Some(handled) = try_reopen_closed_tab_shortcut(state, virtual_key, exact_mods) {
+        return Some(handled);
+    }
+
     // Alt+Left / Alt+Right and Ctrl+Alt+Left / Ctrl+Alt+Right: unified NavigationHistory back / forward.
     if (exact_mods == MOD_ALT || exact_mods == (MOD_CONTROL | MOD_ALT))
         && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT)
@@ -143,22 +149,28 @@ pub(super) fn handle_tab_key_down(
 
     // Shift+F6: route to LSP Rename Symbol when editor is focused; keep file/tab rename otherwise.
     if exact_mods == MOD_SHIFT && virtual_key == VK_F6 && !super::has_blocking_overlay(state) {
-        if nav::editor_has_rename_focus(state) {
-            return Some(nav::trigger_editor_rename_symbol(state));
-        }
-        let target = state.controller.try_borrow().ok().and_then(|c| {
-            let vid = c.active_view_id()?;
-            let path = c.display_path_for_view(vid)?;
-            let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_string();
-            Some((vid.raw(), name))
-        });
-        if let Some((raw, name)) = target {
-            state.shell.w6.tabs_ui.rename =
-                Some(crate::workbench_app::tabs_state::TabRenameState::begin(raw, &name));
-            return Some(true);
-        }
+        return handle_shift_f6_rename(state);
     }
 
+    None
+}
+
+/// Dispatches `Shift+F6` to symbol rename inside the editor or inline tab rename elsewhere.
+fn handle_shift_f6_rename(state: &mut WorkbenchState) -> Option<bool> {
+    if nav::editor_has_rename_focus(state) {
+        return Some(nav::trigger_editor_rename_symbol(state));
+    }
+    let target = state.controller.try_borrow().ok().and_then(|c| {
+        let vid = c.active_view_id()?;
+        let path = c.display_path_for_view(vid)?;
+        let name = path.rsplit(['/', '\\']).next().unwrap_or(&path).to_string();
+        Some((vid.raw(), name))
+    });
+    if let Some((raw, name)) = target {
+        state.shell.w6.tabs_ui.rename =
+            Some(crate::workbench_app::tabs_state::TabRenameState::begin(raw, &name));
+        return Some(true);
+    }
     None
 }
 
@@ -167,11 +179,7 @@ pub(crate) fn handle_middle_click_close(state: &mut WorkbenchState, view_id: Vie
     if state.shell.w6.tabs_ui.is_pinned(view_id.raw()) {
         return false;
     }
-    if let Ok(mut c) = state.controller.try_borrow_mut() {
-        let _ = c.close_view(view_id);
-        return true;
-    }
-    false
+    crate::workbench_app::tabs_state::reopen::close_view_and_record(state, view_id, None).is_ok()
 }
 
 /// Handles double-click on blank tab-bar space by opening a new untitled tab.
@@ -223,23 +231,52 @@ fn commit_mru_selection(state: &mut WorkbenchState) -> bool {
     true
 }
 
+/// Handles default IDEA `Ctrl+Shift+T` reopen unless overridden or under another preset.
+fn try_reopen_closed_tab_shortcut(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    exact_mods: u16,
+) -> Option<bool> {
+    if exact_mods != (MOD_CONTROL | MOD_SHIFT) || virtual_key != VK_T {
+        return None;
+    }
+    if state.shell.w6.keymap_preset != crate::workbench_app::picker::KeymapPreset::IntelliJIdea {
+        return None;
+    }
+    if crate::workbench_app::tabs_state::reopen::reopen_shortcut_is_overridden(
+        &state.shell.w6.keymap_overrides,
+    ) {
+        return None;
+    }
+    Some(crate::workbench_app::tabs_state::reopen::reopen_closed_tab(state))
+}
+
 fn close_active_tab(state: &mut WorkbenchState) -> bool {
-    if let Ok(mut c) = state.controller.try_borrow_mut() {
+    let target = state.controller.try_borrow_mut().ok().and_then(|mut c| {
         if c.is_diff_toolbar_active() {
             c.git_log_mut().close_diff();
             c.sync_diff_active();
-            return true;
+            return Some(None);
         }
-        if let Some(vid) = c.active_view_id() {
-            let group = c
-                .split_layout()
-                .group_for_view(vid)
-                .unwrap_or(crate::workbench_app::controller::split_groups::EditorGroupId::Primary);
-            let _ = c.close_view_in_split_group(group, vid);
-            return true;
+        let vid = c.active_view_id()?;
+        let group = c
+            .split_layout()
+            .group_for_view(vid)
+            .unwrap_or(crate::workbench_app::controller::split_groups::EditorGroupId::Primary);
+        Some(Some((vid, group)))
+    });
+    match target {
+        Some(None) => true,
+        Some(Some((vid, group))) => {
+            let _ = crate::workbench_app::tabs_state::reopen::close_view_and_record(
+                state,
+                vid,
+                Some(group),
+            );
+            true
         }
+        None => false,
     }
-    false
 }
 
 fn cycle_adjacent_tab(state: &mut WorkbenchState, forward: bool) -> bool {

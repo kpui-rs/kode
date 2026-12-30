@@ -81,6 +81,7 @@ pub(crate) fn action_label_key(action_id: &str) -> Option<&'static str> {
         "workbench.quickOpen" => "common-settings-sc-files",
         "settings.open" => "common-settings-sc-settings",
         "view.closeTab" => "common-settings-sc-close-tab",
+        "view.reopenClosedTab" => "cmd-file-reopen-closed-tab",
         "view.toggleProject" => "common-settings-sc-docks",
         "view.toggleGitLog" => "cmd-git-log",
         _ => return None,

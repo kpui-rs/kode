@@ -9,6 +9,9 @@
 
 pub(crate) mod dock_panes;
 pub(crate) mod drag_scroll;
+pub(crate) mod reopen;
+#[cfg(test)]
+mod reopen_tests;
 pub(crate) mod shell;
 #[cfg(test)]
 mod tests;
