@@ -152,6 +152,8 @@ pub(crate) struct HunkGutterActions {
     pub(crate) revert_hunk_ordinal: usize,
     pub(crate) revert_is_unstage: bool,
     pub(crate) stage_left: Option<BoundAction>,
+    pub(crate) stage_hunk_ordinal: usize,
+    pub(crate) stage_is_unstage: bool,
 }
 
 /// Collects dual-lane overview ruler marks from aligned `DiffViewRow` entries.

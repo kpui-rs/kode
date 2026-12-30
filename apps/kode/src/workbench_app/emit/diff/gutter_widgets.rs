@@ -414,3 +414,38 @@ pub(super) fn emit_positioned_checkbox(
     }
     writer.end();
 }
+
+/// Emits a clickable per-hunk `12x12` staging checkbox using pointer cursor and hover feedback.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Explicit coordinates, colors, and action avoid per-hunk wrapper allocations"
+)]
+pub(super) fn emit_hunk_stage_checkbox(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    pos_xy: (f32, f32),
+    checked: bool,
+    palette: (Color, Color, Color),
+    action: BoundAction,
+    a11y_label: &str,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let (accent_fill, border_color, check_fg) = palette;
+    writer.begin_container(node, styles.diff_hunk_arrow_btn);
+    kpui::kit::LocalOffset::apply_box(
+        writer,
+        pos_xy.0,
+        pos_xy.1,
+        DIFF_CHECKBOX_SLOT_WIDTH_PX,
+        DIFF_ROW_H_PX,
+    );
+    writer.on_click(action);
+    writer.a11y(SemanticRole::CheckBox, a11y_label);
+    let cmds = build_checkbox_commands(checked, accent_fill, border_color, check_fg);
+    writer.canvas(node.child(1), styles.diff_gutter, cmds);
+    if let Some(ov) = fixed_box(DIFF_CHECKBOX_SLOT_WIDTH_PX, DIFF_ROW_H_PX) {
+        writer.set_layout_override(ov);
+    }
+    writer.end();
+}

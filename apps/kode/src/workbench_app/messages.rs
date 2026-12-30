@@ -195,6 +195,7 @@ pub(crate) enum WorkbenchMsg {
     DiffToggleFold(u64),
     DiffJumpToHunk(u64),
     DiffRevertHunk(u64),
+    DiffStageHunk(u64),
     GitLogSelectCommit(u64),
     GitLogSelectBranch(u64),
     GitLogSelectParent(u64),
@@ -343,6 +344,7 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) diff_toggle_fold: Route<u64>,
     pub(crate) diff_jump_to_hunk: Route<u64>,
     pub(crate) diff_revert_hunk: Route<u64>,
+    pub(crate) diff_stage_hunk: Route<u64>,
     pub(crate) git_log_select_commit: Route<u64>,
     pub(crate) git_log_select_branch: Route<u64>,
     pub(crate) git_log_select_parent: Route<u64>,
@@ -406,6 +408,7 @@ impl WorkbenchRoutes {
             diff_toggle_fold: setup.route(WorkbenchMsg::DiffToggleFold)?,
             diff_jump_to_hunk: setup.route(WorkbenchMsg::DiffJumpToHunk)?,
             diff_revert_hunk: setup.route(WorkbenchMsg::DiffRevertHunk)?,
+            diff_stage_hunk: setup.route(WorkbenchMsg::DiffStageHunk)?,
             git_log_select_commit: setup.route(WorkbenchMsg::GitLogSelectCommit)?,
             git_log_select_branch: setup.route(WorkbenchMsg::GitLogSelectBranch)?,
             git_log_select_parent: setup.route(WorkbenchMsg::GitLogSelectParent)?,
@@ -445,17 +448,9 @@ pub(crate) const fn pack_panel_area(panel: PanelId, area: DockArea) -> u64 {
     panel.raw() | (area.raw() << 8)
 }
 
-fn decode_toggle_left(raw: u64) -> WorkbenchMsg {
-    panel_message(raw, DockArea::Left)
-}
-
-fn decode_toggle_right(raw: u64) -> WorkbenchMsg {
-    panel_message(raw, DockArea::Right)
-}
-
-fn decode_toggle_bottom(raw: u64) -> WorkbenchMsg {
-    panel_message(raw, DockArea::Bottom)
-}
+fn decode_toggle_left(raw: u64) -> WorkbenchMsg { panel_message(raw, DockArea::Left) }
+fn decode_toggle_right(raw: u64) -> WorkbenchMsg { panel_message(raw, DockArea::Right) }
+fn decode_toggle_bottom(raw: u64) -> WorkbenchMsg { panel_message(raw, DockArea::Bottom) }
 
 fn panel_message(raw: u64, area: DockArea) -> WorkbenchMsg {
     PanelId::from_raw(raw).map_or(WorkbenchMsg::Noop, |panel| match area {

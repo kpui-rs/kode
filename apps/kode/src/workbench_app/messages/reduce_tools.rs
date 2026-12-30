@@ -414,6 +414,7 @@ fn reduce_tool_view_message(
         | WorkbenchMsg::DiffToggleFold(_)
         | WorkbenchMsg::DiffJumpToHunk(_)
         | WorkbenchMsg::DiffRevertHunk(_)
+        | WorkbenchMsg::DiffStageHunk(_)
         | WorkbenchMsg::GitLogSelectCommit(_)
         | WorkbenchMsg::GitLogSelectBranch(_)
         | WorkbenchMsg::GitLogSelectParent(_)

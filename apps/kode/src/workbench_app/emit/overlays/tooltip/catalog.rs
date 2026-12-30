@@ -41,6 +41,8 @@ pub(crate) enum TooltipTargetId {
     DiffClose,
     /// Per-hunk center-gutter revert/unstage chevron arrow keyed by `HunkId` raw value.
     DiffRevertHunkArrow(u64),
+    /// Per-hunk center-gutter stage/unstage checkbox keyed by `HunkId` raw value.
+    DiffStageHunkCheckbox(u64),
     // Git Log rail
     GitLogToggleTreeCollapse,
     GitLogBranchPopup,
@@ -96,6 +98,7 @@ pub(crate) const fn tooltip_spec(target: TooltipTargetId) -> (&'static str, Opti
         TooltipTargetId::DiffJumpToSource => ("common-tooltip-diff-jump-source", Some("F4")),
         TooltipTargetId::DiffClose => ("common-tooltip-diff-close", Some("Esc")),
         TooltipTargetId::DiffRevertHunkArrow(_) => ("git-diff-revert-hunk", None),
+        TooltipTargetId::DiffStageHunkCheckbox(_) => ("git-diff-stage-hunk", None),
         TooltipTargetId::GitLogToggleTreeCollapse => ("common-tooltip-git-toggle-tree", None),
         TooltipTargetId::GitLogBranchPopup => ("common-tooltip-git-branch-popup", None),
         TooltipTargetId::GitLogFetch => ("common-tooltip-git-fetch", None),

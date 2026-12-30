@@ -8,6 +8,8 @@ pub(crate) use self::center_gutter::hit_test_diff_hunk_tooltip;
 pub(crate) mod combined;
 #[cfg(test)]
 mod gutter_revert_tests;
+#[cfg(test)]
+mod gutter_stage_tests;
 pub(crate) mod gutter_widgets;
 pub(crate) mod header;
 mod highlight;
