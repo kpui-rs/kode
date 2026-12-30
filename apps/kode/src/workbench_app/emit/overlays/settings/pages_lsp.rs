@@ -360,14 +360,14 @@ fn emit_table_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node:
         tr("lsp-mgr-col-language"),
         tr("lsp-mgr-col-server")
     );
+    // Span switch + 6px header_group gap + action so "Action" starts above per-row checkboxes
+    // while keeping total header and row control widths identical.
+    let action_col_w = SWITCH_COL_WIDTH_PX + 6.0 + ACTION_COL_WIDTH_PX;
     writer.container(node, s.quota_row, |writer| {
         writer.text_styled(node.child(1), context.styles.text.muted, &lang_server_hdr);
         writer.container(node.child(2), s.header_group, |writer| {
             emit_header_col(writer, context, node.child(3), STATUS_COL_WIDTH_PX, &tr("lsp-mgr-col-status"));
-            writer.begin_container(node.child(5), context.styles.shell.frame.fit_row);
-            apply_fixed_width(writer, SWITCH_COL_WIDTH_PX);
-            writer.end();
-            emit_header_col(writer, context, node.child(4), ACTION_COL_WIDTH_PX, &tr("lsp-mgr-col-action"));
+            emit_header_col(writer, context, node.child(4), action_col_w, &tr("lsp-mgr-col-action"));
         });
     });
 }
@@ -406,16 +406,13 @@ fn emit_server_row(
                 &[("label", ArgValue::Str(entry.display_label))],
             );
             writer.begin_container(node.child(7), context.styles.shell.frame.fit_row);
-            // Match the header's reserved switch column so Status badges align strictly vertically.
+            // Reserve the switch column with no leading spacer so checkboxes align under "Action".
             apply_fixed_width(writer, SWITCH_COL_WIDTH_PX);
             if let Some(action) = callbacks.toggle_for(entry.primary_language) {
                 writer.on_click(action);
             }
             writer.a11y(SemanticRole::CheckBox, &a11y_label);
             writer.a11y_value(if on { "ON" } else { "OFF" });
-            writer.begin_container(node.child(7).child(0), context.styles.shell.frame.fit_row);
-            apply_fixed_width(writer, 6.0);
-            writer.end();
             emit_check_box(writer, context, node.child(7).child(1), on);
             writer.end();
             writer.begin_container(node.child(8), context.styles.shell.frame.fit_row);

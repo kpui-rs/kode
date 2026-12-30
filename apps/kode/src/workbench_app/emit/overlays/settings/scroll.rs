@@ -267,6 +267,18 @@ pub(super) fn page_height(page: SettingsPageId) -> f32 {
 
 /// Deterministic height estimate scaled by `ui_font_size` for scrollbar and offset clamping.
 pub(super) fn page_height_for_ui(page: SettingsPageId, ui_font_size: u8) -> f32 {
+    if page == SettingsPageId::KeymapOverview {
+        // Match the live preset row count used by `emit_body` so wheel scrolling never clamps
+        // to zero against the stale 7-row placeholder.
+        let extra = super::super::keymap_settings::extra_preset_bindings(
+            Default::default(),
+            &[],
+            "",
+            false,
+        )
+        .len();
+        return keymap_page_height_for_rows(7 + extra, ui_font_size);
+    }
     let m = ui_scale_metrics(ui_font_size);
     let row_h = m.settings_row_height_px;
     let info_h = m.settings_quota_row_height_px;
