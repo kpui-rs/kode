@@ -31,15 +31,8 @@ type SurfaceStyles = (
 );
 
 type ExtraStyles = (
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
+    StyleId, StyleId, StyleId, StyleId, StyleId,
+    StyleId, StyleId, StyleId, StyleId, StyleId,
 );
 
 /// Registers editor surfaces, tabs, caret, scrollbar, and find bar styles.
@@ -60,6 +53,7 @@ pub(crate) fn register(
         indent_guide,
         indent_guide_active,
         column_ruler,
+        overview_ruler_track,
     ) = register_extras(setup, colors)?;
     Ok(EditorStyles {
         area,
@@ -101,6 +95,7 @@ pub(crate) fn register(
         indent_guide,
         indent_guide_active,
         column_ruler,
+        overview_ruler_track,
     })
 }
 
@@ -417,6 +412,15 @@ fn register_extras(
     let indent_guide = hairline(setup, with_alpha(colors.text_muted, 0.14))?;
     let indent_guide_active = hairline(setup, with_alpha(colors.text_muted, 0.34))?;
     let column_ruler = hairline(setup, with_alpha(colors.text_muted, 0.16))?;
+    let overview_ruler_track = intern(
+        setup,
+        StyleEntry::new().with_paint(
+            PaintStyle::new()
+                .with_background(ColorVal::literal(with_alpha(colors.card, 0.65)))
+                .with_border_color(ColorVal::literal(with_alpha(colors.divider, 0.65)))
+                .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(1.0))),
+        ),
+    )?;
     Ok((
         caret,
         caret_block,
@@ -427,6 +431,7 @@ fn register_extras(
         indent_guide,
         indent_guide_active,
         column_ruler,
+        overview_ruler_track,
     ))
 }
 
