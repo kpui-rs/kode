@@ -55,11 +55,12 @@ fn resolve_blocking_overlay(state: &WorkbenchState) -> Option<TopmostOverlay> {
     {
         return Some(TopmostOverlay::CloseConfirm);
     }
-    if state
-        .controller
-        .try_borrow()
-        .is_ok_and(|c| c.git_log().destructive_guard().is_some())
-    {
+    if state.controller.try_borrow().is_ok_and(|c| {
+        let log = c.git_log();
+        log.destructive_guard().is_some()
+            || log.reset_modal().is_some()
+            || log.reword_prompt().is_some()
+    }) {
         return Some(TopmostOverlay::DestructiveReset);
     }
     if state.shell.plugin_gui.consent_dialog_open {

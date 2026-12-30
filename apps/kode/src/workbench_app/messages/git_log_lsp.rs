@@ -358,6 +358,9 @@ fn apply_commit_menu_outcome(state: &mut WorkbenchState, outcome: CommitMenuExec
             state.shell.notice = Some(tr_args("git-create-branch-from", &[("short", ArgValue::Str(&short_oid))]));
         }
         CommitMenuExecution::NeedsDestructiveConfirm(_) => {}
+        CommitMenuExecution::OpenedUi { notice } => {
+            state.shell.notice = (!notice.is_empty()).then_some(notice);
+        }
         CommitMenuExecution::Completed { notice } => {
             state.shell.notice = Some(notice);
         }

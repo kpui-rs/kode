@@ -33,8 +33,8 @@ use super::popups::{GitLogW9Routes, emit_repo_op_banner};
 use super::repo_visuals::emit_repo_stripe;
 use super::winc_icons::{apply_fixed_h, apply_fixed_w};
 use super::winc_palette::{
-    VIVID_SELECT_BG, collect_workspace_repo_names, format_full_timestamp,
-    repo_badge_color_in_workspace,
+    collect_workspace_repo_names, format_full_timestamp, repo_badge_color_in_workspace,
+    selected_log_primary_style, selected_log_row_bg, selected_log_secondary_style,
 };
 use super::{GIT_LOG_COMMIT_ROW_HEIGHT_PX, LOG_HEADER_HEIGHT_PX, winc_palette};
 use crate::workbench_app::i18n::{tr, tr_args};
@@ -275,7 +275,7 @@ fn emit_virtual_uncommitted_row(
     let styles = &context.styles.shell.git_diff;
     let palette = winc_palette(context);
     let selected = context.view.git_log.virtual_row_selected;
-    let row_bg = if selected { VIVID_SELECT_BG } else { palette.bg };
+    let row_bg = if selected { selected_log_row_bg(palette.is_dark, context.shell.theme.colors()) } else { palette.bg };
     writer.begin_container(node, if selected { styles.log_row_selected } else { styles.log_row });
     apply_fixed_h(writer, GIT_LOG_COMMIT_ROW_HEIGHT_PX);
     writer.on_click(
@@ -307,7 +307,7 @@ fn emit_virtual_uncommitted_row(
     let summary_label = row.summary_label();
     writer.text_styled(
         node.child(2),
-        if selected { context.styles.text.white } else { context.styles.text.muted },
+        if selected { selected_log_primary_style(context.styles, palette.is_dark) } else { context.styles.text.muted },
         &summary_label,
     );
     let count_text = if row.conflict_count > 0 {
@@ -324,7 +324,8 @@ fn emit_virtual_uncommitted_row(
             &[("count", kode_core::i18n::ArgValue::Int(row.total_files as i64))],
         )
     };
-    writer.text_styled(node.child(3), context.styles.text.dim, &count_text);
+    let count_style = if selected { selected_log_secondary_style(context.styles, palette.is_dark) } else { context.styles.text.dim };
+    writer.text_styled(node.child(3), count_style, &count_text);
     spacer(writer, context, node.child(4));
     writer.end();
 }
@@ -366,7 +367,7 @@ fn emit_commit_row(
         params.stash_labels,
         context.view.git_log.head_branch.as_deref(),
     );
-    let row_bg = if selected { VIVID_SELECT_BG } else { palette.bg };
+    let row_bg = if selected { selected_log_row_bg(palette.is_dark, context.shell.theme.colors()) } else { palette.bg };
     let is_head = ref_chips.visible.iter().any(|chip| chip.is_head);
     if let Some(layout) = graph_layout {
         let style = RowGraphStyle { is_merge_commit: commit.parents.len() > 1, is_dark: palette.is_dark };
@@ -378,7 +379,7 @@ fn emit_commit_row(
 
     let is_merge = commit.parents.len() > 1;
     let subject_style = if selected {
-        context.styles.text.white
+        selected_log_primary_style(context.styles, palette.is_dark)
     } else if !is_merge {
         context.styles.text.body
     } else {
@@ -404,28 +405,20 @@ fn emit_author_and_date_cells(
     selected: bool,
     node: NodeKey,
 ) {
+    let is_dark = context.shell.theme == crate::workbench_app::theme::UiTheme::Dark;
     let author_cell = node.child(5);
     writer.begin_container(author_cell, context.styles.shell.frame.fit_row);
     apply_fixed_w(writer, AUTHOR_COL_WIDTH_PX);
     let short_author = truncate_width(&commit.author, 14);
-    let author_style = if selected {
-        context.styles.text.white
-    } else {
-        context.styles.text.title
-    };
+    let author_style = if selected { selected_log_primary_style(context.styles, is_dark) } else { context.styles.text.title };
     writer.text_styled(author_cell.child(1), author_style, &short_author);
     writer.end();
-
     let date_cell = node.child(6);
     writer.begin_container(date_cell, context.styles.shell.frame.fit_row);
     apply_fixed_w(writer, DATE_COL_WIDTH_PX);
     spacer(writer, context, date_cell.child(1));
     let date_text = format_full_timestamp(&commit.date);
-    let date_style = if selected {
-        context.styles.text.white
-    } else {
-        context.styles.text.muted
-    };
+    let date_style = if selected { selected_log_secondary_style(context.styles, is_dark) } else { context.styles.text.muted };
     writer.text_styled(date_cell.child(2), date_style, &date_text);
     writer.end();
 }

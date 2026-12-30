@@ -239,12 +239,13 @@ pub(super) fn emit_branch_list(
         };
         writer.begin_container(fb_node, fb_style);
         writer.on_click(command_action_toggle_new_branch(context));
-        writer.icon_source(
-            fb_node.child(1),
-            KodeIcon::Plus.source(),
-            context.styles.text.accent,
-        );
-        writer.text_styled(fb_node.child(2), context.styles.text.accent, &fallback);
+        let fb_fg = if fb_selected {
+            context.styles.text.body
+        } else {
+            context.styles.text.accent
+        };
+        writer.icon_source(fb_node.child(1), KodeIcon::Plus.source(), fb_fg);
+        writer.text_styled(fb_node.child(2), fb_fg, &fallback);
         writer.end();
     } else if rows.is_empty() {
         let empty = tr("git-branch-empty");

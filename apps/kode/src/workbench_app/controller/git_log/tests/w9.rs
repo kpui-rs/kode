@@ -263,7 +263,7 @@ fn commit_context_menu_guards_destructive_reset_with_backup() {
     let opened = controller
         .execute_commit_menu_action(CommitMenuAction::ResetBranch)
         .unwrap_or_else(|e| panic!("reset modal open failed: {e}"));
-    assert!(matches!(opened, CommitMenuExecution::Completed { .. }));
+    assert!(matches!(opened, CommitMenuExecution::OpenedUi { .. }));
     let modal = controller
         .reset_modal()
         .unwrap_or_else(|| panic!("expected open reset modal"));

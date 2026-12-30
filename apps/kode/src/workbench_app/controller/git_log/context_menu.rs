@@ -98,6 +98,10 @@ pub(crate) enum CommitMenuExecution {
         short_oid: String,
     },
     NeedsDestructiveConfirm(DestructiveResetGuard),
+    /// Non-mutating UI transition (modal open, diff view, graph nav); skips Git reload.
+    OpenedUi {
+        notice: String,
+    },
     Completed {
         notice: String,
     },

@@ -298,14 +298,7 @@ struct GroupedRowProps<'a> {
 }
 
 /// Emits a branch row label plus an optional right-aligned compact `↑A` / `↓B` indicator.
-fn emit_label_with_sync(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    label: &str,
-    label_style: kpui::prelude::StyleId,
-    sync_badge: Option<&str>,
-) {
+fn emit_label_with_sync(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey, label: &str, label_style: kpui::prelude::StyleId, sync_badge: Option<&str>, selected: bool) {
     let shown = if sync_badge.is_some() {
         graph_lanes_ui::truncate_width(label, 20)
     } else {
@@ -314,7 +307,9 @@ fn emit_label_with_sync(
     writer.text_styled(node.child(3), label_style, &shown);
     if let Some(sync) = sync_badge {
         spacer(writer, context, node.child(4));
-        writer.text_styled(node.child(5), context.styles.text.dim, sync);
+        let is_dark = context.shell.theme == crate::workbench_app::theme::UiTheme::Dark;
+        let sync_style = if selected { winc_palette::selected_log_secondary_style(context.styles, is_dark) } else { context.styles.text.dim };
+        writer.text_styled(node.child(5), sync_style, sync);
     }
 }
 
@@ -367,7 +362,7 @@ fn emit_grouped_entry_row(
         .then(|| props.first_ref_index.and_then(|i| context.view.git_log.refs.get(i)))
         .flatten()
         .and_then(|r| format_ahead_behind(r.ahead, r.behind));
-    emit_label_with_sync(writer, context, node, &display_label, text_style, sync_badge.as_deref());
+    emit_label_with_sync(writer, context, node, &display_label, text_style, sync_badge.as_deref(), selected);
     writer.end();
 }
 
@@ -409,7 +404,7 @@ fn emit_repo_branch_row(
         .find(|r| r.kind == GitRefKind::Local && r.name == branch_name)
         .and_then(|r| format_ahead_behind(r.ahead, r.behind));
     let label_style = if is_current { context.styles.text.body } else { context.styles.text.muted };
-    emit_label_with_sync(writer, context, node, branch_name, label_style, sync_badge.as_deref());
+    emit_label_with_sync(writer, context, node, branch_name, label_style, sync_badge.as_deref(), false);
     writer.end();
 }
 
@@ -455,7 +450,7 @@ fn emit_ref_entry(
         .then(|| format_ahead_behind(entry.ahead, entry.behind))
         .flatten();
     let label_style = if selected || entry.is_current { context.styles.text.body } else { context.styles.text.muted };
-    emit_label_with_sync(writer, context, node, label, label_style, sync_badge.as_deref());
+    emit_label_with_sync(writer, context, node, label, label_style, sync_badge.as_deref(), selected);
     writer.end();
 }
 

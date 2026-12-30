@@ -280,3 +280,159 @@ fn w25_child_parent_navigation_and_git_log_shortcuts_work_when_focused() {
     assert!(state.shell.new_branch_open);
     assert!(state.shell.w6.pending_branch_base.is_some());
 }
+
+#[test]
+fn w25_reset_modal_opens_via_reducer_survives_refresh_and_emits_all_four_modes() {
+    use kpui::prelude::{HeadlessHost, Px, SemanticRole, Size};
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use crate::workbench_app::messages::git_log_lsp::W9Msg;
+
+    let repo = TempRepo::new("w25-reset-e2e");
+    repo.write("demo.rs", "fn main() {}\n");
+    repo.commit("base");
+    repo.write("demo.rs", "fn main() { println!(\"hi\"); }\n");
+    repo.commit("feat");
+
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+        &repo.dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("headless runtime creation failed: {e}"));
+
+    let base_handle = {
+        let mut wb = session.controller.borrow_mut();
+        wb.git_log_mut().refresh().unwrap_or_else(|e| panic!("{e}"));
+        wb.git_log().git_log_projection().commits[1].handle
+    };
+
+    // Open commit context menu via the real AppRuntime -> W9 reducer path.
+    session
+        .dispatch_message(WorkbenchMsg::W9(W9Msg::GitLogOpenCommitMenu(base_handle.raw())))
+        .unwrap_or_else(|e| panic!("open commit menu failed: {e}"));
+    assert!(session.controller.borrow().git_log().commit_menu().is_some());
+
+    // Click "Reset Current Branch to Here..." via the real AppRuntime -> W9 reducer path.
+    session
+        .dispatch_message(WorkbenchMsg::W9(W9Msg::GitLogCommitMenuAction(
+            CommitMenuAction::ResetBranch.raw(),
+        )))
+        .unwrap_or_else(|e| panic!("reset menu action failed: {e}"));
+    assert!(
+        session.controller.borrow().git_log().commit_menu().is_none(),
+        "context menu must close when Reset modal opens"
+    );
+    assert!(
+        session.controller.borrow().git_log().reset_modal().is_some(),
+        "Reset modal must open via reducer"
+    );
+
+    // An unrelated same-repo snapshot refresh must NOT wipe the open Reset modal.
+    session.controller.borrow_mut().git_log_mut().sync_w9_snapshot();
+    session
+        .dispatch_message(WorkbenchMsg::Noop)
+        .unwrap_or_else(|e| panic!("noop re-render failed: {e}"));
+    assert!(
+        session.controller.borrow().git_log().reset_modal().is_some(),
+        "Reset modal must survive same-repo background refresh"
+    );
+
+    // Inspect committed overlay scope for Dialog + all 4 radio modes (`Soft`, `Mixed`, `Hard`, `Keep`).
+    let kernel = session.runtime.kernel();
+    let slots = kernel
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or_else(|| panic!("overlay scope missing"));
+    let mut a11y_entries = Vec::new();
+    for idx in 0..slots.len() {
+        if let Some((role, name)) = kernel.committed_a11y(session.scopes.overlay, idx as u32) {
+            a11y_entries.push((role, name.to_owned()));
+        }
+    }
+    assert!(
+        a11y_entries.iter().any(|(role, _)| *role == SemanticRole::Dialog),
+        "expected SemanticRole::Dialog for Reset modal, got {a11y_entries:?}"
+    );
+    for mode in ResetMode::ALL {
+        let prefix = format!("{}: ", mode.label());
+        assert!(
+            a11y_entries
+                .iter()
+                .any(|(role, name)| *role == SemanticRole::Button && name.starts_with(&prefix)),
+            "missing radio option for {mode:?}, got {a11y_entries:?}"
+        );
+    }
+
+    // Pressing Escape must dismiss the Reset modal cleanly.
+    let esc = PlatformEvent::KeyInput {
+        window: WindowId::INVALID,
+        virtual_key: 0x1B,
+        pressed: true,
+        modifiers: 0,
+    };
+    let mut state = WorkbenchState::new(Rc::clone(&session.controller), WindowId::INVALID);
+    assert!(handle_platform_event(&mut state, &esc));
+    assert!(session.controller.borrow().git_log().reset_modal().is_none());
+}
+
+#[test]
+fn w25_light_mode_selected_git_log_and_commit_rows_never_use_white_on_pale() {
+    use kpui::prelude::{Color, ColorVal, HeadlessHost, Px, Size};
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use crate::workbench_app::theme::UiTheme;
+
+    let repo = TempRepo::new("w25-light-rows");
+    repo.write("demo.rs", "fn main() {}\n");
+    repo.commit("base");
+    repo.write("demo.rs", "fn main() { let x = 1; }\n");
+
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+        &repo.dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("headless runtime creation failed: {e}"));
+
+    let head_handle = {
+        let mut wb = session.controller.borrow_mut();
+        wb.git_log_mut().refresh().unwrap_or_else(|e| panic!("{e}"));
+        wb.git_log().git_log_projection().commits[0].handle
+    };
+    session
+        .dispatch_message(WorkbenchMsg::SetTheme(UiTheme::Light))
+        .unwrap_or_else(|e| panic!("switch to light theme failed: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::OpenGitLog)
+        .unwrap_or_else(|e| panic!("open git log failed: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::GitLogSelectCommit(head_handle.raw()))
+        .unwrap_or_else(|e| panic!("select commit failed: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::OpenCommit)
+        .unwrap_or_else(|e| panic!("open commit failed: {e}"));
+
+    let table = session.runtime.style_table();
+    let kernel = session.runtime.kernel();
+    let bottom_slots = kernel
+        .committed_scope_slots(session.scopes.bottom)
+        .unwrap_or_else(|| panic!("bottom scope missing"));
+    let mut saw_commit_text = false;
+    for slot in bottom_slots {
+        let Some(text) = kernel.committed_text(session.scopes.bottom, slot) else {
+            continue;
+        };
+        if text.contains("base") || text.contains("Test") {
+            saw_commit_text = true;
+            let entry = table
+                .get(slot.style)
+                .unwrap_or_else(|e| panic!("missing style for {text:?}: {e}"));
+            assert_ne!(
+                entry.paint().foreground(),
+                ColorVal::literal(Color::WHITE),
+                "Light-mode Git Log text {text:?} must never render white on pale selection"
+            );
+        }
+    }
+    assert!(saw_commit_text, "expected at least one visible commit row text slot in Light mode");
+}

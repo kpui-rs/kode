@@ -120,8 +120,14 @@ impl GitLogController {
         }
         self.w9.commit_menu = None;
         self.w9.destructive_guard = None;
-        self.w9.reset_modal = None;
-        self.w9.reword_prompt = None;
+        // Preserve in-progress reset/reword modals across same-repo background refreshes
+        // so an unrelated reload never dismisses a dialog the user just opened.
+        if let Some(modal) = self.w9.reset_modal.as_mut() {
+            modal.repo_gen = repo_gen;
+        }
+        if let Some(prompt) = self.w9.reword_prompt.as_mut() {
+            prompt.repo_gen = repo_gen;
+        }
     }
 
     /// Selects Virtual Row 0 (uncommitted changes) if uncommitted changes exist in the current `repo_gen`.

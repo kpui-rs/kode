@@ -350,6 +350,62 @@ fn syntax_styles_pin_bold_keywords_italic_toggle_and_body_annotations() {
     assert!(text_src.contains("heading: text_bold"));
 }
 
+/// Enforces WCAG AA (`>= 4.5:1`) contrast for selected-row primary, secondary, and git-status
+/// foregrounds across all 12 built-in themes (6 Light + 6 Dark) and primary accent buttons.
+#[test]
+fn all_builtin_themes_meet_wcag_aa_on_selected_rows_and_primary_buttons() {
+    let dark_git_log_sel = rgb(0x2E, 0x43, 0x6E);
+    for id in KodeThemeId::ALL {
+        let name = id.variant_name();
+        let raw = id.tokens();
+        let focused = raw.list_selected_focused;
+        let unfocused = raw.list_selected_unfocused;
+
+        // Primary accent buttons render white ink over `accent_fill` in both polarities.
+        let btn_ratio = contrast_ratio(Color::WHITE, raw.accent_fill);
+        assert!(
+            btn_ratio >= 4.5,
+            "{name}: white on accent_fill {btn_ratio:.2}:1 < 4.5:1"
+        );
+
+        if raw.dark {
+            // Dark selected rows render `text` on `list_selected_focused` and `white`/`text` on navy.
+            for (label, fg, bg) in [
+                ("text on list_selected_focused", raw.text, focused),
+                ("text on list_selected_unfocused", raw.text, unfocused),
+                ("white on git_log_selected", Color::WHITE, dark_git_log_sel),
+                ("text on git_log_selected", raw.text, dark_git_log_sel),
+            ] {
+                let ratio = contrast_ratio(fg, bg);
+                assert!(ratio >= 4.5, "{name}: {label} {ratio:.2}:1 < 4.5:1");
+            }
+        } else {
+            // Light selected rows keep dark text, secondary ink, and git-status hues >= 4.5:1.
+            for (bg_name, bg) in [
+                ("list_selected_focused", focused),
+                ("list_selected_unfocused", unfocused),
+            ] {
+                for (fg_name, fg) in [
+                    ("text", raw.text),
+                    ("muted", raw.muted),
+                    ("dim", raw.dim),
+                    ("git_add", raw.git_add),
+                    ("git_mod", raw.git_mod),
+                    ("git_del", raw.git_del),
+                    ("git_conflict", raw.git_conflict),
+                    ("git_untracked", raw.git_untracked),
+                ] {
+                    let ratio = contrast_ratio(fg, bg);
+                    assert!(
+                        ratio >= 4.5,
+                        "{name}: {fg_name} on {bg_name} {ratio:.2}:1 < 4.5:1"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Confirms rainbow brackets stay off by default while caret-pair bracket matching remains wired.
 #[test]
 fn rainbow_brackets_default_off_and_caret_pair_highlight_remains_available() {
