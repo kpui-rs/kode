@@ -15,9 +15,7 @@ use kode_git::{
 
 pub(crate) use self::view_ext::DIFF_HORIZONTAL_SCROLL_COLS;
 pub(super) use self::view_ext::DiffViewViewportState;
-use self::view_ext::{
-    DIFF_HUNK_SCROLL_CONTEXT_ROWS, hunk_scroll_row_with_context, localized_diff_sides_for,
-};
+use self::view_ext::localized_diff_sides_for;
 
 use super::hunk_ops::{WorktreePublishOutcome, execute_revert_hunk, execute_stage_hunk};
 use super::{DiffViewData, GitLogController};
@@ -285,19 +283,7 @@ impl GitLogController {
             .and_then(|id| visible_ids.iter().position(|candidate| *candidate == id))
             .unwrap_or_else(|| self.diff_active_hunk.min(visible_ids.len() - 1));
         let next = (current as isize + delta).rem_euclid(visible_ids.len() as isize) as usize;
-        let target_id = visible_ids[next];
-        self.diff_active_hunk = next;
-        self.diff_active_hunk_id = Some(target_id);
-        let rows = doc.visible_rows();
-        let logical_row = doc.visible_hunk_row_position(target_id).unwrap_or(0);
-        let target_row = visual_row_offset(&rows, logical_row, self.diff_layout);
-        let total = visual_row_count_wrapped(&rows, self.diff_layout, self.diff_viewport.word_wrap);
-        self.diff_scroll_row = hunk_scroll_row_with_context(
-            target_row,
-            total,
-            self.diff_visible_rows,
-            DIFF_HUNK_SCROLL_CONTEXT_ROWS,
-        );
+        self.scroll_to_hunk(next);
     }
 
     /// Navigates to the previous or next file in the current diff session list.

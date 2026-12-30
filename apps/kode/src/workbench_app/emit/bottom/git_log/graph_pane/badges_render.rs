@@ -16,7 +16,7 @@ use super::super::super::winc_palette::WincLogPalette;
 use super::{
     PILL_GAP_PX, PILL_HEIGHT_PX, PILL_RADIUS_PX, RefChipShape, RefChipSpec, RefChipStyle,
     RefChipVisual, STASH_COLOR_DARK, STASH_COLOR_LIGHT, chip_style, is_stash_decoration,
-    measure_chip_width,
+    measure_chip_width_for_shape,
 };
 use crate::workbench_app::i18n::tr_args;
 
@@ -60,7 +60,8 @@ pub(in crate::workbench_app::emit::bottom::git_log::graph_pane) fn emit_ref_chip
             }
             let shown = truncate_width(&chip.label, 20);
             let has_mark = chip.visual != RefChipVisual::Overflow;
-            let pill_w = measure_chip_width(&shown, has_mark);
+            // Hollow remote pills include +6px horizontal padding so the trailing glyph clears the 1px stroke.
+            let pill_w = measure_chip_width_for_shape(&shown, has_mark, chip.shape);
             let style = chip_style(chip.visual, palette.is_dark, palette);
             let fg_style = match chip.visual {
                 RefChipVisual::Head
@@ -87,9 +88,11 @@ pub(in crate::workbench_app::emit::bottom::git_log::graph_pane) fn emit_ref_chip
             );
             if is_hollow {
                 emit_pill_backdrop(writer, pill.child(1), fit_row, pill_w, PILL_HEIGHT_PX, 0.0, style);
+                // `fit_row` adds a 4px flex gap between in-flow children, so a 1px spacer produces
+                // the same 5px leading padding as filled pills without an extra icon gap node.
                 let pad_l = pill.child(2);
                 writer.begin_container(pad_l, fit_row);
-                apply_fixed_w(writer, 5.0);
+                apply_fixed_w(writer, 1.0);
                 writer.end();
             } else if matches!(chip.visual, RefChipVisual::Tag | RefChipVisual::Stash) {
                 // Counter the container's 5px left padding so the tint covers the full pill box.
@@ -97,12 +100,6 @@ pub(in crate::workbench_app::emit::bottom::git_log::graph_pane) fn emit_ref_chip
             }
             if has_mark {
                 emit_chip_mark(writer, pill.child(3), fit_row, chip, style.mark_ink);
-                if is_hollow {
-                    let icon_gap = pill.child(4);
-                    writer.begin_container(icon_gap, fit_row);
-                    apply_fixed_w(writer, 3.0);
-                    writer.end();
-                }
             }
             writer.text_styled(pill.child(5), fg_style, &shown);
             writer.end();

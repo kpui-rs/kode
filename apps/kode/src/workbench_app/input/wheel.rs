@@ -394,6 +394,7 @@ fn scroll_panel(
                 controller.git_commit_entries(),
                 shell.commit_group,
                 &shell.commit_collapsed_folders,
+                shell.commit_composer.mode == kode_git::CommitPanelMode::Staging,
             );
             PaneScrollOffsets::step(&mut shell.w6.scroll.commit, delta, total, visible_rows)
         }

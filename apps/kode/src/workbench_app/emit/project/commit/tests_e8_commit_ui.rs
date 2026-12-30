@@ -260,8 +260,8 @@ fn thousand_file_commit_tree_viewport_scroll_stays_bounded() {
     );
     assert_eq!(entries.len(), 1_000);
 
-    let flat_count = commit_tree_row_count(&entries, CommitGroup::Flat, &BTreeSet::new());
-    let dir_count = commit_tree_row_count(&entries, CommitGroup::Directory, &BTreeSet::new());
+    let flat_count = commit_tree_row_count(&entries, CommitGroup::Flat, &BTreeSet::new(), false);
+    let dir_count = commit_tree_row_count(&entries, CommitGroup::Directory, &BTreeSet::new(), false);
     // Includes the single `Unversioned Files (1000)` root bucket header row.
     assert_eq!(flat_count, 1_001);
     assert_eq!(dir_count, 1_041);

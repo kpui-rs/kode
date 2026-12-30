@@ -243,17 +243,22 @@ fn dual_root_buckets_partition_and_stage_independently() {
     assert_eq!(entries.len(), 2);
     // Flat: Changes root + tracked.rs + Unversioned Files root + todo.txt = 4 rows.
     assert_eq!(
-        commit_tree_row_count(&entries, CommitGroup::Flat, &BTreeSet::new()),
+        commit_tree_row_count(&entries, CommitGroup::Flat, &BTreeSet::new(), false),
         4
     );
     // Directory: Changes root + src/ + tracked.rs + Unversioned Files root + notes/ + todo.txt = 6.
     assert_eq!(
-        commit_tree_row_count(&entries, CommitGroup::Directory, &BTreeSet::new()),
+        commit_tree_row_count(&entries, CommitGroup::Directory, &BTreeSet::new(), false),
         6
     );
-    // Status: Changes root + Unstaged header + tracked.rs + Unversioned Files root + todo.txt = 5.
+    // Status in Changelist mode drops redundant Unstaged header and matches hierarchical Directory = 6.
     assert_eq!(
-        commit_tree_row_count(&entries, CommitGroup::Status, &BTreeSet::new()),
+        commit_tree_row_count(&entries, CommitGroup::Status, &BTreeSet::new(), false),
+        6
+    );
+    // Status in Staging mode keeps Unstaged header: Changes root + Unstaged + tracked.rs + Unversioned + todo.txt = 5.
+    assert_eq!(
+        commit_tree_row_count(&entries, CommitGroup::Status, &BTreeSet::new(), true),
         5
     );
 

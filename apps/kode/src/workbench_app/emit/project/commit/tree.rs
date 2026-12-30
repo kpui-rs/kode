@@ -31,16 +31,26 @@ pub(crate) use crate::workbench_app::chrome::tokens::{
     COMMIT_HEADER_OVERHEAD_PX, COMMIT_ROW_HEIGHT_PX,
 };
 
-/// Counts the exact flattened commit-tree rows for the active grouping mode and collapse set.
+/// Counts the exact flattened commit-tree rows for the active grouping mode, staging mode, and collapse set.
 pub(crate) fn commit_tree_row_count(
     entries: &[ChangeTreeEntry],
     group: CommitGroup,
     collapsed: &BTreeSet<String>,
+    staging_mode: bool,
 ) -> usize {
     if entries.is_empty() {
         return 0;
     }
-    build_tree_rows(entries, group, collapsed, RootCollapse::default()).len()
+    build_tree_rows(entries, group, collapsed, RootCollapse::default(), staging_mode).len()
+}
+
+/// Drops redundant `Unstaged` subheaders in Changelist mode so single-repo matches multi-repo tree.
+const fn effective_commit_group(group: CommitGroup, staging_mode: bool) -> CommitGroup {
+    if matches!(group, CommitGroup::Status) && !staging_mode {
+        CommitGroup::Directory
+    } else {
+        group
+    }
 }
 
 /// Collapse flags for the top-level Commit buckets.
@@ -213,7 +223,9 @@ fn build_tree_rows<'a>(
     group: CommitGroup,
     collapsed: &BTreeSet<String>,
     roots: RootCollapse,
+    staging_mode: bool,
 ) -> Vec<CommitTreeRow<'a>> {
+    let effective_group = effective_commit_group(group, staging_mode);
     let (changes, unversioned) = partition_buckets(entries);
     let mut rows = Vec::with_capacity(entries.len() + 6);
     if !changes.is_empty() {
@@ -225,7 +237,7 @@ fn build_tree_rows<'a>(
             key: ROOT_KEY_BASE,
         });
         if !roots.changes {
-            append_bucket_rows(&changes, group, collapsed, 0, 0, &mut rows);
+            append_bucket_rows(&changes, effective_group, collapsed, 0, 0, &mut rows);
         }
     }
     if !unversioned.is_empty() {
@@ -237,7 +249,7 @@ fn build_tree_rows<'a>(
             key: ROOT_KEY_BASE + 1,
         });
         if !roots.unversioned {
-            match group {
+            match effective_group {
                 CommitGroup::Directory => build_compacted_dir_rows(
                     &unversioned,
                     collapsed,
@@ -305,6 +317,7 @@ fn emit_single_repo_tree(writer: &mut SlotWriter, context: &RenderContext<'_>, n
     }
     let drawers = &context.shell.commit_drawers;
     let no_file_selected = drawers.tree_nav.selected_path().is_none();
+    let staging_mode = context.shell.commit_composer.mode == kode_git::CommitPanelMode::Staging;
     let rows = build_tree_rows(
         entries,
         context.shell.commit_group,
@@ -313,6 +326,7 @@ fn emit_single_repo_tree(writer: &mut SlotWriter, context: &RenderContext<'_>, n
             changes: drawers.changes_root_collapsed,
             unversioned: drawers.unversioned_root_collapsed,
         },
+        staging_mode,
     );
     let visible_rows = context.view.pane_heights.side_panel_visible_rows(
         context.view.pane_heights.commit_px,

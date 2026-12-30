@@ -169,10 +169,8 @@ pub(super) fn reduce_g3(
 
     match message {
         WorkbenchMsg::G3(cmd) => reduce_g3_command(state, cmd),
-        WorkbenchMsg::DiffToggleFold(fold_id) => super::reduce::with_controller(state, |c| {
-            c.git_log_mut().toggle_diff_fold(fold_id);
-            Ok(())
-        }),
+        WorkbenchMsg::DiffToggleFold(fold_id) => super::reduce::with_controller(state, |c| { c.git_log_mut().toggle_diff_fold(fold_id); Ok(()) }),
+        WorkbenchMsg::DiffJumpToHunk(idx) => super::reduce::with_controller(state, |c| { c.git_log_mut().scroll_to_hunk(idx as usize); Ok(()) }),
         WorkbenchMsg::GitLogSelectCommit(raw_handle) => {
             super::reduce::with_controller(state, |c| {
                 c.git_log_mut()
