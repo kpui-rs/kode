@@ -47,10 +47,46 @@ pub(crate) fn sync_quick_open_commands(state: &mut WorkbenchState) {
     }
 }
 
+fn active_settings_query(state: &WorkbenchState) -> String {
+    if state.shell.settings.font_size_editing {
+        String::new()
+    } else {
+        state.shell.settings.search_query.clone()
+    }
+}
+
+/// Keeps `selected_id` inside the filtered visible slice so reducer state matches the detail card.
+fn sync_selected_plugin_to_visible(
+    controller: &mut crate::workbench_app::controller::KodeWorkbench,
+    query: &str,
+) {
+    let next_id = {
+        let snap = controller.plugin_snapshot();
+        let visible = snap.filtered_descriptors(query);
+        let still_visible = snap.selected_id.as_deref().is_some_and(|id| {
+            visible
+                .iter()
+                .any(|desc| desc.manifest.id.as_str() == id)
+        });
+        if still_visible {
+            None
+        } else {
+            visible
+                .first()
+                .map(|desc| desc.manifest.id.as_str().to_owned())
+        }
+    };
+    if let Some(id) = next_id {
+        controller.select_plugin(id);
+    }
+}
+
 fn reload_plugins(state: &mut WorkbenchState) {
     let source = state.shell.settings.settings_view().jsonc_source.clone();
+    let query = active_settings_query(state);
     if let Ok(mut controller) = state.controller.try_borrow_mut() {
         controller.sync_plugins_from_settings(&source);
+        sync_selected_plugin_to_visible(&mut controller, &query);
         let msg = controller.plugin_snapshot().last_message.clone();
         if let Some(notice) = msg {
             state.shell.notice = Some(notice);
@@ -76,9 +112,12 @@ fn open_plugins_folder(state: &mut WorkbenchState) {
 }
 
 fn set_filter(state: &mut WorkbenchState, filter: PluginFilterTab) {
+    let query = active_settings_query(state);
     if let Ok(mut controller) = state.controller.try_borrow_mut() {
         controller.set_plugins_filter(filter);
+        sync_selected_plugin_to_visible(&mut controller, &query);
     }
+    state.shell.w6.settings_body_scroll = 0;
 }
 
 fn select_plugin_by_index(state: &mut WorkbenchState, idx: usize) {
