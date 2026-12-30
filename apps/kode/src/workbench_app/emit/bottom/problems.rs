@@ -5,6 +5,8 @@
 
 mod render;
 #[cfg(test)]
+mod layout_tests;
+#[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -211,13 +213,17 @@ pub(crate) fn split_display_path<'a>(full_path: &'a str, workspace_root: &str) -
     }
 }
 
-/// Emits grouped Problems rows cleanly inside the parent bottom-dock body (no duplicate header).
+/// Emits grouped Problems rows cleanly inside the parent dock body.
+///
+/// Pass `show_scope_toggles = false` when the enclosing dock header already displays the
+/// `Current File | Project` tabs so the toolbar avoids repeating scope controls.
 pub(crate) fn emit_problems_panel(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     state: &ProblemsPanelState,
     items: &[ProblemItemView],
     quick_fix_route: Option<Route<u64>>,
+    show_scope_toggles: bool,
 ) {
     render::emit_problems_panel_with_actions(
         writer,
@@ -226,6 +232,7 @@ pub(crate) fn emit_problems_panel(
         items,
         quick_fix_route,
         Some(context.routes.lsp_w9.problems_action),
+        show_scope_toggles,
     );
 }
 

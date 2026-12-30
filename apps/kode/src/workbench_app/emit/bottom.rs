@@ -39,7 +39,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.begin_container(node.child(3), context.styles.shell.git_diff.diff_divider_h);
     writer.end();
     writer.container(node.child(1), context.styles.shell.dock.body, |writer| {
-        emit_body(writer, context, panel);
+        emit_body(writer, context, panel, true);
     });
     writer.end();
 }
@@ -294,11 +294,16 @@ fn emit_terminal_panel(writer: &mut SlotWriter, context: &RenderContext<'_>) {
 
 /// Emits a bottom tool body, also reused when that tool is reassigned to a side dock.
 pub(crate) fn emit_side_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelId) {
-    emit_body(writer, context, panel);
+    emit_body(writer, context, panel, false);
 }
 
 /// Routes body content without introducing shared header tabs or closing live sessions.
-fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelId) {
+fn emit_body(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    panel: PanelId,
+    header_has_scope_tabs: bool,
+) {
     let node = key("kode/bottom/body");
     writer.container(node, context.styles.shell.dock.body, |writer| match panel {
         PanelId::Git => {
@@ -312,34 +317,19 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
         }
         PanelId::Terminal => emit_terminal_panel(writer, context),
         PanelId::Problems => {
-            let (scope, counts, items) = if context.shell.problems_project {
+            let (scope, items) = if context.shell.problems_project {
                 (
                     problems::ProblemsScope::Workspace,
-                    context.view.project_diagnostics,
                     &context.view.problems_project,
                 )
             } else {
                 (
                     problems::ProblemsScope::CurrentFile,
-                    context.view.diagnostics,
                     &context.view.problems_current,
                 )
             };
-            // Shared bottom header renders title + scope; the body adds one dim count line and the
-            // grouped rows (or a short empty hint) without duplicating the panel title.
-            let scope_label = match scope {
-                problems::ProblemsScope::Workspace => tr("terminal-bottom-project"),
-                problems::ProblemsScope::CurrentFile => tr("terminal-bottom-current-file"),
-            };
-            let summary = tr_args(
-                "common-problems-summary",
-                &[
-                    ("scope", ArgValue::Str(&scope_label)),
-                    ("errors", ArgValue::Int(counts.errors as i64)),
-                    ("warnings", ArgValue::Int(counts.warnings as i64)),
-                ],
-            );
-            writer.text_styled(node.child(1), context.styles.text.dim, &summary);
+            // Bottom header already renders title + scope tabs; omit duplicate summary text and
+            // show inline scope toggles only when hosted in a side dock without those header tabs.
             let mut panel_state = context.shell.w6.problems_panel.clone();
             panel_state.scope = scope;
             problems::emit_problems_panel(
@@ -348,6 +338,7 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
                 &panel_state,
                 items,
                 Some(context.routes.lsp_w9.problems_quick_fix),
+                !header_has_scope_tabs,
             );
         }
         PanelId::Output => emit_output_panel(writer, context, node),

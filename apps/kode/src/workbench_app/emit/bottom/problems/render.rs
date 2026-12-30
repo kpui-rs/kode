@@ -5,7 +5,10 @@
 //! severity count badges, source/code chips, and right-aligned `:line:col` positions.
 
 use kpui::kit::{FilterChip, FilterChipBar, FilterChipBarConfig, FilterChipBarStyles};
-use kpui::prelude::{IconId, NodeKey, Route, SemanticExpandState, SemanticRole, SlotWriter, StyleId};
+use kpui::prelude::{
+    IconId, LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SemanticExpandState, SemanticRole,
+    SlotWriter, StyleId,
+};
 
 use super::{
     ACTION_CLEAR_FILTERS, ACTION_COLLAPSE_ALL, ACTION_EXPAND_ALL, ACTION_SCOPE_CURRENT,
@@ -21,7 +24,17 @@ use crate::workbench_app::i18n::tr;
 use crate::workbench_app::lsp::ProblemItemView;
 use crate::workbench_app::lsp::sync::hover_query::format_source_code_badge;
 
-/// Emits the Problems toolbar (`FilterChipBar`, scope toggle, expand/collapse all) and grouped tree.
+/// Fixed vertical height of the Problems filter chip toolbar strip.
+pub(super) const TOOLBAR_HEIGHT_PX: f32 = 32.0;
+
+/// Stable node-key identifier for the Problems body root container.
+pub(super) const PROBLEMS_ROOT_KEY: &str = "kode/bottom/problems";
+
+/// Emits the Problems outer column, fixed-height filter toolbar, 1px divider, and scrollable tree.
+///
+/// The toolbar must use a fixed-height row style (never `frame.topbar_group`, whose height is
+/// `grow_min_zero()`) so the filter bar stays flush at the top instead of expanding into a tall
+/// dead vertical band that pushes the empty state or rows down to the bottom edge.
 pub(crate) fn emit_problems_panel_with_actions(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -29,56 +42,85 @@ pub(crate) fn emit_problems_panel_with_actions(
     items: &[ProblemItemView],
     quick_fix_route: Option<Route<u64>>,
     action_route: Option<Route<u64>>,
+    show_scope_toggles: bool,
 ) {
-    let root = key("kode/bottom/problems");
+    let root = key(PROBLEMS_ROOT_KEY);
     let counts = state.counts(items);
-    emit_toolbar(writer, context, root.child(1), state, counts, action_route);
+    writer.begin_container(root, context.styles.shell.dock.body);
+    emit_toolbar(
+        writer,
+        context,
+        root.child(1),
+        state,
+        counts,
+        action_route,
+        show_scope_toggles,
+    );
+    writer.begin_container(root.child(3), context.styles.shell.git_diff.diff_divider_h);
+    writer.end();
 
-    let grouped = state.group_items(items);
-    if grouped.is_empty() {
-        let empty_msg = if !items.is_empty() && state.has_active_severity_filter() {
-            tr("cmd-problems-filtered-empty")
-        } else {
-            match state.scope {
-                ProblemsScope::CurrentFile => tr("statusbar-problems-empty-file"),
-                ProblemsScope::Workspace => tr("statusbar-problems-empty-workspace"),
-            }
-        };
-        writer.text_styled(root.child(2), context.styles.text.dim, &empty_msg);
-        return;
-    }
+    let scroll_node = root.child(2);
+    writer.container(
+        scroll_node,
+        context.styles.shell.git_diff.log_details_scroll,
+        |writer| {
+            let content = scroll_node.child(1);
+            writer.container(
+                content,
+                context.styles.shell.git_diff.log_meta_box,
+                |writer| {
+                    let grouped = state.group_items(items);
+                    if grouped.is_empty() {
+                        let empty_msg = if !items.is_empty() && state.has_active_severity_filter() {
+                            tr("cmd-problems-filtered-empty")
+                        } else {
+                            match state.scope {
+                                ProblemsScope::CurrentFile => tr("statusbar-problems-empty-file"),
+                                ProblemsScope::Workspace => {
+                                    tr("statusbar-problems-empty-workspace")
+                                }
+                            }
+                        };
+                        writer.text_styled(content.child(1), context.styles.text.dim, &empty_msg);
+                        return;
+                    }
 
-    let mut row_idx = 0_u64;
-    for (file_path, file_items) in grouped {
-        let collapsed = state.is_collapsed(file_path);
-        let group_node = root.child(100 + row_idx);
-        row_idx += 1;
-        emit_file_group_row(
-            writer,
-            context,
-            group_node,
-            file_path,
-            &file_items,
-            collapsed,
-            action_route,
-        );
-        if collapsed {
-            continue;
-        }
-        for item in file_items {
-            emit_problem_row(
-                writer,
-                context,
-                root.child(100 + row_idx),
-                item,
-                quick_fix_route,
+                    let mut row_idx = 0_u64;
+                    for (file_path, file_items) in grouped {
+                        let collapsed = state.is_collapsed(file_path);
+                        let group_node = content.child(100 + row_idx);
+                        row_idx += 1;
+                        emit_file_group_row(
+                            writer,
+                            context,
+                            group_node,
+                            file_path,
+                            &file_items,
+                            collapsed,
+                            action_route,
+                        );
+                        if collapsed {
+                            continue;
+                        }
+                        for item in file_items {
+                            emit_problem_row(
+                                writer,
+                                context,
+                                content.child(100 + row_idx),
+                                item,
+                                quick_fix_route,
+                            );
+                            row_idx += 1;
+                        }
+                    }
+                },
             );
-            row_idx += 1;
-        }
-    }
+        },
+    );
+    writer.end();
 }
 
-/// Emits the Problems filter bar using `kpui::kit::FilterChipBar` plus scope and tree controls.
+/// Emits the fixed-height Problems filter bar using `kpui::kit::FilterChipBar` and right actions.
 fn emit_toolbar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -86,6 +128,7 @@ fn emit_toolbar(
     state: &ProblemsPanelState,
     counts: ProblemsSeverityCounts,
     action_route: Option<Route<u64>>,
+    show_scope_toggles: bool,
 ) {
     let err_label = tr("cmd-problems-errors");
     let warn_label = tr("cmd-problems-warnings");
@@ -138,44 +181,58 @@ fn emit_toolbar(
         .with_clear_button(diff_styles.log_chip)
         .with_clear_label(context.styles.text.accent);
 
-    writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
-        FilterChipBar::new(config).emit(writer, node.child(1), chip_styles);
-        writer.begin_container(node.child(2), context.styles.shell.frame.spacer);
-        writer.end();
-        if let Some(route) = action_route {
-            emit_scope_and_tree_controls(writer, context, node, state, route);
-        }
-    });
+    // Use `log_filter_bar` (fixed-height horizontal row on card surface) clamped to 32px so the
+    // toolbar sits flush at the top of the panel instead of inheriting `topbar_group`'s flex-grow.
+    writer.begin_container(node, diff_styles.log_filter_bar);
+    if let Ok(ov) = LayoutOverride::new_checked(
+        0.0,
+        TOOLBAR_HEIGHT_PX,
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    FilterChipBar::new(config).emit(writer, node.child(1), chip_styles);
+    writer.begin_container(node.child(2), context.styles.shell.frame.spacer);
+    writer.end();
+    if let Some(route) = action_route {
+        emit_scope_and_tree_controls(writer, context, node, state, route, show_scope_toggles);
+    }
+    writer.end();
 }
 
-/// Emits the `Current File` / `Project` scope toggle chips plus `Expand All` / `Collapse All`.
+/// Emits optional scope toggles (side-dock mode only) plus `Expand All` / `Collapse All`.
 fn emit_scope_and_tree_controls(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     state: &ProblemsPanelState,
     route: Route<u64>,
+    show_scope_toggles: bool,
 ) {
-    let diff_styles = &context.styles.shell.git_diff;
-    let cur_lbl = tr("terminal-bottom-current-file");
-    let proj_lbl = tr("terminal-bottom-project");
-    let cur_active = state.scope == ProblemsScope::CurrentFile;
-    text_button(
-        writer,
-        node.child(3),
-        if cur_active { diff_styles.log_chip_active } else { diff_styles.log_chip },
-        &cur_lbl,
-        if cur_active { context.styles.text.body } else { context.styles.text.muted },
-        route.bind(ACTION_SCOPE_CURRENT),
-    );
-    text_button(
-        writer,
-        node.child(4),
-        if cur_active { diff_styles.log_chip } else { diff_styles.log_chip_active },
-        &proj_lbl,
-        if cur_active { context.styles.text.muted } else { context.styles.text.body },
-        route.bind(ACTION_SCOPE_PROJECT),
-    );
+    if show_scope_toggles {
+        let diff_styles = &context.styles.shell.git_diff;
+        let cur_lbl = tr("terminal-bottom-current-file");
+        let proj_lbl = tr("terminal-bottom-project");
+        let cur_active = state.scope == ProblemsScope::CurrentFile;
+        text_button(
+            writer,
+            node.child(3),
+            if cur_active { diff_styles.log_chip_active } else { diff_styles.log_chip },
+            &cur_lbl,
+            if cur_active { context.styles.text.body } else { context.styles.text.muted },
+            route.bind(ACTION_SCOPE_CURRENT),
+        );
+        text_button(
+            writer,
+            node.child(4),
+            if cur_active { diff_styles.log_chip } else { diff_styles.log_chip_active },
+            &proj_lbl,
+            if cur_active { context.styles.text.muted } else { context.styles.text.body },
+            route.bind(ACTION_SCOPE_PROJECT),
+        );
+    }
     let expand_lbl = tr("cmd-problems-expand-all");
     let collapse_lbl = tr("cmd-problems-collapse-all");
     icon_button_a11y(
