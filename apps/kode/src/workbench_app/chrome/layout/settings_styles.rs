@@ -6,12 +6,17 @@
 mod buttons;
 mod content;
 mod dropdown;
+mod forms;
 mod frame;
+mod plugins;
+mod plugins_detail;
 mod scroll;
 mod stepper;
 mod switches;
 
 pub(crate) use self::dropdown::DropdownStyles;
+pub(crate) use self::forms::FormStyles;
+pub(crate) use self::plugins::{PLUGIN_TILE_COUNT, PluginPageStyles};
 pub(crate) use self::stepper::StepperStyles;
 #[cfg(test)]
 pub(crate) use self::stepper::{
@@ -103,6 +108,8 @@ pub(crate) struct SettingsStyles {
     pub(crate) quota_row: StyleId,
     pub(crate) dropdown: DropdownStyles,
     pub(crate) stepper: StepperStyles,
+    pub(crate) form: FormStyles,
+    pub(crate) plugins: PluginPageStyles,
 }
 
 struct SidebarStyles {
@@ -142,6 +149,8 @@ pub(crate) fn register_for_ui_font(
         register_controls(setup, colors)?;
     let dropdown = dropdown::register_for_metrics(setup, colors, metrics)?;
     let stepper = stepper::register_for_metrics(setup, colors, metrics)?;
+    let form = forms::register_form_styles(setup, colors, metrics)?;
+    let plugins = plugins::register_plugin_styles(setup, colors, metrics)?;
     Ok(SettingsStyles {
         dialog: shell.dialog,
         right_pane: shell.right_pane,
@@ -202,6 +211,8 @@ pub(crate) fn register_for_ui_font(
         quota_row: body.quota_row,
         dropdown,
         stepper,
+        form,
+        plugins,
     })
 }
 
@@ -219,13 +230,13 @@ fn register_sidebar(
     let nav_width = Sizing::Fixed(Px(
         240.0_f32.max(SETTINGS_SIDEBAR_MAX_W.0.max(SETTINGS_SIDEBAR_MIN_W.0))
     ));
-    // Keep the search box pinned outside the clipped scrollable tree viewport below it.
+    // Keep zero horizontal padding so the selected navigation bar spans edge-to-edge.
     let sidebar = container(
         setup,
         column(
             nav_width,
             grow_min_zero(),
-            Edges::all(sp.s8()),
+            Edges::new(sp.s8(), Px(0.0), sp.s8(), Px(0.0)),
             AlignItems::Stretch,
         )
         .with_gap(sp.s8())
@@ -383,82 +394,41 @@ fn register_search_boxes(
     ))
 }
 
-/// Registers sidebar navigation rows scaled to `metrics` (`12..=16 px`).
+/// Registers full-bleed edge-to-edge sidebar navigation rows scaled to `metrics` (`12..=16 px`).
 fn register_nav_items(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
     metrics: tokens::UiScaleMetrics,
 ) -> Result<(StyleId, StyleId), RegisterError> {
-    let sp = tokens::spacing();
-    let fs = tokens::font_scale();
-    let font_px = if metrics.ui_font_px == 13 { fs.sm() } else { Px(f32::from(metrics.ui_font_px)) };
-    let nav_layout = row(
-        grow(),
-        fixed(metrics.settings_nav_item_height_px),
-        Edges::new(Px(0.0), sp.s8(), Px(0.0), sp.s8()),
-        AlignItems::Center,
-    )
-    .with_gap(sp.s6())
-    .with_overflow(OverflowAxes::all(Overflow::Clip));
+    let font_px = if metrics.ui_font_px == 13 { tokens::font_scale().sm() } else { Px(f32::from(metrics.ui_font_px)) };
+    let row_h = (metrics.settings_nav_item_height_px - 2.0).max(24.0);
+    let nav_layout = row(grow(), fixed(row_h), Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(8.0)), AlignItems::Center)
+        .with_gap(Px(6.0))
+        .with_overflow(OverflowAxes::all(Overflow::Clip));
+    let item = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, bg, fg, hover_bg, active_bg| {
+        intern(
+            setup,
+            StyleEntry::new()
+                .with_layout(nav_layout)
+                .with_paint(
+                    PaintStyle::new()
+                        .with_background(ColorVal::literal(bg))
+                        .with_foreground(ColorVal::literal(fg))
+                        .with_corner_radii(Corners::all(Px(0.0)))
+                        .with_font_size(font_px),
+                )
+                .with_variants(
+                    VariantSet::new()
+                        .with_rule(StateMask::HOVER, PaintOverride::new().with_background(ColorVal::literal(hover_bg)).with_foreground(ColorVal::literal(fg)))
+                        .with_rule(StateMask::ACTIVE, PaintOverride::new().with_background(ColorVal::literal(active_bg)).with_foreground(ColorVal::literal(fg))),
+                )
+                .with_cursor(CursorIcon::Pointer)
+                .with_transition(TransitionSpec::fast()),
+        )
+    };
     Ok((
-        intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(nav_layout)
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(Color::TRANSPARENT))
-                        .with_foreground(ColorVal::literal(colors.text_muted))
-                        .with_corner_radii(Corners::all(CONTROL_GAP))
-                        .with_font_size(font_px),
-                )
-                .with_variants(
-                    VariantSet::new()
-                        .with_rule(
-                            StateMask::HOVER,
-                            PaintOverride::new()
-                                .with_background(ColorVal::literal(colors.active_row))
-                                .with_foreground(ColorVal::literal(colors.text_body)),
-                        )
-                        .with_rule(
-                            StateMask::ACTIVE,
-                            PaintOverride::new()
-                                .with_background(ColorVal::literal(colors.active_surface))
-                                .with_foreground(ColorVal::literal(colors.text_body)),
-                        ),
-                )
-                .with_cursor(CursorIcon::Pointer)
-                .with_transition(TransitionSpec::fast()),
-        )?,
-        intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(nav_layout)
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(colors.active_row))
-                        .with_foreground(ColorVal::literal(colors.text_body))
-                        .with_border_color(ColorVal::literal(colors.accent_fill))
-                        .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(2.0)))
-                        .with_corner_radii(Corners::all(CONTROL_GAP))
-                        .with_font_size(font_px),
-                )
-                .with_variants(
-                    VariantSet::new()
-                        .with_rule(
-                            StateMask::HOVER,
-                            PaintOverride::new()
-                                .with_background(ColorVal::literal(colors.active_row)),
-                        )
-                        .with_rule(
-                            StateMask::ACTIVE,
-                            PaintOverride::new()
-                                .with_background(ColorVal::literal(colors.active_surface)),
-                        ),
-                )
-                .with_cursor(CursorIcon::Pointer)
-                .with_transition(TransitionSpec::fast()),
-        )?,
+        item(setup, Color::TRANSPARENT, colors.text_body, colors.list_hover, colors.active_surface)?,
+        item(setup, colors.accent_fill, Color::WHITE, colors.accent_hover, colors.accent_active)?,
     ))
 }
 

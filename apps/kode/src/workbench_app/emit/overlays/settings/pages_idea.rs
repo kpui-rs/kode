@@ -6,10 +6,7 @@
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 use super::schema::SettingsPageId;
-use super::widgets::{
-    SwitchState, active_search_query, emit_empty_search_state, pill_switch, section_card,
-    setting_row,
-};
+use super::widgets::{active_search_query, emit_empty_search_state, section_card};
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::settings_h3::settings_draft as draft_actions;
@@ -24,6 +21,7 @@ pub(super) fn emit_with_scroll(
 ) {
     let query = active_search_query(context);
     if !query.trim().is_empty()
+        && page != SettingsPageId::Plugins
         && !page.matches(query)
         && (page != SettingsPageId::KeymapOverview || !keymap_matches(context, query))
     {
@@ -59,24 +57,17 @@ pub(super) fn statusbar_row(
     node: NodeKey,
     settings: &crate::workbench_app::shell_state::SettingsState,
 ) {
-    setting_row(
+    let action = context.routes.settings_h3.bind(
+        crate::workbench_app::messages::settings_h3::settings_draft::TOGGLE_STATUSBAR,
+    );
+    super::widgets::checkbox_row(
         writer,
         context,
         node.child(16),
         &tr("settings-statusbar-title"),
-        &tr("settings-statusbar-desc"),
-        |writer| {
-            let action = context.routes.settings_h3.bind(
-                crate::workbench_app::messages::settings_h3::settings_draft::TOGGLE_STATUSBAR,
-            );
-            pill_switch(
-                writer,
-                context,
-                node.child(17),
-                SwitchState::for_flag(settings.statusbar_visibility.hidden_bits() == 0),
-                action,
-            );
-        },
+        Some(&tr("settings-statusbar-desc")),
+        settings.statusbar_visibility.hidden_bits() == 0,
+        action,
     );
 }
 
@@ -332,7 +323,7 @@ fn shortcut_matches(label: &str, chord: &str, command: &str, query: &str) -> boo
         || command.contains(query)
 }
 
-/// Shares one row layout across all boolean controls.
+/// Shares one crisp checkbox row across non-Plugin boolean controls.
 pub(super) fn toggle(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -341,20 +332,13 @@ pub(super) fn toggle(
     value: bool,
     action: BoundAction,
 ) {
-    setting_row(
+    super::widgets::checkbox_row(
         writer,
         context,
         node,
         &tr(labels.0),
-        &tr(labels.1),
-        |writer| {
-            pill_switch(
-                writer,
-                context,
-                node.child(10),
-                SwitchState::for_flag(value),
-                action,
-            );
-        },
+        Some(&tr(labels.1)),
+        value,
+        action,
     );
 }

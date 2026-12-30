@@ -5,12 +5,26 @@
 
 use super::WorkbenchState;
 use super::settings_h3::settings_draft::edit;
+use crate::workbench_app::emit::overlays::settings::pages_plugins::state::{
+    self as view_state, PluginDetailTab, PluginFunnelFilter,
+};
+use crate::workbench_app::i18n::tr_args;
 use crate::workbench_app::quick_open::plugin_commands::PluginCommandEntry;
 use crate::workbench_app::services::plugin_service::PluginFilterTab;
 use crate::workbench_app::shell_state::plugins_config::{PluginOptInPolicy, PluginSettingsConfig};
+use kode_core::i18n::ArgValue;
 
 pub(crate) const PLUGIN_RELOAD: u64 = 0x2800;
 pub(crate) const PLUGIN_OPEN_FOLDER: u64 = 0x2801;
+pub(crate) const PLUGIN_TOGGLE_GEAR_MENU: u64 = 0x2802;
+pub(crate) const PLUGIN_CLOSE_GEAR_MENU: u64 = 0x2803;
+pub(crate) const PLUGIN_INSTALL_FROM_DISK: u64 = 0x2804;
+pub(crate) const PLUGIN_CYCLE_FILTER: u64 = 0x2805;
+pub(crate) const PLUGIN_TOGGLE_INSTALLED_GROUP: u64 = 0x2806;
+pub(crate) const PLUGIN_TOGGLE_BUNDLED_GROUP: u64 = 0x2807;
+pub(crate) const PLUGIN_TAB_OVERVIEW: u64 = 0x2808;
+pub(crate) const PLUGIN_TAB_INFO: u64 = 0x2809;
+pub(crate) const PLUGIN_TOGGLE_SELECTED: u64 = 0x280A;
 pub(crate) const PLUGIN_FILTER_ALL: u64 = 0x2810;
 pub(crate) const PLUGIN_FILTER_INSTALLED: u64 = 0x2811;
 pub(crate) const PLUGIN_FILTER_BUILTIN: u64 = 0x2812;
@@ -24,14 +38,37 @@ pub(crate) fn try_reduce(state: &mut WorkbenchState, raw: u64) -> bool {
     match raw {
         PLUGIN_RELOAD => reload_plugins(state),
         PLUGIN_OPEN_FOLDER => open_plugins_folder(state),
-        PLUGIN_FILTER_ALL => set_filter(state, PluginFilterTab::All),
-        PLUGIN_FILTER_INSTALLED => set_filter(state, PluginFilterTab::Installed),
-        PLUGIN_FILTER_BUILTIN => set_filter(state, PluginFilterTab::Builtin),
-        PLUGIN_FILTER_USER => set_filter(state, PluginFilterTab::User),
+        PLUGIN_TOGGLE_GEAR_MENU => view_state::update(|s| s.gear_menu_open = !s.gear_menu_open),
+        PLUGIN_CLOSE_GEAR_MENU => view_state::close_gear_menu(),
+        PLUGIN_INSTALL_FROM_DISK => install_from_disk_hint(state),
+        PLUGIN_CYCLE_FILTER => cycle_filter(state),
+        PLUGIN_TOGGLE_INSTALLED_GROUP => {
+            view_state::update(|s| s.installed_expanded = !s.installed_expanded);
+            state.shell.w6.settings_body_scroll = 0;
+        }
+        PLUGIN_TOGGLE_BUNDLED_GROUP => {
+            view_state::update(|s| s.bundled_expanded = !s.bundled_expanded);
+            state.shell.w6.settings_body_scroll = 0;
+        }
+        PLUGIN_TAB_OVERVIEW => view_state::update(|s| s.detail_tab = PluginDetailTab::Overview),
+        PLUGIN_TAB_INFO => view_state::update(|s| s.detail_tab = PluginDetailTab::AdditionalInfo),
+        PLUGIN_TOGGLE_SELECTED => toggle_selected_plugin(state),
+        PLUGIN_FILTER_ALL => set_filter(state, PluginFilterTab::All, PluginFunnelFilter::All),
+        PLUGIN_FILTER_INSTALLED => {
+            set_filter(state, PluginFilterTab::Installed, PluginFunnelFilter::Installed);
+        }
+        PLUGIN_FILTER_BUILTIN => {
+            set_filter(state, PluginFilterTab::Builtin, PluginFunnelFilter::Bundled);
+        }
+        PLUGIN_FILTER_USER => {
+            set_filter(state, PluginFilterTab::User, PluginFunnelFilter::Installed);
+        }
         _ if (PLUGIN_SELECT_BASE..PLUGIN_SELECT_BASE + TABLE_SPAN).contains(&raw) => {
+            view_state::close_gear_menu();
             select_plugin_by_index(state, (raw - PLUGIN_SELECT_BASE) as usize);
         }
         _ if (PLUGIN_TOGGLE_BASE..PLUGIN_TOGGLE_BASE + TABLE_SPAN).contains(&raw) => {
+            view_state::close_gear_menu();
             toggle_plugin_by_index(state, (raw - PLUGIN_TOGGLE_BASE) as usize);
         }
         _ => return false,
@@ -55,19 +92,19 @@ fn active_settings_query(state: &WorkbenchState) -> String {
     }
 }
 
-/// Keeps `selected_id` inside the filtered visible slice so reducer state matches the detail card.
+/// Keeps `selected_id` inside the filtered visible slice so reducer state matches the detail pane.
 fn sync_selected_plugin_to_visible(
     controller: &mut crate::workbench_app::controller::KodeWorkbench,
     query: &str,
+    funnel: PluginFunnelFilter,
 ) {
     let next_id = {
         let snap = controller.plugin_snapshot();
-        let visible = snap.filtered_descriptors(query);
-        let still_visible = snap.selected_id.as_deref().is_some_and(|id| {
-            visible
-                .iter()
-                .any(|desc| desc.manifest.id.as_str() == id)
-        });
+        let visible = view_state::visible_plugins(snap, query, funnel);
+        let still_visible = snap
+            .selected_id
+            .as_deref()
+            .is_some_and(|id| visible.iter().any(|desc| desc.manifest.id.as_str() == id));
         if still_visible {
             None
         } else {
@@ -82,13 +119,14 @@ fn sync_selected_plugin_to_visible(
 }
 
 fn reload_plugins(state: &mut WorkbenchState) {
+    view_state::close_gear_menu();
     let source = state.shell.settings.settings_view().jsonc_source.clone();
     let query = active_settings_query(state);
+    let funnel = view_state::view_state().funnel_filter;
     if let Ok(mut controller) = state.controller.try_borrow_mut() {
         controller.sync_plugins_from_settings(&source);
-        sync_selected_plugin_to_visible(&mut controller, &query);
-        let msg = controller.plugin_snapshot().last_message.clone();
-        if let Some(notice) = msg {
+        sync_selected_plugin_to_visible(&mut controller, &query, funnel);
+        if let Some(notice) = controller.plugin_snapshot().last_message.clone() {
             state.shell.notice = Some(notice);
         }
     }
@@ -96,6 +134,7 @@ fn reload_plugins(state: &mut WorkbenchState) {
 }
 
 fn open_plugins_folder(state: &mut WorkbenchState) {
+    view_state::close_gear_menu();
     if let Ok(controller) = state.controller.try_borrow() {
         match controller.open_plugins_folder() {
             Ok(path) => {
@@ -111,11 +150,36 @@ fn open_plugins_folder(state: &mut WorkbenchState) {
     }
 }
 
-fn set_filter(state: &mut WorkbenchState, filter: PluginFilterTab) {
+fn install_from_disk_hint(state: &mut WorkbenchState) {
+    view_state::close_gear_menu();
+    if let Ok(controller) = state.controller.try_borrow() {
+        match controller.open_plugins_folder() {
+            Ok(path) => {
+                let display = kode_core::format_display_path(&path);
+                state.shell.notice = Some(tr_args(
+                    "settings-plugins-install-disk-hint",
+                    &[("path", ArgValue::Str(&display))],
+                ));
+            }
+            Err(err) => {
+                state.shell.notice = Some(err);
+            }
+        }
+    }
+}
+
+fn cycle_filter(state: &mut WorkbenchState) {
+    view_state::close_gear_menu();
+    let next = view_state::view_state().funnel_filter.next();
+    set_filter(state, next.to_tab(), next);
+}
+
+fn set_filter(state: &mut WorkbenchState, filter: PluginFilterTab, funnel: PluginFunnelFilter) {
+    view_state::update(|s| s.funnel_filter = funnel);
     let query = active_settings_query(state);
     if let Ok(mut controller) = state.controller.try_borrow_mut() {
         controller.set_plugins_filter(filter);
-        sync_selected_plugin_to_visible(&mut controller, &query);
+        sync_selected_plugin_to_visible(&mut controller, &query, funnel);
     }
     state.shell.w6.settings_body_scroll = 0;
 }
@@ -126,6 +190,19 @@ fn select_plugin_by_index(state: &mut WorkbenchState, idx: usize) {
     {
         let id = desc.manifest.id.as_str().to_owned();
         controller.select_plugin(id);
+    }
+}
+
+fn toggle_selected_plugin(state: &mut WorkbenchState) {
+    let idx = state.controller.try_borrow().ok().and_then(|controller| {
+        let snap = controller.plugin_snapshot();
+        let selected = snap.selected_descriptor()?;
+        snap.descriptors
+            .iter()
+            .position(|d| d.manifest.id == selected.manifest.id)
+    });
+    if let Some(idx) = idx {
+        toggle_plugin_by_index(state, idx);
     }
 }
 

@@ -6,7 +6,7 @@
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::pages_idea::toggle;
-use super::widgets::{self, section_card, segmented_selector, setting_row};
+use super::widgets::{self, form_row, section_card, segmented_selector};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
@@ -92,12 +92,12 @@ fn whitespace_row(
     node: NodeKey,
     render_whitespace: &str,
 ) {
-    setting_row(
+    form_row(
         writer,
         context,
         node.child(14),
         &tr("settings-whitespace-title"),
-        &tr("settings-whitespace-desc"),
+        Some(&tr("settings-whitespace-desc")),
         |writer| {
             let none_lbl = tr("settings-whitespace-none");
             let sel_lbl = tr("settings-whitespace-selection");
@@ -130,12 +130,12 @@ fn cursor_style_row(
     node: NodeKey,
     cursor_style: &str,
 ) {
-    setting_row(
+    form_row(
         writer,
         context,
         node.child(16),
         &tr("settings-cursor-style-title"),
-        &tr("settings-cursor-style-desc"),
+        Some(&tr("settings-cursor-style-desc")),
         |writer| {
             let line_lbl = tr("settings-cursor-style-line");
             let block_lbl = tr("settings-cursor-style-block");
@@ -177,24 +177,24 @@ pub(super) fn editor_font(writer: &mut SlotWriter, context: &RenderContext<'_>, 
         &tr("settings-page-font-tabs"),
         |writer| {
             if show(0) {
-                setting_row(
+                form_row(
                     writer,
                     context,
                     node.child(11),
                     &tr("common-settings-fontsize-title"),
-                    &tr("common-settings-fontsize-desc"),
+                    Some(&tr("common-settings-fontsize-desc")),
                     |writer| {
                         super::numeric_field::emit_font_size_field(writer, context, node.child(12));
                     },
                 );
             }
             if show(1) {
-                setting_row(
+                form_row(
                     writer,
                     context,
                     node.child(13),
                     &tr("common-settings-tabsize-title"),
-                    &tr("common-settings-tabsize-desc"),
+                    Some(&tr("common-settings-tabsize-desc")),
                     |writer| {
                         let options = [
                             (
