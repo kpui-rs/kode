@@ -9,7 +9,7 @@ use kpui::style::{AlignItems, Overflow, OverflowAxes, PaintStyle};
 use kpui::types::{Color, Corners};
 
 use super::super::super::tokens::{self, PANEL_INSET};
-use super::super::super::{column, container, fixed, intern, no_padding, row};
+use super::super::super::{column, container, fixed, grow_min_zero, intern, no_padding, row};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
@@ -36,10 +36,12 @@ pub(super) fn register(
         max: None,
     };
     let sm = tokens::font_scale().sm();
+    // Use `grow_min_zero()` instead of `Percent(1.0)` so the sibling 6px scrollbar track
+    // stays inside `scroll_row` instead of being pushed past `right_pane` and clipped.
     let content = container(
         setup,
         column(
-            Sizing::Percent(1.0),
+            grow_min_zero(),
             Sizing::FitContent,
             Edges::new(sp.s12(), sp.s16(), sp.s12(), sp.s16()),
             AlignItems::Stretch,
