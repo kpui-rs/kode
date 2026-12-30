@@ -12,6 +12,7 @@ pub(crate) enum ExplorerMenuAction {
     Cut,
     Copy,
     Paste,
+    Duplicate,
     CopyPath,
     CopyRelativePath,
     CopyAsPrompt,
@@ -79,6 +80,13 @@ pub(crate) const EXPLORER_CONTEXT_MENU: &[ExplorerMenuDescriptor] = &[
         shortcut: "Ctrl+V",
         requires_non_root: false,
         requires_clipboard: true,
+    },
+    ExplorerMenuDescriptor {
+        action: ExplorerMenuAction::Duplicate,
+        label: "explorer-menu-duplicate",
+        shortcut: "",
+        requires_non_root: true,
+        requires_clipboard: false,
     },
     ExplorerMenuDescriptor {
         action: ExplorerMenuAction::CopyPath,

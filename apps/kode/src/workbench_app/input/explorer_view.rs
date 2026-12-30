@@ -19,10 +19,21 @@ pub(crate) fn handle_key(state: &mut WorkbenchState, vk: u32, modifiers: u16) ->
     use super::{MOD_ALT, MOD_CONTROL, MOD_META, MOD_SHIFT};
     if !state.shell.is_active(PanelId::Project) { return None; }
     if let Some(handled) = handle_inline_name_key(state, vk, modifiers) { return Some(handled); }
-    if !state.shell.w6.explorer_tree_focused || state.shell.w6.explorer_filter_focused { return None; }
     let has_ctrl = (modifiers & MOD_CONTROL) != 0;
     let has_shift = (modifiers & MOD_SHIFT) != 0;
     if (modifiers & (MOD_ALT | MOD_META)) != 0 { return None; }
+    // Ctrl+Shift+E toggles the inline Explorer file filter bar whenever Project dock is active.
+    if vk == 0x45 && has_ctrl && has_shift {
+        if state.shell.w6.explorer_filter_open {
+            state.shell.w6.close_explorer_filter();
+        } else {
+            state.shell.w6.explorer_filter_open = true;
+            state.shell.w6.explorer_filter_focused = true;
+        }
+        let _ = reconcile(state);
+        return Some(true);
+    }
+    if !state.shell.w6.explorer_tree_focused || state.shell.w6.explorer_filter_focused { return None; }
     if !has_ctrl && let Some(handled) = handle_speed_search_key(state, vk) { return Some(handled); }
     let key = match (vk, has_ctrl, has_shift) {
         (0x43, true, false) => ExplorerKey::Copy,
@@ -226,7 +237,7 @@ fn handle_speed_search_key(state: &mut WorkbenchState, vk: u32) -> Option<bool> 
 }
 
 /// Syncs inline `NameInput` caret, selection, and validation error into the emitter mirror.
-fn sync_inline_name_mirror(state: &WorkbenchState) {
+pub(crate) fn sync_inline_name_mirror(state: &WorkbenchState) {
     let mirror = state.controller.try_borrow().ok().and_then(|c| {
         let input = c.explorer_ops().name_input()?;
         let target_path = match input.mode() {

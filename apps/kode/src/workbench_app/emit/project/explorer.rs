@@ -13,10 +13,16 @@ use crate::workbench_app::chrome::tokens::{FILE_ICON_GRID_PX, UI_FONT};
 mod inline_widgets;
 mod label;
 mod row_helpers;
+pub(crate) mod view_options;
 
 pub(crate) use self::inline_widgets::{
-    InlineNameMirror, set_cut_paths_mirror, set_drag_active_mirror, set_drag_copy_mirror,
-    set_inline_name_mirror, set_speed_search_badge_mirror,
+    InlineNameMirror, explorer_show_dotfiles, explorer_sort_mode, set_cut_paths_mirror,
+    set_drag_active_mirror, set_drag_copy_mirror, set_inline_name_mirror,
+    set_speed_search_badge_mirror, toggle_explorer_dotfiles, toggle_explorer_sort_mode,
+};
+#[cfg(test)]
+pub(crate) use self::inline_widgets::{
+    has_cut_path_mirror_for_test, has_inline_name_mirror_for_test, reset_view_options_for_test,
 };
 use self::inline_widgets::{
     emit_drag_copy_badge, emit_inline_name_input, emit_speed_search_badge, is_cut_row,
@@ -70,7 +76,12 @@ pub(crate) fn emit_with_context_menu(
     secondary_route: Option<Route<u64>>,
 ) {
     let node = key("kode/project/tree");
-    let rows = &context.view.explorer_rows;
+    let display_rows = view_options::apply_explorer_view_options(
+        &context.view.explorer_rows,
+        explorer_sort_mode(),
+        explorer_show_dotfiles(),
+    );
+    let rows = &display_rows;
     let filter_open = context.shell.w6.explorer_filter_open;
     let filter_query = context.shell.w6.explorer_filter_query.as_str();
     let visible_rows = crate::explorer::viewport::visible_rows(
