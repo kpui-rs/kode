@@ -10,7 +10,7 @@ use kode_buffer::{ByteOffset, TextBuffer};
 use kode_core::services::{DocumentId, DocumentRegistry};
 
 use super::super::KodeWorkbench;
-use crate::workbench_app::editor::{ANALYSIS_DEBOUNCE, EditDelta, EditorComposition};
+use crate::workbench_app::editor::{EditDelta, EditorComposition, analysis_debounce_for_lines};
 
 #[cfg(test)]
 mod a3_edge_tests;
@@ -69,9 +69,10 @@ impl KodeWorkbench {
         let Some(tab) = self.registry.document(document_id) else {
             return;
         };
+        let debounce = analysis_debounce_for_lines(tab.buffer().line_count());
         let _ = self
             .editor
-            .submit_analysis(tab, Some(ANALYSIS_DEBOUNCE), Instant::now());
+            .submit_analysis(tab, Some(debounce), Instant::now());
     }
 
     /// Flushes the active document's pending job immediately for tests and explicit flush hooks.
@@ -136,9 +137,10 @@ impl KodeWorkbench {
                 .registry
                 .document(document_id)
                 .ok_or_else(|| "active document state is unavailable".to_string())?;
+            let debounce = analysis_debounce_for_lines(tab.buffer().line_count());
             let _ = self
                 .editor
-                .ensure_analysis(tab, Some(ANALYSIS_DEBOUNCE), Instant::now());
+                .ensure_analysis(tab, Some(debounce), Instant::now());
             let grammar_generation = self.editor.grammar_generation();
             self.lsp.refresh_stamp(tab.buffer(), grammar_generation)?;
         }
