@@ -362,25 +362,23 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
     writer.begin_container(row.node, row.conflict_row_style.unwrap_or(if row.active { context.editor_font_tier.row_active } else { context.editor_font_tier.row }));
     let blame_open = blame_gutter::is_blame_gutter_active(context);
     let base_gutter_w = guides::gutter_width_px(context.view.editor_total_lines, row.cell_w);
-    let total_gutter_w = if blame_open {
-        base_gutter_w + blame_gutter::BLAME_GUTTER_WIDTH_PX
-    } else {
-        base_gutter_w
-    };
-    writer.begin_container(row.node.child(1), context.editor_font_tier.gutter); // blame -> dot -> num -> fold -> git
+    let line_num_col_w = guides::line_number_col_width_px(context.view.editor_total_lines, row.cell_w);
+    let row_h = context.editor_font_tier.row_height_px;
+    let total_gutter_w = if blame_open { base_gutter_w + blame_gutter::BLAME_GUTTER_WIDTH_PX } else { base_gutter_w };
+    writer.begin_container(row.node.child(1), context.editor_font_tier.gutter); // blame -> num -> fold -> git (+ out-of-flow dot)
     if let Some(over) = layout_override_fixed_w(total_gutter_w) { writer.set_layout_override(over); }
     if blame_open {
         blame_gutter::emit_blame_gutter_cell(writer, context, row.node, row.line_number, row.show_number);
     }
-    if let Some(sev) = row.diag_dot { row_chrome::emit_gutter_diagnostic_dot(writer, context, row.node.child(10), sev); }
-    if row.show_number && context.shell.settings.line_numbers {
-        let number = row.line_number.to_string();
-        let style = if row.active {
-            context.editor_font_tier.gutter_active
-        } else {
-            context.editor_font_tier.gutter_dim
-        };
-        writer.text_styled(row.node.child(2), style, &number);
+    if context.shell.settings.line_numbers {
+        let style = if row.active { context.editor_font_tier.gutter_active } else { context.editor_font_tier.gutter_dim };
+        row_chrome::emit_line_number_col(writer, row.node.child(2), row_chrome::LineNumberColArgs {
+            line_number: row.line_number, show_number: row.show_number, col_w: line_num_col_w, row_h, container_style: row.hl_styles.line_num_col, text_style: style,
+        });
+    }
+    if let Some(sev) = row.diag_dot {
+        let dot_x = (total_gutter_w - row_chrome::GUTTER_RIGHT_CHROME_W - line_num_col_w - 6.0).max(if blame_open { blame_gutter::BLAME_GUTTER_WIDTH_PX + 1.0 } else { 2.0 });
+        row_chrome::emit_gutter_diagnostic_dot(writer, context, row.node.child(10), sev, dot_x, row_h);
     }
     if let Some((collapsed, end_line)) = row.fold_chevron {
         row_chrome::emit_fold_chevron_svg(
@@ -469,7 +467,7 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
         }
     }
     if let Some((true, end_line)) = row.fold_chevron {
-        row_chrome::emit_collapsed_pill(writer, row.node.child(5), row.line_number, end_line, context.styles.shell.editor.selection_bg, context.styles.text.dim, context.routes.w10.toggle_editor_fold);
+        row_chrome::emit_collapsed_pill(writer, row.node.child(12), row.node.child(5), row.line_number, end_line, row.hl_styles.inlay_hint_gap, row.hl_styles.fold_pill, row.hl_styles.fold_pill_text, context.routes.w10.toggle_editor_fold);
     }
     blame_ui::emit_active_line_eol_blame(writer, context, row.node.child(9), row.line_number, row.active);
 }

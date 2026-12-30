@@ -243,6 +243,7 @@ pub(crate) fn emit_sticky_headers(
     ))
     .cell_width_px();
     let gutter_w = guides::gutter_width_px(context.view.editor_total_lines, cell_w);
+    let line_num_col_w = guides::line_number_col_width_px(context.view.editor_total_lines, cell_w);
     let max_cols = helpers::visible_editor_columns(context);
     let syntax = context
         .editor_font_tier
@@ -268,8 +269,12 @@ pub(crate) fn emit_sticky_headers(
             writer.set_layout_override(over);
         }
         // Gutter slot order matches regular and split rows: line number -> 16px fold -> 7px Git.
-        let num = header.line.to_string();
-        writer.text_styled(row_node.child(2), context.editor_font_tier.gutter_dim, &num);
+        super::row_chrome::emit_line_number_col(
+            writer, row_node.child(2), super::row_chrome::LineNumberColArgs {
+                line_number: header.line, show_number: true, col_w: line_num_col_w, row_h,
+                container_style: context.styles.editor_highlights.line_num_col, text_style: context.editor_font_tier.gutter_dim,
+            },
+        );
         writer.begin_container(row_node.child(8), context.editor_font_tier.fold_slot);
         if let Some(over) = layout_override_fixed_w(16.0) {
             writer.set_layout_override(over);

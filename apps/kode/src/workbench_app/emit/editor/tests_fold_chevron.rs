@@ -343,3 +343,58 @@ fn sticky_scroll_gutter_matches_regular_row_order_and_caches_markdown_headers() 
     assert!((fold_ov.width_px() - 16.0).abs() < f32::EPSILON);
     let _ = fs::remove_dir_all(&dir);
 }
+
+fn assert_fold_pill_styled(
+    session: &crate::fixture::WorkbenchSession<HeadlessHost>,
+    row1: NodeKey,
+    preset: KodeThemeId,
+) {
+    use kpui::prelude::{CursorIcon, Sizing};
+    let pill_key = row1.child(5);
+    let pill_text_key = pill_key.child(1);
+    let palette = palette_for_preset(preset);
+    let colors = theme_colors_for_preset(preset);
+    let pill_slot = find_slot(session, pill_key);
+    let pill_text_slot = find_slot(session, pill_text_key);
+    assert_eq!(SlotKind::from_raw(pill_slot.kind), Some(SlotKind::Container));
+    assert_eq!(session.runtime.kernel().committed_text(session.scopes.editor, &pill_text_slot), Some("..."));
+    let pill_style = session.runtime.style_table().resolve(pill_slot.style, StateMask::NONE, &palette).unwrap_or_else(|e| panic!("pill: {e:?}"));
+    let text_style = session.runtime.style_table().resolve(pill_text_slot.style, StateMask::NONE, &palette).unwrap_or_else(|e| panic!("text: {e:?}"));
+    assert_eq!(pill_style.background(), colors.card_elevated, "{preset:?} fill");
+    assert_eq!(pill_style.border_color(), colors.divider, "{preset:?} border");
+    assert!(pill_style.corner_radii().top_left.0 >= 3.0, "{preset:?} rounded pill");
+    assert_eq!(pill_style.layout().height(), Sizing::Fixed(Px(16.0)));
+    assert_eq!(text_style.foreground(), colors.text_muted, "{preset:?} muted ...");
+    assert_eq!(slot_cursor(session, &[pill_key, row1.child(3), row1]), CursorIcon::Pointer, "{preset:?} cursor");
+    let has_a11y = session.runtime.kernel().committed_scope_slots(session.scopes.editor).and_then(|slots| {
+        let idx = slots.iter().position(|s| s.key == pill_key)?;
+        session.runtime.kernel().committed_a11y(session.scopes.editor, idx as u32)
+    }).is_some_and(|(role, label)| role == kpui::prelude::SemanticRole::Button && label.starts_with("... ("));
+    assert!(has_a11y, "{preset:?} pill must expose descriptive Button a11y");
+}
+
+#[test]
+fn collapsed_fold_pill_renders_clickable_ellipsis_badge_in_dark_and_light_and_unfolds() {
+    let dir = make_temp_dir("fold-pill");
+    let mut session = open_session(&dir);
+    let row1 = visual_row_node_key(NodeKey::from_str("kode/editor/surface").child(10), 1, 0);
+    {
+        let state = session.runtime.state().unwrap_or_else(|error| panic!("{error}"));
+        state.0.controller.borrow_mut().set_fold_anchor_collapsed(0, true);
+    }
+    for (ui_theme, preset) in [
+        (crate::workbench_app::theme::UiTheme::Dark, KodeThemeId::KodeDark),
+        (crate::workbench_app::theme::UiTheme::Light, KodeThemeId::KodeLight),
+    ] {
+        session.dispatch_message(WorkbenchMsg::SetTheme(ui_theme)).unwrap_or_else(|e| panic!("{preset:?}: {e}"));
+        session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild {preset:?}: {e}"));
+        assert_fold_pill_styled(&session, row1, preset);
+    }
+    // One-click unfold via the pill's ToggleEditorFold route clears the pill immediately.
+    let packed = (1_u64 << 32) | 4_u64;
+    session.dispatch_message(WorkbenchMsg::W10(crate::workbench_app::messages::chrome_layout::W10Msg::ToggleEditorFold(packed))).unwrap_or_else(|e| panic!("unfold: {e}"));
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild unfold: {e}"));
+    let has_pill = session.runtime.kernel().committed_scope_slots(session.scopes.editor).is_some_and(|slots| slots.iter().any(|s| s.key == row1.child(5)));
+    assert!(!has_pill, "unfolding via pill click must remove the ... pill");
+    let _ = fs::remove_dir_all(&dir);
+}
