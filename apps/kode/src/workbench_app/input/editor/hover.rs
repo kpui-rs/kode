@@ -16,6 +16,9 @@ use crate::workbench_app::lsp::real_ops::async_navigation::NavigationKind;
 use crate::workbench_app::lsp_bridge::PointerHover;
 use crate::workbench_app::messages::WorkbenchState;
 
+#[path = "hover_local.rs"]
+mod hover_local;
+
 use super::pointer::{EditorPointerTarget, resolve_doc_byte, resolve_pointer_target_with_state};
 
 /// Handles hover lifetime before other input routes, consuming only a successful Ctrl+Click hit.
@@ -160,7 +163,11 @@ fn update(state: &mut WorkbenchState, ctx: &EventCtx<'_>, point: Point<Px>) -> b
     let Some(hover) = hit_symbol(state, ctx, point) else {
         return teardown_if_active(state);
     };
-    install_hover(state, hover)
+    if hover_local::lsp_supports_definition(state) {
+        install_hover(state, hover)
+    } else {
+        hover_local::apply_local_ctrl_hover(state, hover, set_cursor, teardown_if_active)
+    }
 }
 
 /// Installs the pointer cursor and schedules a dwell request for a new symbol span.
@@ -345,7 +352,7 @@ fn identifier_span(text: &str, local: usize) -> Option<(usize, usize)> {
 }
 
 /// Avoids changing the cursor when no pointer link or hover card exists.
-fn teardown_if_active(state: &mut WorkbenchState) -> bool {
+pub(super) fn teardown_if_active(state: &mut WorkbenchState) -> bool {
     if state.lsp_bridge.has_hover_visual() {
         teardown(state)
     } else {
@@ -359,7 +366,7 @@ fn teardown(state: &mut WorkbenchState) -> bool {
 }
 
 /// Uses the existing platform command path so cursor feedback is immediate.
-fn set_cursor(state: &mut WorkbenchState, cursor: CursorIcon) {
+pub(super) fn set_cursor(state: &mut WorkbenchState, cursor: CursorIcon) {
     state.pending_commands.push(PlatformCommand::SetCursor {
         window: state.window_id,
         cursor,

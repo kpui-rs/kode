@@ -4,7 +4,6 @@
 //! Off-UI background workspace file index coordinator with cancellation and generation fencing.
 
 use std::fmt;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -12,8 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use kode_core::workspace::GitignoreMatcher;
-use kode_core::{MAX_INDEX_FILES, WorkspaceFileIndex};
+use kode_core::WorkspaceFileIndex;
 
 /// Host wake callback fired after a non-stale background scan finishes.
 pub(crate) type WakeCallback = Arc<dyn Fn() + Send + Sync + 'static>;
@@ -365,7 +363,7 @@ impl FileIndexCoordinator {
     }
 }
 
-/// Walks `root` using [`GitignoreMatcher`] while honoring cancellation and `MAX_INDEX_FILES`.
+/// Walks `root` in parallel with pre-descent directory pruning and cooperative cancellation.
 pub(crate) fn scan_workspace_index(
     root: &Path,
     workspace_gen: u64,
@@ -379,70 +377,10 @@ pub(crate) fn scan_workspace_index(
             &[("path", kode_core::i18n::ArgValue::Str(&path_str))],
         ));
     }
-    let mut matcher = GitignoreMatcher::new();
-    let mut stack = vec![(root.to_path_buf(), String::new())];
-    let mut paths = Vec::new();
-
-    while let Some((dir_path, rel_dir)) = stack.pop() {
-        if is_aborted(cancel_flag, active_gen, workspace_gen) {
-            return Ok(WorkspaceFileIndex::from_paths(Vec::new(), workspace_gen));
-        }
-        load_local_gitignore(&dir_path, &rel_dir, &mut matcher);
-
-        let Ok(entries) = fs::read_dir(&dir_path) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            if is_aborted(cancel_flag, active_gen, workspace_gen) {
-                return Ok(WorkspaceFileIndex::from_paths(Vec::new(), workspace_gen));
-            }
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            if file_type.is_symlink() {
-                continue;
-            }
-            let file_name = entry.file_name();
-            let Some(name) = file_name.to_str() else {
-                continue;
-            };
-            if name == ".git" {
-                continue;
-            }
-            let rel_path = if rel_dir.is_empty() {
-                name.to_owned()
-            } else {
-                format!("{rel_dir}/{name}")
-            };
-            let is_dir = file_type.is_dir();
-            if matcher.is_ignored(&rel_path, is_dir) {
-                continue;
-            }
-            if is_dir {
-                stack.push((entry.path(), rel_path));
-            } else if file_type.is_file() {
-                if paths.len() >= MAX_INDEX_FILES {
-                    // Push one sentinel past the cap so `from_paths` records `is_truncated()`.
-                    paths.push(rel_path);
-                    return Ok(WorkspaceFileIndex::from_paths(paths, workspace_gen));
-                }
-                paths.push(rel_path);
-            }
-        }
-    }
-
-    Ok(WorkspaceFileIndex::from_paths(paths, workspace_gen))
-}
-
-/// Checks whether the scan has been cancelled or superseded by a newer workspace generation.
-fn is_aborted(cancel_flag: &AtomicBool, active_gen: &AtomicU64, workspace_gen: u64) -> bool {
-    cancel_flag.load(Ordering::Acquire) || active_gen.load(Ordering::Acquire) != workspace_gen
-}
-
-/// Loads a directory's `.gitignore` rules into `matcher` when readable UTF-8 exists.
-fn load_local_gitignore(dir_path: &Path, rel_dir: &str, matcher: &mut GitignoreMatcher) {
-    let gitignore_path = dir_path.join(".gitignore");
-    if let Ok(contents) = fs::read_to_string(gitignore_path) {
-        let _ = matcher.add_file(rel_dir, &contents);
-    }
+    Ok(WorkspaceFileIndex::from_root_cancellable(
+        root,
+        workspace_gen,
+        cancel_flag,
+        active_gen,
+    ))
 }

@@ -187,3 +187,52 @@ fn fuzzy_search_handles_path_slash_queries_and_deterministic_ties() {
     assert_eq!(slash_query.len(), 1);
     assert_eq!(slash_query[0].path, "b/item.rs");
 }
+
+#[test]
+fn from_root_prunes_worktrees_build_outputs_and_ignored_subtrees_before_descent() {
+    let dir = TempDir::new("prune_monorepo");
+    fs::write(dir.path.join(".gitignore"), "huge_ignored/\n*.tmp\n").unwrap();
+    for rel in [
+        "src",
+        "target/debug/deps",
+        "node_modules/pkg",
+        "dist/assets",
+        "build/out",
+        ".wt-feature-branch/src",
+        "huge_ignored/nested/deep",
+        ".git/objects/00",
+    ] {
+        fs::create_dir_all(dir.path.join(rel)).unwrap();
+    }
+    fs::write(dir.path.join("src/lib.rs"), "pub fn ok() {}\n").unwrap();
+    fs::write(dir.path.join("temp.tmp"), "skip\n").unwrap();
+    fs::write(dir.path.join("target/debug/deps/lib.rlib"), "skip\n").unwrap();
+    fs::write(dir.path.join("node_modules/pkg/index.js"), "skip\n").unwrap();
+    fs::write(dir.path.join("dist/assets/app.js"), "skip\n").unwrap();
+    fs::write(dir.path.join("build/out/bundle.js"), "skip\n").unwrap();
+    fs::write(dir.path.join(".wt-feature-branch/src/dup.rs"), "skip\n").unwrap();
+    fs::write(dir.path.join(".git/objects/00/blob"), "skip\n").unwrap();
+    for i in 0..64 {
+        fs::write(
+            dir.path.join(format!("huge_ignored/nested/deep/file_{i}.rs")),
+            "skip\n",
+        )
+        .unwrap();
+    }
+
+    assert!(super::is_pruned_walk_dir(".git"));
+    assert!(super::is_pruned_walk_dir("target"));
+    assert!(super::is_pruned_walk_dir("node_modules"));
+    assert!(super::is_pruned_walk_dir("dist"));
+    assert!(super::is_pruned_walk_dir("build"));
+    assert!(super::is_pruned_walk_dir(".wt-kode-w46-polish"));
+    assert!(!super::is_pruned_walk_dir("src"));
+
+    let index = WorkspaceFileIndex::from_root(&dir.path, 7);
+    let paths: Vec<String> = index
+        .search_fuzzy("", 50)
+        .into_iter()
+        .map(|m| m.path)
+        .collect();
+    assert_eq!(paths, vec![".gitignore".to_owned(), "src/lib.rs".to_owned()]);
+}

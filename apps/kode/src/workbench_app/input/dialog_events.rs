@@ -89,7 +89,10 @@ pub(super) fn try_handle_w8_event(
             if let Ok(mut c) = state.controller.try_borrow_mut()
                 && let Some(snapshot) = c.poll_quick_open_index()
             {
-                state.shell.w6.quick_open.apply_index_snapshot(snapshot);
+                let applied = state.shell.w6.quick_open.apply_index_snapshot(snapshot);
+                if applied && state.shell.w6.quick_open.open {
+                    return Some(true);
+                }
                 return None;
             }
             None
