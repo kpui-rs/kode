@@ -28,7 +28,75 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             return;
         }
         emit_popup(writer, context, popup);
+        return;
     }
+    emit_explorer_new_popup(writer, context);
+}
+
+/// Emits the compact `Alt+Insert` Explorer `New` popup anchored near the selected tree row.
+fn emit_explorer_new_popup(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    use crate::workbench_app::emit::project::explorer::new_popup::{
+        NewPopupItem, snapshot_new_popup,
+    };
+    use crate::workbench_app::messages::explorer_drag::{
+        encode_new_popup_dismiss, encode_new_popup_select,
+    };
+    use kpui::prelude::{Point, Px, Rect, Size};
+    if !context.shell.is_active(PanelId::Project) {
+        return;
+    }
+    let Some(popup) = snapshot_new_popup() else {
+        return;
+    };
+    let anchor = Rect {
+        origin: Point::new(Px(popup.anchor_x_px), Px(popup.anchor_y_px)),
+        size: Size::new(Px(120.0), Px(0.0)),
+    };
+    let offset = super::context_menu::solve_anchor_point(
+        anchor,
+        Size::new(Px(190.0), Px(112.0)),
+        context.viewport,
+        context.shell.scale_factor,
+    );
+    let scrim = key("kode/explorer_new/scrim");
+    let menu = key("kode/explorer_new/menu");
+    let slot = super::context_menu::AnchorSlot::AnchoredCard {
+        style: context.styles.shell.controls.menu,
+        offset,
+    };
+    let dismiss = context.routes.explorer_drag.bind(encode_new_popup_dismiss());
+    let title = tr("explorer-new-popup-title");
+    emit_anchored_popup(writer, context, scrim, menu, slot, dismiss, |writer| {
+        writer.a11y(SemanticRole::Menu, &title);
+        popup_header(writer, context, menu.child(1), &title);
+        let dark = context.shell.theme == UiTheme::Dark;
+        for (idx, item) in NewPopupItem::ALL.into_iter().enumerate() {
+            let selected = idx == popup.selected_index;
+            let row = menu.child(10 + idx as u64);
+            let row_style = if selected {
+                context.styles.shell.dock.explorer_row_selected
+            } else {
+                context.styles.shell.controls.menu_item
+            };
+            let fg_style = if selected && dark {
+                context.styles.text.white
+            } else {
+                context.styles.text.body
+            };
+            let icon_style = if selected && dark {
+                context.styles.text.white
+            } else {
+                context.styles.text.muted
+            };
+            let label = item.label();
+            writer.begin_container(row, row_style);
+            writer.a11y(SemanticRole::MenuItem, &label);
+            writer.on_click(context.routes.explorer_drag.bind(encode_new_popup_select(idx as u64)));
+            writer.icon_source(row.child(1), item.icon().source(), icon_style);
+            writer.text_styled(row.child(2), fg_style, &label);
+            writer.end();
+        }
+    });
 }
 
 /// Emits the current zone's complete panel list, including hidden and overflowed tools.

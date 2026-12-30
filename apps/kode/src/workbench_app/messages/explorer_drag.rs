@@ -88,6 +88,16 @@ pub(crate) const fn encode_toggle_dotfiles() -> u64 {
     20
 }
 
+/// Encodes dismissing the compact `Alt+Insert` Explorer `New` popup.
+pub(crate) const fn encode_new_popup_dismiss() -> u64 {
+    21
+}
+
+/// Encodes activating an entry (`0=File`, `1=Directory`, `2=Rust File`) in the `New` popup.
+pub(crate) const fn encode_new_popup_select(index: u64) -> u64 {
+    22 | (index << 8)
+}
+
 /// Encodes selecting an Explorer row without reusing a directory toggle action.
 pub(crate) const fn encode_row_click(path_id: u64, directory: bool) -> u64 {
     (if directory { 14 } else { 15 }) | (path_id << 8)
@@ -142,6 +152,14 @@ pub(crate) fn poll_drag_tick(
 /// Dispatches Explorer pointer drag begin, hover, leave, release, drop, cancel, and filter payloads.
 pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
     let (tag, path_id) = (raw & 0xFF, raw >> 8);
+    if tag == 21 {
+        let _ = crate::workbench_app::emit::project::explorer::new_popup::close_new_popup();
+        return Ok(());
+    }
+    if tag == 22 {
+        let _ = crate::workbench_app::emit::project::explorer::new_popup::select_item(path_id as usize);
+        return Ok(());
+    }
     if matches!(tag, 10..=13 | 19 | 20) {
         return reduce_explorer_filter_action(state, tag);
     }
