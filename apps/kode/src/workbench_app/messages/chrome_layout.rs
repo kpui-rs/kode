@@ -423,20 +423,35 @@ pub(crate) fn reduce_gutter_popup_op(state: &mut WorkbenchState, op: u64) {
 
 /// Stages only the currently selected gutter hunk into the Git index without touching sibling hunks.
 fn stage_active_gutter_hunk(state: &mut WorkbenchState) {
+    use crate::workbench_app::emit::editor::gutter_diff_popup::push_gutter_hunk_toast;
+    use crate::workbench_app::services::notifications::ToastSeverity;
     let target = state.shell.w6.gutter_popup_hunk.and_then(|idx| {
         let hunk = state.shell.w6.git_gutter.as_ref()?.hunks().get(idx)?;
         Some((idx, hunk.removed_lines.clone(), hunk.added_lines.clone()))
     });
     state.shell.w6.gutter_popup_hunk = None;
+    let Some((hunk_idx, removed, added)) = target else { return; };
     let info = state.controller.try_borrow().ok().and_then(|c| {
         let rel = c.active_display_path()?;
         Some((std::path::PathBuf::from(c.workspace_root_str()), rel))
     });
-    if let (Some((hunk_idx, removed, added)), Some((root, rel))) = (target, info)
-        && let Ok(repo) = kode_git::GitCliRepo::open(&root)
-        && kode_git::stage_single_hunk(&repo, &rel, hunk_idx, &removed, &added).is_ok()
-    {
-        if let Ok(mut c) = state.controller.try_borrow_mut() { c.refresh_git_state(); }
-        let _ = crate::workbench_app::emit::editor::gutter_diff::recompute_active_gutter(state);
+    let Some((root, rel)) = info else { return; };
+    let res = kode_git::GitCliRepo::open(&root)
+        .map_err(|e| e.to_string())
+        .and_then(|repo| {
+            kode_git::stage_single_hunk(&repo, &rel, hunk_idx, &removed, &added)
+                .map_err(|e| e.to_string())
+        });
+    match res {
+        Ok(()) => {
+            if let Ok(mut c) = state.controller.try_borrow_mut() { c.refresh_git_state(); }
+            let _ = crate::workbench_app::emit::editor::gutter_diff::recompute_active_gutter(state);
+            let msg = crate::workbench_app::i18n::tr_args(
+                "git-diff-hunk-staged",
+                &[("path", kode_core::i18n::ArgValue::Str(&rel))],
+            );
+            push_gutter_hunk_toast(state, ToastSeverity::Success, &msg);
+        }
+        Err(err) => push_gutter_hunk_toast(state, ToastSeverity::Error, &err),
     }
 }

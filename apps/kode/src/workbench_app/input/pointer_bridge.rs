@@ -334,6 +334,7 @@ fn handle_primary_down(
         }
         if crate::workbench_app::emit::editor::blame_gutter::try_handle_blame_primary_click(state, ctx, position) { return true; }
         let visible = visible_editor_line_numbers(state);
+        if crate::workbench_app::emit::editor::gutter_diff_popup::is_git_hunk_bar_hit(state, ctx, position, &visible) { return canceled_rename; }
         let target = resolve_pointer_target_with_state(state, ctx, position, &visible);
         return try_editor_primary_target(state, bridge, now_ms, position, target, capture)
             || canceled_rename;
