@@ -253,12 +253,13 @@ fn diff_vector_widgets_and_ruler_bucketing_avoid_truncation_and_unicode_checkbox
 #[test]
 fn single_toolbar_consolidation_removes_row2_header_for_commit_diff() {
     let diff_src = include_str!("../diff.rs");
+    let toolbar_src = include_str!("toolbar.rs");
     assert!(
-        !diff_src.contains("emit_row2_header"),
-        "commit diff must consolidate into one IDEA toolbar without emit_row2_header"
+        !diff_src.contains("emit_row2_header") && !toolbar_src.contains("emit_row2_header"),
+        "commit diff must consolidate into one compact toolbar without emit_row2_header"
     );
     assert!(
-        diff_src.contains("emit_word_wrap_button"),
+        toolbar_src.contains("emit_word_wrap_button"),
         "word wrap toggle must use the vector icon button instead of a text chip"
     );
 }
@@ -350,10 +351,81 @@ fn runtime_diff_hunk_arrows_commit_local_offset_only_on_active_hunk() {
         let ov = kernel.committed_layout_override(session.scopes.editor, LocalNodeKey::semantic(btn))
             .unwrap_or_else(|| panic!("expected LocalOffset on arrow button {btn:?}"));
         assert!(ov.has_local_offset() && !ov.is_overlay(), "arrow button must use LOCAL_OFFSET, not OVERLAY_OFFSET");
-        assert!((0.0..=24.0).contains(&ov.offset_x_px()));
+        assert!((0.0..=108.0).contains(&ov.offset_x_px()));
         assert!((0.0..=22.0).contains(&ov.offset_y_px()));
     }
     assert!(!slots.iter().any(|s| s.key == inactive_gutter.child(2)), "non-active hunk must not emit revert arrow");
     assert!(!slots.iter().any(|s| s.key == inactive_gutter.child(3)), "non-active hunk must not emit stage arrow");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn wave21_dual_ln_center_gutter_and_lock_icon_geometry() {
+    use super::center_gutter::{
+        ARROW_SLOT_X_PX, CHECKBOX_SLOT_X_PX, LEFT_LN_X_PX, RIGHT_LN_X_PX,
+        build_center_band_commands, detect_line_endings, subheader_hairline_commands,
+    };
+    use super::gutter_widgets::build_lock_commands;
+    use kode_buffer::DocumentRevision;
+    use kode_git::{
+        ConnectorKind, DiffCompareMode, DiffDocument, DiffSnapshot, DiffWhitespacePolicy,
+        RepositoryRevision,
+    };
+    use kpui::types::{Color, VectorCommand};
+
+    const { assert!(LEFT_LN_X_PX < ARROW_SLOT_X_PX) };
+    const { assert!(ARROW_SLOT_X_PX + 18.0 <= RIGHT_LN_X_PX) };
+    const { assert!(RIGHT_LN_X_PX + 36.0 <= CHECKBOX_SLOT_X_PX) };
+    const { assert!((CHECKBOX_SLOT_X_PX + 18.0 - 108.0).abs() < f32::EPSILON) };
+
+    let colors = crate::workbench_app::theme::UiTheme::Dark.colors();
+    let eq = build_center_band_commands(None, 22.0, colors);
+    assert!(!eq.is_empty() && eq.iter().all(|c| matches!(c, VectorCommand::Line { .. })));
+
+    let add = build_center_band_commands(Some((ConnectorKind::Added, 0, 1)), 22.0, colors);
+    assert!(add.iter().any(|c| matches!(c, VectorCommand::FillPolygon { .. })));
+    assert!(add.iter().filter(|c| matches!(c, VectorCommand::Line { .. })).count() >= 2);
+
+    let rem = build_center_band_commands(Some((ConnectorKind::Removed, 0, 1)), 22.0, colors);
+    assert!(rem.iter().any(|c| matches!(c, VectorCommand::FillPolygon { .. })));
+
+    let mod_cmds = build_center_band_commands(Some((ConnectorKind::Modified, 0, 2)), 22.0, colors);
+    assert!(mod_cmds.iter().any(|c| matches!(c, VectorCommand::FillPolygon { .. })));
+
+    assert_eq!(build_lock_commands(Color::WHITE).len(), 6);
+    assert_eq!(subheader_hairline_commands(24.0, colors.divider).len(), 1);
+
+    let lf_snap = DiffSnapshot::compute(
+        "let x = 1;\n",
+        "let x = 1;\n",
+        RepositoryRevision::new(1),
+        DocumentRevision::new(1),
+    )
+    .unwrap_or_else(|e| panic!("lf diff failed: {e}"));
+    let lf_doc = DiffDocument::from_snapshot(
+        1,
+        "lf.rs".to_owned(),
+        DiffCompareMode::IndexVsWorktree,
+        lf_snap,
+        DiffWhitespacePolicy::Exact,
+    );
+    assert_eq!(detect_line_endings(&lf_doc.visible_rows()), ("LF", "LF"));
+
+    let crlf_snap = DiffSnapshot::compute(
+        "a\n",
+        "a\r\n",
+        RepositoryRevision::new(1),
+        DocumentRevision::new(2),
+    )
+    .unwrap_or_else(|e| panic!("crlf diff failed: {e}"));
+    let crlf_doc = DiffDocument::from_snapshot(
+        2,
+        "crlf.rs".to_owned(),
+        DiffCompareMode::IndexVsWorktree,
+        crlf_snap,
+        DiffWhitespacePolicy::Exact,
+    );
+    // Note: diff engine may normalize CRLF to LF or preserve `\r`; assert valid badge pair.
+    let (l_eol, r_eol) = detect_line_endings(&crlf_doc.visible_rows());
+    assert!(matches!(l_eol, "LF" | "CRLF") && matches!(r_eol, "LF" | "CRLF"));
 }

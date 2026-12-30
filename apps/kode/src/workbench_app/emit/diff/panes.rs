@@ -9,9 +9,10 @@ use kode_git::{ConnectorKind, DiffLine, DiffRow};
 use kpui::prelude::{NodeKey, SlotWriter, StyleId, TextHighlight};
 
 use super::super::common::RenderContext;
+use super::center_gutter::{CenterGutterRow, LineCheckboxSpec, emit_dual_ln_center_gutter};
 use super::gutter_widgets::emit_checkbox_slot;
 use super::highlight;
-use super::ribbons::{HunkGutterActions, emit_sbs_center_gutter};
+use super::ribbons::HunkGutterActions;
 use super::viewport::{LineSlice, clip_highlights_to_slice, compute_line_intraline_highlights};
 use crate::workbench_app::chrome::layout::GitDiffStyles;
 use crate::workbench_app::controller::GitLogController;
@@ -51,7 +52,7 @@ pub(super) fn cell_text<'a>(cell: PaneCell<'a>) -> &'a str {
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "Renders one aligned left/right visual row sharing a 24px IDEA center Bezier gutter"
+    reason = "Renders one aligned left/right visual row sharing a 108px dual-line-number center gutter"
 )]
 pub(super) fn emit_sbs_visual_row(
     writer: &mut SlotWriter,
@@ -64,17 +65,83 @@ pub(super) fn emit_sbs_visual_row(
     right: PaneEmit<'_>,
 ) {
     let styles = &context.styles.shell.git_diff;
+    let show_numbers = left.show_number || right.show_number;
+    let left_line_no = left.cell.map(|(_, line_no)| line_no);
+    let right_line_no = right.cell.map(|(_, line_no)| line_no);
+    let line_checkbox = build_sbs_line_checkbox(context, &left, &right);
+    let cb_label = line_checkbox.as_ref().map(|(_, _, label)| label.as_str()).unwrap_or("");
+    let gutter_item = CenterGutterRow {
+        row_height_px: GitLogController::DIFF_ROW_HEIGHT_PX as f32,
+        band,
+        actions: hunk_actions,
+        left_line_no,
+        right_line_no,
+        show_numbers,
+        line_checkbox: line_checkbox.as_ref().map(|(checked, action, _)| LineCheckboxSpec {
+            checked: *checked,
+            action: *action,
+            a11y_label: cb_label,
+        }),
+    };
     writer.container(node, styles.diff_row, |writer| {
-        emit_pane(writer, context, node.child(1), path, left);
-        emit_sbs_center_gutter(
-            writer,
-            context,
-            node.child(2),
-            GitLogController::DIFF_ROW_HEIGHT_PX as f32,
-            band,
-            hunk_actions,
-        );
-        emit_pane(writer, context, node.child(3), path, right);
+        emit_sbs_code_pane(writer, context, node.child(1), path, &left);
+        emit_dual_ln_center_gutter(writer, context, node.child(2), gutter_item);
+        emit_sbs_code_pane(writer, context, node.child(3), path, &right);
+    });
+}
+
+fn build_sbs_line_checkbox(
+    context: &RenderContext<'_>,
+    left: &PaneEmit<'_>,
+    right: &PaneEmit<'_>,
+) -> Option<(bool, Option<kpui::prelude::BoundAction>, String)> {
+    if !(left.show_checkbox_col || right.show_checkbox_col) {
+        return None;
+    }
+    let checked = left.selected || right.selected;
+    let line_target = right.select_line.or(left.select_line);
+    let action = if left.show_number || right.show_number {
+        line_target.map(|line| {
+            use crate::workbench_app::emit::project::commit::actions::{
+                CommitE2Msg, dd14_actions::encode_stage_line,
+            };
+            let raw = encode_stage_line(line, false);
+            context
+                .routes
+                .commit_e2
+                .bind(CommitE2Msg::DiffToggleLine(raw).encode())
+        })
+    } else {
+        None
+    };
+    let label = right
+        .cell
+        .or(left.cell)
+        .map_or_else(String::new, |(_, line_no)| format!("line {line_no}"));
+    Some((checked, action, label))
+}
+
+fn emit_sbs_code_pane(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    path: &str,
+    item: &PaneEmit<'_>,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let clipped_hl = clip_highlights_to_slice(&item.slice, item.highlights);
+    writer.container(node, item.bg_style, |writer| {
+        writer.container(node.child(2), styles.diff_pane, |writer| {
+            highlight::emit_highlighted_code_with_highlights(
+                writer,
+                node.child(2).child(1),
+                path,
+                &item.display,
+                item.slice.text,
+                &context.styles.syntax,
+                &clipped_hl,
+            );
+        });
     });
 }
 
@@ -181,7 +248,7 @@ pub(super) fn split_row_panes<'a>(
             (
                 None,
                 Some((line, line.line_number())),
-                styles.diff_half_pane_gap,
+                styles.diff_half_pane,
                 bg,
             )
         }
@@ -195,7 +262,7 @@ pub(super) fn split_row_panes<'a>(
                 Some((line, line.line_number())),
                 None,
                 bg,
-                styles.diff_half_pane_gap,
+                styles.diff_half_pane,
             )
         }
         DiffRow::Modified { old, new, .. } => {
