@@ -12,7 +12,7 @@ pub(crate) mod feedback;
 mod g3;
 pub(crate) mod git_log_lsp;
 pub(crate) mod impact;
-mod menu_bar;
+pub(crate) mod menu_bar;
 pub(crate) mod palette_edit_ops;
 pub(crate) mod preview_actions;
 mod reduce;

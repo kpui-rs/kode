@@ -4,6 +4,7 @@
 //! Word-Diff preview popover (`360..540px`, `RADIUS_ISLAND = 10px`) triggered by clicking
 //! a `3.0px` / `7.0px` Git gutter change bar or pressing `F7` / `Shift+F7`.
 
+use kpui::kit::Anchored;
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
 use super::gutter_bars::GitHunkInfo;
@@ -11,10 +12,25 @@ use crate::icons::KodeIcon;
 use crate::workbench_app::emit::common::{RenderContext, icon_button_a11y, spacer, text_button};
 use crate::workbench_app::i18n::tr;
 
-#[cfg(test)]
 pub(crate) use crate::workbench_app::chrome::tokens::{
     GUTTER_POPUP_MAX_WIDTH_PX, GUTTER_POPUP_MIN_WIDTH_PX,
 };
+
+const POPUP_HEADER_HEIGHT_PX: f32 = 30.0;
+const POPUP_LINE_HEIGHT_PX: f32 = 18.0;
+const POPUP_CHROME_PADDING_PX: f32 = 20.0;
+const POPUP_RIGHT_MARGIN_PX: f32 = 16.0;
+const POPUP_VERTICAL_MARGIN_PX: f32 = 8.0;
+const POPUP_MAX_DIFF_LINES: usize = 12;
+
+/// Clamped floating geometry for the Gutter Word-Diff popover inside the editor viewport.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct GutterPopupRect {
+    pub(crate) x: f32,
+    pub(crate) y: f32,
+    pub(crate) width: f32,
+    pub(crate) height: f32,
+}
 
 /// Toolbar actions bound inside the Gutter Word-Diff popover header.
 #[derive(Clone, Copy, Debug, Default)]
@@ -28,13 +44,37 @@ pub(crate) struct GutterPopupActions {
 }
 
 /// Computes the clamped popover width strictly within `[360, 540]` px.
-#[cfg(test)]
 #[must_use]
 pub(crate) fn compute_popup_width_px(editor_width_px: f32) -> f32 {
     (editor_width_px - 48.0).clamp(GUTTER_POPUP_MIN_WIDTH_PX, GUTTER_POPUP_MAX_WIDTH_PX)
 }
 
-/// Emits the Gutter Word-Diff popover showing removed/added lines and accessible action buttons.
+/// Computes a floating popover rect anchored beside/below the hunk without squeezing editor rows.
+#[must_use]
+pub(crate) fn compute_popup_rect(
+    editor_width_px: f32,
+    editor_height_px: f32,
+    anchor_x_px: f32,
+    anchor_y_px: f32,
+    hunk: &GitHunkInfo,
+) -> GutterPopupRect {
+    let safe_w = editor_width_px.max(GUTTER_POPUP_MIN_WIDTH_PX + POPUP_RIGHT_MARGIN_PX);
+    let max_fit_w = (safe_w - POPUP_RIGHT_MARGIN_PX - 8.0).max(280.0);
+    let width = compute_popup_width_px(safe_w).min(max_fit_w);
+    let diff_rows = hunk.removed_lines.len().min(POPUP_MAX_DIFF_LINES)
+        + hunk.added_lines.len().min(POPUP_MAX_DIFF_LINES);
+    let raw_h = POPUP_HEADER_HEIGHT_PX + POPUP_CHROME_PADDING_PX + diff_rows as f32 * POPUP_LINE_HEIGHT_PX;
+    let safe_h = editor_height_px.max(POPUP_HEADER_HEIGHT_PX + POPUP_VERTICAL_MARGIN_PX * 2.0);
+    let max_fit_h = (safe_h - POPUP_VERTICAL_MARGIN_PX * 2.0).max(POPUP_HEADER_HEIGHT_PX);
+    let height = raw_h.min(max_fit_h);
+    let max_x = (safe_w - width - POPUP_RIGHT_MARGIN_PX).max(8.0);
+    let x = anchor_x_px.clamp(8.0, max_x);
+    let max_y = (safe_h - height - POPUP_VERTICAL_MARGIN_PX).max(POPUP_VERTICAL_MARGIN_PX);
+    let y = anchor_y_px.clamp(POPUP_VERTICAL_MARGIN_PX, max_y);
+    GutterPopupRect { x, y, width, height }
+}
+
+/// Emits the Gutter Word-Diff popover as a floating overlay anchored to the active hunk line.
 pub(crate) fn emit(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -44,57 +84,76 @@ pub(crate) fn emit(
     total_hunks: usize,
     actions: GutterPopupActions,
 ) {
+    let editor_w = super::helpers::compute_editor_surface_width(context);
+    let editor_h = context.view.pane_heights.editor_surface_height_px(
+        context.viewport.height.0,
+        context.drawer,
+        context.diff_toolbar,
+    );
+    let cell_w = crate::workbench_app::font_metrics::TextMetrics::for_font_size(f32::from(
+        context.shell.settings.font_size.max(8),
+    ))
+    .cell_width_px();
+    let gutter_w = super::guides::gutter_width_px(context.view.editor_total_lines, cell_w);
+    let row_h = context.editor_font_tier.row_height_px.max(16.0);
+    let first_visible = context.view.editor_lines.first().map_or(1, |l| l.number);
+    let rel_line = hunk.start_line.saturating_sub(first_visible) as f32;
+    let anchor_y = (rel_line + 1.0) * row_h + 4.0;
+    let rect = compute_popup_rect(editor_w, editor_h, gutter_w + 8.0, anchor_y, hunk);
     let counter = format!("{}/{}", hunk_index.saturating_add(1), total_hunks.max(1));
-    writer.container(node, context.styles.shell.dock.commit_footer, |w| {
-        w.container(node.child(1), context.styles.shell.dock.banner_bar, |hw| {
-            hw.text_styled(node.child(2), context.styles.text.dim, &counter);
-            // Use sized pill buttons instead of 22px square icon buttons so localized labels
-            // never clip and every button exposes SemanticRole::Button to UIA.
-            for (idx, (label_key, act, primary)) in [
-                ("git-hunk-prev", actions.prev_hunk, false),
-                ("git-hunk-next", actions.next_hunk, false),
-                ("git-diff-stage-hunk", actions.stage_hunk, true),
-                ("git-diff-revert-hunk", actions.revert_hunk, false),
-                ("git-hunk-show-full-diff", actions.show_full_diff, false),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                if let Some(bound) = act {
-                    let btn = node.child(10 + idx as u64);
-                    let label = tr(label_key);
-                    let container_style = context.styles.shell.controls.button_for(&label, primary);
-                    let label_style = if primary {
-                        context.styles.text.white
-                    } else {
-                        context.styles.text.body
-                    };
-                    text_button(hw, btn, container_style, &label, label_style, bound);
-                }
+    writer.begin_container(node, context.styles.shell.dock.commit_footer);
+    // Floating overlay placement prevents the popover from squeezing editor lines horizontally.
+    let _ = Anchored::apply_box(writer, rect.x, rect.y, rect.width, rect.height);
+    writer.container(node.child(1), context.styles.shell.dock.banner_bar, |hw| {
+        hw.text_styled(node.child(2), context.styles.text.dim, &counter);
+        // Use compact chip pills so every localized action and Close fit cleanly inside `<=540px`.
+        let chip_normal = context.styles.shell.git_diff.log_chip;
+        let chip_primary = context.styles.shell.git_diff.log_chip_active;
+        for (idx, (label_key, act, primary)) in [
+            ("git-hunk-prev", actions.prev_hunk, false),
+            ("git-hunk-next", actions.next_hunk, false),
+            ("git-diff-stage-hunk", actions.stage_hunk, true),
+            ("git-diff-revert-hunk", actions.revert_hunk, false),
+            ("git-hunk-show-full-diff", actions.show_full_diff, false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if let Some(bound) = act {
+                let btn = node.child(10 + idx as u64);
+                let label = tr(label_key);
+                let container_style = if primary { chip_primary } else { chip_normal };
+                let label_style = if primary {
+                    context.styles.text.accent
+                } else {
+                    context.styles.text.body
+                };
+                text_button(hw, btn, container_style, &label, label_style, bound);
             }
-            spacer(hw, context, node.child(19));
-            if let Some(close_act) = actions.close_popup {
-                let close_label = tr("common-close");
-                icon_button_a11y(
-                    hw,
-                    node.child(20),
-                    context.styles.shell.controls.header_icon_button,
-                    KodeIcon::Close,
-                    context.styles.text.muted,
-                    close_act,
-                    (SemanticRole::Button, &close_label),
-                );
-            }
-        });
-        for (idx, removed) in hunk.removed_lines.iter().take(12).enumerate() {
-            let line = format!("- {removed}");
-            w.text_styled(node.child(100 + idx as u64), context.styles.text.git_d, &line);
         }
-        for (idx, added) in hunk.added_lines.iter().take(12).enumerate() {
-            let line = format!("+ {added}");
-            w.text_styled(node.child(200 + idx as u64), context.styles.text.git_a, &line);
+        spacer(hw, context, node.child(19));
+        if let Some(close_act) = actions.close_popup {
+            let close_label = tr("common-close");
+            icon_button_a11y(
+                hw,
+                node.child(20),
+                context.styles.shell.controls.header_icon_button,
+                KodeIcon::Close,
+                context.styles.text.muted,
+                close_act,
+                (SemanticRole::Button, &close_label),
+            );
         }
     });
+    for (idx, removed) in hunk.removed_lines.iter().take(POPUP_MAX_DIFF_LINES).enumerate() {
+        let line = format!("- {removed}");
+        writer.text_styled(node.child(100 + idx as u64), context.styles.text.git_d, &line);
+    }
+    for (idx, added) in hunk.added_lines.iter().take(POPUP_MAX_DIFF_LINES).enumerate() {
+        let line = format!("+ {added}");
+        writer.text_styled(node.child(200 + idx as u64), context.styles.text.git_a, &line);
+    }
+    writer.end();
 }
 
 #[cfg(test)]
@@ -107,6 +166,27 @@ mod tests {
         assert_eq!(compute_popup_width_px(300.0), GUTTER_POPUP_MIN_WIDTH_PX);
         assert_eq!(compute_popup_width_px(1200.0), GUTTER_POPUP_MAX_WIDTH_PX);
         assert!((compute_popup_width_px(500.0) - 452.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn gutter_popup_rect_stays_clamped_inside_editor_viewport() {
+        let hunk = GitHunkInfo {
+            start_line: 3,
+            end_line: 5,
+            status: super::super::gutter_bars::GitLineStatus::Modified,
+            removed_lines: vec!["old".to_owned()],
+            added_lines: vec!["new".to_owned()],
+        };
+        let wide = compute_popup_rect(960.0, 480.0, 56.0, 90.0, &hunk);
+        assert!(wide.x >= 8.0);
+        assert!(wide.x + wide.width <= 960.0 - POPUP_RIGHT_MARGIN_PX + 0.01);
+        assert!(wide.y + wide.height <= 480.0 - POPUP_VERTICAL_MARGIN_PX + 0.01);
+        assert_eq!(wide.width, GUTTER_POPUP_MAX_WIDTH_PX);
+
+        let narrow = compute_popup_rect(420.0, 120.0, 200.0, 110.0, &hunk);
+        assert!(narrow.x >= 8.0);
+        assert!(narrow.x + narrow.width <= 420.0 - POPUP_RIGHT_MARGIN_PX + 0.01);
+        assert!(narrow.y + narrow.height <= 120.0 - POPUP_VERTICAL_MARGIN_PX + 0.01);
     }
 
     #[derive(Debug)]

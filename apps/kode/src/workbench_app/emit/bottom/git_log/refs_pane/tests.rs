@@ -3,9 +3,9 @@
 //! Unit tests for the Wave 21 Branch / Tag filter tree (`HEAD (Current Branch)`, `Local`,
 //! `Remote`, `Tags`, grouped `ref-2` mode, and per-repo `ref-3` mode with deterministic colors).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
-use kode_git::{GitRefEntry, GitRefKind};
+use kode_git::{GitCliRepo, GitLogFilter, GitRefEntry, GitRefKind, GraphPaginator, load_refs};
 
 use super::{CollectRefRowsArgs, RefRow, collect_ref_rows, ref_matches, refs_row_count};
 use crate::workbench_app::controller::git_multi_repo::GitRepoUiEntry;
@@ -85,9 +85,13 @@ fn refs_pane_emits_head_local_remote_tags_in_grouped_mode() {
     let refs = fixture_refs();
     let repos = fixture_repos();
     let expanded = BTreeSet::new();
+    let owners = HashMap::new();
     let rows = collect_ref_rows(CollectRefRowsArgs {
         refs: &refs,
         repos: &repos,
+        active_repo_name: None,
+        commits: &[],
+        commit_repo_names: &owners,
         query: "",
         collapsed_mask: 0,
         group_by_repo: true,
@@ -121,9 +125,13 @@ fn refs_pane_per_repo_mode_emits_repo_headers_and_expands_branches() {
     let repos = fixture_repos();
     let mut expanded = BTreeSet::new();
     expanded.insert(1);
+    let owners = HashMap::new();
     let rows = collect_ref_rows(CollectRefRowsArgs {
         refs: &refs,
         repos: &repos,
+        active_repo_name: None,
+        commits: &[],
+        commit_repo_names: &owners,
         query: "",
         collapsed_mask: 0,
         group_by_repo: false,
@@ -154,9 +162,13 @@ fn refs_pane_per_repo_mode_emits_repo_headers_and_expands_branches() {
 fn refs_pane_live_filter_and_collapse_bits_work() {
     let refs = fixture_refs();
     let expanded = BTreeSet::new();
+    let owners = HashMap::new();
     let filtered = collect_ref_rows(CollectRefRowsArgs {
         refs: &refs,
         repos: &[],
+        active_repo_name: None,
+        commits: &[],
+        commit_repo_names: &owners,
         query: "FEATURE",
         collapsed_mask: 0,
         group_by_repo: true,
@@ -180,6 +192,9 @@ fn refs_pane_live_filter_and_collapse_bits_work() {
     let collapsed = collect_ref_rows(CollectRefRowsArgs {
         refs: &refs,
         repos: &[],
+        active_repo_name: None,
+        commits: &[],
+        commit_repo_names: &owners,
         query: "",
         collapsed_mask: local_bit,
         group_by_repo: true,
@@ -250,9 +265,13 @@ fn symbolic_origin_head_is_filtered_out_of_remote_tree() {
         entry(GitRefKind::Remote, "origin/main", "refs/remotes/origin/main", false),
     ];
     let expanded = BTreeSet::new();
+    let owners = HashMap::new();
     let rows = collect_ref_rows(CollectRefRowsArgs {
         refs: &refs,
         repos: &[],
+        active_repo_name: None,
+        commits: &[],
+        commit_repo_names: &owners,
         query: "",
         collapsed_mask: 0,
         group_by_repo: true,
@@ -293,4 +312,72 @@ fn en_us_files_count_uses_singular_and_plural_forms() {
     assert_eq!(one, "1 file");
     assert_eq!(two, "2 files");
     assert_eq!(zh_one, "1 个文件");
+}
+
+#[test]
+fn grouped_tags_display_exact_owning_repo_not_first_repo() {
+    let dir = std::env::temp_dir().join(format!("kode-w22b-tag-owner-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let beta_dir = dir.join("repo-beta");
+    std::fs::create_dir_all(&beta_dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    for args in [
+        vec!["init", "--quiet", "-b", "main"],
+        vec!["config", "user.name", "Kode W22b"],
+        vec!["config", "user.email", "w22b@kode.local"],
+    ] {
+        let out = std::process::Command::new("git").current_dir(&beta_dir).args(args).output()
+            .unwrap_or_else(|e| panic!("git: {e}"));
+        assert!(out.status.success());
+    }
+    std::fs::write(beta_dir.join("beta.rs"), "fn beta() {}\n").unwrap_or_else(|e| panic!("{e}"));
+    for args in [
+        vec!["add", "beta.rs"],
+        vec!["commit", "--quiet", "-m", "beta release"],
+        vec!["tag", "v0.1"],
+    ] {
+        let out = std::process::Command::new("git").current_dir(&beta_dir).args(args).output()
+            .unwrap_or_else(|e| panic!("git: {e}"));
+        assert!(out.status.success());
+    }
+    let repo = GitCliRepo::open(&beta_dir).unwrap_or_else(|e| panic!("open: {e}"));
+    let refs = load_refs(&repo).unwrap_or_else(|e| panic!("load_refs: {e}"));
+    let mut paginator = GraphPaginator::new(GitLogFilter::default(), 20);
+    paginator.load_next_page(&repo).unwrap_or_else(|e| panic!("load page: {e}"));
+    let commits = paginator.commits().to_vec();
+    let mut owners = HashMap::new();
+    for c in &commits {
+        owners.insert(c.handle, "repo-beta".to_owned());
+    }
+    let repos = vec![
+        GitRepoUiEntry { index: 0, name: "repo-alpha".to_owned(), branch: "main".to_owned(), branches: vec!["main".to_owned()], ..GitRepoUiEntry::default() },
+        GitRepoUiEntry { index: 1, name: "repo-beta".to_owned(), branch: "main".to_owned(), branches: vec!["main".to_owned()], ..GitRepoUiEntry::default() },
+    ];
+    let expanded = BTreeSet::new();
+    // Even when active_repo_name points at repo-alpha, tag target OID resolves to repo-beta.
+    let rows = collect_ref_rows(CollectRefRowsArgs {
+        refs: &refs, repos: &repos, active_repo_name: Some("repo-alpha"),
+        commits: &commits, commit_repo_names: &owners, query: "",
+        collapsed_mask: 0, group_by_repo: true, origin_collapsed: false,
+        expanded_repos: &expanded, selected_repo_section: None,
+    });
+    let tag_labels: Vec<&str> = rows.iter().filter_map(|r| match r {
+        RefRow::Entry { entry, label, .. } if entry.kind == GitRefKind::Tag => Some(label.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(tag_labels, vec!["v0.1 (repo-beta)"]);
+
+    // Even without commit match, fallback uses active_repo_name rather than repos[0].
+    let empty_owners = HashMap::new();
+    let fallback_rows = collect_ref_rows(CollectRefRowsArgs {
+        refs: &refs, repos: &repos, active_repo_name: Some("repo-beta"),
+        commits: &[], commit_repo_names: &empty_owners, query: "",
+        collapsed_mask: 0, group_by_repo: true, origin_collapsed: false,
+        expanded_repos: &expanded, selected_repo_section: None,
+    });
+    let fallback_labels: Vec<&str> = fallback_rows.iter().filter_map(|r| match r {
+        RefRow::Entry { entry, label, .. } if entry.kind == GitRefKind::Tag => Some(label.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(fallback_labels, vec!["v0.1 (repo-beta)"]);
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -64,6 +64,9 @@ pub(super) fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_
     let flat_rows = collect_ref_rows(CollectRefRowsArgs {
         refs: refs_slice,
         repos: if data.favorites_only { &[] } else { &multi.repos },
+        active_repo_name: (!data.repo_name.is_empty()).then_some(data.repo_name.as_str()),
+        commits: &data.commits,
+        commit_repo_names: &data.commit_repo_names,
         query,
         collapsed_mask: data.collapsed_ref_groups,
         group_by_repo: data.group_by_repo,
@@ -431,9 +434,13 @@ fn emit_ref_entry(
 /// Counts flattened refs rows using default unfiltered grouped mode.
 pub(crate) fn refs_row_count(refs: &[GitRefEntry]) -> usize {
     let empty_expanded = std::collections::BTreeSet::new();
+    let empty_owners = std::collections::HashMap::new();
     collect_ref_rows(CollectRefRowsArgs {
         refs,
         repos: &[],
+        active_repo_name: None,
+        commits: &[],
+        commit_repo_names: &empty_owners,
         query: "",
         collapsed_mask: 0,
         group_by_repo: true,

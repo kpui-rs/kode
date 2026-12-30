@@ -105,6 +105,7 @@ pub(crate) enum CommitE2Msg {
     SwitchAndOpenDiff(u64),
     SwitchAndToggleStageFile(u64),
     SwitchAndToggleStageRepo(u64),
+    SwitchAndOpenRowContextMenu(u64),
     OpenStashListMenu,
     CloseStashDiffPreview,
     CopyFilePath(u64),
@@ -258,7 +259,12 @@ fn reduce_w6_menu_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<()
     match msg {
         CommitE2Msg::ToggleGroupMenu => {
             let open = state.shell.commit_drawers.active_menu == CommitMenuKind::GroupBy;
-            state.shell.commit_drawers.active_menu = if open { CommitMenuKind::None } else { CommitMenuKind::GroupBy };
+            if open {
+                state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            } else {
+                crate::workbench_app::messages::menu_bar::dismiss_competing_popups(state);
+                state.shell.commit_drawers.active_menu = CommitMenuKind::GroupBy;
+            }
             Ok(())
         }
         CommitE2Msg::ToggleMoreMenu => {
@@ -266,12 +272,14 @@ fn reduce_w6_menu_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<()
             if open {
                 state.shell.commit_drawers.active_menu = CommitMenuKind::None;
             } else {
+                crate::workbench_app::messages::menu_bar::dismiss_competing_popups(state);
                 super::stash_history::refresh_stash_entries(state);
                 state.shell.commit_drawers.active_menu = CommitMenuKind::More;
             }
             Ok(())
         }
         CommitE2Msg::OpenStashListMenu => {
+            crate::workbench_app::messages::menu_bar::dismiss_competing_popups(state);
             super::stash_history::refresh_stash_entries(state);
             state.shell.commit_drawers.active_menu = CommitMenuKind::StashList;
             Ok(())
@@ -293,13 +301,23 @@ fn reduce_w6_menu_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<()
             if let Some(path) = state.paths.try_borrow().ok().and_then(|p| p.get(path_id).map(str::to_owned)) {
                 state.shell.commit_drawers.tree_nav.select_path(&path);
                 let target = CommitMenuKind::Row { path };
-                state.shell.commit_drawers.active_menu = if state.shell.commit_drawers.active_menu == target { CommitMenuKind::None } else { target };
+                if state.shell.commit_drawers.active_menu == target {
+                    state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+                } else {
+                    crate::workbench_app::messages::menu_bar::dismiss_competing_popups(state);
+                    state.shell.commit_drawers.active_menu = target;
+                }
             }
             Ok(())
         }
         CommitE2Msg::OpenStashContextMenu(idx) => {
             let target = CommitMenuKind::StashRow { index: idx as usize };
-            state.shell.commit_drawers.active_menu = if state.shell.commit_drawers.active_menu == target { CommitMenuKind::None } else { target };
+            if state.shell.commit_drawers.active_menu == target {
+                state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            } else {
+                crate::workbench_app::messages::menu_bar::dismiss_competing_popups(state);
+                state.shell.commit_drawers.active_menu = target;
+            }
             Ok(())
         }
         CommitE2Msg::RequestDiscardPath(path_id) => request_discard_path(state, path_id),
@@ -338,6 +356,9 @@ fn try_reduce_multi_repo_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Op
         }
         CommitE2Msg::SwitchAndToggleStageRepo(idx) => {
             Some(super::multi_repo_actions::switch_and_toggle_stage_repo(state, idx as usize))
+        }
+        CommitE2Msg::SwitchAndOpenRowContextMenu(raw) => {
+            Some(super::multi_repo_actions::switch_and_open_row_context_menu(state, raw))
         }
         CommitE2Msg::SwitchGitRepo(idx) | CommitE2Msg::ToggleBranchRepoExpand(idx)
         | CommitE2Msg::ToggleCommitRepoCollapse(idx) | CommitE2Msg::SelectGitLogRepo(idx) => {

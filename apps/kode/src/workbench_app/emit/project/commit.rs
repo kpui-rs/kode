@@ -53,18 +53,19 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.container(node, context.styles.shell.dock.body, |writer| {
         emit_toolbar(writer, context, node.child(1));
         emit_hairline_divider(writer, context, node.child(2));
-        menus::emit_toolbar_menu(writer, context, node.child(3));
         emit_banners(writer, context, node.child(5));
         writer.container(node.child(10), context.styles.shell.dock.body, |writer| {
             tree::emit_tree(writer, context, node.child(10));
         });
-        menus::emit_context_menu(writer, context, node.child(12));
         emit_prompt(writer, context, node.child(15));
         drawers::emit_discard_confirm_if_pending(writer, context, node.child(18));
         drawers::emit_stash_banners_if_pending(writer, context, node.child(25));
         emit_hairline_divider(writer, context, node.child(19));
         let staged_count = staged_commit_count(&context.view.commit_entries);
         composer::emit_composer(writer, context, node.child(20), staged_count);
+        // Emit floating menus last so they paint over the tree and composer without shifting them.
+        menus::emit_toolbar_menu(writer, context, node.child(3));
+        menus::emit_context_menu(writer, context, node.child(12));
     });
 }
 

@@ -57,6 +57,12 @@ pub(crate) fn handle_escape(state: &mut WorkbenchState) -> bool {
         state.shell.diff_options_open = false;
         return true;
     }
+    if state.shell.commit_drawers.active_menu
+        != crate::workbench_app::emit::project::commit::menus::CommitMenuKind::None
+    {
+        crate::workbench_app::messages::menu_bar::dismiss_commit_popups(state);
+        return true;
+    }
     if state.shell.w6.gutter_popup_hunk.take().is_some() {
         return true;
     }

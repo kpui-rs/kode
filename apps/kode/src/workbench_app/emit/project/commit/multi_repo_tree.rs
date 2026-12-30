@@ -189,6 +189,7 @@ fn emit_inactive_repo_file_row(
     let packed = super::multi_repo_actions::pack_repo_path(repo_index, path_id);
     let diff_action = e2.bind(CommitE2Msg::SwitchAndOpenDiff(packed).encode());
     let stage_action = e2.bind(CommitE2Msg::SwitchAndToggleStageFile(packed).encode());
+    let menu_action = e2.bind(CommitE2Msg::SwitchAndOpenRowContextMenu(packed).encode());
     let status_fg = git_style(context, entry_file_status(entry));
     let stage_lbl = tr("git-tree-stage-toggle");
     let (file_icon_src, file_icon_style) = crate::icons::theme::resolve_entry_icon(
@@ -199,6 +200,7 @@ fn emit_inactive_repo_file_row(
     );
     writer.begin_container(row, context.styles.shell.dock.tree_row);
     writer.on_click(diff_action);
+    writer.on_secondary_click(menu_action);
     writer.a11y(SemanticRole::TreeItem, entry.path());
     emit_indent_spacer(writer, context, row.child(4), indent_px);
     emit_checkbox(writer, context, row.child(1), entry.stage_state(), Some(stage_action), &stage_lbl);

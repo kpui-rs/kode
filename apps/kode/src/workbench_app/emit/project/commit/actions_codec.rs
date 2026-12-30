@@ -93,6 +93,7 @@ impl CommitE2Msg {
             Self::ToggleChecksMenu => 81,
             Self::ToggleEnsureFinalNewline => 82,
             Self::RunPreCommitChecksNow => 83,
+            Self::SwitchAndOpenRowContextMenu(raw) => 84 | (raw << 8),
             Self::Noop => 0,
         }
     }
@@ -186,6 +187,7 @@ impl CommitE2Msg {
             81 => Self::ToggleChecksMenu,
             82 => Self::ToggleEnsureFinalNewline,
             83 => Self::RunPreCommitChecksNow,
+            84 => Self::SwitchAndOpenRowContextMenu(arg),
             _ => Self::Noop,
         }
     }

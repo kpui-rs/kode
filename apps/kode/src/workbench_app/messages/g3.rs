@@ -282,7 +282,12 @@ fn reduce_g3_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Resul
             Ok(())
         }),
         G3Command::DiffJumpToSource => super::git_log_lsp::jump_diff_to_source(state),
-        G3Command::DiffToggleOptions => { state.shell.diff_options_open = !state.shell.diff_options_open; Ok(()) }
+        G3Command::DiffToggleOptions => {
+            let next = !state.shell.diff_options_open;
+            if next { super::menu_bar::dismiss_competing_popups(state); }
+            state.shell.diff_options_open = next;
+            Ok(())
+        }
         G3Command::DiffToggleAllFolds => toggle_all_diff_folds(state),
         other => reduce_git_log_command(state, other),
     }
@@ -323,10 +328,13 @@ fn reduce_git_log_command(state: &mut super::WorkbenchState, cmd: G3Command) -> 
         G3Command::GitLogLoadMore => {
             super::reduce::with_controller(state, |c| c.git_log_mut().load_more())
         }
-        G3Command::GitLogToggleTreeCollapse
-        | G3Command::GitLogToggleDetails
-        | G3Command::GitLogToggleFilterBar
-        | G3Command::GitLogToggleOptions => {
+        G3Command::GitLogToggleOptions => {
+            let next = !state.shell.git_options_open;
+            if next { super::menu_bar::dismiss_competing_popups(state); }
+            state.shell.git_options_open = next;
+            Ok(())
+        }
+        G3Command::GitLogToggleTreeCollapse | G3Command::GitLogToggleDetails | G3Command::GitLogToggleFilterBar => {
             toggle_git_log_shell_flag(&mut state.shell, cmd);
             Ok(())
         }
@@ -358,14 +366,10 @@ fn reduce_git_log_command(state: &mut super::WorkbenchState, cmd: G3Command) -> 
             c.git_log_mut().clear_console();
             Ok(())
         }),
-        G3Command::GitLogGraphScrollUp
-        | G3Command::GitLogGraphScrollDown
-        | G3Command::GitLogGraphPageUp
-        | G3Command::GitLogGraphPageDown
-        | G3Command::GitLogDetailsScrollUp
-        | G3Command::GitLogDetailsScrollDown
-        | G3Command::GitLogDetailsTabDetails
-        | G3Command::GitLogDetailsTabFiles => reduce_git_log_view_command(state, cmd),
+        G3Command::GitLogGraphScrollUp | G3Command::GitLogGraphScrollDown
+        | G3Command::GitLogGraphPageUp | G3Command::GitLogGraphPageDown
+        | G3Command::GitLogDetailsScrollUp | G3Command::GitLogDetailsScrollDown
+        | G3Command::GitLogDetailsTabDetails | G3Command::GitLogDetailsTabFiles => reduce_git_log_view_command(state, cmd),
         _ => Ok(()),
     }
 }
@@ -400,7 +404,6 @@ fn toggle_git_log_shell_flag(shell: &mut super::ShellState, cmd: G3Command) {
         G3Command::GitLogToggleTreeCollapse => shell.git_tree_collapsed = !shell.git_tree_collapsed,
         G3Command::GitLogToggleDetails => shell.git_details_collapsed = !shell.git_details_collapsed,
         G3Command::GitLogToggleFilterBar => shell.git_filter_bar_open = !shell.git_filter_bar_open,
-        G3Command::GitLogToggleOptions => shell.git_options_open = !shell.git_options_open,
         _ => {}
     }
 }
@@ -482,6 +485,7 @@ fn reduce_git_log_branch_payload(
             Ok(())
         })?;
         if let Some((target_oid, short_oid)) = requested {
+            super::menu_bar::dismiss_competing_popups(state);
             state.shell.open_popup = Some(crate::workbench_app::shell_state::PopupKind::Branch);
             state.shell.new_branch_open = true;
             state.shell.new_branch_error = None;
