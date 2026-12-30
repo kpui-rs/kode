@@ -414,10 +414,10 @@ impl PluginService {
             .clone()
             .filter(|id| descriptors.iter().any(|d| d.manifest.id.as_str() == id))
             .or_else(|| {
+                // Keep initial selection on the first descriptor (matching the previous
+                // non-empty default snapshot) instead of jumping the viewport down to user plugins.
                 descriptors
-                    .iter()
-                    .find(|d| !d.source.is_builtin())
-                    .or_else(|| descriptors.first())
+                    .first()
                     .map(|d| d.manifest.id.as_str().to_owned())
             });
         self.snapshot = Arc::new(PluginServiceSnapshot {
