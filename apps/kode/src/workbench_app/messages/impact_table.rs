@@ -153,6 +153,11 @@ pub(super) fn static_message_mask(
         | M::GitLogToggleDir(_) => after.visible_dock_for(PanelId::Git),
         M::ProblemsCurrent | M::ProblemsProject => after.visible_dock_for(PanelId::Problems),
         M::DiffToggleFold(_) | M::DiffJumpToHunk(_) => RegionMask::EDITOR,
+        M::DiffRevertHunk(_) => RegionMask::EDITOR
+            .union(RegionMask::TOPBAR)
+            .union(RegionMask::LEFT)
+            .union(after.visible_dock_for(PanelId::Commit))
+            .union(after.visible_dock_for(PanelId::Git)),
         M::TogglePopup(_)
         | M::CloseOverlays
         | M::DismissNotice

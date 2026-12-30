@@ -12,8 +12,8 @@ use kpui::prelude::{NodeKey, SlotWriter};
 use super::super::common::{RenderContext, g3_action};
 use super::overview_marks;
 use super::panes::{
-    EMPTY_SLICE, PaneEmit, active_hunk_first_row, cell_text, emit_sbs_visual_row, row_hunk_band,
-    row_intraline_highlights, split_row_panes, wrapped_row_key,
+    EMPTY_SLICE, PaneEmit, active_hunk_first_row, cell_text, emit_sbs_visual_row, hunk_first_rows,
+    row_hunk_band, row_intraline_highlights, split_row_panes, wrapped_row_key,
 };
 use super::ribbons::HunkGutterActions;
 #[path = "rows_top_bottom.rs"]
@@ -125,6 +125,7 @@ fn emit_side_by_side(
         rows_wrap::sbs_visual_span(r, stream.word_wrap, MAX_SIDE_BY_SIDE_CHARS)
     });
     let active_row = active_hunk_first_row(&diff.rows, diff.active_hunk);
+    let hunk_starts = hunk_first_rows(&diff.rows);
     let mut emitted = 0_usize;
     for (row_idx, seg_skip) in window {
         if emitted >= stream.limit {
@@ -134,9 +135,11 @@ fn emit_side_by_side(
         let base_id = row.id().raw();
         let band = row_hunk_band(&diff.rows, moved, row_idx);
         let is_active_hunk_row = active_row == Some(row_idx);
+        let hunk_start = hunk_starts.get(&row_idx).copied();
         let gutter = SbsRowGutterMeta {
             band,
             is_active_hunk_row,
+            hunk_start,
             left_moved: moved.is_removed_moved(row_idx),
             right_moved: moved.is_added_moved(row_idx),
         };
@@ -198,6 +201,7 @@ fn sbs_select_lines(diff: &DiffViewData, content: &DiffRow) -> (Option<kode_git:
 struct SbsRowGutterMeta {
     band: Option<(kode_git::ConnectorKind, usize, usize)>,
     is_active_hunk_row: bool,
+    hunk_start: Option<(kode_git::HunkId, usize)>,
     left_moved: bool,
     right_moved: bool,
 }
@@ -222,6 +226,7 @@ fn emit_sbs_content_row(
     let SbsRowGutterMeta {
         band,
         is_active_hunk_row,
+        hunk_start,
         left_moved,
         right_moved,
     } = gutter;
@@ -232,14 +237,27 @@ fn emit_sbs_content_row(
     let (left_sel, right_sel) = sbs_select_lines(diff, content);
     let l_on = left_sel.is_some_and(|l| diff.selected_lines.contains(&l));
     let r_on = right_sel.is_some_and(|l| diff.selected_lines.contains(&l));
-    // Inside the 108px center gutter, `>>` (revert at x=39.5) and `[ ]` (stage at x=90) sit well apart.
-    let actions = if is_active_hunk_row {
-        HunkGutterActions {
-            revert_right: diff.allows_revert.then(|| g3_action(context, G3Command::DiffRevertActiveHunk)),
-            stage_left: diff.allows_stage.then(|| g3_action(context, G3Command::DiffStageActiveHunk)),
-        }
+    // Inside the 108px center gutter, `>>` (revert at x=39.5) sits on every changed hunk's first
+    // row in editable diffs; `[ ]` (stage at x=90) remains on the active hunk row.
+    let can_revert_gutter = diff.allows_revert && !diff.is_commit_diff;
+    let (revert_right, revert_hunk_ordinal, revert_is_unstage) = match hunk_start {
+        Some((hunk_id, ordinal)) if can_revert_gutter => (
+            Some(context.routes.diff_revert_hunk.bind(hunk_id.raw())),
+            ordinal,
+            !diff.allows_stage,
+        ),
+        _ => (None, 0, false),
+    };
+    let stage_left = if is_active_hunk_row && diff.allows_stage {
+        Some(g3_action(context, G3Command::DiffStageActiveHunk))
     } else {
-        HunkGutterActions::default()
+        None
+    };
+    let actions = HunkGutterActions {
+        revert_right,
+        revert_hunk_ordinal,
+        revert_is_unstage,
+        stage_left,
     };
     if !stream.word_wrap {
         let (ld, ls) = format_clipped_display(cell_text(left), stream.scroll_col, MAX_SIDE_BY_SIDE_CHARS);

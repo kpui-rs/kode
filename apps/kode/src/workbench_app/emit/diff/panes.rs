@@ -357,6 +357,33 @@ pub(super) fn row_hunk_band(
     Some((kind, row_idx - start, end - start))
 }
 
+/// Maps each visible hunk's first changed row index to `(HunkId, 1-based ordinal)`.
+///
+/// Mirrors `kode_git::DiffDocument::hunk_row_positions` so every changed hunk displays a
+/// clickable center-gutter `>>` revert button targeting its exact `HunkId`.
+pub(super) fn hunk_first_rows(
+    rows: &[kode_git::DiffViewRow],
+) -> std::collections::BTreeMap<usize, (kode_git::HunkId, usize)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut map = std::collections::BTreeMap::new();
+    let mut ordinal = 1_usize;
+    for (row_idx, row) in rows.iter().enumerate() {
+        if let kode_git::DiffViewRow::Content {
+            hunk_id: Some(id),
+            whitespace_ignored: false,
+            row: content,
+            ..
+        } = row
+            && !matches!(content, DiffRow::Equal(_))
+            && seen.insert(*id)
+        {
+            map.insert(row_idx, (*id, ordinal));
+            ordinal += 1;
+        }
+    }
+    map
+}
+
 /// Returns the first visible row index owned by `active_hunk` (`0`-based among visible hunks).
 ///
 /// Matches `kode_git::DiffDocument::hunk_row_positions` so gutter `>>`/`<<` buttons target only

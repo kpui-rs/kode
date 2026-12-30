@@ -284,9 +284,13 @@ pub(super) fn emit_dual_ln_center_gutter(
     );
 
     if let Some(revert) = item.actions.revert_right {
-        let arrow_color = kpui::kit::with_alpha(colors.text_body, 0.92);
+        let arrow_color = hunk_arrow_color(colors);
         let arrow_x = ARROW_SLOT_X_PX + (DIFF_CENTER_BEZIER_WIDTH_PX - HUNK_ARROW_BTN_W_PX) * 0.5;
         let arrow_y = ((item.row_height_px - HUNK_ARROW_BTN_H_PX) * 0.5).max(0.0);
+        let a11y_label = format_hunk_revert_label(
+            item.actions.revert_hunk_ordinal,
+            item.actions.revert_is_unstage,
+        );
         emit_hunk_arrow_btn(
             writer,
             node.child(2),
@@ -295,7 +299,7 @@ pub(super) fn emit_dual_ln_center_gutter(
             true,
             arrow_color,
             revert,
-            &tr("git-diff-revert-hunk"),
+            &a11y_label,
         );
     }
 
@@ -401,6 +405,79 @@ pub(super) fn detect_line_endings(rows: &[DiffViewRow]) -> (&'static str, &'stat
         if left_crlf { "CRLF" } else { "LF" },
         if right_crlf { "CRLF" } else { "LF" },
     )
+}
+
+/// Returns the high-contrast foreground color used for center-gutter `>>` hunk-revert chevrons.
+#[must_use]
+pub(super) const fn hunk_arrow_color(colors: ThemeColors) -> Color {
+    colors.text_body
+}
+
+/// Formats the localized accessible name for a center-gutter `>>` hunk-revert/unstage button.
+pub(super) fn format_hunk_revert_label(ordinal: usize, is_unstage: bool) -> String {
+    if ordinal > 0 {
+        let key = if is_unstage {
+            "git-diff-unstage-hunk-n"
+        } else {
+            "git-diff-revert-hunk-n"
+        };
+        crate::workbench_app::i18n::tr_args(
+            key,
+            &[("index", kode_core::i18n::ArgValue::Int(ordinal as i64))],
+        )
+    } else if is_unstage {
+        tr("git-diff-unstage-hunk")
+    } else {
+        tr("git-diff-revert-hunk")
+    }
+}
+
+/// Resolves hovered center-gutter `>>` hunk-revert button bounds into a localized tooltip.
+pub(crate) fn hit_test_diff_hunk_tooltip(
+    state: &crate::workbench_app::messages::WorkbenchState,
+    ctx: &kpui::prelude::EventCtx<'_>,
+    pos: Point<Px>,
+) -> Option<(
+    crate::workbench_app::emit::overlays::tooltip::TooltipTargetId,
+    kpui::types::Rect<Px>,
+    Option<String>,
+)> {
+    use kode_git::DiffViewLayout;
+    use kpui::prelude::LocalNodeKey;
+    use crate::workbench_app::emit::overlays::tooltip::TooltipTargetId;
+
+    let controller = state.controller.try_borrow().ok()?;
+    let diff = controller.git_log().diff_projection()?;
+    if diff.layout != DiffViewLayout::SideBySide || !diff.allows_revert || diff.is_commit_diff {
+        return None;
+    }
+    let body = NodeKey::from_str("kode/diff/root").child(4).child(20);
+    let label_key = if diff.allows_stage {
+        "git-diff-revert-hunk"
+    } else {
+        "git-diff-unstage-hunk"
+    };
+    for (row_idx, (hunk_id, _ordinal)) in super::panes::hunk_first_rows(&diff.rows) {
+        let Some(row) = diff.rows.get(row_idx) else {
+            continue;
+        };
+        let btn_key = body.child(row.id().raw()).child(2).child(2);
+        let Some(rect) = ctx.node_bounds(LocalNodeKey::semantic(btn_key)) else {
+            continue;
+        };
+        if pos.x.0 >= rect.origin.x.0
+            && pos.x.0 < rect.origin.x.0 + rect.size.width.0
+            && pos.y.0 >= rect.origin.y.0
+            && pos.y.0 < rect.origin.y.0 + rect.size.height.0
+        {
+            return Some((
+                TooltipTargetId::DiffRevertHunkArrow(hunk_id.raw()),
+                rect,
+                Some(tr(label_key)),
+            ));
+        }
+    }
+    None
 }
 
 /// Returns the subtle hairline color used inside the `24px` sub-header spacer.

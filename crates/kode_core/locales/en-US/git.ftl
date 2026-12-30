@@ -390,6 +390,8 @@ git-diff-mode-worktree = Worktree
 git-diff-mode-index = Staged
 git-diff-stage-hunk = Stage Hunk
 git-diff-revert-hunk = Revert Hunk
+git-diff-revert-hunk-n = Revert Hunk #{ $index }
+git-diff-unstage-hunk-n = Unstage Hunk #{ $index }
 git-diff-word-wrap = Wrap
 
 git-err-empty-path = File path cannot be empty

@@ -116,9 +116,15 @@ fn hit_test_tooltip_target_ctx(
         .controller
         .try_borrow()
         .is_ok_and(|c| c.is_diff_toolbar_active())
-        && let Some((target, rect)) = hit_test_diff_toolbar_ctx(ctx, pos)
     {
-        return Some((target, rect, None));
+        if let Some((target, rect)) = hit_test_diff_toolbar_ctx(ctx, pos) {
+            return Some((target, rect, None));
+        }
+        if let Some(hit) =
+            crate::workbench_app::emit::diff::hit_test_diff_hunk_tooltip(state, ctx, pos)
+        {
+            return Some(hit);
+        }
     }
     if let Some(hit) =
         crate::workbench_app::emit::editor::blame_gutter::hit_test_blame_tooltip(state, ctx, pos)
