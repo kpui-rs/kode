@@ -1,9 +1,6 @@
 // @author kongweiguang
 
-#![allow(
-    unreachable_pub,
-    reason = "WP-27 wires these app-private adapters into the window"
-)]
+#![allow(unreachable_pub, reason = "WP-27 wires these app-private adapters into the window")]
 
 //! Generation-aware global search panel controller and bounded result state.
 
@@ -157,6 +154,13 @@ impl std::fmt::Display for SearchPanelError {
     }
 }
 
+impl SearchPanelError {
+    /// Returns whether this error represents invalid regex syntax during live typing.
+    #[must_use]
+    pub(crate) const fn is_invalid_pattern(&self) -> bool {
+        matches!(self, Self::Search(SearchError::InvalidPattern { .. }))
+    }
+}
 impl std::error::Error for SearchPanelError {}
 
 /// Bridges search generations to a pollable, hard-bounded panel view model.
@@ -409,35 +413,15 @@ impl SearchPanelController {
         self.replace_enabled
     }
 
-    /// Returns the accepted hit snapshot to the interactive search panel view.
-    #[allow(
-        dead_code,
-        reason = "The native workbench host renders accepted search hits from this snapshot."
-    )]
+    #[allow(dead_code, reason = "The native workbench host renders accepted search hits from this snapshot.")]
     #[must_use]
-    pub fn hits(&self) -> &[SearchHit] {
-        &self.hits
-    }
-
-    /// Returns cumulative result metadata for the interactive search panel view.
-    #[allow(
-        dead_code,
-        reason = "The native workbench host displays bounded search completion metadata."
-    )]
+    pub fn hits(&self) -> &[SearchHit] { &self.hits }
+    #[allow(dead_code, reason = "The native workbench host displays bounded search completion metadata.")]
     #[must_use]
-    pub const fn metadata(&self) -> SearchPanelMetadata {
-        self.metadata
-    }
-
-    /// Returns the panel lifecycle state for the interactive workbench host.
-    #[allow(
-        dead_code,
-        reason = "The native workbench host renders open, searching, and completed panel states."
-    )]
+    pub const fn metadata(&self) -> SearchPanelMetadata { self.metadata }
+    #[allow(dead_code, reason = "The native workbench host renders open, searching, and completed panel states.")]
     #[must_use]
-    pub const fn state(&self) -> SearchPanelState {
-        self.state
-    }
+    pub const fn state(&self) -> SearchPanelState { self.state }
 
     /// Returns the active generation, if the panel has started a query.
     #[cfg(test)]

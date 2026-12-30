@@ -46,7 +46,8 @@ pub(crate) fn emit_history_row(
 /// Maps severity to a crisp icon used by Toast cards and history rows.
 pub(crate) const fn severity_icon(severity: ToastSeverity) -> KodeIcon {
     match severity {
-        ToastSeverity::Info | ToastSeverity::Success => KodeIcon::Info,
+        ToastSeverity::Info => KodeIcon::Info,
+        ToastSeverity::Success => KodeIcon::Check,
         ToastSeverity::Warning => KodeIcon::WarningTriangle,
         ToastSeverity::Error => KodeIcon::ErrorCircle,
     }

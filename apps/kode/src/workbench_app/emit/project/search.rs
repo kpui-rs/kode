@@ -112,7 +112,7 @@ pub(crate) fn emit_with_state(
         if context.shell.search_regex
             && let Some(error) = state.view_state.modal.regex_error.as_deref()
         {
-            writer.text_styled(node.child(59), context.styles.text.error, error);
+            writer.text_styled(node.child(59), context.styles.text.warn, error);
         }
         if let Some(hint) = scope_hint.as_deref() {
             writer.text_styled(node.child(57), context.styles.text.warn, hint);

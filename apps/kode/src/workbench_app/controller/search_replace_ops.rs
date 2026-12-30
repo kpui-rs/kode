@@ -6,9 +6,7 @@
 use kode_core::search::ReplaceReloadAction;
 
 use super::KodeWorkbench;
-use super::super::search_replace::{
-    ReplacementTemplate, find_buffer_match_spans, hit_byte_span,
-};
+use super::super::search_replace::{ReplacementTemplate, find_buffer_match_spans, hit_byte_span};
 
 impl KodeWorkbench {
     /// Executes verified global replace using a literal replacement string.
@@ -332,7 +330,21 @@ impl KodeWorkbench {
         }
     }
 
-    /// Returns authoritative `(regex_error, results_stale, replace_enabled)` from the search controller.
+    /// Starts a live search, returning `Ok(false)` on invalid regex syntax kept inline.
+    pub(crate) fn start_live_search(&mut self, query: kode_core::search::SearchQuery) -> Result<bool, String> {
+        if query.pattern.trim().is_empty() {
+            return self.search.close_panel().map(|()| true).map_err(|e| format!("workspace search could not close: {e}"));
+        }
+        let extra = if self.multi_root_folders().len() >= 2 { self.search_multi_root_sync(&query.pattern, query.case_sensitive, 1) } else { Vec::new() };
+        self.sync_dirty_search_overlay();
+        match self.search.update_query(query) {
+            Ok(_) => { self.search.append_extra_hits(extra); Ok(true) }
+            Err(error) if error.is_invalid_pattern() => Ok(false),
+            Err(error) => Err(format!("workspace search could not start: {error}")),
+        }
+    }
+
+    /// Authoritative `(regex_error, results_stale, replace_enabled)` from the search controller.
     #[must_use]
     pub(crate) fn search_validation_state(&self) -> (Option<&str>, bool, bool) {
         (

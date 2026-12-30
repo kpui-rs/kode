@@ -29,8 +29,20 @@ search-doc-changed = Document changed; search again before replacing
 search-run-find-first = Run search before replacing all
 search-replaced-count = Replaced { $count } occurrences
 search-replaced-count-undo = Replaced { $count } occurrences (single undo)
-search-summary-clean = Replaced { $files } files ({ $hits } matches)
-search-summary-issues = Replaced { $files } files ({ $hits }) · Skipped { $skipped } · Failed { $failed }
+search-summary-clean = Replaced { $files ->
+    [one] { $files } file
+   *[other] { $files } files
+} ({ $hits ->
+    [one] { $hits } match
+   *[other] { $hits } matches
+})
+search-summary-issues = Replaced { $files ->
+    [one] { $files } file
+   *[other] { $files } files
+} ({ $hits ->
+    [one] { $hits } match
+   *[other] { $hits } matches
+}) · Skipped { $skipped } · Failed { $failed }
 
 # WP-AST-I18N-2: Search lifecycle and error strings
 search-status-ready = Ready

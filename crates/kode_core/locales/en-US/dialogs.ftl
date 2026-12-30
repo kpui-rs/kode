@@ -25,7 +25,13 @@ dialog-replace-one-done = Replaced 1 match: { $path }
 dialog-replace-dirty-conflict = File has unsaved changes; added to conflict queue: { $path }
 dialog-replace-external-skipped = File modified externally; skipped replace: { $path }
 dialog-replace-failed = Replace failed for { $path }: { $reason }
-dialog-replace-all-summary = Replaced { $files } files / { $hits } matches (reloaded { $reloaded }, conflicts { $conflicts }, skipped { $skipped }, failed { $failed })
+dialog-replace-all-summary = Replaced { $files ->
+    [one] { $files } file
+   *[other] { $files } files
+} / { $hits ->
+    [one] { $hits } match
+   *[other] { $hits } matches
+} (reloaded { $reloaded }, conflicts { $conflicts }, skipped { $skipped }, failed { $failed })
 dialog-lsp-completion-suppressed = Completion suppressed (IME composing or document changed)
 dialog-lsp-edit-stale = Document changed; discarded stale completion edit
 dialog-lsp-edit-range = Invalid completion edit range

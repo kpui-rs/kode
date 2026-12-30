@@ -8,7 +8,24 @@ use kode_core::i18n::ArgValue;
 
 use super::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::services::notifications::ToastSeverity;
 use crate::workbench_app::shell_state::ActiveInput;
+
+/// Records both legacy `shell.notice` and a structured Toast with explicit severity without duplicates.
+fn set_typed_notice(
+    state: &mut WorkbenchState,
+    severity: ToastSeverity,
+    text: String,
+    source: &'static str,
+) {
+    state.shell.notifications.push_bridged_notice(
+        severity,
+        &text,
+        source,
+        super::feedback::current_epoch_ms(),
+    );
+    state.shell.notice = Some(text);
+}
 
 /// Handles Explorer rename/trash/clipboard and Search/Replace commands.
 pub(super) fn try_reduce_w8_ops(
@@ -109,7 +126,7 @@ fn try_reduce_search_ops(
             let query = state.shell.search_query.clone();
             match state.controller.try_borrow_mut().map_err(|_| "controller busy".to_string()).and_then(|mut c| c.open_search_results_in_editor_tab(&query)) {
                 Ok(()) => { state.shell.w6.find_in_files_open = false; state.shell.active_input = ActiveInput::Editor; }
-                Err(err) => state.shell.notice = Some(err),
+                Err(err) => set_typed_notice(state, ToastSeverity::Error, err, "Search"),
             }
             Ok(None)
         }
@@ -172,22 +189,28 @@ pub(crate) fn confirm_explorer_trash(state: &mut WorkbenchState) -> Result<(), S
     };
     match outcome {
         ExplorerBatchTrashOutcome::Trashed(paths) => {
-            state.shell.notice = match paths.as_slice() {
+            let notice = match paths.as_slice() {
                 [only] => Some(tr_args("dialog-explorer-trashed", &[("path", ArgValue::Str(only))])),
                 many if !many.is_empty() => Some(tr_args("explorer-trashed-batch", &[("count", ArgValue::Int(many.len() as i64))])),
                 _ => None,
             };
+            if let Some(text) = notice {
+                set_typed_notice(state, ToastSeverity::Success, text, "Explorer");
+            } else {
+                state.shell.notice = None;
+            }
             Ok(())
         }
         ExplorerBatchTrashOutcome::Unavailable { path, is_dir, remaining, .. } => {
             state.shell.statusbar_picker.permanent_delete_confirm = Some(PermanentDeleteConfirmState {
                 path, is_dir, expected_gen, focused_cancel: true,
             });
-            state.shell.notice = Some(if remaining > 0 {
+            let text = if remaining > 0 {
                 format!("Recycle Bin unavailable; confirm permanent delete or cancel ({remaining} remaining skipped)")
             } else {
                 "Recycle Bin is unavailable on this volume; confirm permanent delete or cancel".to_string()
-            });
+            };
+            set_typed_notice(state, ToastSeverity::Warning, text, "Explorer");
             Ok(())
         }
         ExplorerBatchTrashOutcome::Failed { error, .. } => Err(error),
@@ -205,14 +228,18 @@ fn prepare_global_replace(state: &mut WorkbenchState) -> Result<(), String> {
     let file_count = snapshots.len();
     let match_count: usize = snapshots.iter().map(|s| s.matches.len()).sum();
     if file_count == 0 {
-        state.shell.notice = Some(if issues.is_empty() {
-            tr("dialog-replace-no-matches")
+        let (severity, text) = if issues.is_empty() {
+            (ToastSeverity::Info, tr("dialog-replace-no-matches"))
         } else {
-            tr_args(
-                "dialog-replace-prepare-skipped",
-                &[("count", ArgValue::Int(issues.len() as i64))],
+            (
+                ToastSeverity::Warning,
+                tr_args(
+                    "dialog-replace-prepare-skipped",
+                    &[("count", ArgValue::Int(issues.len() as i64))],
+                ),
             )
-        });
+        };
+        set_typed_notice(state, severity, text, "Search");
         return Ok(());
     }
     let template = active_replacement_template(state);
@@ -309,36 +336,24 @@ fn replace_single_search_hit(state: &mut WorkbenchState, loc_id: u64) -> Result<
     };
     match &action {
         kode_core::search::ReplaceReloadAction::ReloadedClean(path) => {
-            state
-                .shell
-                .w6
-                .search_view
-                .dismiss_hit(path, target.line, target.col);
-            state.shell.notice = Some(tr_args(
-                "dialog-replace-one-done",
-                &[("path", ArgValue::Str(path))],
-            ));
+            state.shell.w6.search_view.dismiss_hit(path, target.line, target.col);
+            let msg = tr_args("dialog-replace-one-done", &[("path", ArgValue::Str(path))]);
+            set_typed_notice(state, ToastSeverity::Success, msg, "Search");
         }
         kode_core::search::ReplaceReloadAction::ConflictDirtyBuffer { path, .. } => {
-            state.shell.notice = Some(tr_args(
-                "dialog-replace-dirty-conflict",
-                &[("path", ArgValue::Str(path))],
-            ));
+            let msg = tr_args("dialog-replace-dirty-conflict", &[("path", ArgValue::Str(path))]);
+            set_typed_notice(state, ToastSeverity::Warning, msg, "Search");
         }
         kode_core::search::ReplaceReloadAction::SkippedExternalModified(path) => {
-            state.shell.notice = Some(tr_args(
-                "dialog-replace-external-skipped",
-                &[("path", ArgValue::Str(path))],
-            ));
+            let msg = tr_args("dialog-replace-external-skipped", &[("path", ArgValue::Str(path))]);
+            set_typed_notice(state, ToastSeverity::Warning, msg, "Search");
         }
         kode_core::search::ReplaceReloadAction::Failed { path, reason } => {
-            state.shell.notice = Some(tr_args(
+            let msg = tr_args(
                 "dialog-replace-failed",
-                &[
-                    ("path", ArgValue::Str(path)),
-                    ("reason", ArgValue::Str(reason)),
-                ],
-            ));
+                &[("path", ArgValue::Str(path)), ("reason", ArgValue::Str(reason))],
+            );
+            set_typed_notice(state, ToastSeverity::Error, msg, "Search");
         }
     }
     state.shell.w6.search_view.record_reload_actions(vec![action]);
@@ -390,20 +405,38 @@ fn execute_confirmed_global_replace(state: &mut WorkbenchState) -> Result<(), St
             )
         })
         .count();
-    let summary = tr_args(
-        "dialog-replace-all-summary",
-        &[
-            ("files", ArgValue::Int(report.replaced_files.saturating_add(untitled_stats.0) as i64)),
-            ("hits", ArgValue::Int(report.replaced_matches.saturating_add(untitled_stats.1) as i64)),
-            ("reloaded", ArgValue::Int(reloaded as i64)),
-            ("conflicts", ArgValue::Int(conflicts as i64)),
-            ("skipped", ArgValue::Int(report.skipped.len() as i64)),
-            ("failed", ArgValue::Int(report.failed.len() as i64)),
-        ],
-    );
+    let files = report.replaced_files.saturating_add(untitled_stats.0);
+    let hits = report.replaced_matches.saturating_add(untitled_stats.1);
+    let (severity, summary) = if report.failed.is_empty() && conflicts == 0 && report.skipped.is_empty() {
+        (
+            ToastSeverity::Success,
+            tr_args(
+                "search-summary-clean",
+                &[("files", ArgValue::Int(files as i64)), ("hits", ArgValue::Int(hits as i64))],
+            ),
+        )
+    } else {
+        let severity = if !report.failed.is_empty() {
+            ToastSeverity::Error
+        } else {
+            ToastSeverity::Warning
+        };
+        let text = tr_args(
+            "dialog-replace-all-summary",
+            &[
+                ("files", ArgValue::Int(files as i64)),
+                ("hits", ArgValue::Int(hits as i64)),
+                ("reloaded", ArgValue::Int(reloaded as i64)),
+                ("conflicts", ArgValue::Int(conflicts as i64)),
+                ("skipped", ArgValue::Int(report.skipped.len() as i64)),
+                ("failed", ArgValue::Int(report.failed.len() as i64)),
+            ],
+        );
+        (severity, text)
+    };
     state.shell.w6.search_view.record_reload_actions(actions);
     state.shell.w6.search_view.replace.record_report(report);
-    state.shell.notice = Some(summary);
+    set_typed_notice(state, severity, summary, "Search");
     Ok(())
 }
 

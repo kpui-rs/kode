@@ -251,15 +251,15 @@ impl SearchModalState {
         }
     }
 
-    /// Cycles focus across visible modal fields (`Tab` / `Shift+Tab`).
+    /// Cycles focus across visible modal fields (`Tab` / `Shift+Tab`) in top-to-bottom visual order.
     pub(crate) fn cycle_field(&mut self, replace_mode: bool, direction: MatchDirection) {
         let mut fields = vec![SearchModalField::Query];
+        if replace_mode {
+            fields.push(SearchModalField::Replace);
+        }
         if self.show_filters {
             fields.push(SearchModalField::Include);
             fields.push(SearchModalField::Exclude);
-        }
-        if replace_mode {
-            fields.push(SearchModalField::Replace);
         }
         let idx = fields
             .iter()

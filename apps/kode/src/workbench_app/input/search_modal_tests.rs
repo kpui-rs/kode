@@ -209,3 +209,169 @@ fn search_query_history_dedupes_preserves_draft_and_cycles_in_dock() {
     assert_eq!(state.shell.search_query, "draft_q");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[derive(Debug)]
+struct ModalTestHost {
+    window_id: WindowId,
+    viewport: kpui::prelude::Size<kpui::prelude::Px>,
+    platform: kpui::platform::MockPlatformHost,
+}
+
+impl kpui::host::RuntimeHost for ModalTestHost {
+    fn window_id(&self) -> Option<WindowId> {
+        Some(self.window_id)
+    }
+    fn viewport(&self) -> kpui::prelude::Size<kpui::prelude::Px> {
+        self.viewport
+    }
+    fn scale_factor(&self) -> kpui::prelude::ScaleFactor {
+        kpui::prelude::ScaleFactor::STANDARD_1X
+    }
+    fn platform_host(&mut self) -> Option<&mut dyn kpui::platform::PlatformHost> {
+        Some(&mut self.platform)
+    }
+    fn capabilities(&self) -> kpui::host::HostCapabilities {
+        kpui::host::HostCapabilities {
+            platform_events: true,
+            text_shaping: false,
+            frame_presentation: false,
+        }
+    }
+}
+
+impl crate::fixture::host::HitTestHostExt for ModalTestHost {}
+
+fn create_modal_test_session(
+    dir: &std::path::Path,
+) -> (
+    WindowId,
+    kpui::platform::MockPlatformHost,
+    crate::fixture::WorkbenchSession<ModalTestHost>,
+) {
+    use kpui::platform::{MockPlatformHost, PlatformHost, WindowConfig};
+    use kpui::prelude::{Px, Size};
+    let viewport = Size::new(Px(1280.0), Px(820.0));
+    let mut platform = MockPlatformHost::new();
+    let window = platform
+        .create_window(WindowConfig::new("modal-test", viewport))
+        .unwrap();
+    let host = ModalTestHost {
+        window_id: window,
+        viewport,
+        platform: platform.clone(),
+    };
+    let session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        host,
+        dir,
+        window,
+    )
+    .unwrap();
+    (window, platform, session)
+}
+
+#[test]
+fn typing_incomplete_regex_shows_inline_error_with_zero_toasts_and_clears_when_valid() {
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("kode-w26b-rx-{}-{nonce}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("regex_target.rs"), "pub fn alpha_old() {}\n").unwrap();
+
+    let controller = Rc::new(RefCell::new(KodeWorkbench::new(&dir).unwrap()));
+    let mut state = WorkbenchState::new(controller, WindowId::INVALID);
+    state.shell.w6.find_in_files_open = true;
+    state.shell.w6.find_in_files_replace = true;
+    state.shell.search_regex = true;
+    state.shell.w6.search_view.modal.focused_field = SearchModalField::Query;
+
+    // Type an incomplete regex `(\w+` -> inline error, zero global notice/toasts.
+    handle_platform_input(
+        &mut state,
+        &PlatformEvent::TextInput { window: WindowId::INVALID, text: r"(\w+".to_owned(), from_ime: false },
+    );
+    assert!(state.shell.w6.search_view.modal.regex_error.is_some());
+    assert!(state.shell.notice.is_none());
+    assert!(state.shell.notifications.visible_toasts().0.is_empty());
+
+    // Complete the regex to `(\w+)_old` -> inline error clears cleanly, still zero toasts.
+    handle_platform_input(
+        &mut state,
+        &PlatformEvent::TextInput { window: WindowId::INVALID, text: ")_old".to_owned(), from_ime: false },
+    );
+    assert_eq!(state.shell.search_query, r"(\w+)_old");
+    assert!(state.shell.w6.search_view.modal.regex_error.is_none());
+    assert!(state.shell.notice.is_none());
+    assert!(state.shell.notifications.visible_toasts().0.is_empty());
+
+    // Toggling regex mode on an incomplete pattern via the real reducer emits zero toasts.
+    let (window, platform, mut session) = create_modal_test_session(&dir);
+    platform.push_event(PlatformEvent::KeyInput { window, virtual_key: 0x46, pressed: true, modifiers: 0x0003 });
+    platform.push_event(PlatformEvent::TextInput { window, text: r"(\w+".to_owned(), from_ime: false });
+    platform.push_event(PlatformEvent::CloseRequested { window });
+    session.runtime.run_until_close().unwrap();
+    session.dispatch_message(WorkbenchMsg::ToggleSearchRegex).unwrap();
+    let st = session.runtime.state().unwrap();
+    assert!(st.0.shell.w6.search_view.modal.regex_error.is_some());
+    assert!(st.0.shell.notice.is_none());
+    assert!(st.0.shell.notifications.visible_toasts().0.is_empty());
+    let _ = st;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn replace_modal_tab_order_and_emitted_rows_place_replace_above_filters() {
+    use crate::workbench_app::emit::common::key;
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("kode-w26b-order-{}-{nonce}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.rs"), "pub fn alpha_old() {}\n").unwrap();
+
+    let (window, platform, mut session) = create_modal_test_session(&dir);
+    let mut state = WorkbenchState::new(Rc::clone(&session.controller), window);
+    state.shell.w6.find_in_files_open = true;
+    state.shell.w6.find_in_files_replace = true;
+    state.shell.w6.search_view.modal.show_filters = true;
+    state.shell.w6.search_view.modal.focused_field = SearchModalField::Query;
+
+    // Forward Tab order in Replace mode: Query -> Replace -> Include -> Exclude -> Query.
+    let expected = [
+        (SearchModalField::Replace, ActiveInput::SearchReplace),
+        (SearchModalField::Include, ActiveInput::SearchInclude),
+        (SearchModalField::Exclude, ActiveInput::SearchExclude),
+        (SearchModalField::Query, ActiveInput::Search),
+    ];
+    for (field, input) in expected {
+        super::handle_find_in_files_modal_key(&mut state, 0x09, 0);
+        assert_eq!(state.shell.w6.search_view.modal.focused_field, field);
+        assert_eq!(state.shell.active_input, input);
+    }
+    super::handle_find_in_files_modal_key(&mut state, 0x09, 1);
+    assert_eq!(state.shell.w6.search_view.modal.focused_field, SearchModalField::Exclude);
+
+    // Emit the overlay in Replace mode via Ctrl+Shift+H and assert Replace (80) precedes Filters (70).
+    platform.push_event(PlatformEvent::KeyInput { window, virtual_key: 0x48, pressed: true, modifiers: 0x0003 });
+    platform.push_event(PlatformEvent::CloseRequested { window });
+    session.runtime.run_until_close().unwrap();
+    session.runtime.rebuild_frame().unwrap();
+    let root_key = key("kode/overlay/find_in_files");
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or(&[]);
+    let find_pos = slots.iter().position(|s| s.key == root_key.child(5)).expect("find bar");
+    let replace_pos = slots.iter().position(|s| s.key == root_key.child(80)).expect("replace bar");
+    let filters_pos = slots.iter().position(|s| s.key == root_key.child(70)).expect("filters bar");
+    assert!(
+        find_pos < replace_pos && replace_pos < filters_pos,
+        "expected Find ({find_pos}) < Replace ({replace_pos}) < Include/Exclude ({filters_pos})"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
