@@ -9,6 +9,7 @@ use kpui::types::text_span::compute_grapheme_boundaries;
 mod fast_checkpoint;
 pub(crate) mod highlight;
 mod language;
+mod line_span_cache;
 mod pending_index;
 mod roles;
 pub(crate) mod treesitter;
@@ -90,6 +91,7 @@ pub(crate) fn visible_editor_lines_window_with_spans(
             language_override,
             window.start_line,
             &slices,
+            &cached_spans,
             cursor_in_window,
         )?
     };
@@ -313,19 +315,31 @@ fn trim_to_utf8_boundaries(bytes: &[u8]) -> (String, usize) {
     (text, start)
 }
 
-/// Computes `FastLexer` fallback spans for a visible line window when worker chunks are incomplete.
+/// Computes `FastLexer` fallback spans for missing lines using the bounded per-line cache.
 fn compute_fallback_spans(
     buffer: &TextBuffer,
     path: &str,
     language_override: Option<LanguageResolution>,
     start_line: u64,
     slices: &[(u64, LineSlice)],
+    cached_spans: &[Option<Vec<SyntaxSpanView>>],
     cursor_in_window: bool,
 ) -> Result<Vec<Vec<SyntaxSpanView>>, String> {
+    let Some(last_missing) = cached_spans.iter().rposition(Option::is_none) else {
+        return Ok(Vec::new());
+    };
+    let language = resolve_language(path, language_override);
+    let doc_id = buffer.id().raw();
+    let source_gen = buffer.source_generation().raw();
     let mut state =
         recover_lexer_state(buffer, path, language_override, start_line, cursor_in_window);
+    let mut scratch = Vec::new();
     let mut spans = Vec::with_capacity(slices.len());
-    for (_, slice) in slices {
+    for (pos, (line_idx, slice)) in slices.iter().enumerate() {
+        if pos > last_missing {
+            spans.push(Vec::new());
+            continue;
+        }
         if slice.slice_applied {
             let mut local_state = LexerState::INITIAL;
             spans.push(syntax_line_for(
@@ -334,14 +348,31 @@ fn compute_fallback_spans(
                 &slice.text,
                 &mut local_state,
             )?);
-        } else {
-            spans.push(syntax_line_for(
-                path,
-                language_override,
+            continue;
+        }
+        if cached_spans.get(pos).is_some_and(Option::is_some) {
+            // Advance multiline lexer state without re-normalizing spans already owned by Tree-sitter.
+            line_span_cache::advance_state_cached(
+                doc_id,
+                source_gen,
+                language,
+                *line_idx,
                 &slice.text,
                 &mut state,
-            )?);
+                &mut scratch,
+            );
+            spans.push(Vec::new());
+            continue;
         }
+        spans.push(line_span_cache::lex_line_cached(
+            doc_id,
+            source_gen,
+            language,
+            *line_idx,
+            &slice.text,
+            &mut state,
+            &mut scratch,
+        )?);
     }
     Ok(spans)
 }

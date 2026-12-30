@@ -360,18 +360,16 @@ impl KodeWorkbench {
 
     /// Returns the innermost cached local Outline declaration enclosing 1-based `cursor_line`.
     ///
-    /// Performs one linear pass over the cached symbol snapshot with zero allocation beyond the
-    /// single returned row, avoiding cloning the full document outline on cursor-only ticks.
+    /// Uses `O(log N)` binary search over source-ordered declarations with zero allocation beyond
+    /// the single returned row, avoiding full-document outline scans on large files.
     pub(super) fn enclosing_outline_rows(&self, cursor_line: u64) -> Vec<OutlineRow> {
         let Some(symbols) = self.editor.symbols() else {
             return Vec::new();
         };
-        let target = symbols
-            .declarations()
-            .iter()
-            .filter(|declaration| declaration.line().saturating_add(1) <= cursor_line)
-            .max_by_key(|declaration| declaration.line());
-        target
+        let decls = symbols.declarations();
+        let idx = decls.partition_point(|d| d.line().saturating_add(1) <= cursor_line);
+        idx.checked_sub(1)
+            .and_then(|pos| decls.get(pos))
             .map(|declaration| {
                 vec![OutlineRow {
                     name: declaration.name().to_string(),
@@ -415,4 +413,72 @@ pub(super) fn active_eol(active: Option<&DocumentTab>) -> &'static str {
         LineEnding::CrLf => "CRLF",
         LineEnding::Cr => "CR",
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn enclosing_outline_rows_binary_search_matches_20k_declarations() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "kode-w30-outline-bsearch-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let src: String = (0..4_000)
+            .map(|i| {
+                format!(
+                    "pub fn item_{i:05}(x: u32) -> u32 {{\n    let y = x.wrapping_add({i});\n    y.wrapping_mul(3)\n}}\n\n"
+                )
+            })
+            .collect();
+        let _ = std::fs::write(dir.join("perf_20000.rs"), src);
+
+        let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+        let _ = wb
+            .open_file("perf_20000.rs")
+            .unwrap_or_else(|e| panic!("open: {e}"));
+        let _ = wb.flush_deferred_analysis();
+        let symbols = wb.editor.symbols().unwrap_or_else(|| panic!("symbols"));
+        assert!(symbols.declarations().len() >= 4_000);
+        for probe in [1_u64, 3, 6, 5_000, 12_345, 19_999, 25_000] {
+            let expected = symbols
+                .declarations()
+                .iter()
+                .filter(|d| d.line().saturating_add(1) <= probe)
+                .max_by_key(|d| d.line())
+                .map(|d| (d.name().to_owned(), d.line().saturating_add(1)));
+            let actual = wb
+                .enclosing_outline_rows(probe)
+                .into_iter()
+                .next()
+                .map(|row| (row.name, row.line));
+            assert_eq!(actual, expected, "cursor_line={probe}");
+        }
+        // Repeated hover reads on a 20k-line document keep region versions and Explorer cache invariant.
+        let _ = wb.explorer_total_rows("");
+        let (base_hits, base_rebuilds) = wb.explorer_cache_stats();
+        let shell = crate::workbench_app::shell_state::ShellState::default();
+        let docks = crate::workbench_app::shell_state::SideDockVisibility {
+            left: true,
+            right: true,
+        };
+        let before = wb.region_versions(&shell, docks, DrawerMode::Split);
+        for _ in 0..40 {
+            let _ = wb.explorer_total_rows("");
+            let _ = wb.with_explorer_projected_rows("", <[crate::explorer::ExplorerRow]>::len);
+        }
+        let after = wb.region_versions(&shell, docks, DrawerMode::Split);
+        let (after_hits, after_rebuilds) = wb.explorer_cache_stats();
+        assert_eq!(after, before);
+        assert_eq!(after_rebuilds, base_rebuilds);
+        assert_eq!(after_hits, base_hits + 80);
+        drop(wb);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
