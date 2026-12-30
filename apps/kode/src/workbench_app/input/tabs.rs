@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! `IntelliJ` IDEA Windows tab keybindings (`Ctrl+F4`, `Ctrl+Tab` MRU, `Alt+Left/Right`, `Ctrl+Alt+Left/Right`).
+//! Default Windows tab keybindings (`Ctrl+F4`, `Ctrl+Tab` MRU, `Alt+Left/Right`, `Ctrl+Alt+Left/Right`).
 
 #[path = "tabs/nav.rs"]
 pub(crate) mod nav;
@@ -55,7 +55,7 @@ pub(super) fn try_scroll_tabbar(state: &mut WorkbenchState, delta_x: f32, delta_
     true
 }
 
-/// Handles IDEA Windows tab shortcuts while leaving `Ctrl+W` free for Extend Selection.
+/// Handles default Windows tab shortcuts while leaving `Ctrl+W` free for Extend Selection.
 pub(super) fn handle_tab_key_down(
     state: &mut WorkbenchState,
     virtual_key: u32,
@@ -97,12 +97,12 @@ pub(super) fn handle_tab_key_down(
         return Some(step_mru_overlay(state, reverse));
     }
 
-    // Ctrl+F4: close active tab (IDEA default; keeps Ctrl+W free for Extend Selection).
+    // Ctrl+F4: close active tab (default preset; keeps Ctrl+W free for Extend Selection).
     if exact_mods == MOD_CONTROL && virtual_key == VK_F4 {
         return Some(close_active_tab(state));
     }
 
-    // Ctrl+Shift+T: reopen last closed tab in IDEA default mode (overrides & Eclipse go via live keymap).
+    // Ctrl+Shift+T: reopen last closed tab in the default preset (overrides & Eclipse go via live keymap).
     if let Some(handled) = try_reopen_closed_tab_shortcut(state, virtual_key, exact_mods) {
         return Some(handled);
     }
@@ -231,7 +231,7 @@ fn commit_mru_selection(state: &mut WorkbenchState) -> bool {
     true
 }
 
-/// Handles default IDEA `Ctrl+Shift+T` reopen unless overridden or under another preset.
+/// Handles default preset `Ctrl+Shift+T` reopen unless overridden or under another preset.
 fn try_reopen_closed_tab_shortcut(
     state: &mut WorkbenchState,
     virtual_key: u32,

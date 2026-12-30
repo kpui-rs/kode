@@ -4,7 +4,7 @@
 //! Paged 128-line `FastLexer` state checkpoint cache with convergence early-stop
 //! and an ASCII fast-path that skips redundant grapheme-cluster boundary scans.
 //!
-//! Modeled after Winc's `limn_cache.rs`: checkpoints are spaced every
+//! Checkpoints are spaced every
 //! `CHECKPOINT_STRIDE` (128) physical lines so viewport misses never perform a
 //! 512-line / 128 KiB synchronous lookback on the UI thread, and incremental edits
 //! stop repairing as soon as a 128-line boundary converges to the prior state.

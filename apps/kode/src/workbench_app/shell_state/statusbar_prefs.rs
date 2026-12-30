@@ -185,7 +185,7 @@ pub(crate) fn next_code_font_quick_cycle(current: u8) -> u8 {
 
 /// Maps an integer editor code font size (`12..=24` px) to its integer snapped line height.
 ///
-/// Matches the compact Winc-parity presets (`12/16`, `13/16`, `14/18`, `15/20`, `16/22`) and
+/// Matches the compact presets (`12/16`, `13/16`, `14/18`, `15/20`, `16/22`) and
 /// scales proportionally outside the quick-cycle range.
 pub(crate) fn code_font_line_height_px(font_size_px: u8) -> u8 {
     let clamped = font_size_px.clamp(MIN_CODE_FONT_SIZE_PX, MAX_CODE_FONT_SIZE_PX);

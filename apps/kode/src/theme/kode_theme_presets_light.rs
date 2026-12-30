@@ -3,7 +3,7 @@
 
 //! Exact raw color tables for the 6 Light Kode theme families.
 //!
-//! Symmetrical light counterparts for `Kode`, `IntelliJ IDEA`, `Fleet`, `Claude`, `Zed`, and
+//! Symmetrical light counterparts for `Kode`, classic IDE, `Fleet`, `Claude`, minimalist One Light, and
 //! `Obsidian`.
 
 use super::kode_theme_presets::{ansi_light, lanes_light};
@@ -19,7 +19,7 @@ const fn syntax_kode_light() -> SyntaxPalette {
     }
 }
 
-/// Native `JetBrains` `IntelliJ IDEA Light` syntax palette matching `#FFFFFF` canvas.
+/// Classic light IDE syntax palette matching `#FFFFFF` canvas.
 const fn syntax_idea_light() -> SyntaxPalette {
     SyntaxPalette {
         kw: rgb(0x00, 0x33, 0xB3), str_lit: rgb(0x06, 0x7D, 0x17), ty: rgb(0x00, 0x62, 0x7A),
@@ -49,7 +49,7 @@ const fn syntax_claude_light() -> SyntaxPalette {
     }
 }
 
-/// One Light syntax palette for `Zed Light`.
+/// One Light syntax palette for the minimalist light preset.
 const fn syntax_zed_light() -> SyntaxPalette {
     SyntaxPalette {
         kw: rgb(0x9A, 0x22, 0x98), str_lit: rgb(0x38, 0x76, 0x1D), ty: rgb(0x8A, 0x5A, 0x00),
@@ -113,7 +113,7 @@ pub(crate) const fn kode_light_tokens() -> KodeThemeTokens {
     }
 }
 
-/// 2. Native `JetBrains` `IntelliJ IDEA Light` theme.
+/// 2. Classic light IDE theme.
 pub(crate) const fn idea_light_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
         stripe_active_bg: rgb(0xDF, 0xE1, 0xE5),
@@ -201,7 +201,7 @@ pub(crate) const fn claude_light_tokens() -> KodeThemeTokens {
     }
 }
 
-/// 5. Crisp One Light inspired `Zed Light` theme.
+/// 5. Crisp One Light inspired minimalist light theme.
 pub(crate) const fn zed_light_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
         stripe_active_bg: rgb(0xD5, 0xDA, 0xE1),

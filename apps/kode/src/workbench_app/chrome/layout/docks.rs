@@ -378,7 +378,7 @@ fn tree_row(
     } else {
         Px(f32::from(metrics.ui_font_px))
     };
-    // Winc explorer rows: rounded inset selection pill, subtle hover, primary body ink.
+    // Explorer rows: rounded inset selection pill, subtle hover, primary body ink.
     let base_bg = if selected {
         colors.active_row
     } else {

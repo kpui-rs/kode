@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! IDEA-style Code Formatting settings page for `rustfmt`, `prettier`, `ruff`/`black`, `gofmt`,
+//! Code Formatting settings page for `rustfmt`, `prettier`, `ruff`/`black`, `gofmt`,
 //! and `clang-format`.
 //!
 //! Uses absolute `crate::` paths so Gate 7 can mount this module directly under
@@ -101,7 +101,7 @@ pub(crate) fn emit_live(
     emit_formatting_page(writer, context, node, &view, &callbacks);
 }
 
-/// Emits the IDEA-style Code Formatting settings page.
+/// Emits the Code Formatting settings page.
 pub(crate) fn emit_formatting_page(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

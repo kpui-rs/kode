@@ -65,7 +65,7 @@ impl WrappedLineBreaks {
 
 /// Computes word/CJK-kinsoku wrap breaks for one logical line at `max_columns`.
 ///
-/// Mirrors `ref/winc`'s `text/wrap.rs` rules: prefers breaks after whitespace, code punctuation,
+/// Word-wrap break rules: prefers breaks after whitespace, code punctuation,
 /// and around CJK wide characters while respecting line-start/line-end kinsoku prohibitions,
 /// hard-breaks overlong words at character boundaries, and caps continuation indent at half width.
 #[must_use]

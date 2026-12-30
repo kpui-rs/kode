@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Zed-style `disjoint + pending` multi-cursor helpers, scroll-session sync, wheel inertia,
+//! Two-stage `disjoint + pending` multi-cursor helpers, scroll-session sync, wheel inertia,
 //! continuous edge auto-scroll, and keyboard pointer interception.
 
 use kode_editor::selection_gesture::{

@@ -253,7 +253,7 @@ mod tests {
         assert_eq!(polarity, UiTheme::Dark);
         assert_eq!(id, "claude-dark");
 
-        // Legacy `kode-slate` maps to Zed family -> resolves to `zed-dark` under Dark OS.
+        // Legacy `kode-slate` maps to the minimalist dark/light family under the active OS mode.
         let mut keep_dark = "kode-slate".to_owned();
         resolve_hydrated_theme(true, &mut keep_dark, &mut polarity);
         assert_eq!(keep_dark, "zed-dark");

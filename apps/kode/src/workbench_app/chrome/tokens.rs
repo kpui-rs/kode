@@ -120,7 +120,7 @@ pub(crate) const END_MARGIN: f32 = 6.0;
 
 /// Single-owner hairline width for dividers between adjacent workbench regions.
 pub(crate) const DIVIDER_PX: Px = Px(1.0);
-/// Tree/list row corner radius matching Winc's rounded inset selection pills (`RADIUS_ROW = 6.0`).
+/// Tree/list row corner radius for rounded inset selection pills (`RADIUS_ROW = 6.0`).
 pub(crate) const RADIUS_LIST_ROW: f32 = RADIUS_ROW;
 
 pub(crate) const RADIUS_SELECTION: f32 = 4.0;

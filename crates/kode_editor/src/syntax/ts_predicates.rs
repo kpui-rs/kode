@@ -158,7 +158,7 @@ pub fn injection_language_property(predicates: &[PatternPredicate]) -> Option<&s
 
 /// Sweep-line flattens overlapping captures into sorted, non-overlapping `HighlightSpan`s.
 ///
-/// Precedence mirrors Tree-sitter & Zed: higher `specificity` wins first, then later
+/// Precedence mirrors Tree-sitter highlight queries: higher `specificity` wins first, then later
 /// `pattern_index`, then narrower byte span (so inner expressions override outer wrappers).
 #[must_use]
 pub fn flatten_scored_captures(captures: &[ScoredCapture]) -> Vec<HighlightSpan> {

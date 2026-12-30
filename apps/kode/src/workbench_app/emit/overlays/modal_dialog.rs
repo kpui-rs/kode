@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Unified `460px` modal/form dialog matching `ref/winc` metrics with Tab focus trap and Esc return.
+//! Unified `460px` modal/form dialog with Tab focus trap and Esc return.
 
 use kpui::prelude::{BoundAction, SlotWriter};
 

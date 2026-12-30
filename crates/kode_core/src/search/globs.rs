@@ -4,7 +4,7 @@
 //! Brace-aware glob pattern splitting and zero-dependency include/exclude path filtering.
 //!
 //! Splitting tracks brace nesting and backslash escapes so patterns like
-//! `"crates/{a,b}/**/*.rs, !**/target/**"` match Zed's `split_glob_patterns` semantics
+//! `"crates/{a,b}/**/*.rs, !**/target/**"` split cleanly without breaking brace expressions
 //! without pulling extra crates into the workspace binary.
 
 /// Maximum patterns produced from brace expansion per entry to prevent combinatorial blowup.
@@ -177,7 +177,7 @@ fn split_unescaped_commas(text: &str) -> Vec<String> {
 
 /// Matches a normalized glob pattern (`**`, `*`, `?`, bare filename) against a relative path.
 fn glob_matches(pattern: &str, path: &str) -> bool {
-    // A bare pattern without `/` matches the basename (matching ripgrep/Zed UX for `*.rs`).
+    // A bare pattern without `/` matches the basename (matching standard ripgrep UX for `*.rs`).
     if !pattern.contains('/') {
         let basename = path.rsplit('/').next().unwrap_or(path);
         return wildcard_match(pattern.as_bytes(), basename.as_bytes());

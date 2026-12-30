@@ -300,7 +300,7 @@ pub(crate) fn reconcile_state_focus(state: &mut WorkbenchState) {
     }
 }
 
-/// Applies the IDEA panel toggle rule: unfocused open panel focuses first, focused hides.
+/// Applies the panel toggle rule: unfocused open panel focuses first, focused hides.
 pub(crate) fn toggle_panel_focus_rule(state: &mut WorkbenchState, panel: PanelId) {
     state.shell.open_popup = None;
     let placement_area = state.shell.placement(panel).zone.dock_area();

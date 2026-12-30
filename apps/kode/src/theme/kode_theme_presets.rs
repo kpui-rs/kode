@@ -3,8 +3,8 @@
 
 //! Exact raw color tables for the 6 Dark Kode theme families, 10-lane graph, and ANSI 16.
 //!
-//! Families: `Kode` (default 1:1 local IDEA screenshot), `IntelliJ IDEA`, `Fleet`, `Claude`,
-//! `Zed`, and `Obsidian`.
+//! Families: `Kode` (default desktop IDE palette), classic dark IDE, `Fleet`, `Claude`,
+//! minimalist One Dark, and `Obsidian`.
 
 use kpui::prelude::Color;
 
@@ -86,7 +86,7 @@ pub(crate) const fn ansi_light() -> [Color; 16] {
     ]
 }
 
-/// Pixel-matched `Kode Dark` syntax palette from the reference IDEA shell (`#F97BB0` keywords,
+/// Pixel-matched `Kode Dark` syntax palette from the flagship dark shell (`#F97BB0` keywords,
 /// green italic comments, tuned to clear WCAG AA on `#292A30` and `>= 3.0:1` on selection).
 const fn syntax_kode_dark() -> SyntaxPalette {
     SyntaxPalette {
@@ -97,7 +97,7 @@ const fn syntax_kode_dark() -> SyntaxPalette {
     }
 }
 
-/// Native `JetBrains` `IntelliJ` IDEA Dark (Darcula) syntax palette over `#1E1F22`.
+/// Classic dark IDE (Darcula-style) syntax palette over `#1E1F22`.
 const fn syntax_idea_dark() -> SyntaxPalette {
     SyntaxPalette {
         kw: rgb(0xCF, 0x8E, 0x6D), str_lit: rgb(0x6A, 0xAB, 0x73), ty: rgb(0xB2, 0xB8, 0xC2),
@@ -127,7 +127,7 @@ const fn syntax_claude_dark() -> SyntaxPalette {
     }
 }
 
-/// One Dark syntax palette for `Zed Dark`.
+/// One Dark syntax palette for the minimalist dark preset.
 const fn syntax_zed_dark() -> SyntaxPalette {
     SyntaxPalette {
         kw: rgb(0xC6, 0x78, 0xDD), str_lit: rgb(0x98, 0xC3, 0x79), ty: rgb(0xE5, 0xC0, 0x7B),
@@ -147,7 +147,7 @@ const fn syntax_obsidian_dark() -> SyntaxPalette {
     }
 }
 
-/// 1. Flagship `Kode Dark` theme (1:1 replica of the local IDEA reference shell).
+/// 1. Flagship `Kode Dark` theme (default dark desktop IDE shell).
 pub(crate) const fn kode_dark_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
         dark: true,
@@ -191,7 +191,7 @@ pub(crate) const fn kode_dark_tokens() -> KodeThemeTokens {
     }
 }
 
-/// 2. Native `JetBrains` `IntelliJ IDEA Dark` theme.
+/// 2. Classic dark IDE theme.
 pub(crate) const fn idea_dark_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
         stripe_active_bg: rgb(0x43, 0x45, 0x4A),
@@ -286,7 +286,7 @@ pub(crate) const fn claude_dark_tokens() -> KodeThemeTokens {
     }
 }
 
-/// 5. One Dark inspired `Zed Dark` theme.
+/// 5. One Dark inspired minimalist dark theme.
 pub(crate) const fn zed_dark_tokens() -> KodeThemeTokens {
     KodeThemeTokens {
         stripe_active_bg: rgb(0x3E, 0x44, 0x51),

@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Unified command catalog backed by `idea-windows.jsonc` and `UnifiedCommandRegistry`.
+//! Unified command catalog backed by the bundled Windows keymap JSONC asset and `UnifiedCommandRegistry`.
 //!
 //! No hardcoded shortcut strings live here: every `PaletteCommand.shortcut` badge is
 //! resolved once from `crate::keymap::effective_shortcut_for_command`, keeping the Command
@@ -120,7 +120,7 @@ struct CommandEntryDef {
     action: QuickOpenAction,
 }
 
-/// Materialized command palette entry whose `shortcut` badge comes from `idea-windows.jsonc`.
+/// Materialized command palette entry whose `shortcut` badge comes from the bundled Windows keymap asset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PaletteCommand {
     pub(crate) id: &'static str,
@@ -157,7 +157,7 @@ const fn def(
     }
 }
 
-/// Single authoritative command list; shortcuts are joined dynamically from `idea-windows.jsonc`.
+/// Single authoritative command list; shortcuts are joined dynamically from the bundled Windows keymap asset.
 const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("quickopen.files", "cmd-quickopen-files", "cmd-cat-nav", "open file quick", QuickOpenAction::SwitchMode(QuickOpenMode::Files)),
     def("quickopen.goto_line", "cmd-quickopen-goto-line", "cmd-cat-nav", "goto line col jump", QuickOpenAction::SwitchMode(QuickOpenMode::GoToLine)),
@@ -279,9 +279,9 @@ const fn preset_action_for_command(command_id: &str) -> Option<&'static str> {
     }
 }
 
-/// Resolves the live shortcut badge for `command_id` under `preset` (`IntelliJ IDEA` / `VS Code` / `Eclipse`).
+/// Resolves the live shortcut badge for `command_id` under `preset` (classic IDE / `VS Code` / `Eclipse`).
 ///
-/// For `IntelliJIdea`, falls back to `idea-windows.jsonc` when no preset binding overrides it so
+/// For `IntelliJIdea`, falls back to the bundled Windows keymap asset when no preset binding overrides it so
 /// all legacy palette entries stay synchronized with a single source of truth.
 #[must_use]
 pub(crate) fn preset_shortcut_for_command(preset: KeymapPreset, command_id: &str) -> String {
@@ -338,7 +338,7 @@ pub(crate) fn build_command_items(
         .collect()
 }
 
-/// Returns all palette commands with shortcut badges resolved live from `idea-windows.jsonc`.
+/// Returns all palette commands with shortcut badges resolved live from the bundled Windows keymap asset.
 pub(crate) fn resolved_commands() -> &'static [PaletteCommand] {
     static RESOLVED: OnceLock<Vec<PaletteCommand>> = OnceLock::new();
     RESOLVED
@@ -446,7 +446,7 @@ mod tests {
     use crate::keymap::default_effective_keymap;
     use kode_core::services::ContextKeyService;
 
-    /// Confirms preset-aware shortcut resolution switches dynamically across IDEA / VS Code / Eclipse.
+    /// Confirms preset-aware shortcut resolution switches dynamically across classic IDE / VS Code / Eclipse.
     #[test]
     fn preset_shortcut_for_command_syncs_across_all_three_presets() {
         assert_eq!(
@@ -479,7 +479,7 @@ mod tests {
         );
     }
 
-    /// Confirms palette badges and `UnifiedCommandRegistry` derive identically from `idea-windows.jsonc`.
+    /// Confirms palette badges and `UnifiedCommandRegistry` derive identically from the bundled Windows keymap asset.
     #[test]
     fn catalog_and_unified_registry_share_jsonc_shortcuts() {
         let reg = unified_command_registry();

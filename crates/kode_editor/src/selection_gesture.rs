@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Unified `RowX` click-to-caret geometry, Zed-style `disjoint + pending` pointer
+//! Unified `RowX` click-to-caret geometry, two-stage `disjoint + pending` pointer
 //! selection state machine, sticky vertical goal navigation, and context-menu anchoring.
 //!
 //! Design rationale:
@@ -109,7 +109,7 @@ impl PendingSelection {
     }
 }
 
-/// Dual-mode context-menu anchor matching Zed's `MouseContextMenu`.
+/// Dual-mode context-menu anchor for keyboard and pointer invocations.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ContextMenuAnchor {
     /// Fixed to screen/window logical coordinates (e.g. menu key / toolbar).
@@ -134,7 +134,7 @@ impl ContextMenuAnchor {
     }
 }
 
-/// Zed-inspired selection gesture session (`disjoint` committed + `pending` in-flight drag).
+/// Two-stage selection gesture session (`disjoint` committed + `pending` in-flight drag).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EditorPointerSession {
     disjoint: SelectionSet,

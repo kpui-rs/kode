@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! E1 routing priority, focus lifecycle, IDEA shortcut audit, and Esc layering regressions.
+//! E1 routing priority, focus lifecycle, shortcut audit, and Esc layering regressions.
 
 use std::cell::RefCell;
 use std::fs;
@@ -368,7 +368,7 @@ fn default_keymap_has_zero_duplicate_or_conflict_chords() {
             "duplicate default keybinding: {key}"
         );
     }
-    // Every canonical IDEA shortcut listed by E1 resolves through the shared keymap table.
+    // Every canonical default shortcut listed by E1 resolves through the shared keymap table.
     for command in [
         "search.everywhere",
         "quickopen.files",

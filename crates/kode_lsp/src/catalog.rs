@@ -278,7 +278,7 @@ impl FormatterSpec {
     }
 }
 
-/// Canonical built-in code formatter catalog aligned with `ref/winc`.
+/// Canonical built-in code formatter catalog.
 pub const BUILTIN_FORMATTERS: &[FormatterSpec] = &[
     FormatterSpec {
         formatter_id: "rustfmt",

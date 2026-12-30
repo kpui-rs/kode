@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Recursive binary tree node and per-pane tab state modeled on `ref/winc` `panes.rs`.
+//! Recursive binary tree node and per-pane tab state for split editor groups.
 
 #[cfg(test)]
 use kode_core::services::ViewId;

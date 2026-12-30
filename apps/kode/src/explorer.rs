@@ -276,7 +276,7 @@ impl ExplorerController {
         ExplorerSnapshot { rows }
     }
 
-    /// Toggles one directory with Winc-style sole-folder chain expansion and chain collapse.
+    /// Toggles one directory with sole-folder chain expansion and chain collapse.
     pub fn toggle_directory(&mut self, directory: &str) -> Result<bool, ExplorerError> {
         if !self.workspace.entry(directory).is_some_and(|entry| entry.is_dir()) {
             return Err(WorkspaceError::InvalidRelativePath(directory.to_string()).into());

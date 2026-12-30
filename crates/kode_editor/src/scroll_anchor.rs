@@ -4,8 +4,8 @@
 //! Anchor-based `f64` editor scroll model, shared split-diff scroll sync, and
 //! strict `O(viewport)` row virtualization invariants.
 //!
-//! Combines Zed's `ScrollAnchor` / `SharedScrollAnchor` semantics (pinning the
-//! visible logical line across edits above the viewport) with Winc's `f64`
+//! Combines `ScrollAnchor` / `SharedScrollAnchor` semantics (pinning the
+//! visible logical line across edits above the viewport) with `f64`
 //! vertical pixel coordinates (eliminating `f32` precision loss above `2^24 px`
 //! on million-line files).
 
@@ -22,7 +22,7 @@ use kode_buffer::ByteOffset;
 use crate::layout_map::DEFAULT_BOTTOM_OVERSCROLL_FRACTION;
 use crate::view::{AnchorAffinity, AnchorEdit, ViewAnchor, remap_line_number, remap_offset};
 
-/// Zed-style anchored scroll origin keeping the top visible logical line steady
+/// Anchored scroll origin keeping the top visible logical line steady
 /// when lines are inserted, deleted, or folded above the viewport.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScrollAnchor {

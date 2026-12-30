@@ -16,7 +16,7 @@ struct RevisionedCursorState {
     revision: u64,
 }
 
-/// Revision-aware cursor history ring matching `ref/winc`'s 50-step `CursorMemory`.
+/// Revision-aware 50-step cursor history ring (`CursorMemory`).
 ///
 /// Entries recorded against an older document revision are automatically skipped during
 /// undo/redo so cursor restoration never jumps to stale byte offsets after text edits.

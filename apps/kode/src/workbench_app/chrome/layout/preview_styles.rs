@@ -105,7 +105,7 @@ pub(crate) fn register(
     let cards = register_rich_cards(setup, colors)?;
     let (toc_rail, toc_floating, toc_item, toc_item_active, toc_item_text, toc_item_text_active) =
         toc::register_toc_styles(setup, colors)?;
-    // Neutral subtle pill tint so inline code never resembles blue hyperlinks.
+    // Neutral subtle pill tint so inline code never resembles blue links.
     let code_pill_bg = with_alpha(colors.text_body, 0.09);
     let code_pill_border = with_alpha(colors.text_body, 0.14);
     let strike_bg = with_alpha(colors.text_dim, 0.12);

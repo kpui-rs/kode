@@ -367,7 +367,7 @@ fn route_find_bar_key(state: &mut WorkbenchState, virtual_key: u32, exact: u16) 
     handled
 }
 
-/// Routes global IDEA shortcuts in priority order, ensuring each chord hits one handler.
+/// Routes global workbench shortcuts in priority order, ensuring each chord hits one handler.
 pub(crate) fn route_global_key(
     state: &mut WorkbenchState,
     virtual_key: u32,

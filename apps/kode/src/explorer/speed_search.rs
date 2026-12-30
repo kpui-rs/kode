@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! IDEA-style Speed Search state and non-destructive tree expansion snapshotting.
+//! Type-ahead Speed Search state and non-destructive tree expansion snapshotting.
 
 /// Tracks active Speed Search query, matching paths, cursor index, and saved expansion state.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -263,7 +263,7 @@ impl super::ExplorerController {
         self.speed_search.ensure_expansion_saved(|| expanded);
     }
 
-    /// Feeds committed text into IDEA Speed Search, temporarily revealing matching subtrees.
+    /// Feeds committed text into Speed Search, temporarily revealing matching subtrees.
     pub(crate) fn speed_search_push(
         &mut self,
         text: &str,

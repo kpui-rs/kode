@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::{FsChangeEvent, FsWatchBackend, WatchPoll, should_ignore_watch_path};
 
-/// Default minimum cooldown between full rescans after an overflow (`winc-watch` parity).
+/// Default minimum cooldown between full rescans after a watcher overflow.
 pub const RESCAN_INTERVAL: Duration = Duration::from_secs(5);
 
 /// Maximum tracked entries before escalating to `WatchPoll::Overflow` without busy-spinning.

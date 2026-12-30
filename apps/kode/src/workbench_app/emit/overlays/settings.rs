@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! IDEA-style Settings tree, history header, scrollable pages, and fixed action footer.
+//! Settings tree, history header, scrollable pages, and fixed action footer.
 
 pub(crate) mod catalog_display;
 mod chrome;

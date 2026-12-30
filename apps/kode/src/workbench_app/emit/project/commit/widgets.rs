@@ -16,7 +16,7 @@ use crate::workbench_app::emit::common::{RenderContext, icon_button_a11y};
 use crate::workbench_app::shell_state::CommitGroup;
 use crate::workbench_app::theme::ThemeColors;
 
-/// Visual checkbox edge size matching IDEA's `14x14` rounded-square checkbox.
+/// Visual checkbox edge size for the `14x14` rounded-square checkbox.
 pub(crate) const CHECKBOX_SIZE_PX: f32 = 14.0;
 /// Click hit-target wrapper around the `14x14` vector checkbox.
 pub(crate) const CHECKBOX_HIT_PX: f32 = 18.0;
@@ -187,7 +187,7 @@ pub(crate) fn checkbox_commands(state: StageCheckState, colors: ThemeColors) -> 
     }
 }
 
-/// Generates a crisp `16x16` IDEA-style U-turn rollback arrow matching `KodeIcon` stroke weight.
+/// Generates a crisp `16x16` U-turn rollback arrow matching `KodeIcon` stroke weight.
 #[must_use]
 pub(crate) fn rollback_icon_commands(color: Color) -> Vec<VectorCommand> {
     vec![
@@ -257,7 +257,7 @@ pub(crate) fn emit_checkbox(
     writer.end();
 }
 
-/// Emits the IDEA-style Rollback toolbar icon button backed by crisp vector geometry.
+/// Emits the Rollback toolbar icon button backed by crisp vector geometry.
 pub(crate) fn emit_rollback_button(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

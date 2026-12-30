@@ -2,7 +2,7 @@
 #![deny(unsafe_code)]
 
 //! Atomic `SaveJob` (temp file + `sync_all` + rename) and external reload detector
-//! featuring a Winc-style tail-append fast-path and dirty-buffer conflict guard.
+//! featuring a tail-append fast-path and dirty-buffer conflict guard.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};

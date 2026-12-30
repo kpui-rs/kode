@@ -18,7 +18,7 @@ static NEXT_TMP_ID: AtomicU64 = AtomicU64::new(1);
 /// Dual staging view modes offered by the Commit tool window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CommitPanelMode {
-    /// IDEA default: Conflicts / Changes / custom Changelists / Untracked.
+    /// Default grouping: Conflicts / Changes / custom Changelists / Untracked.
     #[default]
     Changelist,
     /// Git index view: Conflicts / Staged / Changes.
@@ -36,7 +36,7 @@ pub struct Changelist {
     pub paths: BTreeSet<String>,
 }
 
-/// Manages IDEA-style changelists atomically under a worktree's resolved `git_dir`.
+/// Manages changelists atomically under a worktree's resolved `git_dir`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangelistStore {
     mode: CommitPanelMode,

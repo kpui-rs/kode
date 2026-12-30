@@ -12,7 +12,7 @@ use kode_core::workspace::{FileOpLifecycle, MoveOutcome};
 use super::selection_roots::{is_same_or_descendant, next_copy_destination, selection_roots};
 use super::{ExplorerOpError, PathRewrite, normalize_non_root_rel};
 
-/// Minimum logical pointer travel before a press arms a file drag (`ref/winc` `tree_drag.rs`).
+/// Minimum logical pointer travel before a press arms a file drag.
 pub(crate) const DRAG_THRESHOLD_PX: f32 = 4.0;
 
 /// Hover dwell on a collapsed folder before auto-expanding it during a drag.

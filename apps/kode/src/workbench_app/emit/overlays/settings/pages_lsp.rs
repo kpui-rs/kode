@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! IDEA-style Language Servers settings page with master toggle, status pills, and installer.
+//! Language Servers settings page with master toggle, status pills, and installer.
 //!
 //! Uses absolute `crate::` paths so Gate 7 can mount this module directly under
 //! `emit/overlays/settings.rs` without changing any rendering logic.
@@ -177,7 +177,7 @@ pub(crate) fn emit_live(
     emit_lsp_page(writer, context, node, &view, &callbacks);
 }
 
-/// Emits the complete IDEA-style Language Servers page with master toggle and server table.
+/// Emits the complete Language Servers page with master toggle and server table.
 pub(crate) fn emit_lsp_page(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

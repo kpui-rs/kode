@@ -11,7 +11,7 @@ pub const DEFAULT_EDITOR_FONT_SIZE_PX: u8 = 14;
 pub const DEFAULT_EDITOR_LINE_HEIGHT_PX: u8 = 22;
 /// Fixed CJK fallback font family keeping mixed Latin/CJK baselines aligned.
 pub const DEFAULT_CJK_FALLBACK: &str = "Microsoft YaHei UI";
-/// Sole default keymap preset identifier (`"intellij-idea"`).
+/// Sole default keymap preset identifier.
 pub const DEFAULT_KEYMAP_PRESET: &str = "intellij-idea";
 /// Minimum allowed editor font size (px).
 pub const FONT_SIZE_MIN_PX: u8 = 12;

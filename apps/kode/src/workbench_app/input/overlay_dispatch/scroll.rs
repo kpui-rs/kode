@@ -9,7 +9,7 @@ use crate::workbench_app::shell_state::PaneScrollOffsets;
 
 use super::resolve::TopmostOverlay;
 
-/// IDEA Settings sidebar width recognized for left-pane wheel scrolling.
+/// Settings sidebar width recognized for left-pane wheel scrolling.
 const SETTINGS_SIDEBAR_W_PX: f32 = 240.0;
 /// Settings card maximum logical width (`grow_max(960.0)` in the shared frame style).
 const SETTINGS_CARD_MAX_W_PX: f32 = 960.0;

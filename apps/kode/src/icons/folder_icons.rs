@@ -131,7 +131,7 @@ fn build_layers(
     layers
 }
 
-/// Closed folder: Winc slanted-tab silhouette (`13.75x10.75` outer box centered at `(8, 8)`).
+/// Closed folder: slanted-tab silhouette (`13.75x10.75` outer box centered at `(8, 8)`).
 ///
 /// Uses a `1.35px` stroke over a subtle cool-slate body fill (`folder_body`) whose tab polygon
 /// covers the top-left body stroke to leave a continuous outer contour with zero inner seam.
@@ -161,7 +161,7 @@ fn closed_folder_layers(palette: &IconPalette) -> Vec<IconLayer> {
     ]
 }
 
-/// Open folder: matching Winc slanted-tab silhouette with a crisp inner front flap lip.
+/// Open folder: matching slanted-tab silhouette with a crisp inner front flap lip.
 ///
 /// Keeps layer count at 8 so special folders adding up to 4 badge layers stay within
 /// `MAX_LAYERED_ICON_LAYERS (12)`.

@@ -3,7 +3,7 @@
 
 //! Anchored Explorer right-click menu and Trash confirmation modals.
 //!
-//! Explorer `F2` rename uses the inline tree `NameInput` exclusively (matching `ref/winc`).
+//! Explorer `F2` rename uses the inline tree `NameInput` exclusively.
 
 use kpui::prelude::{NodeKey, SemanticRole, Size, SlotWriter};
 

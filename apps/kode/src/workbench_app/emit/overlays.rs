@@ -186,7 +186,7 @@ fn emit_picker_and_rebase_overlays(writer: &mut SlotWriter, context: &RenderCont
     }
 }
 
-/// Emits the IDEA-style floating `Find in Files` dialog inside a centered dismissible scrim.
+/// Emits the floating `Find in Files` dialog inside a centered dismissible scrim.
 #[cold]
 #[inline(never)]
 fn emit_find_in_files_overlay(writer: &mut SlotWriter, context: &RenderContext<'_>) {

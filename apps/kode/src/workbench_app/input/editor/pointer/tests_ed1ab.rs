@@ -3,7 +3,7 @@
 
 //! Comprehensive unit & headless integration tests for `WP-ED-1ab-WIRE`:
 //! - `RowXLayout` CJK double-width, 4-column Tab, and soft-wrap half-cell affinity click-to-caret
-//! - Zed-style `disjoint + pending` drag preview & lossless `Escape` cancel
+//! - Two-stage `disjoint + pending` drag preview & lossless `Escape` cancel
 //! - `Alt+Click` multi-cursor toggling, shell sync, and multi-caret highlight rendering
 //! - Sticky `f64` vertical pixel goal (`Up`/`Down`/`Shift+Up`/`Shift+Down`) across empty/CJK lines
 //! - `f64` `ScrollAnchor` / `ScrollbarThumb` drag (grab-offset preserved) & track paging on 100k lines

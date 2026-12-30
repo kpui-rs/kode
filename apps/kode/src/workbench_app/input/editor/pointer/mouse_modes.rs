@@ -4,7 +4,7 @@
 //! Phase 7 editor mouse modes (`WP-P7-MOUSE`):
 //! - `Alt+Drag` rectangular column / box selection (`ColumnSelectionState`)
 //! - Drag-and-drop selected text move / `Ctrl` copy (`MoveTextDragState`)
-//! - Winc distance-scaled viewport-edge auto-scroll ramp (`(6.0 + 6.0 * lines).min(120.0)`)
+//! - Distance-scaled viewport-edge auto-scroll ramp (`(6.0 + 6.0 * lines).min(120.0)`)
 
 use kode_buffer::ByteOffset;
 use kpui::prelude::{Point, Px};
@@ -14,7 +14,7 @@ use crate::workbench_app::messages::WorkbenchState;
 /// Minimum pointer displacement before `Alt+Drag` or `MoveText` transitions into active drag.
 /// Matches the Windows OS drag threshold (`SM_CXDRAG`/`SM_CYDRAG` default `4px`).
 pub(crate) use crate::workbench_app::chrome::tokens::DOUBLE_CLICK_MAX_DRIFT_PX as DRAG_SLOP_PX;
-/// Maximum elapsed step clamped for edge auto-scroll ticks (`100ms`, matching Winc).
+/// Maximum elapsed step clamped for edge auto-scroll ticks (`100ms`).
 pub(crate) const MAX_EDGE_SCROLL_ELAPSED_MS: u64 = 100;
 
 /// Rectangular column / box selection state (`Alt+Drag`).
@@ -73,7 +73,7 @@ impl ColumnSelectionState {
     }
 }
 
-/// Drag-and-drop selected text move / `Ctrl`-copy state (mirrors Winc `Drag::MoveText`).
+/// Drag-and-drop selected text move / `Ctrl`-copy state.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct MoveTextDragState {
     pub(crate) press_pt: Point<Px>,
@@ -116,7 +116,7 @@ impl MoveTextDragState {
     }
 }
 
-/// Computes Winc's smooth distance-scaled edge auto-scroll speed (lines/second).
+/// Computes smooth distance-scaled edge auto-scroll speed (lines/second).
 ///
 /// Tight near edge = `6 lines/s`, accelerating by `+6 lines/s` per row past edge, capped at `120`.
 #[must_use]

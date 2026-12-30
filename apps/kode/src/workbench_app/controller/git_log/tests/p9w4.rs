@@ -168,7 +168,7 @@ fn graph_pane_steady_state_has_no_load_more_button_and_uses_outlined_ref_pills()
         .first()
         .map(|commit| commit.handle)
         .unwrap_or_else(|| panic!("missing first commit"));
-    // Winc renders right-aligned soft-tinted borderless ref pills (`child(4)`), solid accent for HEAD.
+    // Render right-aligned soft-tinted borderless ref pills (`child(4)`), solid accent for HEAD.
     let pill_key = NodeKey::from_str("kode/git_log/root")
         .child(5)
         .child(20)

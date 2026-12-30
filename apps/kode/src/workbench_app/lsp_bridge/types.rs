@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 
 use kode_lsp::{HoverCardModel, HoverContent, NavLocation, SignatureHelpResult, SignatureInformation};
 
-/// Typing debounce before auto-triggering identifier completion (matches `ref/winc`).
+/// Typing debounce before auto-triggering identifier completion.
 pub(crate) const COMPLETION_DEBOUNCE: Duration = Duration::from_millis(120);
-/// Typing debounce before auto-triggering signature help on `(` / `,` (matches `ref/winc`).
+/// Typing debounce before auto-triggering signature help on `(` / `,`.
 pub(crate) const SIGNATURE_DEBOUNCE: Duration = Duration::from_millis(90);
 
 /// Runtime status transition published into the clickable statusbar LSP pill.

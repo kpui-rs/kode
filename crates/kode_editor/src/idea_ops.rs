@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! `IntelliJ` IDEA editing helpers: join/delete/sort lines, trim whitespace, and semantic selection.
+//! Desktop IDE editing helpers: join/delete/sort lines, trim whitespace, and semantic selection.
 
 use crate::editing_helpers::{closing_pair_for, word_bounds_at};
 

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! 1:1 Winc 10-lane commit graph (`12px` lane, `1.5px` stroke, `6px` arcs, `0.55` faded lines).
+//! Compact 10-lane commit graph (`12px` lane, `1.5px` stroke, `6px` arcs, `0.55` faded lines).
 
 use core::f32::consts::{FRAC_PI_2, PI};
 
@@ -16,21 +16,21 @@ use super::GIT_LOG_COMMIT_ROW_HEIGHT_PX as ROW_HEIGHT_PX;
 use super::winc_icons::apply_fixed_size;
 use super::winc_palette::{GRAPH_FADED_ALPHA, blend_over};
 
-/// Winc horizontal spacing between adjacent commit graph lanes (logical pixels).
+/// Horizontal spacing between adjacent commit graph lanes (logical pixels).
 pub(crate) const LANE_WIDTH_PX: f32 = 12.0;
-/// Winc stroke width for commit graph rails and `HEAD` hollow circle ring (logical pixels).
+/// Stroke width for commit graph rails and `HEAD` hollow circle ring (logical pixels).
 pub(crate) const GRAPH_LINE_PX: f32 = 1.5;
-/// Winc rounded corner radius for lane-changing edges (logical pixels).
+/// Rounded corner radius for lane-changing edges (logical pixels).
 pub(crate) const CORNER_RADIUS_PX: f32 = 6.0;
 /// Number of polyline segments approximating each rounded corner arc.
 const CORNER_STEPS: usize = 6;
-/// Winc radius of the hollow `HEAD` commit ring (logical pixels).
+/// Radius of the hollow `HEAD` commit ring (logical pixels).
 pub(crate) const HEAD_NODE_RADIUS_PX: f32 = 4.0;
-/// Winc radius of an ordinary solid commit dot (logical pixels).
+/// Radius of an ordinary solid commit dot (logical pixels).
 pub(crate) const NODE_RADIUS_PX: f32 = 3.25;
-/// Winc radius of a solid merge commit dot (logical pixels).
+/// Radius of a solid merge commit dot (logical pixels).
 pub(crate) const MERGE_NODE_RADIUS_PX: f32 = 2.75;
-/// Winc radius of the hollow `Uncommitted changes` node (logical pixels).
+/// Radius of the hollow `Uncommitted changes` node (logical pixels).
 pub(crate) const UNCOMMITTED_NODE_RADIUS_PX: f32 = 3.75;
 
 #[cfg(test)]
@@ -168,7 +168,7 @@ pub(crate) fn lane_center_x(lane: usize) -> f32 {
     lane.min(MAX_VISIBLE_LANES - 1) as f32 * LANE_WIDTH_PX + LANE_WIDTH_PX * 0.5
 }
 
-/// Emits one commit row's live Winc-exact GPU `SlotKind::Canvas` lane arcs and commit dot.
+/// Emits one commit row's live GPU `SlotKind::Canvas` lane arcs and commit dot.
 pub(super) fn emit_row_graph_canvas(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -184,7 +184,7 @@ pub(super) fn emit_row_graph_canvas(
     apply_fixed_size(writer, width, ROW_HEIGHT_PX);
 }
 
-/// Parameters describing Winc's hollow `Uncommitted changes` Row 0 graph node.
+/// Parameters describing the hollow `Uncommitted changes` Row 0 graph node.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct UncommittedNodeStyle {
     pub(super) lanes: usize,
@@ -195,7 +195,7 @@ pub(super) struct UncommittedNodeStyle {
     pub(super) row_bg: Color,
 }
 
-/// Emits Winc's hollow `r=3.75` `Uncommitted changes` node on the `HEAD` lane with optional
+/// Emits the hollow `r=3.75` `Uncommitted changes` node on the `HEAD` lane with optional
 /// downward connector into row 0.
 pub(super) fn emit_uncommitted_graph_canvas(
     writer: &mut SlotWriter,
@@ -231,7 +231,7 @@ pub(super) fn emit_uncommitted_graph_canvas(
     apply_fixed_size(writer, width, ROW_HEIGHT_PX);
 }
 
-/// Converts a `GraphRowLayout` into slot-local Winc rounded-arc `VectorCommand` primitives.
+/// Converts a `GraphRowLayout` into slot-local rounded-arc `VectorCommand` primitives.
 #[cfg(test)]
 pub(crate) fn build_row_vector_commands(
     layout: &GraphRowLayout,
@@ -249,7 +249,7 @@ pub(crate) fn build_row_vector_commands(
     )
 }
 
-/// Builds Winc graph commands: faded lines first, highlighted active line on top, then commit dot.
+/// Builds graph commands: faded lines first, highlighted active line on top, then commit dot.
 fn build_row_vector_commands_with_head(
     layout: &GraphRowLayout,
     opts: RowGraphStyle,
@@ -314,7 +314,7 @@ fn build_row_vector_commands_with_head(
     commands
 }
 
-/// Emits Winc's exact commit marker: hollow `HEAD` (`r=4.0`), small merge (`r=2.75`), or ordinary (`r=3.25`).
+/// Emits the commit marker: hollow `HEAD` (`r=4.0`), small merge (`r=2.75`), or ordinary (`r=3.25`).
 fn append_winc_marker(
     layout: &GraphRowLayout,
     opts: RowGraphStyle,
@@ -350,7 +350,7 @@ fn append_winc_marker(
     }
 }
 
-/// Computes Winc's exact `6px` rounded-corner arc polyline between `(a.0, a.1)` and `(b.0, b.1)`.
+/// Computes the `6px` rounded-corner arc polyline between `(a.0, a.1)` and `(b.0, b.1)`.
 pub(crate) fn winc_rounded_edge(a: (f32, f32), b: (f32, f32), into_dot: bool) -> Vec<Point<Px>> {
     let dx = b.0 - a.0;
     if dx.abs() < 0.5 {

@@ -161,7 +161,7 @@ fn paste_explorer_clipboard(state: &mut WorkbenchState, dest_dir: &str) -> Resul
     Ok(())
 }
 
-/// Routes committed text into inline `NameInput` or IDEA Speed Search when the tree is focused.
+/// Routes committed text into inline `NameInput` or Speed Search when the tree is focused.
 pub(crate) fn try_handle_speed_search_text(state: &mut WorkbenchState, text: &str) -> Option<bool> {
     if !state.shell.is_active(PanelId::Project) { return None; }
     if let Some(handled) = handle_inline_name_text(state, text) { return Some(handled); }
@@ -192,7 +192,7 @@ fn sync_speed_search_mirror(state: &WorkbenchState) {
     set_speed_search_badge_mirror(badge);
 }
 
-/// Handles `Up`/`Down`/`Back`/`Enter`/`Esc` while IDEA Speed Search is active.
+/// Handles `Up`/`Down`/`Back`/`Enter`/`Esc` while Speed Search is active.
 fn handle_speed_search_key(state: &mut WorkbenchState, vk: u32) -> Option<bool> {
     let active = state.controller.try_borrow().ok().is_some_and(|c| c.explorer_speed_search().is_active());
     if !active { return None; }

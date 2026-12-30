@@ -24,7 +24,7 @@ pub struct BuiltinServerSpec {
     pub root_markers: &'static [&'static str],
     /// Optional external formatter argv fallback when LSP formatting is unavailable.
     pub external_formatter: &'static [&'static str],
-    /// Optional LSP `workspace/configuration` settings section name (modeled on `ref/winc`).
+    /// Optional LSP `workspace/configuration` settings section name.
     pub section: Option<&'static str>,
     /// Canonical shell-free argv for one-click installation when supported on this platform.
     pub install_argv: &'static [&'static str],

@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Theme-derived Winc palette helpers for the 1:1 bottom Git Log panel.
+//! Theme-derived palette helpers for the compact bottom Git Log panel.
 
 use kode_core::i18n::ArgValue;
 use kpui::types::Color;
@@ -153,7 +153,7 @@ pub(crate) fn format_full_timestamp(raw_date: &str) -> String {
     }
 }
 
-/// Resolved Winc color slots derived from the active Kode theme (`Dark` or `Light`).
+/// Resolved Git Log color slots derived from the active Kode theme (`Dark` or `Light`).
 #[allow(dead_code, reason = "Full theme-derived palette table retained for sub-emitters")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WincLogPalette {
@@ -236,7 +236,7 @@ pub(crate) fn format_commit_count(count: usize, has_more: bool) -> String {
     }
 }
 
-/// Computes a compact Winc-style relative timestamp hint when more informative than a raw date.
+/// Computes a compact relative timestamp hint when more informative than a raw date.
 #[allow(dead_code, reason = "Retained helper for compact tooltip and relative-date formatting")]
 #[must_use]
 pub(crate) fn relative_time_hint(author_date: &str, now_epoch_secs: i64) -> Option<String> {
@@ -263,7 +263,7 @@ pub(crate) fn relative_time_hint(author_date: &str, now_epoch_secs: i64) -> Opti
     }
 }
 
-/// Formats a commit timestamp for Winc's right-aligned monospace Date column.
+/// Formats a commit timestamp for the right-aligned monospace Date column.
 #[allow(dead_code, reason = "Retained for relative list-time formatting; rows use YYYY-MM-DD HH:mm")]
 #[must_use]
 pub(crate) fn format_list_time(raw_date: &str, now_epoch_secs: i64) -> String {

@@ -2,7 +2,7 @@
 #![deny(unsafe_code)]
 
 //! Comprehensive DD-12 acceptance tests: 4px drag, copy mode, multi-select, keyboard clipboard,
-//! IDEA Speed Search with expansion restore, collapsed-subtree filter, and inline `NameInput`.
+//! Tree Speed Search with expansion restore, collapsed-subtree filter, and inline `NameInput`.
 
 use std::fs;
 use std::path::PathBuf;

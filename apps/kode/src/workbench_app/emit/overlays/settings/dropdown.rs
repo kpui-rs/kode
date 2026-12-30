@@ -133,7 +133,7 @@ pub(super) struct DropdownOption {
     pub(super) action: BoundAction,
 }
 
-/// Emits the adaptive IDEA-style dropdown trigger button.
+/// Emits the adaptive dropdown trigger button.
 pub(crate) fn emit_trigger(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

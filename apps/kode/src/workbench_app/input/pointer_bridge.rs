@@ -441,7 +441,7 @@ fn handle_primary_up(state: &mut WorkbenchState, bridge: &mut PointerBridgeState
             *capture = c
                 .terminal_slot_mut()
                 .end_selection_drag(row_idx, col, visible_rows);
-            // Copy-on-select mirrors Winc/xterm ergonomics when drag completes non-empty.
+            // Copy-on-select mirrors terminal/xterm ergonomics when drag completes non-empty.
             copied = c.terminal_slot().selected_text();
         }
         if let Some(text) = copied {
