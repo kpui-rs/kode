@@ -433,12 +433,13 @@ mod tests {
         assert!(ctrl_d(&mut state));
         assert!(state.controller.borrow().is_diff_toolbar_active());
 
-        // Switching focus back to the Editor preserves Ctrl+D select-next-occurrence.
+        // Switching focus back to the Editor preserves Ctrl+D select-next-occurrence under VsCode preset.
         {
             let mut c = state.controller.borrow_mut();
             c.git_log_mut().close_diff();
             c.sync_diff_active();
         }
+        state.shell.w6.keymap_preset = crate::workbench_app::picker::KeymapPreset::VsCode;
         state.shell.activate_panel(PanelId::Project);
         state.shell.panel_focus = None;
         state.shell.active_input = ActiveInput::Editor;
