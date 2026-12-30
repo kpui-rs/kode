@@ -18,7 +18,7 @@ env:
   # Pinned compatible kpui-rs/kpui Git commit SHA so Kode CI stays 100% deterministic.
   # The Integration Owner updates this pinned baseline SHA at every verified KPUI framework commit
   # (override via repository variable KPUI_COMPAT_REF or workflow_dispatch input when testing candidate upgrades).
-  KPUI_COMPAT_REF: ${{ inputs.kpui_ref || vars.KPUI_COMPAT_REF || '4a310480068680634e5b5e3d1340ad8e0b0aedcd' }}
+  KPUI_COMPAT_REF: ${{ inputs.kpui_ref || vars.KPUI_COMPAT_REF || 'd64e4c1b01edb60968ad4876b724ba279a024a2a' }}
 
 jobs:
   check:
