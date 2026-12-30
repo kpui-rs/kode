@@ -244,7 +244,9 @@ fn static_g3_mask(cmd: super::super::g3::G3Command, after: &ImpactSnapshot) -> R
         | G::DiffScrollDown
         | G::DiffPageUp
         | G::DiffPageDown
-        | G::DiffToggleWordWrap => RegionMask::EDITOR,
+        | G::DiffToggleWordWrap
+        | G::DiffToggleOptions
+        | G::DiffToggleAllFolds => RegionMask::EDITOR,
         G::DiffStageActiveHunk | G::DiffRevertActiveHunk => RegionMask::EDITOR
             .union(RegionMask::TOPBAR)
             .union(RegionMask::LEFT)
@@ -306,10 +308,38 @@ fn static_w10_mask(msg: W10Msg) -> RegionMask {
     }
 }
 
+/// Computes a stable editor-region signature for live Git gutter bars.
+///
+/// Short-circuits to `0` when no snapshot or hunks exist so unmodified files add zero churn, while
+/// ensuring newly computed, updated, or cleared bars always invalidate `REGION_EDITOR`.
+pub(super) fn git_gutter_signature(shell: &ShellState) -> u64 {
+    let Some(snap) = shell.w6.git_gutter.as_ref() else {
+        return 0;
+    };
+    let hunks = snap.hunks();
+    if hunks.is_empty() {
+        return 0;
+    }
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    if let Some(path) = shell.w6.git_gutter_path.as_deref() {
+        for &b in path.as_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3_u64);
+        }
+    }
+    hash = hash.rotate_left(7) ^ (hunks.len() as u64);
+    for hunk in hunks {
+        hash = hash.rotate_left(11) ^ hunk.start_line;
+        hash = hash.rotate_left(13) ^ hunk.end_line;
+        hash = hash.rotate_left(5) ^ (hunk.status as u64);
+        hash ^= ((hunk.removed_lines.len() as u64) << 16) ^ ((hunk.added_lines.len() as u64) << 32);
+    }
+    if hash == 0 { 1 } else { hash }
+}
+
 /// Computes a stable editor-region signature for the inline Git gutter hunk popover.
 ///
-/// Returns `0` whenever the popover is closed so background gutter snapshot refreshes never
-/// trigger spurious `REGION_EDITOR` repaints.
+/// Returns `0` whenever the popover is closed.
 pub(super) fn gutter_popup_signature(shell: &ShellState) -> u64 {
     let Some(idx) = shell.w6.gutter_popup_hunk else {
         return 0;

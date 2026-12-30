@@ -25,6 +25,17 @@ use crate::workbench_app::messages::{Command, WorkbenchState};
 
 /// Maximum line count compared with the exact LCS matrix before falling back to linear diffing.
 const MAX_LCS_LINES: usize = 512;
+/// Maximum active-buffer line count recomputed synchronously on unsaved keystrokes.
+const MAX_SYNC_GUTTER_RECOMPUTE_LINES: usize = 1000;
+
+/// Cache key guarding synchronous gutter recomputation against redundant work per revision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ComputedGutterKey {
+    rel_path: String,
+    doc_rev: u64,
+    saved_rev: u64,
+    source_gen: u64,
+}
 
 enum GutterJobResult {
     HeadBlob { rel_path: String, text: Option<String> },
@@ -39,6 +50,8 @@ struct GutterChannel {
     in_flight_blame: Option<String>,
     /// Cached HEAD blob per repo-relative path; inner `None` negative-caches missing/untracked files.
     base_blob: Option<(String, Option<String>)>,
+    /// Last `(path, doc_rev, saved_rev, source_gen)` processed for live gutter refresh.
+    computed_key: Option<ComputedGutterKey>,
 }
 
 impl Default for GutterChannel {
@@ -50,6 +63,7 @@ impl Default for GutterChannel {
             in_flight_head: None,
             in_flight_blame: None,
             base_blob: None,
+            computed_key: None,
         }
     }
 }
@@ -163,10 +177,20 @@ pub(crate) fn poll_gutter_async(state: &mut WorkbenchState) -> bool {
     for item in drained {
         match item {
             GutterJobResult::HeadBlob { rel_path, text } => {
+                let missing = text.is_none();
                 if let Ok(mut guard) = state.shell.w6.git_gutter_sync.inner.lock() {
-                    guard.base_blob = Some((rel_path, text));
+                    guard.base_blob = Some((rel_path.clone(), text));
+                    guard.computed_key = None;
                 }
-                changed |= recompute_active_gutter(state);
+                if missing {
+                    if state.shell.w6.git_gutter_path.as_deref() == Some(rel_path.as_str()) {
+                        state.shell.w6.git_gutter = None;
+                        state.shell.w6.git_gutter_path = None;
+                        changed = true;
+                    }
+                } else {
+                    changed |= recompute_active_gutter(state);
+                }
             }
             GutterJobResult::Blame { rel_path, lines } => {
                 if active_repo_rel_path(state).is_some_and(|(_, cur)| cur == rel_path) {
@@ -179,44 +203,82 @@ pub(crate) fn poll_gutter_async(state: &mut WorkbenchState) -> bool {
     changed
 }
 
+/// Recomputes live gutter bars when the cached HEAD blob is stale for `(rel_path, doc_rev)`.
+///
+/// Unchanged revisions short-circuit in `O(1)`. Files above `MAX_SYNC_GUTTER_RECOMPUTE_LINES`
+/// skip synchronous full-file diffing on unsaved keystrokes and recompute only on initial load,
+/// explicit save, reload, or checkout so large-file typing latency stays untouched.
+pub(crate) fn refresh_active_gutter_if_stale(state: &mut WorkbenchState) -> bool {
+    let Some((rel_path, doc_rev, saved_rev, source_gen, line_count)) = active_gutter_meta(state)
+    else {
+        return false;
+    };
+    let next_key = ComputedGutterKey {
+        rel_path: rel_path.clone(),
+        doc_rev,
+        saved_rev,
+        source_gen,
+    };
+    let should_recompute = {
+        let Ok(mut guard) = state.shell.w6.git_gutter_sync.inner.lock() else {
+            return false;
+        };
+        let has_blob = guard
+            .base_blob
+            .as_ref()
+            .is_some_and(|(p, b)| p == &rel_path && b.is_some());
+        if !has_blob || guard.computed_key.as_ref() == Some(&next_key) {
+            return false;
+        }
+        let prev = guard.computed_key.as_ref().filter(|k| k.rel_path == rel_path);
+    let is_save_reload_or_init = prev.is_none()
+        || prev.is_some_and(|k| k.source_gen != source_gen)
+        || (doc_rev == saved_rev && prev.is_some_and(|k| k.saved_rev != saved_rev));
+    if line_count > MAX_SYNC_GUTTER_RECOMPUTE_LINES && !is_save_reload_or_init {
+        guard.computed_key = Some(next_key);
+        false
+    } else {
+        true
+    }
+    };
+    should_recompute && recompute_active_gutter(state)
+}
+
 /// Recomputes `state.shell.w6.git_gutter` from cached HEAD blob and current live buffer text.
 pub(crate) fn recompute_active_gutter(state: &mut WorkbenchState) -> bool {
-    let Some((_, rel_path)) = active_repo_rel_path(state) else {
+    let Some((rel_path, doc_rev, saved_rev, source_gen, _)) = active_gutter_meta(state) else {
         return false;
     };
-    let base_blob = state
-        .shell
-        .w6
-        .git_gutter_sync
-        .inner
-        .lock()
-        .ok()
-        .and_then(|g| {
-            g.base_blob
-                .as_ref()
-                .filter(|(p, _)| p == &rel_path)
-                .and_then(|(_, b)| b.clone())
-        });
-    let Some(base_text) = base_blob else {
-        return false;
-    };
+    let base_blob = state.shell.w6.git_gutter_sync.inner.lock().ok().and_then(|g| {
+        g.base_blob.as_ref().filter(|(p, _)| p == &rel_path).and_then(|(_, b)| b.clone())
+    });
+    let Some(base_text) = base_blob else { return false; };
     let current = state.controller.try_borrow().ok().and_then(|c| {
-        let tab = c.active_tab()?;
-        let text = tab
+        c.active_tab()?
             .buffer()
             .read_bounded_text_window(ByteOffset::ZERO, MAX_BOUNDED_WINDOW_BYTES)
-            .ok()?;
-        Some(text)
+            .ok()
     });
-    let Some(cur_text) = current else {
-        return false;
-    };
+    let Some(cur_text) = current else { return false; };
     let snap = compute_gutter_snapshot(0, 0, &base_text, &cur_text);
     let changed = state.shell.w6.git_gutter.as_ref() != Some(&snap)
         || state.shell.w6.git_gutter_path.as_deref() != Some(rel_path.as_str());
     state.shell.w6.git_gutter = Some(snap);
-    state.shell.w6.git_gutter_path = Some(rel_path);
+    state.shell.w6.git_gutter_path = Some(rel_path.clone());
+    if let Ok(mut guard) = state.shell.w6.git_gutter_sync.inner.lock() {
+        guard.computed_key = Some(ComputedGutterKey { rel_path, doc_rev, saved_rev, source_gen });
+    }
     changed
+}
+
+fn active_gutter_meta(state: &WorkbenchState) -> Option<(String, u64, u64, u64, usize)> {
+    let c = state.controller.try_borrow().ok()?;
+    if !c.is_git_repo() { return None; }
+    let buf = c.active_tab()?.buffer();
+    buf.metadata().path()?;
+    let rel = c.active_display_path()?;
+    if rel.is_empty() || rel.starts_with("untitled") { return None; }
+    Some((rel.replace('\\', "/"), buf.revision().raw(), buf.saved_revision().raw(), buf.source_generation().raw(), buf.line_count() as usize))
 }
 
 /// Returns the cached `GitGutterSnapshot` only when it matches the currently active file path.

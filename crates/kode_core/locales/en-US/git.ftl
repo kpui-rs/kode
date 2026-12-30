@@ -594,3 +594,12 @@ git-commit-checks-summary = Pre-commit checks: checked { $checked } file(s), for
 git-commit-checks-none = No staged text files to check
 git-commit-history-title = History: { $path }
 git-commit-back = Back
+
+# Wave 22 Diff Gutter
+git-diff-opt-side-by-side = Side-by-Side Viewer
+git-diff-opt-unified = Unified Viewer
+git-diff-opt-top-bottom = Top-Bottom Viewer
+git-diff-opt-ignore-ws = Ignore Whitespace
+git-diff-opt-soft-wrap = Soft Wrap
+git-diff-opt-collapse-unchanged = Collapse Unchanged Lines
+git-diff-opt-expand-unchanged = Expand Unchanged Lines

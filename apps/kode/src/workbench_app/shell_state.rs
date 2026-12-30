@@ -11,8 +11,7 @@ mod settings;
 pub(crate) mod statusbar_prefs;
 pub(super) mod viewport;
 
-pub(crate) use self::overlays::Wave6ShellState;
-pub(crate) use self::viewport::{ListViewport, PaneScrollOffsets, ScrollRegion};
+pub(crate) use self::overlays::Wave6ShellState; pub(crate) use self::viewport::{ListViewport, PaneScrollOffsets, ScrollRegion};
 pub(crate) use self::settings::{
     ConfirmCloseChoice, DEFAULT_UI_FONT_SIZE_PX, SettingsState, TerminalShellChoice,
     UI_FONT_SIZE_PRESETS, UI_ZOOM_PRESETS, lsp_config,
@@ -146,6 +145,7 @@ pub(crate) struct ShellState {
     pub(crate) git_details_collapsed: bool,
     pub(crate) git_filter_bar_open: bool,
     pub(crate) git_options_open: bool,
+    pub(crate) diff_options_open: bool,
     pub(crate) problems_project: bool,
     pub(crate) notice: Option<String>,
     pub(crate) output_hub: OutputHub,
@@ -229,7 +229,7 @@ impl Default for ShellState {
             git_tree_collapsed: false,
             git_details_collapsed: false,
             git_filter_bar_open: true,
-            git_options_open: false,
+            git_options_open: false, diff_options_open: false,
             problems_project: false,
             notice: None,
             output_hub: OutputHub::new_initialized(),

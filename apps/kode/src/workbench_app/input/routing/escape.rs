@@ -53,6 +53,10 @@ pub(crate) fn handle_escape(state: &mut WorkbenchState) -> bool {
         state.shell.w6.find_in_files_open = false;
         return true;
     }
+    if state.shell.diff_options_open {
+        state.shell.diff_options_open = false;
+        return true;
+    }
     if state.shell.w6.gutter_popup_hunk.take().is_some() {
         return true;
     }

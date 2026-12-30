@@ -152,13 +152,28 @@ fn gutter_popup_hunk_toggle_step_and_close_invalidate_editor() {
     let cur_text = "new_a\nkeep1\nkeep2\nnew_b\nnew_c\n";
     let shifted_text = "new_a\nkeep1\nkeep2\nnew_b\nnew_c\nnew_d\n";
 
-    // Closed state must ignore background gutter snapshot updates without dirtying EDITOR.
+    // Closed popover still keeps gutter_popup_sig == 0, while live gutter bars dirty REGION_EDITOR.
     let closed_empty = ImpactSnapshot::capture(&state);
     assert_eq!(closed_empty.gutter_popup_sig, 0);
+    assert_eq!(closed_empty.git_gutter_sig, 0);
     state.shell.w6.git_gutter = Some(compute_gutter_snapshot(0, 0, base_text, cur_text));
+    state.shell.w6.git_gutter_path = Some("main.rs".to_owned());
     let closed_with_hunks = ImpactSnapshot::capture(&state);
     assert_eq!(closed_with_hunks.gutter_popup_sig, 0);
-    assert!(!diff_impact_snapshots(&closed_empty, &closed_with_hunks).contains(RegionMask::EDITOR));
+    assert_ne!(closed_with_hunks.git_gutter_sig, 0);
+    assert!(diff_impact_snapshots(&closed_empty, &closed_with_hunks).contains(RegionMask::EDITOR));
+
+    // Unchanged snapshot keeps signature stable and clean.
+    let closed_same = ImpactSnapshot::capture(&state);
+    assert_eq!(closed_with_hunks.git_gutter_sig, closed_same.git_gutter_sig);
+    assert!(!diff_impact_snapshots(&closed_with_hunks, &closed_same).contains(RegionMask::EDITOR));
+
+    // Clearing hunks resets git_gutter_sig to 0 and dirties REGION_EDITOR so stale bars clear.
+    state.shell.w6.git_gutter = Some(compute_gutter_snapshot(0, 0, base_text, base_text));
+    let closed_cleared = ImpactSnapshot::capture(&state);
+    assert_eq!(closed_cleared.git_gutter_sig, 0);
+    assert!(diff_impact_snapshots(&closed_with_hunks, &closed_cleared).contains(RegionMask::EDITOR));
+    state.shell.w6.git_gutter = Some(compute_gutter_snapshot(0, 0, base_text, cur_text));
 
     // Open hunk 0.
     state.shell.w6.gutter_popup_hunk = Some(0);
@@ -193,6 +208,138 @@ fn gutter_popup_hunk_toggle_step_and_close_invalidate_editor() {
     let closed_esc = ImpactSnapshot::capture(&state);
     assert_eq!(closed_esc.gutter_popup_sig, 0);
     assert!(diff_impact_snapshots(&reopened, &closed_esc).contains(RegionMask::EDITOR));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn temp_git_workspace(label: &str, content: &str) -> (PathBuf, WorkbenchState) {
+    let root = std::env::temp_dir().join(format!(
+        "kode-w22-gutter-{label}-{}-{}",
+        std::process::id(),
+        NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    let run_git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        assert!(out.status.success(), "git {args:?} failed");
+    };
+    run_git(&["init"]);
+    run_git(&["config", "user.email", "test@example.com"]);
+    run_git(&["config", "user.name", "Test"]);
+    std::fs::write(root.join("main.rs"), content).unwrap_or_else(|e| panic!("write: {e}"));
+    run_git(&["add", "main.rs"]);
+    run_git(&["commit", "-m", "init"]);
+    let mut controller = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("workbench: {e}"));
+    controller
+        .open_file("main.rs")
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    let state = WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::INVALID);
+    (root, state)
+}
+
+/// Verifies `poll_gutter_async` and live buffer edits recompute hunks and dirty `REGION_EDITOR`.
+#[test]
+fn live_gutter_poll_edit_and_revert_hunk_update_and_clear_editor_bars() {
+    use crate::workbench_app::emit::editor::gutter_diff;
+
+    let base_text = "fn main() {\n    let x = 1;\n}\n";
+    let (root, mut state) = temp_git_workspace("live-edit", base_text);
+    gutter_diff::enqueue_head_blob_for_test(&state, "main.rs", base_text);
+    let before_poll = ImpactSnapshot::capture(&state);
+    assert!(gutter_diff::poll_gutter_async(&mut state));
+    assert_eq!(
+        state.shell.w6.git_gutter.as_ref().map(|s| s.hunks().len()),
+        Some(0)
+    );
+    let clean_snap = ImpactSnapshot::capture(&state);
+    assert_eq!(clean_snap.git_gutter_sig, 0);
+
+    // Editing a small buffer (<= 1000 lines) recomputes gutter bars and dirties REGION_EDITOR.
+    let edited = "fn main() {\n    let x = 999;\n}\n";
+    {
+        let mut c = state.controller.borrow_mut();
+        let len = c.active_tab().map_or(0, |t| t.buffer().len());
+        c.select_byte_range(0, len);
+        let _ = c.replace_selection_or_insert(edited);
+    }
+    assert!(gutter_diff::refresh_active_gutter_if_stale(&mut state));
+    let edited_snap = ImpactSnapshot::capture(&state);
+    assert_ne!(before_poll.git_gutter_sig, edited_snap.git_gutter_sig);
+    assert_ne!(edited_snap.git_gutter_sig, 0);
+    assert!(diff_impact_snapshots(&clean_snap, &edited_snap).contains(RegionMask::EDITOR));
+    assert_eq!(
+        state.shell.w6.git_gutter.as_ref().map(|s| s.hunks().len()),
+        Some(1)
+    );
+    // Unchanged revision short-circuits immediately in O(1).
+    assert!(!gutter_diff::refresh_active_gutter_if_stale(&mut state));
+
+    // Revert Hunk restores the original line and clears gutter hunks + git_gutter_sig.
+    state.shell.w6.gutter_popup_hunk = Some(0);
+    crate::workbench_app::messages::chrome_layout::reduce_gutter_popup_op(&mut state, 2);
+    let reverted_text = state
+        .controller
+        .borrow()
+        .active_tab()
+        .and_then(|t| t.buffer().read_text().ok())
+        .unwrap_or_default();
+    assert_eq!(reverted_text, base_text);
+    assert_eq!(
+        state.shell.w6.git_gutter.as_ref().map(|s| s.hunks().len()),
+        Some(0)
+    );
+    let reverted_snap = ImpactSnapshot::capture(&state);
+    assert_eq!(reverted_snap.git_gutter_sig, 0);
+    assert!(diff_impact_snapshots(&edited_snap, &reverted_snap).contains(RegionMask::EDITOR));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Verifies large buffers (> 2000 lines) skip synchronous full-file diffing on keystrokes.
+#[test]
+fn large_buffer_keystroke_skips_sync_gutter_diff_until_save() {
+    use crate::workbench_app::emit::editor::gutter_diff;
+
+    let base_text: String = (0..2100).map(|i| format!("let line_{i} = {i};\n")).collect();
+    let (root, mut state) = temp_git_workspace("large-skip", &base_text);
+    gutter_diff::enqueue_head_blob_for_test(&state, "main.rs", &base_text);
+    let _ = gutter_diff::poll_gutter_async(&mut state);
+    assert_eq!(
+        state.shell.w6.git_gutter.as_ref().map(|s| s.hunks().len()),
+        Some(0)
+    );
+
+    // Unsaved keystroke on a > 2000-line file must skip sync full-file diffing.
+    {
+        let mut c = state.controller.borrow_mut();
+        c.select_byte_range(0, 0);
+        let _ = c.replace_selection_or_insert("// edited\n");
+    }
+    assert!(!gutter_diff::refresh_active_gutter_if_stale(&mut state));
+    assert_eq!(
+        state.shell.w6.git_gutter.as_ref().map(|s| s.hunks().len()),
+        Some(0)
+    );
+
+    // Explicit Save recomputes the gutter snapshot cleanly.
+    {
+        let mut c = state.controller.borrow_mut();
+        c.save_active().unwrap_or_else(|e| panic!("save failed: {e}"));
+    }
+    assert!(gutter_diff::refresh_active_gutter_if_stale(&mut state));
+    assert!(
+        state
+            .shell
+            .w6
+            .git_gutter
+            .as_ref()
+            .is_some_and(|s| !s.hunks().is_empty())
+    );
 
     let _ = std::fs::remove_dir_all(&root);
 }

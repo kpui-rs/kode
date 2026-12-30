@@ -561,3 +561,12 @@ git-commit-checks-summary = 提交前检查：已检查 { $checked } 个文件�
 git-commit-checks-none = 没有可检查的已暂存文本文件
 git-commit-history-title = 历史记录：{ $path }
 git-commit-back = 返回
+
+# Wave 22 Diff Gutter
+git-diff-opt-side-by-side = 并排视图
+git-diff-opt-unified = 统一视图
+git-diff-opt-top-bottom = 上下视图
+git-diff-opt-ignore-ws = 忽略空白
+git-diff-opt-soft-wrap = 自动换行
+git-diff-opt-collapse-unchanged = 折叠未更改行
+git-diff-opt-expand-unchanged = 展开未更改行
