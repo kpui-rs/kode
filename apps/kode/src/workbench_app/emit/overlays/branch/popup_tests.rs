@@ -396,3 +396,103 @@ fn clicking_non_current_branch_row_opens_menu_and_checkout_switches_real_repo() 
     }
     assert!(switched, "Checkout MenuItem must switch real git repo to main");
 }
+
+#[test]
+fn wave21_repo_palette_is_deterministic_by_name() {
+    let expected = [
+        0xFF3F_8E85, 0xFF6E_63B5, 0xFF8C_539E, 0xFF4D_8A5A, 0xFF8D_5E46,
+        0xFF8A_7643, 0xFF8A_566B, 0xFF2B_8C5B, 0xFF4C_7BBF, 0xFF7D_6E5D,
+    ];
+    assert_eq!(widgets::GIT_REPO_BADGE_PALETTE, expected);
+    for name in ["kpui", "kode", "kpui-docs", ".github"] {
+        let c = widgets::repo_badge_color_u32(name);
+        assert!(expected.contains(&c), "color for {name} must come from shared palette");
+        assert_eq!(c, widgets::repo_badge_color_u32(&name.to_uppercase()));
+    }
+    assert_ne!(
+        widgets::repo_badge_color_u32("kpui"),
+        widgets::repo_badge_color_u32("kode")
+    );
+}
+
+#[test]
+fn wave21_popup_emits_two_action_sections_multi_repo_squares_and_amber_head_tag() {
+    use crate::workbench_app::controller::git_multi_repo::GitRepoUiEntry;
+    use crate::workbench_app::i18n::tr_in;
+    use kode_core::i18n::LocaleId;
+
+    assert_eq!(tr_in(LocaleId::ZhCn, "git-branch-action-new-worktree"), "新建工作树…");
+    assert!(
+        tr_in(LocaleId::EnUs, "git-branch-local-in-repo").contains("Local Branches in")
+    );
+    assert!(
+        tr_in(LocaleId::ZhCn, "git-branch-local-in-repo").contains("中的本地分支")
+    );
+
+    let tmp = branch_fixture_repo("w21-popup-layout", 1);
+    let controller = std::rc::Rc::new(std::cell::RefCell::new(
+        crate::workbench_app::controller::KodeWorkbench::new(&tmp.root)
+            .unwrap_or_else(|e| panic!("open workbench: {e}")),
+    ));
+    controller.borrow_mut().ensure_branch_inventory_loaded();
+    let scopes_cell = std::rc::Rc::new(std::cell::Cell::new(None));
+    let inner = WorkbenchApp::new(std::rc::Rc::clone(&controller), &WorkbenchSettings::new())
+        .with_regions(
+            std::rc::Rc::clone(&scopes_cell),
+            std::sync::Arc::new(crate::workbench_app::regions::RegionEmitCounters::default()),
+        );
+    struct MultiSeedApp(WorkbenchApp);
+    impl Application for MultiSeedApp {
+        type State = ValueState<WorkbenchState>;
+        type Message = WorkbenchMsg;
+        type Routes = WorkbenchRoutes;
+        fn initial_state(&self) -> Self::State {
+            let mut s = <WorkbenchApp as Application>::initial_state(&self.0);
+            s.0.shell.open_popup = Some(PopupKind::Branch);
+            s.0.shell.w6.git_multi.active_index = Some(0);
+            s.0.shell.w6.git_multi.repos = vec![
+                GitRepoUiEntry {
+                    index: 0,
+                    name: "kode".to_owned(),
+                    branch: "main".to_owned(),
+                    is_active: true,
+                    ..GitRepoUiEntry::default()
+                },
+                GitRepoUiEntry {
+                    index: 1,
+                    name: "kpui".to_owned(),
+                    branch: "main".to_owned(),
+                    ..GitRepoUiEntry::default()
+                },
+            ];
+            s
+        }
+        fn register(&mut self, setup: &mut AppSetup<'_, Self::State, Self::Message>) -> Result<Self::Routes, kpui::kernel::RegisterError> {
+            <WorkbenchApp as Application>::register(&mut self.0, setup)
+        }
+        fn emit(&self, state: &Self::State, routes: &Self::Routes, scope: ScopeId, writer: &mut SlotWriter) {
+            <WorkbenchApp as Application>::emit(&self.0, state, routes, scope, writer);
+        }
+        fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
+            <WorkbenchApp as Application>::reducer()
+        }
+    }
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut rt = AppRuntime::new(MultiSeedApp(inner), host).unwrap_or_else(|e| panic!("rt: {e}"));
+    let scope = rt.create_scope().unwrap_or_else(|e| panic!("scope: {e}"));
+    rt.bind_region(crate::workbench_app::regions::REGION_OVERLAY, scope).unwrap_or_else(|e| panic!("bind: {e}"));
+    let d = ScopeId::INVALID;
+    scopes_cell.set(Some(crate::workbench_app::regions::RegionScopes { root: d, topbar: d, left: d, editor: d, bottom: d, right: d, status: d, overlay: scope }));
+    rt.rebuild_frame().unwrap_or_else(|e| panic!("frame: {e}"));
+    let slots = rt.kernel().committed_scope_slots(scope).unwrap_or_else(|| panic!("slots"));
+    let texts: Vec<String> = slots.iter().filter_map(|s| rt.kernel().committed_text(scope, s).map(str::to_string)).collect();
+    for expected in ["Update Project…", "Ctrl+T", "Commit…", "Ctrl+K", "Push…", "Ctrl+Shift+K", "New Branch…", "Ctrl+Alt+N", "New Worktree…", "Checkout Tag or Revision…", "kode", "kpui", "Local Branches in kode"] {
+        assert!(texts.iter().any(|t| t == expected), "missing expected popup text: {expected}; got {texts:?}");
+    }
+    let popup = NodeKey::from_str("kode/popup/menu");
+    let first_repo_square = popup.child(40).child(70_000).child(10).child(6).child(1);
+    assert!(slots.iter().any(|s| s.key == first_repo_square), "missing 12x12 repo badge canvas");
+    let sq_slot = slots.iter().find(|s| s.key == first_repo_square).unwrap_or_else(|| panic!("square"));
+    let sq_cmds = rt.kernel().committed_canvas_commands(scope, sq_slot).unwrap_or_else(|| panic!("canvas cmds"));
+    assert!(matches!(sq_cmds.first(), Some(kpui::types::VectorCommand::FillPolygon { color, .. }) if *color == widgets::argb_to_color(widgets::repo_badge_color_u32("kode"))));
+}

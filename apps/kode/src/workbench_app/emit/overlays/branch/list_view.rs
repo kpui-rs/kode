@@ -15,13 +15,20 @@ use crate::workbench_app::i18n::{tr, tr_args};
 use super::super::super::common::RenderContext;
 use super::super::super::scrollbar::{self, ScrollbarThumb};
 use super::super::branch_actions::{
-    BRANCH_LIST_WIDTH_PX, branch_list_height, branch_virtual_slice, branch_visible_rows,
-    clamp_branch_popup_scroll, create_branch_fallback_label, emit_branch_submenu,
-    emit_submenu_toggle, filter_and_rank_branches,
+    BRANCH_LIST_WIDTH_PX, BRANCH_POPUP_ROW_HEIGHT_PX, branch_list_height, branch_virtual_slice,
+    branch_visible_rows, clamp_branch_popup_scroll, create_branch_fallback_label,
+    emit_branch_submenu, emit_submenu_toggle, filter_and_rank_branches,
 };
 use super::actions_view::emit_separator;
+use super::widgets::{
+    apply_fixed_size, branch_name_max_chars, emit_amber_tag_icon, emit_fixed_spacer,
+    format_detached_head, truncate_branch_name, BranchRowBudget,
+};
 use super::{BRANCH_SCROLLBAR_GUTTER_PX, ScrollbarGutter, apply_list_bounds, apply_row_height};
-use crate::workbench_app::chrome::tokens::{BRANCH_ROW_HEIGHT_PX, spacing};
+use crate::workbench_app::chrome::tokens::spacing;
+
+/// Horizontal indent (`20px`) applied to branch rows beneath section headers.
+pub(super) const BRANCH_ROW_INDENT_PX: f32 = 20.0;
 
 /// Disclosure state for a branch popup section header.
 #[derive(Clone, Copy)]
@@ -153,6 +160,29 @@ fn build_branch_rows<'a>(
     rows
 }
 
+/// Resolves the localized section header label, using `Local Branches in <repo>` for local refs.
+fn section_header_label(context: &RenderContext<'_>, label_key: &str) -> String {
+    if label_key == "git-branch-section-local" {
+        let repo_name = context
+            .shell
+            .w6
+            .git_multi
+            .active_repo()
+            .map(|r| r.name.as_str())
+            .filter(|name| !name.trim().is_empty())
+            .or_else(|| {
+                std::path::Path::new(context.workspace_root)
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .filter(|name| !name.trim().is_empty())
+            });
+        if let Some(repo) = repo_name {
+            return tr_args("git-branch-local-in-repo", &[("repo", ArgValue::Str(repo))]);
+        }
+    }
+    tr(label_key)
+}
+
 /// Emits the grouped virtualized branch list with fallback creation and detached label.
 pub(super) fn emit_branch_list(
     writer: &mut SlotWriter,
@@ -246,7 +276,7 @@ fn emit_virtual_branch_rows(
                     writer,
                     context,
                     row_key,
-                    &tr(label_key),
+                    &section_header_label(context, label_key),
                     gutter,
                     *remote_state,
                 );
@@ -284,7 +314,7 @@ fn emit_branch_scrollbar(
     );
 }
 
-/// Emits one IDEA section header row with a disclosure chevron and muted label.
+/// Emits one `26px` section header row with a disclosure chevron and muted label.
 fn emit_section_header(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -294,7 +324,7 @@ fn emit_section_header(
     remote_state: RemoteSectionState,
 ) {
     writer.begin_container(row, context.styles.shell.controls.menu_item);
-    apply_row_height(writer, BRANCH_ROW_HEIGHT_PX);
+    apply_row_height(writer, BRANCH_POPUP_ROW_HEIGHT_PX);
     if !matches!(remote_state, RemoteSectionState::Fixed) {
         writer.on_click(context.routes.extra_w9.branch_toggle_remote.bind(0));
     }
@@ -305,7 +335,8 @@ fn emit_section_header(
         KodeIcon::ChevronDown
     };
     writer.icon_source(row.child(1), chevron.source(), context.styles.text.muted);
-    writer.text_styled(row.child(2), context.styles.text.dim, label);
+    apply_fixed_size(writer, 13.0, 13.0);
+    writer.text_styled(row.child(2), context.styles.text.muted, label);
     emit_scrollbar_gutter(writer, context, row, gutter);
     writer.end();
 }
@@ -359,7 +390,7 @@ fn emit_branch_row(
         context.styles.text.muted
     };
     writer.begin_container(row, context.styles.shell.controls.menu_item);
-    apply_row_height(writer, BRANCH_ROW_HEIGHT_PX);
+    apply_row_height(writer, BRANCH_POPUP_ROW_HEIGHT_PX);
     if !busy {
         writer.on_click(context.routes.extra_w9.branch_toggle_menu.bind(ref_id));
         writer.on_secondary_click(context.routes.extra_w9.branch_toggle_menu.bind(ref_id));
@@ -376,12 +407,13 @@ fn emit_branch_row(
         has_scrollbar_gutter: matches!(gutter, ScrollbarGutter::Visible),
     });
     let display_name = truncate_branch_name(branch.name(), max_name_chars);
-    let marker = if branch.is_current() {
-        KodeIcon::Tag
+    emit_fixed_spacer(writer, context, row.child(19), BRANCH_ROW_INDENT_PX);
+    if branch.is_current() {
+        emit_amber_tag_icon(writer, context, row.child(1));
     } else {
-        KodeIcon::GitBranch
-    };
-    writer.icon_source(row.child(1), marker.source(), icon_style);
+        writer.icon_source(row.child(1), KodeIcon::GitBranch.source(), icon_style);
+        apply_fixed_size(writer, 14.0, 14.0);
+    }
     writer.text_styled(row.child(2), name_style, &display_name);
     spacer(writer, context, row.child(3));
     if let Some(upstream) = branch.upstream() {
@@ -408,65 +440,6 @@ fn emit_branch_row(
             ref_id,
         );
     }
-}
-
-/// Row trailing content descriptors used to compute available branch-name width.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct BranchRowBudget<'a> {
-    pub(crate) upstream: Option<&'a str>,
-    pub(crate) sync_label: Option<&'a str>,
-    pub(crate) has_worktree: bool,
-    pub(crate) show_submenu_chevron: bool,
-    pub(crate) has_scrollbar_gutter: bool,
-}
-
-/// Computes how many characters fit in the branch name column from live row width.
-///
-/// Reserves width only for trailing badges and the clean `>` submenu chevron,
-/// matching the `menu_item` 10px horizontal padding and 8px sibling gap.
-pub(crate) fn branch_name_max_chars(budget: BranchRowBudget<'_>) -> usize {
-    let font_px = crate::workbench_app::chrome::tokens::font_scale().sm().0;
-    let has_trailing = budget.upstream.is_some()
-        || budget.sync_label.is_some()
-        || budget.has_worktree
-        || budget.show_submenu_chevron;
-    let mut used_px = if has_trailing { 52.0 } else { 44.0 };
-    if budget.has_scrollbar_gutter {
-        used_px += BRANCH_SCROLLBAR_GUTTER_PX;
-    }
-    if budget.show_submenu_chevron {
-        // Single compact 22px `>` submenu chevron button.
-        used_px += 26.0;
-    }
-    if let Some(up) = budget.upstream {
-        used_px += crate::workbench_app::font_metrics::text_width_px(up, font_px).min(96.0) + 8.0;
-    }
-    if let Some(sync) = budget.sync_label {
-        used_px += crate::workbench_app::font_metrics::text_width_px(sync, font_px) + 8.0;
-    }
-    if budget.has_worktree {
-        used_px += 26.0;
-    }
-    let avail_px = (BRANCH_LIST_WIDTH_PX - used_px).max(60.0);
-    let char_px = crate::workbench_app::font_metrics::ui_char_width_px(font_px, true).max(1.0);
-    (avail_px / char_px).floor().clamp(12.0, 44.0) as usize
-}
-
-/// Formats a detached `HEAD` label via Fluent with a 7-character short OID.
-pub(crate) fn format_detached_head(oid: &str) -> String {
-    let short = oid.get(..7).unwrap_or(oid);
-    tr_args("git-branch-detached-at", &[("short", ArgValue::Str(short))])
-}
-
-/// Truncates a long branch name cleanly at Unicode character boundaries.
-pub(crate) fn truncate_branch_name(name: &str, max_chars: usize) -> String {
-    if name.chars().count() <= max_chars {
-        return name.to_owned();
-    }
-    let keep = max_chars.saturating_sub(1);
-    let mut out: String = name.chars().take(keep).collect();
-    out.push('…');
-    out
 }
 
 /// Binds the create-branch fallback row to toggle the inline form (or Noop while busy).

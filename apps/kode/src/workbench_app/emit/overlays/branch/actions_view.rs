@@ -4,7 +4,7 @@
 
 use kode_core::i18n::ArgValue;
 use kode_git::commit_flow::validate_branch_name;
-use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
 use crate::workbench_app::emit::common::{command_action, g3_action, spacer, text_button};
@@ -12,8 +12,20 @@ use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::{Command, G3Command};
 
 use super::super::super::common::RenderContext;
+use super::super::branch_actions::BRANCH_LIST_WIDTH_PX;
+use super::widgets::{
+    BranchActionGlyph, apply_fixed_size, emit_action_glyph, emit_fixed_spacer, emit_section_divider,
+};
 
-/// Emits the IDEA-style branch filter row with inline Fetch and Settings icon buttons.
+/// Exact icon descriptor for each action row matching the reference topbar popup.
+#[derive(Clone, Copy)]
+enum QuickActionIcon {
+    Glyph(BranchActionGlyph),
+    Icon(KodeIcon),
+    Blank,
+}
+
+/// Emits the search row (`height: 28px`) with right-side `24×24` Update and Settings icon buttons.
 pub(super) fn emit_filter_input(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -24,55 +36,68 @@ pub(super) fn emit_filter_input(
     let fetch_lbl = tr("git-branch-fetch");
     let settings_lbl = tr("topbar-a11y-settings");
     let busy = context.shell.branch_flow.is_busy();
-    writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
-        writer.begin_container(node.child(1), context.styles.shell.dock.input);
-        writer.on_click(command_action(context, Command::FocusBranchFilter));
-        writer.a11y(SemanticRole::TextBox, &a11y_lbl);
-        writer.icon_source(
-            node.child(2),
-            KodeIcon::Search.source(),
-            context.styles.text.muted,
+    let muted_color = context.shell.theme.colors().text_muted;
+    writer.begin_container(node, context.styles.shell.frame.topbar_group);
+    apply_fixed_size(writer, BRANCH_LIST_WIDTH_PX, 34.0);
+    writer.begin_container(node.child(1), context.styles.shell.dock.input);
+    if let Ok(over) =
+        LayoutOverride::new_checked(0.0, 28.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_H)
+    {
+        writer.set_layout_override(over);
+    }
+    writer.on_click(command_action(context, Command::FocusBranchFilter));
+    writer.a11y(SemanticRole::TextBox, &a11y_lbl);
+    writer.icon_source(
+        node.child(2),
+        KodeIcon::Search.source(),
+        context.styles.text.muted,
+    );
+    apply_fixed_size(writer, 14.0, 14.0);
+    if context.shell.branch_filter.is_empty() {
+        writer.text_styled(node.child(3), context.styles.text.dim, &placeholder);
+    } else {
+        writer.text_styled(
+            node.child(3),
+            context.styles.text.body,
+            &context.shell.branch_filter,
         );
-        if context.shell.branch_filter.is_empty() {
-            writer.text_styled(node.child(3), context.styles.text.dim, &placeholder);
-        } else {
-            writer.text_styled(
-                node.child(3),
-                context.styles.text.body,
-                &context.shell.branch_filter,
-            );
-        }
-        writer.end();
-        let fetch_action = if busy {
-            command_action(context, Command::Noop)
-        } else {
-            g3_action(context, G3Command::GitLogFetch)
-        };
-        crate::workbench_app::emit::common::icon_source_button_a11y(
-            writer,
-            node.child(4),
-            context.styles.shell.controls.icon_button,
-            KodeIcon::Refresh.source(),
-            context.styles.text.muted,
-            fetch_action,
-            (SemanticRole::Button, &fetch_lbl),
-        );
-        crate::workbench_app::emit::common::icon_source_button_a11y(
-            writer,
-            node.child(5),
-            context.styles.shell.controls.icon_button,
-            KodeIcon::Settings.source(),
-            context.styles.text.muted,
-            command_action(context, Command::ToggleSettings),
-            (SemanticRole::Button, &settings_lbl),
-        );
-    });
+    }
+    writer.end();
+    let fetch_action = if busy {
+        command_action(context, Command::Noop)
+    } else {
+        g3_action(context, G3Command::GitLogFetch)
+    };
+    writer.begin_container(node.child(4), context.styles.shell.controls.icon_button);
+    apply_fixed_size(writer, 24.0, 24.0);
+    writer.on_click(fetch_action);
+    writer.a11y(SemanticRole::Button, &fetch_lbl);
+    emit_action_glyph(
+        writer,
+        context,
+        node.child(4).child(1),
+        BranchActionGlyph::HeaderUpdate,
+        muted_color,
+    );
+    writer.end();
+    writer.begin_container(node.child(5), context.styles.shell.controls.icon_button);
+    apply_fixed_size(writer, 24.0, 24.0);
+    writer.on_click(command_action(context, Command::ToggleSettings));
+    writer.a11y(SemanticRole::Button, &settings_lbl);
+    writer.icon_source(
+        node.child(5).child(1),
+        KodeIcon::Settings.source(),
+        context.styles.text.muted,
+    );
+    apply_fixed_size(writer, 15.0, 15.0);
+    writer.end();
+    writer.end();
 }
 
-/// Builds the IDEA-style branch popup quick-action rows (Group 1 + Group 2).
+/// Builds the two action sections matching `ref-4`: 3 global VCS rows + 3 branch/worktree rows.
 fn quick_action_rows(
     context: &RenderContext<'_>,
-) -> [(KodeIcon, String, &'static str, kpui::prelude::BoundAction, bool); 5] {
+) -> [(QuickActionIcon, String, &'static str, BoundAction, bool); 6] {
     let busy = context.shell.branch_flow.is_busy();
     let noop = command_action(context, Command::Noop);
     let act = |cmd| if busy { noop } else { command_action(context, cmd) };
@@ -81,21 +106,63 @@ fn quick_action_rows(
     } else {
         tr("git-branch-action-update")
     };
+    let worktree_action = if busy {
+        noop
+    } else {
+        context.routes.extra_w9.branch_worktrees.bind(0)
+    };
     let checkout_tag = if busy {
         noop
     } else {
         context.routes.extra_w9.branch_checkout_tag.bind(0)
     };
     [
-        (KodeIcon::GitPull, update_lbl, "Ctrl+T", act(Command::UpdateProject), false),
-        (KodeIcon::GitCommit, tr("git-branch-action-commit"), "Ctrl+K", act(Command::OpenCommit), false),
-        (KodeIcon::GitPush, tr("git-branch-action-push"), "Ctrl+Shift+K", act(Command::PushCurrentBranch), false),
-        (KodeIcon::Plus, tr("git-branch-action-new"), "Ctrl+Alt+N", act(Command::ToggleNewBranchInput), true),
-        (KodeIcon::Tag, tr("git-branch-checkout-tag"), "", checkout_tag, false),
+        (
+            QuickActionIcon::Glyph(BranchActionGlyph::UpdateDownLeft),
+            update_lbl,
+            "Ctrl+T",
+            act(Command::UpdateProject),
+            false,
+        ),
+        (
+            QuickActionIcon::Icon(KodeIcon::GitCommit),
+            tr("git-branch-action-commit"),
+            "Ctrl+K",
+            act(Command::OpenCommit),
+            false,
+        ),
+        (
+            QuickActionIcon::Glyph(BranchActionGlyph::PushUpRight),
+            tr("git-branch-action-push"),
+            "Ctrl+Shift+K",
+            act(Command::PushCurrentBranch),
+            false,
+        ),
+        (
+            QuickActionIcon::Icon(KodeIcon::Plus),
+            tr("git-branch-action-new"),
+            "Ctrl+Alt+N",
+            act(Command::ToggleNewBranchInput),
+            true,
+        ),
+        (
+            QuickActionIcon::Icon(KodeIcon::Worktree),
+            tr("git-branch-action-new-worktree"),
+            "",
+            worktree_action,
+            false,
+        ),
+        (
+            QuickActionIcon::Blank,
+            tr("git-branch-checkout-tag"),
+            "",
+            checkout_tag,
+            false,
+        ),
     ]
 }
 
-/// Emits the IDEA-style vertical Git actions and filters them with the branch search query.
+/// Emits Section 1 (global VCS) and Section 2 (branch/worktree) filtered by search text.
 pub(super) fn emit_quick_actions(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -109,6 +176,7 @@ pub(super) fn emit_quick_actions(
     if !has_any_repo {
         return;
     }
+    let muted_color = context.shell.theme.colors().text_muted;
     let mut emitted = 0_u64;
     for (index, (icon, label, shortcut, bound, separator_before)) in
         quick_action_rows(context).into_iter().enumerate()
@@ -121,9 +189,29 @@ pub(super) fn emit_quick_actions(
             emit_separator(writer, context, row.child(10));
         }
         writer.begin_container(row, context.styles.shell.controls.menu_item);
+        if let Ok(over) =
+            LayoutOverride::new_checked(0.0, 28.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_H)
+        {
+            writer.set_layout_override(over);
+        }
         writer.on_click(bound);
         writer.a11y(SemanticRole::MenuItem, &label);
-        writer.icon_source(row.child(1), icon.source(), context.styles.text.muted);
+        match icon {
+            QuickActionIcon::Glyph(glyph) => {
+                emit_action_glyph(writer, context, row.child(1), glyph, muted_color);
+            }
+            QuickActionIcon::Icon(kode_icon) => {
+                writer.icon_source(
+                    row.child(1),
+                    kode_icon.source(),
+                    context.styles.text.muted,
+                );
+                apply_fixed_size(writer, 16.0, 16.0);
+            }
+            QuickActionIcon::Blank => {
+                emit_fixed_spacer(writer, context, row.child(1), 16.0);
+            }
+        }
         writer.text_styled(row.child(2), context.styles.text.body, &label);
         if !shortcut.is_empty() {
             spacer(writer, context, row.child(3));
@@ -142,10 +230,9 @@ pub(crate) fn branch_action_matches(query: &str, label: &str, shortcut: &str) ->
         || shortcut.to_lowercase().contains(&needle)
 }
 
-/// Emits the shared one-pixel divider used between Git action groups and branch sections.
+/// Emits the crisp one-pixel full-width divider used between Branch Popup sections.
 pub(super) fn emit_separator(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    writer.begin_container(node, context.styles.shell.controls.menu_separator);
-    writer.end();
+    emit_section_divider(writer, context, node, BRANCH_LIST_WIDTH_PX);
 }
 
 /// Emits the inline new-branch creation form with live validation and tracking hints.
