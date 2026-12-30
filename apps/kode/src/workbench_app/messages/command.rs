@@ -350,7 +350,7 @@ impl Command {
     pub(crate) const fn decode(raw: u64) -> WorkbenchMsg {
         match raw {
             100..=139 => Self::decode_g2(raw),
-            140..=179 | 260..=262 => match super::G3Command::decode(raw) {
+            140..=179 | 260..=264 => match super::G3Command::decode(raw) {
                 Some(message) => message,
                 None => WorkbenchMsg::Noop,
             },

@@ -15,7 +15,7 @@ use super::gutter_widgets::{
     fixed_width,
 };
 use super::viewport::{ToolbarBudgetInput, toolbar_path_max_chars, truncate_path_tail};
-use super::{DIFF_CMD_JUMP_TO_SOURCE, DIFF_CMD_TOGGLE_WORD_WRAP};
+use super::{DIFF_CMD_JUMP_TO_SOURCE, DIFF_CMD_TOGGLE_OPTIONS, DIFF_CMD_TOGGLE_WORD_WRAP};
 use crate::icons::KodeIcon;
 use crate::workbench_app::chrome::tokens::DIFF_CENTER_COLUMN_WIDTH_PX;
 use crate::workbench_app::controller::DiffViewData;
@@ -186,7 +186,13 @@ fn emit_view_icons(
             context.styles.text.inherit_sm,
             context.routes.command.bind(DIFF_CMD_JUMP_TO_SOURCE),
         );
-        writer.begin_container(node.child(7), styles.diff_icon_btn);
+        let opts_style = if context.shell.diff_options_open {
+            styles.diff_icon_btn_active
+        } else {
+            styles.diff_icon_btn
+        };
+        writer.begin_container(node.child(7), opts_style);
+        writer.on_click(context.routes.command.bind(DIFF_CMD_TOGGLE_OPTIONS));
         writer.a11y(SemanticRole::Button, &tr("git-diff-options-a11y"));
         writer.icon_source(
             node.child(7).child(1),

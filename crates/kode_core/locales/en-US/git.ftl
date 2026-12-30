@@ -575,3 +575,12 @@ git-w21-minimize = Minimize
 git-w21-close-tab = Close Tab
 git-w21-new-console = New Console
 git-w21-paths = Paths
+
+# Wave 22 Diff Gutter
+git-diff-opt-side-by-side = Side-by-Side Viewer
+git-diff-opt-unified = Unified Viewer
+git-diff-opt-top-bottom = Top-Bottom Viewer
+git-diff-opt-ignore-ws = Ignore Whitespace
+git-diff-opt-soft-wrap = Soft Wrap
+git-diff-opt-collapse-unchanged = Collapse Unchanged Lines
+git-diff-opt-expand-unchanged = Expand Unchanged Lines

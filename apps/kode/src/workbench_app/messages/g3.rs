@@ -27,6 +27,8 @@ pub(crate) enum G3Command {
     DiffRevertActiveHunk,
     DiffToggleWordWrap,
     DiffJumpToSource,
+    DiffToggleOptions,
+    DiffToggleAllFolds,
     GitLogRefresh,
     GitLogFetch,
     GitLogLocateHead,
@@ -91,6 +93,8 @@ impl G3Command {
             Self::DiffStageActiveHunk => 171,
             Self::DiffRevertActiveHunk => 172,
             Self::DiffJumpToSource => 179,
+            Self::DiffToggleOptions => 263,
+            Self::DiffToggleAllFolds => 264,
             Self::GitLogGraphScrollUp => 173,
             Self::GitLogGraphScrollDown => 174,
             Self::GitLogGraphPageUp => 175,
@@ -140,6 +144,8 @@ impl G3Command {
             171 => Self::DiffStageActiveHunk,
             172 => Self::DiffRevertActiveHunk,
             179 => Self::DiffJumpToSource,
+            263 => Self::DiffToggleOptions,
+            264 => Self::DiffToggleAllFolds,
             173 => Self::GitLogGraphScrollUp,
             174 => Self::GitLogGraphScrollDown,
             175 => Self::GitLogGraphPageUp,
@@ -215,11 +221,14 @@ fn reduce_g3_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Resul
     use kode_git::{DiffCompareMode, DiffViewLayout};
 
     match cmd {
-        G3Command::DiffClose => super::reduce::with_controller(state, |c| {
-            c.git_log_mut().close_diff();
-            c.sync_diff_active();
-            Ok(())
-        }),
+        G3Command::DiffClose => {
+            state.shell.diff_options_open = false;
+            super::reduce::with_controller(state, |c| {
+                c.git_log_mut().close_diff();
+                c.sync_diff_active();
+                Ok(())
+            })
+        }
         G3Command::DiffLayoutSideBySide => super::reduce::with_controller(state, |c| {
             c.git_log_mut().set_diff_layout(DiffViewLayout::SideBySide);
             Ok(())
@@ -244,23 +253,16 @@ fn reduce_g3_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Resul
             c.git_log_mut().step_hunk(1);
             Ok(())
         }),
-        G3Command::DiffPrevFile => {
-            super::reduce::with_controller(state, |c| c.git_log_mut().step_file(-1))
-        }
-        G3Command::DiffNextFile => {
-            super::reduce::with_controller(state, |c| c.git_log_mut().step_file(1))
-        }
+        G3Command::DiffPrevFile => super::reduce::with_controller(state, |c| c.git_log_mut().step_file(-1)),
+        G3Command::DiffNextFile => super::reduce::with_controller(state, |c| c.git_log_mut().step_file(1)),
         G3Command::DiffModeIndexVsWorktree => super::reduce::with_controller(state, |c| {
-            c.git_log_mut()
-                .switch_diff_mode(DiffCompareMode::IndexVsWorktree)
+            c.git_log_mut().switch_diff_mode(DiffCompareMode::IndexVsWorktree)
         }),
         G3Command::DiffModeHeadVsIndex => super::reduce::with_controller(state, |c| {
-            c.git_log_mut()
-                .switch_diff_mode(DiffCompareMode::HeadVsIndex)
+            c.git_log_mut().switch_diff_mode(DiffCompareMode::HeadVsIndex)
         }),
         G3Command::DiffModeHeadVsWorktree => super::reduce::with_controller(state, |c| {
-            c.git_log_mut()
-                .switch_diff_mode(DiffCompareMode::HeadVsWorktree)
+            c.git_log_mut().switch_diff_mode(DiffCompareMode::HeadVsWorktree)
         }),
         G3Command::DiffScrollUp
         | G3Command::DiffScrollDown
@@ -274,13 +276,8 @@ fn reduce_g3_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Resul
         }),
         G3Command::DiffRevertActiveHunk => {
             let mut warning = None;
-            super::reduce::with_controller(state, |c| {
-                warning = c.revert_active_diff_hunk()?;
-                Ok(())
-            })?;
-            if let Some(warning) = warning {
-                state.shell.notice = Some(warning);
-            }
+            super::reduce::with_controller(state, |c| { warning = c.revert_active_diff_hunk()?; Ok(()) })?;
+            if let Some(warning) = warning { state.shell.notice = Some(warning); }
             Ok(())
         }
         G3Command::DiffToggleWordWrap => super::reduce::with_controller(state, |c| {
@@ -288,6 +285,8 @@ fn reduce_g3_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Resul
             Ok(())
         }),
         G3Command::DiffJumpToSource => super::git_log_lsp::jump_diff_to_source(state),
+        G3Command::DiffToggleOptions => { state.shell.diff_options_open = !state.shell.diff_options_open; Ok(()) }
+        G3Command::DiffToggleAllFolds => toggle_all_diff_folds(state),
         other => reduce_git_log_command(state, other),
     }
 }
@@ -407,6 +406,31 @@ fn toggle_git_log_shell_flag(shell: &mut super::ShellState, cmd: G3Command) {
         G3Command::GitLogToggleOptions => shell.git_options_open = !shell.git_options_open,
         _ => {}
     }
+}
+
+fn toggle_all_diff_folds(state: &super::WorkbenchState) -> Result<(), String> {
+    super::reduce::with_controller(state, |c| {
+        let Some(diff) = c.git_log().diff_projection() else {
+            return Ok(());
+        };
+        let folds: Vec<(u64, bool)> = diff
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                kode_git::DiffViewRow::UnchangedFold {
+                    fold_id, expanded, ..
+                } => Some((*fold_id, *expanded)),
+                kode_git::DiffViewRow::Content { .. } => None,
+            })
+            .collect();
+        let expand_collapsed = folds.iter().any(|(_, expanded)| !expanded);
+        for (fold_id, expanded) in folds {
+            if expanded != expand_collapsed {
+                c.git_log_mut().toggle_diff_fold(fold_id);
+            }
+        }
+        Ok(())
+    })
 }
 
 fn toggle_log_dir(state: &super::WorkbenchState, path_id: u64) -> Result<(), String> {

@@ -11,6 +11,9 @@ mod highlight;
 pub(crate) mod image_view;
 pub(crate) mod inline_conflict;
 pub(crate) mod merge_3pane;
+mod options_popover;
+#[cfg(test)]
+mod options_popover_tests;
 mod panes;
 pub(crate) mod ribbons;
 mod rows;
@@ -30,6 +33,10 @@ use crate::workbench_app::messages::G3Command;
 pub(crate) const DIFF_CMD_TOGGLE_WORD_WRAP: u64 = 170;
 /// Unused WP-G3 raw command ID reserved for `F4` Jump-to-Source from the Diff viewer (`140..=179`).
 pub(crate) const DIFF_CMD_JUMP_TO_SOURCE: u64 = 179;
+/// WP-G3 raw command ID toggling the Diff `⚙` Options popover.
+pub(crate) const DIFF_CMD_TOGGLE_OPTIONS: u64 = 263;
+/// WP-G3 raw command ID collapsing or expanding all unchanged diff fold regions.
+pub(crate) const DIFF_CMD_TOGGLE_ALL_FOLDS: u64 = 264;
 
 /// Emits the 1:1 Side-by-Side Diff viewer (`28px` toolbar + `24px` sub-header + diff surface).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &DiffViewData) {
@@ -40,6 +47,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &
         writer.begin_container(root.child(2), styles.diff_divider_h);
         writer.end();
         emit_surface_body(writer, context, diff, root);
+        options_popover::emit_if_open(writer, context, diff, root.child(20));
     });
 }
 

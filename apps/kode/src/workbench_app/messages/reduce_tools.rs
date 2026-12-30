@@ -37,6 +37,7 @@ pub(super) fn reduce_tool_message(
         }
         WorkbenchMsg::CloseOverlays => {
             state.shell.menu_bar.close();
+            state.shell.diff_options_open = false;
             state.shell.close_popup();
             state.shell.overflow_zone = None;
             super::settings_h3::settings_draft::close_if_open(state);

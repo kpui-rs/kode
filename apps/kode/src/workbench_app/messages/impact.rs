@@ -49,6 +49,7 @@ pub(crate) struct ImpactSnapshot {
     pub(crate) drawer: DrawerMode,
     pub(crate) docks: SideDockVisibility,
     pub(crate) diff_toolbar: bool,
+    pub(crate) diff_options_open: bool,
     pub(crate) has_commit_changes: bool,
     pub(crate) window_focused: bool,
     pub(crate) window_maximized: bool,
@@ -84,6 +85,7 @@ pub(crate) struct ImpactSnapshot {
     pub(crate) terminal_menu_open: bool,
     pub(crate) find_bar_sig: u64,
     pub(crate) inlay_sig: u64,
+    pub(crate) git_gutter_sig: u64,
     pub(crate) gutter_popup_sig: u64,
     pub(crate) missing_on_disk_sig: u64,
 }
@@ -120,14 +122,9 @@ impl ImpactSnapshot {
             );
         let drawer = shell.drawer_mode_with_diff(viewport.height.0, diff_toolbar);
         let prefs = &state.w10.layout_prefs;
-        let lsp_popup_open =
-            crate::workbench_app::region_frame::overlay_needs_folding(&state.lsp_bridge);
-        let branch_or_push_popup_open =
-            matches!(shell.open_popup, Some(PopupKind::Branch)) || shell.push_preview_open;
-        let inlay_sig = {
-            let intel = state.lsp_bridge.intel();
-            intel.inlay_doc_rev.rotate_left(17) ^ (intel.inlay_hints.len() as u64)
-        };
+        let lsp_popup_open = crate::workbench_app::region_frame::overlay_needs_folding(&state.lsp_bridge);
+        let branch_or_push_popup_open = matches!(shell.open_popup, Some(PopupKind::Branch)) || shell.push_preview_open;
+        let inlay_sig = { let intel = state.lsp_bridge.intel(); intel.inlay_doc_rev.rotate_left(17) ^ (intel.inlay_hints.len() as u64) };
         Self {
             versions,
             theme: shell.theme,
@@ -149,6 +146,7 @@ impl ImpactSnapshot {
             drawer,
             docks,
             diff_toolbar,
+            diff_options_open: shell.diff_options_open,
             has_commit_changes,
             window_focused: shell.window_focused,
             window_maximized: shell.window_maximized,
@@ -217,6 +215,7 @@ impl ImpactSnapshot {
                         && !(shell.w6.quick_open.open || shell.settings_open),
                 ) << 42),
             inlay_sig,
+            git_gutter_sig: impact_table::git_gutter_signature(shell),
             gutter_popup_sig: impact_table::gutter_popup_signature(shell),
             missing_on_disk_sig,
         }
@@ -334,9 +333,11 @@ pub(crate) fn diff_impact_snapshots(before: &ImpactSnapshot, after: &ImpactSnaps
         || before.line_numbers != after.line_numbers
         || before.preview_active != after.preview_active
         || before.diff_toolbar != after.diff_toolbar
+        || before.diff_options_open != after.diff_options_open
         || before.tab_ui_sig != after.tab_ui_sig
         || before.find_bar_sig != after.find_bar_sig
         || before.inlay_sig != after.inlay_sig
+        || before.git_gutter_sig != after.git_gutter_sig
         || before.gutter_popup_sig != after.gutter_popup_sig
         || before.missing_on_disk_sig != after.missing_on_disk_sig
     {

@@ -542,3 +542,12 @@ git-w21-minimize = 最小化
 git-w21-close-tab = 关闭标签
 git-w21-new-console = 新建控制台
 git-w21-paths = 路径
+
+# Wave 22 Diff Gutter
+git-diff-opt-side-by-side = 并排视图
+git-diff-opt-unified = 统一视图
+git-diff-opt-top-bottom = 上下视图
+git-diff-opt-ignore-ws = 忽略空白
+git-diff-opt-soft-wrap = 自动换行
+git-diff-opt-collapse-unchanged = 折叠未更改行
+git-diff-opt-expand-unchanged = 展开未更改行
