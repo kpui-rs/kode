@@ -110,6 +110,10 @@ pub(crate) enum QuickOpenAction {
     TerminalPrevPrompt,
     /// Jumps the terminal viewport to the next `OSC 133` prompt mark.
     TerminalNextPrompt,
+    /// Jumps the editor caret to the next highlighted diagnostic (`F2`).
+    NextDiagnostic,
+    /// Jumps the editor caret to the previous highlighted diagnostic (`Shift+F2`).
+    PrevDiagnostic,
 }
 
 impl QuickOpenAction {
@@ -231,6 +235,8 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("terminal.next_prompt", "cmd-terminal-next-prompt", "cmd-cat-terminal", "terminal prompt next jump osc133", QuickOpenAction::TerminalNextPrompt),
     def("problems.current", "cmd-problems-current", "cmd-cat-lang", "problems diagnostics errors current", QuickOpenAction::Command(Command::ProblemsCurrent)),
     def("problems.project", "cmd-problems-project", "cmd-cat-lang", "problems diagnostics errors workspace project", QuickOpenAction::Command(Command::ProblemsProject)),
+    def("lsp.next_diagnostic", "cmd-lsp-next-diagnostic", "cmd-cat-nav", "next error warning diagnostic problem highlight f2", QuickOpenAction::NextDiagnostic),
+    def("lsp.prev_diagnostic", "cmd-lsp-prev-diagnostic", "cmd-cat-nav", "previous prev error warning diagnostic problem highlight shift f2", QuickOpenAction::PrevDiagnostic),
     def("editor.focus", "cmd-editor-focus", "cmd-cat-nav", "focus editor", QuickOpenAction::Command(Command::FocusEditor)),
     def("editor.sort_asc", "cmd-edit-sort-asc", "cmd-cat-edit", "sort lines ascending alphabetical", QuickOpenAction::SortLinesAsc),
     def("editor.sort_desc", "cmd-edit-sort-desc", "cmd-cat-edit", "sort lines descending reverse", QuickOpenAction::SortLinesDesc),

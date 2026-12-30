@@ -4,6 +4,7 @@
 //! Six-way diagnostics fan-out, `100ms` `didChange` coalescer, and bounded `Format on Save` helper.
 
 mod flush;
+pub(crate) mod hover_query;
 pub(crate) mod incremental;
 
 use std::collections::BTreeMap;
@@ -202,6 +203,8 @@ pub(super) fn build_diagnostics_fanout(
                     is_error: sev == DiagnosticSeverityKind::Error,
                     severity: sev,
                     message: diag.message().to_string(),
+                    source: diag.source().map(str::to_owned),
+                    code: diag.code().map(str::to_owned),
                 });
             }
         }
@@ -282,6 +285,8 @@ pub(super) fn problem_items(
                 is_error: severity == DiagnosticSeverityKind::Error,
                 severity,
                 message: diag.message().to_string(),
+                source: diag.source().map(str::to_owned),
+                code: diag.code().map(str::to_owned),
             });
             if items.len() >= 128 {
                 return items;

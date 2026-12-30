@@ -49,6 +49,7 @@ pub(crate) enum W9Msg {
     LspApplyCodeAction(usize),
     LspJumpWorkspaceSymbol(usize),
     ProblemsQuickFix(u64),
+    ProblemsAction(u64),
     InlineConflictAction(u64),
     CommitDiscardFile(u64),
     BranchMerge(u64),
@@ -89,6 +90,7 @@ pub(crate) struct LspW9Routes {
     pub(crate) apply_code_action: Route<u64>,
     pub(crate) jump_workspace_symbol: Route<u64>,
     pub(crate) problems_quick_fix: Route<u64>,
+    pub(crate) problems_action: Route<u64>,
     pub(crate) inline_conflict_action: Route<u64>,
 }
 
@@ -125,6 +127,7 @@ pub(super) fn register_lsp_w9_routes(
         apply_code_action: setup.route(|r| WorkbenchMsg::W9(W9Msg::LspApplyCodeAction(r as usize)))?,
         jump_workspace_symbol: setup.route(|r| WorkbenchMsg::W9(W9Msg::LspJumpWorkspaceSymbol(r as usize)))?,
         problems_quick_fix: setup.route(|r| WorkbenchMsg::W9(W9Msg::ProblemsQuickFix(r)))?,
+        problems_action: setup.route(|r| WorkbenchMsg::W9(W9Msg::ProblemsAction(r)))?,
         inline_conflict_action: setup.route(|r| WorkbenchMsg::W9(W9Msg::InlineConflictAction(r)))?,
     })
 }
@@ -194,25 +197,16 @@ fn git_log_lsp(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), String> {
         W9Msg::LspAcceptCompletion(idx) => apply_lsp_completion(state, idx)?,
         W9Msg::LspJumpPeek(idx) => lsp_actions::reduce_lsp_jump_peek(state, idx)?,
         W9Msg::LspApplyCodeAction(idx) => lsp_actions::reduce_lsp_apply_code_action(state, idx)?,
-        W9Msg::LspJumpWorkspaceSymbol(idx) => {
-            lsp_actions::reduce_lsp_jump_workspace_symbol(state, idx)?;
-        }
+        W9Msg::LspJumpWorkspaceSymbol(idx) => lsp_actions::reduce_lsp_jump_workspace_symbol(state, idx)?,
         W9Msg::ProblemsQuickFix(loc_id) => lsp_actions::reduce_problems_quick_fix(state, loc_id)?,
-        W9Msg::InlineConflictAction(packed) => {
-            inline_conflict_action::reduce_inline_conflict_action(state, packed)?;
-        }
+        W9Msg::ProblemsAction(payload) => lsp_actions::reduce_problems_action(state, payload)?,
+        W9Msg::InlineConflictAction(packed) => inline_conflict_action::reduce_inline_conflict_action(state, packed)?,
         W9Msg::CommitDiscardFile(path_id) => reduce_commit_discard_file(state, path_id)?,
         W9Msg::BranchMerge(ref_id) => git_branch::reduce_branch_merge(state, ref_id)?,
         W9Msg::BranchDelete(ref_id) => git_branch::reduce_branch_delete(state, ref_id, false)?,
-        W9Msg::BranchForceDelete(ref_id) => {
-            git_branch::reduce_branch_delete(state, ref_id, true)?;
-        }
-        W9Msg::BranchScrollPage(delta) => {
-            git_branch::reduce_branch_scroll_page(state, delta);
-        }
-        W9Msg::BranchToggleFavorite(ref_id) => {
-            git_branch::reduce_branch_toggle_favorite(state, ref_id)?;
-        }
+        W9Msg::BranchForceDelete(ref_id) => git_branch::reduce_branch_delete(state, ref_id, true)?,
+        W9Msg::BranchScrollPage(delta) => git_branch::reduce_branch_scroll_page(state, delta),
+        W9Msg::BranchToggleFavorite(ref_id) => git_branch::reduce_branch_toggle_favorite(state, ref_id)?,
         W9Msg::BranchToggleRemote => {
             state.shell.w6.branch_remote_collapsed = !state.shell.w6.branch_remote_collapsed;
             state.shell.w6.branch_popup_scroll = 0;

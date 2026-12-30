@@ -308,6 +308,7 @@ pub(super) fn open_location(state: &WorkbenchState, id: u64) -> Result<(), Strin
             controller.sync_diff_active();
         }
         controller.open_file_at(&target.path, target.line, target.col)?;
+        controller.center_active_cursor_in_viewport();
         controller.select_search_hit_span_if_present(&target.path, target.line, target.col);
         Ok(())
     })
@@ -389,18 +390,19 @@ fn reduce_tool_view_message(
             });
         }
         WorkbenchMsg::GitConsole => state.shell.git_console = true,
-        WorkbenchMsg::ProblemsCurrent => state.shell.problems_project = false,
-        WorkbenchMsg::ProblemsProject => state.shell.problems_project = true,
-        WorkbenchMsg::FindToggleCase
-        | WorkbenchMsg::FindToggleWholeWord
-        | WorkbenchMsg::FindToggleRegex
-        | WorkbenchMsg::FindToggleInSelection
-        | WorkbenchMsg::FindFocusQuery
-        | WorkbenchMsg::FindPrev
-        | WorkbenchMsg::FindNext
-        | WorkbenchMsg::FindReplaceOne
-        | WorkbenchMsg::FindReplaceAll
-        | WorkbenchMsg::FindClose => reduce_find_replace(state, message),
+        WorkbenchMsg::ProblemsCurrent => {
+            state.shell.problems_project = false;
+            state.shell.w6.problems_panel.scope = crate::workbench_app::emit::bottom::problems::ProblemsScope::CurrentFile;
+        }
+        WorkbenchMsg::ProblemsProject => {
+            state.shell.problems_project = true;
+            state.shell.w6.problems_panel.scope = crate::workbench_app::emit::bottom::problems::ProblemsScope::Workspace;
+        }
+        WorkbenchMsg::FindToggleCase | WorkbenchMsg::FindToggleWholeWord
+        | WorkbenchMsg::FindToggleRegex | WorkbenchMsg::FindToggleInSelection
+        | WorkbenchMsg::FindFocusQuery | WorkbenchMsg::FindPrev
+        | WorkbenchMsg::FindNext | WorkbenchMsg::FindReplaceOne
+        | WorkbenchMsg::FindReplaceAll | WorkbenchMsg::FindClose => reduce_find_replace(state, message),
         other @ (WorkbenchMsg::G3(_)
         | WorkbenchMsg::DiffToggleFold(_)
         | WorkbenchMsg::DiffJumpToHunk(_)

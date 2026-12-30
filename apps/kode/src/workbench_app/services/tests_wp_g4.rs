@@ -163,6 +163,8 @@ fn problems_panel_renders_past_16_items_and_filters() {
             } else {
                 crate::workbench_app::lsp::sync::DiagnosticSeverityKind::Warning
             },
+            source: None,
+            code: None,
         });
     }
     let mut state = ProblemsPanelState::new();

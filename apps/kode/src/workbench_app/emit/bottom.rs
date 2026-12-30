@@ -340,7 +340,7 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
                 ],
             );
             writer.text_styled(node.child(1), context.styles.text.dim, &summary);
-            let mut panel_state = problems::ProblemsPanelState::new();
+            let mut panel_state = context.shell.w6.problems_panel.clone();
             panel_state.scope = scope;
             problems::emit_problems_panel(
                 writer,

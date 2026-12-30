@@ -411,6 +411,22 @@ impl KodeWorkbench {
         self.lsp.diagnostics_fanout()
     }
 
+    /// Returns active-document diagnostics with ranges and source/code metadata.
+    pub(crate) fn active_doc_diagnostics(
+        &self,
+    ) -> Vec<crate::workbench_app::lsp::sync::hover_query::DiagnosticHoverInfo> {
+        self.lsp.active_doc_diagnostics()
+    }
+
+    /// Returns active-document diagnostics covering 1-based `line` and UTF-8 `byte_col`.
+    pub(crate) fn diagnostics_at_position(
+        &self,
+        line_1based: u64,
+        byte_col: u64,
+    ) -> Vec<crate::workbench_app::lsp::sync::hover_query::DiagnosticHoverInfo> {
+        self.lsp.diagnostics_at_position(line_1based, byte_col)
+    }
+
     /// Returns the live preview snapshot if any preview tab is active.
     pub(super) fn preview_snapshot(
         &self,

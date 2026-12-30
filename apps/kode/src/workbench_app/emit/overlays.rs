@@ -308,13 +308,28 @@ fn emit_lsp_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     ));
     if let Some(hover) = lsp_bridge.active_hover() {
         let anchor = resolve_hover_anchor(hover, caret, line_h, context.viewport);
-        lsp_popups::emit_hover_card(
+        let has_diag = hover
+            .card
+            .blocks
+            .iter()
+            .any(|b| matches!(b, kode_lsp::HoverBlock::DiagnosticBanner { .. }));
+        let quick_fix = (has_diag && !context.view.active_path.is_empty()).then(|| {
+            let loc_id = context.intern_location(
+                &context.view.active_path,
+                context.view.cursor_line,
+                context.view.cursor_column,
+            );
+            context.routes.lsp_w9.problems_quick_fix.bind(loc_id)
+        });
+        lsp_popups::hover::emit_hover_card_with_actions(
             writer,
             context,
             lsp_styles,
             &hover.card.blocks,
             anchor,
             context.routes.lsp_w9.close_popups.bind(0),
+            quick_fix,
+            None,
         );
     }
     if lsp_bridge.completion().is_open() {

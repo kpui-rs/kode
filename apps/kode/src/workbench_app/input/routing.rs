@@ -482,9 +482,9 @@ fn try_dispatch_live_keymap(state: &mut WorkbenchState, virtual_key: u32, exact:
         ResolvedKeyAction::GotoDefinition => {
             Some(super::diff_lsp_events::handle_go_to_definition(state))
         }
-        ResolvedKeyAction::FindReferences => {
-            Some(super::diff_lsp_events::handle_find_references(state))
-        }
+        ResolvedKeyAction::FindReferences => Some(super::diff_lsp_events::handle_find_references(state)),
+        ResolvedKeyAction::NextDiagnostic => Some(super::editor::p7_keys::jump_diagnostic(state, true)),
+        ResolvedKeyAction::PrevDiagnostic => Some(super::editor::p7_keys::jump_diagnostic(state, false)),
         ResolvedKeyAction::Save => {
             Some(super::with_notice(state, |c| c.execute_command("kode.save")))
         }

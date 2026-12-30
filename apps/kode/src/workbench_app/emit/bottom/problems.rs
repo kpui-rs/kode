@@ -1,18 +1,32 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Problems bottom-dock panel (`Alt+6`) with Current File/Workspace scope, severity & text filters,
-//! subdirectory-safe jump paths, and per-row Quick Fix button.
+//! Problems bottom-dock panel (`Alt+6`) state, filtering, grouping, action codec, and re-exports.
 
-use std::collections::BTreeMap;
+mod render;
+#[cfg(test)]
+mod tests;
 
-use kpui::prelude::{NodeKey, Route, SemanticRole, SlotWriter, StyleId};
+use std::collections::{BTreeMap, BTreeSet};
+
+use kpui::prelude::{Route, SlotWriter, StyleId};
 
 use crate::icons::KodeIcon;
-use crate::workbench_app::emit::common::{RenderContext, key};
-use crate::workbench_app::i18n::tr;
+use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::lsp::ProblemItemView;
 use crate::workbench_app::lsp::sync::DiagnosticSeverityKind;
+
+/// Encoded action payloads multiplexed through `W9Msg::ProblemsAction(u64)`.
+pub(crate) const ACTION_TOGGLE_ERRORS: u64 = 1;
+pub(crate) const ACTION_TOGGLE_WARNINGS: u64 = 2;
+pub(crate) const ACTION_TOGGLE_INFO: u64 = 3;
+pub(crate) const ACTION_CLEAR_FILTERS: u64 = 4;
+pub(crate) const ACTION_SCOPE_CURRENT: u64 = 5;
+pub(crate) const ACTION_SCOPE_PROJECT: u64 = 6;
+pub(crate) const ACTION_EXPAND_ALL: u64 = 7;
+pub(crate) const ACTION_COLLAPSE_ALL: u64 = 8;
+/// High-bit tag combined with an interned `path_id` to toggle collapse state for one file group.
+pub(crate) const ACTION_TOGGLE_FILE_BASE: u64 = 1 << 60;
 
 /// Scope mode of the Problems panel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -22,14 +36,60 @@ pub(crate) enum ProblemsScope {
     Workspace,
 }
 
+/// Aggregated severity counts for filter chips and per-file group badges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ProblemsSeverityCounts {
+    pub(crate) errors: usize,
+    pub(crate) warnings: usize,
+    pub(crate) info: usize,
+}
+
+impl ProblemsSeverityCounts {
+    /// Tally severities from a slice of problem items (Info and Hint share the Info bucket).
+    #[must_use]
+    pub(crate) fn from_items(items: &[ProblemItemView]) -> Self {
+        let mut counts = Self::default();
+        for item in items {
+            counts.add(item.severity);
+        }
+        counts
+    }
+
+    /// Tally severities from a slice of borrowed problem items (used per file group).
+    #[must_use]
+    pub(crate) fn from_refs(items: &[&ProblemItemView]) -> Self {
+        let mut counts = Self::default();
+        for item in items {
+            counts.add(item.severity);
+        }
+        counts
+    }
+
+    fn add(&mut self, severity: DiagnosticSeverityKind) {
+        match severity {
+            DiagnosticSeverityKind::Error => self.errors += 1,
+            DiagnosticSeverityKind::Warning => self.warnings += 1,
+            DiagnosticSeverityKind::Info | DiagnosticSeverityKind::Hint => self.info += 1,
+        }
+    }
+}
+
 /// Filterable UI state for the Problems panel (`Alt+6`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProblemsPanelState {
     pub(crate) scope: ProblemsScope,
     pub(crate) show_errors: bool,
     pub(crate) show_warnings: bool,
     pub(crate) show_info: bool,
     pub(crate) filter_text: String,
+    pub(crate) collapsed_files: BTreeSet<String>,
+}
+
+impl Default for ProblemsPanelState {
+    /// Defaults to all severities visible and all file groups expanded in Current File scope.
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl ProblemsPanelState {
@@ -42,6 +102,52 @@ impl ProblemsPanelState {
             show_warnings: true,
             show_info: true,
             filter_text: String::new(),
+            collapsed_files: BTreeSet::new(),
+        }
+    }
+
+    /// Returns total Errors / Warnings / Info counts across `items` ignoring chip toggles.
+    #[must_use]
+    pub(crate) fn counts(&self, items: &[ProblemItemView]) -> ProblemsSeverityCounts {
+        ProblemsSeverityCounts::from_items(items)
+    }
+
+    /// Returns `true` when any severity chip has been turned off by the user.
+    #[must_use]
+    pub(crate) const fn has_active_severity_filter(&self) -> bool {
+        !self.show_errors || !self.show_warnings || !self.show_info
+    }
+
+    /// Restores all three severity filter chips to visible.
+    pub(crate) fn clear_severity_filters(&mut self) {
+        self.show_errors = true;
+        self.show_warnings = true;
+        self.show_info = true;
+    }
+
+    /// Returns whether `file_path`'s group header is currently collapsed.
+    #[must_use]
+    pub(crate) fn is_collapsed(&self, file_path: &str) -> bool {
+        self.collapsed_files.contains(file_path)
+    }
+
+    /// Toggles collapse state for one file group header.
+    pub(crate) fn toggle_file(&mut self, file_path: &str) {
+        if !self.collapsed_files.remove(file_path) {
+            self.collapsed_files.insert(file_path.to_owned());
+        }
+    }
+
+    /// Expands every file group header.
+    pub(crate) fn expand_all(&mut self) {
+        self.collapsed_files.clear();
+    }
+
+    /// Collapses every file group currently present in `items`.
+    pub(crate) fn collapse_all(&mut self, items: &[ProblemItemView]) {
+        self.collapsed_files.clear();
+        for item in items {
+            self.collapsed_files.insert(item.path.clone());
         }
     }
 
@@ -97,11 +203,10 @@ pub(crate) fn split_display_path<'a>(full_path: &'a str, workspace_root: &str) -
     } else {
         normalized
     };
+    let base_slice = full_path.rsplit(['/', '\\']).next().unwrap_or(full_path);
     if let Some((dir, _base)) = rel.rsplit_once('/') {
-        let base_slice = full_path.rsplit(['/', '\\']).next().unwrap_or(full_path);
         (base_slice, dir.to_owned())
     } else {
-        let base_slice = full_path.rsplit(['/', '\\']).next().unwrap_or(full_path);
         (base_slice, String::new())
     }
 }
@@ -114,80 +219,18 @@ pub(crate) fn emit_problems_panel(
     items: &[ProblemItemView],
     quick_fix_route: Option<Route<u64>>,
 ) {
-    let root = key("kode/bottom/problems");
-    let grouped = state.group_items(items);
-    if grouped.is_empty() {
-        let empty_msg = match state.scope {
-            ProblemsScope::CurrentFile => tr("statusbar-problems-empty-file"),
-            ProblemsScope::Workspace => tr("statusbar-problems-empty-workspace"),
-        };
-        writer.text_styled(root.child(2), context.styles.text.dim, &empty_msg);
-        return;
-    }
-    let mut row_idx = 0_u64;
-    for (file_path, file_items) in grouped {
-        let group_node = root.child(100 + row_idx);
-        row_idx += 1;
-        let (basename, dir) = split_display_path(file_path, context.workspace_root);
-        let count_label = format!("{basename} ({})", file_items.len());
-        writer.container(group_node, context.styles.shell.frame.fit_row, |writer| {
-            writer.text_styled(group_node.child(1), context.styles.text.body, &count_label);
-            if !dir.is_empty() {
-                let dir_label = format!("  {dir}");
-                writer.text_styled(group_node.child(2), context.styles.text.dim, &dir_label);
-            }
-        });
-        for item in file_items {
-            emit_problem_row(
-                writer,
-                context,
-                root.child(100 + row_idx),
-                item,
-                quick_fix_route,
-            );
-            row_idx += 1;
-        }
-    }
-}
-
-fn emit_problem_row(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    item: &ProblemItemView,
-    quick_fix_route: Option<Route<u64>>,
-) {
-    let sev_style = severity_style(context, item.severity);
-    let single_line = collapse_diagnostic_message(&item.message);
-    let line_text = format!(":{}:{}  {single_line}", item.line, item.column);
-    // Keep the full relative/normalized path for navigation so subdirectory files jump accurately.
-    let loc_id = context.intern_location(&item.path, item.line, item.column);
-    let jump_action = context.routes.open_location.bind(loc_id);
-    writer.begin_container(node, context.styles.shell.dock.tree_row);
-    writer.on_click(jump_action);
-    writer.a11y(SemanticRole::ListItem, &line_text);
-    writer.icon_source(
-        node.child(1),
-        severity_icon(item.severity).source(),
-        sev_style,
+    render::emit_problems_panel_with_actions(
+        writer,
+        context,
+        state,
+        items,
+        quick_fix_route,
+        Some(context.routes.lsp_w9.problems_action),
     );
-    writer.text_styled(node.child(2), context.styles.text.body, &line_text);
-    if let Some(route) = quick_fix_route {
-        writer.begin_container(node.child(3), context.styles.shell.git_diff.log_chip);
-        writer.on_click(route.bind(loc_id));
-        let quick_fix = tr("statusbar-problems-quick-fix");
-        writer.text_styled(
-            node.child(3).child(1),
-            context.styles.text.inherit_sm,
-            &quick_fix,
-        );
-        writer.end();
-    }
-    writer.end();
 }
 
 /// Maps diagnostic severity onto crisp vector icons matching the header count semantics.
-const fn severity_icon(severity: DiagnosticSeverityKind) -> KodeIcon {
+pub(super) const fn severity_icon(severity: DiagnosticSeverityKind) -> KodeIcon {
     match severity {
         DiagnosticSeverityKind::Error => KodeIcon::ErrorCircle,
         DiagnosticSeverityKind::Warning => KodeIcon::WarningTriangle,
@@ -196,7 +239,7 @@ const fn severity_icon(severity: DiagnosticSeverityKind) -> KodeIcon {
 }
 
 /// Maps diagnostic severity onto the matching theme foreground style.
-const fn severity_style(
+pub(super) const fn severity_style(
     context: &RenderContext<'_>,
     severity: DiagnosticSeverityKind,
 ) -> StyleId {
@@ -213,7 +256,7 @@ const DEDUP_CONTAIN_MIN_BYTES: usize = 12;
 
 /// Flattens multi-line LSP diagnostic messages onto one clean line, dropping duplicate or
 /// already-contained secondary clauses so rows never repeat text or overflow.
-fn collapse_diagnostic_message(raw: &str) -> String {
+pub(crate) fn collapse_diagnostic_message(raw: &str) -> String {
     let mut kept: Vec<String> = Vec::new();
     let mut kept_lower = String::new();
     for line in raw.lines() {
@@ -283,165 +326,4 @@ fn collapse_exact_repeat(text: &str) -> &str {
         }
     }
     text
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{
-        DiagnosticSeverityKind, ProblemsPanelState, collapse_diagnostic_message,
-        split_display_path,
-    };
-    use crate::icons::KodeIcon;
-    use crate::workbench_app::lsp::ProblemItemView;
-
-    #[test]
-    fn collapses_multiline_diagnostic_message_onto_single_line() {
-        let flat = collapse_diagnostic_message("mismatched types\n  expected `i32`, found `&str`");
-        assert_eq!(flat, "mismatched types expected `i32`, found `&str`");
-        assert!(!flat.contains('\n'));
-    }
-
-    #[test]
-    fn deduplicates_identical_and_contained_secondary_diagnostic_text() {
-        assert_eq!(
-            collapse_diagnostic_message(
-                "expected one of `!`, `(`, found `;`\nexpected one of `!`, `(`, found `;`"
-            ),
-            "expected one of `!`, `(`, found `;`"
-        );
-        assert_eq!(
-            collapse_diagnostic_message(
-                "Syntax Error: expected one of `!`, `(`, found `;`\nexpected one of `!`, `(`"
-            ),
-            "Syntax Error: expected one of `!`, `(`, found `;`"
-        );
-        assert_eq!(
-            collapse_diagnostic_message(
-                "expected one of `!`, `(`; expected one of `!`, `(`"
-            ),
-            "expected one of `!`, `(`"
-        );
-        assert_eq!(
-            collapse_diagnostic_message(
-                "expected one of `!`, `(` expected one of `!`, `(`"
-            ),
-            "expected one of `!`, `(`"
-        );
-    }
-
-    #[test]
-    fn splits_subdirectory_path_into_basename_and_dimmed_dir() {
-        let (base, dir) = split_display_path("C:/repo/src/sub/demo.rs", "C:/repo");
-        assert_eq!(base, "demo.rs");
-        assert_eq!(dir, "src/sub");
-        let (base_v, dir_v) = split_display_path(r"\\?\C:\repo\src\sub\demo.rs", r"\\?\C:\repo");
-        assert_eq!(base_v, "demo.rs");
-        assert_eq!(dir_v, "src/sub");
-        let (base_m, dir_m) = split_display_path(r"C:\repo\src\demo.rs", r"\\?\C:\repo");
-        assert_eq!(base_m, "demo.rs");
-        assert_eq!(dir_m, "src");
-        let (base_s, dir_s) = split_display_path("//?/C:/repo/src/broken.rs", r"\\?\C:\repo");
-        assert_eq!(base_s, "broken.rs");
-        assert_eq!(dir_s, "src");
-    }
-
-    #[test]
-    fn maps_problem_severity_to_distinct_vector_icons_and_filters_info() {
-        assert_eq!(
-            super::severity_icon(DiagnosticSeverityKind::Error),
-            KodeIcon::ErrorCircle
-        );
-        assert_eq!(
-            super::severity_icon(DiagnosticSeverityKind::Warning),
-            KodeIcon::WarningTriangle
-        );
-        assert_eq!(
-            super::severity_icon(DiagnosticSeverityKind::Info),
-            KodeIcon::Info
-        );
-        assert_eq!(
-            super::severity_icon(DiagnosticSeverityKind::Hint),
-            KodeIcon::Info
-        );
-
-        let items = vec![
-            ProblemItemView {
-                path: "lib.rs".to_owned(),
-                line: 1,
-                column: 1,
-                is_error: true,
-                severity: DiagnosticSeverityKind::Error,
-                message: "err".to_owned(),
-            },
-            ProblemItemView {
-                path: "lib.rs".to_owned(),
-                line: 2,
-                column: 1,
-                is_error: false,
-                severity: DiagnosticSeverityKind::Warning,
-                message: "warn".to_owned(),
-            },
-            ProblemItemView {
-                path: "lib.rs".to_owned(),
-                line: 3,
-                column: 1,
-                is_error: false,
-                severity: DiagnosticSeverityKind::Info,
-                message: "info".to_owned(),
-            },
-            ProblemItemView {
-                path: "lib.rs".to_owned(),
-                line: 4,
-                column: 1,
-                is_error: false,
-                severity: DiagnosticSeverityKind::Hint,
-                message: "hint".to_owned(),
-            },
-        ];
-        let mut state = ProblemsPanelState::new();
-        state.show_warnings = false;
-        let without_warn = state.group_items(&items);
-        let kept: Vec<_> = without_warn["lib.rs"].iter().map(|i| i.message.as_str()).collect();
-        assert_eq!(kept, vec!["err", "info", "hint"]);
-
-        state.show_info = false;
-        let errors_only = state.group_items(&items);
-        assert_eq!(errors_only["lib.rs"].len(), 1);
-        assert_eq!(errors_only["lib.rs"][0].message, "err");
-    }
-
-    #[test]
-    fn problems_summary_formats_singular_and_plural_counts() {
-        use crate::workbench_app::i18n::{tr_args_in, tr_in};
-        use kode_core::i18n::{ArgValue, LocaleId};
-
-        let scope = tr_in(LocaleId::EnUs, "terminal-bottom-current-file");
-        let fmt = |errors: i64, warnings: i64| {
-            tr_args_in(
-                LocaleId::EnUs,
-                "common-problems-summary",
-                &[
-                    ("scope", ArgValue::Str(&scope)),
-                    ("errors", ArgValue::Int(errors)),
-                    ("warnings", ArgValue::Int(warnings)),
-                ],
-            )
-        };
-        assert_eq!(fmt(0, 1), "Current File · 0 errors · 1 warning");
-        assert_eq!(fmt(1, 0), "Current File · 1 error · 0 warnings");
-        assert_eq!(fmt(1, 1), "Current File · 1 error · 1 warning");
-        assert_eq!(fmt(2, 2), "Current File · 2 errors · 2 warnings");
-
-        let zh_scope = tr_in(LocaleId::ZhCn, "terminal-bottom-current-file");
-        let zh = tr_args_in(
-            LocaleId::ZhCn,
-            "common-problems-summary",
-            &[
-                ("scope", ArgValue::Str(&zh_scope)),
-                ("errors", ArgValue::Int(0)),
-                ("warnings", ArgValue::Int(1)),
-            ],
-        );
-        assert_eq!(zh, format!("{zh_scope} · 0 个错误 · 1 个警告"));
-    }
 }

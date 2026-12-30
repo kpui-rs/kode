@@ -349,6 +349,7 @@ fn query_quick_hover(
     client: &LspFeatureClient,
     doc: &LspDocumentSnapshot,
     pos: Utf8Position,
+    diags: &[kode_lsp::Diagnostic],
     cancel: CancellationToken,
 ) -> Result<AuxValue, QueryFailure> {
     let hover = super::async_navigation::retry_on_content_modified(&cancel, || {
@@ -358,7 +359,8 @@ fn query_quick_hover(
             .into_value_for(doc.stamp())
     })
     .map_err(query_failure)?;
-    let card = kode_lsp::format_hover_card(Some(&hover), &[])
+    let matching = crate::workbench_app::lsp::sync::hover_query::filter_lsp_diagnostics_at_pos(diags, pos);
+    let card = kode_lsp::format_hover_card(Some(&hover), &matching)
         .map(crate::workbench_app::lsp_bridge::intelligence::sanitize_hover_card)
         .filter(|model| !model.blocks.is_empty());
     Ok(AuxValue::QuickHover(card))
@@ -397,7 +399,7 @@ fn run(
                 documentation: resolved.documentation().cloned(),
             })
         }
-        AuxRequest::QuickHover => query_quick_hover(client, doc, pos, cancel),
+        AuxRequest::QuickHover => query_quick_hover(client, doc, pos, diags, cancel),
         AuxRequest::Signature => {
             let req = client
                 .signature_help(doc, pos, cancel)

@@ -350,6 +350,8 @@ fn rename_threshold_caret_flip_snippet_and_problems_filter() {
             is_error: true,
             severity: DiagnosticSeverityKind::Error,
             message: "expected u32".to_owned(),
+            source: None,
+            code: None,
         },
         ProblemItemView {
             path: "b.rs".to_owned(),
@@ -358,6 +360,8 @@ fn rename_threshold_caret_flip_snippet_and_problems_filter() {
             is_error: false,
             severity: DiagnosticSeverityKind::Warning,
             message: "unused import".to_owned(),
+            source: None,
+            code: None,
         },
     ];
     let mut panel = ProblemsPanelState::new();

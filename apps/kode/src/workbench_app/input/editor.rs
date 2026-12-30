@@ -7,9 +7,9 @@ mod clipboard;
 pub(super) mod edit_entry;
 mod find_replace;
 mod find_replace_apply;
-pub(super) mod hover;
+pub(crate) mod hover;
 pub(crate) mod ime_clipboard_wire;
-mod p7_keys;
+pub(crate) mod p7_keys;
 pub(super) mod pointer;
 #[cfg(test)]
 mod w35_ergonomics_tests;

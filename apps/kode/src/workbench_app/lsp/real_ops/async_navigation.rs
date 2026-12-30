@@ -173,6 +173,7 @@ impl AsyncNavigation {
         anchor: Option<(i32, i32)>,
         position: Utf8Position,
         kind: Option<NavigationKind>,
+        diags: Vec<kode_lsp::Diagnostic>,
         wake: Option<AsyncWakeHandle>,
     ) -> Result<InteractionFence, String> {
         let slot = if kind.is_some() {
@@ -203,7 +204,7 @@ impl AsyncNavigation {
             .spawn(move || {
                 let client = LspFeatureClient::new(session, QUERY_TIMEOUT);
                 let request_token = worker_token.clone();
-                let value = run_request(&client, &doc, position, kind, request_token);
+                let value = run_request(&client, &doc, position, kind, &diags, request_token);
                 if let (
                     Ok(InteractionValue::Navigation(NavigationKind::References, targets)),
                     true,
@@ -328,6 +329,7 @@ impl LspIntegration {
             doc_version: doc.stamp().revision,
             editor_view_id,
         };
+        let diags = if kind.is_none() { self.active_raw_diagnostics() } else { Vec::new() };
         slots.start(
             Arc::clone(&self.session),
             doc,
@@ -337,6 +339,7 @@ impl LspIntegration {
             anchor,
             Utf8Position::new(line, col),
             kind,
+            diags,
             self.wake.clone(),
         )
     }
@@ -440,6 +443,7 @@ fn run_request(
     doc: &LspDocumentSnapshot,
     position: Utf8Position,
     kind: Option<NavigationKind>,
+    diags: &[kode_lsp::Diagnostic],
     cancellation: CancellationToken,
 ) -> Result<InteractionValue, QueryFailure> {
     if let Some(kind) = kind {
@@ -477,7 +481,8 @@ fn run_request(
                 .into_value_for(doc.stamp())
         })
         .map_err(query_failure)?;
-        let card = kode_lsp::format_hover_card(Some(&hover), &[])
+        let matching = crate::workbench_app::lsp::sync::hover_query::filter_lsp_diagnostics_at_pos(diags, position);
+        let card = kode_lsp::format_hover_card(Some(&hover), &matching)
             .map(crate::workbench_app::lsp_bridge::intelligence::sanitize_hover_card)
             .filter(|model| !model.blocks.is_empty());
         Ok(InteractionValue::Hover(card))

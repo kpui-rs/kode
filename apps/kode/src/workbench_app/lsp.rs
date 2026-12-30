@@ -74,6 +74,8 @@ pub(crate) struct ProblemItemView {
     pub(crate) is_error: bool,
     pub(crate) severity: sync::DiagnosticSeverityKind,
     pub(crate) message: String,
+    pub(crate) source: Option<String>,
+    pub(crate) code: Option<String>,
 }
 
 #[derive(Clone, Debug)]

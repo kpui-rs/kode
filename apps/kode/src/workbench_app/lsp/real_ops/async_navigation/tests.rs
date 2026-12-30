@@ -151,8 +151,7 @@ fn superseded_hover_is_cancelled_and_late_reply_cannot_clobber_navigation() {
             1,
             None,
             pos,
-            None,
-            Some(wake.clone()),
+            None, Vec::new(), Some(wake.clone()),
         )
         .unwrap_or_else(|e| panic!("hover 1: {e}"));
     let old_request = expect_request(&peer, "textDocument/hover");
@@ -165,8 +164,7 @@ fn superseded_hover_is_cancelled_and_late_reply_cannot_clobber_navigation() {
             1,
             None,
             pos,
-            Some(NavigationKind::Definition),
-            Some(wake.clone()),
+            Some(NavigationKind::Definition), Vec::new(), Some(wake.clone()),
         )
         .unwrap_or_else(|e| panic!("navigation: {e}"));
     let nav_request = expect_request(&peer, "textDocument/definition");
@@ -179,8 +177,7 @@ fn superseded_hover_is_cancelled_and_late_reply_cannot_clobber_navigation() {
             2,
             None,
             pos,
-            None,
-            Some(wake.clone()),
+            None, Vec::new(), Some(wake.clone()),
         )
         .unwrap_or_else(|e| panic!("hover 2: {e}"));
     let mut cancelled = false;
@@ -233,8 +230,7 @@ fn teardown_cancels_hover_even_if_server_replies_late() {
             1,
             None,
             Utf8Position::new(0, 3),
-            None,
-            Some(wake.clone()),
+            None, Vec::new(), Some(wake.clone()),
         )
         .unwrap_or_else(|e| panic!("hover: {e}"));
     let request = expect_request(&peer, "textDocument/hover");
@@ -288,8 +284,7 @@ fn edit_and_server_restart_invalidate_pending_results() {
             1,
             None,
             Utf8Position::new(0, 3),
-            Some(NavigationKind::Definition),
-            Some(wake.clone()),
+            Some(NavigationKind::Definition), Vec::new(), Some(wake.clone()),
         )
         .unwrap_or_else(|e| panic!("definition: {e}"));
     let request = expect_request(&peer, "textDocument/definition");
@@ -325,8 +320,7 @@ fn edit_and_server_restart_invalidate_pending_results() {
             1,
             None,
             Utf8Position::new(0, 3),
-            Some(NavigationKind::Definition),
-            Some(wake.clone()),
+            Some(NavigationKind::Definition), Vec::new(), Some(wake.clone()),
         )
         .unwrap_or_else(|e| panic!("second definition: {e}"));
     let _in_flight = expect_request(&peer, "textDocument/definition");
@@ -354,8 +348,7 @@ fn mouse_hover_retries_content_modified_and_returns_real_card() {
             1,
             None,
             Utf8Position::new(0, 3),
-            None,
-            Some(wake.clone()),
+            None, Vec::new(), Some(wake.clone()),
         )
         .unwrap_or_else(|e| panic!("hover: {e}"));
     for attempt in 1..=3 {

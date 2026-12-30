@@ -203,6 +203,12 @@ fn apply_secondary_palette_action(state: &mut WorkbenchState, action: QuickOpenA
         QuickOpenAction::LspSignatureHelp => {
             let _ = crate::workbench_app::input::diff_lsp_events::handle_signature_help(state);
         }
+        QuickOpenAction::NextDiagnostic => {
+            let _ = crate::workbench_app::input::editor::p7_keys::jump_diagnostic(state, true);
+        }
+        QuickOpenAction::PrevDiagnostic => {
+            let _ = crate::workbench_app::input::editor::p7_keys::jump_diagnostic(state, false);
+        }
         QuickOpenAction::GitStashChanges => {
             if let Ok(mut c) = state.controller.try_borrow_mut() {
                 let root = c.active_git_repo_root();
