@@ -434,7 +434,11 @@ impl TerminalSlot {
         let active_idx = self
             .active_shell_command
             .as_deref()
-            .and_then(|cmd| shells.iter().position(|p| p.command == cmd))
+            .and_then(|cmd| {
+                shells
+                    .iter()
+                    .position(|p| super::shell_selector::command_matches_profile(cmd, &p.command))
+            })
             .or_else(|| (!shells.is_empty()).then_some(0));
         let labels = shells.into_iter().map(|p| p.label).collect();
         (labels, active_idx)

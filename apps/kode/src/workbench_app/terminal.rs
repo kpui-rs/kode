@@ -49,9 +49,15 @@ pub(crate) use self::palette::{AnsiPalette, BG_DEFAULT};
 #[cfg(test)]
 pub(crate) use self::selection::TermPos;
 pub(crate) use self::selection::{TerminalSelection, byte_offset_to_cell_col, cluster_cell_width};
-use self::shell_selector::{
-    ShellProfile, available_shell_profiles, native_transport_for_command, resolve_spawn_cwd,
+#[cfg(test)]
+pub(crate) use self::shell_selector::{
+    available_shell_profiles, build_shell_profiles, command_matches_profile,
 };
+use self::shell_selector::{
+    ShellProfile, native_transport_for_command, resolve_spawn_cwd,
+};
+#[cfg(not(test))]
+use self::shell_selector::available_shell_profiles;
 pub(crate) use self::style_runs::AnsiStyleRun;
 pub(crate) use self::view_types::TerminalSplitPaneView;
 use crate::fixture::host::AsyncWakeHandle;

@@ -1,15 +1,14 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Terminal interactive find bar (`Aa`, `.*`, cursor display), profile picker, and OSC-133 gutter.
+//! Terminal interactive find bar (`Cc`, `.*`, match counter, cursor), profile picker, and OSC-133 gutter.
 
 use crate::icons::KodeIcon;
+use kode_core::i18n::LocaleId;
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
-use crate::workbench_app::emit::common::{
-    RenderContext, command_action, icon_button_a11y, text_button,
-};
-use crate::workbench_app::i18n::tr;
+use crate::workbench_app::emit::common::{RenderContext, command_action, icon_button_a11y};
+use crate::workbench_app::i18n::{app_locale, tr};
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::messages::terminal_g1::{
     RAW_FIND_CLOSE, RAW_FIND_NEXT, RAW_FIND_OPEN, RAW_FIND_PREV, RAW_FIND_TOGGLE_CASE,
@@ -17,6 +16,10 @@ use crate::workbench_app::messages::terminal_g1::{
 };
 use crate::workbench_app::terminal::TerminalScreenView;
 use crate::workbench_app::terminal::dialogs::clamp_char_boundary;
+
+/// Docked single-row terminal find bar height aligned with the editor find bar (`32px`).
+pub(super) const FIND_BAR_ROW_HEIGHT_PX: f32 =
+    crate::workbench_app::terminal::find::TERMINAL_FIND_HEIGHT_PX + 4.0;
 
 /// Emits the compact `+` (new terminal) and `⌄` (shell profile popover) controls directly
 /// beside the inline session tabs on the left side of the single-row header.
@@ -93,47 +96,80 @@ pub(crate) fn emit_header_tools(
     );
 }
 
-/// Emits the interactive terminal find bar with caret-aware query, `Aa`/`.*` toggles, and nav.
+/// Emits the docked terminal find bar matching the editor Find bar styling (`Cc`, `.*`, counter).
 pub(super) fn emit_find_bar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     screen: &TerminalScreenView,
     node: NodeKey,
 ) {
-    writer.begin_container(node, context.styles.shell.dock.commit_bar);
-    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
-        crate::workbench_app::terminal::find::TERMINAL_FIND_WIDTH_PX + 72.0,
-        crate::workbench_app::terminal::find::TERMINAL_FIND_HEIGHT_PX,
-        0.0,
-        0.0,
-        kpui::prelude::LayoutOverrideFlags::FIXED_H,
-    ) {
-        writer.set_layout_override(ov);
-    }
-    let pos = clamp_char_boundary(&screen.find_query, screen.find_cursor_byte);
-    let query_with_caret = format!(
-        "{}|{}",
-        &screen.find_query[..pos],
-        &screen.find_query[pos..]
-    );
-    let label = if screen.find_regex_error.is_some() {
-        format!("{query_with_caret} (!)")
-    } else {
-        format!("{query_with_caret} ({})", screen.find_match_label)
-    };
-    let text_style = if screen.find_regex_error.is_some() {
-        context.styles.text.error
-    } else {
-        context.styles.text.body
-    };
-    writer.text_styled(node.child(1), text_style, &label);
-    writer.begin_container(node.child(2), context.styles.shell.frame.spacer);
+    let es = &context.styles.shell.editor;
+    let placeholder = tr_or("terminal-find-placeholder", "Search terminal\u{2026}", "\u{641c}\u{7d22}\u{7ec8}\u{7aef}\u{2026}");
+    writer.begin_container(node, es.find_bar);
+    writer.container(node.child(20), es.find_bar_row, |writer| {
+        writer.container(node.child(10), es.find_bar_leading_slot, |writer| {
+            writer.icon_source(
+                node.child(10).child(1),
+                KodeIcon::Search.source(),
+                context.styles.text.muted,
+            );
+        });
+        let input_style = if screen.find_regex_error.is_some() {
+            es.find_bar_input
+        } else {
+            es.find_bar_input_focused
+        };
+        writer.begin_container(node.child(1), input_style);
+        writer.a11y(SemanticRole::TextBox, &placeholder);
+        if screen.find_query.is_empty() {
+            let show_placeholder =
+                context.viewport.width.0 >= crate::workbench_app::terminal::find::TERMINAL_FIND_WIDTH_PX;
+            let text = if show_placeholder {
+                placeholder.as_str()
+            } else {
+                ""
+            };
+            writer.text_styled(node.child(1).child(1), context.styles.text.dim, text);
+        } else {
+            let pos = clamp_char_boundary(&screen.find_query, screen.find_cursor_byte);
+            let query_with_caret = format!(
+                "{}|{}",
+                &screen.find_query[..pos],
+                &screen.find_query[pos..]
+            );
+            let query_style = if screen.find_regex_error.is_some() {
+                context.styles.text.error
+            } else {
+                context.styles.text.body
+            };
+            writer.text_styled(node.child(1).child(1), query_style, &query_with_caret);
+        }
+        writer.end();
+        emit_find_toggles(writer, context, screen, node);
+        if let Some((status_text, is_error)) = format_find_counter(screen) {
+            let status_style = if is_error {
+                context.styles.text.error
+            } else {
+                context.styles.text.muted
+            };
+            writer.text_styled(node.child(8), status_style, &status_text);
+        }
+        emit_find_nav_buttons(writer, context, node);
+    });
     writer.end();
-    emit_find_toggles(writer, context, screen, node);
+}
+
+/// Emits prev, next, and close icon buttons aligned at the trailing edge of the find bar.
+fn emit_find_nav_buttons(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+) {
+    let btn_style = context.styles.shell.controls.header_icon_button;
     icon_button_a11y(
         writer,
         node.child(3),
-        context.styles.shell.controls.icon_button,
+        btn_style,
         KodeIcon::ArrowUp,
         context.styles.text.muted,
         context.routes.terminal_g1.bind(RAW_FIND_PREV),
@@ -142,7 +178,7 @@ pub(super) fn emit_find_bar(
     icon_button_a11y(
         writer,
         node.child(4),
-        context.styles.shell.controls.icon_button,
+        btn_style,
         KodeIcon::ArrowDown,
         context.styles.text.muted,
         context.routes.terminal_g1.bind(RAW_FIND_NEXT),
@@ -151,54 +187,101 @@ pub(super) fn emit_find_bar(
     icon_button_a11y(
         writer,
         node.child(5),
-        context.styles.shell.controls.icon_button,
+        btn_style,
         KodeIcon::Close,
         context.styles.text.muted,
         context.routes.terminal_g1.bind(RAW_FIND_CLOSE),
         (SemanticRole::Button, &tr("terminal-find-close")),
     );
-    writer.end();
 }
 
-/// Emits the `Aa` case-sensitive and `.*` regex toggle buttons inside the terminal find bar.
+/// Formats the terminal find bar match counter and reports whether soft-red error ink applies.
+pub(super) fn format_find_counter(screen: &TerminalScreenView) -> Option<(String, bool)> {
+    if screen.find_regex_error.is_some() {
+        return Some((
+            tr_or("terminal-find-invalid-regex", "Invalid regex", "\u{6b63}\u{5219}\u{65e0}\u{6548}"),
+            true,
+        ));
+    }
+    if screen.find_query.is_empty() {
+        return None;
+    }
+    let raw = screen.find_match_label.trim();
+    if matches!(raw, "0/0" | "0 / 0" | "") {
+        return Some((crate::workbench_app::input::find_no_results_label(), true));
+    }
+    let spaced = raw
+        .split_once('/')
+        .map_or_else(|| raw.to_string(), |(a, b)| format!("{} / {}", a.trim(), b.trim()));
+    Some((spaced, false))
+}
+
+/// Emits the `Cc` case-sensitive and `.*` regex toggle chips matching the editor Find bar.
 fn emit_find_toggles(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     screen: &TerminalScreenView,
     node: NodeKey,
 ) {
-    text_button(
+    emit_find_chip(
         writer,
+        context,
         node.child(6),
-        context
-            .styles
-            .shell
-            .controls
-            .button_for("Aa", screen.find_case_sensitive),
-        "Aa",
-        if screen.find_case_sensitive {
-            context.styles.text.accent
-        } else {
-            context.styles.text.muted
-        },
-        context.routes.terminal_g1.bind(RAW_FIND_TOGGLE_CASE),
+        "Cc",
+        "editor-find-case-sensitive",
+        screen.find_case_sensitive,
+        RAW_FIND_TOGGLE_CASE,
     );
-    text_button(
+    emit_find_chip(
         writer,
+        context,
         node.child(7),
-        context
-            .styles
-            .shell
-            .controls
-            .button_for(".*", screen.find_regex),
         ".*",
-        if screen.find_regex {
-            context.styles.text.accent
-        } else {
-            context.styles.text.muted
-        },
-        context.routes.terminal_g1.bind(RAW_FIND_TOGGLE_REGEX),
+        "editor-find-regex",
+        screen.find_regex,
+        RAW_FIND_TOGGLE_REGEX,
     );
+}
+
+/// Emits one compact toggle chip with a localized accessible button label.
+fn emit_find_chip(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    a11y_key: &str,
+    active: bool,
+    raw_action: u64,
+) {
+    let es = &context.styles.shell.editor;
+    let style = if active {
+        es.find_bar_chip_active
+    } else {
+        es.find_bar_chip
+    };
+    let fg = if active {
+        context.styles.text.accent
+    } else {
+        context.styles.text.muted
+    };
+    writer.begin_container(node, style);
+    writer.on_click(context.routes.terminal_g1.bind(raw_action));
+    writer.a11y(SemanticRole::Button, &tr(a11y_key));
+    writer.text_styled(node.child(1), fg, label);
+    writer.end();
+}
+
+/// Uses Fluent localization when defined, falling back to concise English or Chinese copy.
+fn tr_or(key: &str, en: &str, zh: &str) -> String {
+    let resolved = tr(key);
+    if resolved != key {
+        return resolved;
+    }
+    if matches!(app_locale(), LocaleId::ZhCn) {
+        zh.to_owned()
+    } else {
+        en.to_owned()
+    }
 }
 
 /// Emits the `14px` OSC-133 command block gutter marker (exit status stripe, fold icon, duration).

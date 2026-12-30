@@ -8,6 +8,8 @@ mod projection;
 mod row_emit;
 mod split;
 #[cfg(test)]
+mod find_and_profiles_tests;
+#[cfg(test)]
 mod split_tests;
 mod tabs;
 
@@ -75,7 +77,7 @@ pub(crate) fn emit_with_extras(
             area,
         );
         let bar_overhead_px = if screen.find_open {
-            crate::workbench_app::chrome::tokens::TERMINAL_FIND_HEIGHT_PX
+            chrome::FIND_BAR_ROW_HEIGHT_PX
         } else {
             0.0
         };

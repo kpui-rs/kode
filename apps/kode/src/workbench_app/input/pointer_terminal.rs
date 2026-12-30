@@ -65,11 +65,15 @@ pub(super) fn handle_terminal_chord(
         && virtual_key == VK_F
     {
         let mut controller = state.controller.try_borrow_mut().ok()?;
-        let query = controller
-            .terminal_slot()
-            .selected_text()
-            .unwrap_or_default();
-        controller.terminal_slot_mut().open_find_with_query(query);
+        let slot = controller.terminal_slot_mut();
+        let query = slot.selected_text().unwrap_or_else(|| {
+            if slot.is_find_open() {
+                slot.screen_view(0).find_query
+            } else {
+                String::new()
+            }
+        });
+        slot.open_find_with_query(query);
         return Some(true);
     }
     if exact == super::MOD_CONTROL && (virtual_key == super::VK_UP || virtual_key == super::VK_DOWN)

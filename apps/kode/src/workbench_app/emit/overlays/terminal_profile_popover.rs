@@ -4,10 +4,12 @@
 //! Floating shell profile dropdown popover anchored directly beneath the terminal `⌄` button.
 
 use kpui::kit::Anchored;
-use kpui::prelude::{NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
+use kpui::prelude::{
+    LayoutOverride, LayoutOverrideFlags, NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter,
+};
 
 use super::super::bottom::{estimate_chip_width_px, visible_terminal_tabs_for_width};
-use super::super::common::{RenderContext, command_action, key};
+use super::super::common::{RenderContext, command_action, key, spacer};
 use super::context_menu::popup_origin_below;
 use crate::icons::KodeIcon;
 use crate::theme::metrics::{PANEL_GAP, RIGHT_DOCK, STRIPE_W, TOP_BAR};
@@ -20,8 +22,8 @@ use crate::workbench_app::shell_state::{
     DockArea, PanelId, STATUSBAR_HEIGHT_PX, split_bottom_height,
 };
 
-/// Compact floating card width matching the detected shell profile labels cleanly.
-pub(crate) const POPOVER_WIDTH_PX: f32 = 216.0;
+/// Compact floating card width accommodating shell icon, label, and default checkmark cleanly.
+pub(crate) const POPOVER_WIDTH_PX: f32 = 248.0;
 /// Single-row terminal tool window header height in logical pixels.
 const HEADER_HEIGHT_PX: f32 = 30.0;
 /// Vertical gap between the `⌄` trigger edge and the popover top edge.
@@ -136,7 +138,17 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
 
     writer.begin_container(card, context.styles.shell.controls.menu);
     writer.on_click(command_action(context, Command::Noop));
-    Anchored::apply_offset(writer, origin.x.0, origin.y.0);
+    if let Ok(ov) = LayoutOverride::new_checked(
+        POPOVER_WIDTH_PX,
+        0.0,
+        origin.x.0,
+        origin.y.0,
+        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::OVERLAY_OFFSET,
+    ) {
+        writer.set_layout_override(ov);
+    } else {
+        Anchored::apply_offset(writer, origin.x.0, origin.y.0);
+    }
     writer.a11y(SemanticRole::Menu, &tr("terminal-profile-picker"));
 
     emit_profile_rows(writer, context, card, &screen.available_profiles, screen.active_profile_idx);
@@ -162,7 +174,19 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.end();
 }
 
-/// Emits discovered shell profile entries with a solid accent fill on the active row.
+/// Selects a crisp semantic icon for each discovered shell profile label.
+fn shell_icon_for_label(label: &str) -> KodeIcon {
+    let lower = label.to_ascii_lowercase();
+    if lower.contains("git bash") || lower.contains("bash") || lower.contains("zsh") {
+        KodeIcon::GitBranch
+    } else if lower.contains("command prompt") || lower.contains("cmd") {
+        KodeIcon::Code
+    } else {
+        KodeIcon::Terminal
+    }
+}
+
+/// Emits discovered shell profile entries with icons and a checkmark on the active default row.
 fn emit_profile_rows(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -191,6 +215,11 @@ fn emit_profile_rows(
         } else {
             context.styles.text.body
         };
+        let icon_fg = if is_active {
+            context.styles.text.white
+        } else {
+            context.styles.text.muted
+        };
         writer.begin_container(row, row_style);
         writer.on_click(
             context
@@ -199,7 +228,12 @@ fn emit_profile_rows(
                 .bind(RAW_PROFILE_BASE + idx as u64),
         );
         writer.a11y(SemanticRole::MenuItem, label);
-        writer.text_styled(row.child(1), fg, label);
+        writer.icon_source(row.child(1), shell_icon_for_label(label).source(), icon_fg);
+        writer.text_styled(row.child(2), fg, label);
+        if is_active {
+            spacer(writer, context, row.child(3));
+            writer.icon_source(row.child(4), KodeIcon::Check.source(), context.styles.text.white);
+        }
         writer.end();
     }
 }

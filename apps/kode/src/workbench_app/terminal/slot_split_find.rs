@@ -139,24 +139,40 @@ impl TerminalSlot {
         }
     }
 
-    /// Moves the find bar cursor left.
+    /// Moves the find bar cursor left and invalidates the bottom region when the caret moves.
     pub(crate) fn find_move_cursor_left(&mut self) {
+        let before = self.extras.find.cursor_byte;
         self.extras.find.move_cursor_left();
+        if self.extras.find.cursor_byte != before {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+        }
     }
 
-    /// Moves the find bar cursor right.
+    /// Moves the find bar cursor right and invalidates the bottom region when the caret moves.
     pub(crate) fn find_move_cursor_right(&mut self) {
+        let before = self.extras.find.cursor_byte;
         self.extras.find.move_cursor_right();
+        if self.extras.find.cursor_byte != before {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+        }
     }
 
-    /// Moves the find bar cursor to start.
+    /// Moves the find bar cursor to start and invalidates the bottom region when the caret moves.
     pub(crate) fn find_move_cursor_home(&mut self) {
+        let before = self.extras.find.cursor_byte;
         self.extras.find.move_cursor_home();
+        if self.extras.find.cursor_byte != before {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+        }
     }
 
-    /// Moves the find bar cursor to end.
+    /// Moves the find bar cursor to end and invalidates the bottom region when the caret moves.
     pub(crate) fn find_move_cursor_end(&mut self) {
+        let before = self.extras.find.cursor_byte;
         self.extras.find.move_cursor_end();
+        if self.extras.find.cursor_byte != before {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+        }
     }
 
     /// Returns the root split axis when the terminal pane is currently split.

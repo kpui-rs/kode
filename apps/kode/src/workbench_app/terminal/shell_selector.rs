@@ -4,6 +4,7 @@
 //! Workspace-fenced CWD resolution, shell discovery, status copy, and context-menu descriptors.
 
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use kode_core::i18n::ArgValue;
 use kode_terminal::driver::TerminalTransport;
@@ -116,12 +117,64 @@ pub(crate) fn resolve_spawn_cwd(
     resolve_effective_spawn_cwd(None, workspace_root, workspace_gen, current_gen, false)
 }
 
-/// Lists validated interactive shell profiles discovered on the current host.
-pub(crate) fn available_shell_profiles() -> Vec<ShellProfile> {
-    detect_available_shells()
-        .into_iter()
-        .map(|(label, command)| ShellProfile { label, command })
+/// Process-wide cache of validated shell profiles so opening the dropdown never probes disk.
+static CACHED_SHELL_PROFILES: OnceLock<Vec<ShellProfile>> = OnceLock::new();
+
+/// Formats a concise, unambiguous display label for a discovered host shell executable.
+fn format_shell_profile_label(raw_label: &str, command: &str) -> String {
+    let base = command.rsplit(['/', '\\']).next().unwrap_or(command);
+    if raw_label.eq_ignore_ascii_case("PowerShell 7")
+        || base.eq_ignore_ascii_case("pwsh.exe")
+        || base.eq_ignore_ascii_case("pwsh")
+    {
+        return "PowerShell 7 (pwsh)".to_string();
+    }
+    if raw_label.eq_ignore_ascii_case("Command Prompt")
+        || base.eq_ignore_ascii_case("cmd.exe")
+        || base.eq_ignore_ascii_case("cmd")
+    {
+        return "Command Prompt (cmd)".to_string();
+    }
+    raw_label.to_string()
+}
+
+/// Converts raw `(label, command)` pairs into normalized `ShellProfile` entries.
+pub(crate) fn build_shell_profiles(raw: Vec<(String, String)>) -> Vec<ShellProfile> {
+    raw.into_iter()
+        .map(|(label, command)| ShellProfile {
+            label: format_shell_profile_label(&label, &command),
+            command,
+        })
         .collect()
+}
+
+/// Returns `true` when `active_command` refers to the same shell executable as `profile_command`.
+///
+/// Compares the full path case-insensitively first, then falls back to executable basename (without
+/// trailing arguments) so `"pwsh.exe"` or `"cmd.exe /d /q"` still matches its discovered profile.
+pub(crate) fn command_matches_profile(active_command: &str, profile_command: &str) -> bool {
+    let active = active_command.trim().trim_matches('"');
+    let profile = profile_command.trim().trim_matches('"');
+    if active.is_empty() || profile.is_empty() {
+        return false;
+    }
+    if active.eq_ignore_ascii_case(profile) {
+        return true;
+    }
+    let active_exe = active.split_whitespace().next().unwrap_or(active).trim_matches('"');
+    if active_exe.eq_ignore_ascii_case(profile) {
+        return true;
+    }
+    let active_base = active_exe.rsplit(['/', '\\']).next().unwrap_or(active_exe);
+    let profile_base = profile.rsplit(['/', '\\']).next().unwrap_or(profile);
+    active_base.eq_ignore_ascii_case(profile_base)
+}
+
+/// Lists validated interactive shell profiles discovered on the current host, cached per process.
+pub(crate) fn available_shell_profiles() -> Vec<ShellProfile> {
+    CACHED_SHELL_PROFILES
+        .get_or_init(|| build_shell_profiles(detect_available_shells()))
+        .clone()
 }
 
 /// Selects the native PTY transport variant for the active platform.
