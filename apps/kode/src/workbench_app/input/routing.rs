@@ -226,8 +226,8 @@ fn route_text_sink_key(
             }
             route_global_key(state, virtual_key, exact, modifiers)
         }
-        ActiveInput::EditorFind => route_find_bar_key(state, virtual_key, exact),
-        ActiveInput::GitLogFilter => super::editor::handle_git_log_filter_key(state, virtual_key),
+        ActiveInput::EditorFind => route_find_bar_key(state, virtual_key, exact) || route_global_key(state, virtual_key, exact, modifiers),
+        ActiveInput::GitLogFilter => super::editor::handle_git_log_filter_key(state, virtual_key) || route_global_key(state, virtual_key, exact, modifiers),
         ActiveInput::Editor => route_editor_key(state, virtual_key, exact, modifiers),
         ActiveInput::Search
         | ActiveInput::Commit
@@ -358,7 +358,7 @@ fn route_editor_navigation_key(state: &mut WorkbenchState, virtual_key: u32) -> 
 /// Routes one Ctrl+R/Ctrl+F/Ctrl+H key while the inline Find & Replace bar is focused.
 fn route_find_bar_key(state: &mut WorkbenchState, virtual_key: u32, exact: u16) -> bool {
     if !state.shell.w6.find_replace.open {
-        return route_global_key(state, virtual_key, exact, 0);
+        return false;
     }
     let mut find = std::mem::take(&mut state.shell.w6.find_replace);
     let handled = super::editor::handle_find_replace_key(state, &mut find, virtual_key, exact);

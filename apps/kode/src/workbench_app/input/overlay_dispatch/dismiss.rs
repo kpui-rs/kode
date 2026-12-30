@@ -5,7 +5,7 @@
 
 use crate::workbench_app::emit::overlays::plugin_consent::PluginPanelStatus;
 use crate::workbench_app::messages::WorkbenchState;
-use crate::workbench_app::shell_state::ActiveInput;
+use crate::workbench_app::shell_state::{ActiveInput, PanelId, PopupKind};
 
 use super::resolve::TopmostOverlay;
 #[cfg(test)]
@@ -21,12 +21,35 @@ pub(super) fn dismiss_topmost_overlay(state: &mut WorkbenchState) -> bool {
     resolve_topmost(state).is_some_and(|overlay| dismiss_overlay(state, overlay))
 }
 
-/// Dismisses exactly one overlay class and resets its transient scroll state.
+/// Dismisses exactly one overlay class, clears dangling overlay inputs, and resets scroll state.
 pub(crate) fn dismiss_overlay(state: &mut WorkbenchState, overlay: TopmostOverlay) -> bool {
-    if dismiss_blocking_overlay(state, overlay) {
-        return true;
+    let dismissed =
+        dismiss_blocking_overlay(state, overlay) || dismiss_transient_overlay(state, overlay);
+    clear_stale_overlay_input(state);
+    dismissed
+}
+
+/// Ensures no overlay-scoped `ActiveInput` remains active once its owning surface is closed.
+fn clear_stale_overlay_input(state: &mut WorkbenchState) {
+    let active = state.shell.active_input;
+    let clear = match active {
+        ActiveInput::BranchFilter | ActiveInput::NewBranch => {
+            state.shell.open_popup != Some(PopupKind::Branch)
+        }
+        ActiveInput::Search
+        | ActiveInput::SearchInclude
+        | ActiveInput::SearchExclude
+        | ActiveInput::SearchReplace => {
+            !state.shell.w6.find_in_files_open && !state.shell.is_active(PanelId::Search)
+        }
+        ActiveInput::EditorFind => {
+            !state.shell.w6.find_replace.open && !state.shell.w6.find_open
+        }
+        _ => false,
+    };
+    if clear {
+        state.shell.active_input = ActiveInput::Editor;
     }
-    dismiss_transient_overlay(state, overlay)
 }
 
 /// Dismisses one blocking modal class without touching any lower layer.
@@ -40,7 +63,14 @@ fn dismiss_blocking_overlay(state: &mut WorkbenchState, overlay: TopmostOverlay)
         }
         TopmostOverlay::DestructiveReset => {
             if let Ok(mut controller) = state.controller.try_borrow_mut() {
-                controller.git_log_mut().cancel_destructive_reset();
+                let log = controller.git_log_mut();
+                if log.reset_modal().is_some() {
+                    log.cancel_reset_modal();
+                } else if log.reword_prompt().is_some() {
+                    log.cancel_reword_prompt();
+                } else {
+                    log.cancel_destructive_reset();
+                }
             }
             true
         }

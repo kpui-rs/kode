@@ -14,14 +14,66 @@ use super::repo_palette::{
     effective_commit_panel_width, emit_indent_spacer, emit_repo_color_square,
     estimate_label_width, files_count_label, format_compacted_dir_display, rounded_rect_poly,
 };
-use super::widgets::{BucketSummary, FIXED_ICON_PX, apply_fixed_size, emit_checkbox, emit_fixed_icon};
+use super::widgets::{
+    BucketSummary, CHECKBOX_HIT_PX, FIXED_ICON_PX, apply_fixed_size, emit_checkbox, emit_fixed_icon,
+};
 use crate::icons::KodeIcon;
 use crate::icons::file_icons::EntryKind;
+use crate::workbench_app::chrome::tokens::{CONTROL_GAP, spacing, ui_scale_metrics};
 use crate::workbench_app::controller::git_multi_repo::entry_file_status;
 use crate::workbench_app::emit::common::{RenderContext, git_style};
+use crate::workbench_app::font_metrics::truncate_prefix_with_ellipsis;
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::shell_state::ActiveInput;
 use crate::workbench_app::theme::UiTheme;
+
+/// Right-edge safety margin kept clear so Commit tree labels never touch the dock edge or scrollbar.
+const COMMIT_LABEL_RIGHT_MARGIN_PX: f32 = 12.0;
+
+/// Returns the scaled UI font size in logical pixels for Commit tree label fitting.
+fn commit_ui_font_px(context: &RenderContext<'_>) -> f32 {
+    f32::from(ui_scale_metrics(context.shell.settings.v5.ui_font_size).ui_font_px)
+}
+
+/// Computes the horizontal pixel budget available for a Commit tree file label.
+pub(super) fn file_label_budget_px(panel_w: f32, indent_px: f32, selected: bool) -> f32 {
+    let row_w = if selected { (panel_w - 8.0).max(80.0) } else { panel_w };
+    let pad_x = spacing().s6().0 * 2.0;
+    let gap = CONTROL_GAP.0;
+    let indent_cost = if indent_px > 0.0 { indent_px + gap } else { 0.0 };
+    let fixed = pad_x
+        + indent_cost
+        + (CHECKBOX_HIT_PX + gap)
+        + (FIXED_ICON_PX + gap)
+        + COMMIT_LABEL_RIGHT_MARGIN_PX;
+    (row_w - fixed).max(0.0)
+}
+
+/// Computes the horizontal pixel budget available for a compacted Commit tree folder label.
+pub(super) fn folder_label_budget_px(
+    panel_w: f32,
+    indent_px: f32,
+    count_text: &str,
+    font_px: f32,
+) -> f32 {
+    let pad_x = spacing().s6().0 * 2.0;
+    let gap = CONTROL_GAP.0;
+    let indent_cost = if indent_px > 0.0 { indent_px + gap } else { 0.0 };
+    let count_cost = 6.0 + gap * 2.0 + estimate_label_width(count_text, font_px);
+    let fixed = pad_x
+        + indent_cost
+        + (FIXED_ICON_PX + gap)
+        + (CHECKBOX_HIT_PX + gap)
+        + (FIXED_ICON_PX + gap)
+        + count_cost
+        + COMMIT_LABEL_RIGHT_MARGIN_PX;
+    (panel_w - fixed).max(0.0)
+}
+
+/// Truncates a Commit tree label with a trailing Unicode ellipsis when wider than `budget_px`.
+pub(super) fn truncate_commit_label(label: &str, budget_px: f32, font_px: f32) -> String {
+    truncate_prefix_with_ellipsis(label, budget_px.max(0.0), font_px)
+}
 
 /// Row height shared across all Commit tree levels (`24px`).
 pub(super) const COMMIT_ROW_H_PX: f32 = 24.0;
@@ -274,7 +326,15 @@ pub(super) fn emit_folder_row(
     writer.end();
     emit_checkbox(writer, context, row.child(3), state, stage_action, &stage_lbl);
     emit_fixed_icon(writer, context, row.child(4), folder_src, folder_style, FIXED_ICON_PX);
-    writer.text_styled(row.child(5), context.styles.text.body, &pretty_dir);
+    let font_px = commit_ui_font_px(context);
+    let budget_px = folder_label_budget_px(
+        effective_commit_panel_width(context),
+        spec.indent_px,
+        &count_text,
+        font_px,
+    );
+    let display_dir = truncate_commit_label(&pretty_dir, budget_px, font_px);
+    writer.text_styled(row.child(5), context.styles.text.body, &display_dir);
     emit_indent_spacer(writer, context, row.child(7), 6.0);
     writer.text_styled(row.child(8), context.styles.text.dim, &count_text);
     writer.end();
@@ -344,11 +404,9 @@ pub(super) fn emit_file_row(
     emit_indent_spacer(writer, context, row.child(4), indent_px);
     emit_checkbox(writer, context, row.child(1), state, Some(context.routes.toggle_stage_file.bind(path_id)), &stage_lbl);
     emit_fixed_icon(writer, context, row.child(2), file_icon_src, file_icon_style, FIXED_ICON_PX);
-    writer.text_styled(row.child(3), status_fg, display_name);
+    let font_px = commit_ui_font_px(context);
+    let budget_px = file_label_budget_px(effective_commit_panel_width(context), indent_px, selected);
+    let display_label = truncate_commit_label(display_name, budget_px, font_px);
+    writer.text_styled(row.child(3), status_fg, &display_label);
     end_selectable_row(writer, wrapped);
-}
-
-#[allow(dead_code, reason = "Retained Color import check for visual constants.")]
-fn _keep_color_ref() -> Color {
-    Color::TRANSPARENT
 }
