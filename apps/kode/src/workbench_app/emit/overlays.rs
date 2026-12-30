@@ -13,6 +13,7 @@ pub(crate) mod floating_picker;
 pub(crate) mod git_log_filter_popover;
 pub(crate) mod git_log_menu;
 pub(crate) mod git_reset_modal;
+pub(crate) mod gutter_menu;
 pub(crate) mod interactive_rebase;
 pub(crate) mod keymap_settings;
 pub(crate) mod lsp_popups;
@@ -127,6 +128,7 @@ fn emit_shell_menus(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     terminal_profile_popover::emit(writer, context);
     explorer_menu::emit(writer, context);
     context_menu::emit_editor_menu(writer, context);
+    gutter_menu::emit(writer, context);
 }
 
 /// Paints recorder and status pickers after Settings so their actions remain reachable.

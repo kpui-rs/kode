@@ -13,7 +13,7 @@ pub(crate) mod explorer_ops;
 pub(crate) mod fold_layout;
 pub(crate) mod fs_helpers;
 pub(crate) mod git_commit;
-mod git_log;
+pub(crate) mod git_log;
 pub(crate) mod git_multi_repo;
 mod lsp_auto;
 mod multi_root;

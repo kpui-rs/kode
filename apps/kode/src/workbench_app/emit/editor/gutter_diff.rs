@@ -64,11 +64,20 @@ impl Default for GutterChannel {
     }
 }
 
+/// Right-click context menu snapshot anchored to a specific editor gutter line.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct GutterContextMenuState {
+    pub(crate) line_number: u64,
+    pub(crate) anchor_pos: (f32, f32),
+    pub(crate) commit_oid: Option<String>,
+}
+
 /// Cloneable async state handle stored inside `Wave6ShellState`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct GutterAsyncState {
     inner: Arc<Mutex<GutterChannel>>,
     blame: super::blame_ui::BlameCacheState,
+    gutter_menu: Arc<Mutex<Option<GutterContextMenuState>>>,
 }
 
 impl GutterAsyncState {
@@ -76,6 +85,23 @@ impl GutterAsyncState {
     #[must_use]
     pub(crate) fn blame_matches_active(&self, active_path: &str) -> bool {
         self.blame.matches_active_path(active_path)
+    }
+
+    /// Returns the open gutter context menu snapshot, if any.
+    #[must_use]
+    pub(crate) fn gutter_menu(&self) -> Option<GutterContextMenuState> {
+        self.gutter_menu.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// Stores or clears the open gutter context menu snapshot.
+    pub(crate) fn set_gutter_menu(&self, menu: Option<GutterContextMenuState>) {
+        if let Ok(mut guard) = self.gutter_menu.lock() { *guard = menu; }
+    }
+
+    /// Pre-populates the blame cache inside unit and integration tests.
+    #[cfg(test)]
+    pub(crate) fn blame_store_for_test(&self, rel_path: &str, doc_rev: u64, lines: Vec<(u64, BlameLineInfo, i64)>) {
+        self.blame.store(rel_path, doc_rev, lines);
     }
 }
 
@@ -181,12 +207,13 @@ pub(crate) fn poll_gutter_async(state: &mut WorkbenchState) -> bool {
             }
             GutterJobResult::Blame { rel_path, doc_rev, req_gen, lines } => {
                 let is_current = state.shell.w6.git_gutter_sync.blame.finish_in_flight(&rel_path, doc_rev, req_gen);
-                if active_blame_key.as_ref().is_some_and(|(cur, rev)| cur == &rel_path && *rev == doc_rev) {
+                let active_match = active_blame_key.as_ref().is_some_and(|(cur, rev)| cur == &rel_path && *rev == doc_rev);
+                if active_match {
                     state.shell.w6.git_gutter_sync.blame.store_with_activation(&rel_path, doc_rev, lines.clone(), is_current);
                     if is_current {
                         state.shell.w6.blame_lines = lines;
+                        changed = true;
                     }
-                    changed = true;
                 }
             }
         }
@@ -368,7 +395,7 @@ fn active_repo_rel_path_and_rev(state: &WorkbenchState) -> Option<(PathBuf, Stri
     Some((PathBuf::from(c.workspace_root_str()), rel.replace('\\', "/"), buf.revision().raw()))
 }
 
-fn active_repo_rel_path(state: &WorkbenchState) -> Option<(PathBuf, String)> {
+pub(crate) fn active_repo_rel_path(state: &WorkbenchState) -> Option<(PathBuf, String)> {
     active_repo_rel_path_and_rev(state).map(|(root, rel, _)| (root, rel))
 }
 

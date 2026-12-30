@@ -12,10 +12,10 @@ mod filters;
 mod hunk_ops;
 mod lane_navigation;
 mod p9w4_helpers;
+pub(crate) mod reveal;
 mod stash_modal;
 use self::p9w4_helpers as file_nodes;
-#[cfg(test)]
-mod tests;
+#[cfg(test)] mod tests;
 mod types;
 mod virtual_row;
 mod w25_actions;

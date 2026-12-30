@@ -844,3 +844,19 @@ git-show-file-history = Show File History
 git-file-history-no-repo = File is not inside a Git repository
 git-file-history-opened = Showing Git history for { $path }
 git-file-history-no-active-file = Open a file first to show its Git history
+
+# Wave 38 Gutter Git Blame Annotations
+git-gutter-menu-annotate = Annotate with Git Blame
+git-gutter-menu-close-annotations = Close Annotations
+git-gutter-menu-show-commit = Show Commit in Git Log
+git-gutter-menu-copy-commit-hash = Copy Commit Hash
+git-gutter-menu-toggle-line-numbers = Toggle Line Numbers
+git-gutter-menu-copy-line-ref = Copy Line Reference
+git-blame-uncommitted = Uncommitted
+git-blame-uncommitted-summary = Not Committed Yet
+git-blame-revealed-commit = Revealed commit { $short } in Git Log
+git-blame-copied-hash = Copied commit hash { $short }
+git-blame-copied-line-ref = Copied line reference: { $reference }
+git-blame-not-in-repo = File is not inside a Git repository
+git-blame-commit-unavailable = Selected line has no committed Git revision yet
+git-blame-hunk-a11y = Blame { $short } by { $author }: { $summary }

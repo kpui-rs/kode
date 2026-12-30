@@ -249,7 +249,7 @@ pub(crate) fn emit_eol_blame_hover_card(
     });
 }
 
-fn format_relative_age(author_time_secs: i64, now_epoch_secs: i64) -> String {
+pub(crate) fn format_relative_age(author_time_secs: i64, now_epoch_secs: i64) -> String {
     let delta = now_epoch_secs.saturating_sub(author_time_secs).max(0);
     if delta < 60 {
         "just now".to_owned()
@@ -266,7 +266,7 @@ fn format_relative_age(author_time_secs: i64, now_epoch_secs: i64) -> String {
     }
 }
 
-fn truncate_author(text: &str, max_chars: usize) -> String {
+pub(crate) fn truncate_author(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_owned();
     }

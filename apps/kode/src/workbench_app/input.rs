@@ -33,6 +33,8 @@ mod overlay_dispatch;
 mod pointer_bridge;
 mod pointer_input;
 mod pointer_terminal;
+#[cfg(test)]
+pub(crate) use self::pointer_terminal::handle_editor_secondary_target;
 mod quick_open;
 pub(crate) mod routing;
 mod settings_search;

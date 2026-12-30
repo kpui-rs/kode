@@ -57,6 +57,8 @@ pub(crate) enum TooltipTargetId {
     TerminalClose,
     // Dynamic plugin status bar items
     PluginStatusItem(usize),
+    /// Dynamic Git Blame annotation cell keyed by 1-based physical line number.
+    BlameGutterLine(u64),
 }
 
 /// Returns `(label_ftl_key, optional_shortcut_chord)` for any workbench pure-icon control.
@@ -106,6 +108,8 @@ pub(crate) const fn tooltip_spec(target: TooltipTargetId) -> (&'static str, Opti
         TooltipTargetId::TerminalClose => ("common-tooltip-terminal-close", None),
         // Dynamic plugin tooltips resolve from the active contribution snapshot.
         TooltipTargetId::PluginStatusItem(_) => ("", None),
+        // Dynamic blame tooltips resolve from committed line blame metadata.
+        TooltipTargetId::BlameGutterLine(_) => ("", None),
     }
 }
 

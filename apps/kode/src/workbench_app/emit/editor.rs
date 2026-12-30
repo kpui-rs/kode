@@ -2,6 +2,7 @@
 
 //! Center editor card with registry tabs, dirty dot, active caret, and scrollbar.
 
+pub(crate) mod blame_gutter;
 pub(crate) mod blame_ui;
 pub(crate) mod decorations;
 mod editor_a11y;
@@ -359,8 +360,18 @@ fn active_caret_offset(line: &EditorLineView, byte_start: usize, byte_end: usize
 /// Emits a single 22px editor row with gutter, Git bar, syntax spans, highlights, and caret bar.
 fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: RowEmission<'_>) {
     writer.begin_container(row.node, row.conflict_row_style.unwrap_or(if row.active { context.editor_font_tier.row_active } else { context.editor_font_tier.row }));
-    writer.begin_container(row.node.child(1), context.editor_font_tier.gutter); // dot -> num -> fold -> git
-    if let Some(over) = layout_override_fixed_w(guides::gutter_width_px(context.view.editor_total_lines, row.cell_w)) { writer.set_layout_override(over); }
+    let blame_open = blame_gutter::is_blame_gutter_active(context);
+    let base_gutter_w = guides::gutter_width_px(context.view.editor_total_lines, row.cell_w);
+    let total_gutter_w = if blame_open {
+        base_gutter_w + blame_gutter::BLAME_GUTTER_WIDTH_PX
+    } else {
+        base_gutter_w
+    };
+    writer.begin_container(row.node.child(1), context.editor_font_tier.gutter); // blame -> dot -> num -> fold -> git
+    if let Some(over) = layout_override_fixed_w(total_gutter_w) { writer.set_layout_override(over); }
+    if blame_open {
+        blame_gutter::emit_blame_gutter_cell(writer, context, row.node, row.line_number, row.show_number);
+    }
     if let Some(sev) = row.diag_dot { row_chrome::emit_gutter_diagnostic_dot(writer, context, row.node.child(10), sev); }
     if row.show_number && context.shell.settings.line_numbers {
         let number = row.line_number.to_string();
