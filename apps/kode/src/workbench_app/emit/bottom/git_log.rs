@@ -15,9 +15,6 @@ mod refs_pane;
 mod repo_visuals;
 mod graph_icons;
 mod graph_palette;
-// Compatibility aliases retained until concurrent reflog updates migrate imports.
-use self::graph_icons as winc_icons;
-use self::graph_palette as winc_palette;
 
 /// Uniform dense commit-row pitch shared by the graph canvas, row styles, and hit-testing.
 pub(crate) const GIT_LOG_COMMIT_ROW_HEIGHT_PX: f32 = 22.0;

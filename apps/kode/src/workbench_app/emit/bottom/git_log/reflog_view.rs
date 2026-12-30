@@ -11,8 +11,8 @@ use super::super::super::common::{
     RenderContext, icon_button_a11y, key, spacer, text_button,
 };
 use super::repo_visuals::emit_repo_square;
-use super::winc_icons::{apply_fixed_h, apply_fixed_size};
-use super::winc_palette::{collect_workspace_repo_names, repo_badge_color_in_workspace};
+use super::graph_icons::{apply_fixed_h, apply_fixed_size};
+use super::graph_palette::{collect_workspace_repo_names, repo_badge_color_in_workspace};
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::git_commit::branch_ops::w23_safety::{
     ACTION_W23_REFLOG_CHECKOUT, ACTION_W23_REFLOG_CLEAR_FILTER, ACTION_W23_REFLOG_COPY_OID,

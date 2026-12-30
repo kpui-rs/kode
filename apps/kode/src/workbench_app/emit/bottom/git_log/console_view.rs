@@ -195,15 +195,12 @@ mod tests {
                     "{name} console {role} contrast {ratio:.2}:1 is below WCAG AA 4.5:1"
                 );
             }
-            // Existing global Dark error token (#F75464 on #292A30) measures 4.36:1 while Light
-            // measures >6.2:1; enforce strict 4.5:1 for Light and >=4.3:1 floor for Dark here
-            // without mutating shared theme preset tokens outside this track's scope.
-            let min_err = if name == "light" { 4.5 } else { 4.3 };
+            // Both Dark (#FA6E7B on #292A30, 5.16:1) and Light (>6.2:1) meet strict WCAG AA 4.5:1.
             for (role, fg) in [("err_badge_red", c.git_d), ("err_snippet", c.err)] {
                 let ratio = contrast(fg, c.card);
                 assert!(
-                    ratio >= min_err,
-                    "{name} console {role} contrast {ratio:.2}:1 is below {min_err:.1}:1"
+                    ratio >= 4.5,
+                    "{name} console {role} contrast {ratio:.2}:1 is below WCAG AA 4.5:1"
                 );
             }
         }
