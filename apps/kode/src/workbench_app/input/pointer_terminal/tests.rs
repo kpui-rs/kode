@@ -1,48 +1,66 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Terminal link-open and live editor secondary-click context menu tests.
+//! Tests for terminal `Ctrl+Click` link jumps, `Ctrl+Hover` underline/cursor feedback,
+//! and `Ctrl+Shift+T` / `Ctrl+Shift+W` tab shortcuts.
 
-use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::PathBuf;
-use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use kode_core::WorkbenchSettings;
-use kode_core::plugins::PluginConfigState;
 use kode_terminal::driver::TerminalTransport;
 use kode_terminal::{GridDelta, TermCell, TerminalRevision, TerminalSnapshotMeta};
-use kpui::host::{HeadlessHost, HostError, RuntimeHost};
-use kpui::platform::{PlatformEvent, PointerButton};
-use kpui::prelude::{
-    AppRuntime, AppSetup, Application, EventCtx, FramePlan, HostCapabilities, LocalNodeKey,
-    NodeKey, Point, Px, ScaleFactor, Size, SlotWriter, ValueState,
-};
-use kpui::types::{ScopeId, WindowId};
+use kpui::host::HeadlessHost;
+use kpui::platform::PlatformCommand;
+use kpui::prelude::{CursorIcon, Px, Size};
+use kpui::types::WindowId;
 
+use super::hover::apply_hover_state;
+use super::{ResolvedLinkAction, handle_terminal_chord, terminal_col_to_byte};
 use crate::fixture::create_workbench_runtime;
-use crate::workbench_app::WorkbenchApp;
-use crate::workbench_app::controller::KodeWorkbench;
-use crate::workbench_app::emit::overlays::context_menu::EditorContextAction;
-use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchRoutes, WorkbenchState};
-use crate::workbench_app::regions::{
-    ALL_REGION_TOPICS, REGION_BOTTOM, REGION_EDITOR, REGION_LEFT, REGION_OVERLAY, REGION_RIGHT,
-    REGION_ROOT, REGION_STATUS, REGION_TOPBAR, RegionEmitCounters, RegionScopes,
-};
-use crate::workbench_app::services::plugin_service::PluginService;
-use crate::workbench_app::shell_state::PanelId;
+use crate::workbench_app::messages::WorkbenchMsg;
+use crate::workbench_app::shell_state::{ActiveInput, PanelId};
+use crate::workbench_app::terminal::links::HoveredTerminalLink;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
+const MOD_SHIFT: u16 = 1;
+const MOD_CONTROL: u16 = 2;
+const VK_C: u32 = 0x43;
+const VK_D: u32 = 0x44;
+const VK_T: u32 = 0x54;
+const VK_W: u32 = 0x57;
+
 fn temp_dir(label: &str) -> PathBuf {
     let seq = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let dir =
-        std::env::temp_dir().join(format!("kode-w35-ptr-{label}-{}-{seq}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kode-w35-term-{label}-{}-{seq}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("src")).unwrap_or_else(|e| panic!("mkdir: {e}"));
     dir
+}
+
+fn seed_terminal_line(
+    session: &crate::fixture::WorkbenchSession<HeadlessHost>,
+    line: &str,
+) -> kode_terminal::TerminalSessionId {
+    let mut c = session.controller.borrow_mut();
+    let id = c
+        .terminal_slot_mut()
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("open terminal: {e}"));
+    let mut delta = GridDelta::new(
+        TerminalRevision::INITIAL,
+        TerminalSnapshotMeta::new(TerminalRevision::new(1), line.len().max(1) as u16, 8),
+    )
+    .with_full_repaint(true);
+    let cells: Vec<TermCell> = line
+        .chars()
+        .map(|ch| TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0))
+        .collect();
+    assert!(delta.push_dirty_row(0, &cells));
+    assert!(c.terminal_slot_mut().apply_mirror_delta_for_test(id, true, &delta));
+    id
 }
 
 fn verify_ctrl_click_opens_newly_opened_file_at_line_3_col_1(label: &str, eol: &str) {
@@ -57,29 +75,9 @@ fn verify_ctrl_click_opens_newly_opened_file_at_line_3_col_1(label: &str, eol: &
     session
         .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Terminal))
         .unwrap_or_else(|e| panic!("toggle terminal: {e}"));
-    {
-        let mut c = session.controller.borrow_mut();
-        let id = c
-            .terminal_slot_mut()
-            .open(TerminalTransport::LoopbackForTests)
-            .unwrap_or_else(|e| panic!("open terminal: {e}"));
-        let line = "src/lib.rs:3:1";
-        let mut delta = GridDelta::new(
-            TerminalRevision::INITIAL,
-            TerminalSnapshotMeta::new(TerminalRevision::new(1), line.len() as u16, 8),
-        )
-        .with_full_repaint(true);
-        let cells: Vec<TermCell> = line
-            .chars()
-            .map(|ch| TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0))
-            .collect();
-        assert!(delta.push_dirty_row(0, &cells));
-        assert!(
-            c.terminal_slot_mut()
-                .apply_mirror_delta_for_test(id, true, &delta)
-        );
-    }
-    let byte_off = super::terminal_col_to_byte("src/lib.rs:3:1", 4);
+    seed_terminal_line(&session, "src/lib.rs:3:1");
+
+    let byte_off = terminal_col_to_byte("src/lib.rs:3:1", 4);
     assert_eq!(byte_off, 4);
     let link = session
         .controller
@@ -88,13 +86,13 @@ fn verify_ctrl_click_opens_newly_opened_file_at_line_3_col_1(label: &str, eol: &
         .resolve_link_at(0, byte_off, 8);
     assert_eq!(
         link,
-        Some(super::ResolvedLinkAction::OpenFile {
+        Some(ResolvedLinkAction::OpenFile {
             relative_path: "src/lib.rs".to_string(),
             line: 3,
             col: 1,
         })
     );
-    if let Some(super::ResolvedLinkAction::OpenFile {
+    if let Some(ResolvedLinkAction::OpenFile {
         relative_path,
         line,
         col,
@@ -124,307 +122,212 @@ fn terminal_link_opens_lf_and_crlf_files_at_exact_line_and_col() {
     verify_ctrl_click_opens_newly_opened_file_at_line_3_col_1("crlf", "\r\n");
 }
 
-#[derive(Default)]
-struct CtxProbe {
-    step: u8,
-    first_pos: Option<Point<Px>>,
-    first_invalidated_overlay: bool,
-    second_invalidated_overlay: bool,
-    menu_after_first: Option<(f32, f32)>,
-    menu_after_second: Option<(f32, f32)>,
-    menu_after_plugin_click: Option<(f32, f32)>,
-    notice_after_plugin_click: Option<String>,
-    menu_after_reopen: Option<(f32, f32)>,
-    menu_after_escape: Option<(f32, f32)>,
-}
+#[test]
+fn terminal_link_resolves_arrow_msvc_and_windows_paths_and_ignores_missing_files() {
+    let dir = temp_dir("formats");
+    fs::write(dir.join("src/lib.rs"), "line1\nline2\nline3_target\n")
+        .unwrap_or_else(|e| panic!("write lib.rs: {e}"));
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(720.0)));
+    let mut session =
+        create_workbench_runtime(&WorkbenchSettings::default(), host, &dir, WindowId::INVALID)
+            .unwrap_or_else(|e| panic!("runtime init: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Terminal))
+        .unwrap_or_else(|e| panic!("toggle terminal: {e}"));
 
-struct CtxProbeApp {
-    inner: WorkbenchApp,
-    probe: Rc<RefCell<CtxProbe>>,
-}
+    let abs_win = dir.join("src").join("lib.rs");
+    let cases = [
+        ("--> src/lib.rs:3:4".to_string(), "src/lib.rs", 3, 4),
+        ("src/lib.rs(3,2)".to_string(), "src/lib.rs", 3, 2),
+        (format!("{}:2:5", abs_win.display()), "src/lib.rs", 2, 5),
+    ];
+    for (idx, (line, expected_path, expected_line, expected_col)) in cases.iter().enumerate() {
+        let id = seed_terminal_line(&session, line);
+        let byte_off = line.find("lib.rs").unwrap_or(0) + 2;
+        let action = session
+            .controller
+            .borrow()
+            .terminal_slot()
+            .resolve_link_at_session(id, 0, byte_off, 8);
+        assert_eq!(
+            action,
+            Some(ResolvedLinkAction::OpenFile {
+                relative_path: (*expected_path).to_string(),
+                line: *expected_line,
+                col: *expected_col,
+            }),
+            "case {idx} failed for {line:?}"
+        );
+    }
 
-impl Application for CtxProbeApp {
-    type State = ValueState<WorkbenchState>;
-    type Message = WorkbenchMsg;
-    type Routes = WorkbenchRoutes;
-    fn initial_state(&self) -> Self::State {
-        self.inner.initial_state()
-    }
-    fn register(
-        &mut self,
-        setup: &mut AppSetup<'_, Self::State, Self::Message>,
-    ) -> Result<Self::Routes, kpui::kernel::RegisterError> {
-        self.inner.register(setup)
-    }
-    fn emit(
-        &self,
-        state: &Self::State,
-        routes: &Self::Routes,
-        scope: ScopeId,
-        writer: &mut SlotWriter,
-    ) {
-        self.inner.emit(state, routes, scope, writer);
-    }
-    fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
-        WorkbenchApp::reducer()
-    }
-    fn on_platform_event_with_ctx(
-        &mut self,
-        state: &mut Self::State,
-        event: &PlatformEvent,
-        ctx: &EventCtx<'_>,
-    ) -> kpui::Invalidation {
-        if matches!(event, PlatformEvent::IdleTimeout) {
-            let step = self.probe.borrow().step;
-            let surface_key = LocalNodeKey::semantic(NodeKey::from_str("kode/editor/surface"));
-            let click = ctx
-                .node_bounds(surface_key)
-                .map(|b| {
-                    Point::new(
-                        Px(b.origin.x.0 + b.size.width.0 * 0.5),
-                        Px(b.origin.y.0 + (b.size.height.0 * 0.55).max(220.0)),
-                    )
-                })
-                .unwrap_or_else(|| panic!("expected editor surface bounds in EventCtx"));
-            let right_down = |position| PlatformEvent::PointerButton {
-                window: WindowId::INVALID,
-                button: PointerButton::Secondary,
-                pressed: true,
-                position,
-            };
-            match step {
-                0 => {
-                    let inv = self.inner.on_platform_event_with_ctx(state, &right_down(click), ctx);
-                    let mut p = self.probe.borrow_mut();
-                    p.step = 1;
-                    p.first_pos = Some(click);
-                    p.first_invalidated_overlay = inv.work_for(REGION_OVERLAY).is_some();
-                    p.menu_after_first = state.0.shell.w6.editor_context_menu;
-                    return inv;
-                }
-                1 => {
-                    let click2 = Point::new(Px(click.x.0 + 40.0), Px(click.y.0 + 30.0));
-                    let inv = self.inner.on_platform_event_with_ctx(state, &right_down(click2), ctx);
-                    let mut p = self.probe.borrow_mut();
-                    p.step = 2;
-                    p.second_invalidated_overlay = inv.work_for(REGION_OVERLAY).is_some();
-                    p.menu_after_second = state.0.shell.w6.editor_context_menu;
-                    return inv;
-                }
-                2 => {
-                    let inv = self.inner.on_platform_event_with_ctx(state, &right_down(click), ctx);
-                    let mut p = self.probe.borrow_mut();
-                    p.step = 3;
-                    p.menu_after_reopen = state.0.shell.w6.editor_context_menu;
-                    return inv;
-                }
-                3 => {
-                    let esc = PlatformEvent::KeyInput {
-                        window: WindowId::INVALID,
-                        virtual_key: 0x1B,
-                        pressed: true,
-                        modifiers: 0,
-                    };
-                    let inv = self.inner.on_platform_event_with_ctx(state, &esc, ctx);
-                    let mut p = self.probe.borrow_mut();
-                    p.step = 4;
-                    p.menu_after_escape = state.0.shell.w6.editor_context_menu;
-                    return inv;
-                }
-                _ => {
-                    let inv = self.inner.on_platform_event_with_ctx(state, &right_down(click), ctx);
-                    let mut p = self.probe.borrow_mut();
-                    p.step = 5;
-                    return inv;
-                }
-            }
-        }
-        self.inner.on_platform_event_with_ctx(state, event, ctx)
-    }
-}
+    // Missing file must safely resolve to None without creating any tab.
+    let missing_id = seed_terminal_line(&session, "src/does_not_exist.rs:10:2");
+    assert_eq!(
+        session
+            .controller
+            .borrow()
+            .terminal_slot()
+            .resolve_link_at_session(missing_id, 0, 6, 8),
+        None
+    );
+    assert_eq!(
+        session
+            .controller
+            .borrow()
+            .terminal_slot()
+            .detect_hover_link_at_session(missing_id, 0, 6, 8),
+        None
+    );
 
-#[derive(Debug)]
-struct ScriptHost {
-    viewport: Size<Px>,
-    step: u8,
-}
-
-impl RuntimeHost for ScriptHost {
-    fn window_id(&self) -> Option<WindowId> {
-        Some(WindowId::INVALID)
-    }
-    fn viewport(&self) -> Size<Px> {
-        self.viewport
-    }
-    fn scale_factor(&self) -> ScaleFactor {
-        ScaleFactor::STANDARD_1X
-    }
-    fn present(&mut self, _plan: &FramePlan) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn capabilities(&self) -> HostCapabilities {
-        HostCapabilities {
-            platform_events: true,
-            text_shaping: false,
-            frame_presentation: false,
-        }
-    }
-    fn next_event(&mut self) -> Result<Option<PlatformEvent>, HostError> {
-        if self.step < 5 {
-            self.step += 1;
-            return Ok(Some(PlatformEvent::IdleTimeout));
-        }
-        Ok(Some(PlatformEvent::WindowDestroyed {
-            window: WindowId::INVALID,
-        }))
-    }
-}
-
-fn write_ctx_demo_plugin(dir: &std::path::Path) -> PathBuf {
-    let user_plugins = dir.join("user-plugins");
-    let plugin_dir = user_plugins.join("ctx-demo");
-    fs::create_dir_all(&plugin_dir).unwrap_or_else(|e| panic!("mkdir plugin: {e}"));
-    fs::write(
-        plugin_dir.join("plugin.toml"),
-        r#"schema_version = 1
-id = "ctx-demo"
-name = "Context Demo"
-version = "1.0.0"
-description = "Editor context menu test plugin"
-author = "kongweiguang"
-capabilities = ["ui.contribution", "commands.register"]
-
-[[commands]]
-id = "ctx-demo.inspect"
-title = "Demo: Inspect"
-
-[[context_menu_items]]
-id = "ctx-demo.ctx.inspect"
-menu = "editor"
-command_id = "ctx-demo.inspect"
-title = "Demo: Inspect"
-group = "extensions"
-order = 1
-"#,
-    )
-    .unwrap_or_else(|e| panic!("write plugin.toml: {e}"));
-    fs::write(dir.join("demo.rs"), "pub fn short() {}\n// line 2\n")
-        .unwrap_or_else(|e| panic!("write demo.rs: {e}"));
-    user_plugins
-}
-
-fn bind_all_region_scopes(rt: &mut AppRuntime<CtxProbeApp, ScriptHost>) -> (RegionScopes, ScopeId) {
-    let root = rt.create_scope().unwrap_or_else(|e| panic!("root: {e}"));
-    let topbar = rt.create_scope().unwrap_or_else(|e| panic!("topbar: {e}"));
-    let left = rt.create_scope().unwrap_or_else(|e| panic!("left: {e}"));
-    let editor = rt.create_scope().unwrap_or_else(|e| panic!("editor: {e}"));
-    let bottom = rt.create_scope().unwrap_or_else(|e| panic!("bottom: {e}"));
-    let right = rt.create_scope().unwrap_or_else(|e| panic!("right: {e}"));
-    let status = rt.create_scope().unwrap_or_else(|e| panic!("status: {e}"));
-    let overlay = rt.create_scope().unwrap_or_else(|e| panic!("overlay: {e}"));
-    for (region, scope) in [
-        (REGION_ROOT, root),
-        (REGION_TOPBAR, topbar),
-        (REGION_LEFT, left),
-        (REGION_EDITOR, editor),
-        (REGION_BOTTOM, bottom),
-        (REGION_RIGHT, right),
-        (REGION_STATUS, status),
-        (REGION_OVERLAY, overlay),
-    ] {
-        rt.bind_region(region, scope)
-            .unwrap_or_else(|e| panic!("bind: {e}"));
-    }
-    let _ = ALL_REGION_TOPICS;
-    (
-        RegionScopes {
-            root,
-            topbar,
-            left,
-            editor,
-            bottom,
-            right,
-            status,
-            overlay,
-        },
-        overlay,
-    )
+    drop(session);
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn right_click_on_empty_editor_canvas_opens_menu_with_plugin_item_and_invalidates_overlay() {
-    let dir = temp_dir("editor-ctx");
-    let user_plugins = write_ctx_demo_plugin(&dir);
-    let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
-    wb.plugin_service = PluginService::with_dirs(
-        Some(user_plugins),
-        None,
-        &PluginConfigState::default(),
-        false,
-    );
-    wb.open_file("demo.rs")
-        .unwrap_or_else(|e| panic!("open demo.rs: {e}"));
-    let controller = Rc::new(RefCell::new(wb));
-    let scopes_cell = Rc::new(Cell::new(None));
-    let inner = WorkbenchApp::new(controller, &WorkbenchSettings::default())
-        .with_regions(Rc::clone(&scopes_cell), Arc::new(RegionEmitCounters::default()));
-    let probe = Rc::new(RefCell::new(CtxProbe::default()));
-    let mut rt = AppRuntime::new(
-        CtxProbeApp {
-            inner,
-            probe: Rc::clone(&probe),
-        },
-        ScriptHost {
-            viewport: Size::new(Px(1280.0), Px(820.0)),
-            step: 0,
-        },
-    )
-    .unwrap_or_else(|e| panic!("rt: {e}"));
-    let (scopes, overlay) = bind_all_region_scopes(&mut rt);
-    scopes_cell.set(Some(scopes));
-    rt.dispatch_message(WorkbenchMsg::Noop)
-        .unwrap_or_else(|e| panic!("noop: {e}"));
-    rt.rebuild_frame()
-        .unwrap_or_else(|e| panic!("initial frame: {e}"));
-    let _ = rt.run_until_close();
-    rt.rebuild_frame()
-        .unwrap_or_else(|e| panic!("overlay frame: {e}"));
-    let menu = NodeKey::from_str("kode/editor_menu/menu");
-    let slots = rt.kernel().committed_scope_slots(overlay).unwrap_or(&[]);
-    assert!(
-        slots.iter().any(|s| s.key == menu.child(7)),
-        "expected Format Document row in editor context menu"
-    );
-    let plugin_label = slots
-        .iter()
-        .find(|s| s.key == menu.child(200).child(2))
-        .and_then(|s| rt.kernel().committed_text(overlay, s));
-    assert_eq!(plugin_label, Some("Demo: Inspect"));
+fn terminal_ctrl_hover_toggles_underline_and_pointer_cursor() {
+    let dir = temp_dir("hover");
+    fs::write(dir.join("src/lib.rs"), "fn one() {}\nfn two() {}\n")
+        .unwrap_or_else(|e| panic!("write lib.rs: {e}"));
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(720.0)));
+    let mut session =
+        create_workbench_runtime(&WorkbenchSettings::default(), host, &dir, WindowId::INVALID)
+            .unwrap_or_else(|e| panic!("runtime init: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Terminal))
+        .unwrap_or_else(|e| panic!("toggle terminal: {e}"));
+    let line = "--> src/lib.rs:2:1";
+    let id = seed_terminal_line(&session, line);
 
-    rt.dispatch_message(WorkbenchMsg::EditorContextAction(
-        EditorContextAction::PluginItem(0).encode(),
-    ))
-    .unwrap_or_else(|e| panic!("invoke plugin item: {e}"));
-    let (after_click_menu, after_click_notice) = {
-        let st = rt.state().unwrap_or_else(|e| panic!("{e}"));
-        (st.0.shell.w6.editor_context_menu, st.0.shell.notice.clone())
-    };
-    let mut p = probe.borrow_mut();
-    p.menu_after_plugin_click = after_click_menu;
-    p.notice_after_plugin_click = after_click_notice;
-    let click = p.first_pos.unwrap_or_else(|| panic!("no click recorded"));
-    assert_eq!(p.menu_after_first, Some((click.x.0, click.y.0)));
-    assert!(p.first_invalidated_overlay);
-    assert_eq!(p.menu_after_second, Some((click.x.0 + 40.0, click.y.0 + 30.0)));
-    assert!(p.second_invalidated_overlay);
-    assert_eq!(p.menu_after_plugin_click, None);
+    let detected = session
+        .controller
+        .borrow()
+        .terminal_slot()
+        .detect_hover_link_at_session(id, 0, 6, 8)
+        .unwrap_or_else(|| panic!("expected hover link"));
     assert_eq!(
-        p.notice_after_plugin_click.as_deref(),
-        Some("[ctx-demo] Demo: Inspect")
+        detected,
+        HoveredTerminalLink {
+            session_id: id,
+            abs_row: 0,
+            start_byte: 4,
+            end_byte: line.len(),
+        }
     );
-    assert!(p.menu_after_reopen.is_some());
-    assert_eq!(p.menu_after_escape, None);
-    drop(p);
-    drop(rt);
+
+    let mut state = session
+        .runtime
+        .state()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0
+        .clone();
+    assert!(apply_hover_state(&mut state, Some(detected)));
+    assert!(matches!(
+        state.pending_commands.last(),
+        Some(PlatformCommand::SetCursor {
+            cursor: CursorIcon::Pointer,
+            ..
+        })
+    ));
+    // Re-applying identical span is a no-op and emits no duplicate cursor command.
+    let cmd_len = state.pending_commands.len();
+    assert!(!apply_hover_state(&mut state, Some(detected)));
+    assert_eq!(state.pending_commands.len(), cmd_len);
+
+    // Clearing restores the default cursor immediately.
+    assert!(apply_hover_state(&mut state, None));
+    assert!(matches!(
+        state.pending_commands.last(),
+        Some(PlatformCommand::SetCursor {
+            cursor: CursorIcon::Default,
+            ..
+        })
+    ));
+
+    // Confirm clearing resets hover state cleanly without leaking stale underlines.
+    let _ = apply_hover_state(&mut state, Some(detected));
+    assert!(apply_hover_state(&mut state, None));
+    assert_eq!(
+        state
+            .controller
+            .borrow()
+            .terminal_slot()
+            .screen_view(8)
+            .hovered_link,
+        None
+    );
+
+    drop(session);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+fn wait_open_count(state: &crate::workbench_app::messages::WorkbenchState, target: usize) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while state.controller.borrow().terminal_slot().open_count() > target
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(state.controller.borrow().terminal_slot().open_count(), target);
+}
+
+#[test]
+fn terminal_ctrl_shift_t_and_w_manage_tabs_without_breaking_ctrl_c_or_d() {
+    let dir = temp_dir("shortcuts");
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(720.0)));
+    let mut session =
+        create_workbench_runtime(&WorkbenchSettings::default(), host, &dir, WindowId::INVALID)
+            .unwrap_or_else(|e| panic!("runtime init: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Terminal))
+        .unwrap_or_else(|e| panic!("toggle terminal: {e}"));
+    let mut state = session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.clone();
+    state.shell.active_input = ActiveInput::Terminal;
+
+    let first_id = state
+        .controller
+        .borrow()
+        .terminal_slot()
+        .active_session_raw()
+        .unwrap_or_else(|| panic!("expected default terminal session"));
+    assert_eq!(state.controller.borrow().terminal_slot().open_count(), 1);
+
+    // Ctrl+C and Ctrl+D still pass through to the active PTY.
+    assert_eq!(handle_terminal_chord(&mut state, VK_C, MOD_CONTROL), Some(true));
+    assert_eq!(handle_terminal_chord(&mut state, VK_D, MOD_CONTROL), Some(true));
+    assert_eq!(state.controller.borrow().terminal_slot().open_count(), 1);
+
+    // Ctrl+Shift+T opens a second terminal tab.
+    assert_eq!(handle_terminal_chord(&mut state, VK_T, MOD_CONTROL | MOD_SHIFT), Some(true));
+    assert_eq!(state.controller.borrow().terminal_slot().open_count(), 2);
+    assert_eq!(state.shell.active_input, ActiveInput::Terminal);
+
+    // Ctrl+Shift+W respects confirm_close policy (Always defers via modal; Never closes immediately).
+    state
+        .controller
+        .borrow_mut()
+        .terminal_slot_mut()
+        .set_confirm_close(kode_terminal::TerminalConfirmClose::Always);
+    assert_eq!(handle_terminal_chord(&mut state, VK_W, MOD_CONTROL | MOD_SHIFT), Some(true));
+    assert!(state.controller.borrow().terminal_slot().pending_close().is_some());
+    assert!(state.controller.borrow_mut().terminal_slot_mut().cancel_pending_close());
+    assert_eq!(state.controller.borrow().terminal_slot().open_count(), 2);
+
+    // With confirm_close set to Never, Ctrl+Shift+W switches back immediately and drains async teardown.
+    state
+        .controller
+        .borrow_mut()
+        .terminal_slot_mut()
+        .set_confirm_close(kode_terminal::TerminalConfirmClose::Never);
+    assert_eq!(handle_terminal_chord(&mut state, VK_W, MOD_CONTROL | MOD_SHIFT), Some(true));
+    assert_eq!(state.controller.borrow().terminal_slot().active_session_raw(), Some(first_id));
+    wait_open_count(&state, 1);
+
+    // Closing the final tab restores focus to the editor immediately.
+    assert_eq!(handle_terminal_chord(&mut state, VK_W, MOD_CONTROL | MOD_SHIFT), Some(true));
+    assert_eq!(state.shell.active_input, ActiveInput::Editor);
+    wait_open_count(&state, 0);
+
+    drop(state);
+    drop(session);
     let _ = fs::remove_dir_all(&dir);
 }

@@ -54,6 +54,8 @@ pub(crate) struct TerminalSplitPaneView {
     pub(crate) find_matches: Vec<(TerminalFindMatch, bool)>,
     /// Per-pane OSC-133 command blocks intersecting this leaf's viewport.
     pub(crate) command_blocks: Vec<super::layout_state::CommandBlockRowView>,
+    /// Transient `Ctrl+Hover` clickable link span owned by this split leaf.
+    pub(crate) hovered_link: Option<super::links::HoveredTerminalLink>,
 }
 
 /// Bounded terminal screen projection consumed by `emit/bottom/terminal.rs`.
@@ -90,4 +92,5 @@ pub(crate) struct TerminalScreenView {
     pub(crate) split_panes: Vec<TerminalSplitPaneView>,
     pub(crate) pending_close: Option<PendingCloseConfirm>,
     pub(crate) pending_paste: Option<PendingMultilinePaste>,
+    pub(crate) hovered_link: Option<super::links::HoveredTerminalLink>,
 }

@@ -3,11 +3,13 @@
 
 //! Terminal pointer link-open, split-pane hit resolution, and chord dispatch.
 
+mod hover;
 mod keys;
 
 use kpui::platform::PlatformCommand;
 use kpui::prelude::{EventCtx, LocalNodeKey, NodeKey, Point, Px};
 
+pub(super) use self::hover::sync_hover_for_event;
 use self::keys::{handle_terminal_find_key, handle_terminal_modal_or_rename_key};
 pub(super) use self::keys::{cancel_rename_if_outside, record_terminal_secondary_anchor};
 use crate::workbench_app::messages::WorkbenchState;
@@ -92,24 +94,47 @@ pub(super) fn handle_terminal_chord(
         super::terminal::TerminalKeyOutcome::SentBytes
         | super::terminal::TerminalKeyOutcome::ClearedScrollback
         | super::terminal::TerminalKeyOutcome::ScrolledScrollback => Some(true),
+        super::terminal::TerminalKeyOutcome::NewTab => Some(open_new_terminal_tab(state)),
+        super::terminal::TerminalKeyOutcome::CloseTab => Some(sync_focus_after_terminal_close(state)),
         super::terminal::TerminalKeyOutcome::Copy(Some(text)) => {
-            state
-                .pending_commands
-                .push(PlatformCommand::SetClipboardText { text });
+            state.pending_commands.push(PlatformCommand::SetClipboardText { text });
             Some(true)
         }
         super::terminal::TerminalKeyOutcome::Copy(None) => Some(true),
         super::terminal::TerminalKeyOutcome::PasteRequest => {
             if state.window_id.is_defined() {
-                state
-                    .pending_commands
-                    .push(PlatformCommand::RequestClipboardText {
-                        window: state.window_id,
-                    });
+                state.pending_commands.push(PlatformCommand::RequestClipboardText {
+                    window: state.window_id,
+                });
             }
             Some(true)
         }
     }
+}
+
+/// Opens a new terminal tab using the configured shell and focuses it (`Ctrl+Shift+T`).
+fn open_new_terminal_tab(state: &mut WorkbenchState) -> bool {
+    let command = state.shell.settings.terminal_shell.command();
+    state.shell.activate_panel(PanelId::Terminal);
+    state.shell.active_input = ActiveInput::Terminal;
+    crate::workbench_app::sync_terminal_geometry_for_state(state);
+    let _ = state
+        .controller
+        .try_borrow_mut()
+        .is_ok_and(|mut c| c.open_terminal(command).is_ok());
+    true
+}
+
+/// Restores editor focus when closing the last terminal tab via `Ctrl+Shift+W`.
+fn sync_focus_after_terminal_close(state: &mut WorkbenchState) -> bool {
+    let empty = state
+        .controller
+        .try_borrow()
+        .is_ok_and(|c| c.terminal_slot().active_session_raw().is_none());
+    if empty && state.shell.active_input == ActiveInput::Terminal {
+        state.shell.active_input = ActiveInput::Editor;
+    }
+    true
 }
 
 /// Resolves and opens a safe URL or workspace `file:line[:col]` link on `Ctrl+Click` in any pane.
@@ -414,5 +439,7 @@ fn terminal_col_to_byte(line: &str, target_col: usize) -> usize {
     line.len()
 }
 
+#[cfg(test)]
+mod editor_menu_tests;
 #[cfg(test)]
 mod tests;

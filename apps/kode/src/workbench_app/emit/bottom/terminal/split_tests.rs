@@ -248,6 +248,18 @@ fn split_pane_emits_focus_bar_osc133_gutter_and_ime_preedit() {
     assert_ne!(bg_0, Color::TRANSPARENT, "active split focus bar must be visible");
     assert_eq!(bg_1, Color::TRANSPARENT, "inactive split focus bar must be transparent");
 
+    // Leading header accent pill mirrors the top bar for crisp active-pane identification.
+    let pill_0 = slots
+        .iter()
+        .find(|s| s.key == pane_0.child(1).child(2))
+        .unwrap_or_else(|| panic!("missing active pane header indicator"));
+    let pill_1 = slots
+        .iter()
+        .find(|s| s.key == pane_1.child(1).child(2))
+        .unwrap_or_else(|| panic!("missing inactive pane header indicator"));
+    assert_eq!(pill_0.style, slot_0_accent.style);
+    assert_eq!(pill_1.style, slot_1_accent.style);
+
     // Active split leaf emits OSC-133 command-block gutter; inactive leaf has none.
     assert!(slots.iter().any(|s| s.key == pane_0.child(100).child(10)));
     assert!(!slots.iter().any(|s| s.key == pane_1.child(100).child(10)));
@@ -382,6 +394,96 @@ fn split_pane_find_scrolls_and_emits_theme_active_and_inactive_highlights() {
     assert!(aa > ia);
     assert!(ar > ab, "active find highlight must be warm amber/gold");
     assert!(ir > ib, "inactive find highlight must be warm amber tint");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn hovered_link_emits_underline_only_for_target_span_and_clears() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("kode-hover-ul-{}-{nonce}", std::process::id()));
+    let _ = std::fs::create_dir_all(dir.join("src"));
+    std::fs::write(dir.join("src/lib.rs"), "fn a() {}\nfn b() {}\n")
+        .unwrap_or_else(|e| panic!("write failed: {e}"));
+
+    let controller = Rc::new(RefCell::new(
+        KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("controller init failed: {e}")),
+    ));
+    let line = "--> src/lib.rs:2:1";
+    let term_id = {
+        let mut c = controller.borrow_mut();
+        let slot = c.terminal_slot_mut();
+        let id = slot
+            .open(TerminalTransport::LoopbackForTests)
+            .unwrap_or_else(|e| panic!("open failed: {e}"));
+        let mut delta = GridDelta::new(
+            TerminalRevision::INITIAL,
+            TerminalSnapshotMeta::new(TerminalRevision::new(1), line.len() as u16, 4)
+                .with_cursor(0, 1),
+        )
+        .with_full_repaint(true);
+        let cells: Vec<TermCell> = line
+            .chars()
+            .map(|ch| TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0))
+            .collect();
+        assert!(delta.push_dirty_row(0, &cells));
+        assert!(slot.apply_mirror_delta_for_test(id, true, &delta));
+        id
+    };
+
+    // Without Ctrl+Hover, zero link underlines are emitted.
+    let (mut runtime, scope) = build_split_parity_runtime(Rc::clone(&controller));
+    let row_key = NodeKey::from_str("kode/terminal/root")
+        .child(2)
+        .child(100)
+        .child(2);
+    let idx_before = runtime
+        .kernel()
+        .committed_scope_slots(scope)
+        .unwrap_or_default()
+        .iter()
+        .position(|s| s.key == row_key)
+        .unwrap_or_else(|| panic!("missing row slot"));
+    assert!(
+        runtime
+            .kernel()
+            .committed_text_highlights(scope, idx_before as u32)
+            .unwrap_or(&[])
+            .is_empty()
+    );
+
+    // With hovered_link active, exact link span emits an Underline highlight.
+    let hover = controller
+        .borrow()
+        .terminal_slot()
+        .detect_hover_link_at_session(term_id, 0, 6, 4)
+        .unwrap_or_else(|| panic!("expected hover link"));
+    assert!(controller.borrow_mut().terminal_slot_mut().set_hovered_link(Some(hover)));
+    runtime
+        .dispatch_message(WorkbenchMsg::Noop)
+        .unwrap_or_else(|e| panic!("noop failed: {e}"));
+    runtime
+        .rebuild_frame()
+        .unwrap_or_else(|e| panic!("rebuild failed: {e}"));
+    let idx_after = runtime
+        .kernel()
+        .committed_scope_slots(scope)
+        .unwrap_or_default()
+        .iter()
+        .position(|s| s.key == row_key)
+        .unwrap_or_else(|| panic!("missing row slot"));
+    let hls = runtime
+        .kernel()
+        .committed_text_highlights(scope, idx_after as u32)
+        .unwrap_or(&[]);
+    assert_eq!(hls.len(), 1);
+    assert_eq!(
+        hls[0].kind(),
+        kpui::prelude::TextHighlightKind::Underline
+    );
+    assert_eq!((hls[0].start_byte(), hls[0].end_byte()), (4, line.len() as u32));
 
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -123,6 +123,8 @@ pub(crate) fn handle_event_with_ctx(
     ) {
         let (rebuild, capture) =
             super::pointer_input::handle_input_event_routed(state, bridge, event, ctx);
+        let term_hover =
+            super::pointer_terminal::sync_hover_for_event(state, ctx, event, bridge.ctrl_held);
         let changed_owner = reconcile_capture_owner(state, bridge);
         session::sync_scroll_mirrors(state, &mut bridge.editor);
         if state.window_id.is_defined() {
@@ -133,12 +135,15 @@ pub(crate) fn handle_event_with_ctx(
         } else {
             capture
         };
-        return (rebuild || changed_owner.is_some(), capture);
+        return (rebuild || term_hover || changed_owner.is_some(), capture);
     }
     let overlay_changed =
         super::notification_pointer::sync_notification_overlay_pointer(state, event, ctx);
     let (link_changed, link_consumed) =
         super::editor::hover::handle_event(state, bridge.ctrl_held, event, ctx);
+    let link_changed = link_changed
+        || (!link_consumed
+            && super::pointer_terminal::sync_hover_for_event(state, ctx, event, bridge.ctrl_held));
     if link_consumed {
         return (true, CaptureRequest::Keep);
     }

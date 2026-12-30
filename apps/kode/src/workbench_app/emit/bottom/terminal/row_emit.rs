@@ -20,7 +20,7 @@ use crate::workbench_app::emit::editor::ime_preedit::{ImePreeditStyles, splice_t
 use crate::workbench_app::shell_state::ActiveInput;
 use crate::workbench_app::terminal::find::TerminalFindMatch;
 use crate::workbench_app::terminal::layout_state::CommandBlockRowView;
-use crate::workbench_app::terminal::links::visible_link_ranges;
+use crate::workbench_app::terminal::links::HoveredTerminalLink;
 use crate::workbench_app::terminal::{AnsiStyleRun, TerminalSelection};
 
 /// Per-row emission inputs shared across single-pane and split-pane terminal grids.
@@ -34,6 +34,7 @@ pub(super) struct TerminalRowSpec<'a> {
     pub(super) block: Option<&'a CommandBlockRowView>,
     pub(super) selection: Option<&'a TerminalSelection>,
     pub(super) find_matches: &'a [(TerminalFindMatch, bool)],
+    pub(super) hovered_link: Option<HoveredTerminalLink>,
     pub(super) allow_ime_preedit: bool,
 }
 
@@ -45,10 +46,17 @@ pub(super) fn emit_terminal_row(
     extras: &TerminalEmitExtras<'_>,
     node: NodeKey,
 ) {
-    let link_ranges = visible_link_ranges(row.line);
+    let hovered_range = row
+        .hovered_link
+        .filter(|h| h.abs_row == row.abs_row && h.start_byte < h.end_byte && h.end_byte <= row.line.len())
+        .map(|h| h.start_byte..h.end_byte);
+    let link_ranges = match hovered_range {
+        Some(ref range) => std::slice::from_ref(range),
+        None => &[],
+    };
     let overlays = RowOverlays {
         find_matches: row.find_matches,
-        link_ranges: &link_ranges,
+        link_ranges,
         find_active_bg: Some(context.styles.editor_highlights.find_active_bg),
         find_match_bg: Some(context.styles.editor_highlights.find_all_bg),
     };

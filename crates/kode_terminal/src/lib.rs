@@ -16,6 +16,7 @@ pub mod conpty_win32;
 pub mod driver;
 pub mod grid;
 pub mod helper;
+pub mod links;
 pub mod manager;
 pub mod pty_unix;
 pub mod selection;
@@ -32,6 +33,10 @@ pub use grid::{
     ScrollbackPolicy, TermGrid, global_scrollback_budget,
 };
 pub use helper::{HelperError, HelperMessage, PtyHelperClient, maybe_run_pty_helper_from_args};
+pub use links::{
+    MAX_LINK_SCAN_BYTES, MAX_LINKS_PER_LINE, TerminalLink, TerminalLinkKind,
+    detect_terminal_links, terminal_link_at_byte,
+};
 pub use manager::*;
 #[cfg(unix)]
 pub use pty_unix::UnixPty;

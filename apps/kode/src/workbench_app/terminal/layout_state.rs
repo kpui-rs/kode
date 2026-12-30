@@ -180,6 +180,7 @@ pub(crate) struct TerminalExtras {
     pub(crate) find: super::find::TerminalFindState,
     pub(crate) command_blocks: kode_terminal::CommandBlockTracker,
     pub(crate) last_grid_scrollback: u32,
+    pub(crate) hovered_link: Option<super::links::HoveredTerminalLink>,
 }
 
 impl Default for TerminalExtras {
@@ -193,6 +194,7 @@ impl Default for TerminalExtras {
             find: super::find::TerminalFindState::default(),
             command_blocks: kode_terminal::CommandBlockTracker::new(512),
             last_grid_scrollback: 0,
+            hovered_link: None,
         }
     }
 }

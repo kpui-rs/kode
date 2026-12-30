@@ -194,6 +194,7 @@ impl TerminalSlot {
                     selection,
                     find_matches,
                     command_blocks,
+                    hovered_link: self.extras.hovered_link.filter(|h| h.session_id == id),
                 })
             })
             .collect();

@@ -25,7 +25,9 @@ const VK_C: u32 = 0x43;
 const VK_D: u32 = 0x44;
 const VK_K: u32 = 0x4B;
 const VK_L: u32 = 0x4C;
+const VK_T: u32 = 0x54;
 const VK_V: u32 = 0x56;
+const VK_W: u32 = 0x57;
 const VK_Z: u32 = 0x5A;
 
 /// Local UI shortcut actions intercepted before forwarding bytes to the active shell PTY.
@@ -35,6 +37,10 @@ pub(crate) enum TerminalShortcut {
     Copy,
     /// Requests clipboard text to paste into the active terminal (`Ctrl+Shift+V`).
     Paste,
+    /// Opens a new terminal tab cleanly (`Ctrl+Shift+T`).
+    NewTab,
+    /// Closes the active terminal pane or tab cleanly (`Ctrl+Shift+W`).
+    CloseTab,
     /// Clears retained scrollback history on the active terminal mirror (`Ctrl+Shift+K`).
     ClearScrollback,
     /// Scrolls local scrollback up by one viewport page (`Shift+PageUp`).
@@ -71,6 +77,8 @@ pub(crate) const fn classify_terminal_shortcut(
     match virtual_key {
         VK_C => Some(TerminalShortcut::Copy),
         VK_V => Some(TerminalShortcut::Paste),
+        VK_T => Some(TerminalShortcut::NewTab),
+        VK_W => Some(TerminalShortcut::CloseTab),
         VK_K => Some(TerminalShortcut::ClearScrollback),
         _ => None,
     }
