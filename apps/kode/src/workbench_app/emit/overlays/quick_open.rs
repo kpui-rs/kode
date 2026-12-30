@@ -249,10 +249,12 @@ fn emit_body(
     for (slot, item) in visible.iter().enumerate() {
         let abs_index = scroll_offset + slot;
         let selected = abs_index == state.selected;
-        let highlight_style = if selected {
-            context.styles.editor_highlights.find_active_bg
+        let (highlight_style, highlight_kind) = if selected {
+            // Avoid blending amber background pills over the solid accent fill; a crisp white
+            // underline keeps matched prefixes sharp and WCAG AA compliant across all 12 themes.
+            (context.styles.text.white, TextHighlightKind::Underline)
         } else {
-            idle_highlight_style
+            (idle_highlight_style, TextHighlightKind::Background)
         };
         emit_result_row(
             writer,
@@ -260,7 +262,7 @@ fn emit_body(
             node.child(10 + slot as u64),
             item,
             selected,
-            highlight_style,
+            (highlight_style, highlight_kind),
             actions.accept_row.map(|route| route.bind(abs_index as u64)),
         );
     }
@@ -302,9 +304,10 @@ fn emit_result_row(
     row: NodeKey,
     item: &QuickOpenItem,
     selected: bool,
-    highlight_style: StyleId,
+    highlight: (StyleId, TextHighlightKind),
     action: Option<BoundAction>,
 ) {
+    let (highlight_style, highlight_kind) = highlight;
     let (row_style, title_fg, subtitle_fg, badge_fg) = if selected {
         (
             context.styles.shell.controls.menu_item_active,
@@ -336,8 +339,13 @@ fn emit_result_row(
     };
     writer.icon_source(row.child(1), icon_source, icon_style);
 
-    let (title_display, highlights) =
-        build_truncated_highlights(&item.title, &item.match_positions, 42, highlight_style);
+    let (title_display, highlights) = build_truncated_highlights(
+        &item.title,
+        &item.match_positions,
+        42,
+        highlight_style,
+        highlight_kind,
+    );
     writer.text_styled(row.child(2), title_fg, &title_display);
     if !highlights.is_empty() {
         writer.text_highlights(&highlights);
@@ -382,6 +390,7 @@ fn build_truncated_highlights(
     match_positions: &[usize],
     max_chars: usize,
     style: StyleId,
+    kind: TextHighlightKind,
 ) -> (String, Vec<TextHighlight>) {
     let (display, was_truncated) = truncate_end_with_flag(text, max_chars);
     let truncated_len = if was_truncated {
@@ -404,8 +413,7 @@ fn build_truncated_highlights(
         let (Ok(start), Ok(end)) = (u32::try_from(byte_start), u32::try_from(byte_end)) else {
             continue;
         };
-        if let Ok(hl) = TextHighlight::new_checked(start, end, style, TextHighlightKind::Background)
-        {
+        if let Ok(hl) = TextHighlight::new_checked(start, end, style, kind) {
             highlights.push(hl);
         }
     }

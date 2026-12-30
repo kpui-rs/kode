@@ -18,7 +18,7 @@ use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::geometry::TREE_ROW;
 
 use super::inputs::apply_fixed_h;
-use super::{FindDialogActions, FindInFilesDialogState};
+use super::{FindDialogActions, FindInFilesDialogState, is_results_updating};
 
 /// Vertical padding above and below rows so no item touches the adjacent divider lines.
 pub(super) const RESULTS_PAD_Y_PX: f32 = 4.0;
@@ -121,7 +121,7 @@ pub(super) fn emit_dialog_results(
     results_h: f32,
     card_w: f32,
 ) {
-    let list_style = if state.view_state.refreshing || state.results_stale {
+    let list_style = if is_results_updating(context.view.search.state, state) {
         context.styles.search_panel.dimmed_results
     } else {
         context.styles.shell.dock.body
@@ -234,14 +234,14 @@ fn emit_hit_row(
         if selected {
             context.styles.text.white
         } else {
-            context.styles.text.dim
+            context.styles.text.muted
         },
         &loc_label,
     );
     writer.end();
 }
 
-/// Emits the growing, clipped snippet node with an optional white override and match highlight.
+/// Emits the growing, clipped snippet node with crisp foreground contrast and match highlight.
 fn emit_snippet_text(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -253,31 +253,35 @@ fn emit_snippet_text(
     // Keep child(2) on `find_result_snippet` for both selected and unselected rows so the
     // snippet always grows, clips, and ellipsizes identically, pinning `path  line` right.
     let snippet_style = context.styles.search_panel.find_result_snippet;
-    if selected && !display_snippet.is_empty() {
-        if let Ok(end) = u32::try_from(display_snippet.len()) {
-            let white_span = [TextPaintSpan::new(0, end, context.styles.text.white)];
-            writer.text_spans(node, display_snippet, &white_span, snippet_style);
-        } else {
-            writer.text_styled(node, snippet_style, display_snippet);
-        }
+    let fg_override = if selected {
+        context.styles.text.white
+    } else {
+        context.styles.text.body
+    };
+    if let Ok(end) = u32::try_from(display_snippet.len())
+        && end > 0
+    {
+        let span = [TextPaintSpan::new(0, end, fg_override)];
+        writer.text_spans(node, display_snippet, &span, snippet_style);
     } else {
         writer.text_styled(node, snippet_style, display_snippet);
     }
+    // Selected rows use a crisp white underline instead of a translucent amber pill so the
+    // active accent fill never turns muddy and keeps WCAG AA contrast across all 12 themes.
+    let (hl_style, hl_kind) = if selected {
+        (context.styles.text.white, TextHighlightKind::Underline)
+    } else {
+        (
+            context.styles.search_panel.match_highlight_bg,
+            TextHighlightKind::Background,
+        )
+    };
     if let Some((ms, me)) = match_span
         && me <= display_snippet.len()
         && display_snippet.is_char_boundary(ms)
         && display_snippet.is_char_boundary(me)
         && let (Ok(s), Ok(e)) = (u32::try_from(ms), u32::try_from(me))
-        && let Ok(hl) = TextHighlight::new_checked(
-            s,
-            e,
-            if selected {
-                context.styles.editor_highlights.find_active_bg
-            } else {
-                context.styles.search_panel.match_highlight_bg
-            },
-            TextHighlightKind::Background,
-        )
+        && let Ok(hl) = TextHighlight::new_checked(s, e, hl_style, hl_kind)
     {
         writer.text_highlights(&[hl]);
     }
