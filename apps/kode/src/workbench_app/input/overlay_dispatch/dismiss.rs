@@ -159,6 +159,15 @@ fn dismiss_transient_overlay(state: &mut WorkbenchState, overlay: TopmostOverlay
             state.shell.w6.floating_picker.recorder.cancel();
             true
         }
+        TopmostOverlay::CompareBranch => {
+            if !state.shell.w6.compare_branch.query.is_empty() {
+                state.shell.w6.compare_branch.query.clear();
+                state.shell.w6.compare_branch.selected_index = 0;
+            } else {
+                crate::workbench_app::emit::overlays::compare_branch::dismiss(state);
+            }
+            true
+        }
         TopmostOverlay::BranchPopup => {
             if state.shell.branch_flow.prompt.take().is_some() {
                 state.shell.branch_flow.error = None;

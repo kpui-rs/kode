@@ -24,8 +24,13 @@ pub(crate) enum EditorContextAction {
     GoToTypeDefinition,
     FormatDocument,
     ShowFileHistory,
+    CompareWithBranch,
+    CompareBranchDismiss,
+    CompareBranchSelect(usize),
     PluginItem(usize),
 }
+
+const COMPARE_BRANCH_SELECT_BASE: u64 = 10_000;
 
 impl EditorContextAction {
     /// Encodes an editor context action into a `Route<u64>` payload.
@@ -41,6 +46,9 @@ impl EditorContextAction {
             Self::GoToTypeDefinition => 6,
             Self::FormatDocument => 7,
             Self::ShowFileHistory => 8,
+            Self::CompareWithBranch => 9,
+            Self::CompareBranchDismiss => 10,
+            Self::CompareBranchSelect(idx) => COMPARE_BRANCH_SELECT_BASE + idx as u64,
             Self::PluginItem(idx) => 100 + idx as u64,
         }
     }
@@ -57,6 +65,11 @@ impl EditorContextAction {
             6 => Self::GoToTypeDefinition,
             7 => Self::FormatDocument,
             8 => Self::ShowFileHistory,
+            9 => Self::CompareWithBranch,
+            10 => Self::CompareBranchDismiss,
+            n if n >= COMPARE_BRANCH_SELECT_BASE => {
+                Self::CompareBranchSelect((n - COMPARE_BRANCH_SELECT_BASE) as usize)
+            }
             n if n >= 100 => Self::PluginItem((n - 100) as usize),
             _ => Self::Dismiss,
         }
@@ -154,6 +167,7 @@ fn emit_lsp_and_git_rows(writer: &mut SlotWriter, context: &RenderContext<'_>, m
     let goto_type_lbl = crate::workbench_app::i18n::tr("cmd-lsp-goto-type-definition");
     let format_lbl = crate::workbench_app::i18n::tr("km-act-format-document");
     let file_history_lbl = crate::workbench_app::i18n::tr("git-show-file-history");
+    let compare_branch_lbl = crate::workbench_app::i18n::tr("git-compare-with-branch");
     writer.begin_container(menu.child(99), context.styles.shell.controls.menu_separator);
     writer.end();
     emit_goto_definition_row(writer, context, menu.child(5), &goto_lbl, goto_ready);
@@ -168,6 +182,10 @@ fn emit_lsp_and_git_rows(writer: &mut SlotWriter, context: &RenderContext<'_>, m
     emit_lsp_nav_row(
         writer, context, menu.child(8), KodeIcon::GitLog, &file_history_lbl,
         "", EditorContextAction::ShowFileHistory, has_doc,
+    );
+    emit_lsp_nav_row(
+        writer, context, menu.child(9), KodeIcon::DiffSideBySide, &compare_branch_lbl,
+        "", EditorContextAction::CompareWithBranch, has_doc,
     );
 }
 

@@ -25,6 +25,7 @@ pub(crate) enum TopmostOverlay {
     FileStructure,
     FindInFiles,
     FloatingPicker,
+    CompareBranch,
     BranchPopup,
     ProjectPopup,
     MenuPopup,
@@ -115,6 +116,9 @@ fn resolve_transient_overlay(state: &WorkbenchState) -> Option<TopmostOverlay> {
     }
     if state.shell.w6.floating_picker.open {
         return Some(TopmostOverlay::FloatingPicker);
+    }
+    if state.shell.w6.compare_branch.open {
+        return Some(TopmostOverlay::CompareBranch);
     }
     if let Some(kind) = state.shell.open_popup {
         return Some(match kind {

@@ -9,7 +9,7 @@ mod dd14_state;
 mod diff;
 mod filter_and_actions;
 mod filters;
-mod hunk_ops;
+pub(crate) mod hunk_ops;
 mod lane_navigation;
 mod p9w4_helpers;
 pub(crate) mod reveal;

@@ -100,6 +100,8 @@ pub(crate) enum QuickOpenAction {
     ToggleGitBlame,
     /// Opens Git Log pre-filtered to the active file's repository-relative path.
     GitShowFileHistory,
+    /// Opens the compact branch picker to compare the active file against a branch.
+    GitCompareWithBranch,
     /// Opens the centered `Stash Changes…` modal dialog.
     GitStashChanges,
     /// Pops `stash@{0}` safely in the background with Toast feedback.
@@ -224,6 +226,7 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("git.branches", "cmd-git-branches", "cmd-cat-git", "git branch checkout", QuickOpenAction::Command(Command::ToggleBranchPopup)),
     def("git.log", "cmd-git-log", "cmd-cat-git", "git log history graph", QuickOpenAction::Command(Command::OpenGitLog)),
     def("git.file_history", "cmd-git-file-history", "cmd-cat-git", "git log file history commits", QuickOpenAction::GitShowFileHistory),
+    def("git.compare_branch", "cmd-git-compare-branch", "cmd-cat-git", "git compare diff branch ref worktree", QuickOpenAction::GitCompareWithBranch),
     def("git.console", "cmd-git-console", "cmd-cat-git", "git console output", QuickOpenAction::Command(Command::GitConsole)),
     def("git.stash_changes", "cmd-git-stash-changes", "cmd-cat-git", "git stash changes save wip untracked", QuickOpenAction::GitStashChanges),
     def("git.stash_pop_latest", "cmd-git-stash-pop-latest", "cmd-cat-git", "git stash pop latest unstash apply", QuickOpenAction::GitPopLatestStash),

@@ -99,17 +99,19 @@ pub(super) fn handle_text_input(state: &mut WorkbenchState, text: &str, from_ime
     if super::super::overlay_dispatch::handle_git_log_tag_prompt_text(state, text) {
         return true;
     }
-    if state.shell.w6.git_log_refs_filter_focused {
+    let target = match resolve_input_target(state) {
+        InputTarget::ImeComposition => resolve_without_overlay(state),
+        other => other,
+    };
+    if state.shell.w6.git_log_refs_filter_focused
+        && !matches!(target, InputTarget::Overlay(_))
+    {
         let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
         if !filtered.is_empty() {
             state.shell.w6.git_log_refs_filter.push_str(&filtered);
         }
         return true;
     }
-    let target = match resolve_input_target(state) {
-        InputTarget::ImeComposition => resolve_without_overlay(state),
-        other => other,
-    };
     match target {
         InputTarget::Overlay(overlay) => overlay::route_overlay_text(state, overlay, text),
         InputTarget::Panel(PanelId::Project) => {

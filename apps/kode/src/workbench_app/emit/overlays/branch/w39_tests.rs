@@ -339,3 +339,70 @@ fn branch_popup_submenu_shows_merge_into_current_and_executes_merge_and_delete_r
     };
     assert!(deleted, "feat/to-merge must be deleted after BranchForceDelete");
 }
+
+#[test]
+fn opening_branch_popup_auto_focuses_filter_types_feat_enter_switches_head_and_esc_restores_focus() {
+    use crate::workbench_app::messages::menu_bar::toggle_popup;
+    use crate::workbench_app::shell_state::ActiveInput;
+
+    let repo = W39Repo::new("auto-focus");
+    repo.git(&["branch", "feature/demo"]);
+
+    // 1. Verify real WorkbenchSession TogglePopup(Branch) immediately sets ActiveInput::BranchFilter.
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session = create_workbench_runtime_with_settings(
+        &WorkbenchSettings::new(),
+        SettingsState::default(),
+        host,
+        &repo.root,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::TogglePopup(PopupKind::Branch))
+        .unwrap_or_else(|e| panic!("open branch popup: {e}"));
+    {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        assert_eq!(st.0.shell.open_popup, Some(PopupKind::Branch));
+        assert_eq!(st.0.shell.active_input, ActiveInput::BranchFilter);
+    }
+
+    // 2. Drive open -> Esc restores prior focus -> reopen -> type "feat" -> Enter switches HEAD.
+    let mut state = open_state(&repo.root);
+    state.shell.close_popup();
+    state.shell.activate_panel(crate::workbench_app::shell_state::PanelId::Terminal);
+    state.shell.active_input = ActiveInput::Terminal;
+
+    toggle_popup(&mut state, PopupKind::Branch).unwrap_or_else(|e| panic!("toggle open: {e}"));
+    assert_eq!(state.shell.open_popup, Some(PopupKind::Branch));
+    assert_eq!(state.shell.active_input, ActiveInput::BranchFilter);
+
+    key_press(&mut state, 0x1B);
+    assert_eq!(state.shell.open_popup, None);
+    assert_eq!(state.shell.active_input, ActiveInput::Terminal);
+
+    toggle_popup(&mut state, PopupKind::Branch).unwrap_or_else(|e| panic!("toggle reopen: {e}"));
+    assert_eq!(state.shell.active_input, ActiveInput::BranchFilter);
+    // Lingering Git Log refs filter focus must never steal keystrokes from open Branch Popup.
+    state.shell.w6.git_log_refs_filter_focused = true;
+    type_text(&mut state, "feat");
+    assert_eq!(state.shell.branch_filter, "feat");
+    assert_eq!(state.shell.branch_flow.selected_row, Some(0));
+    key_press(&mut state, 0x0D);
+    assert_eq!(state.shell.open_popup, None);
+    assert_eq!(state.shell.active_input, ActiveInput::Terminal);
+
+    let switched = repo.wait_for(&state, |dir| {
+        Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["branch", "--show-current"])
+            .output()
+            .ok()
+            .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim() == "feature/demo")
+    });
+    assert!(
+        switched,
+        "typing 'feat' + Enter immediately after opening Branch Popup must switch HEAD to feature/demo"
+    );
+}

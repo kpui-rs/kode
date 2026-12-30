@@ -862,3 +862,19 @@ git-blame-copied-line-ref = Copied line reference: { $reference }
 git-blame-not-in-repo = File is not inside a Git repository
 git-blame-commit-unavailable = Selected line has no committed Git revision yet
 git-blame-hunk-a11y = Blame { $short } by { $author }: { $summary }
+
+# Wave 40 Diff Hunks & Compare with Branch
+git-diff-unstage-hunk = Unstage Hunk
+git-diff-hunk-indicator = Hunk { $current } / { $total }
+git-diff-hunk-staged = Staged hunk in { $path }
+git-diff-hunk-unstaged = Unstaged hunk in { $path }
+git-diff-hunk-reverted = Reverted hunk in { $path }
+git-compare-with-branch = Compare with Branch…
+git-compare-branch-title = Compare with Branch
+git-compare-branch-placeholder = Filter branches…
+git-compare-branch-empty = No matching branches
+git-compare-branch-no-repo = File is not inside a Git repository
+git-compare-branch-no-active-file = Open a file first to compare with a branch
+git-compare-branch-opened = Comparing { $path } with { $branch }
+git-compare-branch-local = Local
+git-compare-branch-remote = Remote

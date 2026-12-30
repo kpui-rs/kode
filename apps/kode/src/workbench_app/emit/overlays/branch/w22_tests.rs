@@ -352,8 +352,11 @@ fn keyboard_navigation_up_down_enter_and_layered_escape() {
         Some(&NavTarget::QuickAction(QuickActionId::NewWorktree))
     );
 
-    // Down highlights row 0; Enter opens the real inline New Worktree form (not a no-op).
+    // Filter auto-highlights row 0 (`New Worktree…`); Down/Up navigate and Enter opens the form.
+    assert_eq!(state.shell.branch_flow.selected_row, Some(0));
     key_press(&mut state, 0x28);
+    assert_eq!(state.shell.branch_flow.selected_row, Some(1));
+    key_press(&mut state, 0x26);
     assert_eq!(state.shell.branch_flow.selected_row, Some(0));
     key_press(&mut state, 0x0D);
     assert!(matches!(

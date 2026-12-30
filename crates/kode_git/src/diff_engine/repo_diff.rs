@@ -96,6 +96,10 @@ pub fn compute_repo_diff_document_with_request(
                 read_commit_file_text(repo, Some(commit), &normalized)?,
             )
         }
+        DiffCompareMode::RefVsWorktree { git_ref } => (
+            read_optional_git_text(repo, &format!("{git_ref}:{normalized}"))?,
+            read_optional_worktree_text(repo, &normalized)?,
+        ),
     };
     let mut doc = DiffDocument::compute(
         snapshot_id,

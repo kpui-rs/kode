@@ -39,6 +39,7 @@ const MENU_GROUPS: &[&[ExplorerMenuAction]] = &[
         ExplorerMenuAction::RevealInFileManager,
         ExplorerMenuAction::OpenInTerminal,
         ExplorerMenuAction::ShowFileHistory,
+        ExplorerMenuAction::CompareWithBranch,
     ],
     &[
         ExplorerMenuAction::Cut,
@@ -319,6 +320,7 @@ const fn icon_for_action(action: ExplorerMenuAction) -> KodeIcon {
         ExplorerMenuAction::NewFolder => KodeIcon::NewFolder,
         ExplorerMenuAction::RevealInFileManager => KodeIcon::FolderOpen,
         ExplorerMenuAction::ShowFileHistory => KodeIcon::GitLog,
+        ExplorerMenuAction::CompareWithBranch => KodeIcon::DiffSideBySide,
         ExplorerMenuAction::OpenInTerminal => KodeIcon::Terminal,
         ExplorerMenuAction::Cut => KodeIcon::Cut,
         ExplorerMenuAction::Copy => KodeIcon::Copy,

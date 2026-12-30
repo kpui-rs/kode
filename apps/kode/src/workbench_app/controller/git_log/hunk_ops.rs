@@ -282,3 +282,106 @@ fn read_worktree_text_exact(repo: &GitCliRepo, rel_path: &str) -> Result<String,
         Err(error) => Err(format!("failed to read worktree file: {error}")),
     }
 }
+
+/// Stages the active diff hunk, refreshes Git state and gutter cache, and pushes a toast.
+pub(crate) fn reduce_diff_stage_active_hunk(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+) -> Result<(), String> {
+    use kode_core::i18n::ArgValue;
+    use crate::workbench_app::services::notifications::ToastSeverity;
+
+    let mut path = String::new();
+    let res = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| crate::workbench_app::i18n::tr("dialog-lsp-controller-busy"))
+        .and_then(|mut c| {
+            path = c
+                .git_log()
+                .active_diff_target()
+                .map(|(p, _)| p)
+                .unwrap_or_default();
+            c.git_log().validate_stage_active_hunk()?;
+            c.git_log_mut().stage_active_hunk()?;
+            c.refresh_git_state();
+            Ok(())
+        });
+    match res {
+        Ok(()) => {
+            invalidate_gutter_diff_cache(state);
+            let msg = crate::workbench_app::i18n::tr_args(
+                "git-diff-hunk-staged",
+                &[("path", ArgValue::Str(&path))],
+            );
+            push_hunk_toast(state, ToastSeverity::Success, &msg);
+            Ok(())
+        }
+        Err(err) => {
+            push_hunk_toast(state, ToastSeverity::Error, &err);
+            Err(err)
+        }
+    }
+}
+
+/// Reverts (or unstages in `HeadVsIndex`) the active diff hunk, refreshes state, and pushes a toast.
+pub(crate) fn reduce_diff_revert_active_hunk(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+) -> Result<(), String> {
+    use kode_core::i18n::ArgValue;
+    use crate::workbench_app::services::notifications::ToastSeverity;
+
+    let mut path = String::new();
+    let mut is_unstage = false;
+    let res = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| crate::workbench_app::i18n::tr("dialog-lsp-controller-busy"))
+        .and_then(|mut c| {
+            if let Some((p, mode)) = c.git_log().active_diff_target() {
+                path = p;
+                is_unstage = matches!(mode, DiffCompareMode::HeadVsIndex);
+            }
+            c.revert_active_diff_hunk()
+        });
+    match res {
+        Ok(Some(warning)) => {
+            invalidate_gutter_diff_cache(state);
+            push_hunk_toast(state, ToastSeverity::Warning, &warning);
+            Ok(())
+        }
+        Ok(None) => {
+            invalidate_gutter_diff_cache(state);
+            let key = if is_unstage {
+                "git-diff-hunk-unstaged"
+            } else {
+                "git-diff-hunk-reverted"
+            };
+            let msg = crate::workbench_app::i18n::tr_args(key, &[("path", ArgValue::Str(&path))]);
+            push_hunk_toast(state, ToastSeverity::Success, &msg);
+            Ok(())
+        }
+        Err(err) => {
+            push_hunk_toast(state, ToastSeverity::Error, &err);
+            Err(err)
+        }
+    }
+}
+
+fn invalidate_gutter_diff_cache(state: &mut crate::workbench_app::messages::WorkbenchState) {
+    state.shell.w6.git_gutter = None;
+    state.shell.w6.git_gutter_path = None;
+}
+
+fn push_hunk_toast(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+    severity: crate::workbench_app::services::notifications::ToastSeverity,
+    msg: &str,
+) {
+    state.shell.notifications.push_bridged_notice(
+        severity,
+        msg,
+        "Git",
+        crate::workbench_app::messages::feedback::current_epoch_ms(),
+    );
+    state.shell.notice = Some(msg.to_owned());
+}

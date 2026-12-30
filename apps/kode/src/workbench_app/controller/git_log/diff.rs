@@ -124,7 +124,7 @@ impl GitLogController {
         self.open_diff_path_in_repo(&repo, path, old_path, mode)
     }
 
-    pub(super) fn open_diff_path_in_repo(
+    pub(crate) fn open_diff_path_in_repo(
         &mut self,
         repo: &kode_git::GitCliRepo,
         path: &str,
@@ -138,8 +138,14 @@ impl GitLogController {
         } else {
             DiffWhitespacePolicy::Exact
         };
-        let mode = if !matches!(mode, DiffCompareMode::CommitVsParent { .. } | DiffCompareMode::Conflict)
-            && kode_git::unmerged_conflict_paths(repo).iter().any(|p| p == path)
+        let mode = if !matches!(
+            mode,
+            DiffCompareMode::CommitVsParent { .. }
+                | DiffCompareMode::Conflict
+                | DiffCompareMode::RefVsWorktree { .. }
+        ) && kode_git::unmerged_conflict_paths(repo)
+            .iter()
+            .any(|p| p == path)
         {
             DiffCompareMode::Conflict
         } else {

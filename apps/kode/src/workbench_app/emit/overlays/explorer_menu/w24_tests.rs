@@ -66,7 +66,8 @@ fn enable_rules_disable_paste_when_empty_and_mutators_on_root() {
             | ExplorerMenuAction::Copy
             | ExplorerMenuAction::Duplicate
             | ExplorerMenuAction::CopyRelativePath
-            | ExplorerMenuAction::CopyAsPrompt => {
+            | ExplorerMenuAction::CopyAsPrompt
+            | ExplorerMenuAction::CompareWithBranch => {
                 assert!(!on_root_empty, "{:?} must be disabled on root", desc.action);
                 assert!(on_file_empty, "{:?} must be enabled on file", desc.action);
             }

@@ -180,9 +180,10 @@ pub(super) fn handle_editor_context_action(
         EditorContextAction::FormatDocument => {
             let _ = crate::workbench_app::input::diff_lsp_events::handle_format_document(state);
         }
-        EditorContextAction::ShowFileHistory => {
-            super::palette_edit_ops::show_active_file_history(state);
-        }
+        EditorContextAction::ShowFileHistory => super::palette_edit_ops::show_active_file_history(state),
+        EditorContextAction::CompareWithBranch => crate::workbench_app::emit::overlays::compare_branch::open_for_active_file(state),
+        EditorContextAction::CompareBranchDismiss => crate::workbench_app::emit::overlays::compare_branch::dismiss(state),
+        EditorContextAction::CompareBranchSelect(idx) => crate::workbench_app::emit::overlays::compare_branch::select_branch_index(state, idx),
         EditorContextAction::PluginItem(idx) => {
             if let Ok(c) = state.controller.try_borrow()
                 && let Some(item) = c.plugin_snapshot().contributions.context_menu_items.get(idx)

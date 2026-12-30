@@ -124,8 +124,22 @@ fn subtree_texts(session: &WorkbenchSession<HeadlessHost>, root: NodeKey) -> Vec
     out
 }
 
+fn assert_hunk_toast(
+    session: &WorkbenchSession<HeadlessHost>,
+    severity: crate::workbench_app::services::notifications::ToastSeverity,
+    needle: &str,
+) {
+    let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+    let (toasts, _) = st.0.shell.notifications.visible_toasts();
+    assert!(
+        toasts.iter().any(|t| t.severity == severity && t.body.contains(needle)),
+        "expected {severity:?} toast containing {needle:?}"
+    );
+}
+
 #[test]
 fn stage_and_revert_hunk_update_real_repo_and_enforce_mode_guards() {
+    use crate::workbench_app::services::notifications::ToastSeverity;
     let temp = TempRepo::new("stage-revert");
     let base: String = (1..=20).map(|i| format!("line_{i}\n")).collect();
     temp.write("app.txt", &base);
@@ -151,17 +165,16 @@ fn stage_and_revert_hunk_update_real_repo_and_enforce_mode_guards() {
     session
         .dispatch_message(WorkbenchMsg::G3(G3Command::DiffStageActiveHunk))
         .unwrap_or_else(|e| panic!("dispatch stage failed: {e}"));
+    assert_hunk_toast(&session, ToastSeverity::Success, "Staged hunk");
     let cached = temp.git(&["diff", "--cached"]);
     assert!(cached.contains("line_2_changed"), "hunk 1 must be staged");
-    assert!(
-        !cached.contains("line_18_changed"),
-        "hunk 2 must remain unstaged"
-    );
+    assert!(!cached.contains("line_18_changed"), "hunk 2 must remain unstaged");
 
     // Revert the remaining worktree hunk back to index.
     session
         .dispatch_message(WorkbenchMsg::G3(G3Command::DiffRevertActiveHunk))
         .unwrap_or_else(|e| panic!("dispatch revert failed: {e}"));
+    assert_hunk_toast(&session, ToastSeverity::Success, "Reverted hunk");
     let after_revert = std::fs::read_to_string(temp.dir.join("app.txt"))
         .unwrap_or_else(|e| panic!("read failed: {e}"));
     assert!(after_revert.contains("line_2_changed"));
@@ -177,16 +190,16 @@ fn stage_and_revert_hunk_update_real_repo_and_enforce_mode_guards() {
     session
         .dispatch_message(WorkbenchMsg::G3(G3Command::DiffRevertActiveHunk))
         .unwrap_or_else(|e| panic!("unstage hunk failed: {e}"));
+    assert_hunk_toast(&session, ToastSeverity::Success, "Unstaged hunk");
     let cached_after = temp.git(&["diff", "--cached"]);
-    assert!(
-        cached_after.trim().is_empty(),
-        "HeadVsIndex revert must unstage hunk 1, got: {cached_after}"
-    );
+    assert!(cached_after.trim().is_empty(), "HeadVsIndex revert must unstage hunk 1, got: {cached_after}");
 
-    // HeadVsWorktree strictly forbids both Stage and Revert Hunk.
+    // HeadVsWorktree strictly forbids both Stage and Revert Hunk (and emits Error toast via G3).
     session
         .dispatch_message(WorkbenchMsg::G3(G3Command::DiffModeHeadVsWorktree))
         .unwrap_or_else(|e| panic!("switch mode failed: {e}"));
+    let _ = session.dispatch_message(WorkbenchMsg::G3(G3Command::DiffStageActiveHunk));
+    assert_hunk_toast(&session, ToastSeverity::Error, "");
     {
         let mut c = session.controller.borrow_mut();
         let stage_err = c

@@ -196,8 +196,12 @@ fn compute_diff_on_worker(
             .map(|e| e.stage_state());
         mode = mode_for_stage_state(stage_state);
     }
-    if !matches!(mode, DiffCompareMode::CommitVsParent { .. } | DiffCompareMode::Conflict)
-        && unmerged_conflict_paths(&repo).iter().any(|p| p == path)
+    if !matches!(
+        mode,
+        DiffCompareMode::CommitVsParent { .. }
+            | DiffCompareMode::Conflict
+            | DiffCompareMode::RefVsWorktree { .. }
+    ) && unmerged_conflict_paths(&repo).iter().any(|p| p == path)
     {
         mode = DiffCompareMode::Conflict;
     }

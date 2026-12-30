@@ -56,7 +56,7 @@ pub(crate) fn dismiss_competing_popups(state: &mut WorkbenchState) {
 }
 
 /// Toggles a topbar/chrome popup, hydrating the branch inventory on its first open.
-pub(super) fn toggle_popup(state: &mut WorkbenchState, popup: PopupKind) -> Result<(), String> {
+pub(crate) fn toggle_popup(state: &mut WorkbenchState, popup: PopupKind) -> Result<(), String> {
     if popup == PopupKind::Menu {
         dismiss_commit_popups(state);
         state.shell.diff_options_open = false;
@@ -78,10 +78,26 @@ pub(super) fn toggle_popup(state: &mut WorkbenchState, popup: PopupKind) -> Resu
     state.shell.tab_overflow_page = 0;
     state.shell.open_popup = opening_popup.then_some(popup);
     if opening_branch_popup {
+        if !state.shell.focus_overlay_open {
+            state.shell.focus_origin = Some(
+                crate::workbench_app::input::focus::capture_shell_focus(&state.shell),
+            );
+            state.shell.focus_overlay_open = true;
+        }
+        if !matches!(
+            state.shell.active_input,
+            ActiveInput::BranchFilter | ActiveInput::NewBranch
+        ) {
+            state.shell.w6.branch_prev_input = Some(state.shell.active_input);
+        }
+        state.shell.active_input = ActiveInput::BranchFilter;
+        state.shell.branch_flow.selected_row = None;
         reduce::with_controller(state, |controller| {
             controller.ensure_branch_inventory_loaded();
             Ok(())
         })?;
+    } else if !opening_popup && popup == PopupKind::Branch {
+        state.shell.close_popup();
     }
     Ok(())
 }

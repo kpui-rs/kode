@@ -109,6 +109,9 @@ pub(crate) struct Wave6ShellState {
     pub(crate) branch_alt_held: bool,
     pub(crate) branch_remote_collapsed: bool,
     pub(crate) branch_menu_ref: Option<String>,
+    pub(crate) branch_prev_input: Option<super::ActiveInput>,
+    pub(crate) compare_branch:
+        crate::workbench_app::emit::overlays::compare_branch::CompareBranchPickerState,
     pub(crate) branch_prefs: kode_git::BranchPrefs,
     pub(crate) telemetry: crate::workbench_app::telemetry::KodeTelemetryHub,
     pub(crate) double_shift: crate::workbench_app::picker::double_shift::DoubleShiftDetector,

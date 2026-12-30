@@ -185,6 +185,30 @@ impl super::GitLogController {
         self.apply_filter_async(filter);
         Ok(display)
     }
+
+    /// Resolves the deepest owning repository root and repo-relative path for `Compare with Branch…`.
+    pub(crate) fn resolve_repo_path_for_compare(
+        &mut self,
+        workspace_root: &Path,
+        workspace_rel_path: &str,
+    ) -> Result<(PathBuf, String), String> {
+        let mut repos = self.e4.discovered_repos.clone();
+        if repos.is_empty() {
+            repos = discover_workspace_repos(workspace_root, DEFAULT_REPO_SCAN_DEPTH)
+                .into_iter()
+                .map(|r| (r.name, r.dirs.worktree_root))
+                .collect();
+            if !repos.is_empty() {
+                self.e4.all_repo_names = repos.iter().map(|(n, _)| n.clone()).collect();
+                self.e4.discovered_repos = repos.clone();
+            }
+        }
+        let abs_target = resolve_target_abs_path(workspace_root, workspace_rel_path);
+        let (_, _, owner_root) = find_owning_repo(&repos, &self.root, &abs_target)
+            .ok_or_else(|| crate::workbench_app::i18n::tr("git-compare-branch-no-repo"))?;
+        let repo_rel = compute_repo_relative_path(&owner_root, &abs_target);
+        Ok((owner_root, repo_rel))
+    }
 }
 
 /// Resolves a workspace-relative or absolute display path against `workspace_root`.

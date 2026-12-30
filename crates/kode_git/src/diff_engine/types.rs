@@ -33,6 +33,11 @@ pub enum DiffCompareMode {
         /// Selected parent commit identifier (`None` for root commits).
         parent: Option<GitObjectId>,
     },
+    /// Read-only comparison of a branch/tag ref blob against the live working-tree file.
+    RefVsWorktree {
+        /// Full Git ref name (for example `refs/heads/main` or `refs/remotes/origin/main`).
+        git_ref: String,
+    },
 }
 
 impl DiffCompareMode {
@@ -79,6 +84,7 @@ impl DiffCompareMode {
             Self::HeadVsWorktree => "HEAD ↔ Worktree",
             Self::Conflict => "CONFLICT",
             Self::CommitVsParent { .. } => "Commit ↔ Parent",
+            Self::RefVsWorktree { .. } => "Branch ↔ Worktree",
         }
     }
 
@@ -91,6 +97,7 @@ impl DiffCompareMode {
             Self::HeadVsWorktree => ("HEAD", "Worktree"),
             Self::Conflict => ("CONFLICT", "CONFLICT"),
             Self::CommitVsParent { .. } => ("Parent", "Commit"),
+            Self::RefVsWorktree { .. } => ("Branch", "Worktree"),
         }
     }
 }

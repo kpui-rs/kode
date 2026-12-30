@@ -6,6 +6,7 @@ pub(crate) mod branch;
 pub(crate) mod branch_actions;
 pub(crate) mod breadcrumb_popup;
 mod close;
+pub(crate) mod compare_branch;
 pub(crate) mod context_menu;
 pub(crate) mod explorer_menu;
 pub(crate) mod file_structure;
@@ -133,6 +134,7 @@ fn emit_shell_menus(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     explorer_menu::emit(writer, context);
     context_menu::emit_editor_menu(writer, context);
     gutter_menu::emit(writer, context);
+    compare_branch::emit(writer, context);
 }
 
 /// Paints recorder and status pickers after Settings so their actions remain reachable.
