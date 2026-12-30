@@ -230,7 +230,8 @@ fn emit_outline_header(
     state: &OutlineState,
     visible_count: usize,
 ) {
-    writer.container(header, context.styles.shell.frame.fit_row, |writer| {
+    // Use `dock.header` so Structure matches peer tool windows with 8px right padding and 6px gaps.
+    writer.container(header, context.styles.shell.dock.header, |writer| {
         writer.text_static(header.child(1), context.styles.text.dim, state.source.badge());
         if !state.filter_query.is_empty() {
             let chip = format!(" /{} x", state.filter_query);
@@ -279,6 +280,16 @@ fn emit_outline_header(
             context.styles.text.muted
         };
         writer.begin_container(header.child(7), context.styles.shell.controls.header_icon_button);
+        // Widen the text toggle beyond the 22px square icon button so "A-Z" breathes before count.
+        if let Ok(ov) = LayoutOverride::new_checked(
+            30.0,
+            22.0,
+            0.0,
+            0.0,
+            LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
+        ) {
+            writer.set_layout_override(ov);
+        }
         writer.a11y(SemanticRole::ToggleButton, "Sort Alphabetically");
         writer.a11y_value(if state.sort_alpha { "checked" } else { "unchecked" });
         writer.on_click(

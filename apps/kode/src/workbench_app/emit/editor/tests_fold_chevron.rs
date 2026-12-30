@@ -360,8 +360,31 @@ fn assert_fold_pill_styled(
     assert_eq!(session.runtime.kernel().committed_text(session.scopes.editor, &pill_text_slot), Some("..."));
     let pill_style = session.runtime.style_table().resolve(pill_slot.style, StateMask::NONE, &palette).unwrap_or_else(|e| panic!("pill: {e:?}"));
     let text_style = session.runtime.style_table().resolve(pill_text_slot.style, StateMask::NONE, &palette).unwrap_or_else(|e| panic!("text: {e:?}"));
-    assert_eq!(pill_style.background(), colors.card_elevated, "{preset:?} fill");
-    assert_eq!(pill_style.border_color(), colors.divider, "{preset:?} border");
+    let is_dark = matches!(preset, KodeThemeId::KodeDark);
+    let (expected_bg, expected_border) =
+        super::highlight_styles::fold_pill_palette_for(colors, is_dark);
+    assert_eq!(pill_style.background(), expected_bg, "{preset:?} fill");
+    assert_eq!(pill_style.border_color(), expected_border, "{preset:?} border");
+    if !is_dark {
+        assert_ne!(
+            pill_style.background(),
+            colors.card,
+            "{preset:?} light fold pill fill must be distinct from editor background"
+        );
+        assert_ne!(
+            pill_style.border_color(),
+            colors.divider,
+            "{preset:?} light fold pill border must be stronger than divider"
+        );
+        assert!(
+            kpui::kit::contrast_ratio(text_style.foreground(), pill_style.background()) >= 4.5,
+            "{preset:?} light fold pill ink contrast must meet WCAG AA 4.5:1"
+        );
+        assert!(
+            kpui::kit::contrast_ratio(pill_style.border_color(), colors.card) >= 3.0,
+            "{preset:?} light fold pill border contrast must meet 3.0:1"
+        );
+    }
     assert!(pill_style.corner_radii().top_left.0 >= 3.0, "{preset:?} rounded pill");
     assert_eq!(pill_style.layout().height(), Sizing::Fixed(Px(16.0)));
     assert_eq!(text_style.foreground(), colors.text_muted, "{preset:?} muted ...");
@@ -371,6 +394,26 @@ fn assert_fold_pill_styled(
         session.runtime.kernel().committed_a11y(session.scopes.editor, idx as u32)
     }).is_some_and(|(role, label)| role == kpui::prelude::SemanticRole::Button && label.starts_with("... ("));
     assert!(has_a11y, "{preset:?} pill must expose descriptive Button a11y");
+}
+
+#[test]
+fn fold_pill_palette_keeps_all_light_themes_distinct_and_readable() {
+    for preset in KodeThemeId::for_polarity(false) {
+        let colors = theme_colors_for_preset(preset);
+        let (fill, border) = super::highlight_styles::fold_pill_palette_for(colors, false);
+        assert_ne!(fill, colors.card, "{preset:?} fill must differ from editor canvas");
+        assert!(
+            kpui::kit::contrast_ratio(colors.text_muted, fill) >= 4.5,
+            "{preset:?} text contrast < 4.5:1"
+        );
+        assert!(
+            kpui::kit::contrast_ratio(border, colors.card) >= 3.0,
+            "{preset:?} border contrast < 3.0:1"
+        );
+    }
+    let dark = theme_colors_for_preset(KodeThemeId::KodeDark);
+    let (dark_fill, dark_border) = super::highlight_styles::fold_pill_palette_for(dark, true);
+    assert_eq!((dark_fill, dark_border), (dark.card_elevated, dark.divider));
 }
 
 #[test]

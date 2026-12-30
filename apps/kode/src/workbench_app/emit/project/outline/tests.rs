@@ -231,3 +231,109 @@ fn outline_sort_alpha_and_enclosing_sync_prefer_later_sibling_over_earlier_child
     let names: Vec<&str> = sorted.iter().map(|r| r.name.as_str()).collect();
     assert_eq!(names, vec!["Alpha", "Zebra", "alpha", "zeta"]);
 }
+
+fn snapshot_outline_header_rects(
+    session: &crate::fixture::WorkbenchSession<kpui::prelude::HeadlessHost>,
+    viewport: kpui::prelude::Size<kpui::prelude::Px>,
+) -> (
+    kpui::types::Rect<kpui::types::DevicePx>,
+    kpui::types::Rect<kpui::types::DevicePx>,
+    kpui::types::Rect<kpui::types::DevicePx>,
+) {
+    use kpui::runtime::{CommittedFrameInput, FramePipeline};
+    use kpui::types::ScaleFactor;
+    let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+    let scopes = session.scopes.all();
+    let palette = {
+        let c = state.0.controller.borrow();
+        crate::workbench_app::theme::active_palette_for_state(&c, &state.0)
+    };
+    let input = CommittedFrameInput::new(
+        session.runtime.kernel(),
+        &scopes,
+        session.runtime.style_table(),
+        &palette,
+        viewport,
+        ScaleFactor::STANDARD_1X,
+    );
+    let snapshot = FramePipeline::default()
+        .project_snapshot(&input)
+        .unwrap_or_else(|e| panic!("snapshot: {e}"));
+    let scope = session.scopes.right;
+    let kernel = session.runtime.kernel();
+    let slots = kernel.committed_scope_slots(scope).unwrap_or(&[]);
+    let rect_of = |node_key: NodeKey, label: &str| {
+        let idx = slots
+            .iter()
+            .position(|s| s.key == node_key)
+            .unwrap_or_else(|| panic!("missing outline slot {label}"));
+        let id = kernel
+            .committed_scope_node_id(scope, idx)
+            .unwrap_or_else(|| panic!("missing node id {label}"));
+        snapshot
+            .snapped_bounds()
+            .iter()
+            .find(|(nid, _)| *nid == id)
+            .map(|(_, r)| *r)
+            .unwrap_or_else(|| panic!("missing bounds {label}"))
+    };
+    let header = key("kode/outline").child(2);
+    (
+        rect_of(header, "header"),
+        rect_of(header.child(7), "A-Z button"),
+        rect_of(header.child(3), "symbol count"),
+    )
+}
+
+#[test]
+fn outline_header_has_right_padding_and_count_spacing() {
+    use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!(
+        "kode-w42-outline-pad-{}-{nonce}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let viewport = Size::new(Px(1280.0), Px(820.0));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        HeadlessHost::new(viewport),
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime: {e}"));
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::ToggleRightPanel(
+            crate::workbench_app::shell_state::PanelId::Outline,
+        ))
+        .unwrap_or_else(|e| panic!("open outline: {e}"));
+    session
+        .runtime
+        .rebuild_frame()
+        .unwrap_or_else(|e| panic!("rebuild: {e}"));
+
+    let (header_rect, sort_rect, count_rect) = snapshot_outline_header_rects(&session, viewport);
+    let header_right = header_rect.origin.x.0 + header_rect.size.width.0;
+    let sort_right = sort_rect.origin.x.0 + sort_rect.size.width.0;
+    let count_right = count_rect.origin.x.0 + count_rect.size.width.0;
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(
+        sort_rect.size.width.0 >= 30,
+        "A-Z toggle must be >= 30px wide, got {}",
+        sort_rect.size.width.0
+    );
+    assert!(
+        count_rect.origin.x.0 - sort_right >= 6,
+        "count badge must sit >= 6px after A-Z toggle: sort_right={sort_right}, count_left={}",
+        count_rect.origin.x.0
+    );
+    assert!(
+        header_right - count_right >= 8,
+        "header must reserve >= 8px right padding after count badge: count_right={count_right}, header_right={header_right}"
+    );
+}
