@@ -35,10 +35,14 @@ fn tr_or(ftl_key: &str, en_fallback: &str) -> String {
 /// Horizontal inner padding total inside `controls.quick_open_dialog` (`18px * 2`).
 const DIALOG_INNER_PAD_PX: f32 = 36.0;
 /// Row height used for both Tool Windows and MRU file entries.
-const ROW_HEIGHT_PX: f32 = 28.0;
-/// Header and filter pill heights sized to fit cleanly inside the 380px modal card.
+const ROW_HEIGHT_PX: f32 = 26.0;
+/// Header, filter pill, and two-column body heights sized to fit cleanly inside the 380px modal card.
 const HEADER_HEIGHT_PX: f32 = 26.0;
 const FILTER_HEIGHT_PX: f32 = 28.0;
+const COLUMN_HEADER_HEIGHT_PX: f32 = 20.0;
+const COLUMN_GAP_PX: f32 = 6.0;
+const COLUMN_HEADER_INSET_PX: f32 = 10.0;
+const DIVIDER_WIDTH_PX: f32 = 1.0;
 const BODY_HEIGHT_PX: f32 = 232.0;
 
 /// Stable semantic node keys for the Recent Files overlay scrim and dialog card.
@@ -120,34 +124,35 @@ fn emit_header(
     writer.text_styled(node.child(1), context.styles.text.title, &title);
     spacer(writer, context, node.child(2));
 
+    let form = &context.styles.shell.settings.form;
     let toggle = node.child(3);
     let toggle_label = tr_or("recent-files-edited-only", "Show edited files only");
-    let toggle_style = if state.edited_only {
-        context.styles.shell.controls.button
-    } else {
-        context.styles.shell.controls.menu_item
-    };
-    writer.begin_container(toggle, toggle_style);
-    apply_fixed_height(writer, 24.0);
+    writer.begin_container(toggle, form.checkbox_row);
     writer.a11y(SemanticRole::CheckBox, &toggle_label);
     writer.a11y_value(if state.edited_only { "checked" } else { "unchecked" });
     writer.on_click(bind_action(context, RecentFilesAction::ToggleEditedOnly));
-    let icon = if state.edited_only {
-        KodeIcon::Check
-    } else {
-        KodeIcon::Minus
-    };
-    let icon_fg = if state.edited_only {
-        context.styles.text.accent
-    } else {
-        context.styles.text.dim
-    };
+    writer.container(
+        toggle.child(1),
+        if state.edited_only {
+            form.checkbox_box_on
+        } else {
+            form.checkbox_box_off
+        },
+        |writer| {
+            if state.edited_only {
+                writer.icon_source(
+                    toggle.child(1).child(1),
+                    KodeIcon::Check.source(),
+                    context.styles.text.white,
+                );
+            }
+        },
+    );
     let text_fg = if state.edited_only {
         context.styles.text.body
     } else {
         context.styles.text.muted
     };
-    writer.icon_source(toggle.child(1), icon.source(), icon_fg);
     writer.text_styled(toggle.child(2), text_fg, &toggle_label);
     writer.end();
     writer.end();
@@ -196,22 +201,21 @@ fn emit_two_columns(
     inner_w: f32,
 ) {
     let left_w = TOOL_WINDOWS_COL_WIDTH_PX.min(inner_w * 0.42);
-    let right_w = (inner_w - left_w - 17.0).max(160.0);
+    let right_w = (inner_w - left_w - DIVIDER_WIDTH_PX - COLUMN_GAP_PX * 2.0).max(160.0);
 
-    writer.begin_container(node, context.styles.shell.frame.fit_row);
+    // `settings.grid_row` provides a transparent clipped horizontal row with `6px` gaps.
+    writer.begin_container(node, context.styles.shell.settings.grid_row);
     apply_fixed_size(writer, inner_w, BODY_HEIGHT_PX);
 
     emit_tool_windows_column(writer, context, node.child(1), state, left_w);
 
-    writer.begin_container(node.child(2), context.styles.splitters.vertical_line);
-    apply_fixed_size(writer, 1.0, BODY_HEIGHT_PX);
+    // Use `settings.pane_divider` so the 1px line paints `colors.divider` directly instead of
+    // inheriting bright foreground ink from the parent row.
+    writer.begin_container(node.child(2), context.styles.shell.settings.pane_divider);
+    apply_fixed_size(writer, DIVIDER_WIDTH_PX, BODY_HEIGHT_PX);
     writer.end();
 
-    let spacer_node = node.child(3);
-    writer.begin_container(spacer_node, context.styles.shell.frame.fit_row);
-    apply_fixed_size(writer, 8.0, BODY_HEIGHT_PX);
-    writer.end();
-
+    // Keep child key 4 for the Files column so existing node-key expectations stay stable.
     emit_files_column(writer, context, node.child(4), state, right_w);
     writer.end();
 }
@@ -226,15 +230,17 @@ fn emit_tool_windows_column(
 ) {
     let tools = state.filtered_tools();
     let focused = state.active_column == RecentFilesColumn::ToolWindows;
-    writer.begin_container(node, context.styles.shell.frame.body);
+    // `dock.body` is a transparent clipped vertical column (`FlexCol`, `AlignItems::Stretch`),
+    // avoiding the horizontal `frame.body` layout that collapsed both columns onto one row.
+    writer.begin_container(node, context.styles.shell.dock.body);
     apply_fixed_size(writer, col_w, BODY_HEIGHT_PX);
 
     let header = tr_or("recent-files-tool-windows", "Tool Windows");
-    writer.text_styled(node.child(1), context.styles.text.dim, &header);
+    emit_column_header(writer, context, node.child(1), col_w, &header, None);
 
     if tools.is_empty() {
         let empty = tr_or("recent-files-no-tools", "No matching tool windows");
-        writer.text_styled(node.child(2), context.styles.text.dim, &empty);
+        emit_column_empty(writer, context, node.child(2), col_w, &empty);
         writer.end();
         return;
     }
@@ -285,22 +291,16 @@ fn emit_files_column(
 ) {
     let files = state.filtered_files();
     let focused = state.active_column == RecentFilesColumn::Files;
-    writer.begin_container(node, context.styles.shell.frame.body);
-    apply_fixed_size(writer, col_w, BODY_HEIGHT_PX);
+    writer.begin_container(node, context.styles.shell.dock.body);
+    apply_fixed_height(writer, BODY_HEIGHT_PX);
 
-    let header_row = node.child(1);
-    writer.begin_container(header_row, context.styles.shell.frame.fit_row);
-    apply_fixed_size(writer, col_w, 18.0);
     let title = tr_or("recent-files-files", "Files");
-    writer.text_styled(header_row.child(1), context.styles.text.dim, &title);
-    spacer(writer, context, header_row.child(2));
     let count_text = if state.edited_only {
         format!("{} edited", files.len())
     } else {
         files.len().to_string()
     };
-    writer.text_styled(header_row.child(3), context.styles.text.dim, &count_text);
-    writer.end();
+    emit_column_header(writer, context, node.child(1), col_w, &title, Some(&count_text));
 
     if files.is_empty() {
         let empty = if state.edited_only {
@@ -308,7 +308,7 @@ fn emit_files_column(
         } else {
             tr_or("recent-files-no-files", "No recent files")
         };
-        writer.text_styled(node.child(2), context.styles.text.dim, &empty);
+        emit_column_empty(writer, context, node.child(2), col_w, &empty);
         writer.end();
         return;
     }
@@ -330,6 +330,49 @@ fn emit_files_column(
             [is_selected, focused],
         );
     }
+    writer.end();
+}
+
+/// Emits a muted column section header aligned with the horizontal row inset.
+fn emit_column_header(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    col_w: f32,
+    title: &str,
+    count_text: Option<&str>,
+) {
+    writer.begin_container(node, context.styles.shell.frame.fit_row);
+    apply_fixed_size(writer, col_w, COLUMN_HEADER_HEIGHT_PX);
+    emit_inset_pad(writer, context, node.child(4));
+    writer.text_styled(node.child(1), context.styles.text.dim, title);
+    if let Some(count) = count_text {
+        spacer(writer, context, node.child(2));
+        writer.text_styled(node.child(3), context.styles.text.dim, count);
+        emit_inset_pad(writer, context, node.child(5));
+    }
+    writer.end();
+}
+
+/// Emits a muted empty-state hint aligned with the column row inset.
+fn emit_column_empty(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    col_w: f32,
+    message: &str,
+) {
+    writer.begin_container(node, context.styles.shell.frame.fit_row);
+    apply_fixed_size(writer, col_w, ROW_HEIGHT_PX);
+    emit_inset_pad(writer, context, node.child(1));
+    writer.text_styled(node.child(2), context.styles.text.dim, message);
+    writer.end();
+}
+
+/// Emits a fixed horizontal spacer matching `menu_item` left/right padding (`10px`).
+fn emit_inset_pad(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    writer.begin_container(node, context.styles.shell.frame.fit_row);
+    apply_fixed_size(writer, COLUMN_HEADER_INSET_PX, 1.0);
     writer.end();
 }
 
@@ -375,16 +418,16 @@ fn emit_file_row(
         EntryKind::File,
     );
     writer.icon_source(row.child(1), icon_src, icon_style);
-    let name = truncate_end(&entry.file_name, 30);
+    let name = truncate_end(&entry.file_name, 26);
     writer.text_styled(row.child(2), name_fg, &name);
-    if !entry.parent_dir.is_empty() {
-        let dir = truncate_middle(&entry.parent_dir, 26);
-        writer.text_styled(row.child(3), dir_fg, &dir);
-    }
-    spacer(writer, context, row.child(4));
     if entry.dirty {
         writer.begin_container(row.child(5), context.styles.shell.editor.tab_dirty_dot);
         writer.end();
+    }
+    spacer(writer, context, row.child(4));
+    if !entry.parent_dir.is_empty() {
+        let dir = truncate_middle(&entry.parent_dir, 24);
+        writer.text_styled(row.child(3), dir_fg, &dir);
     }
     writer.end();
 }

@@ -14,7 +14,7 @@ const RECENT_FILES_ACTION_MASK: u64 = 0xFFFF_0000_0000_0000;
 pub(crate) const RECENT_FILES_WIDTH_PX: f32 = 600.0;
 pub(crate) const RECENT_FILES_HEIGHT_PX: f32 = 380.0;
 /// Fixed width of the left Tool Windows navigation column.
-pub(crate) const TOOL_WINDOWS_COL_WIDTH_PX: f32 = 185.0;
+pub(crate) const TOOL_WINDOWS_COL_WIDTH_PX: f32 = 188.0;
 /// Maximum visible rows rendered inside the scrollable right Files list.
 pub(crate) const MAX_VISIBLE_FILE_ROWS: usize = 7;
 
