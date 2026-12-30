@@ -12,12 +12,14 @@ use kode_terminal::{Osc133Event, TerminalRevision, TermCell, GridDelta, Terminal
 use kode_terminal::{TERM_ATTR_BOLD, TERM_ATTR_ITALIC, TERM_ATTR_UNDERLINE};
 
 use super::super::layout_state::SplitAxis;
-use super::super::links::{ResolvedLinkAction, is_safe_launch_url, open_safe_url, resolve_link_action};
+use super::super::links::{
+    ClickableLink, ResolvedLinkAction, detect_links_in_line, is_safe_launch_url, link_at_byte,
+    open_safe_url, resolve_link_action,
+};
 use super::super::style_runs::{
     STYLE_FLAG_BOLD, STYLE_FLAG_ITALIC, STYLE_FLAG_UNDERLINE, decode_row_cells_styled,
 };
 use super::super::{TerminalSlot, cluster_cell_width};
-use crate::workbench_app::navigation::links::{ClickableLink, detect_links_in_line, link_at_byte};
 
 #[test]
 fn split_panes_isolate_output_and_remove_leaf_cleanly_on_close() {

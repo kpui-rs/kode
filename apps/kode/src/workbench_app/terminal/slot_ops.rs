@@ -313,6 +313,7 @@ impl TerminalSlot {
             split_panes,
             pending_close: self.pending_close.clone(),
             pending_paste: self.pending_paste(),
+            hovered_link: self.extras.hovered_link.filter(|h| Some(h.session_id) == active_id),
         }
     }
 

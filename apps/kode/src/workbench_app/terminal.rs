@@ -337,6 +337,9 @@ impl TerminalSlot {
                 self.selection.clear();
                 self.selection_session = None;
             }
+            if self.extras.hovered_link.is_some_and(|h| h.session_id == id) {
+                self.extras.hovered_link = None;
+            }
             if let Some(next_id) = self.manager.active_session_id()
                 && let Some(session) = self.manager.session(next_id)
                 && session

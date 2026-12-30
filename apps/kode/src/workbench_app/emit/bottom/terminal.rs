@@ -216,6 +216,7 @@ fn emit_grid_body(
                 block,
                 selection: extras.selection,
                 find_matches: &screen.find_matches,
+                hovered_link: screen.hovered_link,
                 allow_ime_preedit: true,
             };
             emit_terminal_row(writer, context, row_spec, extras, row_node);

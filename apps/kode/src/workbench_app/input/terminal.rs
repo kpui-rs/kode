@@ -26,6 +26,10 @@ pub(crate) enum TerminalKeyOutcome {
     Copy(Option<String>),
     /// `Ctrl+Shift+V` requested reading clipboard text to paste asynchronously.
     PasteRequest,
+    /// `Ctrl+Shift+T` requested opening a new terminal tab cleanly.
+    NewTab,
+    /// `Ctrl+Shift+W` requested closing the active terminal pane or tab cleanly.
+    CloseTab,
     /// `Ctrl+Shift+K` cleared retained scrollback history on the active terminal mirror.
     ClearedScrollback,
     /// `Shift+PageUp/PageDown/Home/End` adjusted local scrollback without writing to the PTY.
@@ -51,6 +55,11 @@ pub(crate) fn handle_terminal_key(
         return match shortcut {
             TerminalShortcut::Copy => TerminalKeyOutcome::Copy(terminal.selected_text()),
             TerminalShortcut::Paste => TerminalKeyOutcome::PasteRequest,
+            TerminalShortcut::NewTab => TerminalKeyOutcome::NewTab,
+            TerminalShortcut::CloseTab => {
+                let _ = terminal.request_close_active();
+                TerminalKeyOutcome::CloseTab
+            }
             TerminalShortcut::ClearScrollback => {
                 let _ = terminal.clear_active_scrollback();
                 TerminalKeyOutcome::ClearedScrollback

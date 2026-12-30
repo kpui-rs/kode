@@ -10,7 +10,10 @@ use kpui::prelude::CaptureRequest;
 
 use super::TerminalSlot;
 use super::find::{FindScanMode, TerminalFindState};
-use super::links::{ResolvedLinkAction, link_at_byte, resolve_link_action};
+use super::links::{
+    HoveredTerminalLink, ResolvedLinkAction, link_and_range_at_byte, link_at_byte,
+    resolve_link_action,
+};
 use super::selection::TermPos;
 
 /// Minimum width or height (logical px) allowed for any split terminal pane when dragging.
@@ -81,6 +84,40 @@ impl TerminalSlot {
             .get(&session_id)
             .map(std::path::PathBuf::as_path);
         resolve_link_action(&link, cwd, self.workspace_root.as_deref())
+    }
+
+    /// Returns the valid clickable link span under `(visible_row, byte_offset)` for `Ctrl+Hover`.
+    pub(crate) fn detect_hover_link_at_session(
+        &self,
+        session_id: TerminalSessionId,
+        visible_row: usize,
+        byte_offset: usize,
+        max_rows: usize,
+    ) -> Option<HoveredTerminalLink> {
+        let abs_row = self.visible_row_to_abs(session_id, visible_row, max_rows)?;
+        let line = self.mirrors.get(&session_id)?.line_at(abs_row)?;
+        let (link, range) = link_and_range_at_byte(line, byte_offset)?;
+        let cwd = self
+            .session_cwds
+            .get(&session_id)
+            .map(std::path::PathBuf::as_path);
+        resolve_link_action(&link, cwd, self.workspace_root.as_deref())?;
+        Some(HoveredTerminalLink {
+            session_id,
+            abs_row,
+            start_byte: range.start,
+            end_byte: range.end,
+        })
+    }
+
+    /// Updates the active `Ctrl+Hover` link span; returns `true` when the visual state changed.
+    pub(crate) fn set_hovered_link(&mut self, next: Option<HoveredTerminalLink>) -> bool {
+        if self.extras.hovered_link == next {
+            return false;
+        }
+        self.extras.hovered_link = next;
+        self.delta_gen = self.delta_gen.saturating_add(1);
+        true
     }
 
     /// Toggles case-sensitive search inside the terminal find bar and re-scans immediately.

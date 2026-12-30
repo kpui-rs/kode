@@ -145,6 +145,7 @@ fn emit_split_leaf(
                 block,
                 selection: pane.selection.as_ref(),
                 find_matches: &pane.find_matches,
+                hovered_link: pane.hovered_link,
                 allow_ime_preedit: pane.active && focused,
             },
             extras,
@@ -154,7 +155,7 @@ fn emit_split_leaf(
     writer.end();
 }
 
-/// Emits the constant-height 2px focus bar and slim 20px title header for one split leaf.
+/// Emits the constant-height 2px top focus bar and slim 20px title header with a leading accent indicator.
 fn emit_split_leaf_header(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -170,6 +171,9 @@ fn emit_split_leaf_header(
         context.styles.shell.editor.tab_accent_idle
     };
     writer.begin_container(pane_node.child(2), accent_style);
+    if let Ok(ov) = LayoutOverride::new_checked(0.0, 2.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_H) {
+        writer.set_layout_override(ov);
+    }
     writer.end();
     let header_fg = if pane.active && focused {
         context.styles.text.accent
@@ -183,6 +187,18 @@ fn emit_split_leaf_header(
     if let Ok(ov) = LayoutOverride::new_checked(0.0, 20.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_H) {
         writer.set_layout_override(ov);
     }
+    // Crisp 3x12 vertical accent pill alongside the pane label reinforces which split leaf owns input.
+    writer.begin_container(pane_header.child(2), accent_style);
+    if let Ok(ov) = LayoutOverride::new_checked(
+        3.0,
+        12.0,
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    writer.end();
     writer.text_styled(pane_header.child(1), header_fg, &pane.label);
     writer.end();
 }

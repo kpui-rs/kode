@@ -3,11 +3,13 @@
 
 //! Terminal pointer link-open, split-pane hit resolution, and chord dispatch.
 
+mod hover;
 mod keys;
 
 use kpui::platform::PlatformCommand;
 use kpui::prelude::{EventCtx, LocalNodeKey, NodeKey, Point, Px};
 
+pub(super) use self::hover::sync_hover_for_event;
 use self::keys::{handle_terminal_find_key, handle_terminal_modal_or_rename_key};
 pub(super) use self::keys::{cancel_rename_if_outside, record_terminal_secondary_anchor};
 use crate::workbench_app::messages::WorkbenchState;
@@ -92,24 +94,47 @@ pub(super) fn handle_terminal_chord(
         super::terminal::TerminalKeyOutcome::SentBytes
         | super::terminal::TerminalKeyOutcome::ClearedScrollback
         | super::terminal::TerminalKeyOutcome::ScrolledScrollback => Some(true),
+        super::terminal::TerminalKeyOutcome::NewTab => Some(open_new_terminal_tab(state)),
+        super::terminal::TerminalKeyOutcome::CloseTab => Some(sync_focus_after_terminal_close(state)),
         super::terminal::TerminalKeyOutcome::Copy(Some(text)) => {
-            state
-                .pending_commands
-                .push(PlatformCommand::SetClipboardText { text });
+            state.pending_commands.push(PlatformCommand::SetClipboardText { text });
             Some(true)
         }
         super::terminal::TerminalKeyOutcome::Copy(None) => Some(true),
         super::terminal::TerminalKeyOutcome::PasteRequest => {
             if state.window_id.is_defined() {
-                state
-                    .pending_commands
-                    .push(PlatformCommand::RequestClipboardText {
-                        window: state.window_id,
-                    });
+                state.pending_commands.push(PlatformCommand::RequestClipboardText {
+                    window: state.window_id,
+                });
             }
             Some(true)
         }
     }
+}
+
+/// Opens a new terminal tab using the configured shell and focuses it (`Ctrl+Shift+T`).
+fn open_new_terminal_tab(state: &mut WorkbenchState) -> bool {
+    let command = state.shell.settings.terminal_shell.command();
+    state.shell.activate_panel(PanelId::Terminal);
+    state.shell.active_input = ActiveInput::Terminal;
+    crate::workbench_app::sync_terminal_geometry_for_state(state);
+    let _ = state
+        .controller
+        .try_borrow_mut()
+        .is_ok_and(|mut c| c.open_terminal(command).is_ok());
+    true
+}
+
+/// Restores editor focus when closing the last terminal tab via `Ctrl+Shift+W`.
+fn sync_focus_after_terminal_close(state: &mut WorkbenchState) -> bool {
+    let empty = state
+        .controller
+        .try_borrow()
+        .is_ok_and(|c| c.terminal_slot().active_session_raw().is_none());
+    if empty && state.shell.active_input == ActiveInput::Terminal {
+        state.shell.active_input = ActiveInput::Editor;
+    }
+    true
 }
 
 /// Resolves and opens a safe URL or workspace `file:line[:col]` link on `Ctrl+Click` in any pane.
@@ -387,109 +412,4 @@ fn terminal_col_to_byte(line: &str, target_col: usize) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    use kode_terminal::{GridDelta, TermCell, TerminalRevision, TerminalSnapshotMeta};
-    use kpui::host::HeadlessHost;
-    use kpui::prelude::{Px, Size};
-    use kpui::types::WindowId;
-
-    use crate::fixture::create_workbench_runtime;
-    use crate::workbench_app::messages::WorkbenchMsg;
-    use crate::workbench_app::shell_state::PanelId;
-    use kode_core::WorkbenchSettings;
-    use kode_terminal::driver::TerminalTransport;
-
-    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-    fn temp_dir(label: &str) -> PathBuf {
-        let seq = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let dir =
-            std::env::temp_dir().join(format!("kode-p79b-{label}-{}-{seq}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(dir.join("src")).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        dir
-    }
-
-    fn verify_ctrl_click_opens_newly_opened_file_at_line_3_col_1(label: &str, eol: &str) {
-        let dir = temp_dir(label);
-        let content =
-            format!("pub fn a() {{}}{eol}pub fn b() {{}}{eol}pub fn target_line_3() {{}}{eol}");
-        fs::write(dir.join("src/lib.rs"), content).unwrap_or_else(|e| panic!("write lib.rs: {e}"));
-        let host = HeadlessHost::new(Size::new(Px(1280.0), Px(720.0)));
-        let mut session =
-            create_workbench_runtime(&WorkbenchSettings::default(), host, &dir, WindowId::INVALID)
-                .unwrap_or_else(|e| panic!("runtime init: {e}"));
-        session
-            .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Terminal))
-            .unwrap_or_else(|e| panic!("toggle terminal: {e}"));
-        {
-            let mut c = session.controller.borrow_mut();
-            let id = c
-                .terminal_slot_mut()
-                .open(TerminalTransport::LoopbackForTests)
-                .unwrap_or_else(|e| panic!("open terminal: {e}"));
-            let line = "src/lib.rs:3:1";
-            let mut delta = GridDelta::new(
-                TerminalRevision::INITIAL,
-                TerminalSnapshotMeta::new(TerminalRevision::new(1), line.len() as u16, 8),
-            )
-            .with_full_repaint(true);
-            let cells: Vec<TermCell> = line
-                .chars()
-                .map(|ch| TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0))
-                .collect();
-            assert!(delta.push_dirty_row(0, &cells));
-            assert!(
-                c.terminal_slot_mut()
-                    .apply_mirror_delta_for_test(id, true, &delta)
-            );
-        }
-        let byte_off = super::terminal_col_to_byte("src/lib.rs:3:1", 4);
-        assert_eq!(byte_off, 4);
-        let link = session
-            .controller
-            .borrow()
-            .terminal_slot()
-            .resolve_link_at(0, byte_off, 8);
-        assert_eq!(
-            link,
-            Some(super::ResolvedLinkAction::OpenFile {
-                relative_path: "src/lib.rs".to_string(),
-                line: 3,
-                col: 1,
-            })
-        );
-        if let Some(super::ResolvedLinkAction::OpenFile {
-            relative_path,
-            line,
-            col,
-        }) = link
-        {
-            assert!(
-                session
-                    .controller
-                    .borrow_mut()
-                    .open_file_at(&relative_path, line, col)
-                    .is_ok()
-            );
-        }
-        let (ln, col_byte) = session
-            .controller
-            .borrow()
-            .active_cursor_line_and_slice_byte()
-            .unwrap_or_else(|| panic!("expected active cursor"));
-        assert_eq!((ln, col_byte), (3, 0));
-        drop(session);
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn terminal_link_opens_lf_and_crlf_files_at_exact_line_and_col() {
-        verify_ctrl_click_opens_newly_opened_file_at_line_3_col_1("lf", "\n");
-        verify_ctrl_click_opens_newly_opened_file_at_line_3_col_1("crlf", "\r\n");
-    }
-}
+mod tests;

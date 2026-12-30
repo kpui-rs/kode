@@ -1,14 +1,82 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Terminal clickable URL & `file:line[:col]` resolution built on `navigation::links`.
+//! Terminal clickable URL & `file:line[:col]` resolution backed by `kode_terminal::links`.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-pub(crate) use crate::workbench_app::navigation::links::{
-    ClickableLink, detect_links_in_line, link_at_byte,
-};
+#[cfg(test)]
+use kode_terminal::detect_terminal_links;
+use kode_terminal::{TerminalLinkKind, TerminalSessionId, terminal_link_at_byte};
+
+pub(crate) use crate::workbench_app::navigation::links::ClickableLink;
+
+/// Transient terminal link span highlighted with an underline while `Ctrl` is held.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HoveredTerminalLink {
+    pub(crate) session_id: TerminalSessionId,
+    pub(crate) abs_row: usize,
+    pub(crate) start_byte: usize,
+    pub(crate) end_byte: usize,
+}
+
+/// Detects all non-overlapping safe URLs and file locations in one terminal line.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn detect_links_in_line(line: &str) -> Vec<(Range<usize>, ClickableLink)> {
+    detect_terminal_links(line)
+        .into_iter()
+        .filter_map(|detected| {
+            let range = detected.start_byte()..detected.end_byte();
+            match detected.kind() {
+                TerminalLinkKind::Url => {
+                    let slice = detected.slice(line)?;
+                    Some((range, ClickableLink::Url(slice.to_owned())))
+                }
+                TerminalLinkKind::FileLocation => {
+                    let path = detected.path(line)?;
+                    let line_num = detected.line()?;
+                    let col_num = detected.col().unwrap_or(1);
+                    Some((
+                        range,
+                        ClickableLink::FileLocation {
+                            path: path.to_owned(),
+                            line: line_num,
+                            col: col_num,
+                        },
+                    ))
+                }
+            }
+        })
+        .collect()
+}
+
+/// Returns the clickable terminal link covering `byte_offset` inside `line`, if any.
+#[must_use]
+pub(crate) fn link_at_byte(line: &str, byte_offset: usize) -> Option<ClickableLink> {
+    let (link, _) = link_and_range_at_byte(line, byte_offset)?;
+    Some(link)
+}
+
+/// Returns the clickable terminal link and its exact UTF-8 byte range covering `byte_offset`.
+#[must_use]
+pub(crate) fn link_and_range_at_byte(
+    line: &str,
+    byte_offset: usize,
+) -> Option<(ClickableLink, Range<usize>)> {
+    let detected = terminal_link_at_byte(line, byte_offset)?;
+    let range = detected.start_byte()..detected.end_byte();
+    let link = match detected.kind() {
+        TerminalLinkKind::Url => ClickableLink::Url(detected.slice(line)?.to_owned()),
+        TerminalLinkKind::FileLocation => ClickableLink::FileLocation {
+            path: detected.path(line)?.to_owned(),
+            line: detected.line()?,
+            col: detected.col().unwrap_or(1),
+        },
+    };
+    Some((link, range))
+}
 
 /// Safe action produced when the user `Ctrl+Click`s a detected terminal link.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,18 +89,6 @@ pub(crate) enum ResolvedLinkAction {
         line: u64,
         col: u64,
     },
-}
-
-/// Returns UTF-8 byte ranges for all safe clickable links inside `line`.
-#[must_use]
-pub(crate) fn visible_link_ranges(line: &str) -> Vec<Range<usize>> {
-    if line.is_empty() || (!line.contains(':') && !line.contains('/')) {
-        return Vec::new();
-    }
-    detect_links_in_line(line)
-        .into_iter()
-        .map(|(range, _)| range)
-        .collect()
 }
 
 /// Resolves a `ClickableLink` against optional terminal `cwd` and `workspace_root`.
