@@ -5,9 +5,11 @@
 
 use crate::icons::KodeIcon;
 use kode_core::i18n::ArgValue;
-use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
+use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
-use super::super::super::common::{RenderContext, command_action, icon_button, text_button};
+use super::super::super::common::{
+    RenderContext, command_action, icon_button_a11y, spacer, text_button,
+};
 use super::SearchPanelActions;
 use super::styles::SearchPanelStyles;
 use crate::search_panel::modal_state::SearchModalState;
@@ -55,6 +57,10 @@ pub(crate) fn option_chips(flags: SearchMatchFlags) -> [SearchOptionChip; 3] {
 }
 
 /// Emits the query input bar with inline compact `Aa`/`\b`/`.*` chips and filter/replace toggles.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Flat toolbar emitter passes borrowed search state and summary string directly"
+)]
 pub(super) fn emit_query_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -63,6 +69,7 @@ pub(super) fn emit_query_row(
     filters: &SearchFilterState,
     replace: &SearchReplaceUiState,
     actions: &SearchPanelActions,
+    inline_summary: Option<&str>,
 ) {
     writer.container(
         node.child(1),
@@ -79,6 +86,7 @@ pub(super) fn emit_query_row(
                 },
                 replace.expanded,
                 actions.toggle_replace,
+                "Toggle Replace",
             );
             writer.begin_container(node.child(2), context.styles.shell.dock.input);
             writer.on_click(command_action(context, Command::FocusSearch));
@@ -107,10 +115,18 @@ pub(super) fn emit_query_row(
             writer.end();
         },
     );
-    emit_option_chip_row(writer, context, node, panel_styles, filters, actions);
+    emit_option_chip_row(
+        writer,
+        context,
+        node,
+        panel_styles,
+        filters,
+        actions,
+        inline_summary,
+    );
 }
 
-/// Emits the compact `Aa`/`\b`/`.*` chips alongside filter and expand/collapse buttons.
+/// Emits the compact `Aa`/`\b`/`.*` chips alongside filter, Expand/Collapse All, and summary.
 fn emit_option_chip_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -118,6 +134,7 @@ fn emit_option_chip_row(
     panel_styles: &SearchPanelStyles,
     filters: &SearchFilterState,
     actions: &SearchPanelActions,
+    inline_summary: Option<&str>,
 ) {
     let chips = option_chips(SearchMatchFlags {
         case_sensitive: context.shell.search_case_sensitive,
@@ -129,6 +146,7 @@ fn emit_option_chip_row(
         Command::ToggleSearchWholeWord,
         Command::ToggleSearchRegex,
     ];
+    let filter_a11y = tr("search-filter-popover-a11y");
     writer.container(
         node.child(5),
         context.styles.shell.frame.fit_row,
@@ -148,45 +166,17 @@ fn emit_option_chip_row(
                 context,
                 node.child(15),
                 panel_styles,
-                SearchOptionChip {
-                    label: "Ign",
-                    active: context.shell.w6.search_view.scope.include_ignored,
-                    wide: true,
-                },
+                SearchOptionChip { label: "Ign", active: context.shell.w6.search_view.scope.include_ignored, wide: true },
                 command_action(context, Command::SearchToggleIncludeIgnored),
             );
-            emit_optional_icon(
-                writer,
-                context,
-                node.child(11),
-                KodeIcon::Sliders,
-                filters.open || filters.has_active_filter(),
-                actions.toggle_filters,
-            );
-            emit_optional_icon(
-                writer,
-                context,
-                node.child(12),
-                KodeIcon::CollapseAll,
-                false,
-                actions.collapse_all,
-            );
-            emit_optional_icon(
-                writer,
-                context,
-                node.child(13),
-                KodeIcon::ExpandAll,
-                false,
-                actions.expand_all,
-            );
-            emit_optional_icon(
-                writer,
-                context,
-                node.child(14),
-                KodeIcon::ListFlat,
-                false,
-                actions.toggle_view_mode,
-            );
+            emit_optional_icon(writer, context, node.child(11), KodeIcon::Sliders, filters.open || filters.has_active_filter(), actions.toggle_filters, &filter_a11y);
+            emit_optional_icon(writer, context, node.child(12), KodeIcon::CollapseAll, false, actions.collapse_all, "Collapse All");
+            emit_optional_icon(writer, context, node.child(13), KodeIcon::ExpandAll, false, actions.expand_all, "Expand All");
+            emit_optional_icon(writer, context, node.child(14), KodeIcon::ListFlat, false, actions.toggle_view_mode, "Toggle Flat View");
+            if let Some(summary) = inline_summary {
+                spacer(writer, context, node.child(16));
+                writer.text_styled(node.child(60), context.styles.text.dim, summary);
+            }
         },
     );
 }
@@ -260,7 +250,7 @@ pub(super) fn emit_replace_rows(
                     writer,
                     context,
                     node.child(48),
-                    &SearchPanelStyles::fallback_from_chrome(context.styles),
+                    &context.styles.search_panel,
                     SearchOptionChip {
                         label: "AB",
                         active: replace.preserve_case,
@@ -376,7 +366,7 @@ fn emit_compact_chip(
     text_button(writer, node, style, chip.label, foreground, action);
 }
 
-/// Emits one optional compact icon control only when a route binding was supplied.
+/// Emits one optional compact icon control with button semantics when a route binding is supplied.
 fn emit_optional_icon(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -384,6 +374,7 @@ fn emit_optional_icon(
     icon: KodeIcon,
     active: bool,
     action: Option<BoundAction>,
+    a11y_label: &str,
 ) {
     let Some(bound) = action else {
         return;
@@ -393,13 +384,14 @@ fn emit_optional_icon(
     } else {
         context.styles.text.muted
     };
-    icon_button(
+    icon_button_a11y(
         writer,
         node,
         context.styles.shell.controls.header_icon_button,
         icon,
         fg,
         bound,
+        (SemanticRole::Button, a11y_label),
     );
 }
 

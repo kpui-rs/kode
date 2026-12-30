@@ -19,6 +19,8 @@ mod tests;
 mod w24_tests;
 #[cfg(test)]
 mod w26_tests;
+#[cfg(test)]
+mod w35_tests;
 
 use std::collections::BTreeMap;
 
@@ -96,8 +98,33 @@ pub(crate) fn emit_with_state(
         state.view_state.modal.scope,
         Some(context.view.active_path.as_str()),
     );
-    let header_overhead =
-        compute_header_overhead_px(state.view_state) + if scope_hint.is_some() { 20.0 } else { 0.0 };
+    let summary = format_metadata(SearchMetadataSummary {
+        state: context.view.search.state,
+        total_hits: if filter.is_empty()
+            && state.view_state.dismissed_hits.is_empty()
+            && state.view_state.dismissed_files.is_empty()
+        {
+            context.view.search.total_hits
+        } else {
+            stats.visible_matches
+        },
+        files_scanned: context.view.search.files_scanned,
+        truncated: context.view.search.truncated,
+        visible_files: stats.visible_files,
+        filtered: !filter.is_empty(),
+    });
+    let wide_toolbar = matches!(
+        context
+            .shell
+            .placement(crate::workbench_app::shell_state::PanelId::Search)
+            .zone
+            .dock_area(),
+        crate::workbench_app::shell_state::DockArea::Bottom
+    );
+    let inline_summary = wide_toolbar.then_some(summary.as_str());
+    let header_overhead = compute_header_overhead_px(state.view_state)
+        + if scope_hint.is_some() { 20.0 } else { 0.0 }
+        + if wide_toolbar { 0.0 } else { 18.0 };
 
     writer.container(node, context.styles.shell.dock.body, |writer| {
         emit_query_row(
@@ -108,7 +135,11 @@ pub(crate) fn emit_with_state(
             &state.view_state.filters,
             &state.view_state.replace,
             &state.actions,
+            inline_summary,
         );
+        if !wide_toolbar {
+            writer.text_styled(node.child(60), context.styles.text.dim, &summary);
+        }
         if context.shell.search_regex
             && let Some(error) = state.view_state.modal.regex_error.as_deref()
         {
@@ -143,22 +174,6 @@ pub(crate) fn emit_with_state(
             stats.visible_files,
             stats.visible_matches,
         );
-        let summary = format_metadata(SearchMetadataSummary {
-            state: context.view.search.state,
-            total_hits: if filter.is_empty()
-                && state.view_state.dismissed_hits.is_empty()
-                && state.view_state.dismissed_files.is_empty()
-            {
-                context.view.search.total_hits
-            } else {
-                stats.visible_matches
-            },
-            files_scanned: context.view.search.files_scanned,
-            truncated: context.view.search.truncated,
-            visible_files: stats.visible_files,
-            filtered: !filter.is_empty(),
-        });
-        writer.text_styled(node.child(60), context.styles.text.dim, &summary);
         let results_style = if (state.view_state.refreshing
             && context.view.search.state == PanelState::Searching)
             || state.view_state.modal.results_stale
@@ -185,7 +200,7 @@ pub(crate) fn emit_with_state(
 
 /// Estimates vertical chrome consumed by visible toolbar, filter, and replace rows.
 fn compute_header_overhead_px(state: &SearchPanelViewState) -> f32 {
-    let mut overhead = 110.0;
+    let mut overhead = 92.0;
     if state.filters.open || state.filters.has_active_filter() {
         overhead += 56.0;
     }
@@ -234,14 +249,20 @@ fn format_metadata(summary: SearchMetadataSummary) -> String {
                     ],
                 )
             } else {
-                tr_args(
-                    "search-status-complete",
+                let mut text = tr_args(
+                    "search-summary-matches-files",
                     &[
-                        ("hits", ArgValue::Int(summary.total_hits as i64)),
-                        ("count", ArgValue::Int(summary.visible_files as i64)),
-                        ("reason", ArgValue::Str(&truncated)),
+                        ("matches", ArgValue::Int(summary.total_hits as i64)),
+                        ("files", ArgValue::Int(summary.visible_files as i64)),
                     ],
-                )
+                );
+                if summary.total_hits == 0 {
+                    text = tr("search-summary-no-matches");
+                }
+                if !truncated.is_empty() {
+                    text.push_str(&truncated);
+                }
+                text
             }
         }
     }
@@ -298,13 +319,15 @@ mod repro_tests {
                 visible_files: 12,
                 filtered: false,
             }),
-            tr_args(
-                "search-status-complete",
-                &[
-                    ("hits", ArgValue::Int(1234)),
-                    ("count", ArgValue::Int(12)),
-                    ("reason", ArgValue::Str(&trunc)),
-                ],
+            format!(
+                "{}{trunc}",
+                tr_args(
+                    "search-summary-matches-files",
+                    &[
+                        ("matches", ArgValue::Int(1234)),
+                        ("files", ArgValue::Int(12)),
+                    ],
+                )
             )
         );
         assert_eq!(

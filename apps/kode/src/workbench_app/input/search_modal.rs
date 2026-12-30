@@ -19,6 +19,7 @@ const VK_ESCAPE: u32 = 0x1B;
 const VK_UP: u32 = 0x26;
 const VK_DOWN: u32 = 0x28;
 const VK_TAB: u32 = 0x09;
+const VK_DELETE: u32 = 0x2E;
 const VK_F3: u32 = 0x72;
 
 /// Handles `Up`/`Down`/`Enter`/`Ctrl+Enter`/`Tab`/`Escape` inside Find/Replace in Files.
@@ -180,7 +181,28 @@ pub(crate) fn step_search_dock_match(state: &mut WorkbenchState, forward: bool) 
     true
 }
 
-/// Dispatches Search dock `F3`/`Shift+F3` stepping, Query `Up`/`Down` history, and aux editing keys.
+/// Dismisses the currently selected visible search hit using the shared Wave 26 SSOT.
+pub(crate) fn dismiss_selected_search_hit(state: &mut WorkbenchState) -> bool {
+    let selected = state.shell.w6.search_view.modal.selected_index;
+    let Some(hit) = visible_modal_hit_at(state, selected) else {
+        return false;
+    };
+    state
+        .shell
+        .w6
+        .search_view
+        .dismiss_hit(&hit.path, hit.line, hit.column);
+    let remaining = visible_modal_hit_count(state);
+    state.shell.w6.search_view.modal.selected_index = if remaining == 0 {
+        0
+    } else {
+        selected.min(remaining - 1)
+    };
+    sync_modal_preview_context(state);
+    true
+}
+
+/// Dispatches Search dock `F3`/`Shift+F3` stepping, `Delete` hit dismiss, history, and aux keys.
 pub(crate) fn handle_search_dock_key(
     state: &mut WorkbenchState,
     virtual_key: u32,
@@ -188,6 +210,13 @@ pub(crate) fn handle_search_dock_key(
 ) -> Option<bool> {
     if virtual_key == VK_F3 {
         return Some(step_search_dock_match(state, modifiers & MOD_SHIFT == 0));
+    }
+    if state.shell.active_input == ActiveInput::Search
+        && virtual_key == VK_DELETE
+        && modifiers & (MOD_CONTROL | MOD_ALT) == 0
+        && (modifiers & MOD_SHIFT != 0 || state.shell.search_query.is_empty())
+    {
+        return Some(dismiss_selected_search_hit(state));
     }
     if state.shell.active_input == ActiveInput::Search && matches!(virtual_key, VK_UP | VK_DOWN) {
         let older = virtual_key == VK_UP;

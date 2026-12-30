@@ -10,7 +10,7 @@ use kode_core::search::{SearchHit, SearchViewMode};
 use kode_core::search_groups::{
     GlobFilter, SearchGroupSummary, filter_hits_by_glob, group_search_hits, summarize_search_groups,
 };
-use kpui::prelude::{NodeKey, SlotWriter, TextHighlight, TextHighlightKind};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter, TextHighlight, TextHighlightKind};
 
 pub(crate) use super::snippet::{SnippetBudgetLayout, compute_snippet_max_chars, format_hit_snippet};
 use super::super::super::common::{RenderContext, spacer};
@@ -154,6 +154,36 @@ pub(crate) fn format_line_number(line: u64) -> String {
     format!("{line:>4}")
 }
 
+/// Formats a crisp match count label for file group headers (e.g., `1 match`, `3 matches`).
+#[must_use]
+pub(crate) fn format_group_match_count(hit_count: usize) -> String {
+    if hit_count == 1 {
+        "1 match".to_owned()
+    } else {
+        format!("{hit_count} matches")
+    }
+}
+
+/// Computes responsive `(basename_max_chars, parent_max_chars)` budgets for a file group header.
+#[must_use]
+pub(crate) fn compute_header_path_budgets(dock_width_px: f32, ui_font_size: u8) -> (usize, usize) {
+    let width = if dock_width_px.is_finite() {
+        dock_width_px.max(0.0)
+    } else {
+        0.0
+    };
+    let font_px = f32::from(
+        crate::workbench_app::chrome::tokens::ui_scale_metrics(ui_font_size).ui_font_px,
+    );
+    let char_w = (font_px * 0.56).max(6.0);
+    // Reserve chevron, file icon, count badge, dismiss button, and horizontal paddings.
+    let available = (width - 148.0).max(0.0);
+    let total = ((available / char_w).floor() as usize).clamp(18, 120);
+    let basename_max = (total / 2).clamp(16, 48);
+    let parent_max = total.saturating_sub(basename_max).clamp(8, 72);
+    (basename_max, parent_max)
+}
+
 /// Emits the viewport-bounded grouped collapsible search tree with match highlights.
 #[allow(
     clippy::too_many_arguments,
@@ -263,6 +293,17 @@ fn emit_file_header(
     if let Some(toggle_route) = actions.toggle_file_route {
         writer.on_click(toggle_route.bind(context.intern(path)));
     }
+    let header_a11y = format!(
+        "{} ({})",
+        normalize_search_path(path),
+        format_group_match_count(hit_count)
+    );
+    writer.a11y(SemanticRole::TreeItem, &header_a11y);
+    writer.a11y_expand_state(if collapsed {
+        kpui::prelude::SemanticExpandState::Collapsed
+    } else {
+        kpui::prelude::SemanticExpandState::Expanded
+    });
     writer.icon_source(row_node.child(1), chevron.source(), context.styles.text.muted);
     let (file_icon_src, file_icon_style) = crate::icons::theme::resolve_entry_icon(
         context.shell.settings.v5.icon_theme.as_str(),
@@ -271,19 +312,25 @@ fn emit_file_header(
         crate::icons::file_icons::EntryKind::File,
     );
     writer.icon_source(row_node.child(2), file_icon_src, file_icon_style);
-    let shown_name = truncate_chars(basename, 16);
+    let (basename_max, parent_max) = compute_header_path_budgets(
+        search_dock_width_px(context),
+        context.shell.settings.v5.ui_font_size,
+    );
+    let shown_name = truncate_chars(basename, basename_max);
     writer.text_styled(row_node.child(3), context.styles.text.body, &shown_name);
     if !parent_dir.is_empty() {
-        let parent_budget = 22_usize.saturating_sub(shown_name.chars().count()).min(12);
+        let unused_name = basename_max.saturating_sub(shown_name.chars().count());
+        let parent_budget = parent_max.saturating_add(unused_name);
         if parent_budget >= 4 {
             let dimmed = truncate_left_chars(parent_dir, parent_budget);
             writer.text_styled(row_node.child(4), context.styles.text.dim, &dimmed);
         }
     }
     spacer(writer, context, row_node.child(5));
-    let badge = hit_count.to_string();
+    let badge = format_group_match_count(hit_count);
     writer.begin_container(row_node.child(6), panel_styles.count_badge);
-    writer.text_styled(row_node.child(7), context.styles.text.white, &badge);
+    // Use theme-adaptive body ink so the badge stays high-contrast on both Dark and Light palettes.
+    writer.text_styled(row_node.child(7), context.styles.text.body, &badge);
     writer.end();
     if let Some(dismiss_file) = actions.dismiss_file_route {
         writer.begin_container(
@@ -291,6 +338,7 @@ fn emit_file_header(
             context.styles.shell.controls.header_icon_button,
         );
         writer.on_click(dismiss_file.bind(context.intern(path)));
+        writer.a11y(SemanticRole::Button, "Exclude file");
         writer.icon_source(row_node.child(9), KodeIcon::Close.source(), context.styles.text.dim);
         writer.end();
     }
@@ -347,7 +395,7 @@ fn emit_hit_row(
         let line_label = format_line_number(hit.line);
         writer.text_styled(row_node.child(2), panel_styles.line_number_col, &line_label);
     }
-    writer.text_styled(row_node.child(3), context.styles.text.muted, &snippet);
+    writer.text_styled(row_node.child(3), context.styles.text.body, &snippet);
     if let Some((start, end)) = highlight_range
         && let Ok(hl) = TextHighlight::new_checked(
             start,
@@ -366,7 +414,7 @@ fn emit_hit_row(
             context.styles.shell.controls.header_icon_button,
         );
         writer.on_click(replace_route.bind(loc_id));
-        writer.a11y(kpui::prelude::SemanticRole::Button, &replace_a11y);
+        writer.a11y(SemanticRole::Button, &replace_a11y);
         writer.icon_source(
             row_node.child(6),
             KodeIcon::Refresh.source(),
@@ -380,6 +428,7 @@ fn emit_hit_row(
             context.styles.shell.controls.header_icon_button,
         );
         writer.on_click(dismiss_route.bind(loc_id));
+        writer.a11y(SemanticRole::Button, "Exclude match");
         writer.icon_source(row_node.child(8), KodeIcon::Close.source(), context.styles.text.dim);
         writer.end();
     }

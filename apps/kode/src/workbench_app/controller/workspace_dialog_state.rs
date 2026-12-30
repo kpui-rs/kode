@@ -257,6 +257,41 @@ impl KodeWorkbench {
         }
     }
 
+    /// Selects the matched text span at 1-based byte `(line, col)` when jumping from a search hit.
+    pub(crate) fn select_search_hit_span_if_present(&mut self, rel_path: &str, line: u64, col: u64) {
+        use crate::search_panel::view_state::normalize_search_path;
+        let norm = normalize_search_path(rel_path);
+        let span_len = self.search.hits().iter().find(|h| {
+            normalize_search_path(&h.path) == norm
+                && h.line == line
+                && h.column == col
+                && !h.matched_text.is_empty()
+        }).map(|h| h.matched_text.len() as u64);
+        let Some(span_len) = span_len else { return; };
+        let bounds = self.active_tab().map(|tab| {
+            let buf = tab.buffer();
+            let line_zero = line.saturating_sub(1).min(buf.line_count().saturating_sub(1));
+            let line_start = buf.line_to_offset(line_zero).map_or(0, |off| off.0);
+            let start = line_start.saturating_add(col.saturating_sub(1)).min(buf.len());
+            let end = start.saturating_add(span_len).min(buf.len());
+            (start, end)
+        });
+        if let Some((start, end)) = bounds && end > start {
+            self.place_cursor_at_byte(start, false);
+            self.place_cursor_at_byte(end, true);
+            if let Some(view_id) = self.registry.active_view() {
+                let target_display = self.display_row_for_line(self.cursor_line.saturating_sub(1));
+                let visible = self.visible_lines.max(1);
+                let max_scroll = self.active_display_row_count().saturating_sub(visible);
+                let centered = target_display.saturating_sub(visible / 2).min(max_scroll);
+                if let Some(state) = self.view_states.get_mut(&view_id) {
+                    state.scroll_line = centered;
+                    state.scroll_sub_line_px = 0.0;
+                }
+            }
+        }
+    }
+
     /// Opens the active document in the Secondary split pane using an independent `ViewId`.
     pub(crate) fn open_active_in_secondary_split(&mut self) -> Result<(), String> {
         let Some(source_view) = self.registry.active_view() else {

@@ -211,10 +211,11 @@ pub(crate) fn fitted_row_label(
     fit_chain_label(&row.label, budget, |text| measure_explorer_label_px(text, font_px))
 }
 
-/// Returns the full uncollapsed tooltip string for compacted `...` chains or truncated rows.
+/// Returns the full uncompacted tooltip string for compacted chains or truncated rows.
 ///
-/// Pure width-driven helper shared by hover hit-testing and floating tooltip rendering so the
-/// two never disagree about whether a row needs a tooltip or what text to display.
+/// Compacted directory chains always expose the full uncompacted workspace-relative path
+/// (e.g. `src/main/java/ja/agent/observability`) so hovering reveals hidden middle packages.
+/// Plain truncated filenames expose their full untruncated filename.
 #[must_use]
 pub(crate) fn explorer_row_tooltip_for_width(
     dock_width_px: f32,
@@ -223,12 +224,21 @@ pub(crate) fn explorer_row_tooltip_for_width(
     if row.depth == 0 {
         return None;
     }
+    let is_compacted = row.label.contains('/');
+    if is_compacted {
+        let normalized = row.path.replace('\\', "/");
+        let full = if normalized.is_empty() {
+            row.label.replace('\\', "/")
+        } else {
+            normalized
+        };
+        return (!full.is_empty()).then_some(full);
+    }
     let budget = row_label_budget_for_width(dock_width_px, row);
     let font_px = font_scale().base().0;
     let (display, full) =
         fit_chain_label(&row.label, budget, |text| measure_explorer_label_px(text, font_px));
-    let is_compacted = row.label.contains('/');
-    (is_compacted || display != full).then_some(full)
+    (display != full).then_some(full)
 }
 
 /// Reserves indent, chevron, icon, status badge, scrollbar, and paddings before the label budget.

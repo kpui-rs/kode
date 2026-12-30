@@ -216,7 +216,7 @@ fn register_count_badge(
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(colors.active_row))
-                    .with_foreground(ColorVal::literal(colors.text_muted))
+                    .with_foreground(ColorVal::literal(colors.text_body))
                     .with_corner_radii(Corners::all(rad.lg()))
                     .with_font_size(BADGE_FONT),
             ),
