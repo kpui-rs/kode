@@ -256,6 +256,15 @@ impl GitPanel {
         }
     }
 
+    /// Updates the displayed branch label immediately after a verified checkout and bumps `git_gen`.
+    pub(crate) fn set_active_branch_label(&mut self, label: &str) {
+        let trimmed = label.trim();
+        if !trimmed.is_empty() && self.branch != trimmed {
+            self.branch = trimmed.to_owned();
+            self.git_gen = self.git_gen.saturating_add(1);
+        }
+    }
+
     /// Installs a background verified-commit job result channel.
     pub(crate) fn install_commit_job(&mut self, rx: Receiver<CommitJobOutcome>) {
         self.pending_commit = Some(rx);

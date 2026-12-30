@@ -274,6 +274,9 @@ fn submit_checkout_tag(state: &mut WorkbenchState, root: &Path, input: &str) {
             state.shell.w6.branch_menu_ref = None;
             state.shell.branch_filter.clear();
             state.shell.close_popup();
+            if let Ok(mut controller) = state.controller.try_borrow_mut() {
+                controller.sync_branch_label_from_head();
+            }
             refresh_active_repo_views(state);
             state.shell.notice = Some(tr_args(
                 "git-branch-switched",

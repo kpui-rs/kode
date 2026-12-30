@@ -203,9 +203,21 @@ impl KodeWorkbench {
             .complete_branch_list_refresh_if_idle(updating, count)
     }
 
-    /// Notes that a branch operation is about to move HEAD to a known target branch label.
+    /// Notes that a branch operation moved HEAD to a known branch label and updates topbar state immediately.
     pub(crate) fn note_branch_transition(&mut self, label: &str) {
         self.git_log.note_branch_transition(label);
+        self.git.set_active_branch_label(label);
+        let _ = self.sync_active_repo_multi_cache();
+    }
+
+    /// Reads `.git/HEAD` without spawning a subprocess so the topbar branch chip refreshes immediately.
+    pub(crate) fn sync_branch_label_from_head(&mut self) {
+        let Some(repo) = self.git.repo() else {
+            return;
+        };
+        let label = kode_git::read_head_branch_fast(repo.git_dir())
+            .unwrap_or_else(|| "detached".to_owned());
+        self.note_branch_transition(&label);
     }
 
     /// Describes in-flight branch operations for close-negotiation reporting.
