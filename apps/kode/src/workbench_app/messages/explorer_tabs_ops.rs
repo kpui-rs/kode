@@ -114,10 +114,8 @@ fn try_reduce_search_ops(
             dismiss_search_file(state, path_id);
             Ok(None)
         }
-        WorkbenchMsg::SearchReplaceCurrent(loc_id) => {
-            replace_single_search_hit(state, loc_id)?;
-            Ok(None)
-        }
+        WorkbenchMsg::SearchReplaceCurrent(loc_id) => { replace_single_search_hit(state, loc_id)?; Ok(None) }
+        WorkbenchMsg::SearchReplaceFile(path_id) => { replace_search_file(state, path_id)?; Ok(None) }
         WorkbenchMsg::SearchReplaceAll => {
             prepare_global_replace(state)?;
             Ok(None)
@@ -321,6 +319,24 @@ fn dismiss_search_file(state: &mut WorkbenchState, path_id: u64) {
     {
         state.shell.w6.search_view.dismiss_file(&path);
     }
+}
+
+/// Replaces all non-dismissed matches in one file atomically and updates visible hits.
+fn replace_search_file(state: &mut WorkbenchState, path_id: u64) -> Result<(), String> {
+    let Some(path) = state.paths.try_borrow().ok().and_then(|p| p.get(path_id).map(str::to_owned)) else { return Ok(()); };
+    let sv = &state.shell.w6.search_view;
+    if sv.is_file_dismissed(&path) || (state.shell.search_regex && sv.modal.regex_error.is_some()) { return Ok(()); }
+    let (template, dismissed) = (active_replacement_template(state), sv.dismissed_hits.clone());
+    let (report, actions, replaced) = {
+        let mut c = super::reduce::controller_mut(state)?;
+        let out = c.replace_file_hits_with_template(&path, &dismissed, &template)?;
+        let _ = c.refresh_workspace(); c.invalidate_quick_open_index(); out
+    };
+    for (p, l, col) in replaced { state.shell.w6.search_view.dismiss_hit(&p, l, col); }
+    let sev = if !report.failed.is_empty() { ToastSeverity::Error } else if !report.skipped.is_empty() { ToastSeverity::Warning } else { ToastSeverity::Success };
+    let msg = tr_args("search-summary-clean", &[("files", ArgValue::Int(report.replaced_files as i64)), ("hits", ArgValue::Int(report.replaced_matches as i64))]);
+    state.shell.w6.search_view.record_reload_actions(actions); state.shell.w6.search_view.replace.record_report(report);
+    set_typed_notice(state, sev, msg, "Search"); Ok(())
 }
 
 /// Replaces one individual search hit with CAS validation or undo-safe open-buffer mutation.

@@ -95,6 +95,7 @@ pub(super) fn static_message_mask(
         | M::SearchExpandAll
         | M::SearchToggleViewMode
         | M::SearchReplaceCurrent(_)
+        | M::SearchReplaceFile(_)
         | M::SearchDismissHit(_)
         | M::SearchDismissFile(_) => after.visible_dock_for(PanelId::Search),
         M::FocusSearch => after

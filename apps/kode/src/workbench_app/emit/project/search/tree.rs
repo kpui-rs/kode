@@ -184,6 +184,13 @@ pub(crate) fn compute_header_path_budgets(dock_width_px: f32, ui_font_size: u8) 
     (basename_max, parent_max)
 }
 
+/// Controls visibility and interactivity of per-file replace controls on group headers.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct FileHeaderReplaceMode {
+    pub(super) expanded: bool,
+    pub(super) allowed: bool,
+}
+
 /// Emits the viewport-bounded grouped collapsible search tree with match highlights.
 #[allow(
     clippy::too_many_arguments,
@@ -198,6 +205,7 @@ pub(super) fn emit_grouped_rows(
     snippets: &BTreeMap<(String, u64, u64), SearchHitSnippet>,
     actions: &SearchPanelActions,
     view_mode: SearchViewMode,
+    replace_mode: FileHeaderReplaceMode,
     header_overhead_px: f32,
 ) {
     let display_rows: Vec<&GroupedSearchRow<'_>> = match view_mode {
@@ -246,6 +254,7 @@ pub(super) fn emit_grouped_rows(
                 *hit_count,
                 *collapsed,
                 actions,
+                replace_mode,
             ),
             GroupedSearchRow::Hit { hit, key } => emit_hit_row(
                 writer,
@@ -283,6 +292,7 @@ fn emit_file_header(
     hit_count: usize,
     collapsed: bool,
     actions: &SearchPanelActions,
+    replace_mode: FileHeaderReplaceMode,
 ) {
     let chevron = if collapsed {
         KodeIcon::ChevronRight
@@ -332,6 +342,14 @@ fn emit_file_header(
     // Use theme-adaptive body ink so the badge stays high-contrast on both Dark and Light palettes.
     writer.text_styled(row_node.child(7), context.styles.text.body, &badge);
     writer.end();
+    if replace_mode.expanded && let Some(replace_file) = actions.replace_file_route {
+        let (a11y_label, enabled) = (super::replace_in_file_a11y(), replace_mode.allowed && hit_count > 0);
+        writer.begin_container(row_node.child(10), context.styles.shell.controls.header_icon_button);
+        if enabled { writer.on_click(replace_file.bind(context.intern(path))); }
+        writer.a11y(SemanticRole::Button, &a11y_label);
+        writer.icon_source(row_node.child(11), KodeIcon::Refresh.source(), if enabled { context.styles.text.accent } else { context.styles.text.dim });
+        writer.end();
+    }
     if let Some(dismiss_file) = actions.dismiss_file_route {
         writer.begin_container(
             row_node.child(8),
@@ -391,7 +409,6 @@ fn emit_hit_row(
         let prefix = format!("{}:{} ", truncate_left_chars(&hit.path, 16), hit.line);
         writer.text_styled(row_node.child(1), context.styles.text.dim, &prefix);
     } else {
-        writer.text_static(row_node.child(1), context.styles.text.dim, "  ");
         let line_label = format_line_number(hit.line);
         writer.text_styled(row_node.child(2), panel_styles.line_number_col, &line_label);
     }

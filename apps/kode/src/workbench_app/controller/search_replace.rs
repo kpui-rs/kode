@@ -222,6 +222,9 @@ where
     }
 }
 
+#[path = "search_replace_file.rs"]
+mod search_replace_file;
+
 impl KodeWorkbench {
     /// Captures preview-time `(workspace_gen, file_id, content_hash)` snapshots for target files.
     pub(crate) fn capture_global_replace_snapshots(

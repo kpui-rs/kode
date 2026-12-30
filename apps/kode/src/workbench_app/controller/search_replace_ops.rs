@@ -150,7 +150,7 @@ impl KodeWorkbench {
     }
 
     /// Matches an open `Untitled` document by display label or case-insensitive `untitled-<id>`.
-    fn find_untitled_doc_for_hit(&self, path: &str) -> Option<kode_core::services::DocumentId> {
+    pub(in crate::workbench_app::controller) fn find_untitled_doc_for_hit(&self, path: &str) -> Option<kode_core::services::DocumentId> {
         let lower = path.to_ascii_lowercase();
         let parsed_id = lower.strip_prefix("untitled-").and_then(|s| s.parse::<u64>().ok());
         self.registry
@@ -197,7 +197,7 @@ impl KodeWorkbench {
     }
 
     /// Applies descending byte-span edits with per-span resolved text as one undo step.
-    fn apply_untitled_span_tx(
+    pub(in crate::workbench_app::controller) fn apply_untitled_span_tx(
         &mut self,
         doc_id: kode_core::services::DocumentId,
         spans: &[(usize, usize, String)],

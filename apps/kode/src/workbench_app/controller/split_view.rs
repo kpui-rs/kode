@@ -344,7 +344,7 @@ impl KodeWorkbench {
     }
 
     /// Clamps every view referencing `doc_id` to valid UTF-8 boundaries after bulk edits.
-    fn clamp_doc_views_utf8(&mut self, doc_id: kode_core::services::DocumentId) {
+    pub(in crate::workbench_app::controller) fn clamp_doc_views_utf8(&mut self, doc_id: kode_core::services::DocumentId) {
         let Some(doc) = self.registry.document(doc_id) else {
             return;
         };
