@@ -4,8 +4,9 @@
 //! Store lifecycle, TTL, hover-pause, cap, and layout unit tests for Toast notifications.
 
 use super::layout::{
-    DRAWER_ROW_H_PX, TOAST_CLOSE_PX, TOAST_ICON_PX, TOAST_MIN_WIDTH_PX, TOAST_PAD_X_PX,
-    TOAST_ROW_GAP_PX, ToastAnchor, notification_drawer_layout, toast_stack_layout,
+    DRAWER_ROW_H_PX, TOAST_BOTTOM_INSET_PX, TOAST_CLOSE_PX, TOAST_ICON_PX, TOAST_MARGIN_PX,
+    TOAST_MIN_WIDTH_PX, TOAST_PAD_X_PX, TOAST_RIGHT_INSET_PX, TOAST_ROW_GAP_PX,
+    notification_drawer_layout, toast_stack_layout,
 };
 use crate::workbench_app::chrome::tokens::{
     NOTIFICATION_DRAWER_WIDTH_PX as DRAWER_WIDTH_PX, STATUS_HEIGHT, STRIPE_W, TOAST_WIDTH_PX,
@@ -152,26 +153,15 @@ fn toast_stack_origin_stays_bottom_right_and_clamps_narrow_viewport() {
         );
     }
     let (visible, overflow) = store.visible_toasts();
-    let wide = toast_stack_layout(
-        1280.0,
-        720.0,
-        &visible,
-        overflow > 0,
-        ToastAnchor::BottomRight,
-    );
-    assert!(wide.x > 800.0 && wide.x + wide.width <= 1280.0);
+    let wide = toast_stack_layout(1280.0, 720.0, &visible, overflow > 0);
+    assert!(wide.x > 800.0);
+    assert!((wide.x + wide.width - (1280.0 - TOAST_RIGHT_INSET_PX)).abs() < 0.01);
+    assert!((wide.y + wide.height - (720.0 - TOAST_BOTTOM_INSET_PX)).abs() < 0.01);
     assert!(wide.y > 300.0);
     assert!((wide.width - TOAST_WIDTH_PX).abs() < 0.01);
-    let narrow = toast_stack_layout(
-        420.0,
-        700.0,
-        &visible,
-        overflow > 0,
-        ToastAnchor::BottomRight,
-    );
-    assert!(narrow.x >= 12.0);
-    assert!(narrow.x + narrow.width <= 420.0);
-    assert!(narrow.width <= 396.01);
+    let narrow = toast_stack_layout(420.0, 700.0, &visible, overflow > 0);
+    assert!(narrow.x >= TOAST_MARGIN_PX);
+    assert!(narrow.x + narrow.width <= 420.0 - TOAST_RIGHT_INSET_PX + 0.01);
     assert!(narrow.width >= TOAST_MIN_WIDTH_PX);
 }
 
@@ -180,16 +170,10 @@ fn settings_modal_keeps_toasts_bottom_right_clear_of_close_button() {
     let mut store = NotificationStore::new();
     let _ = store.push(request(ToastSeverity::Error, "Err", "boom", Vec::new()), 10);
     let (visible, overflow) = store.visible_toasts();
-    let toast = toast_stack_layout(
-        1280.0,
-        820.0,
-        &visible,
-        overflow > 0,
-        ToastAnchor::BottomRight,
-    );
-    assert!(toast.x > 800.0 && toast.x + toast.width <= 1280.0);
+    let toast = toast_stack_layout(1280.0, 820.0, &visible, overflow > 0);
+    assert!(toast.x > 800.0 && toast.x + toast.width <= 1280.0 - TOAST_RIGHT_INSET_PX + 0.01);
     assert!(toast.y > TOP_BAR + 8.0);
-    assert!(toast.y + toast.height <= 820.0 - STATUS_HEIGHT - 10.0 + 0.01);
+    assert!(toast.y + toast.height <= 820.0 - STATUS_HEIGHT - TOAST_MARGIN_PX + 0.01);
 
     // Settings modal is max 960x640 centered inside 1280x820 -> top-right close X sits in this box.
     let modal_right = (1280.0 + 960.0) * 0.5;
@@ -209,19 +193,32 @@ fn settings_modal_keeps_toasts_bottom_right_clear_of_close_button() {
 }
 
 #[test]
-fn bottom_drawer_places_toast_stack_above_terminal_toolbar() {
+fn multi_toast_stack_grows_upward_from_fixed_bottom_right_anchor() {
     let mut store = NotificationStore::new();
-    let _ = store.push(request(ToastSeverity::Info, "Info", "body", Vec::new()), 10);
-    let (visible, overflow) = store.visible_toasts();
-    let layout = toast_stack_layout(
-        1280.0,
-        820.0,
-        &visible,
-        overflow > 0,
-        ToastAnchor::AboveDrawer(240.0),
-    );
-    let drawer_top = 820.0 - STATUS_HEIGHT - 240.0;
-    assert!(layout.y + layout.height <= drawer_top);
+    let _ = store.push(request(ToastSeverity::Info, "One", "short", Vec::new()), 10);
+    let (one, ov1) = store.visible_toasts();
+    let layout_one = toast_stack_layout(1280.0, 820.0, &one, ov1 > 0);
+    for idx in 2..=4 {
+        let _ = store.push(
+            request(
+                ToastSeverity::Info,
+                &format!("Card {idx}"),
+                "Body message",
+                Vec::new(),
+            ),
+            10 + idx,
+        );
+    }
+    let (four, ov4) = store.visible_toasts();
+    let layout_four = toast_stack_layout(1280.0, 820.0, &four, ov4 > 0);
+    let expected_bottom = 820.0 - STATUS_HEIGHT - 12.0;
+    let expected_right = 1280.0 - STRIPE_W - 12.0;
+    assert!((layout_one.y + layout_one.height - expected_bottom).abs() < 0.01);
+    assert!((layout_four.y + layout_four.height - expected_bottom).abs() < 0.01);
+    assert!((layout_one.x + layout_one.width - expected_right).abs() < 0.01);
+    assert!((layout_four.x + layout_four.width - expected_right).abs() < 0.01);
+    assert!(layout_four.y < layout_one.y);
+    assert!(layout_four.height > layout_one.height);
 }
 
 #[test]
