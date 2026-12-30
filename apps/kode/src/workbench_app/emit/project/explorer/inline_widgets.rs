@@ -153,7 +153,7 @@ fn truncate_speed_search_query(query: &str, max_chars: usize) -> String {
     out
 }
 
-/// Emits the lightweight IDEA-style Speed Search floating pill clipped to the Explorer width.
+/// Emits the lightweight Speed Search floating pill clipped to the Explorer width.
 pub(super) fn emit_speed_search_badge(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

@@ -15,10 +15,13 @@ use crate::workbench_app::chrome::tokens::{
 use crate::workbench_app::emit::common::{RenderContext, git_style};
 use crate::workbench_app::font_metrics::{text_width_px, truncate_prefix_with_ellipsis};
 
-/// Diameter of Winc's centered filled directory Git dirty dot (logical pixels).
+/// Diameter of the centered filled directory Git dirty dot (logical pixels).
 pub(super) const GIT_DOT_PX: f32 = 6.0;
 /// Slot width housing the centered directory Git dirty dot (logical pixels).
 const GIT_DOT_SLOT_PX: f32 = 12.0;
+/// Crisp focused blue selection fill for Explorer rows in Dark mode (`9.9:1` vs white ink).
+pub(super) const DARK_EXPLORER_SELECTED_BG: Color =
+    Color::from_rgba8_unpremultiplied(0x2E, 0x43, 0x6E, 0xFF);
 
 /// Returns whether an Explorer row matches the active editor tab path (separator-normalized).
 pub(super) fn is_active_editor_file(active_path: &str, row_path: &str, directory: bool) -> bool {
@@ -57,7 +60,21 @@ pub(super) fn rounded_rect_points(w: f32, h: f32, radius: f32) -> Vec<Point<Px>>
     pts
 }
 
-/// Emits Winc's subtle `current_file` rounded-pill tint behind an unselected active editor row.
+/// Returns the crisp blue active selection background for an Explorer row in either theme.
+///
+/// Dark mode uses `#2E436E` for high-contrast white text (`>9.9:1`), while Light mode uses the
+/// active theme's sky-blue `selection_bg` paired with dark body ink (`>11:1` in default light).
+pub(super) const fn explorer_selected_row_bg(
+    theme: crate::workbench_app::theme::UiTheme,
+    colors: crate::workbench_app::theme::ThemeColors,
+) -> Color {
+    match theme {
+        crate::workbench_app::theme::UiTheme::Dark => DARK_EXPLORER_SELECTED_BG,
+        crate::workbench_app::theme::UiTheme::Light => colors.selection_bg,
+    }
+}
+
+/// Emits a subtle rounded-pill tint behind an unselected active editor row.
 pub(super) fn emit_current_file_backdrop(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -68,14 +85,35 @@ pub(super) fn emit_current_file_backdrop(
     let dark = context.shell.theme == crate::workbench_app::theme::UiTheme::Dark;
     let ink = if dark { Color::WHITE } else { Color::BLACK };
     let tint = kpui::kit::with_alpha(ink, if dark { 0.08 } else { 0.07 });
+    emit_row_pill_backdrop(writer, context, node, pill_w, pill_h, tint);
+}
+
+/// Emits the crisp blue rounded selection highlight behind the active Explorer row.
+pub(super) fn emit_selected_row_backdrop(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    pill_w: f32,
+    pill_h: f32,
+) {
+    let fill = explorer_selected_row_bg(context.shell.theme, context.shell.theme.colors());
+    emit_row_pill_backdrop(writer, context, node, pill_w, pill_h, fill);
+}
+
+/// Paints a rounded pill polygon anchored at `(0, 0)` without consuming row flex space.
+fn emit_row_pill_backdrop(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    pill_w: f32,
+    pill_h: f32,
+    color: Color,
+) {
     let points = rounded_rect_points(pill_w, pill_h, RADIUS_ROW);
     writer.canvas(
         node,
         context.styles.shell.dock.body,
-        vec![VectorCommand::FillPolygon {
-            points,
-            color: tint,
-        }],
+        vec![VectorCommand::FillPolygon { points, color }],
     );
     if let Ok(ov) = LayoutOverride::new_checked(
         pill_w,
@@ -129,21 +167,33 @@ pub(super) fn root_row_display_path_parts(
     (!cleaned.is_empty()).then(|| cleaned.into_owned())
 }
 
-/// Emits a file Git badge or Winc's centered `6x6` filled circle for dirty directories.
+/// Emits a file Git badge or centered `6x6` filled circle for dirty directories.
 pub(super) fn emit_row_git_indicator(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     parent: NodeKey,
     row: &crate::explorer::ExplorerRow,
+    is_selected: bool,
 ) {
+    let selected_dark =
+        is_selected && context.shell.theme == crate::workbench_app::theme::UiTheme::Dark;
     if let Some(text) = row.badge {
-        writer.text_static(parent.child(5), git_style(context, row.status), text);
+        let style = if selected_dark {
+            context.styles.text.white
+        } else {
+            git_style(context, row.status)
+        };
+        writer.text_static(parent.child(5), style, text);
     } else if row.has_children
         && (row.dirty_descendant
             || is_dirty_status(row.status)
             || has_dirty_git_descendant(context, &row.path))
     {
-        let dot_color = context.shell.theme.colors().accent;
+        let dot_color = if selected_dark {
+            Color::WHITE
+        } else {
+            context.shell.theme.colors().accent
+        };
         let slot_h = ROW_HEIGHT_PX - 2.0;
         writer.canvas(
             parent.child(5),

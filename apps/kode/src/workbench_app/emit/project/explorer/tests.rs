@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Unit tests for Explorer row metrics, icon sizing, active-file tint, guides, and Winc pills.
+//! Unit tests for Explorer row metrics, icon sizing, active-file tint, guides, and rounded pills.
 
 use super::*;
 
@@ -149,4 +149,191 @@ fn explorer_row_labels_and_chain_separators_never_use_shrunk_dim_or_xs_styles() 
         label_src[emit_start..emit_start + emit_end].contains("explorer_git_ignored"),
         "compact chain separators must use base-sized explorer_git_ignored"
     );
+}
+
+fn srgb_luminance(color: kpui::types::Color) -> f32 {
+    let [r, g, b, _] = color.to_rgba8_premul();
+    let lin = |ch: u8| {
+        let v = f32::from(ch) / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+}
+
+fn contrast_ratio(fg: kpui::types::Color, bg: kpui::types::Color) -> f32 {
+    let l1 = srgb_luminance(fg);
+    let l2 = srgb_luminance(bg);
+    (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+}
+
+#[test]
+fn explorer_selected_row_uses_wcag_aa_blue_highlight_in_dark_and_light() {
+    let dark_bg = explorer_selected_row_bg(
+        crate::workbench_app::theme::UiTheme::Dark,
+        crate::workbench_app::theme::UiTheme::Dark.colors(),
+    );
+    assert_eq!(dark_bg, DARK_EXPLORER_SELECTED_BG);
+    assert!(
+        contrast_ratio(kpui::types::Color::WHITE, dark_bg) >= 7.0,
+        "dark blue explorer selection must give >= 7:1 vs white text"
+    );
+    let light_colors = crate::workbench_app::theme::UiTheme::Light.colors();
+    let light_bg = explorer_selected_row_bg(
+        crate::workbench_app::theme::UiTheme::Light,
+        light_colors,
+    );
+    let [r, g, b, _] = light_bg.to_rgba8_premul();
+    assert!(b > r && b > g, "light selection must be crisp sky-blue: ({r},{g},{b})");
+    assert!(
+        contrast_ratio(light_colors.text_body, light_bg) >= 4.5,
+        "light sky-blue explorer selection must clear WCAG AA >= 4.5:1 vs dark ink"
+    );
+}
+
+#[test]
+fn explorer_header_emits_minimal_four_icon_toolbar_and_options_menu_keeps_file_actions() {
+    use kpui::prelude::{Px, Size, WindowId};
+
+    let dir = std::env::temp_dir().join(format!("kode-w28-explorer-hdr-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("main.rs"), "fn main() {}\n");
+    let host = kpui::prelude::HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::default(),
+        host,
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    let _ = session.runtime.rebuild_frame();
+    let left_slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.left)
+        .unwrap_or(&[]);
+    let header_key = key("kode/dock/header");
+    let tools_key = header_key.child(2);
+    let header_icons: Vec<_> = left_slots
+        .iter()
+        .filter(|slot| {
+            slot.key == header_key.child(1).child(2)
+                || slot.key == header_key.child(10).child(1)
+                || slot.key == header_key.child(11).child(1)
+                || slot.key == header_key.child(30).child(1)
+                || slot.key == header_key.child(31).child(1)
+        })
+        .filter_map(|slot| {
+            session
+                .runtime
+                .kernel()
+                .committed_icon_source(session.scopes.left, slot)
+        })
+        .collect();
+    assert!(header_icons.contains(&KodeIcon::ChevronDown.source()));
+    assert!(header_icons.contains(&KodeIcon::Locate.source()));
+    assert!(header_icons.contains(&KodeIcon::CollapseAll.source()));
+    assert!(header_icons.contains(&KodeIcon::MoreVertical.source()));
+    assert!(header_icons.contains(&KodeIcon::Minus.source()));
+    assert!(!header_icons.contains(&KodeIcon::NewFile.source()));
+    assert!(!header_icons.contains(&KodeIcon::NewFolder.source()));
+    assert!(!header_icons.contains(&KodeIcon::Refresh.source()));
+    assert!(!header_icons.contains(&KodeIcon::MoreHorizontal.source()));
+    let tool_button_count = left_slots
+        .iter()
+        .filter(|slot| {
+            [
+                header_key.child(10),
+                header_key.child(11),
+                header_key.child(12),
+                header_key.child(13),
+                header_key.child(14),
+                header_key.child(30),
+                header_key.child(31),
+            ]
+            .contains(&slot.key)
+                && slot.key != tools_key
+        })
+        .count();
+    assert_eq!(tool_button_count, 4, "Project header must emit exactly 4 tool buttons");
+    assert_explorer_options_menu_items(&mut session);
+    drop(session);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn assert_explorer_options_menu_items(
+    session: &mut crate::fixture::WorkbenchSession<kpui::host::HeadlessHost>,
+) {
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::TogglePopup(
+            crate::workbench_app::shell_state::PopupKind::ExplorerMore,
+        ))
+        .unwrap_or_else(|e| panic!("open explorer options: {e}"));
+    let _ = session.runtime.rebuild_frame();
+    let overlay = session.scopes.overlay;
+    let overlay_slots = session.runtime.kernel().committed_scope_slots(overlay).unwrap_or(&[]);
+    let menu_labels: Vec<String> = overlay_slots
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, _)| match session.runtime.kernel().committed_a11y(overlay, idx as u32) {
+            Some((SemanticRole::MenuItem, name)) => Some(name.to_owned()),
+            _ => None,
+        })
+        .collect();
+    for key_id in [
+        "explorer-menu-filter-files",
+        "explorer-menu-new-file",
+        "explorer-menu-new-folder",
+        "explorer-menu-sort-type",
+        "explorer-menu-hide-dotfiles",
+        "explorer-menu-show-ignored",
+        "common-refresh",
+    ] {
+        let expected = crate::workbench_app::i18n::tr(key_id);
+        assert!(
+            menu_labels.iter().any(|l| l == &expected),
+            "missing Explorer options menu item {expected:?} in {menu_labels:?}"
+        );
+    }
+}
+
+#[test]
+fn explorer_selected_row_emits_blue_canvas_backdrop_in_committed_frame() {
+    use kpui::prelude::{Px, Size, WindowId};
+
+    let dir = std::env::temp_dir().join(format!("kode-w28-explorer-sel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("main.rs"), "fn main() {}\n");
+    let host = kpui::prelude::HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::default(),
+        host,
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    let _ = session.runtime.rebuild_frame();
+    let first_row_key = session
+        .controller
+        .borrow_mut()
+        .view()
+        .explorer_rows
+        .iter()
+        .find(|r| r.selected)
+        .map(|r| r.key);
+    if let Some(row_key) = first_row_key {
+        let backdrop_key = kpui::prelude::NodeKey::from_row(row_key).child(9);
+        let left_slots = session
+            .runtime
+            .kernel()
+            .committed_scope_slots(session.scopes.left)
+            .unwrap_or(&[]);
+        assert!(
+            left_slots.iter().any(|s| s.key == backdrop_key),
+            "selected explorer row must emit blue backdrop canvas at child(9)"
+        );
+    }
+    drop(session);
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -23,6 +23,8 @@ use crate::workbench_app::quick_open::{
 const QUICK_OPEN_WIDTH_PX: f32 = 620.0;
 /// Inner horizontal padding on both sides of `controls.quick_open_dialog` (`padding(18.0)`).
 const DIALOG_INNER_PAD_TOTAL_PX: f32 = 36.0;
+/// Unified search input height sitting flush beneath the scope tab row.
+const QUICK_OPEN_INPUT_HEIGHT_PX: f32 = 32.0;
 
 /// Computes the clamped Quick Open modal width for a given viewport width.
 pub(crate) fn quick_open_width_for(viewport_width: f32) -> f32 {
@@ -91,15 +93,16 @@ pub(crate) fn emit(
     );
     writer.on_click(command_action(context, Command::Noop));
 
+    let inner_width_px = (width - DIALOG_INNER_PAD_TOTAL_PX).max(200.0);
     emit_mode_pills(
         writer,
         context,
         card.child(1),
         state,
         &actions,
-        (width - DIALOG_INNER_PAD_TOTAL_PX).max(200.0),
+        inner_width_px,
     );
-    emit_search_input(writer, context, card.child(2), state);
+    emit_search_input(writer, context, card.child(2), state, inner_width_px);
     emit_body(writer, context, card.child(3), state, &actions);
     emit_footer(writer, context, card.child(4), state);
 
@@ -107,7 +110,7 @@ pub(crate) fn emit(
     writer.end();
 }
 
-/// Emits compact IDEA-style underline mode tabs plus a right-aligned pin icon toggle.
+/// Emits compact underline mode tabs plus a right-aligned pin icon toggle.
 fn emit_mode_pills(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -168,17 +171,27 @@ fn emit_mode_pills(
     writer.end();
 }
 
-/// Emits the search input row with icon, active mode prefix badge, and live query/placeholder.
+/// Emits the flush-left search input row directly beneath the scope tab strip.
 fn emit_search_input(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     state: &QuickOpenState,
+    inner_width_px: f32,
 ) {
     let mode = state.mode();
     let inner = QuickOpenMode::strip_prefix(&state.query);
     let a11y_label = mode.label();
     writer.begin_container(node, context.styles.shell.dock.input);
+    if let Ok(ov) = kpui::types::LayoutOverride::new_checked(
+        inner_width_px,
+        QUICK_OPEN_INPUT_HEIGHT_PX,
+        0.0,
+        0.0,
+        kpui::types::LayoutOverrideFlags::FIXED_W | kpui::types::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
     writer.a11y(SemanticRole::TextBox, &a11y_label);
     writer.a11y_value(inner);
     writer.icon_source(
@@ -229,13 +242,18 @@ fn emit_body(
         return;
     }
 
-    let highlight_style = actions
+    let idle_highlight_style = actions
         .match_highlight_style
         .unwrap_or(context.styles.shell.editor.selection_bg);
     let (scroll_offset, visible) = state.visible_window();
     for (slot, item) in visible.iter().enumerate() {
         let abs_index = scroll_offset + slot;
         let selected = abs_index == state.selected;
+        let highlight_style = if selected {
+            context.styles.editor_highlights.find_active_bg
+        } else {
+            idle_highlight_style
+        };
         emit_result_row(
             writer,
             context,
@@ -287,19 +305,20 @@ fn emit_result_row(
     highlight_style: StyleId,
     action: Option<BoundAction>,
 ) {
-    let row_style = if selected {
-        context.styles.shell.dock.tree_row_selected
+    let (row_style, title_fg, subtitle_fg, badge_fg) = if selected {
+        (
+            context.styles.shell.controls.menu_item_active,
+            context.styles.text.white,
+            context.styles.text.white,
+            context.styles.text.white,
+        )
     } else {
-        context.styles.shell.controls.menu_item
-    };
-    let title_fg = context.styles.text.body;
-    let is_dark = context.shell.theme == crate::workbench_app::theme::UiTheme::Dark;
-    let subtitle_fg = if selected && is_dark {
-        context.styles.text.body
-    } else if selected {
-        context.styles.text.muted
-    } else {
-        context.styles.text.dim
+        (
+            context.styles.shell.controls.menu_item,
+            context.styles.text.body,
+            context.styles.text.dim,
+            context.styles.text.dim,
+        )
     };
 
     writer.begin_container(row, row_style);
@@ -331,7 +350,7 @@ fn emit_result_row(
 
     if !item.badge.is_empty() {
         spacer(writer, context, row.child(4));
-        writer.text_styled(row.child(5), context.styles.text.dim, &item.badge);
+        writer.text_styled(row.child(5), badge_fg, &item.badge);
     }
     writer.end();
 }

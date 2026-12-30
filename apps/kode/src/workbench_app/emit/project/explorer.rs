@@ -34,11 +34,14 @@ use self::label::{ROW_PILL_INSET_X_PX, emit_indent_guides, emit_row_label, fitte
 #[cfg(test)]
 pub(crate) use self::row_helpers::dir_has_dirty_git_entry;
 use self::row_helpers::{
-    emit_current_file_backdrop, emit_row_git_indicator, file_label_style, is_active_editor_file,
-    root_row_display_path,
+    emit_current_file_backdrop, emit_row_git_indicator, emit_selected_row_backdrop,
+    file_label_style, is_active_editor_file, root_row_display_path,
 };
 #[cfg(test)]
-use self::row_helpers::{is_dimmed_filename, root_row_display_path_parts};
+use self::row_helpers::{
+    DARK_EXPLORER_SELECTED_BG, explorer_selected_row_bg, is_dimmed_filename,
+    root_row_display_path_parts,
+};
 
 /// Returns the uniform square pixel box for every Explorer folder and file icon.
 ///
@@ -49,7 +52,7 @@ fn explorer_entry_icon_px(ui_font_size: u8) -> f32 {
     (FILE_ICON_GRID_PX * clamped / UI_FONT).round().max(14.0)
 }
 
-/// Computes Winc's inset pill geometry `(x, y, w, h)` for one visible Explorer row.
+/// Computes the inset pill geometry `(x, y, w, h)` for one visible Explorer row (`22px` tall).
 fn explorer_row_pill_geometry(dock_width_px: f32, row_top_y: f32) -> (f32, f32, f32, f32) {
     let w = (dock_width_px - ROW_PILL_INSET_X_PX * 2.0).max(24.0);
     let h = (ROW_HEIGHT_PX - 2.0).max(16.0);
@@ -267,19 +270,30 @@ fn emit_row(
         bind_row_secondary_click(writer, secondary);
         writer.a11y(SemanticRole::TreeItem, a11y_name);
         writer.a11y_expand_state(expand_state);
-        if is_current {
+        if is_selected {
+            emit_selected_row_backdrop(writer, context, row_node.child(9), pill_w, pill_h);
+        } else if is_current {
             emit_current_file_backdrop(writer, context, row_node.child(9), pill_w, pill_h);
         }
         emit_indent_guides(writer, context, row_node, row.depth, row.selected);
+        let selected_dark =
+            is_selected && context.shell.theme == crate::workbench_app::theme::UiTheme::Dark;
         if directory {
             let chevron = if row.expanded {
                 KodeIcon::ChevronDown
             } else {
                 KodeIcon::ChevronRight
             };
+            let chevron_style = if selected_dark {
+                context.styles.text.white
+            } else if is_selected {
+                context.styles.text.body
+            } else {
+                context.styles.text.dim
+            };
             let node = row_node.child(2);
-            // Visual chevron slot only: Winc binds folder expand/collapse to the whole row so
-            // clicking chevron, icon, label, or trailing padding toggles cleanly without split targets.
+            // Visual chevron slot only: folder expand/collapse binds to the whole row so clicking
+            // chevron, icon, label, or trailing padding toggles cleanly without split targets.
             writer.begin_container(node, context.styles.shell.controls.header_icon_button);
             if let Ok(geometry) = LayoutOverride::new_checked(
                 TREE_INDENT, pill_h, 0.0, 0.0,
@@ -287,7 +301,7 @@ fn emit_row(
             ) {
                 writer.set_layout_override(geometry);
             }
-            writer.icon_source(node.child(1), chevron.source(), context.styles.text.dim);
+            writer.icon_source(node.child(1), chevron.source(), chevron_style);
             if let Ok(ov) = LayoutOverride::new_checked(
                 12.0,
                 12.0,
@@ -344,22 +358,34 @@ fn emit_row(
         } else {
             let row_label_style = if is_cut_row(context, &row.path) {
                 context.styles.text.explorer_git_ignored
-            } else if is_selected && context.shell.theme == crate::workbench_app::theme::UiTheme::Dark {
-                // Dark list selection fill drops tinted git-status ink below WCAG AA contrast.
-                context.styles.text.body
+            } else if selected_dark {
+                // Dark blue selection fill uses bright white text for crisp WCAG AAA contrast.
+                context.styles.text.white
             } else {
                 label_style
             };
-            emit_row_label(writer, context, row_node.child(4), &label_text, row_label_style);
+            emit_row_label(
+                writer,
+                context,
+                row_node.child(4),
+                &label_text,
+                row_label_style,
+                selected_dark && !is_cut_row(context, &row.path),
+            );
         }
         if let Some(path) = root_row_display_path(context, row) {
-            writer.text_styled(row_node.child(7), context.styles.text.dim, &path);
+            let root_path_style = if selected_dark {
+                context.styles.text.white
+            } else {
+                context.styles.text.dim
+            };
+            writer.text_styled(row_node.child(7), root_path_style, &path);
         }
         super::super::common::spacer(writer, context, row_node.child(6));
         if is_drop_hover && is_drag_copy_active() {
             emit_drag_copy_badge(writer, context, row_node.child(8));
         }
-        emit_row_git_indicator(writer, context, row_node, row);
+        emit_row_git_indicator(writer, context, row_node, row, is_selected);
     });
 }
 
