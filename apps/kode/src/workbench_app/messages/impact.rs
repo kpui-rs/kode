@@ -201,7 +201,7 @@ impl ImpactSnapshot {
                 ^ (u64::from(shell.git_options_open) << 2) ^ (u64::from(shell.branch_flow.w23.reflog_active) << 3) ^ shell.branch_flow.w23.ui_rev.rotate_left(9),
             terminal_menu_open: terminal_menu,
             // Mirror `emit/editor.rs` modal suppression so closing Settings/Quick Open re-emits Find Bar.
-            find_bar_sig: impact_table::find_bar_signature(shell),
+            find_bar_sig: impact_table::find_bar_signature(shell) ^ ((u64::from(shell.w6.find_replace.option_bits()) | (u64::from(shell.w6.find_replace.focus_replace) << 4) | (u64::from(shell.w6.find_replace.in_selection) << 5) | (u64::from(shell.w6.find_replace.error.is_some()) << 6)) << 56),
             inlay_sig, multicursor_sig: hash_multicursor(shell),
             hover_link_sig: state.lsp_bridge.pointer_hover().map_or(0, |h| (h.start.wrapping_mul(31) ^ h.end) | 1),
             git_gutter_sig: impact_table::git_gutter_signature(shell) ^ crate::workbench_app::emit::editor::gutter_diff::blame_gutter_impact_hash(shell).rotate_left(17),

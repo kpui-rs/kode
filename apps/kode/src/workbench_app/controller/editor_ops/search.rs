@@ -8,7 +8,10 @@ use kode_buffer::{BufferError, ByteOffset, Edit, EditTransaction, SearchDirectio
 use super::super::KodeWorkbench;
 use super::history::CursorHistoryEntry;
 pub(super) use super::search_scan::collect_bounded_matches;
-use super::search_scan::collect_matches_with_options;
+use super::search_scan::{
+    collect_matches_with_options, compile_replace_matcher, expand_match_replacement,
+    shift_selection_scope,
+};
 #[cfg(test)]
 pub(super) use super::search_scan::word_range_at;
 use crate::workbench_app::i18n::tr;
@@ -19,37 +22,42 @@ pub(crate) struct FindOptions {
     pub(crate) case_sensitive: bool,
     pub(crate) whole_word: bool,
     pub(crate) regex: bool,
+    pub(crate) preserve_case: bool,
 }
 
 impl FindOptions {
-    /// Decodes packed flag bits (`1` = case-sensitive, `2` = whole-word, `4` = regex).
+    /// Decodes packed flag bits (`1` = case, `2` = word, `4` = regex, `8` = preserve case).
     pub(crate) const fn from_bits(bits: u8) -> Self {
         Self {
             case_sensitive: bits & 1 != 0,
             whole_word: bits & 2 != 0,
             regex: bits & 4 != 0,
+            preserve_case: bits & 8 != 0,
         }
     }
 }
 
 impl KodeWorkbench {
-    /// Searches the active buffer using packed option bits (`1` = case, `2` = word, `4` = regex).
-    pub(crate) fn find_in_active_with_flags(
+    /// Searches the active buffer, optionally restricting matches and `X / Y` counts to `scope`.
+    pub(crate) fn find_in_active_in_scope(
         &self,
         query: &str,
         option_bits: u8,
         from_offset: u64,
+        scope: Option<(u64, u64)>,
         direction: SearchDirection,
     ) -> Result<Option<(u64, u64, usize, usize)>, String> {
-        self.find_in_active_with_options(
+        self.find_in_active_with_options_in_scope(
             query,
             FindOptions::from_bits(option_bits),
             from_offset,
+            scope,
             direction,
         )
     }
 
     /// Replaces the currently selected match using packed option bits and active revision check.
+    #[cfg(test)]
     pub(crate) fn replace_current_match_with_flags(
         &mut self,
         query: &str,
@@ -57,15 +65,30 @@ impl KodeWorkbench {
         option_bits: u8,
         expected_revision: u64,
     ) -> Result<bool, String> {
-        self.replace_current_match(
+        self.replace_current_match_in_scope(query, replacement, option_bits, None, expected_revision)
+            .map(|(replaced, _)| replaced)
+    }
+
+    /// Replaces the selected match inside `scope`, returning `(replaced, updated_scope)`.
+    pub(crate) fn replace_current_match_in_scope(
+        &mut self,
+        query: &str,
+        replacement: &str,
+        option_bits: u8,
+        scope: Option<(u64, u64)>,
+        expected_revision: u64,
+    ) -> Result<(bool, Option<(u64, u64)>), String> {
+        self.replace_current_match_with_options_in_scope(
             query,
             replacement,
             FindOptions::from_bits(option_bits),
+            scope,
             expected_revision,
         )
     }
 
     /// Replaces all matches atomically in ONE `UndoTree` step using packed option bits.
+    #[cfg(test)]
     pub(crate) fn replace_all_atomic_with_flags(
         &mut self,
         query: &str,
@@ -73,20 +96,47 @@ impl KodeWorkbench {
         option_bits: u8,
         expected_revision: u64,
     ) -> Result<usize, String> {
-        self.replace_all_atomic(
+        self.replace_all_atomic_in_scope(query, replacement, option_bits, None, expected_revision)
+            .map(|(count, _)| count)
+    }
+
+    /// Replaces all matches inside `scope` as ONE `UndoTree` step, returning `(count, updated_scope)`.
+    pub(crate) fn replace_all_atomic_in_scope(
+        &mut self,
+        query: &str,
+        replacement: &str,
+        option_bits: u8,
+        scope: Option<(u64, u64)>,
+        expected_revision: u64,
+    ) -> Result<(usize, Option<(u64, u64)>), String> {
+        self.replace_all_atomic_with_options_in_scope(
             query,
             replacement,
             FindOptions::from_bits(option_bits),
+            scope,
             expected_revision,
         )
     }
 
     /// Searches the active buffer with full case/whole-word/regex support.
+    #[cfg(test)]
     pub(crate) fn find_in_active_with_options(
         &self,
         query: &str,
         options: FindOptions,
         from_offset: u64,
+        direction: SearchDirection,
+    ) -> Result<Option<(u64, u64, usize, usize)>, String> {
+        self.find_in_active_with_options_in_scope(query, options, from_offset, None, direction)
+    }
+
+    /// Searches the active buffer with full options, filtering to `scope` before counting.
+    pub(crate) fn find_in_active_with_options_in_scope(
+        &self,
+        query: &str,
+        options: FindOptions,
+        from_offset: u64,
+        scope: Option<(u64, u64)>,
         direction: SearchDirection,
     ) -> Result<Option<(u64, u64, usize, usize)>, String> {
         if query.is_empty() {
@@ -95,7 +145,10 @@ impl KodeWorkbench {
         let Some(tab) = self.active_tab() else {
             return Ok(None);
         };
-        let matches = collect_matches_with_options(tab.buffer(), query, options)?;
+        let mut matches = collect_matches_with_options(tab.buffer(), query, options)?;
+        if let Some((lo, hi)) = scope {
+            matches.retain(|&(start, end)| start >= lo && end <= hi);
+        }
         if matches.is_empty() {
             return Ok(None);
         }
@@ -188,50 +241,44 @@ impl KodeWorkbench {
         Ok(lines)
     }
 
-    /// Replaces the currently selected match if it matches `query` at `expected_revision`.
-    pub(crate) fn replace_current_match(
+    /// Replaces the selected match inside `scope` with regex capture and `preserve_case` expansion.
+    pub(crate) fn replace_current_match_with_options_in_scope(
         &mut self,
         query: &str,
         replacement: &str,
         options: FindOptions,
+        scope: Option<(u64, u64)>,
         expected_revision: u64,
-    ) -> Result<bool, String> {
+    ) -> Result<(bool, Option<(u64, u64)>), String> {
         if query.is_empty() {
-            return Ok(false);
+            return Ok((false, scope));
         }
         let (sel_start, sel_end) = {
-            let Some((_, rev)) = self.active_document_identity() else {
-                return Ok(false);
-            };
-            if rev != expected_revision {
-                return Err(tr("search-doc-changed"));
-            }
-            let Some((s, e)) = self.active_view_state().selection_range() else {
-                return Ok(false);
-            };
+            let Some((_, rev)) = self.active_document_identity() else { return Ok((false, scope)); };
+            if rev != expected_revision { return Err(tr("search-doc-changed")); }
+            let Some((s, e)) = self.active_view_state().selection_range() else { return Ok((false, scope)); };
             (s, e)
         };
-        let is_exact_match = {
-            let Some(tab) = self.active_tab() else {
-                return Ok(false);
-            };
-            let matches = collect_matches_with_options(tab.buffer(), query, options)?;
-            matches.contains(&(sel_start, sel_end))
-        };
-        if !is_exact_match {
-            return Ok(false);
+        if let Some((lo, hi)) = scope && (sel_start < lo || sel_end > hi) {
+            return Ok((false, scope));
         }
+        let expanded = {
+            let Some(tab) = self.active_tab() else { return Ok((false, scope)); };
+            let matches = collect_matches_with_options(tab.buffer(), query, options)?;
+            if !matches.contains(&(sel_start, sel_end)) { return Ok((false, scope)); }
+            let matcher = compile_replace_matcher(query, options)?;
+            expand_match_replacement(tab.buffer(), matcher.as_ref(), (sel_start, sel_end), replacement, options.preserve_case)?
+        };
+        let next_scope = shift_selection_scope(scope, &[Edit::new(ByteOffset(sel_start), ByteOffset(sel_end), &expanded)]);
         self.apply_tracked_edit_with_cursor(
-            ByteOffset(sel_start),
-            ByteOffset(sel_end),
-            replacement,
-            true,
-            Some(sel_start.saturating_add(replacement.len() as u64)),
+            ByteOffset(sel_start), ByteOffset(sel_end), &expanded, true,
+            Some(sel_start.saturating_add(expanded.len() as u64)),
         )?;
-        Ok(true)
+        Ok((true, next_scope))
     }
 
     /// Replaces all matches atomically in a SINGLE `UndoTree` step after validating `expected_revision`.
+    #[cfg(test)]
     pub(crate) fn replace_all_atomic(
         &mut self,
         query: &str,
@@ -239,40 +286,54 @@ impl KodeWorkbench {
         options: FindOptions,
         expected_revision: u64,
     ) -> Result<usize, String> {
+        self.replace_all_atomic_with_options_in_scope(query, replacement, options, None, expected_revision)
+            .map(|(count, _)| count)
+    }
+
+    /// Replaces all matches in `scope` as ONE `UndoTree` step with capture/`preserve_case` expansion.
+    pub(crate) fn replace_all_atomic_with_options_in_scope(
+        &mut self,
+        query: &str,
+        replacement: &str,
+        options: FindOptions,
+        scope: Option<(u64, u64)>,
+        expected_revision: u64,
+    ) -> Result<(usize, Option<(u64, u64)>), String> {
         if query.is_empty() {
-            return Ok(0);
+            return Ok((0, scope));
         }
-        let document_id = self
-            .registry
-            .active_document_id()
+        let document_id = self.registry.active_document_id()
             .ok_or_else(|| "there is no active document".to_string())?;
-        let current_rev = self
-            .active_tab()
+        let current_rev = self.active_tab()
             .ok_or_else(|| "active document state is unavailable".to_string())?
-            .buffer()
-            .revision()
-            .raw();
+            .buffer().revision().raw();
         if current_rev != expected_revision {
             return Err(tr("search-err-replace-all-cancelled"));
         }
-        let matches = {
-            let tab = self
-                .active_tab()
+        let edits = {
+            let tab = self.active_tab()
                 .ok_or_else(|| "active document state is unavailable".to_string())?;
-            collect_matches_with_options(tab.buffer(), query, options)?
+            let mut matches = collect_matches_with_options(tab.buffer(), query, options)?;
+            if let Some((lo, hi)) = scope {
+                matches.retain(|&(s, e)| s >= lo && e <= hi);
+            }
+            if matches.is_empty() {
+                return Ok((0, scope));
+            }
+            let matcher = compile_replace_matcher(query, options)?;
+            let mut out = Vec::with_capacity(matches.len());
+            for &(s, e) in &matches {
+                let text = expand_match_replacement(tab.buffer(), matcher.as_ref(), (s, e), replacement, options.preserve_case)?;
+                out.push(Edit::new(ByteOffset(s), ByteOffset(e), text));
+            }
+            out
         };
-        if matches.is_empty() {
-            return Ok(0);
-        }
-        let count = matches.len();
-        let first_start = matches[0].0;
-        let last_end = matches[count - 1].1;
-        let edits: Vec<Edit> = matches
-            .iter()
-            .map(|&(s, e)| Edit::new(ByteOffset(s), ByteOffset(e), replacement))
-            .collect();
+        let count = edits.len();
+        let first_start = edits[0].start().0;
+        let last_end = edits[count - 1].end().0;
+        let next_scope = shift_selection_scope(scope, &edits);
         self.apply_multi_edit_atomic(document_id, edits, first_start, last_end)?;
-        Ok(count)
+        Ok((count, next_scope))
     }
 
     /// Commits a validated non-overlapping edit batch as one lockstep `UndoTree` transition.

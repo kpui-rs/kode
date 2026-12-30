@@ -156,6 +156,26 @@ fn multiline_regex_replace_all_expands_captures_and_blocks_during_scan() {
 }
 
 #[test]
+fn regex_capture_expansion_preserves_anchor_context_and_handles_edge_tokens() {
+    let opts = FindOptions {
+        use_regex: true,
+        case_sensitive: true,
+        ..FindOptions::default()
+    };
+    let src = "xfn skip()\nfn billing_run() {}\n";
+    let matcher = CompiledMatcher::compile(r"\bfn (\w+)", opts)
+        .unwrap_or_else(|e| panic!("compile: {e}"));
+    let (hits, total) = matcher
+        .find_all_in_scope(src, None, 0, 10)
+        .unwrap_or_else(|e| panic!("exec: {e}"));
+    assert_eq!(total, 1);
+    let expanded = matcher
+        .expand_for_match(src, hits[0], 0, "pub fn $1 /* $$9=$9 $ */", false)
+        .unwrap_or_else(|e| panic!("expand: {e}"));
+    assert_eq!(expanded, "pub fn billing_run /* $9= $ */");
+}
+
+#[test]
 fn filter_lines_pins_active_edit_line_until_cursor_leaves() {
     let mut filter = FilterLinesProjection::new();
     filter.active = true;

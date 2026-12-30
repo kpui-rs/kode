@@ -31,6 +31,7 @@ pub(crate) struct FindReplaceState {
     pub(crate) case_sensitive: bool,
     pub(crate) whole_word: bool,
     pub(crate) regex: bool,
+    pub(crate) preserve_case: bool,
     pub(crate) in_selection: bool,
     pub(crate) selection_scope: Option<(u64, u64)>,
     pub(crate) match_status: Option<String>,
@@ -93,7 +94,7 @@ impl FindReplaceState {
         self.match_lines.clear();
     }
 
-    /// Returns packed option flag bits (`1` = case-sensitive, `2` = whole-word, `4` = regex).
+    /// Returns packed option bits (`1` = case, `2` = word, `4` = regex, `8` = preserve case).
     pub(crate) const fn option_bits(&self) -> u8 {
         let mut bits = 0_u8;
         if self.case_sensitive {
@@ -104,6 +105,9 @@ impl FindReplaceState {
         }
         if self.regex {
             bits |= 4;
+        }
+        if self.preserve_case {
+            bits |= 8;
         }
         bits
     }
@@ -363,17 +367,11 @@ pub(crate) fn run_find_with_state(
                 .selection_range()
                 .map_or(view_state.offset, |(start, _)| start),
         };
-        match controller.find_in_active_with_flags(&query, option_bits, from, direction) {
+        match controller.find_in_active_in_scope(&query, option_bits, from, scope, direction) {
             Ok(Some((start, end, idx, total))) => {
-                if let Some((lo, hi)) = scope
-                    && (start < lo || end > hi)
-                {
-                    Ok((None, identity, match_lines))
-                } else {
-                    controller.select_byte_range_centered_if_offscreen(start, end);
-                    state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
-                    Ok((Some((idx, total)), identity, match_lines))
-                }
+                controller.select_byte_range_centered_if_offscreen(start, end);
+                state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
+                Ok((Some((idx, total)), identity, match_lines))
             }
             Ok(None) => Ok((None, identity, match_lines)),
             Err(err) => Err(err),

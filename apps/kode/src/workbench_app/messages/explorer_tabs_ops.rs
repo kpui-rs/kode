@@ -129,6 +129,8 @@ fn try_reduce_search_ops(
             }
             Ok(None)
         }
+        WorkbenchMsg::SearchSetScope(100) => { state.shell.w6.find_replace.preserve_case = !state.shell.w6.find_replace.preserve_case; Ok(None) }
+        WorkbenchMsg::SearchSetScope(101) => { if state.shell.w6.find_replace.replace_open { state.shell.w6.find_replace.focus_replace = true; state.shell.active_input = ActiveInput::EditorFind; } Ok(None) }
         WorkbenchMsg::SearchSetScope(idx) => {
             if let Some(scope) = crate::search_panel::modal_state::FindModalScope::ALL.get(idx as usize).copied() {
                 state.shell.w6.search_view.modal.scope = scope;
@@ -136,14 +138,8 @@ fn try_reduce_search_ops(
             }
             Ok(None)
         }
-        WorkbenchMsg::SearchTogglePreserveCase | WorkbenchMsg::SearchToggleIncludeIgnored => {
-            toggle_search_flag(state, message);
-            Ok(None)
-        }
-        WorkbenchMsg::SearchConfirmReplaceAll => {
-            execute_confirmed_global_replace(state)?;
-            Ok(None)
-        }
+        WorkbenchMsg::SearchTogglePreserveCase | WorkbenchMsg::SearchToggleIncludeIgnored => { toggle_search_flag(state, message); Ok(None) }
+        WorkbenchMsg::SearchConfirmReplaceAll => { execute_confirmed_global_replace(state)?; Ok(None) }
         WorkbenchMsg::SearchCancelReplaceAll => {
             state.shell.w6.pending_replace_snapshots.clear();
             state.shell.w6.search_view.replace.cancel_confirm();

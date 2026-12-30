@@ -125,11 +125,7 @@ impl CompiledMatcher {
                 whole_word: options.whole_word,
             });
         }
-        let pattern = if options.whole_word {
-            format!(r"\b(?:{query})\b")
-        } else {
-            query.to_string()
-        };
+        let pattern = normalize_word_boundaries(query);
         let built = AutoRegex::builder()
             .syntax(SyntaxConfig::new().case_insensitive(!options.case_sensitive))
             .configure(AutoRegex::config().match_kind(MatchKind::LeftmostFirst))
@@ -173,7 +169,9 @@ impl CompiledMatcher {
                 shift,
                 limit,
             )),
-            Self::StandardRegex { regex, .. } => Ok(find_auto_regex(regex, slice, shift, limit)),
+            Self::StandardRegex { regex, whole_word } => {
+                Ok(find_auto_regex(regex, slice, *whole_word, shift, limit))
+            }
             Self::BoundedBacktrack { regex, whole_word } => {
                 regex.find_all(slice, *whole_word, shift, limit)
             }
@@ -199,15 +197,17 @@ impl CompiledMatcher {
             Self::Literal { .. } => unescape_literal_replacement(replacement),
             Self::StandardRegex { regex, .. } => {
                 let mut caps = regex.create_captures();
-                let input = Input::new(&haystack[start..]).span(0..(end - start));
+                let input = Input::new(haystack).span(start..end);
                 regex.search_captures(&input, &mut caps);
                 let mut numbered = vec![matched.to_string()];
-                for i in 1..caps.group_len() {
-                    let s = caps
-                        .get_group(i)
-                        .map(|sp| &haystack[start + sp.start..start + sp.end])
-                        .unwrap_or("");
-                    numbered.push(s.to_string());
+                if caps.is_match() {
+                    for i in 1..caps.group_len() {
+                        let s = caps
+                            .get_group(i)
+                            .map(|sp| &haystack[sp.start..sp.end])
+                            .unwrap_or("");
+                        numbered.push(s.to_string());
+                    }
                 }
                 let mut named = Vec::new();
                 for name in regex.group_info().pattern_names(regex_automata::PatternID::ZERO) {
@@ -233,6 +233,38 @@ impl CompiledMatcher {
             expanded
         })
     }
+}
+
+/// Rewrites unescaped `\b`/`\B` outside character classes to ASCII word boundaries because
+/// `regex-automata` is built without the `unicode-word-boundary` feature flag.
+fn normalize_word_boundaries(query: &str) -> String {
+    let mut out = String::with_capacity(query.len());
+    let mut chars = query.chars().peekable();
+    let mut in_class = false;
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            if let Some(&next) = chars.peek() {
+                if !in_class && matches!(next, 'b' | 'B') {
+                    out.push_str(if next == 'b' { "(?-u:\\b)" } else { "(?-u:\\B)" });
+                    let _ = chars.next();
+                    continue;
+                }
+                out.push('\\');
+                out.push(next);
+                let _ = chars.next();
+            } else {
+                out.push('\\');
+            }
+        } else {
+            if ch == '[' {
+                in_class = true;
+            } else if ch == ']' {
+                in_class = false;
+            }
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// Detects syntax features requiring bounded backtracking instead of linear-time NFA/DFA.
@@ -364,6 +396,7 @@ fn find_literal(
 fn find_auto_regex(
     regex: &AutoRegex,
     haystack: &str,
+    whole_word: bool,
     shift: u64,
     limit: usize,
 ) -> (Vec<MatchSpan>, usize) {
@@ -377,9 +410,11 @@ fn find_auto_regex(
         };
         let start = m.start();
         let end = m.end();
-        total += 1;
-        if matches.len() < limit {
-            matches.push(MatchSpan::new(shift + start as u64, shift + end as u64));
+        if !whole_word || is_whole_word(haystack, start, end) {
+            total += 1;
+            if matches.len() < limit {
+                matches.push(MatchSpan::new(shift + start as u64, shift + end as u64));
+            }
         }
         // Strictly advance by at least 1 character on zero-width matches (`^`, `.*`, `$`).
         if end == start {

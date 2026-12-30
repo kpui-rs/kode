@@ -29,6 +29,7 @@ pub(crate) fn replace_current_with_state(
     let query = find.query.clone();
     let replacement = find.replacement.clone();
     let option_bits = find.option_bits();
+    let scope = find.in_selection.then_some(find.selection_scope).flatten();
     let outcome = {
         let Ok(mut controller) = state.controller.try_borrow_mut() else {
             return false;
@@ -39,16 +40,18 @@ pub(crate) fn replace_current_with_state(
         if expected_view != Some(view_id.raw()) || current_rev != expected_rev {
             Err(tr("search-doc-changed"))
         } else {
-            controller.replace_current_match_with_flags(
+            controller.replace_current_match_in_scope(
                 &query,
                 &replacement,
                 option_bits,
+                scope,
                 expected_rev,
             )
         }
     };
     match outcome {
-        Ok(true) | Ok(false) => {
+        Ok((_, next_scope)) => {
+            find.selection_scope = next_scope;
             find.error = None;
             run_find_with_state(state, find, SearchDirection::Forward)
         }
@@ -79,6 +82,7 @@ pub(crate) fn replace_all_with_state(
     let query = find.query.clone();
     let replacement = find.replacement.clone();
     let option_bits = find.option_bits();
+    let scope = find.in_selection.then_some(find.selection_scope).flatten();
     let outcome = {
         let Ok(mut controller) = state.controller.try_borrow_mut() else {
             return false;
@@ -90,12 +94,13 @@ pub(crate) fn replace_all_with_state(
             Err(tr("search-doc-changed"))
         } else {
             controller
-                .replace_all_atomic_with_flags(&query, &replacement, option_bits, expected_rev)
-                .map(|count| (count, controller.active_document_identity()))
+                .replace_all_atomic_in_scope(&query, &replacement, option_bits, scope, expected_rev)
+                .map(|(count, next_scope)| (count, next_scope, controller.active_document_identity()))
         }
     };
     match outcome {
-        Ok((count, next_identity)) => {
+        Ok((count, next_scope, next_identity)) => {
+            find.selection_scope = next_scope;
             find.error = None;
             find.match_view_raw = next_identity.map(|(v, _)| v.raw());
             find.match_revision = next_identity.map(|(_, r)| r);

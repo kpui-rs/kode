@@ -108,13 +108,8 @@ pub(crate) enum Command {
     FindToggleCase,
     FindToggleWholeWord,
     FindToggleRegex,
-    FindToggleInSelection,
-    FindFocusQuery,
-    FindPrev,
-    FindNext,
-    FindReplaceOne,
-    FindReplaceAll,
-    FindClose,
+    FindToggleInSelection, FindFocusQuery, FindTogglePreserveCase, FindFocusReplace,
+    FindPrev, FindNext, FindReplaceOne, FindReplaceAll, FindClose,
     OpenFolderDialog,
     OpenQuickOpenFiles,
     OpenQuickOpenGoToLine,
@@ -273,6 +268,7 @@ impl Command {
             Self::FindNext => 224, Self::FindReplaceOne => 225,
             Self::FindReplaceAll => 226, Self::FindClose => 227,
             Self::FindToggleInSelection => 228, Self::FindFocusQuery => 229,
+            Self::FindTogglePreserveCase => 258, Self::FindFocusReplace => 259,
             _ => return None,
         })
     }
@@ -348,6 +344,7 @@ impl Command {
             253 => WorkbenchMsg::SearchSetScope(2),
             254 => WorkbenchMsg::SearchSetScope(3),
             256 => WorkbenchMsg::SearchTogglePreserveCase, 257 => WorkbenchMsg::SearchToggleIncludeIgnored,
+            258 => WorkbenchMsg::SearchSetScope(100), 259 => WorkbenchMsg::SearchSetScope(101),
             _ => WorkbenchMsg::Noop,
         }
     }

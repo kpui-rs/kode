@@ -17,9 +17,11 @@ use crate::workbench_app::shell_state::ActiveInput;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FindBarActions {
     pub(crate) focus_query: Option<BoundAction>,
+    pub(crate) focus_replace: Option<BoundAction>,
     pub(crate) toggle_case: Option<BoundAction>,
     pub(crate) toggle_whole_word: Option<BoundAction>,
     pub(crate) toggle_regex: Option<BoundAction>,
+    pub(crate) toggle_preserve_case: Option<BoundAction>,
     pub(crate) toggle_in_selection: Option<BoundAction>,
     pub(crate) prev_match: Option<BoundAction>,
     pub(crate) next_match: Option<BoundAction>,
@@ -38,6 +40,7 @@ pub(crate) struct FindBarProps<'a> {
     pub(crate) case_sensitive: bool,
     pub(crate) whole_word: bool,
     pub(crate) regex: bool,
+    pub(crate) preserve_case: bool,
     pub(crate) in_selection: bool,
     pub(crate) match_status: Option<&'a str>,
     pub(crate) error: Option<&'a str>,
@@ -55,6 +58,7 @@ impl<'a> FindBarProps<'a> {
             case_sensitive: context.shell.w6.find_case_sensitive,
             whole_word: false,
             regex: false,
+            preserve_case: false,
             in_selection: false,
             match_status: context.shell.w6.find_match_status.as_deref(),
             error: None,
@@ -77,7 +81,7 @@ pub(crate) fn emit_find_replace_bar_docked(
 ) {
     let es = &context.styles.shell.editor;
     let find_owns_ime = context.shell.active_input == ActiveInput::EditorFind;
-    let show_in_selection = bar_width_px >= 520.0;
+    let show_in_selection = bar_width_px >= 400.0;
     let control_count = if show_in_selection { 7 } else { 6 };
     let status = if props.error.is_none() {
         props.match_status
@@ -182,7 +186,7 @@ fn emit_find_replace_row(
         let repl_placeholder = tr("search-replace-placeholder");
         let replace_one = tr("search-replace-one");
         let replace_all = tr("search-replace-all-short");
-        let labels = [replace_one.as_str(), replace_all.as_str()];
+        let labels = ["AA", replace_one.as_str(), replace_all.as_str()];
         let placeholder_text = budget_replace_row(row_w, &repl_placeholder, &labels);
         let repl_display = budget_replace_row(row_w, &repl_clipped, &labels);
         let repl_text = if props.replacement.is_empty() {
@@ -204,7 +208,12 @@ fn emit_find_replace_row(
         };
         writer.begin_container(repl_node.child(1), repl_input_style);
         writer.a11y(SemanticRole::TextBox, &repl_placeholder);
-        writer.on_click(command_action(context, Command::Noop));
+        writer.on_click(
+            props
+                .actions
+                .focus_replace
+                .unwrap_or_else(|| command_action(context, Command::Noop)),
+        );
         emit_find_input_text(
             writer,
             context,
@@ -215,6 +224,7 @@ fn emit_find_replace_row(
             owns_ime,
         );
         writer.end();
+        emit_toggle_chip_role(writer, context, repl_node.child(2), ("AA", "editor-find-preserve-case"), SemanticRole::CheckBox, props.preserve_case, props.actions.toggle_preserve_case);
         emit_replace_button(writer, context, repl_node.child(3), &replace_one, props.actions.replace_one);
         emit_replace_button(writer, context, repl_node.child(4), &replace_all, props.actions.replace_all);
     });
@@ -318,11 +328,12 @@ fn emit_option_chips(
     emit_toggle_chip(writer, context, find_node.child(11), ("W", "editor-find-whole-word"), props.whole_word, props.actions.toggle_whole_word);
     emit_toggle_chip(writer, context, find_node.child(12), (".*", "editor-find-regex"), props.regex, props.actions.toggle_regex);
     if show_in_selection {
-        emit_optional_text_button(
+        emit_toggle_chip_role(
             writer,
             context,
             find_node.child(18),
-            &tr("search-in-selection-short"),
+            (&tr("search-in-selection-short"), "editor-find-in-selection"),
+            SemanticRole::CheckBox,
             props.in_selection,
             props.actions.toggle_in_selection,
         );
@@ -338,14 +349,27 @@ fn emit_toggle_chip(
     active: bool,
     action: Option<BoundAction>,
 ) {
+    emit_toggle_chip_role(writer, context, node, labels, SemanticRole::Button, active, action);
+}
+
+/// Emits one compact toggle chip with an explicit semantic role and localized accessible name.
+fn emit_toggle_chip_role(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    labels: (&str, &str),
+    role: SemanticRole,
+    active: bool,
+    action: Option<BoundAction>,
+) {
     let (label, a11y_key) = labels;
     let es = &context.styles.shell.editor;
     let style = if active { es.find_bar_chip_active } else { es.find_bar_chip };
-    let fg = if active { context.styles.text.accent } else { context.styles.text.muted };
+    let fg = if active { context.styles.text.body } else { context.styles.text.muted };
     if let Some(bound) = action {
         writer.begin_container(node, style);
         writer.on_click(bound);
-        writer.a11y(SemanticRole::Button, &tr(a11y_key));
+        writer.a11y(role, &tr(a11y_key));
         writer.text_styled(node.child(1), fg, label);
         writer.end();
     } else if active {
@@ -372,27 +396,6 @@ fn emit_action_icon(
             bound,
             (SemanticRole::Button, &tr(a11y_key)),
         );
-    }
-}
-
-/// Emits a compact toggle button for selection-scoped Find when its route is wired.
-fn emit_optional_text_button(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    label: &str,
-    active: bool,
-    action: Option<BoundAction>,
-) {
-    let es = &context.styles.shell.editor;
-    let style = if active { es.find_bar_chip_active } else { es.find_bar_chip };
-    let fg = if active {
-        context.styles.text.accent
-    } else {
-        context.styles.text.muted
-    };
-    if let Some(bound) = action {
-        text_button(writer, node, style, label, fg, bound);
     }
 }
 
@@ -448,5 +451,41 @@ mod tests {
         assert!(!is_no_results_status("", Some(&zero)));
         assert!(!is_no_results_status("alpha", Some("3/17")));
         assert!(!is_no_results_status("alpha", None));
+    }
+
+    #[test]
+    fn find_bar_tokens_meet_wcag_aa_in_dark_and_light_themes() {
+        use crate::workbench_app::theme::{DARK, LIGHT};
+        use kpui::types::Color;
+        let lum = |c: Color| {
+            let [r, g, b, _] = c.to_rgba8_premul();
+            let chan = |v: u8| {
+                let s = f64::from(v) / 255.0;
+                if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
+            };
+            0.2126 * chan(r) + 0.7152 * chan(g) + 0.0722 * chan(b)
+        };
+        let blend = |fg: Color, bg: Color| {
+            let [fr, fg_, fb, fa] = fg.to_rgba8_premul();
+            let [br, bg_, bb, _] = bg.to_rgba8_premul();
+            let inv = 1.0 - f64::from(fa) / 255.0;
+            let mix = |f: u8, b: u8| (f64::from(f) + f64::from(b) * inv).round().clamp(0.0, 255.0) as u8;
+            Color::from_rgba8_premul(mix(fr, br), mix(fg_, bg_), mix(fb, bb), 255)
+        };
+        let ratio = |a: Color, b: Color| {
+            let (l1, l2) = (lum(a), lum(b));
+            (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
+        };
+        for (name, c) in [("dark", DARK), ("light", LIGHT)] {
+            let chip_bg = blend(c.accent_soft, c.dock);
+            let err_r = ratio(c.err, c.dock);
+            let chip_active_r = ratio(c.text_body, chip_bg);
+            let chip_r = ratio(c.text_muted, c.dock);
+            let input_r = ratio(c.text_body, c.input_bg);
+            assert!(err_r >= 4.5, "{name} error_row contrast {err_r:.2}");
+            assert!(chip_active_r >= 4.5, "{name} chip_active contrast {chip_active_r:.2}");
+            assert!(chip_r >= 4.5, "{name} chip contrast {chip_r:.2}");
+            assert!(input_r >= 4.5, "{name} input contrast {input_r:.2}");
+        }
     }
 }

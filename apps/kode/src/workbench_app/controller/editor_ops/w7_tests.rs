@@ -118,6 +118,7 @@ fn replace_all_atomic_uses_single_undo_step_and_rejects_stale_revision() {
         case_sensitive: false,
         whole_word: true,
         regex: false,
+        preserve_case: false,
     };
     let count = wb
         .replace_all_atomic("foo", "qux", opts, rev)
@@ -137,6 +138,7 @@ fn replace_all_atomic_uses_single_undo_step_and_rejects_stale_revision() {
         case_sensitive: true,
         whole_word: false,
         regex: true,
+        preserve_case: false,
     };
     let found = wb
         .find_in_active_with_options("q[a-z]+", regex_opts, 0, SearchDirection::Forward)
