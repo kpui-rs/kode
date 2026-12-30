@@ -186,6 +186,49 @@ fn emit_picker_pill(
     );
 }
 
+/// First child index reserved for plugin-contributed status bar item nodes.
+pub(crate) const PLUGIN_ITEM_KEY_BASE: u64 = 400;
+
+/// Returns the deterministic `NodeKey` for the plugin status bar item at `idx`.
+#[must_use]
+pub(crate) const fn plugin_item_key(idx: usize) -> NodeKey {
+    NodeKey::from_str("kode/statusbar").child(PLUGIN_ITEM_KEY_BASE + idx as u64)
+}
+
+/// Emits enabled plugin status bar items matching `alignment` while preserving snapshot indices.
+pub(super) fn emit_plugin_items(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    alignment: kode_core::contributions::StatusbarAlignment,
+) {
+    let Some(plugin_snap) = context.plugin_snapshot else {
+        return;
+    };
+    let styles = &context.styles.statusbar;
+    for (idx, item) in plugin_snap.contributions.status_bar_items.iter().enumerate() {
+        if item.alignment != alignment {
+            continue;
+        }
+        let a11y_label: std::borrow::Cow<'_, str> = if item.tooltip.is_empty() {
+            std::borrow::Cow::Borrowed(item.text.as_str())
+        } else {
+            std::borrow::Cow::Owned(format!("{} — {}", item.text, item.tooltip))
+        };
+        emit_clickable_pill(
+            writer,
+            plugin_item_key(idx),
+            styles.encoding_pill,
+            styles.text_tnum_accent,
+            &item.text,
+            &a11y_label,
+            context
+                .routes
+                .statusbar
+                .bind(StatusbarMsg::PluginItem(idx).encode()),
+        );
+    }
+}
+
 /// Emits one clickable fixed/max-width pill carrying a single `tnum` text child.
 pub(super) fn emit_clickable_pill(
     writer: &mut SlotWriter,

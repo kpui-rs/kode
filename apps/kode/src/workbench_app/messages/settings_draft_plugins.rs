@@ -1,7 +1,14 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Live route actions (`0x2800..=0x28FF`) for Settings -> Plugins manager controls.
+//! Live route actions (`0x2800..=0x29FF`) for Settings -> Plugins manager controls.
+
+#[path = "settings_draft_plugins_fields.rs"]
+mod setting_fields;
+pub(crate) use setting_fields::{
+    PLUGIN_SETTING_DEC_BASE, PLUGIN_SETTING_EDIT_BASE, PLUGIN_SETTING_RESET_ALL,
+    PLUGIN_SETTING_RESET_BASE, blur_plugin_setting_input, is_plugin_setting_editing,
+};
 
 use super::WorkbenchState;
 use super::settings_h3::settings_draft::edit;
@@ -25,6 +32,7 @@ pub(crate) const PLUGIN_TOGGLE_BUNDLED_GROUP: u64 = 0x2807;
 pub(crate) const PLUGIN_TAB_OVERVIEW: u64 = 0x2808;
 pub(crate) const PLUGIN_TAB_INFO: u64 = 0x2809;
 pub(crate) const PLUGIN_TOGGLE_SELECTED: u64 = 0x280A;
+pub(crate) const PLUGIN_TAB_SETTINGS: u64 = 0x280B;
 pub(crate) const PLUGIN_FILTER_ALL: u64 = 0x2810;
 pub(crate) const PLUGIN_FILTER_INSTALLED: u64 = 0x2811;
 pub(crate) const PLUGIN_FILTER_BUILTIN: u64 = 0x2812;
@@ -52,6 +60,7 @@ pub(crate) fn try_reduce(state: &mut WorkbenchState, raw: u64) -> bool {
             state.shell.w6.settings_body_scroll = 0;
         }
         PLUGIN_TAB_OVERVIEW => view_state::update(|s| s.detail_tab = PluginDetailTab::Overview),
+        PLUGIN_TAB_SETTINGS => view_state::update(|s| s.detail_tab = PluginDetailTab::Settings),
         PLUGIN_TAB_INFO => view_state::update(|s| s.detail_tab = PluginDetailTab::AdditionalInfo),
         PLUGIN_TOGGLE_SELECTED => toggle_selected_plugin(state),
         PLUGIN_FILTER_ALL => set_filter(state, PluginFilterTab::All, PluginFunnelFilter::All),
@@ -76,7 +85,7 @@ pub(crate) fn try_reduce(state: &mut WorkbenchState, raw: u64) -> bool {
             view_state::close_gear_menu();
             apply_plugin_theme(state, (raw - PLUGIN_THEME_BASE) as usize);
         }
-        _ => return false,
+        _ => return setting_fields::try_reduce_setting_field(state, raw),
     }
     true
 }

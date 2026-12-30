@@ -55,6 +55,8 @@ pub(crate) enum TooltipTargetId {
     // Terminal header
     TerminalNew,
     TerminalClose,
+    // Dynamic plugin status bar items
+    PluginStatusItem(usize),
 }
 
 /// Returns `(label_ftl_key, optional_shortcut_chord)` for any workbench pure-icon control.
@@ -102,6 +104,8 @@ pub(crate) const fn tooltip_spec(target: TooltipTargetId) -> (&'static str, Opti
         TooltipTargetId::DockMore => ("common-tooltip-dock-more", None),
         TooltipTargetId::TerminalNew => ("common-tooltip-terminal-new", None),
         TooltipTargetId::TerminalClose => ("common-tooltip-terminal-close", None),
+        // Dynamic plugin tooltips resolve from the active contribution snapshot.
+        TooltipTargetId::PluginStatusItem(_) => ("", None),
     }
 }
 

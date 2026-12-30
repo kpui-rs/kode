@@ -18,7 +18,7 @@ pub(crate) use lsp_actions::{
 use super::SettingsH3Action;
 use crate::workbench_app::emit::overlays::settings::schema::SettingsPageId;
 use crate::workbench_app::messages::WorkbenchState;
-pub(crate) use fields::{blur_custom_font_input, edit, enter_custom_font_input, is_custom_font_editing, preview_polarity, reduce_field};
+pub(crate) use fields::{edit, enter_custom_font_input, is_custom_font_editing, preview_polarity, reduce_field};
 use fields::{NumericFieldInput, edit_h3, parse_font_size_field};
 
 pub(crate) const APPLY: u64 = 0x2000;
@@ -181,7 +181,7 @@ fn reduce_dropdown_action(state: &mut WorkbenchState, raw: u64) -> bool {
 fn handle_text_field_action(state: &mut WorkbenchState, raw: u64) -> bool {
     match raw {
         FOCUS_FONT_SIZE => {
-            blur_custom_font_input(&mut state.shell.settings);
+            fields::blur_custom_font_input(&mut state.shell.settings);
             if !state.shell.settings.font_size_editing {
                 let current = state.shell.settings.settings_view().font_size.to_string();
                 let saved = std::mem::take(&mut state.shell.settings.search_query);
@@ -236,8 +236,7 @@ fn blur_font_size_field(state: &mut WorkbenchState) {
     if !state.shell.settings.font_size_editing {
         return;
     }
-    if is_custom_font_editing(&state.shell.settings) {
-        blur_custom_font_input(&mut state.shell.settings);
+    if fields::try_blur_aux_text_field(state) {
         return;
     }
     let raw = state.shell.settings.search_query.clone();

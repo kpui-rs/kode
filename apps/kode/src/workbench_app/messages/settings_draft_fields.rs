@@ -47,6 +47,15 @@ pub(crate) fn enter_custom_font_input(settings: &mut SettingsState) {
     settings.search_focused = true;
 }
 
+/// Commits any non-numeric inline Settings text field borrowing `search_query`.
+pub(super) fn try_blur_aux_text_field(state: &mut WorkbenchState) -> bool {
+    if is_custom_font_editing(&state.shell.settings) {
+        blur_custom_font_input(&mut state.shell.settings);
+        return true;
+    }
+    crate::workbench_app::messages::settings_draft_plugins::blur_plugin_setting_input(state)
+}
+
 /// Commits an in-progress custom font-family edit to the draft and live preview typography.
 pub(crate) fn blur_custom_font_input(settings: &mut SettingsState) {
     if !is_custom_font_editing(settings) {

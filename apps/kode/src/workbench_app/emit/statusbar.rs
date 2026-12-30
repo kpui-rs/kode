@@ -33,6 +33,9 @@ use self::types::{
 use super::common::{RenderContext, key};
 use crate::workbench_app::i18n::{tr, tr_args};
 
+/// Re-export plugin status bar item key helper so tooltips and tests share one source.
+pub(crate) use self::right_pills::plugin_item_key;
+
 /// Emits the Kode v5 `24px` statusbar without branch pills or dock collapse toggles.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let snapshot = build_snapshot(context);
@@ -62,32 +65,21 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                     layout.breadcrumb_width,
                 );
             }
+            right_pills::emit_plugin_items(
+                writer,
+                context,
+                kode_core::contributions::StatusbarAlignment::Left,
+            );
         });
         writer.container(root.child(4), styles.right_group, |writer| {
             for placement in &layout.right_pills {
                 right_pills::emit_right_pill(writer, context, root, placement.item, &snapshot);
             }
-            if let Some(plugin_snap) = context.plugin_snapshot {
-                for (idx, item) in plugin_snap.contributions.status_bar_items.iter().enumerate() {
-                    let a11y_label: std::borrow::Cow<'_, str> = if item.tooltip.is_empty() {
-                        std::borrow::Cow::Borrowed(item.text.as_str())
-                    } else {
-                        std::borrow::Cow::Owned(format!("{} — {}", item.text, item.tooltip))
-                    };
-                    right_pills::emit_clickable_pill(
-                        writer,
-                        root.child(400 + idx as u64),
-                        styles.encoding_pill,
-                        styles.text_tnum_accent,
-                        &item.text,
-                        &a11y_label,
-                        context
-                            .routes
-                            .statusbar
-                            .bind(StatusbarMsg::PluginItem(idx).encode()),
-                    );
-                }
-            }
+            right_pills::emit_plugin_items(
+                writer,
+                context,
+                kode_core::contributions::StatusbarAlignment::Right,
+            );
         });
     }
     writer.end();

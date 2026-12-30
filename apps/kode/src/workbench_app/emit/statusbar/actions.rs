@@ -271,18 +271,33 @@ pub(crate) fn reduce_statusbar(
 }
 
 fn dispatch_plugin_item(state: &mut WorkbenchState, idx: usize) {
-    if let Ok(controller) = state.controller.try_borrow() {
+    let resolved = state.controller.try_borrow().ok().and_then(|controller| {
         let snap = controller.plugin_snapshot();
-        if let Some(item) = snap.contributions.status_bar_items.get(idx) {
-            let detail = item
-                .command_id
-                .as_deref()
-                .and_then(|cid| snap.find_active_command(cid))
-                .map(|cmd| cmd.title.clone())
-                .or_else(|| (!item.tooltip.is_empty()).then(|| item.tooltip.clone()))
-                .unwrap_or_else(|| item.text.clone());
-            state.shell.notice = Some(format!("[{}] {detail}", item.plugin_id));
+        let item = snap.contributions.status_bar_items.get(idx)?;
+        if let Some(cid) = item.command_id.as_deref() {
+            if let Some(cmd) = snap.find_active_command(cid) {
+                return Some((
+                    Some(cmd.id.clone()),
+                    format!("[{}] {}", cmd.plugin_id, cmd.title),
+                ));
+            }
+            return Some((
+                None,
+                format!("[{}] Command not found: {cid}", item.plugin_id),
+            ));
         }
+        let detail = if item.tooltip.is_empty() {
+            item.text.clone()
+        } else {
+            item.tooltip.clone()
+        };
+        Some((None, format!("[{}] {detail}", item.plugin_id)))
+    });
+    if let Some((cmd_id, notice)) = resolved {
+        if let Some(id) = cmd_id {
+            state.shell.w6.quick_open.mru.record_command(&id);
+        }
+        state.shell.notice = Some(notice);
     }
 }
 

@@ -9,6 +9,7 @@ use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use super::super::super::super::common::RenderContext;
 use super::super::route;
+use super::settings_tab;
 use super::state::PluginDetailTab;
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::settings_draft_plugins as plugin_actions;
@@ -28,9 +29,18 @@ pub(super) fn emit_detail_pane(
             return;
         };
         emit_detail_header(writer, context, node.child(10), desc);
-        emit_tab_bar(writer, context, node.child(20), active_tab);
-        writer.container(node.child(30), ps.detail_body, |writer| match active_tab {
+        let has_settings = settings_tab::has_plugin_settings(desc);
+        let effective_tab = if active_tab == PluginDetailTab::Settings && !has_settings {
+            PluginDetailTab::Overview
+        } else {
+            active_tab
+        };
+        emit_tab_bar(writer, context, node.child(20), effective_tab, has_settings);
+        writer.container(node.child(30), ps.detail_body, |writer| match effective_tab {
             PluginDetailTab::Overview => emit_overview(writer, context, node.child(31), desc),
+            PluginDetailTab::Settings => {
+                settings_tab::emit_settings_tab(writer, context, node.child(33), desc);
+            }
             PluginDetailTab::AdditionalInfo => emit_info(writer, context, node.child(32), desc),
         });
     });
@@ -130,6 +140,7 @@ fn emit_tab_bar(
     context: &RenderContext<'_>,
     node: NodeKey,
     active_tab: PluginDetailTab,
+    show_settings: bool,
 ) {
     let ps = &context.styles.shell.settings.plugins;
     writer.container(node, ps.tab_bar, |writer| {
@@ -141,6 +152,16 @@ fn emit_tab_bar(
             active_tab == PluginDetailTab::Overview,
             plugin_actions::PLUGIN_TAB_OVERVIEW,
         );
+        if show_settings {
+            emit_tab(
+                writer,
+                context,
+                node.child(3),
+                &tr("settings-title"),
+                active_tab == PluginDetailTab::Settings,
+                plugin_actions::PLUGIN_TAB_SETTINGS,
+            );
+        }
         emit_tab(
             writer,
             context,

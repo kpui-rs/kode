@@ -13,13 +13,13 @@ use crate::workbench::jsonc::{JsonValue, JsonValueKind, JsoncParser};
 use super::toml::{TomlValue, parse_toml};
 use super::types::{
     ContextMenuTarget, MAX_PLUGIN_MANIFEST_BYTES, PLUGIN_SCHEMA_VERSION, PluginCapability,
-    PluginContribution, PluginId, PluginManifest, PluginManifestError, PluginSettingField,
-    PluginSettingFieldKind, validate_safe_contribution_id, validate_safe_relative_path,
+    PluginContribution, PluginId, PluginManifest, PluginManifestError,
+    validate_safe_contribution_id, validate_safe_relative_path,
 };
 
 /// Internal uniform representation decoupling TOML and JSONC decoding from validation.
 #[derive(Clone, Debug)]
-enum Node {
+pub(super) enum Node {
     String(String),
     Bool(bool),
     Int(i64),
@@ -58,12 +58,12 @@ impl Node {
         }
     }
 
-    fn as_str(&self) -> Option<&str> { match self { Self::String(s) => Some(s.as_str()), _ => None } }
-    fn as_bool(&self) -> Option<bool> { match self { Self::Bool(b) => Some(*b), _ => None } }
-    fn as_i64(&self) -> Option<i64> { match self { Self::Int(n) => Some(*n), _ => None } }
-    fn as_array(&self) -> Option<&[Self]> { match self { Self::Array(items) => Some(items.as_slice()), _ => None } }
+    pub(super) fn as_str(&self) -> Option<&str> { match self { Self::String(s) => Some(s.as_str()), _ => None } }
+    pub(super) fn as_bool(&self) -> Option<bool> { match self { Self::Bool(b) => Some(*b), _ => None } }
+    pub(super) fn as_i64(&self) -> Option<i64> { match self { Self::Int(n) => Some(*n), _ => None } }
+    pub(super) fn as_array(&self) -> Option<&[Self]> { match self { Self::Array(items) => Some(items.as_slice()), _ => None } }
     fn as_map(&self) -> Option<&BTreeMap<String, Self>> { match self { Self::Map(map) => Some(map), _ => None } }
-    fn get(&self, key: &str) -> Option<&Self> { self.as_map().and_then(|map| map.get(key)) }
+    pub(super) fn get(&self, key: &str) -> Option<&Self> { self.as_map().and_then(|map| map.get(key)) }
 }
 
 /// Parses and validates a `plugin.toml` manifest string (BOM-safe).
@@ -176,8 +176,15 @@ pub fn validate_manifest(manifest: &PluginManifest) -> Result<(), PluginManifest
             }
             PluginContribution::SettingsSection { id, fields, .. } => {
                 validate_safe_contribution_id(id)?;
+                let mut field_keys: BTreeSet<&str> = BTreeSet::new();
                 for field in fields {
                     validate_safe_contribution_id(&field.key)?;
+                    if !field_keys.insert(field.key.as_str()) {
+                        return Err(PluginManifestError::DuplicateContribution(format!(
+                            "settings:{id}.{}",
+                            field.key
+                        )));
+                    }
                 }
                 format!("settings:{id}")
             }
@@ -205,16 +212,23 @@ fn build_manifest(root: &Node) -> Result<PluginManifest, PluginManifestError> {
     let capabilities = parse_capabilities(root.get("capabilities"))?;
     let mut contributions = Vec::new();
     let nested = root.get("contributions");
+    let contributes = root.get("contributes");
     collect_commands(root.get("commands"), &mut contributions)?;
     collect_commands(nested.and_then(|n| n.get("commands")), &mut contributions)?;
+    collect_commands(contributes.and_then(|n| n.get("commands")), &mut contributions)?;
     collect_panels(root.get("panels"), &mut contributions)?;
     collect_panels(nested.and_then(|n| n.get("panels")), &mut contributions)?;
+    collect_panels(contributes.and_then(|n| n.get("panels")), &mut contributions)?;
     collect_status_items(root.get("status_bar_items"), &mut contributions)?;
     collect_status_items(root.get("status_bar"), &mut contributions)?;
     collect_status_items(nested.and_then(|n| n.get("status_bar_items")), &mut contributions)?;
+    collect_status_items(nested.and_then(|n| n.get("status_bar")), &mut contributions)?;
+    collect_status_items(contributes.and_then(|n| n.get("status_bar_items")), &mut contributions)?;
+    collect_status_items(contributes.and_then(|n| n.get("status_bar")), &mut contributions)?;
     collect_context_menus(root.get("context_menu_items"), &mut contributions)?;
     collect_context_menus(root.get("context_menus"), &mut contributions)?;
     collect_context_menus(nested.and_then(|n| n.get("context_menu_items")), &mut contributions)?;
+    collect_context_menus(contributes.and_then(|n| n.get("context_menu_items")), &mut contributions)?;
     collect_languages(root.get("languages"), &mut contributions)?;
     collect_languages(nested.and_then(|n| n.get("languages")), &mut contributions)?;
     collect_lsp_servers(root.get("lsp_servers"), &mut contributions)?;
@@ -223,8 +237,17 @@ fn build_manifest(root: &Node) -> Result<PluginManifest, PluginManifestError> {
     collect_formatters(nested.and_then(|n| n.get("formatters")), &mut contributions)?;
     collect_themes(root.get("themes"), &mut contributions)?;
     collect_themes(nested.and_then(|n| n.get("themes")), &mut contributions)?;
-    collect_settings_sections(root.get("settings_sections"), &mut contributions)?;
-    collect_settings_sections(nested.and_then(|n| n.get("settings_sections")), &mut contributions)?;
+    super::manifest_settings::collect_settings_sections(root.get("settings_sections"), &mut contributions)?;
+    super::manifest_settings::collect_settings_sections(nested.and_then(|n| n.get("settings_sections")), &mut contributions)?;
+    super::manifest_settings::collect_settings_sections(contributes.and_then(|n| n.get("settings_sections")), &mut contributions)?;
+    super::manifest_settings::collect_flat_settings(
+        [
+            root.get("settings"),
+            nested.and_then(|n| n.get("settings")),
+            contributes.and_then(|n| n.get("settings")),
+        ],
+        &mut contributions,
+    )?;
 
     Ok(PluginManifest {
         schema_version,
@@ -316,7 +339,7 @@ fn collect_status_items(node: Option<&Node>, out: &mut Vec<PluginContribution>) 
             tooltip: opt_str(item, "tooltip").unwrap_or_default(),
             alignment,
             priority: item.get("priority").and_then(Node::as_i64).unwrap_or(100) as i32,
-            command_id: opt_str(item, "command_id"),
+            command_id: opt_str(item, "command_id").or_else(|| opt_str(item, "command")),
             hideable: item.get("hideable").and_then(Node::as_bool).unwrap_or(true),
         });
     }
@@ -408,37 +431,6 @@ fn collect_themes(node: Option<&Node>, out: &mut Vec<PluginContribution>) -> Res
             id: required_str(item, "id")?,
             label: required_str(item, "label")?,
             path: required_str(item, "path")?,
-        });
-    }
-    Ok(())
-}
-
-fn collect_settings_sections(node: Option<&Node>, out: &mut Vec<PluginContribution>) -> Result<(), PluginManifestError> {
-    let Some(items) = node.and_then(Node::as_array) else { return Ok(()); };
-    for item in items {
-        let mut fields = Vec::new();
-        if let Some(raw_fields) = item.get("fields").and_then(Node::as_array) {
-            for field in raw_fields {
-                let kind_str = opt_str(field, "type").unwrap_or_else(|| "string".to_owned());
-                let kind = match kind_str.to_ascii_lowercase().as_str() {
-                    "bool" | "boolean" => PluginSettingFieldKind::Bool,
-                    "int" | "integer" => PluginSettingFieldKind::Int,
-                    "choice" | "enum" => PluginSettingFieldKind::Choice(str_vec(field.get("options"))),
-                    _ => PluginSettingFieldKind::String,
-                };
-                fields.push(PluginSettingField {
-                    key: required_str(field, "key")?,
-                    title: required_str(field, "title")?,
-                    description: opt_str(field, "description").unwrap_or_default(),
-                    kind,
-                    default_value: opt_str(field, "default").unwrap_or_default(),
-                });
-            }
-        }
-        out.push(PluginContribution::SettingsSection {
-            id: required_str(item, "id")?,
-            title: required_str(item, "title")?,
-            fields,
         });
     }
     Ok(())

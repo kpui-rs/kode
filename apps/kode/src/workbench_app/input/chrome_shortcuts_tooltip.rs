@@ -213,6 +213,34 @@ fn hit_test_panel_tooltips_ctx(
             return Some((target, rect, None));
         }
     }
+    hit_test_plugin_status_tooltip(state, ctx, pos)
+}
+
+fn hit_test_plugin_status_tooltip(
+    state: &WorkbenchState,
+    ctx: &EventCtx<'_>,
+    pos: Point<Px>,
+) -> Option<(TooltipTargetId, Rect<Px>, Option<String>)> {
+    let controller = state.controller.try_borrow().ok()?;
+    for (idx, item) in controller
+        .plugin_snapshot()
+        .contributions
+        .status_bar_items
+        .iter()
+        .enumerate()
+    {
+        if item.tooltip.is_empty() {
+            continue;
+        }
+        let key = crate::workbench_app::emit::statusbar::plugin_item_key(idx);
+        if let Some(rect) = hit_rect(ctx, key, pos) {
+            return Some((
+                TooltipTargetId::PluginStatusItem(idx),
+                rect,
+                Some(item.tooltip.clone()),
+            ));
+        }
+    }
     None
 }
 

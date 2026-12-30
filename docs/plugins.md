@@ -132,7 +132,14 @@ Declares dockable tool panel presets.
 Displays interactive items in the bottom status bar.
 
 - Required: `id`, `text`
-- Optional: `tooltip`, `alignment` (`"left"` or `"right"`, default `"right"`), `priority` (default `100`), `command_id`, `hideable` (default `true`)
+- Optional: `tooltip`, `alignment` (`"left"` or `"right"`, default `"right"`), `priority` (default `100`), `command_id` (alias: `command`), `hideable` (default `true`)
+
+Enabled plugin status bar items respect `alignment` and `priority`, expose a
+hover highlight and dynamic hover tooltip (`tooltip`), announce
+`SemanticRole::Button` to accessibility clients, and dispatch their declared
+command through the plugin command router (recording MRU and emitting toast
+feedback). Disabling or uninstalling the plugin immediately removes its items
+from both the rendered Status Bar and `WorkbenchContributions`.
 
 ### 4. `[[context_menu_items]]` (alias: `context_menus`)
 
@@ -226,14 +233,55 @@ Example custom `.jsonc` theme file:
 
 When a plugin theme is active, Kode resolves these custom tokens live across the workbench via its token-backed palette layer. Disabling or removing the providing plugin immediately falls back to the built-in default theme and persists that fallback in `settings.jsonc`.
 
-### 9. `[[settings_sections]]`
+### 9. `[[settings_sections]]` (aliases: `[[settings]]`, `[[contributes.settings]]`)
 
-Declares namespaced settings metadata sections.
+Declares namespaced settings metadata sections rendered live inside a
+dedicated **`Settings`** tab in `Settings -> Plugins` (`Overview | Settings |
+Additional Info`) whenever the selected plugin is enabled and declares at least
+one field.
 
-- Required: `id`, `title`
-- Optional: `fields` array where each field accepts:
-  - Required: `key`, `title`
-  - Optional: `description`, `type` (`"string"`, `"bool"`, `"int"`, `"choice"`), `options` (`string[]` for `"choice"`), `default`
+- Required for `[[settings_sections]]`: `id`, `title`, `fields`
+- Required for flat `[[contributes.settings]]`: `key` (groups automatically into a `"Settings"` section)
+- Each setting field accepts:
+  - Required: `key` (must be unique inside its section)
+  - Optional: `title` (defaults to `key`), `description`, `type` (`"string"`, `"bool"`/`"boolean"`, `"int"`/`"integer"`, `"choice"`/`"enum"`), `options` (`string[]` for `"choice"`/`"enum"`), `default` (native TOML/JSON boolean, integer, or string)
+
+Form controls match the field schema: checkbox for `boolean`, selector button
+for `enum`/`choice`, `- [value] +` stepper for `integer`, and inline text input
+for `string`, with per-field and bulk **Reset** controls when modified. Changes
+stay in the isolated Settings draft until **Apply** or **OK**, and are cleared
+cleanly by **Cancel**. User-modified overrides are persisted under
+`"pluginSettings"` in `settings.jsonc`:
+
+```toml
+[[status_bar]]
+id = "acme.status"
+text = "ACME:OK"
+tooltip = "Run Acme status check"
+alignment = "left"
+priority = 10
+command = "acme.hello.ping"
+
+[[contributes.settings]]
+key = "auto_lint"
+title = "Auto Lint"
+description = "Run lint checks automatically on save."
+type = "boolean"
+default = true
+
+[[contributes.settings]]
+key = "mode"
+title = "Mode"
+type = "enum"
+options = ["fast", "balanced", "strict"]
+default = "balanced"
+
+[[contributes.settings]]
+key = "endpoint"
+title = "Endpoint"
+type = "string"
+default = "https://example.invalid"
+```
 
 ## 4. Security Model: Capabilities & Path Confinement
 
@@ -295,6 +343,14 @@ Open **Settings** (`Ctrl+,`) and select **Plugins**:
   // Explicitly disable built-in or external plugins (takes precedence over plugins.enabled).
   "plugins.disabled": [
     "acme.hello-ext"
-  ]
+  ],
+
+  // User-modified plugin setting overrides validated against each plugin schema.
+  "pluginSettings": {
+    "acme.hello-ext": {
+      "auto_lint": false,
+      "mode": "strict"
+    }
+  }
 }
 ```

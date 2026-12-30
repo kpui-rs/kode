@@ -136,12 +136,16 @@ fn publish_panels(
     hub: &WorkbenchContributions,
     owner: OwnerId,
 ) -> Result<(), ContributionError> {
-    if snap.panels.is_empty() {
+    let existing = hub.panel_snapshot();
+    let had_plugin = existing
+        .contributions()
+        .iter()
+        .any(|c| c.key().starts_with("plugin."));
+    if snap.panels.is_empty() && !had_plugin {
         return Ok(());
     }
-    let panel_gen = hub.panel_snapshot().generation();
-    let mut merged: Vec<_> = hub
-        .panel_snapshot()
+    let panel_gen = existing.generation();
+    let mut merged: Vec<_> = existing
         .contributions()
         .iter()
         .filter(|c| !c.key().starts_with("plugin."))
@@ -171,12 +175,16 @@ fn publish_status_items(
     hub: &WorkbenchContributions,
     owner: OwnerId,
 ) -> Result<(), ContributionError> {
-    if snap.status_bar_items.is_empty() {
+    let existing = hub.statusbar_snapshot();
+    let had_plugin = existing
+        .contributions()
+        .iter()
+        .any(|c| c.key().starts_with("plugin."));
+    if snap.status_bar_items.is_empty() && !had_plugin {
         return Ok(());
     }
-    let sb_gen = hub.statusbar_snapshot().generation();
-    let mut merged: Vec<_> = hub
-        .statusbar_snapshot()
+    let sb_gen = existing.generation();
+    let mut merged: Vec<_> = existing
         .contributions()
         .iter()
         .filter(|c| !c.key().starts_with("plugin."))
@@ -207,12 +215,16 @@ fn publish_languages(
     hub: &WorkbenchContributions,
     owner: OwnerId,
 ) -> Result<(), ContributionError> {
-    if snap.languages.is_empty() {
+    let existing = hub.language_snapshot();
+    let had_plugin = existing
+        .contributions()
+        .iter()
+        .any(|c| c.key().starts_with("plugin."));
+    if snap.languages.is_empty() && !had_plugin {
         return Ok(());
     }
-    let lang_gen = hub.language_snapshot().generation();
-    let mut merged: Vec<_> = hub
-        .language_snapshot()
+    let lang_gen = existing.generation();
+    let mut merged: Vec<_> = existing
         .contributions()
         .iter()
         .filter(|c| !c.key().starts_with("plugin."))
