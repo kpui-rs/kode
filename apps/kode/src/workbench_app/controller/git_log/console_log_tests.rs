@@ -290,3 +290,29 @@ fn reflog_copy_oid_toasts_success_and_reveal_switches_to_git_log() {
         "Reveal must select the matching commit in Git Log"
     );
 }
+
+#[test]
+fn console_record_and_clear_bump_version_stamp_without_bumping_repo_or_diff_gen() {
+    let mut log = crate::workbench_app::controller::GitLogController::new_lazy(
+        PathBuf::from("."),
+        None,
+    );
+    let initial = log.version_stamp();
+    log.record_git_console_now("git commit -m \"fail\"", Some(1), "hook failed");
+    let after_record = log.version_stamp();
+    assert_ne!(
+        initial, after_record,
+        "recording a console entry must bump version_stamp for REGION_BOTTOM repaint"
+    );
+    assert_eq!(initial.0, after_record.0, "repo_gen must stay unchanged");
+    assert_eq!(initial.2, after_record.2, "diff_seq must stay unchanged");
+
+    log.clear_console();
+    let after_clear = log.version_stamp();
+    assert_ne!(
+        after_record, after_clear,
+        "clearing console must bump version_stamp for REGION_BOTTOM repaint"
+    );
+    assert_eq!(initial.0, after_clear.0, "repo_gen must stay unchanged");
+    assert_eq!(initial.2, after_clear.2, "diff_seq must stay unchanged");
+}

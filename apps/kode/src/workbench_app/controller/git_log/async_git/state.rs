@@ -43,6 +43,7 @@ pub(crate) struct AsyncGitState {
     pub(crate) diff_extras_in_flight: Option<DiffExtrasKey>,
     pub(crate) diff_open_in_flight: Option<u64>,
     pub(crate) pending_buffer_reload: bool,
+    pub(crate) console_gen: u64,
     pub(crate) branch: BranchOpState,
 }
 
@@ -74,6 +75,7 @@ impl Default for AsyncGitState {
             diff_extras_in_flight: None,
             diff_open_in_flight: None,
             pending_buffer_reload: false,
+            console_gen: 0,
             branch: BranchOpState::default(),
         }
     }
