@@ -293,7 +293,10 @@ fn emit_result_row(
         context.styles.shell.controls.menu_item
     };
     let title_fg = context.styles.text.body;
-    let subtitle_fg = if selected {
+    let is_dark = context.shell.theme == crate::workbench_app::theme::UiTheme::Dark;
+    let subtitle_fg = if selected && is_dark {
+        context.styles.text.body
+    } else if selected {
         context.styles.text.muted
     } else {
         context.styles.text.dim

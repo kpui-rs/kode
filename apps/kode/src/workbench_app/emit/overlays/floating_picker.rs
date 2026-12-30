@@ -165,13 +165,26 @@ fn emit_picker_row(
     if let Some(accept) = actions.accept_row {
         writer.on_click(accept.bind(abs_idx as u64));
     }
+    let is_dark = context.shell.theme == crate::workbench_app::theme::UiTheme::Dark;
+    let secondary_fg = if selected && is_dark {
+        context.styles.text.body
+    } else if selected {
+        context.styles.text.muted
+    } else {
+        context.styles.text.dim
+    };
     writer.text_styled(node.child(1), context.styles.text.body, &row.title);
     if !row.subtitle.is_empty() {
-        writer.text_styled(node.child(2), context.styles.text.dim, &row.subtitle);
+        writer.text_styled(node.child(2), secondary_fg, &row.subtitle);
     }
     spacer(writer, context, node.child(3));
     if let Some(badge) = row.badge.as_deref() {
-        writer.text_styled(node.child(4), context.styles.text.accent, badge);
+        let badge_fg = if selected {
+            context.styles.text.body
+        } else {
+            context.styles.text.accent
+        };
+        writer.text_styled(node.child(4), badge_fg, badge);
     }
     if let Some(keycap) = row.keycap.as_deref() {
         writer.container(node.child(5), styles.log_chip, |w| {

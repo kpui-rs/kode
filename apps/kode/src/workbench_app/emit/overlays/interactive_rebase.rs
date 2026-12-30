@@ -143,7 +143,16 @@ fn emit_rebase_row(
     routes: InteractiveRebaseRoutes,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let row_style = if idx == selected_row {
+    let is_selected = idx == selected_row;
+    let is_dark = context.shell.theme == crate::workbench_app::theme::UiTheme::Dark;
+    let secondary_fg = if is_selected && is_dark {
+        context.styles.text.body
+    } else if is_selected {
+        context.styles.text.muted
+    } else {
+        context.styles.text.dim
+    };
+    let row_style = if is_selected {
         styles.log_row_selected
     } else {
         styles.log_row
@@ -159,14 +168,14 @@ fn emit_rebase_row(
     }
     w.text_static(badge.child(1), context.styles.text.accent, item.action.label());
     w.end();
-    w.text_styled(row.child(2), context.styles.text.dim, &item.short_oid);
+    w.text_styled(row.child(2), secondary_fg, &item.short_oid);
     let display_msg = item
         .edited_message
         .as_deref()
         .unwrap_or(&item.original_subject);
     w.text_styled(row.child(3), context.styles.text.body, display_msg);
     spacer(w, context, row.child(4));
-    w.text_styled(row.child(5), context.styles.text.dim, &item.author);
+    w.text_styled(row.child(5), secondary_fg, &item.author);
     w.end();
 }
 

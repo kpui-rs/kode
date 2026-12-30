@@ -242,7 +242,7 @@ impl GitLogController {
             }
             CommitMenuAction::CompareWithLocal => {
                 let res = self.open_commit_diff_with_local(menu.handle).map(|path| {
-                    CommitMenuExecution::Completed {
+                    CommitMenuExecution::OpenedUi {
                         notice: tr_args("git-w22-diff-local-opened", &[("path", ArgValue::Str(&path))]),
                     }
                 });
@@ -257,7 +257,7 @@ impl GitLogController {
                         menu.short_oid.clone(),
                         menu.subject.clone(),
                     )
-                    .map(|()| CommitMenuExecution::Completed {
+                    .map(|()| CommitMenuExecution::OpenedUi {
                         notice: tr("git-w25-reset-modal-title"),
                     });
                 Some(res)
@@ -273,7 +273,7 @@ impl GitLogController {
             )),
             CommitMenuAction::EditCommitMessage => {
                 let res = self.open_reword_prompt_for(menu.handle).map(|()| {
-                    CommitMenuExecution::Completed {
+                    CommitMenuExecution::OpenedUi {
                         notice: tr_args(
                             "git-w25-reword-title",
                             &[("short", ArgValue::Str(&menu.short_oid))],
@@ -291,7 +291,7 @@ impl GitLogController {
                     input: String::new(),
                     error: None,
                 });
-                Some(Ok(CommitMenuExecution::Completed {
+                Some(Ok(CommitMenuExecution::OpenedUi {
                     notice: tr_args(
                         "git-w22-tag-prompt-title",
                         &[("short", ArgValue::Str(&menu.short_oid))],
@@ -300,11 +300,11 @@ impl GitLogController {
             }
             CommitMenuAction::GoToChild => Some(
                 self.go_to_child_commit(menu.handle)
-                    .map(|()| CommitMenuExecution::Completed { notice: String::new() }),
+                    .map(|()| CommitMenuExecution::OpenedUi { notice: String::new() }),
             ),
             CommitMenuAction::GoToParent => Some(
                 self.go_to_parent_commit(menu.handle)
-                    .map(|()| CommitMenuExecution::Completed { notice: String::new() }),
+                    .map(|()| CommitMenuExecution::OpenedUi { notice: String::new() }),
             ),
             _ => None,
         }

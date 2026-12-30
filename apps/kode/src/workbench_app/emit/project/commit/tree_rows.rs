@@ -10,7 +10,7 @@ use kpui::types::{Color, VectorCommand};
 
 use super::actions::CommitE2Msg;
 use super::repo_palette::{
-    COMMIT_FOCUS_BLUE, COMMIT_SELECTED_UNFOCUSED_BLUE, branch_pill_bg,
+    COMMIT_SELECTED_UNFOCUSED_BLUE, branch_pill_bg,
     effective_commit_panel_width, emit_indent_spacer, emit_repo_color_square,
     estimate_label_width, files_count_label, format_compacted_dir_display, rounded_rect_poly,
 };
@@ -21,9 +21,61 @@ use crate::workbench_app::controller::git_multi_repo::entry_file_status;
 use crate::workbench_app::emit::common::{RenderContext, git_style};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::shell_state::ActiveInput;
+use crate::workbench_app::theme::UiTheme;
 
 /// Row height shared across all Commit tree levels (`24px`).
 pub(super) const COMMIT_ROW_H_PX: f32 = 24.0;
+
+/// Resolves the selected-row highlight fill so both Dark and Light modes meet WCAG AA contrast.
+///
+/// Dark mode uses the theme's `accent_fill` (`>= 4.75:1` against white across all 6 dark themes),
+/// while Light mode uses the pale `list_selected_focused` / `list_selected_unfocused` surface so
+/// dark text, checkboxes, icons, and git-status labels stay crisp and harmonious.
+fn selected_row_fill(context: &RenderContext<'_>, focused: bool) -> Color {
+    let colors = context.shell.theme.colors();
+    if context.shell.theme == UiTheme::Dark {
+        if focused {
+            colors.accent_fill
+        } else {
+            COMMIT_SELECTED_UNFOCUSED_BLUE
+        }
+    } else if focused {
+        colors.active_row
+    } else {
+        colors.list_selected_unfocused
+    }
+}
+
+/// Resolves primary/secondary/icon foregrounds for a selected Commit tree row.
+fn selected_row_styles(
+    context: &RenderContext<'_>,
+) -> (kpui::prelude::StyleId, kpui::prelude::StyleId, kpui::prelude::StyleId) {
+    let t = &context.styles.text;
+    if context.shell.theme == UiTheme::Dark {
+        (t.white, t.white, t.white)
+    } else {
+        (t.body, t.muted, t.muted)
+    }
+}
+
+/// Resolves base-sized filename style for a selected Commit file row.
+fn selected_file_label_style(
+    context: &RenderContext<'_>,
+    status: kode_core::workspace::GitFileStatus,
+) -> kpui::prelude::StyleId {
+    let t = &context.styles.text;
+    if context.shell.theme == UiTheme::Dark {
+        return t.white;
+    }
+    match status {
+        kode_core::workspace::GitFileStatus::Added
+        | kode_core::workspace::GitFileStatus::Untracked => t.explorer_git_added,
+        kode_core::workspace::GitFileStatus::Modified => t.explorer_git_modified,
+        kode_core::workspace::GitFileStatus::Deleted => t.explorer_git_deleted,
+        kode_core::workspace::GitFileStatus::Conflict => t.explorer_git_conflict,
+        _ => t.body,
+    }
+}
 
 /// Presentation and action inputs for one top-level Commit bucket row (`Changes` / `Unversioned Files`).
 pub(super) struct RootBucketSpec<'a> {
@@ -49,11 +101,7 @@ fn begin_selectable_row(
     let panel_w = effective_commit_panel_width(context);
     let pill_w = (panel_w - 8.0).max(80.0);
     let focused = context.shell.active_input != ActiveInput::Commit;
-    let fill = if focused {
-        COMMIT_FOCUS_BLUE
-    } else {
-        COMMIT_SELECTED_UNFOCUSED_BLUE
-    };
+    let fill = selected_row_fill(context, focused);
     writer.begin_container(row, context.styles.shell.frame.fit_row);
     apply_fixed_size(writer, panel_w, COMMIT_ROW_H_PX);
     emit_indent_spacer(writer, context, row.child(90), 4.0);
@@ -92,9 +140,10 @@ pub(super) fn emit_root_bucket_row(
     let count_text = files_count_label(spec.summary.total);
     let stage_lbl = tr("git-tree-stage-toggle");
     let stage_action = (spec.summary.state != StageCheckState::Conflict).then_some(spec.toggle_stage);
-    let text_style = if spec.selected { context.styles.text.white } else { context.styles.text.body };
-    let count_style = if spec.selected { context.styles.text.white } else { context.styles.text.dim };
-    let icon_style = if spec.selected { context.styles.text.white } else { context.styles.text.muted };
+    let (sel_text, sel_count, sel_icon) = selected_row_styles(context);
+    let text_style = if spec.selected { sel_text } else { context.styles.text.body };
+    let count_style = if spec.selected { sel_count } else { context.styles.text.dim };
+    let icon_style = if spec.selected { sel_icon } else { context.styles.text.muted };
 
     let wrapped = begin_selectable_row(writer, context, row, spec.selected);
     writer.begin_container(row.child(1), context.styles.shell.frame.topbar_group);
@@ -273,7 +322,11 @@ pub(super) fn emit_file_row(
     let state = entry.stage_state();
     let status = entry_file_status(entry);
     let selected = context.shell.commit_drawers.tree_nav.selected_path() == Some(entry.path());
-    let status_fg = if selected { context.styles.text.white } else { git_style(context, status) };
+    let status_fg = if selected {
+        selected_file_label_style(context, status)
+    } else {
+        git_style(context, status)
+    };
     let stage_lbl = tr("git-tree-stage-toggle");
     let (file_icon_src, file_icon_style) = crate::icons::theme::resolve_entry_icon(
         context.shell.settings.v5.icon_theme.as_str(),

@@ -350,6 +350,9 @@ fn emit_row(
         } else {
             let row_label_style = if is_cut_row(context, &row.path) {
                 context.styles.text.explorer_git_ignored
+            } else if is_selected && context.shell.theme == crate::workbench_app::theme::UiTheme::Dark {
+                // Dark list selection fill drops tinted git-status ink below WCAG AA contrast.
+                context.styles.text.body
             } else {
                 label_style
             };

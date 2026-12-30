@@ -23,6 +23,45 @@ pub(crate) const AMBER_TAG_COLOR: Color = Color::from_rgba8_unpremultiplied(0xE0
 pub(crate) const TEAL_REF_COLOR: Color = Color::from_rgba8_unpremultiplied(0x3F, 0x8E, 0x85, 0xFF);
 /// Vivid blue selection fill matching the dark reference selected commit row.
 pub(crate) const VIVID_SELECT_BG: Color = Color::from_rgba8_unpremultiplied(0x2E, 0x43, 0x6E, 0xFF);
+
+/// Returns the active selected-row background matching `log_styles::interactive_log_row`.
+///
+/// Dark polarity uses the deep navy highlight (`#2E436E`), while Light polarity uses the pale
+/// `list_selected_focused` token so dark text remains crisp and high-contrast.
+#[must_use]
+pub(crate) const fn selected_log_row_bg(is_dark: bool, colors: ThemeColors) -> Color {
+    if is_dark {
+        VIVID_SELECT_BG
+    } else {
+        colors.active_row
+    }
+}
+
+/// Returns the high-contrast primary text style for a selected Git Log row in either polarity.
+#[must_use]
+pub(crate) const fn selected_log_primary_style(
+    styles: &crate::workbench_app::chrome::ChromeStyles,
+    is_dark: bool,
+) -> kpui::prelude::StyleId {
+    if is_dark {
+        styles.text.white
+    } else {
+        styles.text.body
+    }
+}
+
+/// Returns the high-contrast secondary text style for a selected Git Log row in either polarity.
+#[must_use]
+pub(crate) const fn selected_log_secondary_style(
+    styles: &crate::workbench_app::chrome::ChromeStyles,
+    is_dark: bool,
+) -> kpui::prelude::StyleId {
+    if is_dark {
+        styles.text.body
+    } else {
+        styles.text.muted
+    }
+}
 /// Reference active underline / accent highlight blue.
 #[allow(dead_code, reason = "Shared reference highlight constant")]
 pub(crate) const ACCENT_BLUE: Color = Color::from_rgba8_unpremultiplied(0x35, 0x74, 0xF0, 0xFF);

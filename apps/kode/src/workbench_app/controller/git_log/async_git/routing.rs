@@ -64,6 +64,8 @@ impl GitLogController {
         self.w9.virtual_row_selected = false;
         self.w9.commit_menu = None;
         self.w9.destructive_guard = None;
+        self.w9.reset_modal = None;
+        self.w9.reword_prompt = None;
         self.graph_scroll_offset = 0;
         self.details_scroll_offset = 0;
         self.last_error = None;
@@ -91,6 +93,9 @@ impl GitLogController {
         self.e4.selected_repo_section = None;
         self.w9.virtual_uncommitted = None;
         self.w9.virtual_row_selected = false;
+        self.w9.commit_menu = None;
+        self.w9.reset_modal = None;
+        self.w9.reword_prompt = None;
         self.graph_scroll_offset = 0;
         self.details_scroll_offset = 0;
         self.last_error = None;
