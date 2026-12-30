@@ -261,7 +261,8 @@ fn emit_status_summary_row(
         view.snapshot,
     );
     let tone = master_status_tone(view.master_enabled, view.snapshot);
-    writer.container(node, s.quota_row, |writer| {
+    // Use `setting_row` (FitContent height) so the 28px Refresh button is never clipped by 22px `quota_row`.
+    writer.container(node, s.setting_row, |writer| {
         StatusBadge::new(&live_status)
             .with_tone(tone)
             .with_a11y_name("LSP master status")
@@ -326,7 +327,8 @@ fn emit_install_banner(
                 &[("target", ArgValue::Str(&active.target))],
             )
         };
-        writer.container(node.child(1), s.quota_row, |writer| {
+        // Use `setting_row` (FitContent height) so the 28px Cancel button is never clipped.
+        writer.container(node.child(1), s.setting_row, |writer| {
             writer.text_styled(node.child(2), context.styles.text.body, &heading);
             if active.running
                 && let Some(cancel) = callbacks.cancel_install
@@ -404,11 +406,16 @@ fn emit_server_row(
                 &[("label", ArgValue::Str(entry.display_label))],
             );
             writer.begin_container(node.child(7), context.styles.shell.frame.fit_row);
+            // Match the header's reserved switch column so Status badges align strictly vertically.
+            apply_fixed_width(writer, SWITCH_COL_WIDTH_PX);
             if let Some(action) = callbacks.toggle_for(entry.primary_language) {
                 writer.on_click(action);
             }
             writer.a11y(SemanticRole::CheckBox, &a11y_label);
             writer.a11y_value(if on { "ON" } else { "OFF" });
+            writer.begin_container(node.child(7).child(0), context.styles.shell.frame.fit_row);
+            apply_fixed_width(writer, 6.0);
+            writer.end();
             emit_check_box(writer, context, node.child(7).child(1), on);
             writer.end();
             writer.begin_container(node.child(8), context.styles.shell.frame.fit_row);
@@ -463,7 +470,7 @@ fn emit_row_action_button(
                         install,
                     );
                 } else {
-                    writer.text_styled(node, context.styles.text.dim, entry.install_hint);
+                    writer.text_styled(node, context.styles.text.dim, &tr("lsp-mgr-action-manual"));
                 }
             } else {
                 writer.text_styled(node, context.styles.text.dim, &tr("lsp-mgr-action-manual"));

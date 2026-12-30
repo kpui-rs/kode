@@ -95,7 +95,7 @@ impl EditorHighlightStyles {
             inlay_hint_text: intern_inlay_text(setup, colors)?,
             inlay_hint_gap: intern_inlay_gap(setup)?,
             line_num_col: intern_line_num_col(setup)?,
-            fold_pill: intern_fold_pill(setup, colors)?,
+            fold_pill: intern_fold_pill(setup, colors, is_dark)?,
             fold_pill_text: intern_fold_pill_text(setup, colors)?,
         })
     }
@@ -301,11 +301,29 @@ fn intern_line_num_col(
         .map_err(|_| RegisterError::RegistryFull)
 }
 
+/// Computes `(fill, border)` for the collapsed `...` fold pill across Dark and Light themes.
+///
+/// Dark themes keep the elevated surface and divider hairline; Light themes tint the fill subtly
+/// off the editor canvas and strengthen the border so the pill stands out cleanly while preserving
+/// WCAG AA contrast for `colors.text_muted`.
+pub(crate) fn fold_pill_palette_for(colors: ThemeColors, is_dark: bool) -> (Color, Color) {
+    if is_dark {
+        (colors.card_elevated, colors.divider)
+    } else {
+        (
+            kpui::kit::mix(colors.text_muted, colors.card, 0.09),
+            kpui::kit::mix(colors.text_muted, colors.input_border, 0.55),
+        )
+    }
+}
+
 /// Registers the clickable rounded `...` pill badge shown after collapsed fold header lines.
 fn intern_fold_pill(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    is_dark: bool,
 ) -> Result<StyleId, RegisterError> {
+    let (bg, border) = fold_pill_palette_for(colors, is_dark);
     setup
         .intern_style(
             StyleEntry::new()
@@ -320,8 +338,8 @@ fn intern_fold_pill(
                 )
                 .with_paint(
                     PaintStyle::new()
-                        .with_background(ColorVal::literal(colors.card_elevated))
-                        .with_border_color(ColorVal::literal(colors.divider))
+                        .with_background(ColorVal::literal(bg))
+                        .with_border_color(ColorVal::literal(border))
                         .with_border_widths(Edges::all(Px(1.0)))
                         .with_corner_radii(Corners::all(Px(3.0))),
                 )
