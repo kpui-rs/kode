@@ -2,33 +2,34 @@
 
 //! Shared pure Wave 9 Git Log view-model types consumed by both controller and emitters.
 
+mod filter_models;
 mod w22_models;
 mod w25_models;
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+pub(crate) use self::filter_models::{
+    DatePreset, FilterCandidateContext, FilterCandidates, GitLogFilterDropdown,
+    count_active_filters, format_filter_chip_label,
+};
+#[cfg(test)]
+pub(crate) use self::filter_models::top_level_folder;
 pub(crate) use self::w22_models::{
     BranchDeleteConfirmState, BranchMenuAction, BranchMenuState, GitLogSortOrder, TagPromptState,
-    format_epoch_date_utc,
 };
+#[cfg(test)]
+pub(crate) use self::w22_models::format_epoch_iso_utc;
 pub(crate) use self::w25_models::{
     CommitContextMenuState, CommitMenuAction, ResetBranchModalState, ResetMode, RewordPromptState,
 };
 
-use kode_git::{
-    CommitDetails, CommitHandle, DiffCompareMode, GitLogCommit, GitLogFilter, GitRefEntry,
-    GitRefKind, RepoOpState, StageCheckState,
-};
 use kode_core::i18n::ArgValue;
+use kode_git::{CommitHandle, DiffCompareMode, RepoOpState, StageCheckState};
 
 use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Sentinel route handle reserved exclusively for Virtual Row 0 (`CommitHandleMap` starts at `1`).
 pub(crate) const VIRTUAL_UNCOMMITTED_HANDLE: CommitHandle = CommitHandle::new(0);
-
-const MAX_FILTER_CANDIDATES: usize = 64;
-const SECS_PER_DAY: i64 = 86_400;
 
 /// One uncommitted file entry derived from a live porcelain v2 status snapshot.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -162,200 +163,6 @@ impl VirtualUncommittedRow {
             .map(|file| file.path.clone())
             .collect()
     }
-}
-
-/// Active filter dropdown popover inside the Git Log filter toolbar.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) enum GitLogFilterDropdown {
-    #[default]
-    None,
-    Branch,
-    Author,
-    Date,
-    Path,
-}
-
-impl GitLogFilterDropdown {
-    /// Returns the localized chip label for this dropdown.
-    pub(crate) fn label(self) -> String {
-        match self {
-            Self::None => String::new(),
-            Self::Branch => tr("git-filter-branch"),
-            Self::Author => tr("git-filter-author"),
-            Self::Date => tr("git-filter-date"),
-            Self::Path => tr("git-filter-path"),
-        }
-    }
-
-    /// Returns `true` when any dropdown popover is currently open.
-    pub(crate) const fn is_open(self) -> bool {
-        !matches!(self, Self::None)
-    }
-
-    /// Encodes this dropdown as a compact route payload.
-    pub(crate) const fn raw(self) -> u64 {
-        match self {
-            Self::None => 0,
-            Self::Branch => 1,
-            Self::Author => 2,
-            Self::Date => 3,
-            Self::Path => 4,
-        }
-    }
-
-    /// Decodes a route payload into a typed dropdown selector.
-    #[allow(
-        dead_code,
-        reason = "Wired by Integration Owner when shared messages.rs adds Git Log dropdown route variants."
-    )]
-    pub(crate) const fn from_raw(raw: u64) -> Option<Self> {
-        match raw {
-            0 => Some(Self::None),
-            1 => Some(Self::Branch),
-            2 => Some(Self::Author),
-            3 => Some(Self::Date),
-            4 => Some(Self::Path),
-            _ => None,
-        }
-    }
-}
-
-/// Built-in localized date range presets for the Date filter dropdown.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub(crate) enum DatePreset {
-    #[default]
-    All,
-    Today,
-    Last7Days,
-    Last30Days,
-    Last1Year,
-}
-
-impl DatePreset {
-    /// Canonical dropdown display order.
-    pub(crate) const ALL: [Self; 5] = [
-        Self::All,
-        Self::Today,
-        Self::Last7Days,
-        Self::Last30Days,
-        Self::Last1Year,
-    ];
-
-    /// Returns the localized label shown inside the date dropdown and chip.
-    pub(crate) fn label(self) -> String {
-        match self {
-            Self::All => tr("git-date-all"),
-            Self::Today => tr("git-date-today"),
-            Self::Last7Days => tr("git-date-7d"),
-            Self::Last30Days => tr("git-date-30d"),
-            Self::Last1Year => tr("git-date-1y"),
-        }
-    }
-
-    /// Encodes this preset as a compact route payload.
-    pub(crate) const fn raw(self) -> u64 {
-        match self {
-            Self::All => 0,
-            Self::Today => 1,
-            Self::Last7Days => 2,
-            Self::Last30Days => 3,
-            Self::Last1Year => 4,
-        }
-    }
-
-    /// Computes the inclusive `YYYY-MM-DD` start date relative to `now_epoch_secs` (UTC).
-    pub(crate) fn to_date_from(self, now_epoch_secs: i64) -> Option<String> {
-        let days_back = match self {
-            Self::All => return None,
-            Self::Today => 0_i64,
-            Self::Last7Days => 7_i64,
-            Self::Last30Days => 30_i64,
-            Self::Last1Year => 365_i64,
-        };
-        let target_secs = now_epoch_secs.saturating_sub(days_back.saturating_mul(SECS_PER_DAY));
-        Some(format_epoch_date_utc(target_secs))
-    }
-}
-
-/// Deduplicated candidate lists populating the 4 interactive Git Log filter dropdowns.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct FilterCandidates {
-    pub(crate) branches: Vec<String>,
-    pub(crate) authors: Vec<String>,
-    pub(crate) date_presets: Vec<(DatePreset, Option<String>)>,
-    pub(crate) paths: Vec<String>,
-}
-
-impl FilterCandidates {
-    /// Builds bounded, sorted dropdown candidates from the loaded repository snapshot.
-    pub(crate) fn build(
-        refs: &[GitRefEntry],
-        commits: &[GitLogCommit],
-        selected_details: Option<&CommitDetails>,
-        virtual_uncommitted: Option<&VirtualUncommittedRow>,
-        now_epoch_secs: i64,
-    ) -> Self {
-        let mut branch_set = BTreeSet::new();
-        for entry in refs {
-            if entry.kind != GitRefKind::Head && !entry.name.trim().is_empty() {
-                branch_set.insert(entry.name.clone());
-            }
-        }
-        let mut author_set = BTreeSet::new();
-        for commit in commits {
-            if !commit.author.trim().is_empty() {
-                author_set.insert(commit.author.clone());
-            }
-        }
-        let mut path_set = BTreeSet::new();
-        if let Some(details) = selected_details {
-            for file in &details.files {
-                if !file.path.trim().is_empty() {
-                    path_set.insert(file.path.clone());
-                }
-            }
-        }
-        if let Some(uncommitted) = virtual_uncommitted {
-            for file in &uncommitted.files {
-                if !file.path.trim().is_empty() {
-                    path_set.insert(file.path.clone());
-                }
-            }
-        }
-        let date_presets = DatePreset::ALL
-            .into_iter()
-            .map(|preset| (preset, preset.to_date_from(now_epoch_secs)))
-            .collect();
-        Self {
-            branches: branch_set.into_iter().take(MAX_FILTER_CANDIDATES).collect(),
-            authors: author_set.into_iter().take(MAX_FILTER_CANDIDATES).collect(),
-            date_presets,
-            paths: path_set.into_iter().take(MAX_FILTER_CANDIDATES).collect(),
-        }
-    }
-}
-
-/// Counts active filter dimensions so UI chips and clear-filter cues stay accurate.
-pub(crate) fn count_active_filters(filter: &GitLogFilter) -> usize {
-    let mut count = 0_usize;
-    if !filter.query.trim().is_empty() {
-        count += 1;
-    }
-    if filter.branch.as_deref().is_some_and(|s| !s.is_empty()) {
-        count += 1;
-    }
-    if filter.author.as_deref().is_some_and(|s| !s.is_empty()) {
-        count += 1;
-    }
-    if filter.date_from.as_deref().is_some_and(|s| !s.is_empty())
-        || filter.date_to.as_deref().is_some_and(|s| !s.is_empty())
-    {
-        count += 1;
-    }
-    if filter.path.as_deref().is_some_and(|s| !s.is_empty()) {
-        count += 1;
-    }
-    count
 }
 
 /// Preflight guard required before executing `git reset --hard`.

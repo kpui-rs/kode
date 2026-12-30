@@ -238,6 +238,7 @@ impl GitLogController {
                 self.record_console("git log --topo-order", started, Some(0), "");
                 self.last_error = None;
                 self.sync_w9_snapshot();
+                self.record_seen_candidates();
                 self.sync_head_meta_from_commits();
                 self.spawn_head_metadata_refresh();
                 self.spawn_merged_refs_refresh();
@@ -336,6 +337,7 @@ impl GitLogController {
                 self.w9.virtual_row_selected = false;
                 self.selected_handle = Some(handle);
                 self.selected_details = Some(details);
+                self.record_seen_candidates();
                 self.collapsed_dirs.clear();
                 self.details_scroll_offset = 0;
                 self.record_console("git show --no-patch", started, Some(0), "");
@@ -443,6 +445,7 @@ impl GitLogController {
             virtual_uncommitted: self.w9.virtual_uncommitted.clone(),
             virtual_row_selected: self.w9.virtual_row_selected,
             active_dropdown: self.w9.active_dropdown,
+            active_date_preset: self.w9.active_date_preset,
             active_filter_count,
             filter_candidates,
             repo_op_state: self.w9.repo_op_state,

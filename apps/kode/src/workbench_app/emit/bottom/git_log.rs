@@ -31,6 +31,7 @@ pub(crate) const LOG_FILE_ROW_HEIGHT_PX: f32 = 22.0;
 #[allow(dead_code, reason = "Retained for layout calculations when footer bar is hidden")]
 pub(crate) const DETAILS_FOOTER_HEIGHT_PX: f32 = 0.0;
 
+pub(crate) use self::graph_pane::estimate_filter_chip_rect;
 pub(crate) use self::refs_pane::refs_row_count;
 
 #[cfg(test)]
@@ -41,7 +42,7 @@ use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 pub(crate) use self::popups::GitLogW9Routes;
 use self::popups::{
     emit_branch_context_menu, emit_branch_delete_confirm_dialog, emit_commit_context_menu,
-    emit_destructive_reset_dialog, emit_filter_dropdown_popup, emit_tag_prompt_dialog,
+    emit_destructive_reset_dialog, emit_tag_prompt_dialog,
 };
 use self::repo_visuals::{CompactGlyph, emit_compact_glyph};
 use self::winc_icons::{apply_fixed_size, apply_fixed_w};
@@ -183,19 +184,13 @@ fn emit_git_splitter(writer: &mut SlotWriter, context: &RenderContext<'_>, id: S
     writer.end();
 }
 
-/// Emits floating Git Log filter dropdown, commit context menu, and destructive reset dialog.
+/// Emits floating Git Log commit context menu, branch menus, and destructive reset dialog.
+///
+/// The 4 interactive filter dropdown popovers are emitted separately by
+/// `emit::overlays::git_log_filter_popover::emit`.
 pub(crate) fn emit_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let data = &context.view.git_log;
     let w9_routes = context.routes.git_log_w9;
-    if data.active_dropdown.is_open() {
-        emit_filter_dropdown_popup(
-            writer,
-            context,
-            key("kode/git_log/dropdown_overlay"),
-            data.active_dropdown,
-            w9_routes,
-        );
-    }
     if let Some(menu_state) = data.commit_menu.as_ref() {
         emit_commit_context_menu(
             writer,

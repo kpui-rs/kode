@@ -18,6 +18,7 @@ use self::badges::{
     is_stash_full_ref,
 };
 use self::filter_bar::emit_filter_bar;
+pub(crate) use self::filter_bar::estimate_filter_chip_rect;
 use self::layout_math::{
     AUTHOR_COL_WIDTH_PX, DATE_COL_WIDTH_PX, compute_git_log_list_width, compute_subject_cols,
     fallback_git_log_list_width,
@@ -60,7 +61,7 @@ fn visible_commit_budget(context: &RenderContext<'_>) -> usize {
         .max(1.0)) as usize
 }
 
-fn estimate_list_width(context: &RenderContext<'_>, combined_empty: bool) -> f32 {
+pub(super) fn estimate_list_width(context: &RenderContext<'_>, combined_empty: bool) -> f32 {
     let panes = crate::workbench_app::layout_prefs::GitPaneVisibility {
         refs_visible: !context.shell.git_tree_collapsed,
         details_visible: !combined_empty && !context.shell.git_details_collapsed,

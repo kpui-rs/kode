@@ -178,15 +178,14 @@ fn four_filter_dropdowns_toggle_select_and_clear_filters_reset_all() {
             .authors
             .contains(&"Kode Fix G3".to_owned())
     );
-    assert_eq!(view.filter_candidates.date_presets.len(), 5);
+    assert_eq!(view.filter_candidates.date_presets.len(), 4);
     assert_eq!(
         DatePreset::ALL.map(DatePreset::label),
         [
             crate::workbench_app::i18n::tr("git-date-all"),
-            crate::workbench_app::i18n::tr("git-date-today"),
+            crate::workbench_app::i18n::tr("git-date-24h"),
             crate::workbench_app::i18n::tr("git-date-7d"),
             crate::workbench_app::i18n::tr("git-date-30d"),
-            crate::workbench_app::i18n::tr("git-date-1y"),
         ]
     );
 

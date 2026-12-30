@@ -3,26 +3,31 @@
 //! Single-row `28px` Git Log filter bar matching the reference layout:
 //! `[Search Text or hash  .*  Cc]  [Branch v] [User v] [Date v] [Paths v] [sort] ... [Refresh] [Cherry-Pick] [Options]`.
 
-use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
 
 use super::super::super::super::common::{RenderContext, command_action, g3_action, spacer};
-use super::super::LOG_HEADER_HEIGHT_PX;
-use super::super::graph_lanes_ui::truncate_width;
-use super::super::log_models::GitLogFilterDropdown;
+use super::super::log_models::{DatePreset, GitLogFilterDropdown, format_filter_chip_label};
 use super::super::popups::GitLogW9Routes;
 use super::super::repo_visuals::{CompactGlyph, emit_compact_glyph};
 use super::super::winc_icons::{apply_fixed_h, apply_fixed_size, apply_fixed_w};
 use super::super::winc_palette;
+use super::super::{LOG_HEADER_HEIGHT_PX, LOG_RAIL_WIDTH_PX};
+use super::layout_math::RENDERED_MIN_REFS_W_PX;
 use crate::icons::KodeIcon;
+use crate::theme::metrics::{PANEL_GAP, SPLITTER_HIT_PX, STRIPE_W};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::{Command, G3Command};
+use crate::workbench_app::shell_state::{STATUSBAR_HEIGHT_PX, split_bottom_height};
 
 const SEARCH_MIN_PX: f32 = 120.0;
 const SEARCH_HARD_MIN_PX: f32 = 80.0;
 const SEARCH_MAX_PX: f32 = 220.0;
 const FILTER_BAR_PAD_X_PX: f32 = 14.0;
-const FILTER_BAR_GAP_PX: f32 = 5.0;
-const CHIP_PAD_X_PX: f32 = 12.0;
+const FILTER_BAR_PAD_LEFT_PX: f32 = 10.0;
+const FILTER_BAR_GAP_PX: f32 = 6.0;
+const CHIP_PAD_X_PX: f32 = 16.0;
+const CHIP_HEIGHT_PX: f32 = 22.0;
+const GIT_HEADER_HEIGHT_PX: f32 = 30.0;
 const AVG_CHAR_PX: f32 = 6.2;
 
 /// Resolved responsive sizing for the `28px` Git Log filter bar.
@@ -48,7 +53,7 @@ pub(super) fn compute_filter_bar_layout(
     let desired_search = search_width_px(list_header_w);
     let compact = list_header_w < 720.0;
     let labels = ["Branch \u{25be}", "User \u{25be}", "Date \u{25be}", "Paths \u{25be}"];
-    let mut fixed = FILTER_BAR_PAD_X_PX + 80.0; // right icons + inline .* / Cc
+    let mut fixed = FILTER_BAR_PAD_X_PX + 80.0;
     for label in labels {
         fixed += approx_text_w(label) + CHIP_PAD_X_PX + FILTER_BAR_GAP_PX;
     }
@@ -75,7 +80,112 @@ pub(super) fn search_width_px(list_header_w: f32) -> f32 {
     (SEARCH_MIN_PX + (SEARCH_MAX_PX - SEARCH_MIN_PX) * t).round()
 }
 
-/// Emits the single `28px` filter bar matching `ref-2` and `ref-3`.
+/// Resolves the active display value for each of the 4 filter chips.
+pub(crate) fn chip_display_value(
+    branch: Option<&str>,
+    author: Option<&str>,
+    date_preset: DatePreset,
+    date_from: Option<&str>,
+    path: Option<&str>,
+    dropdown: GitLogFilterDropdown,
+) -> Option<String> {
+    match dropdown {
+        GitLogFilterDropdown::Branch => branch.filter(|s| !s.trim().is_empty()).map(str::to_owned),
+        GitLogFilterDropdown::Author => author.filter(|s| !s.trim().is_empty()).map(str::to_owned),
+        GitLogFilterDropdown::Date => {
+            if date_preset.is_active() {
+                Some(date_preset.label())
+            } else {
+                date_from.filter(|s| !s.trim().is_empty()).map(str::to_owned)
+            }
+        }
+        GitLogFilterDropdown::Path => path.filter(|s| !s.trim().is_empty()).map(str::to_owned),
+        GitLogFilterDropdown::None => None,
+    }
+}
+
+/// Computes the estimated screen rect of one filter chip so popovers anchor directly to it.
+pub(crate) fn estimate_filter_chip_rect(
+    context: &RenderContext<'_>,
+    dropdown: GitLogFilterDropdown,
+) -> Rect<Px> {
+    let vw = context.viewport.width.0;
+    let vh = context.viewport.height.0;
+    let bottom_h = context
+        .view
+        .pane_heights
+        .git_log_px
+        .filter(|h| h.is_finite() && *h > 0.0)
+        .map_or_else(
+            || split_bottom_height(vh, context.diff_toolbar),
+            |body_h| body_h + GIT_HEADER_HEIGHT_PX + 1.0,
+        );
+    let bar_y = (vh - STATUSBAR_HEIGHT_PX - bottom_h + GIT_HEADER_HEIGHT_PX + 1.0).max(0.0);
+    let panes = crate::workbench_app::layout_prefs::GitPaneVisibility {
+        refs_visible: !context.shell.git_tree_collapsed,
+        details_visible: !context.shell.git_details_collapsed,
+    };
+    let refs_w = if panes.refs_visible {
+        context
+            .w10
+            .map_or(super::super::LOG_BRANCHES_WIDTH_PX, |w| {
+                w.layout_prefs.effective_git_refs_width(vw, panes)
+            })
+            .max(RENDERED_MIN_REFS_W_PX)
+            + SPLITTER_HIT_PX
+    } else {
+        0.0
+    };
+    let list_w = super::estimate_list_width(context, context.view.git_log.commits.is_empty());
+    let data = &context.view.git_log;
+    let count_text = format_live_count_text(data);
+    let bar = compute_filter_bar_layout(list_w, None, data.active_filter_count > 0, &count_text);
+    let mut x = STRIPE_W + PANEL_GAP + LOG_RAIL_WIDTH_PX + 1.0 + refs_w + FILTER_BAR_PAD_LEFT_PX
+        + bar.search_w + FILTER_BAR_GAP_PX;
+    let chips = [
+        (GitLogFilterDropdown::Branch, tr("git-filter-branch")),
+        (GitLogFilterDropdown::Author, tr("git-filter-user")),
+        (GitLogFilterDropdown::Date, tr("git-filter-date")),
+        (GitLogFilterDropdown::Path, tr("git-w21-paths")),
+    ];
+    for (kind, name) in chips {
+        let val = chip_display_value(
+            data.filter.branch.as_deref(),
+            data.filter.author.as_deref(),
+            data.active_date_preset,
+            data.filter.date_from.as_deref(),
+            data.filter.path.as_deref(),
+            kind,
+        );
+        let label = format_filter_chip_label(&name, val.as_deref(), bar.compact);
+        let w = approx_text_w(&label) + CHIP_PAD_X_PX;
+        if kind == dropdown {
+            return Rect {
+                origin: Point::new(Px(x), Px(bar_y + (LOG_HEADER_HEIGHT_PX - CHIP_HEIGHT_PX) * 0.5)),
+                size: Size::new(Px(w), Px(CHIP_HEIGHT_PX)),
+            };
+        }
+        x += w + FILTER_BAR_GAP_PX;
+    }
+    Rect {
+        origin: Point::new(Px(x), Px(bar_y + 3.0)),
+        size: Size::new(Px(64.0), Px(CHIP_HEIGHT_PX)),
+    }
+}
+
+fn format_live_count_text(data: &crate::workbench_app::controller::GitLogViewData) -> String {
+    if data.commits.is_empty() {
+        if data.available && data.active_filter_count > 0 {
+            winc_palette::format_commit_count(0, false)
+        } else {
+            String::new()
+        }
+    } else {
+        winc_palette::format_commit_count(data.commits.len(), data.has_more)
+    }
+}
+
+/// Emits the single `28px` filter bar matching the workbench layout.
 pub(super) fn emit_filter_bar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -86,11 +196,7 @@ pub(super) fn emit_filter_bar(
     let styles = &context.styles.shell.git_diff;
     let palette = winc_palette(context);
     let data = &context.view.git_log;
-    let count_text = if data.commits.is_empty() {
-        String::new()
-    } else {
-        winc_palette::format_commit_count(data.commits.len(), data.has_more)
-    };
+    let count_text = format_live_count_text(data);
     let bar = compute_filter_bar_layout(
         list_header_w,
         None,
@@ -103,16 +209,11 @@ pub(super) fn emit_filter_bar(
     emit_filter_search_box(writer, context, node.child(2), bar.search_w);
     emit_filter_dropdown_chips(writer, context, node, routes, bar.compact);
 
-    // Sort direction icon button (`↓↑`).
     let sort_btn = node.child(11);
     let sort_oldest = data.sort_order.is_oldest_first();
     writer.begin_container(
         sort_btn,
-        if sort_oldest {
-            styles.diff_icon_btn_active
-        } else {
-            styles.diff_icon_btn
-        },
+        if sort_oldest { styles.diff_icon_btn_active } else { styles.diff_icon_btn },
     );
     apply_fixed_size(writer, 22.0, 22.0);
     writer.a11y(SemanticRole::Button, &data.sort_order.label());
@@ -126,24 +227,20 @@ pub(super) fn emit_filter_bar(
         sort_btn.child(1),
         context.styles.shell.frame.fit_row,
         CompactGlyph::SortArrows,
-        if sort_oldest {
-            palette.text
-        } else {
-            palette.text_muted
-        },
+        if sort_oldest { palette.text } else { palette.text_muted },
     );
     writer.end();
 
     if data.active_filter_count > 0 {
         let clear = node.child(9);
         writer.begin_container(clear, styles.log_chip);
+        writer.a11y(SemanticRole::Button, &tr("git-log-clear-filter"));
         writer.on_click(g3_action(context, G3Command::GitLogClearFilters));
         writer.text_styled(clear.child(1), context.styles.text.accent, &tr("git-log-clear-short"));
         writer.end();
     }
 
     spacer(writer, context, node.child(10));
-
     emit_right_utility_controls(writer, context, node, routes, bar.show_count, &count_text);
     writer.end();
 }
@@ -157,7 +254,6 @@ fn emit_right_utility_controls(
     count_text: &str,
 ) {
     let data = &context.view.git_log;
-    // Right-aligned muted total commit counter (localized via `git-log-commit-count`).
     if show_count {
         writer.text_styled(node.child(15), context.styles.text.dim, count_text);
         writer.a11y(SemanticRole::Region, count_text);
@@ -166,8 +262,6 @@ fn emit_right_utility_controls(
         apply_fixed_w(writer, 6.0);
         writer.end();
     }
-
-    // Right utility icons: Refresh, Cherry-Pick, View/Filter options.
     emit_right_icon(
         writer,
         context,
@@ -248,7 +342,7 @@ fn emit_inline_toggle(
 ) {
     let styles = &context.styles.shell.git_diff;
     writer.begin_container(node, if active { styles.log_chip_active } else { styles.log_chip });
-    apply_fixed_h(writer, 18.0);
+    apply_fixed_h(writer, crate::workbench_app::chrome::tokens::GIT_LOG_FILTER_TRIGGER_H.0);
     writer.a11y(SemanticRole::Button, text);
     writer.on_click(g3_action(context, cmd));
     writer.text_styled(
@@ -294,24 +388,26 @@ fn emit_filter_dropdown_chips(
     let data = &context.view.git_log;
     let filter = &data.filter;
     let items = [
-        (5_u64, tr("git-filter-branch"), filter.branch.as_deref(), GitLogFilterDropdown::Branch),
-        (6, tr("git-filter-user"), filter.author.as_deref(), GitLogFilterDropdown::Author),
-        (7, tr("git-filter-date"), filter.date_from.as_deref(), GitLogFilterDropdown::Date),
-        (8, tr("git-w21-paths"), filter.path.as_deref(), GitLogFilterDropdown::Path),
+        (5_u64, tr("git-filter-branch"), GitLogFilterDropdown::Branch),
+        (6, tr("git-filter-user"), GitLogFilterDropdown::Author),
+        (7, tr("git-filter-date"), GitLogFilterDropdown::Date),
+        (8, tr("git-w21-paths"), GitLogFilterDropdown::Path),
     ];
-    for (child_id, name, value, dropdown) in items {
+    for (child_id, name, dropdown) in items {
+        let value = chip_display_value(
+            filter.branch.as_deref(),
+            filter.author.as_deref(),
+            data.active_date_preset,
+            filter.date_from.as_deref(),
+            filter.path.as_deref(),
+            dropdown,
+        );
         let active = value.is_some() || data.active_dropdown == dropdown;
         dropdown_chip(
             writer,
             context,
             node.child(child_id),
-            FilterChipProps {
-                name: &name,
-                value,
-                active,
-                dropdown,
-                compact,
-            },
+            FilterChipProps { name: &name, value: value.as_deref(), active, dropdown, compact },
             routes,
         );
     }
@@ -333,107 +429,19 @@ fn dropdown_chip(
     routes: GitLogW9Routes,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let label = if let Some(val) = props.value {
-        if props.compact {
-            format!("{} \u{25be}", props.name)
-        } else {
-            format!("{} {} \u{25be}", props.name, truncate_width(val, 10))
-        }
-    } else {
-        format!("{} \u{25be}", props.name)
-    };
+    let label = format_filter_chip_label(props.name, props.value, props.compact);
     writer.begin_container(node, if props.active { styles.log_chip_active } else { styles.log_chip });
-    apply_fixed_h(writer, 22.0);
+    apply_fixed_h(writer, CHIP_HEIGHT_PX);
+    writer.a11y(SemanticRole::Button, &label);
+    writer.a11y_value(if props.active { "active" } else { "inactive" });
     if let Some(route) = routes.toggle_dropdown {
         writer.on_click(route.bind(props.dropdown.raw()));
     }
-    let fg = if props.active {
-        context.styles.text.accent
-    } else {
-        context.styles.text.muted
-    };
+    let fg = if props.active { context.styles.text.accent } else { context.styles.text.muted };
     writer.text_styled(node.child(1), fg, &label);
     writer.end();
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn filter_bar_fits_1280px_viewport_cleanly() {
-        let list_w = 623.0;
-        for (repo, has_clear, count) in [
-            (None, false, "1 commit"),
-            (None, true, "100+ commits"),
-            (Some("repo-alpha"), false, "1 commit"),
-        ] {
-            let layout = compute_filter_bar_layout(list_w, repo, has_clear, count);
-            assert!(layout.estimated_total_w <= list_w + 0.5);
-            assert!(layout.search_w >= SEARCH_HARD_MIN_PX);
-        }
-    }
-
-    #[test]
-    fn filter_bar_expands_on_wide_panes_and_stays_bounded_on_narrow_panes() {
-        let wide = compute_filter_bar_layout(920.0, None, false, "12 commits");
-        assert!(!wide.compact);
-        assert!(wide.estimated_total_w <= 920.0 + 0.5);
-
-        let narrow = compute_filter_bar_layout(380.0, Some("repo-alpha"), false, "1 commit");
-        assert!(narrow.compact);
-        assert_eq!(narrow.search_w, SEARCH_HARD_MIN_PX);
-    }
-
-    #[test]
-    fn filter_and_refs_search_styles_clip_and_ellipsize_single_line() {
-        use kpui::prelude::{HeadlessHost, Px, Size, Sizing, WindowId};
-        use kpui::style::{Overflow, OverflowAxes, TextOverflow};
-        use kpui::types::WhiteSpace;
-
-        let dir = std::env::temp_dir().join(format!(
-            "kode-w21-gitlog-filter-clip-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::create_dir_all(&dir);
-        let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
-        let session = crate::fixture::create_workbench_runtime(
-            &kode_core::WorkbenchSettings::new(),
-            host,
-            &dir,
-            WindowId::INVALID,
-        )
-        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
-        let table = session.runtime.style_table();
-        let expected_grow_min_zero = Sizing::Grow {
-            weight: 1.0,
-            min: Some(Px(0.0)),
-            max: None,
-        };
-        let clipped_input_count = (0..table.len())
-            .filter_map(|i| table.get(kpui::prelude::StyleId(i as u32)).ok())
-            .filter(|entry| {
-                entry.cursor() == Some(kpui::prelude::CursorIcon::Text)
-                    && entry.paint().border_widths().left == Px(1.0)
-                    && entry.layout().height() == Sizing::Fixed(Px(26.0))
-                    && entry.layout().overflow() == OverflowAxes::all(Overflow::Clip)
-                    && entry.layout().width() == expected_grow_min_zero
-            })
-            .count();
-        assert!(clipped_input_count >= 1);
-
-        let ellipsis_nowrap_count = (0..table.len())
-            .filter_map(|i| table.get(kpui::prelude::StyleId(i as u32)).ok())
-            .filter(|entry| {
-                entry.layout().overflow() == OverflowAxes::all(Overflow::Clip)
-                    && entry.layout().text_overflow() == TextOverflow::Ellipsis
-                    && entry.paint().white_space() == WhiteSpace::NoWrap
-                    && entry.layout().width() == expected_grow_min_zero
-            })
-            .count();
-        assert!(ellipsis_nowrap_count >= 2);
-        drop(session);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
+#[path = "filter_bar_tests.rs"]
+mod tests;

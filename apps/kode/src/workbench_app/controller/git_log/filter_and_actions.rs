@@ -11,8 +11,12 @@ use super::context_menu::{
     MenuActionPlan, RepoOpBannerModel, create_pre_reset_backup_ref, plan_abort_repo_op,
     plan_continue_repo_op, plan_menu_action, validate_reset_guard,
 };
+use std::collections::BTreeSet;
+
 use super::filters::{
-    DatePreset, FilterCandidates, GitLogFilterDropdown, count_active_filters, current_epoch_secs,
+    DatePreset, FilterCandidateContext, FilterCandidates, GitLogFilterDropdown,
+    cache_commit_authors, cache_touched_paths, collect_repo_folders, count_active_filters,
+    current_epoch_secs,
 };
 use super::virtual_row::{
     VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedRow, WorkingTreeDiffRequest,
@@ -27,6 +31,9 @@ pub(super) struct Wave9GitLogState {
     pub(super) virtual_uncommitted: Option<VirtualUncommittedRow>,
     pub(super) virtual_row_selected: bool,
     pub(super) active_dropdown: GitLogFilterDropdown,
+    pub(super) active_date_preset: DatePreset,
+    pub(super) known_authors: BTreeSet<String>,
+    pub(super) known_paths: BTreeSet<String>,
     pub(super) repo_op_state: RepoOpState,
     pub(super) commit_menu: Option<CommitContextMenuState>,
     pub(super) destructive_guard: Option<DestructiveResetGuard>,
@@ -48,6 +55,9 @@ impl Default for Wave9GitLogState {
             virtual_uncommitted: None,
             virtual_row_selected: false,
             active_dropdown: GitLogFilterDropdown::None,
+            active_date_preset: DatePreset::All,
+            known_authors: BTreeSet::new(),
+            known_paths: BTreeSet::new(),
             repo_op_state: RepoOpState::Normal,
             commit_menu: None,
             destructive_guard: None,
@@ -87,6 +97,21 @@ impl GitLogController {
     /// Returns the active filter dropdown popover.
     pub(crate) const fn active_filter_dropdown(&self) -> GitLogFilterDropdown {
         self.w9.active_dropdown
+    }
+
+    /// Returns the active relative date preset selected from the Date filter popover.
+    pub(crate) const fn active_date_preset(&self) -> DatePreset {
+        self.w9.active_date_preset
+    }
+
+    /// Merges currently loaded authors and touched paths into the bounded candidate caches.
+    pub(super) fn record_seen_candidates(&mut self) {
+        cache_commit_authors(&mut self.w9.known_authors, self.paginator.commits());
+        cache_touched_paths(
+            &mut self.w9.known_paths,
+            self.selected_details.as_ref(),
+            self.w9.virtual_uncommitted.as_ref(),
+        );
     }
 
     /// Returns the active repository multi-step operation state.
@@ -200,6 +225,7 @@ impl GitLogController {
     /// Applies a localized date preset from the Date dropdown and reloads the graph.
     pub(crate) fn select_date_preset(&mut self, preset: DatePreset) -> Result<(), String> {
         self.w9.active_dropdown = GitLogFilterDropdown::None;
+        self.w9.active_date_preset = preset;
         let mut filter = self.paginator.filter().clone();
         filter.date_from = preset.to_date_from(current_epoch_secs());
         filter.date_to = None;
@@ -223,13 +249,17 @@ impl GitLogController {
 
     /// Builds deduplicated candidates for all 4 interactive filter dropdowns.
     pub(super) fn build_filter_candidates(&self) -> FilterCandidates {
-        FilterCandidates::build(
-            &self.refs,
-            self.paginator.commits(),
-            self.selected_details.as_ref(),
-            self.w9.virtual_uncommitted.as_ref(),
-            current_epoch_secs(),
-        )
+        let repo_folders = collect_repo_folders(&self.e4.workspace_root, &self.e4.discovered_repos);
+        FilterCandidates::build_with_context(FilterCandidateContext {
+            refs: &self.refs,
+            commits: self.paginator.commits(),
+            known_authors: &self.w9.known_authors,
+            selected_details: self.selected_details.as_ref(),
+            virtual_uncommitted: self.w9.virtual_uncommitted.as_ref(),
+            known_paths: &self.w9.known_paths,
+            repo_folders: &repo_folders,
+            now_epoch_secs: current_epoch_secs(),
+        })
     }
 
     /// Builds the active `RepoOpState` Continue/Abort banner model, if in a multi-step op.
@@ -428,6 +458,7 @@ impl GitLogController {
     /// Resets Wave 9 dropdown/selection state when `clear_filters()` is invoked.
     pub(super) fn reset_w9_filters(&mut self) {
         self.w9.active_dropdown = GitLogFilterDropdown::None;
+        self.w9.active_date_preset = DatePreset::All;
         self.w9.virtual_row_selected = false;
     }
 

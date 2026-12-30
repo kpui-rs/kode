@@ -21,6 +21,7 @@ mod w13;
 mod w15_details_tabs;
 mod w22_caps;
 mod w25_parity;
+mod w33_filters;
 mod w9;
 mod wp_e4;
 

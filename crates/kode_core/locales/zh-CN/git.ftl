@@ -750,3 +750,19 @@ git-w26-reflog-repo-a11y = 当前引用日志仓库：{ $repo }
 git-w26-reflog-count-filtered = （{ $count }/{ $total }）
 git-w26-reflog-count-more = （{ $count }+）
 git-w26-diffstat-a11y = 差异统计：+{ $added } -{ $removed } 行
+
+# Wave 33 Git Log Filters
+git-date-24h = 近 24 小时
+git-filter-all-branches = 全部分支
+git-filter-head-current = HEAD（当前分支）
+git-filter-all-users = 全部用户
+git-filter-all-paths = 全部路径
+git-filter-clear-action = 清除
+git-filter-search-users = 快速筛选用户…
+git-filter-path-hint = 按路径或文件夹筛选…
+git-filter-popover-a11y = Git 日志{ $label }筛选
+git-filter-section-repos = 仓库与文件夹
+git-filter-section-files = 最近路径
+git-filter-section-local = 本地分支
+git-filter-section-remote = 远程分支
+git-filter-apply-query = 应用：{ $query }

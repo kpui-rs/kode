@@ -10,6 +10,7 @@ pub(crate) mod context_menu;
 pub(crate) mod explorer_menu;
 pub(crate) mod find_in_files_dialog;
 pub(crate) mod floating_picker;
+pub(crate) mod git_log_filter_popover;
 pub(crate) mod git_log_menu;
 pub(crate) mod git_reset_modal;
 pub(crate) mod interactive_rebase;
@@ -105,6 +106,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     emit_picker_and_rebase_overlays(writer, context);
     emit_lsp_overlays(writer, context);
     super::bottom::git_log::emit_overlays(writer, context);
+    git_log_filter_popover::emit(writer, context);
     git_reset_modal::emit(writer, context);
     settings::emit(writer, context);
     emit_after_settings(writer, context);
