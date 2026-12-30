@@ -38,6 +38,7 @@ pub(crate) struct AsyncGitState {
     pub(crate) load_more_spawn_count: u64,
     pub(crate) diff_extras_cache: Option<(DiffExtrasKey, DiffExtraPayloads)>,
     pub(crate) diff_extras_in_flight: Option<DiffExtrasKey>,
+    pub(crate) diff_open_in_flight: Option<u64>,
     pub(crate) branch: BranchOpState,
 }
 
@@ -66,6 +67,7 @@ impl Default for AsyncGitState {
             load_more_spawn_count: 0,
             diff_extras_cache: None,
             diff_extras_in_flight: None,
+            diff_open_in_flight: None,
             branch: BranchOpState::default(),
         }
     }

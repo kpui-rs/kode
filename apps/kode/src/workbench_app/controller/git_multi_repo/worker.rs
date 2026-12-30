@@ -390,6 +390,16 @@ impl KodeWorkbench {
         self.git_multi.status_rev
     }
 
+    /// Returns the cached tri-state stage status for `rel_path` in `root` with zero Git I/O.
+    #[must_use]
+    pub(crate) fn cached_stage_state_in_repo(
+        &self,
+        root: &Path,
+        rel_path: &str,
+    ) -> Option<kode_git::StageCheckState> {
+        self.git_multi.cached_stage_state(root, rel_path)
+    }
+
     /// Returns the active repository's worktree root, falling back to workspace root.
     pub(crate) fn active_git_repo_root(&self) -> PathBuf {
         self.git_multi

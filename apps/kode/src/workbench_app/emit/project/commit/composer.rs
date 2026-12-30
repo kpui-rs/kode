@@ -437,7 +437,7 @@ pub(crate) fn action_bar_button_widths(panel_w: f32, commit_label: &str, push_la
     let font_px = crate::workbench_app::chrome::tokens::font_scale().base().0;
     let commit_w = (estimate_label_width(commit_label, font_px) + 36.0).clamp(76.0, 96.0);
     let max_push_w = (panel_w - commit_w - 50.0).max(112.0);
-    let push_w = (estimate_label_width(push_label, font_px) + 32.0).clamp(112.0, max_push_w);
+    let push_w = (estimate_label_width(push_label, font_px) + 38.0).clamp(112.0, max_push_w);
     (commit_w, push_w)
 }
 

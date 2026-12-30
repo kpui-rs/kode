@@ -206,6 +206,21 @@ impl GitMultiRepoState {
         let repo = self.repos.get(idx)?;
         Some(normalize_repo_prefix(&repo.relative_path))
     }
+
+    /// Returns the cached tri-state stage status for `rel_path` inside `root` without Git I/O.
+    #[must_use]
+    pub(crate) fn cached_stage_state(
+        &self,
+        root: &std::path::Path,
+        rel_path: &str,
+    ) -> Option<StageCheckState> {
+        let normalized = rel_path.replace('\\', "/");
+        self.cached_entries
+            .get(root)?
+            .iter()
+            .find(|entry| entry.path().replace('\\', "/") == normalized)
+            .map(ChangeTreeEntry::stage_state)
+    }
     /// Creates an initial state marking discovery in flight when `pending` is `true`.
     pub(crate) fn new(pending: bool) -> Self {
         Self {

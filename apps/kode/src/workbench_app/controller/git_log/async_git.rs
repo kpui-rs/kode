@@ -97,6 +97,7 @@ pub(super) enum AsyncGitEvent {
         key: DiffExtrasKey,
         extras: DiffExtraPayloads,
     },
+    DiffOpen(Box<super::diff::DiffOpenPayload>),
     LoadMore(Box<LoadMorePayload>),
 }
 
@@ -133,6 +134,7 @@ impl GitLogController {
         self.async_git.load_more_failed = false;
         self.async_git.diff_extras_in_flight = None;
         self.async_git.diff_extras_cache = None;
+        self.async_git.diff_open_in_flight = None;
         self.async_git.branch.fence();
         self.async_git.active_jobs = 0;
         self.async_git.pending_notices.clear();
@@ -449,7 +451,7 @@ impl GitLogController {
             combined.changed |= step.changed;
             combined.refresh_panel |= step.refresh_panel;
             let g = &self.async_git;
-            let outstanding = g.active_jobs > 0 || g.initial_load_in_flight || g.head_msg_in_flight || g.merged_in_flight || g.fetch_in_flight || g.load_more_in_flight.is_some() || g.diff_extras_in_flight.is_some() || g.branch_active();
+            let outstanding = g.active_jobs > 0 || g.initial_load_in_flight || g.head_msg_in_flight || g.merged_in_flight || g.fetch_in_flight || g.load_more_in_flight.is_some() || g.diff_extras_in_flight.is_some() || g.diff_open_in_flight.is_some() || g.branch_active();
             if !outstanding || Instant::now() >= deadline {
                 return combined;
             }
