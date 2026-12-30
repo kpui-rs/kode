@@ -13,6 +13,7 @@ use crate::workbench_app::messages::{Command, G3Command};
 
 use super::super::super::common::RenderContext;
 use super::super::branch_actions::BRANCH_LIST_WIDTH_PX;
+use super::super::branch_actions::nav::{self, NavTarget, QuickActionId};
 use super::widgets::{
     BranchActionGlyph, apply_fixed_size, emit_action_glyph, emit_fixed_spacer, emit_section_divider,
 };
@@ -177,6 +178,14 @@ pub(super) fn emit_quick_actions(
         return;
     }
     let muted_color = context.shell.theme.colors().text_muted;
+    let action_ids = [
+        QuickActionId::UpdateProject,
+        QuickActionId::Commit,
+        QuickActionId::Push,
+        QuickActionId::NewBranch,
+        QuickActionId::NewWorktree,
+        QuickActionId::CheckoutTag,
+    ];
     let mut emitted = 0_u64;
     for (index, (icon, label, shortcut, bound, separator_before)) in
         quick_action_rows(context).into_iter().enumerate()
@@ -188,7 +197,18 @@ pub(super) fn emit_quick_actions(
         if separator_before && emitted > 0 {
             emit_separator(writer, context, row.child(10));
         }
-        writer.begin_container(row, context.styles.shell.controls.menu_item);
+        let is_selected = nav::is_selected(
+            context.shell,
+            &context.view.branches,
+            &context.view.branch,
+            &NavTarget::QuickAction(action_ids[index]),
+        );
+        let row_style = if is_selected {
+            context.styles.shell.dock.tree_row_selected
+        } else {
+            context.styles.shell.controls.menu_item
+        };
+        writer.begin_container(row, row_style);
         if let Ok(over) =
             LayoutOverride::new_checked(0.0, 28.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_H)
         {
@@ -223,12 +243,7 @@ pub(super) fn emit_quick_actions(
 }
 
 /// Matches action labels and shortcut hints against the live branch search text.
-pub(crate) fn branch_action_matches(query: &str, label: &str, shortcut: &str) -> bool {
-    let needle = query.trim().to_lowercase();
-    needle.is_empty()
-        || label.to_lowercase().contains(&needle)
-        || shortcut.to_lowercase().contains(&needle)
-}
+pub(crate) use nav::branch_action_matches;
 
 /// Emits the crisp one-pixel full-width divider used between Branch Popup sections.
 pub(super) fn emit_separator(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {

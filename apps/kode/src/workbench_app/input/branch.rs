@@ -1,12 +1,18 @@
 // @author kongweiguang
 
-//! Keyboard and text routing for the Branch popup filter and inline new-branch input.
+//! Keyboard and text routing for the Branch popup filter, inline forms, and row cursor.
 
+use crate::workbench_app::controller::git_commit::branch_ops::ui::BranchInlineForm;
+use crate::workbench_app::controller::git_commit::branch_ops::w22_actions;
 use crate::workbench_app::controller::git_commit::reduce_git_commit_message;
+use crate::workbench_app::emit::overlays::branch_actions::nav::{
+    NavTarget, QuickActionId, collect_nav_targets,
+};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::shell_state::{ActiveInput, PopupKind};
 
 const VK_BACK: u32 = 0x08;
+const VK_TAB: u32 = 0x09;
 const VK_RETURN: u32 = 0x0D;
 const VK_ESCAPE: u32 = 0x1B;
 const VK_PRIOR: u32 = 0x21;
@@ -33,76 +39,143 @@ pub(super) fn sync_branch_alt_state(
     changed && state.shell.open_popup == Some(PopupKind::Branch)
 }
 
-/// Handles Escape, Backspace, Enter, and scroll keys while `PopupKind::Branch` is active.
+/// Handles Escape, Backspace, Tab, Enter, and row navigation while `PopupKind::Branch` is active.
 pub(super) fn handle_branch_popup_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
     if state.shell.open_popup != Some(PopupKind::Branch) {
         return false;
     }
+    if state.shell.branch_flow.inline_form.is_some() {
+        return handle_inline_form_key(state, virtual_key);
+    }
     match virtual_key {
-        VK_ESCAPE => {
-            if state.shell.branch_flow.prompt.is_some() {
-                let _ = reduce_git_commit_message(state, WorkbenchMsg::CancelNewBranch);
-            } else if state.shell.new_branch_open {
-                state.shell.new_branch_open = false;
-                state.shell.new_branch_error = None;
-                state.shell.active_input = ActiveInput::BranchFilter;
-            } else if !state.shell.branch_filter.is_empty() {
-                // First Esc clears the live search so a mistyped filter never closes the popup;
-                // a second, already-empty Esc then dismisses the whole overlay.
-                state.shell.branch_filter.clear();
-                state.shell.w6.branch_scroll_offset = 0;
-                state.shell.w6.branch_popup_scroll = 0;
-            } else {
-                state.shell.w6.branch_alt_held = false;
-                state.shell.w6.branch_scroll_offset = 0;
-                state.shell.w6.branch_popup_scroll = 0;
-                state.shell.close_popup();
-            }
-            true
-        }
+        VK_ESCAPE => handle_escape_key(state),
         VK_BACK => match state.shell.active_input {
             ActiveInput::NewBranch => {
                 state.shell.new_branch_error = None;
                 state.shell.new_branch_name.pop().is_some()
             }
             _ => {
-                state.shell.w6.branch_scroll_offset = 0;
-                state.shell.w6.branch_popup_scroll = 0;
+                state.shell.branch_flow.selected_row = None;
+                set_branch_scroll(&mut state.shell, 0);
                 state.shell.branch_filter.pop().is_some()
             }
         },
         VK_UP => {
-            let next = state.shell.w6.branch_scroll_offset.saturating_sub(1);
-            set_branch_scroll(&mut state.shell, next);
+            move_selection(state, -1);
             true
         }
         VK_DOWN => {
-            let next = state.shell.w6.branch_scroll_offset.saturating_add(1);
-            set_branch_scroll(&mut state.shell, next);
+            move_selection(state, 1);
             true
         }
         VK_PRIOR => {
             let next = state.shell.w6.branch_scroll_offset.saturating_sub(10);
             set_branch_scroll(&mut state.shell, next);
+            clamp_selected_after_page(state, -10);
             true
         }
         VK_NEXT => {
             let next = state.shell.w6.branch_scroll_offset.saturating_add(10);
             set_branch_scroll(&mut state.shell, next);
+            clamp_selected_after_page(state, 10);
             true
         }
         VK_RETURN if state.shell.new_branch_open => {
             let _ = reduce_git_commit_message(state, WorkbenchMsg::ConfirmNewBranch);
             true
         }
-        // Enter must never fall through to the Editor behind the popup; with no inline form open
-        // it is consumed as an inert confirm until a row selection layer owns it.
-        VK_RETURN => true,
+        VK_RETURN => {
+            activate_selected_row(state);
+            true
+        }
         _ => false,
     }
 }
 
-/// Routes single-line text input into the Branch popup filter or inline new-branch field.
+/// Handles layered Escape dismissal: prompt -> inline form -> new branch -> filter -> popup.
+fn handle_escape_key(state: &mut WorkbenchState) -> bool {
+    if state.shell.branch_flow.prompt.is_some() {
+        let _ = reduce_git_commit_message(state, WorkbenchMsg::CancelNewBranch);
+    } else if state.shell.new_branch_open {
+        state.shell.new_branch_open = false;
+        state.shell.new_branch_error = None;
+        state.shell.active_input = ActiveInput::BranchFilter;
+    } else if !state.shell.branch_filter.is_empty() {
+        state.shell.branch_filter.clear();
+        state.shell.branch_flow.selected_row = None;
+        set_branch_scroll(&mut state.shell, 0);
+    } else {
+        state.shell.w6.branch_alt_held = false;
+        state.shell.branch_flow.reset_popup_nav();
+        set_branch_scroll(&mut state.shell, 0);
+        state.shell.close_popup();
+    }
+    true
+}
+
+/// Handles keys while an inline `CheckoutTag`, `NewWorktree`, or `RenameBranch` form is open.
+fn handle_inline_form_key(state: &mut WorkbenchState, virtual_key: u32) -> bool {
+    match virtual_key {
+        VK_ESCAPE => {
+            w22_actions::cancel_inline_form(state);
+            true
+        }
+        VK_RETURN => {
+            if let Err(err) = w22_actions::submit_inline_form(state) {
+                state.shell.notice = Some(err);
+            }
+            true
+        }
+        VK_TAB => {
+            if let Some(BranchInlineForm::NewWorktree { focus_path, .. }) =
+                state.shell.branch_flow.inline_form.as_mut()
+            {
+                *focus_path = !*focus_path;
+            }
+            true
+        }
+        VK_BACK => {
+            let mut sync_path = false;
+            match state.shell.branch_flow.inline_form.as_mut() {
+                Some(BranchInlineForm::CheckoutTag { input, error }) => {
+                    *error = None;
+                    let _ = input.pop();
+                }
+                Some(BranchInlineForm::NewWorktree {
+                    branch,
+                    path,
+                    focus_path,
+                    path_edited,
+                    error,
+                    ..
+                }) => {
+                    *error = None;
+                    if *focus_path {
+                        *path_edited = true;
+                        let _ = path.pop();
+                    } else {
+                        let _ = branch.pop();
+                        sync_path = true;
+                    }
+                }
+                Some(BranchInlineForm::RenameBranch {
+                    new_name, error, ..
+                }) => {
+                    *error = None;
+                    let _ = new_name.pop();
+                }
+                None => {}
+            }
+            if sync_path {
+                w22_actions::sync_worktree_suggested_path(state);
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Routes single-line text input into inline forms, the new-branch field, or the popup filter.
 pub(super) fn handle_branch_popup_text(state: &mut WorkbenchState, text: &str) -> bool {
     if state.shell.open_popup != Some(PopupKind::Branch) {
         return false;
@@ -111,6 +184,43 @@ pub(super) fn handle_branch_popup_text(state: &mut WorkbenchState, text: &str) -
     if filtered.is_empty() {
         return false;
     }
+    if state.shell.branch_flow.inline_form.is_some() {
+        let mut sync_path = false;
+        match state.shell.branch_flow.inline_form.as_mut() {
+            Some(BranchInlineForm::CheckoutTag { input, error }) => {
+                *error = None;
+                input.push_str(&filtered);
+            }
+            Some(BranchInlineForm::NewWorktree {
+                branch,
+                path,
+                focus_path,
+                path_edited,
+                error,
+                ..
+            }) => {
+                *error = None;
+                if *focus_path {
+                    *path_edited = true;
+                    path.push_str(&filtered);
+                } else {
+                    branch.push_str(&filtered);
+                    sync_path = true;
+                }
+            }
+            Some(BranchInlineForm::RenameBranch {
+                new_name, error, ..
+            }) => {
+                *error = None;
+                new_name.push_str(&filtered);
+            }
+            None => {}
+        }
+        if sync_path {
+            w22_actions::sync_worktree_suggested_path(state);
+        }
+        return true;
+    }
     match state.shell.active_input {
         ActiveInput::NewBranch => {
             state.shell.new_branch_error = None;
@@ -118,11 +228,167 @@ pub(super) fn handle_branch_popup_text(state: &mut WorkbenchState, text: &str) -
         }
         _ => {
             state.shell.active_input = ActiveInput::BranchFilter;
+            state.shell.branch_flow.selected_row = None;
             set_branch_scroll(&mut state.shell, 0);
             state.shell.branch_filter.push_str(&filtered);
         }
     }
     true
+}
+
+/// Computes the current visible navigable rows matching the emitted Branch popup.
+fn current_nav_targets(state: &WorkbenchState) -> Vec<NavTarget> {
+    let Ok(controller) = state.controller.try_borrow() else {
+        return Vec::new();
+    };
+    collect_nav_targets(
+        &state.shell,
+        controller.branch_inventory(),
+        controller.active_branch_label(),
+    )
+}
+
+/// Moves the highlighted keyboard selection cursor by `delta` and keeps scroll aligned.
+fn move_selection(state: &mut WorkbenchState, delta: isize) {
+    let targets = current_nav_targets(state);
+    if targets.is_empty() {
+        let next = if delta < 0 {
+            state
+                .shell
+                .w6
+                .branch_scroll_offset
+                .saturating_sub(delta.unsigned_abs())
+        } else {
+            state.shell.w6.branch_scroll_offset.saturating_add(delta as usize)
+        };
+        set_branch_scroll(&mut state.shell, next);
+        state.shell.branch_flow.selected_row = None;
+        return;
+    }
+    let last = targets.len() - 1;
+    let next = match state.shell.branch_flow.selected_row {
+        None if delta > 0 => 0,
+        None => last,
+        Some(cur) if delta < 0 => cur.saturating_sub(delta.unsigned_abs()),
+        Some(cur) => cur.saturating_add(delta as usize).min(last),
+    };
+    state.shell.branch_flow.selected_row = Some(next);
+    let branch_pos = targets[..=next]
+        .iter()
+        .filter(|t| matches!(t, NavTarget::BranchEntry { .. }))
+        .count()
+        .saturating_sub(1);
+    if matches!(targets.get(next), Some(NavTarget::BranchEntry { .. })) {
+        set_branch_scroll(&mut state.shell, branch_pos);
+    } else if next == 0 {
+        set_branch_scroll(&mut state.shell, 0);
+    }
+}
+
+/// Moves the highlighted cursor alongside `PageUp`/`PageDown` without restricting scroll offset.
+fn clamp_selected_after_page(state: &mut WorkbenchState, delta: isize) {
+    let targets = current_nav_targets(state);
+    if targets.is_empty() {
+        state.shell.branch_flow.selected_row = None;
+        return;
+    }
+    let last = targets.len() - 1;
+    let cur = state.shell.branch_flow.selected_row.unwrap_or(0);
+    let next = if delta < 0 {
+        cur.saturating_sub(delta.unsigned_abs())
+    } else {
+        cur.saturating_add(delta as usize).min(last)
+    };
+    state.shell.branch_flow.selected_row = Some(next);
+}
+
+/// Executes the currently highlighted row when `Enter` is pressed with no inline form open.
+fn activate_selected_row(state: &mut WorkbenchState) {
+    let targets = current_nav_targets(state);
+    let Some(idx) = state.shell.branch_flow.selected_row else {
+        return;
+    };
+    let Some(target) = targets.get(idx).cloned() else {
+        return;
+    };
+    let res = match target {
+        NavTarget::QuickAction(action) => activate_quick_action(state, action),
+        NavTarget::MultiRepo(repo_index) => {
+            if let Ok(mut controller) = state.controller.try_borrow_mut() {
+                controller.switch_active_git_repo(repo_index);
+            }
+            state.shell.branch_flow.selected_row = None;
+            Ok(())
+        }
+        NavTarget::MultiRepoBranch { repo_index, branch } => {
+            let is_active = state.shell.w6.git_multi.active_index == Some(repo_index);
+            if is_active {
+                let full_ref = format!("refs/heads/{branch}");
+                let ref_id = state.paths.borrow_mut().intern(&full_ref);
+                reduce_git_commit_message(state, WorkbenchMsg::CheckoutBranch(ref_id))
+            } else {
+                if let Ok(mut controller) = state.controller.try_borrow_mut() {
+                    controller.switch_active_git_repo(repo_index);
+                }
+                Ok(())
+            }
+        }
+        NavTarget::BranchEntry { full_ref, .. } => {
+            state.shell.w6.branch_menu_ref = Some(full_ref);
+            Ok(())
+        }
+        NavTarget::CreateFallback(query) => {
+            state.shell.new_branch_name = query;
+            state.shell.new_branch_open = true;
+            state.shell.new_branch_error = None;
+            state.shell.active_input = ActiveInput::NewBranch;
+            Ok(())
+        }
+    };
+    if let Err(err) = res {
+        state.shell.notice = Some(err);
+    }
+}
+
+/// Dispatches the selected top-section quick action row.
+fn activate_quick_action(state: &mut WorkbenchState, action: QuickActionId) -> Result<(), String> {
+    match action {
+        QuickActionId::UpdateProject => w22_actions::trigger_update_project(state),
+        QuickActionId::Commit => {
+            state.shell.close_popup();
+            state
+                .shell
+                .activate_panel(crate::workbench_app::shell_state::PanelId::Commit);
+            state.shell.active_input = ActiveInput::Commit;
+            Ok(())
+        }
+        QuickActionId::Push => reduce_git_commit_message(state, WorkbenchMsg::PushCurrentBranch),
+        QuickActionId::NewBranch => {
+            reduce_git_commit_message(state, WorkbenchMsg::ToggleNewBranchInput)
+        }
+        QuickActionId::NewWorktree => {
+            w22_actions::open_new_worktree_form(state);
+            Ok(())
+        }
+        QuickActionId::CheckoutTag => {
+            let query = state.shell.branch_filter.trim().to_owned();
+            if query.is_empty() {
+                w22_actions::open_checkout_tag_form(state);
+                Ok(())
+            } else {
+                let root = state.controller.try_borrow().map_err(|_| "controller busy".to_owned())?.active_branch_repo_root();
+                w22_actions::execute_checkout_ref(&root, &query)?;
+                if let Ok(mut c) = state.controller.try_borrow_mut() {
+                    c.request_git_async_refresh();
+                    c.git_log_mut().spawn_log_reload_async();
+                }
+                state.shell.branch_flow.reset_popup_nav();
+                state.shell.branch_filter.clear();
+                state.shell.close_popup();
+                Ok(())
+            }
+        }
+    }
 }
 
 /// Synchronizes keyboard scroll offset with the emitted popup scroll position.

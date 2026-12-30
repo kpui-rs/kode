@@ -23,6 +23,32 @@ pub(crate) struct BranchFlowErrorUi {
     pub(crate) retry: Option<BranchRetry>,
 }
 
+/// Active inline dialog form rendered inside the topbar Branch popup.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BranchInlineForm {
+    /// Inline `git checkout <ref>` form for tags, branches, or commit OIDs.
+    CheckoutTag {
+        input: String,
+        error: Option<String>,
+    },
+    /// Inline `git worktree add <path> <branch>` form targeting the active sub-repo.
+    NewWorktree {
+        branch: String,
+        path: String,
+        focus_path: bool,
+        path_edited: bool,
+        create_branch: bool,
+        error: Option<String>,
+    },
+    /// Inline `git branch -m <old> <new>` form renaming a local branch.
+    RenameBranch {
+        full_ref: String,
+        old_name: String,
+        new_name: String,
+        error: Option<String>,
+    },
+}
+
 /// Shell-owned branch workflow presentation state rendered by the Branch and Push popups.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BranchFlowUi {
@@ -33,6 +59,8 @@ pub(crate) struct BranchFlowUi {
     pub(crate) push_plan: Option<PushPlan>,
     pub(crate) pending_after_commit: Option<String>,
     pub(crate) last_op: Option<BranchOpResultRecord>,
+    pub(crate) inline_form: Option<BranchInlineForm>,
+    pub(crate) selected_row: Option<usize>,
 }
 
 impl BranchFlowUi {
@@ -45,5 +73,11 @@ impl BranchFlowUi {
     pub(crate) fn clear_prompt_and_error(&mut self) {
         self.prompt = None;
         self.error = None;
+    }
+
+    /// Clears any open Wave 22 inline form and resets transient keyboard selection state.
+    pub(crate) fn reset_popup_nav(&mut self) {
+        self.inline_form = None;
+        self.selected_row = None;
     }
 }

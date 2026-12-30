@@ -62,7 +62,13 @@ fn emit_repo_row(
     repo: &GitRepoUiEntry,
 ) {
     let e2 = &context.routes.commit_e2;
-    let row_style = if repo.is_active {
+    let kb_selected = super::super::branch_actions::nav::is_selected(
+        context.shell,
+        &context.view.branches,
+        &context.view.branch,
+        &super::super::branch_actions::nav::NavTarget::MultiRepo(repo.index),
+    );
+    let row_style = if repo.is_active || kb_selected {
         context.styles.shell.dock.tree_row_selected
     } else {
         context.styles.shell.controls.menu_item
@@ -127,7 +133,21 @@ fn emit_repo_branch_children(
     for (idx, branch) in repo.branches.iter().take(12).enumerate() {
         let child = node.child(idx as u64 + 1);
         let is_current = branch == &repo.branch;
-        writer.begin_container(child, context.styles.shell.controls.menu_item);
+        let kb_selected = super::super::branch_actions::nav::is_selected(
+            context.shell,
+            &context.view.branches,
+            &context.view.branch,
+            &super::super::branch_actions::nav::NavTarget::MultiRepoBranch {
+                repo_index: repo.index,
+                branch: branch.clone(),
+            },
+        );
+        let row_style = if kb_selected {
+            context.styles.shell.dock.tree_row_selected
+        } else {
+            context.styles.shell.controls.menu_item
+        };
+        writer.begin_container(child, row_style);
         apply_row_height(writer, BRANCH_POPUP_ROW_HEIGHT_PX);
         if repo.is_active && !is_current {
             let full_ref = format!("refs/heads/{branch}");

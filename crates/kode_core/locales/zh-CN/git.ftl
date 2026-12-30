@@ -542,3 +542,23 @@ git-w21-minimize = 最小化
 git-w21-close-tab = 关闭标签
 git-w21-new-console = 新建控制台
 git-w21-paths = 路径
+
+# Wave 22 Branch Caps
+git-branch-new-from-here = 基于此新建分支…
+git-branch-compare-current = 与当前分支比较
+git-branch-rename = 重命名…
+git-branch-push-action = 推送
+git-w22-ref-placeholder = 标签、分支或提交哈希
+git-w22-ref-empty = 请输入标签、分支或提交哈希
+git-w22-worktree-branch-placeholder = 分支名（例如 feat/worktree）
+git-w22-worktree-path-placeholder = 目标工作树目录
+git-w22-worktree-create-branch = 创建新分支 (-b)
+git-w22-worktree-required = 分支名和目标路径均不能为空
+git-w22-worktree-create-btn = 创建工作树
+git-w22-worktree-created = 已在 { $path } 为 '{ $branch }' 创建工作树
+git-w22-rename-placeholder = 新分支名
+git-w22-rename-btn = 重命名
+git-w22-rename-unchanged = 请输入不同的分支名
+git-w22-branch-renamed = 已将分支 '{ $old }' 重命名为 '{ $new }'
+git-w22-branch-push-bg = 正在后台推送 '{ $branch }'…
+git-w22-worktree-tab-hint = Tab 切换分支 / 路径
