@@ -4,6 +4,9 @@
 
 pub(crate) mod find_bar;
 mod tabs;
+pub(in crate::workbench_app::chrome) use self::tabs::{
+    tab_layout, tab_underline_layout, tabbar_layout,
+};
 
 use kpui::kernel::RegisterError;
 use kpui::kit::with_alpha;

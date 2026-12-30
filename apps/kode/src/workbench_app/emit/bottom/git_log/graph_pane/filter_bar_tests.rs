@@ -146,3 +146,133 @@ fn filter_bar_suppresses_zero_count_while_loading_and_strips_unicode_chevron_for
     assert_eq!(format_chip_text("Date", Some("Last 7 days"), false), "Date: Last 7 days");
     assert_eq!(format_chip_text("Date", Some("Last 7 days"), true), "Date");
 }
+
+struct ClearBarProbe {
+    inner: crate::workbench_app::WorkbenchApp,
+    styles: Option<crate::workbench_app::chrome::ThemeStyleSets>,
+}
+
+impl kpui::prelude::Application for ClearBarProbe {
+    type State = kpui::prelude::ValueState<crate::workbench_app::messages::WorkbenchState>;
+    type Message = crate::workbench_app::messages::WorkbenchMsg;
+    type Routes = crate::workbench_app::messages::WorkbenchRoutes;
+    fn initial_state(&self) -> Self::State {
+        <crate::workbench_app::WorkbenchApp as kpui::prelude::Application>::initial_state(
+            &self.inner,
+        )
+    }
+    fn register(
+        &mut self,
+        setup: &mut kpui::prelude::AppSetup<'_, Self::State, Self::Message>,
+    ) -> Result<Self::Routes, kpui::kernel::RegisterError> {
+        self.styles = Some(crate::workbench_app::chrome::register_styles(
+            setup,
+            Px(crate::workbench_app::chrome::tokens::CODE_FONT),
+        )?);
+        <crate::workbench_app::WorkbenchApp as kpui::prelude::Application>::register(
+            &mut self.inner,
+            setup,
+        )
+    }
+    fn emit(
+        &self,
+        state: &Self::State,
+        routes: &Self::Routes,
+        _scope: kpui::types::ScopeId,
+        writer: &mut SlotWriter,
+    ) {
+        let Some(style_sets) = self.styles.as_ref() else {
+            return;
+        };
+        let styles = style_sets.get_preset_with_ui_font(crate::theme::KodeThemeId::KodeDark, 13);
+        let tier = style_sets.editor_font_tier_preset(crate::theme::KodeThemeId::KodeDark, 14);
+        let mut view = crate::workbench_app::model::WorkbenchView::empty_adapter();
+        view.git_log.active_filter_count = 1;
+        let ctx = RenderContext {
+            styles: &styles,
+            editor_font_tier: tier,
+            routes,
+            view: &view,
+            shell: &state.0.shell,
+            paths: state.0.paths.as_ref(),
+            viewport: Size::new(Px(1280.0), Px(820.0)),
+            drawer: crate::workbench_app::shell_state::DrawerMode::Split,
+            diff_toolbar: false,
+            left_visible: true,
+            right_visible: false,
+            has_commit_changes: false,
+            notice: None,
+            tab_spaces: 4,
+            editor_selection: None,
+            editor_bracket_pair: None,
+            editor_find_matches: &[],
+            editor_active_find: None,
+            terminal_selection: None,
+            recent_workspaces: &[],
+            workspace_root: "",
+            split_secondary: None,
+            lsp_bridge: None,
+            w10: None,
+            ime_composition: None,
+            diagnostics_fanout: None,
+            lsp_manager_snapshot: None,
+            formatter_snapshot: None,
+            plugin_snapshot: None,
+            missing_on_disk_views: &[],
+        };
+        emit_filter_chip_bar(
+            writer,
+            &ctx,
+            NodeKey::from_str("test/git/filter_chips"),
+            GitLogW9Routes::default(),
+            false,
+        );
+    }
+    fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
+        <crate::workbench_app::WorkbenchApp as kpui::prelude::Application>::reducer()
+    }
+}
+
+fn make_clear_bar_probe(
+    inner: crate::workbench_app::WorkbenchApp,
+) -> kpui::prelude::AppRuntime<ClearBarProbe, kpui::prelude::HeadlessHost> {
+    kpui::prelude::AppRuntime::new(
+        ClearBarProbe {
+            inner,
+            styles: None,
+        },
+        kpui::prelude::HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+    )
+    .unwrap_or_else(|e| panic!("rt: {e}"))
+}
+
+#[test]
+fn clear_filter_button_exposes_button_role_and_exact_clear_a11y_name() {
+    let dir = std::env::temp_dir().join(format!("kode-w35-clear-a11y-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let controller = std::rc::Rc::new(std::cell::RefCell::new(
+        crate::workbench_app::controller::KodeWorkbench::new(&dir)
+            .unwrap_or_else(|e| panic!("wb: {e}")),
+    ));
+    let inner =
+        crate::workbench_app::WorkbenchApp::new(controller, &kode_core::WorkbenchSettings::new());
+    let mut rt = make_clear_bar_probe(inner);
+    let root = rt.create_scope().unwrap_or_else(|e| panic!("scope: {e}"));
+    rt.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::Noop)
+        .unwrap_or_else(|e| panic!("noop: {e}"));
+    rt.rebuild_frame().unwrap_or_else(|e| panic!("frame: {e}"));
+    let clear_key = NodeKey::from_str("test/git/filter_chips").child(0);
+    let slots = rt.kernel().committed_scope_slots(root).unwrap_or(&[]);
+    let idx = slots
+        .iter()
+        .position(|s| s.key == clear_key)
+        .unwrap_or_else(|| panic!("expected Clear button slot"));
+    assert_eq!(
+        rt.kernel().committed_a11y(root, idx as u32),
+        Some((SemanticRole::Button, tr("git-log-clear-short").as_str()))
+    );
+    assert_eq!(tr("git-log-clear-short"), "Clear");
+    drop(rt);
+    let _ = std::fs::remove_dir_all(&dir);
+}

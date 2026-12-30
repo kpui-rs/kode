@@ -426,7 +426,7 @@ fn emit_filter_chip_bar(
                 tr("git-log-clear-short"),
                 g3_action(context, G3Command::GitLogClearFilters),
             )
-            .with_clear_a11y_label(tr("git-log-clear-filter"));
+            .with_clear_a11y_label(tr("git-log-clear-short"));
     }
     let styles = &context.styles.shell.git_diff;
     let chip_styles = FilterChipBarStyles::uniform(context.styles.shell.frame.fit_row)

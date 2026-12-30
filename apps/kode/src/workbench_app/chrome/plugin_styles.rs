@@ -9,6 +9,8 @@
 //! `AppRuntime::palette` without restarting or rebuilding `StyleTable`.
 
 mod overlay;
+#[cfg(test)]
+mod tests;
 
 use kpui::kernel::RegisterError;
 use kpui::kit::ThemeColor;
@@ -17,13 +19,14 @@ use kpui::prelude::{
     StyleId, ThemeTokenId, ValueState,
 };
 use kpui::style::{AlignItems, FontStyle, JustifyContent, Overflow, OverflowAxes};
-use kpui::types::{FontFeatures, FontWeight};
+use kpui::types::{Color, Corners, FontFeatures, FontWeight};
 
 use super::tokens;
 use super::{
     ChromeStyles, EDITOR_FONT_TIER_COUNT, EditorFontTier, MAX_EDITOR_FONT_PX, MIN_EDITOR_FONT_PX,
     column, fixed, grow_min_zero, intern, no_padding, row, text,
 };
+use crate::workbench_app::geometry::RADIUS_PANEL;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::KodeThemeSlots;
 
@@ -53,6 +56,7 @@ struct TokenOverlay {
     pub(super) dock_body: StyleId,
     pub(super) dock_tool_tab_active: StyleId,
     pub(super) dock_tree_row_selected: StyleId,
+    pub(super) dock_explorer_row_selected: StyleId,
     // Editor
     pub(super) editor_area: StyleId,
     pub(super) editor_card: StyleId,
@@ -62,6 +66,7 @@ struct TokenOverlay {
     pub(super) editor_row_active: StyleId,
     pub(super) editor_tabbar: StyleId,
     pub(super) editor_tab_active: StyleId,
+    pub(super) editor_tab_active_inactive: StyleId,
     pub(super) editor_tab_accent: StyleId,
     pub(super) editor_selection_bg: StyleId,
     pub(super) editor_selection_inactive_bg: StyleId,
@@ -71,7 +76,8 @@ struct TokenOverlay {
     pub(super) menu_item: StyleId,
     pub(super) menu_item_active: StyleId,
     pub(super) menu_separator: StyleId,
-    pub(super) button_primary: StyleId,
+    pub(super) button_primary_tiers: [StyleId; 6],
+    pub(super) button_tiers: [StyleId; 6],
     pub(super) button_secondary: StyleId,
     // Statusbar
     pub(super) status_bar: StyleId,
@@ -129,7 +135,7 @@ impl DynamicPluginStyles {
         base.shell.dock.body = o.dock_body;
         base.shell.dock.tool_tab_active = o.dock_tool_tab_active;
         base.shell.dock.tree_row_selected = o.dock_tree_row_selected;
-        base.shell.dock.explorer_row_selected = o.dock_tree_row_selected;
+        base.shell.dock.explorer_row_selected = o.dock_explorer_row_selected;
         base.shell.editor.area = o.editor_area;
         base.shell.editor.card = o.editor_card;
         base.shell.editor.surface = o.editor_surface;
@@ -138,7 +144,7 @@ impl DynamicPluginStyles {
         base.shell.editor.row_active = o.editor_row_active;
         base.shell.editor.tabbar = o.editor_tabbar;
         base.shell.editor.tab_active = o.editor_tab_active;
-        base.shell.editor.tab_active_inactive = o.editor_tab_active;
+        base.shell.editor.tab_active_inactive = o.editor_tab_active_inactive;
         base.shell.editor.tab_accent = o.editor_tab_accent;
         base.shell.editor.selection_bg = o.editor_selection_bg;
         base.shell.editor.caret = o.editor_caret;
@@ -149,8 +155,8 @@ impl DynamicPluginStyles {
         base.shell.controls.menu_item_active = o.menu_item_active;
         base.shell.controls.menu_separator = o.menu_separator;
         base.shell.controls.button = o.button_secondary;
-        base.shell.controls.button_primary_tiers = [o.button_primary; 6];
-        base.shell.controls.button_tiers = [o.button_secondary; 6];
+        base.shell.controls.button_primary_tiers = o.button_primary_tiers;
+        base.shell.controls.button_tiers = o.button_tiers;
         base.statusbar.bar = o.status_bar;
         base.statusbar.text_body = o.status_body;
         base.statusbar.text_muted = o.status_muted;
@@ -199,6 +205,30 @@ pub(super) fn tok_box(
             .with_border_widths(widths);
     }
     intern(setup, StyleEntry::new().with_layout(layout).with_paint(paint))
+}
+
+pub(super) fn tok_editor_surface(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    layout: LayoutStyle,
+    bg: ColorVal,
+    fg: ThemeTokenId,
+    font_px: Px,
+    cursor: CursorIcon,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(layout)
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(bg)
+                    .with_foreground(ColorVal::token(fg))
+                    .with_corner_radii(Corners::all(Px(RADIUS_PANEL)))
+                    .with_font_size(font_px)
+                    .with_font_family(super::super::typography::code_font_family_spec()),
+            )
+            .with_cursor(cursor),
+    )
 }
 
 pub(super) fn tok_text(
@@ -302,13 +332,13 @@ fn register_token_editor_tiers(
             syntax: tok_syntax(setup, px)?,
             gutter_dim: tok_mono(setup, KodeThemeSlots::GUTTER_IDLE, px, FontWeight::NORMAL, FontStyle::Normal)?,
             gutter_active: tok_mono(setup, KodeThemeSlots::GUTTER_CUR, px, FontWeight::NORMAL, FontStyle::Normal)?,
-            row: intern(setup, StyleEntry::new().with_layout(row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(hidden)).with_paint(PaintStyle::new().with_foreground(ColorVal::token(ThemeColor::SLOT_TEXT)).with_font_size(px)))?,
-            row_active: tok_box(setup, row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(hidden), KodeThemeSlots::CARET_ROW, ThemeColor::SLOT_TEXT, None, px)?,
-            gutter: intern(setup, StyleEntry::new().with_layout(row(fixed(54.0), fixed(row_h), Edges::new(Px(0.0), sp.s4(), Px(0.0), Px(0.0)), AlignItems::Center).with_gap(sp.s6()).with_justify_content(JustifyContent::End)).with_paint(PaintStyle::new().with_foreground(ColorVal::token(KodeThemeSlots::GUTTER_IDLE)).with_font_size(px)))?,
-            code_layer: intern(setup, StyleEntry::new().with_layout(row(grow_min_zero(), fixed(row_h), Edges::new(Px(0.0), Px(0.0), Px(0.0), sp.s6()), AlignItems::Center).with_overflow(hidden)).with_paint(PaintStyle::new().with_foreground(ColorVal::token(ThemeColor::SLOT_TEXT)).with_font_size(px)).with_cursor(CursorIcon::Text))?,
+            row: tok_editor_surface(setup, row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(hidden), ColorVal::literal(Color::TRANSPARENT), ThemeColor::SLOT_TEXT, px, CursorIcon::Default)?,
+            row_active: tok_editor_surface(setup, row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(hidden), ColorVal::token(KodeThemeSlots::CARET_ROW), ThemeColor::SLOT_TEXT, px, CursorIcon::Default)?,
+            gutter: tok_editor_surface(setup, row(fixed(54.0), fixed(row_h), Edges::new(Px(0.0), sp.s4(), Px(0.0), Px(0.0)), AlignItems::Center).with_gap(sp.s6()).with_justify_content(JustifyContent::End), ColorVal::literal(Color::TRANSPARENT), KodeThemeSlots::GUTTER_IDLE, px, CursorIcon::Default)?,
+            code_layer: tok_editor_surface(setup, row(grow_min_zero(), fixed(row_h), Edges::new(Px(0.0), Px(0.0), Px(0.0), sp.s6()), AlignItems::Center).with_overflow(hidden), ColorVal::literal(Color::TRANSPARENT), ThemeColor::SLOT_TEXT, px, CursorIcon::Text)?,
             fold_slot: intern(setup, StyleEntry::new().with_layout(row(fixed(16.0), fixed(row_h), no_padding(), AlignItems::Center).with_justify_content(JustifyContent::Center)).with_paint(PaintStyle::new().with_foreground(ColorVal::token(KodeThemeSlots::GUTTER_IDLE)).with_font_size(tokens::font_scale().sm())))?,
-            caret: intern(setup, StyleEntry::new().with_layout(column(fixed(2.0), fixed(row_h), no_padding(), AlignItems::Stretch)).with_paint(PaintStyle::new().with_background(ColorVal::token(ThemeColor::SLOT_CARET))))?,
-            sticky_root: tok_box(setup, column(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Stretch), KodeThemeSlots::EDITOR_BG, ThemeColor::SLOT_TEXT, Some((ThemeColor::SLOT_DIVIDER, Edges::new(Px(0.0), Px(0.0), tokens::DIVIDER_PX, Px(0.0)))), px)?,
+            caret: intern(setup, StyleEntry::new().with_layout(column(fixed(2.0), fixed((row_h - 2.0).max(12.0)), no_padding(), AlignItems::Stretch)).with_paint(PaintStyle::new().with_background(ColorVal::token(ThemeColor::SLOT_CARET)).with_foreground(ColorVal::token(ThemeColor::SLOT_CARET)).with_font_size(px)))?,
+            sticky_root: tok_box(setup, column(grow_min_zero(), Sizing::FitContent, Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0)), AlignItems::Stretch).with_overflow(hidden), KodeThemeSlots::EDITOR_BG, ThemeColor::SLOT_TEXT, Some((ThemeColor::SLOT_DIVIDER, Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0)))), px)?,
         });
     }
     tiers.try_into().map_err(|_| RegisterError::RegistryFull)
