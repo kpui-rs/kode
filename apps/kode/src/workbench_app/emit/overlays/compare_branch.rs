@@ -74,6 +74,27 @@ impl CompareBranchPickerState {
         self.branches.clear();
         self.prev_input.take()
     }
+
+    /// Computes a fast `REGION_OVERLAY` invalidation hash covering all visible picker state.
+    ///
+    /// Returns `0` while closed so unrelated frames pay zero hashing cost.
+    #[must_use]
+    pub(crate) fn impact_hash(&self) -> u64 {
+        if !self.open {
+            return 0;
+        }
+        let mix = |mut h: u64, bytes: &[u8]| {
+            for &b in bytes {
+                h = h.rotate_left(5) ^ u64::from(b);
+            }
+            h
+        };
+        let mut h = 0xcbf2_9ce4_8422_2325_u64 ^ u64::from(self.open);
+        h = mix(h, self.query.as_bytes());
+        h = h.rotate_left(5) ^ (self.selected_index as u64);
+        h = h.rotate_left(5) ^ (self.branches.len() as u64);
+        mix(h.rotate_left(3), self.display_path.as_bytes())
+    }
 }
 
 /// Shortens a full Git ref (`refs/heads/foo`, `refs/remotes/origin/foo`) for concise UI labels.

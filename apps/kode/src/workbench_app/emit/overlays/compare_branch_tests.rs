@@ -183,3 +183,45 @@ fn compare_with_branch_filters_selects_and_opens_readonly_sbs_diff_against_workt
     let has_99 = proj.rows.iter().any(|r| format!("{r:?}").contains("let v = 99;"));
     assert!(has_42 && has_99, "expected branch (42) vs worktree (99) lines");
 }
+
+#[test]
+fn compare_with_branch_impact_snapshot_invalidates_overlay_on_open_filter_nav_and_dismiss() {
+    use crate::workbench_app::messages::impact::ImpactSnapshot;
+
+    let repo = TempRepo::new("impact");
+    repo.write("src/app.rs", "fn main() {}\n");
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-m", "base"]);
+    repo.git(&["branch", "feature/one"]);
+    repo.git(&["branch", "feature/two"]);
+
+    let wb = KodeWorkbench::new(&repo.0).unwrap_or_else(|e| panic!("open wb: {e}"));
+    let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
+
+    let s_closed = ImpactSnapshot::capture(&state);
+    assert_eq!(state.shell.w6.compare_branch.impact_hash(), 0);
+
+    open_for_path(&mut state, "src/app.rs");
+    let s_open = ImpactSnapshot::capture(&state);
+    assert_ne!(s_closed.overlay_sig, s_open.overlay_sig, "open must change overlay_sig");
+
+    type_text(&mut state, "feature/");
+    let s_typed = ImpactSnapshot::capture(&state);
+    assert_ne!(s_open.overlay_sig, s_typed.overlay_sig, "typing must change overlay_sig");
+
+    key_press(&mut state, 0x28); // Down
+    let s_nav = ImpactSnapshot::capture(&state);
+    assert_ne!(s_typed.overlay_sig, s_nav.overlay_sig, "Down must change overlay_sig");
+
+    key_press(&mut state, 0x1B); // Esc 1 clears filter query
+    let s_cleared = ImpactSnapshot::capture(&state);
+    assert_ne!(s_nav.overlay_sig, s_cleared.overlay_sig, "Esc clear must change overlay_sig");
+
+    key_press(&mut state, 0x1B); // Esc 2 dismisses picker
+    let s_dismissed = ImpactSnapshot::capture(&state);
+    assert_eq!(state.shell.w6.compare_branch.impact_hash(), 0);
+    assert_ne!(
+        s_cleared.overlay_sig, s_dismissed.overlay_sig,
+        "Esc dismiss must change overlay_sig"
+    );
+}
