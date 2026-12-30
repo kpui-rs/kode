@@ -140,6 +140,7 @@ pub(crate) struct EditorStyles {
     pub(crate) indent_guide: StyleId,
     pub(crate) indent_guide_active: StyleId,
     pub(crate) column_ruler: StyleId,
+    pub(crate) overview_ruler_track: StyleId,
 }
 
 #[derive(Clone, Copy, Debug)]

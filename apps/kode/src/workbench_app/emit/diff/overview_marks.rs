@@ -10,7 +10,7 @@ use kode_git::{DiffRow, DiffViewLayout, DiffViewRow, HunkId};
 use kpui::kit::compute_band_geometry;
 use kpui::kit::{OverviewMark, OverviewRuler, OverviewRulerStyles, OverviewViewport};
 use kpui::prelude::{NodeKey, Route, SlotWriter};
-use kpui::types::{Color, Point, Px, Rect, VectorCommand};
+use kpui::types::{Color, Rect, VectorCommand};
 
 use super::gutter_widgets::fixed_box;
 use super::rows::rows_wrap::{WrapPaneSide, sbs_visual_span, single_side_visual_span};
@@ -364,6 +364,7 @@ pub(super) fn build_overview_ruler_commands(
     track_height_px: f32,
     colors: ThemeColors,
 ) -> Vec<VectorCommand> {
+    use kpui::types::{Point, Px};
     let mut cmds = Vec::with_capacity(rects.len() + 4);
     cmds.push(VectorCommand::FillRect {
         rect: Rect::from_xywh(0.0, 0.0, OVERVIEW_RULER_WIDTH_PX, track_height_px),
@@ -470,30 +471,17 @@ pub(super) fn emit_overview_ruler(
         context.routes.diff_jump_to_hunk,
     );
     let fit_style = context.styles.shell.frame.fit_row;
-    let bg_cmds = vec![
-        VectorCommand::FillRect {
-            rect: Rect::from_xywh(0.0, 0.0, OVERVIEW_RULER_WIDTH_PX, track_h),
-            color: kpui::kit::with_alpha(colors.card, 0.65),
-        },
-        VectorCommand::Line {
-            from: Point::new(Px(0.5), Px(0.0)),
-            to: Point::new(Px(0.5), Px(track_h)),
-            stroke_width: Px(1.0),
-            color: kpui::kit::with_alpha(colors.divider, 0.65),
-        },
-    ];
+    let track_style = context.styles.shell.editor.overview_ruler_track;
     let ruler_styles = OverviewRulerStyles::uniform(fit_style)
         .with_container(fit_style)
         .with_mark_hit(fit_style)
         .with_mark_canvas(fit_style)
         .with_viewport_canvas(fit_style);
 
-    writer.begin_container(parent, fit_style);
+    writer.begin_container(parent, track_style);
     if let Some(ov) = fixed_box(OVERVIEW_RULER_WIDTH_PX, track_h) {
         writer.set_layout_override(ov);
     }
-    writer.canvas(parent.child(1), fit_style, bg_cmds);
-    let _ = kpui::kit::LocalOffset::apply_box(writer, 0.0, 0.0, OVERVIEW_RULER_WIDTH_PX, track_h);
     ruler.emit(writer, parent.child(2), track_h, ruler_styles);
     writer.end();
 }
