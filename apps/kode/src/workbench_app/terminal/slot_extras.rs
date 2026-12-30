@@ -100,22 +100,28 @@ impl TerminalSlot {
     /// Advances active search focus to the next match with wraparound.
     pub(crate) fn find_next_match(&mut self) -> Option<TerminalFindMatch> {
         let target = self.extras.find.select_next()?;
-        self.scroll_to_abs_row(target.abs_row as usize);
+        self.scroll_to_find_match(target.abs_row as usize);
+        self.delta_gen = self.delta_gen.saturating_add(1);
         Some(target)
     }
 
     /// Moves active search focus to the previous match with wraparound.
     pub(crate) fn find_prev_match(&mut self) -> Option<TerminalFindMatch> {
         let target = self.extras.find.select_prev()?;
-        self.scroll_to_abs_row(target.abs_row as usize);
+        self.scroll_to_find_match(target.abs_row as usize);
+        self.delta_gen = self.delta_gen.saturating_add(1);
         Some(target)
     }
 
     /// Closes the terminal find overlay and clears stale highlight results.
     pub(crate) fn close_find(&mut self) {
+        let was_open = self.extras.find.open;
         self.extras.find.open = false;
         self.extras.find.matches.clear();
         self.extras.find.active_idx = 0;
+        if was_open {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+        }
     }
 
     /// Jumps to the previous OSC-133 command prompt strictly before the current viewport.
@@ -254,22 +260,87 @@ impl TerminalSlot {
         outcome
     }
 
-    /// Scrolls the active mirror so `abs_row` aligns near the top of the visible viewport.
-    fn scroll_to_abs_row(&mut self, abs_row: usize) {
+    /// Scrolls the active mirror so `abs_row` is centered inside the visible viewport.
+    ///
+    /// Keeps the current offset unchanged when `abs_row` already lies comfortably within the
+    /// viewport (with at least `2` top context rows when `rows > 5`, guarding against shorter
+    /// docks when the find bar opens), and flushes any pending snap before bumping `delta_gen`.
+    pub(super) fn scroll_to_find_match(&mut self, abs_row: usize) {
+        let snapped = self.flush_pending_snap();
+        let divisor = match self.extras.split_tree.as_ref() {
+            Some(tree) if tree.root_axis() == Some(SplitAxis::Horizontal) => {
+                tree.leaves().len().max(1)
+            }
+            _ => 1,
+        };
         let Some(active) = self.manager.active_session_id() else {
+            if snapped {
+                self.delta_gen = self.delta_gen.saturating_add(1);
+            }
             return;
         };
         let Some(mirror) = self.mirrors.get_mut(&active) else {
+            if snapped {
+                self.delta_gen = self.delta_gen.saturating_add(1);
+            }
             return;
         };
         let total = mirror.total_lines();
         if total == 0 || abs_row >= total {
+            if snapped {
+                self.delta_gen = self.delta_gen.saturating_add(1);
+            }
+            return;
+        }
+        let rows = (mirror.screen_rows() / divisor).max(1);
+        let max_offset = total.saturating_sub(rows);
+        let current = mirror.scroll_offset().min(max_offset);
+        let current_end = total.saturating_sub(current);
+        let current_start = current_end.saturating_sub(rows);
+        let margin = if rows > 5 { 2 } else { 0 };
+        if abs_row >= current_start.saturating_add(margin) && abs_row < current_end {
+            if snapped {
+                self.delta_gen = self.delta_gen.saturating_add(1);
+            }
+            return;
+        }
+        let desired_end = abs_row.saturating_add(1).saturating_add(rows / 2).min(total);
+        let desired_offset = total.saturating_sub(desired_end).min(max_offset);
+        let scrolled = mirror.scroll_by(current as i64 - desired_offset as i64, rows);
+        if snapped || scrolled {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+        }
+    }
+
+    /// Scrolls the active mirror so `abs_row` aligns near the top of the visible viewport.
+    fn scroll_to_abs_row(&mut self, abs_row: usize) {
+        let snapped = self.flush_pending_snap();
+        let Some(active) = self.manager.active_session_id() else {
+            if snapped {
+                self.delta_gen = self.delta_gen.saturating_add(1);
+            }
+            return;
+        };
+        let Some(mirror) = self.mirrors.get_mut(&active) else {
+            if snapped {
+                self.delta_gen = self.delta_gen.saturating_add(1);
+            }
+            return;
+        };
+        let total = mirror.total_lines();
+        if total == 0 || abs_row >= total {
+            if snapped {
+                self.delta_gen = self.delta_gen.saturating_add(1);
+            }
             return;
         }
         let rows = mirror.screen_rows().max(1);
         let max_offset = total.saturating_sub(rows);
         let desired_offset = total.saturating_sub(abs_row.saturating_add(rows)).min(max_offset) as i64;
         let current = mirror.scroll_offset() as i64;
-        let _ = mirror.scroll_by(current - desired_offset, rows);
+        let scrolled = mirror.scroll_by(current - desired_offset, rows);
+        if snapped || scrolled {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+        }
     }
 }

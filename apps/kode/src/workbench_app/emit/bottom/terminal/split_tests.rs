@@ -268,3 +268,120 @@ fn split_pane_emits_focus_bar_osc133_gutter_and_ime_preedit() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Seeds two vertical split panes with 20 scrolled match lines in pane A and runs find.
+fn seed_split_find_panes(controller: &Rc<RefCell<KodeWorkbench>>) -> (usize, usize) {
+    let mut c = controller.borrow_mut();
+    let slot = c.terminal_slot_mut();
+    let pane_a = slot
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("open A failed: {e}"));
+    let pane_b = slot
+        .split_active_with_transport(SplitAxis::Vertical, TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("split B failed: {e}"));
+    assert!(slot.switch_session(pane_a));
+
+    let mut prev = TerminalRevision::INITIAL;
+    for step in 0..=14_u32 {
+        let next = TerminalRevision::new(prev.raw() + 1);
+        let mut d = GridDelta::new(
+            prev,
+            TerminalSnapshotMeta::new(next, 24, 6).with_scrollback_lines(step),
+        )
+        .with_full_repaint(true);
+        for r in 0..6_u16 {
+            let mut cells = vec![TermCell::BLANK; 24];
+            let text = format!("W26MATCH_{:02}", step as usize + usize::from(r));
+            for (i, ch) in text.chars().enumerate() {
+                cells[i] = TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0);
+            }
+            assert!(d.push_dirty_row(r, &cells));
+        }
+        assert!(slot.apply_mirror_delta_for_test(pane_a, true, &d));
+        prev = next;
+    }
+    let mut db = GridDelta::new(
+        TerminalRevision::INITIAL,
+        TerminalSnapshotMeta::new(TerminalRevision::new(1), 24, 6),
+    )
+    .with_full_repaint(true);
+    let mut cb = vec![TermCell::BLANK; 24];
+    for (i, ch) in "W26MATCH_B".chars().enumerate() {
+        cb[i] = TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0);
+    }
+    assert!(db.push_dirty_row(0, &cb));
+    assert!(slot.apply_mirror_delta_for_test(pane_b, false, &db));
+
+    slot.open_find_with_query("W26MATCH_".to_string());
+    let active_match = slot
+        .find_next_match()
+        .unwrap_or_else(|| panic!("expected second match"));
+    let view = slot.screen_view(6);
+    let active_row = active_match.abs_row as usize;
+    assert!(active_row >= view.first_abs_row && active_row < view.first_abs_row + 6);
+    (view.first_abs_row, active_row)
+}
+
+#[test]
+fn split_pane_find_scrolls_and_emits_theme_active_and_inactive_highlights() {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("kode-split-find-hl-{}-{nonce}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+
+    let controller = Rc::new(RefCell::new(
+        KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("controller init failed: {e}")),
+    ));
+    let (first_abs_row, active_row) = seed_split_find_panes(&controller);
+
+    let (runtime, scope) = build_split_parity_runtime(controller);
+    let slots = runtime
+        .kernel()
+        .committed_scope_slots(scope)
+        .unwrap_or_else(|| panic!("missing committed slots"));
+    let pane_0 = NodeKey::from_str("kode/terminal/root").child(2).child(500);
+    let active_local_row = active_row - first_abs_row;
+    let inactive_local_row = usize::from(active_local_row == 0);
+    let active_text_idx = slots
+        .iter()
+        .position(|s| s.key == pane_0.child(100 + active_local_row as u64).child(2))
+        .unwrap_or_else(|| panic!("missing active match text slot"));
+    let inactive_text_idx = slots
+        .iter()
+        .position(|s| s.key == pane_0.child(100 + inactive_local_row as u64).child(2))
+        .unwrap_or_else(|| panic!("missing inactive match text slot"));
+
+    let active_hls = runtime
+        .kernel()
+        .committed_text_highlights(scope, active_text_idx as u32)
+        .unwrap_or(&[]);
+    let inactive_hls = runtime
+        .kernel()
+        .committed_text_highlights(scope, inactive_text_idx as u32)
+        .unwrap_or(&[]);
+    assert_eq!(active_hls.len(), 1, "active match row must emit highlight");
+    assert_eq!(inactive_hls.len(), 1, "inactive match row must emit highlight");
+    assert_eq!((active_hls[0].start_byte(), active_hls[0].end_byte()), (0, 9));
+    assert_ne!(active_hls[0].style(), inactive_hls[0].style());
+
+    let table = runtime.style_table();
+    let palette =
+        crate::workbench_app::theme::palette_for_preset(crate::theme::KodeThemeId::default());
+    let resolve_bg = |style| {
+        table
+            .get(style)
+            .unwrap_or_else(|e| panic!("style resolve failed: {e}"))
+            .paint()
+            .background()
+            .resolve(&palette)
+            .unwrap_or_else(|e| panic!("bg resolve failed: {e}"))
+    };
+    let [ar, _ag, ab, aa] = resolve_bg(active_hls[0].style()).to_rgba8_premul();
+    let [ir, _ig, ib, ia] = resolve_bg(inactive_hls[0].style()).to_rgba8_premul();
+    assert!(aa > ia);
+    assert!(ar > ab, "active find highlight must be warm amber/gold");
+    assert!(ir > ib, "inactive find highlight must be warm amber tint");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
