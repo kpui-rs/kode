@@ -23,10 +23,11 @@ impl GitLogController {
             AsyncGitEvent::StashOp(payload) => self.finish_stash_op(*payload),
             AsyncGitEvent::CommitOp {
                 label,
+                cmd_summary,
                 ok_notice,
                 started,
                 result,
-            } => self.finish_simple_git_op(&label, ok_notice, &label, None, started, result),
+            } => self.finish_simple_git_op(&cmd_summary, ok_notice, &label, None, started, result),
             AsyncGitEvent::BranchDelete {
                 branch,
                 force,
@@ -110,6 +111,7 @@ impl GitLogController {
         let super::MenuOpPayload {
             repo_root,
             label,
+            cmd_summary,
             success_notice,
             can_enter_conflict,
             backup_ref,
@@ -128,7 +130,11 @@ impl GitLogController {
             if !conflict_paths.is_empty()
                 || output_mentions_conflict(&res.stderr_redacted, &stdout_lossy)
             {
-                self.record_console(label, started, res.exit_code, &res.stderr_redacted);
+                let snippet = super::super::console_log::trim_console_snippet(
+                    &res.stdout,
+                    &res.stderr_redacted,
+                );
+                self.record_git_console(&cmd_summary, started, res.exit_code, &snippet);
                 self.async_git.pending_buffer_reload = true;
                 self.spawn_log_reload_async();
                 let label_text = tr(label);
@@ -167,7 +173,7 @@ impl GitLogController {
             self.async_git.pending_buffer_reload = true;
         }
         self.finish_simple_git_op(
-            label,
+            &cmd_summary,
             success_notice,
             label,
             backup_ref.as_deref(),
@@ -192,7 +198,11 @@ impl GitLogController {
             tr_args("git-branch-deleted", &[("name", ArgValue::Str(branch))])
         };
         let fail_label = tr("git-branch-delete-failed");
-        self.finish_simple_git_op("git branch", ok_msg, &fail_label, None, started, result)
+        let cmd_summary = format!(
+            "git branch {} {branch}",
+            if force { "-D" } else { "-d" }
+        );
+        self.finish_simple_git_op(&cmd_summary, ok_msg, &fail_label, None, started, result)
     }
 
     fn finish_diff_extras(
@@ -229,7 +239,11 @@ impl GitLogController {
     ) -> AsyncGitPollResult {
         match result {
             Ok(res) => {
-                self.record_console(console_label, started, res.exit_code, &res.stderr_redacted);
+                let snippet = super::super::console_log::trim_console_snippet(
+                    &res.stdout,
+                    &res.stderr_redacted,
+                );
+                self.record_git_console(console_label, started, res.exit_code, &snippet);
                 self.spawn_log_reload_async();
                 if res.success {
                     self.last_error = None;
@@ -268,7 +282,7 @@ impl GitLogController {
                 }
             }
             Err(msg) => {
-                self.record_console(console_label, started, None, &msg);
+                self.record_git_console(console_label, started, None, &msg);
                 self.last_error = Some(msg.clone());
                 self.async_git.pending_notices.push_back(msg);
                 AsyncGitPollResult {
@@ -285,14 +299,14 @@ impl GitLogController {
         started: Instant,
         result: Result<GitOpResult, String>,
     ) -> AsyncGitPollResult {
+        let cmd_summary = format!("git merge --no-edit {source}");
         match result {
             Ok(res) => {
-                self.record_console(
-                    "git merge --no-edit",
-                    started,
-                    res.exit_code,
+                let snippet = super::super::console_log::trim_console_snippet(
+                    &res.stdout,
                     &res.stderr_redacted,
                 );
+                self.record_git_console(&cmd_summary, started, res.exit_code, &snippet);
                 self.spawn_log_reload_async();
                 if res.success {
                     let stdout = String::from_utf8_lossy(&res.stdout).trim().to_owned();
@@ -330,7 +344,7 @@ impl GitLogController {
                 }
             }
             Err(msg) => {
-                self.record_console("git merge --no-edit", started, None, &msg);
+                self.record_git_console(&cmd_summary, started, None, &msg);
                 self.last_error = Some(msg.clone());
                 self.async_git.pending_notices.push_back(msg);
                 AsyncGitPollResult {

@@ -189,9 +189,16 @@ impl GitLogViewData {
 }
 
 impl super::GitLogController {
-    /// Returns monotonic version components `(repo_gen, filter_gen, diff_seq)` for cache fencing.
+    /// Returns monotonic version components `(repo_gen, filter_and_console_gen, diff_seq)` for cache fencing.
+    ///
+    /// `console_gen` is folded into element `.1` (not `.0` or `.2`) so console appends/clears
+    /// invalidate `BottomPanelVersion` immediately without busting `repo_gen` caches or churning
+    /// `EditorAreaVersion` / `StatusVersion`.
     pub(crate) const fn version_stamp(&self) -> (u64, u64, u64) {
-        (self.w9.repo_gen, self.filter_generation, self.diff_snapshot_seq)
+        let filter_and_console = self
+            .filter_generation
+            .wrapping_add(self.async_git.console_gen.rotate_left(32));
+        (self.w9.repo_gen, filter_and_console, self.diff_snapshot_seq)
     }
 
     /// Returns whether any Git Log popup or dropdown overlay is currently open.

@@ -4,6 +4,7 @@
 //! dense 22px commit graph + simultaneous top/bottom Changed Files & Commit Details split).
 
 pub(crate) mod canvas_graph;
+mod console_view;
 mod details_pane;
 mod graph_lanes_ui;
 mod graph_pane;
@@ -47,8 +48,7 @@ use self::popups::{
 use self::repo_visuals::{CompactGlyph, emit_compact_glyph};
 use self::winc_icons::{apply_fixed_size, apply_fixed_w};
 use self::winc_palette::WincLogPalette;
-use super::super::common::{RenderContext, command_action, g3_action, icon_button, key, spacer};
-use crate::icons::KodeIcon;
+use super::super::common::{RenderContext, command_action, g3_action, key};
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::input::splitters::SplitterId;
@@ -232,66 +232,7 @@ pub(crate) fn emit_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>
 
 /// Emits the bounded, secret-redacted `Console` audit tab.
 pub(super) fn emit_console(writer: &mut SlotWriter, context: &RenderContext<'_>) {
-    let styles = &context.styles.shell.git_diff;
-    let root = key("kode/git_console/root");
-    writer.container(root, styles.log_center_pane, |writer| {
-        writer.container(root.child(1), styles.log_filter_bar, |writer| {
-            writer.text_styled(
-                root.child(1).child(1),
-                context.styles.text.muted,
-                &tr("git-log-console-header"),
-            );
-            spacer(writer, context, root.child(1).child(3));
-            icon_button(
-                writer,
-                root.child(1).child(2),
-                styles.diff_icon_btn,
-                KodeIcon::Trash,
-                context.styles.text.muted,
-                g3_action(context, G3Command::GitLogClearConsole),
-            );
-        });
-        writer.begin_container(root.child(2), styles.diff_divider_h);
-        writer.end();
-        let entries = &context.view.git_log.console_entries;
-        if entries.is_empty() {
-            writer.text_styled(
-                root.child(3),
-                context.styles.text.dim,
-                &tr("git-log-console-empty"),
-            );
-            return;
-        }
-        for entry in entries
-            .iter()
-            .rev()
-            .take(kode_git::DEFAULT_CONSOLE_CAPACITY)
-        {
-            let row = root.child(100 + entry.op_id);
-            writer.container(row, styles.log_row, |writer| {
-                let code = entry
-                    .exit_code
-                    .map_or_else(|| "err".to_owned(), |c| format!("exit:{c}"));
-                let line = format!(
-                    "#{} [{}] {} ({}ms, {})",
-                    entry.op_id, entry.repo_name, entry.command_label, entry.duration_ms, code
-                );
-                let style = if entry.exit_code == Some(0) {
-                    context.styles.text.muted
-                } else {
-                    context.styles.text.warn
-                };
-                writer.text_styled(row.child(1), style, &line);
-                if !entry.stderr_redacted.is_empty() {
-                    writer.text_styled(
-                        row.child(2),
-                        context.styles.text.error,
-                        &entry.stderr_redacted,
-                    );
-                }
-            });
-        }
-    });
+    console_view::emit(writer, context);
 }
 
 /// Emits the bounded `Reflog` recovery tab inside the bottom `Git` tool body.

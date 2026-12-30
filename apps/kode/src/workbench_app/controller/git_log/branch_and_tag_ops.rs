@@ -396,6 +396,7 @@ impl GitLogController {
         } else {
             self.console.clear();
         }
+        self.async_git.console_gen = self.async_git.console_gen.wrapping_add(1);
     }
 
     /// Records a bounded, redacted execution entry in the shared or local console ring buffer.
@@ -423,5 +424,6 @@ impl GitLogController {
                 stderr,
             );
         }
+        self.async_git.console_gen = self.async_git.console_gen.wrapping_add(1);
     }
 }
