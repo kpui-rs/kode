@@ -80,31 +80,7 @@ fn emit_header_leading(
             let panel_title = panel.label();
             writer.text_styled(parent.child(2), context.styles.text.title, &panel_title);
             match panel {
-                PanelId::Git => {
-                    subtab(
-                        writer,
-                        context,
-                        parent.child(3),
-                        &tr("terminal-bottom-log"),
-                        !context.shell.git_console,
-                        Command::GitLog,
-                    );
-                    emit_git_console_tab(
-                        writer,
-                        context,
-                        parent.child(4),
-                        context.shell.git_console,
-                    );
-                    icon_button_a11y(
-                        writer,
-                        parent.child(8),
-                        context.styles.shell.controls.icon_button,
-                        KodeIcon::Plus,
-                        context.styles.text.muted,
-                        command_action(context, Command::GitConsole),
-                        (SemanticRole::Button, &tr("git-w21-new-console")),
-                    );
-                }
+                PanelId::Git => emit_git_header_tabs(writer, context, parent),
                 PanelId::Problems => {
                     subtab(
                         writer,
@@ -262,6 +238,26 @@ fn subtab(
     );
 }
 
+/// Emits the Git dock `Log` / `Console` subtabs and the contextual `+` reopen/clear control.
+fn emit_git_header_tabs(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    parent: kpui::prelude::NodeKey,
+) {
+    let console_hidden = context.view.git_log.console_tab_hidden;
+    subtab(writer, context, parent.child(3), &tr("terminal-bottom-log"), !context.shell.git_console, Command::GitLog);
+    if !console_hidden || context.shell.git_console {
+        emit_git_console_tab(writer, context, parent.child(4), context.shell.git_console);
+    }
+    let plus_action = if console_hidden {
+        context.routes.git_log_select_branch.bind(crate::workbench_app::controller::GitLogController::ref_show_console_tab_payload())
+    } else {
+        super::common::g3_action(context, crate::workbench_app::messages::G3Command::GitLogClearFilters)
+    };
+    let plus_label = if console_hidden { tr("git-w21-new-console") } else { tr("git-w22-new-log-tab") };
+    icon_button_a11y(writer, parent.child(8), context.styles.shell.controls.icon_button, KodeIcon::Plus, context.styles.text.muted, plus_action, (SemanticRole::Button, &plus_label));
+}
+
 /// Emits the Git `Console` subtab with an inline close glyph returning to `Log`.
 fn emit_git_console_tab(
     writer: &mut SlotWriter,
@@ -285,7 +281,11 @@ fn emit_git_console_tab(
     writer.text_styled(node.child(1), fg, &tr("terminal-bottom-console"));
     let close = node.child(2);
     writer.begin_container(close, context.styles.shell.frame.fit_row);
-    writer.on_click(command_action(context, Command::GitLog));
+    writer.on_click(
+        context.routes.git_log_select_branch.bind(
+            crate::workbench_app::controller::GitLogController::ref_hide_console_tab_payload(),
+        ),
+    );
     writer.a11y(SemanticRole::Button, &tr("git-w21-close-tab"));
     writer.text_static(close.child(1), context.styles.text.dim, " \u{00d7}");
     writer.end();

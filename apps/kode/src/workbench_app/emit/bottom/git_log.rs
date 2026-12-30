@@ -39,7 +39,8 @@ use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
 pub(crate) use self::popups::GitLogW9Routes;
 use self::popups::{
-    emit_commit_context_menu, emit_destructive_reset_dialog, emit_filter_dropdown_popup,
+    emit_branch_context_menu, emit_branch_delete_confirm_dialog, emit_commit_context_menu,
+    emit_destructive_reset_dialog, emit_filter_dropdown_popup, emit_tag_prompt_dialog,
 };
 use self::repo_visuals::{CompactGlyph, emit_compact_glyph};
 use self::winc_icons::{apply_fixed_size, apply_fixed_w};
@@ -212,6 +213,25 @@ pub(crate) fn emit_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>
             w9_routes,
         );
     }
+    if let Some(prompt) = data.tag_prompt.as_ref() {
+        emit_tag_prompt_dialog(writer, context, key("kode/git_log/tag_prompt_overlay"), prompt);
+    }
+    if let Some(branch_menu) = data.branch_menu.as_ref() {
+        emit_branch_context_menu(
+            writer,
+            context,
+            key("kode/git_log/branch_menu_overlay"),
+            branch_menu,
+        );
+    }
+    if let Some(confirm) = data.branch_delete_confirm.as_ref() {
+        emit_branch_delete_confirm_dialog(
+            writer,
+            context,
+            key("kode/git_log/branch_delete_overlay"),
+            confirm,
+        );
+    }
 }
 
 /// Emits the bounded, secret-redacted `Console` audit tab.
@@ -353,12 +373,22 @@ fn resolve_rail_slot(
         RailActionTarget::CollapseTree => (true, false, spec.glyph, g3(G3Command::GitLogToggleTreeCollapse)),
         RailActionTarget::NewBranch => (true, false, spec.glyph, command_action(context, Command::ToggleBranchPopup)),
         RailActionTarget::Fetch => (true, false, spec.glyph, g3(G3Command::GitLogFetch)),
-        RailActionTarget::Delete => (data.filter.branch.is_some(), false, spec.glyph, g3(G3Command::GitLogClearFilters)),
+        RailActionTarget::Delete => (
+            data.selected_ref_index.is_some() || data.filter.branch.is_some(),
+            false,
+            spec.glyph,
+            sel(GitLogController::ref_delete_selected_payload()),
+        ),
         RailActionTarget::Compare => {
             let act = if state.can_compare { context.routes.git_log_open_file.bind(0) } else { command_action(context, Command::Noop) };
             (state.can_compare, false, spec.glyph, act)
         }
-        RailActionTarget::SearchBranches => (true, false, spec.glyph, command_action(context, Command::FocusGitLogFilter)),
+        RailActionTarget::SearchBranches => (
+            true,
+            context.shell.w6.git_log_refs_filter_focused,
+            spec.glyph,
+            sel(GitLogController::ref_focus_refs_filter_payload()),
+        ),
         RailActionTarget::GroupByRepo => (
             true,
             !data.group_by_repo,
@@ -367,9 +397,9 @@ fn resolve_rail_slot(
         ),
         RailActionTarget::Favorites => (
             true,
-            false,
+            data.favorites_only,
             spec.glyph,
-            sel(GitLogController::ref_group_collapse_payload(kode_git::GitRefKind::Head)),
+            sel(GitLogController::ref_toggle_favorites_only_payload()),
         ),
         RailActionTarget::LocateHead => (true, false, spec.glyph, g3(G3Command::GitLogLocateHead)),
         RailActionTarget::Settings => (true, context.shell.git_options_open, spec.glyph, g3(G3Command::GitLogToggleOptions)),

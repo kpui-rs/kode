@@ -35,10 +35,7 @@ pub(crate) enum InputTarget {
 }
 
 /// Resolves the one authoritative target that owns the next keyboard event.
-#[allow(
-    clippy::too_many_lines,
-    reason = "Flat priority table mirrored by tests"
-)]
+#[allow(clippy::too_many_lines, reason = "Flat priority table mirrored by tests")]
 pub(crate) fn resolve_input_target(state: &WorkbenchState) -> InputTarget {
     if state.ime_composing {
         return InputTarget::ImeComposition;
@@ -145,6 +142,7 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
     if state.ime_composing && super::ime::ime_should_consume_key(state, virtual_key, modifiers) {
         return false;
     }
+    if let Some(handled) = super::overlay_dispatch::handle_git_log_tag_prompt_key(state, virtual_key) { return handled; }
     if state.shell.w6.git_log_refs_filter_focused {
         return route_git_refs_filter_key(state, virtual_key);
     }

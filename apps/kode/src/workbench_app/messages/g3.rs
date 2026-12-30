@@ -180,10 +180,7 @@ pub(super) fn reduce_g3(
                 Ok(())
             })
         }
-        WorkbenchMsg::GitLogSelectBranch(index) => super::reduce::with_controller(state, |c| {
-            c.git_log_mut().select_ref_index_async(index as usize);
-            Ok(())
-        }),
+        WorkbenchMsg::GitLogSelectBranch(index) => reduce_git_log_branch_payload(state, index),
         WorkbenchMsg::GitLogSelectParent(index) => super::reduce::with_controller(state, |c| {
             if let Some(handle) = c.git_log().selected_handle_for_ui() {
                 c.git_log_mut().select_commit_async(handle, index as usize);
@@ -448,4 +445,52 @@ fn toggle_log_dir(state: &super::WorkbenchState, path_id: u64) -> Result<(), Str
     } else {
         Ok(())
     }
+}
+
+/// Intercepts shell-mutating Git Log sentinels (refs-filter focus, console tab close/open,
+/// and branch right-click `New Branch from Here`) before delegating to `GitLogController`.
+fn reduce_git_log_branch_payload(
+    state: &mut super::WorkbenchState,
+    index: u64,
+) -> Result<(), String> {
+    use crate::workbench_app::controller::GitLogController;
+    use crate::workbench_app::emit::bottom::git_log::log_models::BranchMenuAction;
+    if index == GitLogController::ref_focus_refs_filter_payload() {
+        state.shell.w6.git_log_refs_filter_focused = true;
+        return Ok(());
+    }
+    if index == GitLogController::ref_hide_console_tab_payload() {
+        state.shell.git_console = false;
+        return super::reduce::with_controller(state, |c| {
+            c.git_log_mut().hide_console_tab();
+            Ok(())
+        });
+    }
+    if index == GitLogController::ref_show_console_tab_payload() {
+        state.shell.git_console = true;
+        return super::reduce::with_controller(state, |c| {
+            c.git_log_mut().show_console_tab();
+            Ok(())
+        });
+    }
+    if index == GitLogController::ref_branch_menu_action_payload(BranchMenuAction::NewBranchFromHere.raw()) {
+        let mut requested = None;
+        super::reduce::with_controller(state, |c| {
+            requested = c
+                .git_log_mut()
+                .execute_branch_menu_action(BranchMenuAction::NewBranchFromHere)?;
+            Ok(())
+        })?;
+        if let Some((target_oid, short_oid)) = requested {
+            state.shell.open_popup = Some(crate::workbench_app::shell_state::PopupKind::Branch);
+            state.shell.new_branch_open = true;
+            state.shell.new_branch_error = None;
+            state.shell.w6.pending_branch_base = Some((target_oid, short_oid));
+        }
+        return Ok(());
+    }
+    super::reduce::with_controller(state, |c| {
+        c.git_log_mut().select_ref_index_async(index as usize);
+        Ok(())
+    })
 }

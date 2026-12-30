@@ -60,7 +60,7 @@ impl GitLogController {
     }
 
     /// Returns the active repository worktree root used in the prefetch fence.
-    pub(super) fn current_repo_root(&self) -> PathBuf {
+    pub(in crate::workbench_app::controller::git_log) fn current_repo_root(&self) -> PathBuf {
         self.repo.as_ref().map_or_else(
             || self.root.clone(),
             |repo| repo.worktree_dir().to_path_buf(),

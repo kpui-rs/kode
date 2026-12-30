@@ -16,7 +16,7 @@ use crate::workbench_app::i18n::tr_args;
 pub(super) fn estimate_badges_width(badges: &[MergedRefBadge]) -> f32 {
     badges
         .iter()
-        .map(|b| display_width(&b.label).min(20) as f32 * 5.8 + 26.0)
+        .map(|b| display_width(&b.label).min(20) as f32 * 6.8 + 30.0)
         .sum::<f32>()
 }
 

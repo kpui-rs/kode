@@ -345,4 +345,84 @@ impl GitLogController {
         }
         self.open_diff_path_with_old_path(&file.path, file.old_path.as_deref(), mode)
     }
+
+    /// Opens a read-only diff comparing a commit's first changed file against the local worktree.
+    ///
+    /// Resolves the commit's owning sub-repository from `e4.commit_repos` so multi-repo workspaces
+    /// compare against the exact sub-repo rather than the active primary repository.
+    pub(crate) fn open_commit_diff_with_local(
+        &mut self,
+        handle: kode_git::CommitHandle,
+    ) -> Result<String, String> {
+        let Some(oid) = self.paginator.handles().resolve(handle).cloned() else {
+            return Err(tr("git-commit-not-in-list"));
+        };
+        let owner_root = self.commit_repo_root_for(handle);
+        let owner_repo = kode_git::GitCliRepo::open(&owner_root).map_err(|e| e.to_string())?;
+        let details = match self.selected_details.clone() {
+            Some(existing) if self.selected_handle == Some(handle) && existing.oid == oid => {
+                existing
+            }
+            _ => kode_git::load_commit_details(&owner_repo, &oid, 0).map_err(|e| e.to_string())?,
+        };
+        let Some(file) = details.files.first() else {
+            return Err(tr("git-w22-diff-local-empty"));
+        };
+        let commit_spec = format!("{}:{}", oid.as_str(), file.path);
+        let show_args = [
+            std::ffi::OsString::from("-C"),
+            owner_repo.worktree_dir().as_os_str().to_os_string(),
+            std::ffi::OsString::from("show"),
+            std::ffi::OsString::from(&commit_spec),
+        ];
+        let commit_text = kode_git::GitCommandIsolation::build_command(
+            kode_git::GitOpKind::ReadOnly,
+            &owner_repo,
+            false,
+            show_args,
+        )
+        .ok()
+        .and_then(|mut cmd| {
+            cmd.env("GIT_OPTIONAL_LOCKS", "0")
+                .env("GIT_TERMINAL_PROMPT", "0");
+            cmd.output().ok()
+        })
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+        .unwrap_or_default();
+        let local_path = owner_repo.worktree_dir().join(&file.path);
+        let local_text = std::fs::read_to_string(&local_path).unwrap_or_default();
+        self.diff_snapshot_seq = self.diff_snapshot_seq.saturating_add(1);
+        let seq = self.diff_snapshot_seq;
+        let mode = DiffCompareMode::CommitVsParent {
+            commit: oid.clone(),
+            parent: None,
+        };
+        let mut doc = kode_git::DiffDocument::compute(
+            seq,
+            file.path.clone(),
+            mode,
+            &commit_text,
+            &local_text,
+            kode_git::RepositoryRevision::new(seq),
+            kode_buffer::DocumentRevision::new(1),
+        )
+        .map_err(|e| e.to_string())?;
+        let policy = if self.ignore_whitespace {
+            kode_git::DiffWhitespacePolicy::IgnoreWhitespace
+        } else {
+            kode_git::DiffWhitespacePolicy::Exact
+        };
+        doc.set_whitespace_policy(policy);
+        self.diff_file_list = details
+            .files
+            .iter()
+            .map(|f| (f.path.clone(), f.old_path.clone()))
+            .collect();
+        self.diff_file_index = 0;
+        let short_oid: String = oid.as_str().chars().take(7).collect();
+        let local_label = tr("git-diff-side-worktree-full");
+        self.set_standalone_diff_doc_with_sides(doc, short_oid, local_label);
+        Ok(file.path.clone())
+    }
 }

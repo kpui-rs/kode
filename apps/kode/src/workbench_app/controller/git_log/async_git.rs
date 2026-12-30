@@ -180,11 +180,22 @@ impl GitLogController {
         literal_pathspecs: bool,
         map_event: impl FnOnce(Instant, Result<GitOpResult, String>) -> AsyncGitEvent + Send + 'static,
     ) -> Result<(), String> {
+        self.dispatch_git_job_in_repo(self.root.clone(), args, literal_pathspecs, map_event)
+    }
+
+    /// Dispatches a non-blocking Git subprocess against an explicit target repository root.
+    pub(super) fn dispatch_git_job_in_repo(
+        &mut self,
+        repo_root: std::path::PathBuf,
+        args: Vec<String>,
+        literal_pathspecs: bool,
+        map_event: impl FnOnce(Instant, Result<GitOpResult, String>) -> AsyncGitEvent + Send + 'static,
+    ) -> Result<(), String> {
         let started = Instant::now();
         let tx = self.async_git.tx.clone();
         let wake = self.async_git.wake.clone();
         self.async_git.active_jobs = self.async_git.active_jobs.saturating_add(1);
-        let res = spawn_git_async(self.root.clone(), args, literal_pathspecs, move |result| {
+        let res = spawn_git_async(repo_root, args, literal_pathspecs, move |result| {
             AsyncGitState::send_and_wake(&tx, wake.as_ref(), map_event(started, result));
         });
         if res.is_err() {
@@ -267,7 +278,7 @@ impl GitLogController {
         }
     }
 
-    /// Spawns a non-blocking commit context menu or repo-op Git command.
+    /// Spawns a non-blocking commit context menu or repo-op Git command against `self.root`.
     pub(super) fn spawn_menu_op(
         &mut self,
         args: Vec<String>,
@@ -276,13 +287,35 @@ impl GitLogController {
         can_enter_conflict: bool,
         backup_ref: Option<String>,
     ) -> Result<(), String> {
-        self.dispatch_git_job(args, false, move |started, result| AsyncGitEvent::MenuOp {
+        self.spawn_menu_op_in_repo(
+            self.root.clone(),
+            args,
             label,
             success_notice,
             can_enter_conflict,
             backup_ref,
-            started,
-            result,
+        )
+    }
+
+    /// Spawns a non-blocking commit context menu or branch/tag command on the owning sub-repo.
+    pub(super) fn spawn_menu_op_in_repo(
+        &mut self,
+        repo_root: std::path::PathBuf,
+        args: Vec<String>,
+        label: &'static str,
+        success_notice: String,
+        can_enter_conflict: bool,
+        backup_ref: Option<String>,
+    ) -> Result<(), String> {
+        self.dispatch_git_job_in_repo(repo_root, args, false, move |started, result| {
+            AsyncGitEvent::MenuOp {
+                label,
+                success_notice,
+                can_enter_conflict,
+                backup_ref,
+                started,
+                result,
+            }
         })
     }
 

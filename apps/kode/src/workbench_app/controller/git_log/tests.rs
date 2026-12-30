@@ -19,6 +19,7 @@ mod r2;
 mod r3;
 mod w13;
 mod w15_details_tabs;
+mod w22_caps;
 mod w9;
 mod wp_e4;
 

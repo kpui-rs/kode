@@ -203,24 +203,68 @@ impl GitLogController {
 
     /// Selects a branch/tag row in the left refs pane and reloads the graph asynchronously.
     pub(crate) fn select_ref_index_async(&mut self, index: usize) {
-        let raw = index as u64;
-        if raw == super::super::p9w4_helpers::REF_TOGGLE_GROUP_BY_REPO_PAYLOAD {
-            self.toggle_group_by_repo();
+        if self.handle_ref_sentinel_payload(index as u64) {
             return;
         }
-        if raw == super::super::p9w4_helpers::REF_TOGGLE_ORIGIN_PAYLOAD {
-            self.toggle_origin_collapsed();
+        let Some(entry) = self.refs.get(index) else {
             return;
+        };
+        self.w9.selected_ref_index = Some(index);
+        let mut filter = self.paginator.filter().clone();
+        filter.branch = super::super::p9w4_helpers::branch_filter_for_ref(entry);
+        self.reset_paginator_filter(filter);
+        self.graph_scroll_offset = 0;
+        self.details_scroll_offset = 0;
+        self.spawn_log_reload_async();
+    }
+
+    fn handle_ref_sentinel_payload(&mut self, raw: u64) -> bool {
+        use super::super::p9w4_helpers as h;
+        match raw {
+            h::REF_TOGGLE_GROUP_BY_REPO_PAYLOAD => self.toggle_group_by_repo(),
+            h::REF_TOGGLE_ORIGIN_PAYLOAD => self.toggle_origin_collapsed(),
+            h::REF_EXPAND_ALL_GROUPS_PAYLOAD => self.expand_all_ref_groups(),
+            h::REF_COLLAPSE_ALL_GROUPS_PAYLOAD => self.collapse_all_ref_groups(),
+            h::REF_TOGGLE_FAVORITES_ONLY_PAYLOAD => self.toggle_favorites_only(),
+            h::REF_TOGGLE_SORT_ORDER_PAYLOAD => self.toggle_sort_order(),
+            h::REF_DELETE_SELECTED_PAYLOAD => {
+                if let Err(err) = self.request_delete_selected_ref() {
+                    self.async_git.pending_notices.push_back(err);
+                }
+            }
+            h::REF_CLOSE_BRANCH_MENU_PAYLOAD => self.close_branch_menu(),
+            h::REF_CONFIRM_BRANCH_DELETE_PAYLOAD => match self.confirm_branch_delete() {
+                Ok(notice) | Err(notice) => self.async_git.pending_notices.push_back(notice),
+            },
+            h::REF_CANCEL_BRANCH_DELETE_PAYLOAD => self.cancel_branch_delete(),
+            h::REF_CONFIRM_TAG_PROMPT_PAYLOAD => match self.confirm_tag_prompt() {
+                Ok(notice) | Err(notice) => self.async_git.pending_notices.push_back(notice),
+            },
+            h::REF_CANCEL_TAG_PROMPT_PAYLOAD => self.cancel_tag_prompt(),
+            h::REF_HIDE_CONSOLE_TAB_PAYLOAD => self.hide_console_tab(),
+            h::REF_SHOW_CONSOLE_TAB_PAYLOAD => self.show_console_tab(),
+            _ => return self.handle_ref_range_sentinel(raw),
         }
-        if raw == super::super::p9w4_helpers::REF_EXPAND_ALL_GROUPS_PAYLOAD {
-            self.expand_all_ref_groups();
-            return;
+        true
+    }
+
+    fn handle_ref_range_sentinel(&mut self, raw: u64) -> bool {
+        use super::super::p9w4_helpers as h;
+        if let Some(action_raw) = h::ref_branch_menu_action_from_payload(raw) {
+            if let Some(action) = crate::workbench_app::emit::bottom::git_log::log_models::BranchMenuAction::from_raw(action_raw)
+                && let Err(err) = self.execute_branch_menu_action(action)
+            {
+                self.async_git.pending_notices.push_back(err);
+            }
+            return true;
         }
-        if raw == super::super::p9w4_helpers::REF_COLLAPSE_ALL_GROUPS_PAYLOAD {
-            self.collapse_all_ref_groups();
-            return;
+        if let Some(ref_idx) = h::ref_open_branch_menu_from_payload(raw) {
+            if let Err(err) = self.open_branch_menu(ref_idx) {
+                self.async_git.pending_notices.push_back(err);
+            }
+            return true;
         }
-        if let Some((repo_idx, section)) = super::super::p9w4_helpers::ref_repo_select_from_payload(raw) {
+        if let Some((repo_idx, section)) = h::ref_repo_select_from_payload(raw) {
             if let Some((_, repo_root)) = self.e4.discovered_repos.get(repo_idx) {
                 self.e4.repo_filter_root = Some(repo_root.clone());
                 self.e4.selected_repo_section = Some((repo_idx, section));
@@ -228,25 +272,17 @@ impl GitLogController {
                 self.details_scroll_offset = 0;
                 self.spawn_log_reload_async();
             }
-            return;
+            return true;
         }
-        if let Some(repo_idx) = super::super::p9w4_helpers::ref_repo_index_from_expand_payload(raw) {
+        if let Some(repo_idx) = h::ref_repo_index_from_expand_payload(raw) {
             self.toggle_log_repo_expanded(repo_idx);
-            return;
+            return true;
         }
         if let Some(kind) = Self::ref_group_from_collapse_payload(raw) {
             self.toggle_ref_group(kind);
-            return;
+            return true;
         }
-        let Some(entry) = self.refs.get(index) else {
-            return;
-        };
-        let mut filter = self.paginator.filter().clone();
-        filter.branch = super::super::p9w4_helpers::branch_filter_for_ref(entry);
-        self.reset_paginator_filter(filter);
-        self.graph_scroll_offset = 0;
-        self.details_scroll_offset = 0;
-        self.spawn_log_reload_async();
+        false
     }
 
     /// Toggles regex matching and reloads the commit graph asynchronously.
@@ -270,6 +306,7 @@ impl GitLogController {
     /// Clears all active Git Log filters and reloads the merged multi-repo commit graph asynchronously.
     pub(crate) fn clear_filters_async(&mut self) {
         self.reset_w9_filters();
+        self.w9.selected_ref_index = None;
         self.e4.repo_filter_root = None;
         self.e4.selected_repo_section = None;
         self.reset_paginator_filter(kode_git::GitLogFilter::default());

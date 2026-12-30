@@ -6,6 +6,7 @@
 mod badges;
 mod empty;
 mod filter_bar;
+mod layout_math;
 
 use kode_git::{GitLogCommit, GraphRowLayout, MAX_VISIBLE_LANES, merge_commit_refs};
 use kpui::prelude::{NodeKey, SlotWriter};
@@ -13,9 +14,13 @@ use kpui::prelude::{NodeKey, SlotWriter};
 pub(super) use self::badges::emit_winc_ref_badges;
 use self::badges::{emit_overflow_ref_popover, estimate_badges_width};
 use self::filter_bar::emit_filter_bar;
+use self::layout_math::{
+    AUTHOR_COL_WIDTH_PX, DATE_COL_WIDTH_PX, compute_git_log_list_width, compute_subject_cols,
+    fallback_git_log_list_width,
+};
 use super::super::super::common::{RenderContext, g3_action, spacer};
 use super::canvas_graph::{
-    LANE_WIDTH_PX, RowGraphStyle, RowNodeStyle, UncommittedNodeStyle, emit_row_graph_canvas,
+    RowGraphStyle, RowNodeStyle, UncommittedNodeStyle, emit_row_graph_canvas,
     emit_uncommitted_graph_canvas,
 };
 use super::graph_lanes_ui::{emit_lane_cell, lane_cells_for_row, truncate_width};
@@ -27,16 +32,9 @@ use super::winc_palette::{
     VIVID_SELECT_BG, collect_workspace_repo_names, format_full_timestamp,
     repo_badge_color_in_workspace,
 };
-use super::{
-    GIT_LOG_COMMIT_ROW_HEIGHT_PX, LOG_BRANCHES_WIDTH_PX, LOG_HEADER_HEIGHT_PX, LOG_RAIL_WIDTH_PX,
-    winc_palette,
-};
+use super::{GIT_LOG_COMMIT_ROW_HEIGHT_PX, LOG_HEADER_HEIGHT_PX, winc_palette};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::G3Command;
-
-const BADGE_SHARE: f32 = 0.45;
-const AUTHOR_COL_WIDTH_PX: f32 = 104.0;
-const DATE_COL_WIDTH_PX: f32 = 118.0;
 
 fn visible_commit_budget(context: &RenderContext<'_>) -> usize {
     if let Some(height) = context
@@ -63,28 +61,17 @@ fn estimate_list_width(context: &RenderContext<'_>, combined_empty: bool) -> f32
         refs_visible: !context.shell.git_tree_collapsed,
         details_visible: !combined_empty && !context.shell.git_details_collapsed,
     };
-    let (refs_w, details_w) = if let Some(w10) = context.w10 {
-        let r = if panes.refs_visible {
-            w10.layout_prefs
-                .effective_git_refs_width(context.viewport.width.0, panes)
-        } else {
-            0.0
-        };
-        let d = if panes.details_visible {
-            w10.layout_prefs
-                .effective_git_details_width(context.viewport.width.0, panes)
-        } else {
-            0.0
-        };
-        (r, d)
+    if let Some(w10) = context.w10 {
+        let r = w10
+            .layout_prefs
+            .effective_git_refs_width(context.viewport.width.0, panes);
+        let d = w10
+            .layout_prefs
+            .effective_git_details_width(context.viewport.width.0, panes);
+        compute_git_log_list_width(context.viewport.width.0, panes, r, d)
     } else {
-        (
-            if panes.refs_visible { LOG_BRANCHES_WIDTH_PX } else { 0.0 },
-            if panes.details_visible { 340.0 } else { 0.0 },
-        )
-    };
-    let rail_and_refs = LOG_RAIL_WIDTH_PX + refs_w + if panes.refs_visible { 2.0 } else { 1.0 };
-    (context.viewport.width.0 - 80.0 - rail_and_refs - details_w - 1.0).max(260.0)
+        fallback_git_log_list_width(context.viewport.width.0, panes)
+    }
 }
 
 /// Emits the combined centered empty state spanning the list + details area.
@@ -391,12 +378,10 @@ fn emit_commit_row(
     } else {
         context.styles.text.muted
     };
-    let graph_w = (params.lanes.clamp(1, MAX_VISIBLE_LANES) as f32) * LANE_WIDTH_PX;
-    let avail_subject_px =
-        (params.list_w - graph_w - AUTHOR_COL_WIDTH_PX - DATE_COL_WIDTH_PX - 36.0).max(90.0);
-    let badge_w = estimate_badges_width(&ref_summary.visible).min(avail_subject_px * BADGE_SHARE);
-    let subject_cols = ((avail_subject_px - badge_w - 8.0).max(60.0) / 6.3).floor() as usize;
-    let short_subject = truncate_width(&commit.subject, subject_cols.max(10));
+    let has_badges = !ref_summary.visible.is_empty();
+    let badge_w = estimate_badges_width(&ref_summary.visible);
+    let subject_cols = compute_subject_cols(params.list_w, params.lanes, badge_w, has_badges);
+    let short_subject = truncate_width(&commit.subject, subject_cols);
     writer.text_styled(node.child(2), subject_style, &short_subject);
     spacer(writer, context, node.child(3));
     if !ref_summary.visible.is_empty() {
