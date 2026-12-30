@@ -138,6 +138,7 @@ pub(crate) enum Command {
     SearchToggleViewMode,
     ExplorerTrashConfirm,
     ExplorerTrashCancel,
+    MoveTabToOtherPane, FocusNextPane,
     Noop,
 }
 
@@ -313,6 +314,7 @@ impl Command {
             Self::SearchOpenInEditorTab => 250,
             Self::SearchSetScope(idx) => 251 + (if idx > 3 { 3 } else { idx }) as u64,
             Self::SearchTogglePreserveCase => 256, Self::SearchToggleIncludeIgnored => 257,
+            Self::MoveTabToOtherPane => 265, Self::FocusNextPane => 266,
             _ => return None,
         };
         Some(id)
@@ -361,6 +363,7 @@ impl Command {
             180..=219 => Self::decode_p1(raw),
             220..=229 => Self::decode_find(raw),
             230..=259 => Self::decode_w8(raw),
+            265 => WorkbenchMsg::MoveTabToOtherPane, 266 => WorkbenchMsg::FocusNextPane, 267 => WorkbenchMsg::FocusPrevPane,
             value if value >= 1_000 => WorkbenchMsg::SetSettingsCategory((value - 1_000) as usize),
             other => Self::decode_base(other),
         }
@@ -489,9 +492,7 @@ impl Command {
             214 => WorkbenchMsg::PreviewModeSet(crate::workbench_app::tabs_state::PreviewMode::Preview),
             215 => WorkbenchMsg::ImageFitReset,
             216 => WorkbenchMsg::OpenActiveAsHex,
-            217 => WorkbenchMsg::SplitRight, 218 => WorkbenchMsg::SplitDown,
-            219 => WorkbenchMsg::CloseSplit, 220 => WorkbenchMsg::MoveTabToOtherPane,
-            221 => WorkbenchMsg::FocusNextPane, 222 => WorkbenchMsg::FocusPrevPane,
+            217 => WorkbenchMsg::SplitRight, 218 => WorkbenchMsg::SplitDown, 219 => WorkbenchMsg::CloseSplit,
             _ => WorkbenchMsg::Noop,
         }
     }

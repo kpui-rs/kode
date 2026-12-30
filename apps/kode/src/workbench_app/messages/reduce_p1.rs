@@ -78,7 +78,7 @@ pub(super) fn try_reduce_p1(
 fn reduce_editor_settings(state: &mut WorkbenchState, message: WorkbenchMsg) -> Result<(), String> {
     match message {
         WorkbenchMsg::SettingsToggleWordWrap => {
-            toggle_jsonc(state, "editor.wordWrap", |s| &mut s.word_wrap)
+            toggle_word_wrap_with_notice(state)
         }
         WorkbenchMsg::SettingsToggleLineNumbers => {
             toggle_jsonc(state, "editor.lineNumbers", |s| &mut s.line_numbers)
@@ -329,6 +329,28 @@ fn set_preview_mode(
             state.shell.preview_active = true;
         }
     }
+    Ok(())
+}
+
+/// Toggles `editor.wordWrap`, persists it in JSONC, and pushes a subtle `Info` toast.
+///
+/// Shared by `Alt+Z` and the Command Palette so both entry points update settings and notify
+/// identically; `ImpactSnapshot::word_wrap` delta automatically invalidates `REGION_EDITOR`.
+pub(crate) fn toggle_word_wrap_with_notice(state: &mut WorkbenchState) -> Result<(), String> {
+    toggle_jsonc(state, "editor.wordWrap", |s| &mut s.word_wrap)?;
+    let key = if state.shell.settings.word_wrap {
+        "editor-word-wrap-on"
+    } else {
+        "editor-word-wrap-off"
+    };
+    let msg = crate::workbench_app::i18n::tr(key);
+    state.shell.notifications.push_bridged_notice(
+        crate::workbench_app::services::notifications::ToastSeverity::Info,
+        &msg,
+        "Editor",
+        super::feedback::current_epoch_ms(),
+    );
+    state.shell.notice = Some(msg);
     Ok(())
 }
 

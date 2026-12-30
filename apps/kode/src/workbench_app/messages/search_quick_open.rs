@@ -348,12 +348,13 @@ fn open_tab_context_menu(state: &mut WorkbenchState, view_id: kode_core::service
         state.shell.w6.tab_menu.open_diff_at(path, Some(anchor));
         return;
     }
-    let (path, group) = state.controller.try_borrow().ok().map(|c| {
+    let (path, group, split_active) = state.controller.try_borrow().ok().map(|c| {
         let path = c.display_path_for_view(view_id).unwrap_or_default();
         let group = c.split_layout().group_for_view(view_id).unwrap_or(crate::workbench_app::controller::split_groups::EditorGroupId::Primary);
-        (path, group)
-    }).unwrap_or((String::new(), crate::workbench_app::controller::split_groups::EditorGroupId::Primary));
+        (path, group, c.split_layout().split_active)
+    }).unwrap_or((String::new(), crate::workbench_app::controller::split_groups::EditorGroupId::Primary, false));
     state.shell.w6.tab_menu.open_at(view_id, group, path, Some(anchor));
+    state.shell.w6.tab_menu.split_active = split_active;
 }
 
 /// Dispatches one clicked item from the Tab right-click context menu.
@@ -430,10 +431,8 @@ pub(crate) fn reduce_tab_context_action(
             }
             Ok(())
         }
-        TabContextMenuAction::SplitDown => super::reduce::with_controller(state, |c| {
-            let _ = c.activate_view(target_view);
-            c.split_down()
-        }),
+        TabContextMenuAction::SplitDown => super::reduce::with_controller(state, |c| { let _ = c.activate_view(target_view); c.split_down() }),
+        TabContextMenuAction::MoveToOppositeGroup => super::reduce::with_controller(state, |c| { let _ = c.activate_view(target_view); c.move_active_tab_to_other_pane() }),
         TabContextMenuAction::MoveToNewWindow => {
             state.shell.notice = Some(tr("dialog-move-tab-new-window"));
             Ok(())

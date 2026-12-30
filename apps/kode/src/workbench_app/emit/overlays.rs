@@ -65,7 +65,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             rename: Some(context.routes.tab_context_action.bind(10)),
             split_down: Some(context.routes.tab_context_action.bind(11)),
             move_to_new_window: Some(context.routes.tab_context_action.bind(12)),
-            copy_relative_path: Some(context.routes.tab_context_action.bind(13)),
+            copy_relative_path: Some(context.routes.tab_context_action.bind(13)), move_to_opposite_group: Some(context.routes.tab_context_action.bind(14)),
         };
         super::editor::tab_menu::emit_tab_context_menu(
             writer,

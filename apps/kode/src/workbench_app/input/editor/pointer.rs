@@ -85,15 +85,26 @@ pub(crate) fn handle_pointer_down_with_mods(
     mods: PointerGestureModifiers,
     target: EditorPointerTarget,
 ) -> CaptureRequest {
+    handle_pointer_down_with_wrap(state, pointer, now_ms, pt, mods, target, None)
+}
+
+/// Handles mouse down with an optional explicit wrap column budget for split panes.
+pub(crate) fn handle_pointer_down_with_wrap(
+    state: &mut WorkbenchState,
+    pointer: &mut PointerSelectionState,
+    now_ms: u64,
+    pt: Point<Px>,
+    mods: PointerGestureModifiers,
+    target: EditorPointerTarget,
+    wrap_cols_override: Option<usize>,
+) -> CaptureRequest {
     pointer.inertia.cancel();
     if !editor_owns_input(state) {
         return pointer.cancel_on_ime_or_blur();
     }
-    if pointer.is_ime_composing() {
-        pointer.set_ime_composing(false);
-    }
+    if pointer.is_ime_composing() { pointer.set_ime_composing(false); }
     pointer.reset_preferred_x();
-    let Some(byte_offset) = resolve_doc_byte(state, target) else {
+    let Some(byte_offset) = hit::resolve_doc_byte_with_wrap_cols(state, target, wrap_cols_override) else {
         return CaptureRequest::Keep;
     };
     if mods.alt && !mods.shift && matches!(target, EditorPointerTarget::CodeLine { .. }) {

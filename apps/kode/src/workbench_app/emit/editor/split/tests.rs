@@ -198,3 +198,188 @@ fn same_file_split_disambiguates_document_a11y_names_by_pane() {
     drop(session);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn split_active_and_inactive_tab_underlines_use_accent_vs_divider_in_dark_and_light() {
+    use crate::workbench_app::emit::editor::tabs::TAB_UNDERLINE_CHILD;
+    use crate::workbench_app::theme::{DARK, LIGHT, UiTheme};
+    use kpui::prelude::{Px, Size, WindowId};
+
+    for (theme, colors) in [(UiTheme::Dark, DARK), (UiTheme::Light, LIGHT)] {
+        let dir = temp_test_dir(&format!("underline-{theme:?}"));
+        let _ = std::fs::write(dir.join("alpha.rs"), "pub fn a() {}\n");
+        let _ = std::fs::write(dir.join("beta.rs"), "pub fn b() {}\n");
+        let host = RecordingA11yHost {
+            viewport: Size::new(Px(1280.0), Px(820.0)),
+            latest_controls: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
+        };
+        let settings_state = crate::workbench_app::shell_state::SettingsState {
+            theme,
+            ..Default::default()
+        };
+        let mut session = crate::fixture::create_workbench_runtime_with_settings(
+            &kode_core::WorkbenchSettings::new(),
+            settings_state,
+            host,
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init: {e}"));
+        session
+            .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::SetTheme(theme))
+            .unwrap_or_else(|e| panic!("set theme: {e}"));
+        let (va, vb) = {
+            let mut wb = session.controller.borrow_mut();
+            let va = wb.open_file("alpha.rs").unwrap_or_else(|e| panic!("{e}")).view_id();
+            let vb = wb.open_file("beta.rs").unwrap_or_else(|e| panic!("{e}")).view_id();
+            wb.split_layout_mut().open_view_in_group(EditorGroupId::Primary, va);
+            wb.split_layout_mut().open_view_in_group(EditorGroupId::Secondary, vb);
+            wb.focus_split_group(EditorGroupId::Secondary).unwrap_or_else(|e| panic!("{e}"));
+            (va, vb)
+        };
+        session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild: {e}"));
+        let slots = session
+            .runtime
+            .kernel()
+            .committed_scope_slots(session.scopes.editor)
+            .unwrap_or(&[]);
+        let p_ul_key = pane_tabbar_key(0).child(1).child(va.raw()).child(TAB_UNDERLINE_CHILD);
+        let s_ul_key = pane_tabbar_key(1).child(1).child(vb.raw()).child(TAB_UNDERLINE_CHILD);
+        let p_ul = slots.iter().find(|s| s.key == p_ul_key).unwrap_or_else(|| panic!("{theme:?}: missing primary underline"));
+        let s_ul = slots.iter().find(|s| s.key == s_ul_key).unwrap_or_else(|| panic!("{theme:?}: missing secondary underline"));
+        let p_bg = session.runtime.style_table().get(p_ul.style).unwrap_or_else(|e| panic!("{e}")).paint().background();
+        let s_bg = session.runtime.style_table().get(s_ul.style).unwrap_or_else(|e| panic!("{e}")).paint().background();
+        assert_ne!(p_bg, s_bg, "{theme:?}: active and inactive split tab underlines must differ");
+        assert_eq!(s_bg, kpui::prelude::ColorVal::literal(colors.accent_fill));
+        assert_eq!(p_bg, kpui::prelude::ColorVal::literal(colors.divider));
+        drop(session);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
+fn split_commands_move_to_opposite_group_ctrl_alt_right_and_alt_z_word_wrap() {
+    use crate::workbench_app::emit::editor::tab_menu::{TabContextMenuAction, TabContextMenuState};
+    use crate::workbench_app::messages::{Command, WorkbenchMsg, WorkbenchState};
+    use crate::workbench_app::services::notifications::ToastSeverity;
+    use kpui::platform::PlatformEvent;
+    use kpui::prelude::WindowId;
+
+    // Command round-trip no longer collides with Find IDs 220..=229.
+    assert_eq!(Command::decode(Command::MoveTabToOtherPane.raw()), WorkbenchMsg::MoveTabToOtherPane);
+    assert_eq!(Command::decode(Command::FocusNextPane.raw()), WorkbenchMsg::FocusNextPane);
+    assert_eq!(Command::decode(267), WorkbenchMsg::FocusPrevPane);
+    assert_eq!(TabContextMenuAction::from_raw(TabContextMenuAction::MoveToOppositeGroup.raw()), Some(TabContextMenuAction::MoveToOppositeGroup));
+
+    let mut menu = TabContextMenuState::closed();
+    menu.open_at(kode_core::services::ViewId::new(1), EditorGroupId::Primary, "a.rs", None);
+    assert!(!TabContextMenuAction::MoveToOppositeGroup.is_enabled(&menu));
+    menu.split_active = true;
+    assert!(TabContextMenuAction::MoveToOppositeGroup.is_enabled(&menu));
+
+    let dir = temp_test_dir("w43-keys");
+    let long = format!("    {} {} {}", "alpha".repeat(10), "beta".repeat(10), "gamma".repeat(10));
+    let _ = std::fs::write(dir.join("a.rs"), &long);
+    let _ = std::fs::write(dir.join("b.rs"), "pub fn b() {}\n");
+    let mut wb = crate::workbench_app::controller::KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let va = wb.open_file("a.rs").unwrap_or_else(|e| panic!("{e}")).view_id();
+    let vb = wb.open_file("b.rs").unwrap_or_else(|e| panic!("{e}")).view_id();
+    wb.split_layout_mut().open_view_in_group(EditorGroupId::Primary, va);
+    wb.split_layout_mut().open_view_in_group(EditorGroupId::Secondary, vb);
+    wb.focus_split_group(EditorGroupId::Primary).unwrap_or_else(|e| panic!("{e}"));
+    let mut state = WorkbenchState::new(std::rc::Rc::new(std::cell::RefCell::new(wb)), WindowId::INVALID);
+    state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Editor;
+
+    // Ctrl+Alt+Right focuses the opposite split group.
+    let key_ev = |vk: u32, mods: u16| PlatformEvent::KeyInput { window: WindowId::INVALID, virtual_key: vk, pressed: true, modifiers: mods };
+    assert!(crate::workbench_app::input::handle_platform_event(&mut state, &key_ev(0x27, 2 | 4)));
+    assert_eq!(state.controller.borrow().split_layout().active_group, EditorGroupId::Secondary);
+
+    // Move to Opposite Group moves b.rs from Secondary to Primary and collapses empty split.
+    state.shell.w6.tab_menu.open_at(vb, EditorGroupId::Secondary, "b.rs", None);
+    state.shell.w6.tab_menu.split_active = true;
+    crate::workbench_app::messages::search_quick_open::reduce_tab_context_action(&mut state, TabContextMenuAction::MoveToOppositeGroup)
+        .unwrap_or_else(|e| panic!("{e}"));
+    assert!(!state.controller.borrow().split_layout().split_active);
+    assert_eq!(state.controller.borrow().split_layout().active_group, EditorGroupId::Primary);
+
+    // Alt+Z toggles Word Wrap and emits an Info toast.
+    assert!(!state.shell.settings.word_wrap);
+    assert!(crate::workbench_app::input::handle_platform_event(&mut state, &key_ev(0x5A, 4)));
+    assert!(state.shell.settings.word_wrap);
+    assert_eq!(state.shell.notice.as_deref(), Some("Word Wrap: On"));
+    let (toasts, _) = state.shell.notifications.visible_toasts();
+    assert!(toasts.iter().any(|t| t.severity == ToastSeverity::Info && t.body == "Word Wrap: On"));
+    assert!(crate::workbench_app::input::handle_platform_event(&mut state, &key_ev(0x5A, 4)));
+    assert!(!state.shell.settings.word_wrap);
+    assert_eq!(state.shell.notice.as_deref(), Some("Word Wrap: Off"));
+
+    // Indented wrapped continuation click with rel_x_px maps flush-left without indent skew.
+    state.shell.settings.word_wrap = true;
+    state.shell.viewport_width = 640.0;
+    state.controller.borrow_mut().activate_view(va).unwrap_or_else(|e| panic!("{e}"));
+    let docks = crate::workbench_app::shell_state::SideDockVisibility { left: state.shell.left.open, right: state.shell.right.open };
+    let cols = crate::workbench_app::emit::editor_columns_for(state.shell.viewport_width, docks);
+    let breaks = kode_editor::view::word_wrap::compute_word_wrap_breaks(&long, cols, 4);
+    assert!(breaks.rows() >= 2 && breaks.indent_cells_of_seg(1) > 0);
+    let seg1 = breaks.range_of_seg(1, long.len());
+    let cell_w = state.controller.borrow().editor_row_metrics(Some(cols)).cell_width_px;
+    let clicked = crate::workbench_app::input::editor::resolve_doc_byte(
+        &state,
+        crate::workbench_app::input::editor::EditorPointerTarget::CodeLine {
+            line_number: 1,
+            byte_in_line: None,
+            rel_x_px: Some(cell_w * 3.0),
+            seg_idx: 1,
+        },
+    );
+    assert_eq!(clicked, Some((seg1.start + 3) as u64));
+    drop(state);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn word_wrap_continuation_row_preserves_exact_gutter_width_and_blank_line_number() {
+    use kpui::prelude::{LayoutOverrideFlags, LocalNodeKey, Px, Size, WindowId};
+
+    let dir = temp_test_dir("wrap-gutter");
+    let long = format!("{} {} {}", "alpha".repeat(14), "beta".repeat(14), "gamma".repeat(14));
+    let _ = std::fs::write(dir.join("wrap.rs"), format!("{long}\n"));
+    let host = RecordingA11yHost {
+        viewport: Size::new(Px(900.0), Px(720.0)),
+        latest_controls: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
+    };
+    let settings = crate::workbench_app::shell_state::SettingsState {
+        word_wrap: true,
+        line_numbers: true,
+        ..Default::default()
+    };
+    let mut session = crate::fixture::create_workbench_runtime_with_settings(
+        &kode_core::WorkbenchSettings::new(),
+        settings,
+        host,
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    {
+        let mut wb = session.controller.borrow_mut();
+        let _ = wb.open_file("wrap.rs").unwrap_or_else(|e| panic!("{e}"));
+    }
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild: {e}"));
+    let lines_root = key("kode/editor/surface").child(10);
+    let row0 = kode_editor::visual_row_node_key(lines_root, 1, 0);
+    let row1 = kode_editor::visual_row_node_key(lines_root, 1, 1);
+    let g0 = session.runtime.kernel().committed_layout_override(session.scopes.editor, LocalNodeKey::semantic(row0.child(1))).unwrap_or_else(|| panic!("missing row0 gutter"));
+    let g1 = session.runtime.kernel().committed_layout_override(session.scopes.editor, LocalNodeKey::semantic(row1.child(1))).unwrap_or_else(|| panic!("missing row1 gutter"));
+    let n0 = session.runtime.kernel().committed_layout_override(session.scopes.editor, LocalNodeKey::semantic(row0.child(2))).unwrap_or_else(|| panic!("missing row0 numcol"));
+    let n1 = session.runtime.kernel().committed_layout_override(session.scopes.editor, LocalNodeKey::semantic(row1.child(2))).unwrap_or_else(|| panic!("missing row1 numcol"));
+    assert!(g0.flags().contains(LayoutOverrideFlags::FIXED_W) && g1.flags().contains(LayoutOverrideFlags::FIXED_W));
+    assert_eq!(g0.width_px(), g1.width_px(), "wrapped continuation gutter width must match segment 0");
+    assert_eq!(n0.width_px(), n1.width_px(), "wrapped continuation line_num_col width must match segment 0");
+    let slots = session.runtime.kernel().committed_scope_slots(session.scopes.editor).unwrap_or(&[]);
+    assert!(slots.iter().any(|s| s.key == row0.child(2).child(1)), "segment 0 must emit line number");
+    assert!(!slots.iter().any(|s| s.key == row1.child(2).child(1)), "continuation row must leave line number blank");
+    drop(session);
+    let _ = std::fs::remove_dir_all(&dir);
+}

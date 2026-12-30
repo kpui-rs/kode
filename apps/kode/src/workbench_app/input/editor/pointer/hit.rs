@@ -165,15 +165,28 @@ pub(crate) fn resolve_doc_byte(
     state: &crate::workbench_app::messages::WorkbenchState,
     target: EditorPointerTarget,
 ) -> Option<u64> {
+    resolve_doc_byte_with_wrap_cols(state, target, None)
+}
+
+/// Converts a resolved `EditorPointerTarget` into an authoritative document byte offset using an
+/// explicit `wrap_cols_override` when clicking inside a width-constrained split pane.
+pub(crate) fn resolve_doc_byte_with_wrap_cols(
+    state: &crate::workbench_app::messages::WorkbenchState,
+    target: EditorPointerTarget,
+    wrap_cols_override: Option<usize>,
+) -> Option<u64> {
     let controller = state.controller.try_borrow().ok()?;
     let wrap_cols = state.shell.settings.word_wrap.then(|| {
-        crate::workbench_app::emit::editor_columns_for(
-            state.shell.viewport_width,
-            crate::workbench_app::shell_state::SideDockVisibility {
-                left: state.shell.left.open,
-                right: state.shell.right.open,
-            },
-        )
+        wrap_cols_override.unwrap_or_else(|| {
+            let docks = crate::workbench_app::shell_state::effective_side_docks(
+                state.shell.viewport_width,
+                crate::workbench_app::shell_state::SideDockVisibility {
+                    left: state.shell.left.open,
+                    right: state.shell.right.open,
+                },
+            );
+            crate::workbench_app::emit::editor_columns_for(state.shell.viewport_width, docks)
+        })
     });
     let tab_width = usize::from(state.shell.settings.tab_size.max(1));
     match target {
@@ -254,11 +267,13 @@ fn resolve_wrapped_doc_byte(
                 let metrics = controller.editor_row_metrics(Some(cols));
                 let cell_w = metrics.cell_width_px.max(1.0);
                 let target_col = (rel_x.max(0.0) / cell_w).round() as usize;
+                // Wrapped segments are emitted flush-left without virtual continuation indent.
+                let indent_offset = breaks.indent_cells_of_seg(usize::from(seg_idx));
                 kode_editor::view::word_wrap::visual_col_to_doc_byte(
                     &line_text,
                     &breaks,
                     usize::from(seg_idx),
-                    target_col,
+                    target_col.saturating_add(indent_offset),
                     tab_width,
                 )
             } else {

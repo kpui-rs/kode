@@ -69,6 +69,23 @@ fn handle_ctrl_alt_chord(state: &mut WorkbenchState, virtual_key: u32) -> Option
                 Err(_) => Some(false),
             }
         }
+        0x25 | 0x27 => {
+            if !state
+                .controller
+                .try_borrow()
+                .is_ok_and(|c| c.split_layout().split_active)
+            {
+                return None;
+            }
+            let forward = virtual_key == 0x27;
+            Some(with_notice(state, |c| {
+                if forward {
+                    c.focus_next_pane()
+                } else {
+                    c.focus_prev_pane()
+                }
+            }))
+        }
         _ => None,
     }
 }

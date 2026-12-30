@@ -461,26 +461,30 @@ impl SplitLayoutState {
                 self.group_mut(self.active_group).tab_order.push(view_id);
             }
         }
-        if self.secondary.is_empty() {
-            self.split_active = false;
-            self.active_group = EditorGroupId::Primary;
+        if self.secondary.is_empty() || self.primary.is_empty() {
+            self.collapse_into_primary();
         }
         if let Some(active) = active_view {
             let _ = self.focus_view(active);
         }
     }
-    fn reconcile_after_removal(&mut self, removed_from: EditorGroupId) -> bool {
-        if removed_from == EditorGroupId::Secondary && self.secondary.is_empty() {
-            self.split_active = false;
-            self.active_group = EditorGroupId::Primary;
-            return true;
+    fn collapse_into_primary(&mut self) {
+        if self.primary.is_empty() && !self.secondary.is_empty() {
+            self.primary.tab_order = std::mem::take(&mut self.secondary.tab_order);
+            self.primary.active_view = self.secondary.active_view.take();
         }
-        if removed_from == EditorGroupId::Primary
-            && self.primary.is_empty()
-            && self.split_active
-            && !self.secondary.is_empty()
+        self.split_active = false;
+        self.active_group = EditorGroupId::Primary;
+    }
+    fn reconcile_after_removal(&mut self, removed_from: EditorGroupId) -> bool {
+        if !self.split_active {
+            return false;
+        }
+        if (removed_from == EditorGroupId::Secondary && self.secondary.is_empty())
+            || (removed_from == EditorGroupId::Primary && self.primary.is_empty())
         {
-            self.active_group = EditorGroupId::Secondary;
+            self.collapse_into_primary();
+            return true;
         }
         false
     }
