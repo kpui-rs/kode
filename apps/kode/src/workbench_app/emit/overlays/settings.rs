@@ -33,6 +33,8 @@ mod tests_phase9_w3;
 #[cfg(test)]
 mod tests_w17_zh;
 #[cfg(test)]
+mod tests_w25_parity;
+#[cfg(test)]
 mod tests_wp_g3;
 #[cfg(test)]
 mod tests_wp_h3;
@@ -320,7 +322,14 @@ fn search_box(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKe
     } else {
         visible_query
     };
-    writer.text_styled(node.child(2), context.styles.text.body, value);
+    let text_style = if visible_query.is_empty() {
+        context.styles.text.dim
+    } else if settings.search_select_all {
+        context.styles.text.accent
+    } else {
+        context.styles.text.body
+    };
+    writer.text_styled(node.child(2), text_style, value);
     if !settings.font_size_editing && !settings.search_query.is_empty() {
         icon_button_a11y(
             writer,

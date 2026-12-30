@@ -95,6 +95,14 @@ fn dismiss_transient_overlay(state: &mut WorkbenchState, overlay: TopmostOverlay
             if state.shell.settings.open_dropdown.take().is_some() {
                 return true;
             }
+            if !state.shell.settings.font_size_editing
+                && !state.shell.settings.search_query.is_empty()
+            {
+                // First Esc clears the live search filter without discarding draft edits.
+                state.shell.settings.search_query.clear();
+                state.shell.settings.search_select_all = false;
+                return true;
+            }
             crate::workbench_app::messages::settings_h3::settings_draft::cancel(state);
             true
         }

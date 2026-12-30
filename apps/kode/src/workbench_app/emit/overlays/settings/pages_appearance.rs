@@ -14,6 +14,16 @@ use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::settings_h3::SettingsH3Action;
 use crate::workbench_app::theme::system_theme::AppearanceMode;
 
+const APPEARANCE_ROWS: [(&str, &str, &str); 7] = [
+    ("settings-appearance-mode-title", "settings-appearance-mode-desc", "workbench.followSystemTheme"),
+    ("settings-theme-title", "settings-theme-desc", "workbench.colorTheme"),
+    ("common-settings-backend-title", "common-settings-backend-desc", "render.backend"),
+    ("settings-ui-zoom-title", "settings-ui-zoom-desc", "workbench.uiScale"),
+    ("settings-ui-font-size-title", "settings-ui-font-size-desc", "workbench.uiFontSize"),
+    ("settings-ui-language-title", "settings-ui-language-desc", "workbench.locale"),
+    ("settings-statusbar-title", "settings-statusbar-desc", "workbench.statusBar.hidden"),
+];
+
 /// Displays orthogonal Appearance Mode (`System | Light | Dark`) + 6-family Color Theme selector
 /// plus renderer, zoom, font, language, and status bar preferences.
 pub(super) fn appearance(
@@ -23,7 +33,12 @@ pub(super) fn appearance(
     scroll_row: usize,
 ) {
     let settings = context.shell.settings.settings_view();
-    let skip = scroll_row.min(6);
+    let filter = widgets::should_filter_page_rows(context, &APPEARANCE_ROWS);
+    let show = |idx: usize| {
+        let (t, d, k) = APPEARANCE_ROWS[idx];
+        widgets::row_visible(context, filter, t, d, k)
+    };
+    let skip = if filter { 0 } else { scroll_row.min(6) };
     let mode = AppearanceMode::from_flags(settings.v5.follow_system_theme, settings.theme);
     let active_family =
         KodeThemeFamily::from_id(&settings.v5.selected_theme_id).unwrap_or_default();
@@ -33,10 +48,10 @@ pub(super) fn appearance(
         node.child(10),
         &tr("common-settings-appearance-card"),
         |writer| {
-            if skip == 0 {
+            if skip == 0 && show(0) {
                 mode_row(writer, context, node, mode);
             }
-            if skip <= 1 {
+            if skip <= 1 && show(1) {
                 dropdown_row(
                     writer,
                     context,
@@ -46,10 +61,10 @@ pub(super) fn appearance(
                     active_family.display_name(),
                 );
             }
-            if skip <= 2 {
+            if skip <= 2 && show(2) {
                 backend_row(writer, context, node, settings.v5.render_backend.as_str());
             }
-            if skip <= 3 {
+            if skip <= 3 && show(3) {
                 dropdown_row(
                     writer,
                     context,
@@ -59,7 +74,7 @@ pub(super) fn appearance(
                     &format!("{}%", settings.v5.ui_scale_pct),
                 );
             }
-            if skip <= 4 {
+            if skip <= 4 && show(4) {
                 dropdown_row(
                     writer,
                     context,
@@ -69,7 +84,7 @@ pub(super) fn appearance(
                     &format!("{} px", settings.v5.ui_font_size),
                 );
             }
-            if skip <= 5 {
+            if skip <= 5 && show(5) {
                 let locale = draft_locale(settings);
                 let lang_label = tr(if locale == "zh-CN" {
                     "settings-ui-language-chinese"
@@ -85,7 +100,9 @@ pub(super) fn appearance(
                     &lang_label,
                 );
             }
-            statusbar_row(writer, context, node, settings);
+            if show(6) {
+                statusbar_row(writer, context, node, settings);
+            }
         },
     );
 }

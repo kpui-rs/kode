@@ -213,6 +213,13 @@ fn settings_shortcut_search_and_escape_cancel_the_draft() {
         crate::workbench_app::theme::UiTheme::Light,
     );
     assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
+    assert!(
+        state.shell.settings_open,
+        "first Esc must clear non-empty Settings search before closing"
+    );
+    assert!(state.shell.settings.search_query.is_empty());
+    assert!(state.shell.settings.settings_view().word_wrap);
+    assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
     assert!(!state.shell.settings_open);
     assert!(!state.shell.settings.word_wrap);
     assert_eq!(state.shell.theme, baseline_theme);

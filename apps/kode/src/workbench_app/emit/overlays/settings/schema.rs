@@ -95,6 +95,9 @@ impl SettingsPageId {
             CATEGORY_KEYS[self.category()],
             self.search_key(),
         ];
+        if self.canonical_keys().iter().any(|k| k.to_lowercase().contains(&needle)) {
+            return true;
+        }
         [LocaleId::EnUs, LocaleId::ZhCn].into_iter().any(|locale| {
             let settings = kode_core::i18n::domain_source(locale, "settings");
             let common = kode_core::i18n::domain_source(locale, "common");
@@ -226,6 +229,42 @@ impl SettingsPageId {
         }
     }
 
+    /// Returns canonical dot-delimited JSONC setting keys owned by this page for key search.
+    pub(crate) const fn canonical_keys(self) -> &'static [&'static str] {
+        match self {
+            Self::AppearanceGeneral => &[
+                "workbench.followSystemTheme",
+                "workbench.theme",
+                "workbench.colorTheme",
+                "workbench.themeId",
+                "render.backend",
+                "workbench.uiScale",
+                "workbench.uiFontSize",
+                "workbench.locale",
+                "workbench.statusBar.hidden",
+            ],
+            Self::KeymapOverview => &["keyboard.preset", "keyboard.keymap"],
+            Self::EditorGeneral => &[
+                "editor.wordWrap",
+                "files.autoSave",
+                "editor.lineNumbers",
+                "editor.renderWhitespace",
+                "editor.cursorStyle",
+            ],
+            Self::EditorFontTabs => &["editor.fontSize", "editor.tabSize", "editor.fontFamily"],
+            Self::EditorFormatting => &["editor.formatOnSave"],
+            Self::Plugins => &[],
+            Self::VersionControlGit => &[
+                "git.autoRefresh",
+                "search.respectIgnoreFiles",
+                "git.allowRepositoryHooks",
+            ],
+            Self::LanguagesLsp => &["lsp.enabled", "lsp.disabledLanguages"],
+            Self::ToolsTerminal => &["terminal.shell", "terminal.confirmClose"],
+            Self::ToolsPluginsAbout => &["plugins.autoActivate"],
+        }
+    }
+
     /// Keeps the searchable setting vocabulary with the translated page catalog.
     const fn search_key(self) -> &'static str {
         match self {
@@ -298,6 +337,9 @@ impl Default for SettingsNavigation {
 }
 
 impl SettingsNavigation {
+    /// Maximum history entries retained to bound memory during long Settings sessions.
+    pub(crate) const MAX_HISTORY: usize = 64;
+
     /// Returns the currently selected page without exposing invalid history offsets.
     pub(crate) fn current(&self) -> SettingsPageId {
         self.history
@@ -306,13 +348,17 @@ impl SettingsNavigation {
             .unwrap_or(SettingsPageId::AppearanceGeneral)
     }
 
-    /// Avoids duplicate history and discards the abandoned forward branch.
+    /// Avoids duplicate history, drops abandoned forward entries, and bounds total stack depth.
     pub(crate) fn select(&mut self, page: SettingsPageId) {
         if self.current() == page {
             return;
         }
         self.history.truncate(self.cursor + 1);
         self.history.push(page);
+        if self.history.len() > Self::MAX_HISTORY {
+            let overflow = self.history.len() - Self::MAX_HISTORY;
+            self.history.drain(0..overflow);
+        }
         self.cursor = self.history.len() - 1;
         self.expanded[page.category()] = true;
     }
