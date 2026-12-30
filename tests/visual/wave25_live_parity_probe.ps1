@@ -433,11 +433,31 @@ try {
 
     # Open Git Log -> verify N commits counter, In N branches, +N -M diffstat
     $elsG = @(Get-UiaElements -Hwnd $hwnd)
-    $gitBtn = $elsG | Where-Object { $_.Type -in @('Button', 'ToggleButton') -and $_.Name -match '^Git$|^Git Log$' -and $_.Rect.Left -lt ($wr.Left + 80 * $scale) } | Select-Object -First 1
-    if ($null -ne $gitBtn) { Click-Element -Hwnd $hwnd -El $gitBtn -SettleMs 1000 }
-    else { Send-Chord -Hwnd $hwnd -Vk 0x39 -Alt; Start-Sleep -Milliseconds 1000 }
-    $elsLog = Wait-Uia -Hwnd $hwnd -TimeoutMs 8000 -Description 'Git Log commits loaded' -Predicate {
+    $gitBtn = $elsG | Where-Object {
+        $_.Type -in @('Button', 'ToggleButton') -and
+        $_.Name -match '^Git$|^Git Log$' -and
+        $_.Rect.Left -lt ($wr.Left + 60 * $scale) -and
+        $_.Rect.Top -gt ($wr.Top + ($Height - 200) * $scale)
+    } | Select-Object -First 1
+    if ($null -ne $gitBtn) {
+        Write-Host "[GIT_BTN] $($gitBtn.Type):$($gitBtn.Name) rect=$($gitBtn.Rect.Left),$($gitBtn.Rect.Top)"
+        Click-Element -Hwnd $hwnd -El $gitBtn -SettleMs 1000
+    } else {
+        Write-Host '[GIT_BTN] not found in bottom-left rail; sending Alt+9'
+        Send-Chord -Hwnd $hwnd -Vk 0x39 -Alt
+        Start-Sleep -Milliseconds 1000
+    }
+    $elsLog = Wait-Uia -Hwnd $hwnd -TimeoutMs 6000 -Description 'Git Log commits loaded' -Predicate {
         param($e) $null -ne ($e | Where-Object { $_.Name -match 'extend demo\.rs' -and $_.Rect.Top -gt ($wr.Top + ($Height - 320) * $scale) } | Select-Object -First 1)
+    }
+    if ($null -eq ($elsLog | Where-Object { $_.Name -match 'extend demo\.rs' -and $_.Rect.Top -gt ($wr.Top + ($Height - 320) * $scale) } | Select-Object -First 1)) {
+        Write-Host '[GIT_RETRY] Clicking Log tab or sending Alt+9'
+        $logTab = $elsLog | Where-Object { $_.Name -match '^Log$' -and $_.Rect.Top -gt ($wr.Top + ($Height - 340) * $scale) } | Select-Object -First 1
+        if ($null -ne $logTab) { Click-Element -Hwnd $hwnd -El $logTab -SettleMs 1000 }
+        else { Send-Chord -Hwnd $hwnd -Vk 0x39 -Alt; Start-Sleep -Milliseconds 1200 }
+        $elsLog = Wait-Uia -Hwnd $hwnd -TimeoutMs 6000 -Description 'Git Log commits loaded (retry)' -Predicate {
+            param($e) $null -ne ($e | Where-Object { $_.Name -match 'extend demo\.rs' -and $_.Rect.Top -gt ($wr.Top + ($Height - 320) * $scale) } | Select-Object -First 1)
+        }
     }
     $commitRow = $elsLog | Where-Object { $_.Name -match 'extend demo\.rs' -and $_.Rect.Left -gt ($wr.Left + 240 * $scale) } | Select-Object -First 1
     if ($null -ne $commitRow) { Click-Element -Hwnd $hwnd -El $commitRow -SettleMs 650 }
@@ -474,9 +494,9 @@ try {
         if ($null -ne $resetItem) {
             Click-Element -Hwnd $hwnd -El $resetItem -SettleMs 500
             $elsRm = Wait-Uia -Hwnd $hwnd -TimeoutMs 3500 -Description 'Reset modal open' -Predicate {
-                param($e) $null -ne ($e | Where-Object { $_.Type -eq 'Dialog' -and $_.Name -match 'Reset Current Branch' } | Select-Object -First 1)
+                param($e) $null -ne ($e | Where-Object { $_.Type -in @('Window', 'Dialog') -and $_.Name -match 'Reset Current Branch' } | Select-Object -First 1)
             }
-            $hasDialog = $null -ne ($elsRm | Where-Object { $_.Type -eq 'Dialog' -and $_.Name -match 'Reset Current Branch' } | Select-Object -First 1)
+            $hasDialog = $null -ne ($elsRm | Where-Object { $_.Type -in @('Window', 'Dialog') -and $_.Name -match 'Reset Current Branch' } | Select-Object -First 1)
             $hasSoft = $null -ne ($elsRm | Where-Object { $_.Name -match '^Soft\b' } | Select-Object -First 1)
             $hasMixed = $null -ne ($elsRm | Where-Object { $_.Name -match '^Mixed\b' } | Select-Object -First 1)
             $hasHard = $null -ne ($elsRm | Where-Object { $_.Name -match '^Hard\b' } | Select-Object -First 1)
@@ -485,7 +505,12 @@ try {
             [void](Save-Shot -Hwnd $hwnd -FileName 'w25-git-reset-modal.png' -WaitMs 260)
             Send-Key -Hwnd $hwnd -Vk 0x1B -SettleMs 250
             $elsAfter = @(Get-UiaElements -Hwnd $hwnd)
-            $resetDismissed = $null -eq ($elsAfter | Where-Object { $_.Type -eq 'Dialog' -and $_.Name -match 'Reset Current Branch' } | Select-Object -First 1)
+            # Filter out bottom-right notification toast cards (e.g. "Notice: Reset Current Branch to Here")
+            $resetDismissed = $null -eq ($elsAfter | Where-Object {
+                $_.Type -in @('Window', 'Dialog') -and
+                $_.Name -match 'Reset Current Branch' -and
+                $_.Rect.Top -lt ($wr.Top + ($Height - 200) * $scale)
+            } | Select-Object -First 1)
         }
     }
     Add-Check -Name 'w25-git-menu-and-reset-modal' -Passed ($menuOk -and $resetOpen -and $resetDismissed) -Detail "menuOk=$menuOk resetOpen=$resetOpen dismissed=$resetDismissed"
