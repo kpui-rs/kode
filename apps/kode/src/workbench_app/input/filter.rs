@@ -16,29 +16,43 @@ pub(crate) fn build_live_search_query(
         .with_exclude_globs(kode_core::search::split_glob_patterns(&filters.exclude_spec));
     super::dialog_events::search_modal::apply_modal_scope_filter(state, query)
 }
+/// Clears `search_view.refreshing` via `finish_refresh()` once search is no longer in flight.
+pub(crate) fn sync_search_refresh_state(state: &mut super::WorkbenchState) -> bool {
+    let is_searching = state
+        .controller
+        .try_borrow()
+        .is_ok_and(|c| c.search_state() == crate::search_panel::SearchPanelState::Searching);
+    if !is_searching && state.shell.w6.search_view.refreshing {
+        state.shell.w6.search_view.finish_refresh();
+        return true;
+    }
+    false
+}
 /// Starts or clears the workspace search generation from the live shell fields.
 ///
 /// Invalid regex syntax while typing is tracked inline on `SearchPanelController::regex_error`
 /// and intentionally does not emit a global error toast.
 pub(crate) fn restart_search(state: &mut super::WorkbenchState) {
     let query = build_live_search_query(state);
-    if let Ok(mut controller) = state.controller.try_borrow_mut()
-        && let Err(error) = controller.start_live_search(query)
-    {
-        state.shell.notice = Some(error);
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        match controller.start_live_search(query) {
+            Ok(true) => {}
+            Ok(false) => state.shell.w6.search_view.finish_refresh(),
+            Err(error) => {
+                state.shell.notice = Some(error);
+                state.shell.w6.search_view.finish_refresh();
+            }
+        }
     }
     super::dialog_events::search_modal::sync_validation_and_preview(state);
+    let _ = sync_search_refresh_state(state);
 }
 
 /// Returns whether `text` is the translated ASCII char or control byte of a Ctrl chord.
 pub(super) fn is_suppressed_chord_text(text: &str, chord_char: char) -> bool {
     let mut chars = text.chars();
-    let Some(ch) = chars.next() else {
-        return false;
-    };
-    if chars.next().is_some() {
-        return false;
-    }
+    let Some(ch) = chars.next() else { return false; };
+    if chars.next().is_some() { return false; }
     if ch.eq_ignore_ascii_case(&chord_char) {
         return true;
     }
@@ -104,10 +118,11 @@ pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
         )
     };
     super::diff_lsp_events::sync_lsp_status(state, lsp_status, lsp_label);
+    let search_settled = sync_search_refresh_state(state);
     crate::workbench_app::emit::statusbar::actions::sync_conflict_banner(state);
     let intel_changed = super::diff_lsp_events::apply_lsp_intel(state, lsp_intel);
     if let Some(last) = notices.into_iter().last() { state.shell.notice = Some(last); }
-    if changed && state.shell.w6.find_in_files_open { super::dialog_events::search_modal::sync_modal_preview_context(state); }
+    if (changed || search_settled) && state.shell.w6.find_in_files_open { super::dialog_events::search_modal::sync_modal_preview_context(state); }
     let anchored = super::explorer_view::reconcile(state);
     let revealed = reconcile_explorer_reveal(state);
     let wake = state.controller.try_borrow().ok().and_then(|c| c.wake_handle());
@@ -115,7 +130,7 @@ pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
     let gutter_changed = crate::workbench_app::emit::editor::gutter_diff::poll_gutter_async(state)
         | crate::workbench_app::emit::editor::gutter_diff::refresh_active_gutter_debounced(state, wake);
     let _ = super::explorer_view::reconcile(state);
-    changed || intel_changed || revealed || gutter_changed || anchored
+    changed || search_settled || intel_changed || revealed || gutter_changed || anchored
 }
 
 /// Scrolls the Explorer viewport to keep a newly located file visible after sync or async expand.
@@ -154,10 +169,7 @@ pub(crate) fn reconcile_explorer_reveal(state: &mut super::WorkbenchState) -> bo
     let target = if selected < cur {
         selected
     } else if selected >= cur.saturating_add(visible) {
-        selected
-            .saturating_add(1)
-            .saturating_sub(visible)
-            .min(total.saturating_sub(visible))
+        selected.saturating_add(1).saturating_sub(visible).min(total.saturating_sub(visible))
     } else {
         cur
     };

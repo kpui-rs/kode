@@ -361,6 +361,7 @@ pub(crate) fn sync_validation_and_preview(state: &mut WorkbenchState) {
                 replace_enabled: repl_ok,
             });
     }
+    let _ = filter::sync_search_refresh_state(state);
     sync_modal_preview_context(state);
 }
 

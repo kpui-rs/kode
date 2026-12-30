@@ -183,10 +183,20 @@ fn grouped_menu_renders_all_nine_items_four_dividers_and_disables_copy_when_empt
         runtime.kernel().committed_action_binding(overlay, copy_slot, 0).is_none(),
         "Copy must be disabled (no click binding) when selection is empty"
     );
+    assert_ne!(
+        slots[copy_slot].flags & kpui::kernel::SlotFlags::DISABLED,
+        0,
+        "Copy must set SlotFlags::DISABLED for UIA/keyboard navigation when selection is empty"
+    );
     let paste_slot = slots.iter().position(|s| s.key == root.child(101)).unwrap_or(0);
     assert!(
         runtime.kernel().committed_action_binding(overlay, paste_slot, 0).is_some(),
         "Paste must remain clickable even when selection is empty"
+    );
+    assert_eq!(
+        slots[paste_slot].flags & kpui::kernel::SlotFlags::DISABLED,
+        0,
+        "Paste must not be disabled when selection is empty"
     );
 
     // Close menu, select text, reopen: Copy must now be enabled with a click binding.
@@ -199,6 +209,11 @@ fn grouped_menu_renders_all_nine_items_four_dividers_and_disables_copy_when_empt
     assert!(
         runtime.kernel().committed_action_binding(overlay, copy_slot_sel, 0).is_some(),
         "Copy must be enabled when selection is non-empty"
+    );
+    assert_eq!(
+        slots_sel[copy_slot_sel].flags & kpui::kernel::SlotFlags::DISABLED,
+        0,
+        "Copy must clear SlotFlags::DISABLED when selection is non-empty"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

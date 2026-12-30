@@ -194,7 +194,10 @@ fn overview_ticks_map_ordinals_identically_to_visible_hunks() {
         .unwrap_or_else(|e| panic!("route: {e:?}"));
     let dark = UiTheme::Dark.colors();
     let ruler = super::overview_marks::build_overview_ruler(&ticks, 45, 5, 10, dark, route);
-    assert_eq!(ruler.width_px(), OVERVIEW_RULER_WIDTH_PX);
+    assert_eq!(
+        ruler.width_px(),
+        super::super::editor::overview_ruler::OVERVIEW_MARK_WIDTH_PX
+    );
     assert_eq!(ruler.marks().len(), 3);
     assert_eq!(
         ruler.marks().iter().map(|m| m.action()).collect::<Vec<_>>(),
@@ -202,6 +205,24 @@ fn overview_ticks_map_ordinals_identically_to_visible_hunks() {
     );
     assert!(ruler.marks().iter().all(|m| m.color() == dark.git_m));
     assert!(ruler.viewport().is_some());
+
+    // Short 2-row diff inside a 40-row viewport caps single-row mark height cleanly.
+    let short_ticks = vec![super::overview_marks::OverviewTick {
+        start_visual: 0,
+        end_visual: 1,
+        kind: OverviewMarkKind::Modified,
+        hunk_ordinal: 0,
+    }];
+    let short_ruler =
+        super::overview_marks::build_overview_ruler(&short_ticks, 2, 0, 40, dark, route);
+    let short_geom = short_ruler
+        .compute_mark_geometry(&short_ruler.marks()[0], 840.0)
+        .unwrap_or_else(|| panic!("expected short diff mark geom"));
+    assert_eq!(short_geom.y_px(), 0.0);
+    assert!(
+        short_geom.height_px()
+            <= super::super::editor::overview_ruler::MAX_OVERVIEW_LINE_SLOT_H_PX + 0.01
+    );
 }
 
 #[test]

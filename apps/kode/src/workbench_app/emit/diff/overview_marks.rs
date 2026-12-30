@@ -3,21 +3,20 @@
 
 //! Unified `14px` right-edge overview change marks ruler, moved-code palette, and unified fold projection.
 
-use kode_core::i18n::ArgValue;
+mod ruler_emit;
+
+pub(super) use self::ruler_emit::emit_overview_ruler;
+#[cfg(test)]
+pub(super) use self::ruler_emit::build_overview_ruler;
+
 use kode_git::diff_engine::MovedLineMask;
 use kode_git::{DiffRow, DiffViewLayout, DiffViewRow, HunkId};
 #[cfg(test)]
 use kpui::kit::compute_band_geometry;
-use kpui::kit::{OverviewMark, OverviewRuler, OverviewRulerStyles, OverviewViewport};
-use kpui::prelude::{NodeKey, Route, SlotWriter};
 use kpui::types::{Color, Rect, VectorCommand};
 
-use super::gutter_widgets::fixed_box;
 use super::rows::rows_wrap::{WrapPaneSide, sbs_visual_span, single_side_visual_span};
 use super::viewport::wrap_line_segments;
-use crate::workbench_app::controller::{DiffViewData, GitLogController};
-use crate::workbench_app::emit::common::RenderContext;
-use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::theme::ThemeColors;
 
@@ -391,98 +390,4 @@ pub(super) fn build_overview_ruler_commands(
         });
     }
     cmds
-}
-
-/// Builds the `kpui::kit::OverviewRuler` model for the diff strip preserving exact hunk ordinals.
-#[must_use]
-pub(super) fn build_overview_ruler(
-    ticks: &[OverviewTick],
-    total_visual: usize,
-    scroll_row: usize,
-    visible_rows: usize,
-    colors: ThemeColors,
-    jump_route: Route<u64>,
-) -> OverviewRuler {
-    let denom = total_visual.max(1) as f32;
-    let marks = ticks
-        .iter()
-        .take(MAX_CLICKABLE_OVERVIEW_TICKS)
-        .filter_map(|tick| {
-            let WorkbenchMsg::DiffJumpToHunk(target_ordinal) =
-                resolve_tick_jump_msg(tick.hunk_ordinal)
-            else {
-                return None;
-            };
-            let label = tr_args(
-                "git-diff-overview-mark-a11y",
-                &[("index", ArgValue::Int(tick.hunk_ordinal as i64 + 1))],
-            );
-            Some(
-                OverviewMark::new(
-                    tick.start_visual as f32 / denom,
-                    tick.end_visual as f32 / denom,
-                    overview_mark_color(tick.kind, colors),
-                )
-                .with_a11y_label(label)
-                .with_action(jump_route.bind(target_ordinal)),
-            )
-        })
-        .collect();
-    let vp_start = (scroll_row.min(total_visual) as f32 / denom).clamp(0.0, 1.0);
-    let vp_end = (scroll_row
-        .saturating_add(visible_rows.max(1))
-        .min(total_visual) as f32
-        / denom)
-        .clamp(vp_start, 1.0);
-    OverviewRuler::new(marks)
-        .with_a11y_label(tr("git-diff-overview-ruler-a11y"))
-        .with_width_px(OVERVIEW_RULER_WIDTH_PX)
-        .with_min_mark_height_px(MIN_OVERVIEW_TICK_H_PX)
-        .with_min_viewport_height_px(14.0)
-        .with_viewport(OverviewViewport::new(
-            vp_start,
-            vp_end,
-            kpui::kit::with_alpha(colors.text_muted, 0.16),
-        ))
-}
-
-/// Emits the sleek `10px` right-edge overview change marks ruler via `kpui::kit::OverviewRuler`.
-pub(super) fn emit_overview_ruler(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    diff: &DiffViewData,
-    moved: &MovedLineMask,
-    parent: NodeKey,
-    visible_rows: usize,
-    word_wrap: bool,
-) {
-    let (ticks, total_visual) = collect_overview_ticks(&diff.rows, moved, diff.layout, word_wrap);
-    if ticks.is_empty() && total_visual <= visible_rows {
-        return;
-    }
-    let track_h =
-        (visible_rows.max(1) as f32 * GitLogController::DIFF_ROW_HEIGHT_PX as f32).max(24.0);
-    let colors = context.shell.theme.colors();
-    let ruler = build_overview_ruler(
-        &ticks,
-        total_visual,
-        diff.scroll_row,
-        visible_rows,
-        colors,
-        context.routes.diff_jump_to_hunk,
-    );
-    let fit_style = context.styles.shell.frame.fit_row;
-    let track_style = context.styles.shell.editor.overview_ruler_track;
-    let ruler_styles = OverviewRulerStyles::uniform(fit_style)
-        .with_container(fit_style)
-        .with_mark_hit(fit_style)
-        .with_mark_canvas(fit_style)
-        .with_viewport_canvas(fit_style);
-
-    writer.begin_container(parent, track_style);
-    if let Some(ov) = fixed_box(OVERVIEW_RULER_WIDTH_PX, track_h) {
-        writer.set_layout_override(ov);
-    }
-    ruler.emit(writer, parent.child(2), track_h, ruler_styles);
-    writer.end();
 }

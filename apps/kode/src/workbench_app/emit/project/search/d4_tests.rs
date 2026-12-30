@@ -343,3 +343,59 @@ fn search_dimming_dismissal_bottom_dock_move_and_find_dialog_geometry() {
         "average 64-hit snapshot projection exceeded 1.0ms: {elapsed_ms:.3}ms"
     );
 }
+
+#[test]
+fn search_refresh_flag_clears_on_async_completion_empty_query_and_invalid_regex() {
+    use kpui::platform::PlatformEvent;
+    use std::time::Duration;
+    let ws = D4TempWorkspace::new("refresh-lifecycle");
+    let host = HeadlessHost::new(Size::new(Px(1440.0), Px(900.0)));
+    let session = create_workbench_runtime_with_settings(
+        &WorkbenchSettings::new(),
+        SettingsState::default(),
+        host,
+        &ws.root,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    let mut state = WorkbenchState::new(std::rc::Rc::clone(&session.controller), WindowId::INVALID);
+
+    // 1. Valid async search transitions refreshing: true -> false once WakeRequested settles it.
+    state.shell.search_query = "alpha".to_owned();
+    state.shell.w6.search_view.begin_refresh();
+    assert!(state.shell.w6.search_view.refreshing);
+    crate::workbench_app::input::restart_search(&mut state);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while state.shell.w6.search_view.refreshing && Instant::now() < deadline {
+        let _ = crate::workbench_app::input::handle_platform_event(
+            &mut state,
+            &PlatformEvent::WakeRequested,
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !state.shell.w6.search_view.refreshing,
+        "refreshing must clear via finish_refresh() once async search completes"
+    );
+    assert!((state.shell.w6.search_view.effective_results_opacity() - 1.0).abs() < f32::EPSILON);
+
+    // 2. Empty query immediately clears refreshing without leaving dimmed state behind.
+    state.shell.search_query.clear();
+    state.shell.w6.search_view.begin_refresh();
+    crate::workbench_app::input::restart_search(&mut state);
+    assert!(
+        !state.shell.w6.search_view.refreshing,
+        "empty query must clear refreshing immediately"
+    );
+
+    // 3. Invalid regex immediately clears refreshing while keeping inline regex error state.
+    state.shell.search_regex = true;
+    state.shell.search_query = "[unclosed".to_owned();
+    state.shell.w6.search_view.begin_refresh();
+    crate::workbench_app::input::restart_search(&mut state);
+    assert!(
+        !state.shell.w6.search_view.refreshing,
+        "invalid regex must clear refreshing immediately"
+    );
+    assert!(state.shell.w6.search_view.modal.regex_error.is_some());
+}
