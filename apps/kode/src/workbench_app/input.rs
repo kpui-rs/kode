@@ -49,7 +49,8 @@ mod wheel;
 #[cfg(test)]
 pub(crate) use self::dialog_events::dismiss_overlays;
 pub(crate) use self::editor::{
-    FindReplaceState, replace_all_with_state, replace_current_with_state, run_find_with_state,
+    FindReplaceState, no_results_label as find_no_results_label, replace_all_with_state,
+    replace_current_with_state, run_find_with_state,
 };
 pub(crate) use self::filter::reconcile_explorer_reveal;
 pub(crate) use self::filter::restart_search;

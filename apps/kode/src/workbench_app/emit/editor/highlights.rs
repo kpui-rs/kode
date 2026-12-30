@@ -102,6 +102,7 @@ pub(crate) struct LineOverlayRanges<'a> {
     pub(crate) extra_selections: &'a [(u64, u64)],
     pub(crate) selection_focused: bool,
     pub(crate) word_occurrence: Option<&'a str>,
+    pub(crate) max_word_hits: Option<usize>,
     pub(crate) find_matches: &'a [(u64, u64)],
     pub(crate) active_find: Option<(u64, u64)>,
     pub(crate) bracket_pair: Option<(u64, u64)>,
@@ -208,9 +209,9 @@ pub(crate) fn compute_slice_highlights(
     let doc_slice_end = doc_slice_start.saturating_add(slice_text.len() as u64);
     let mut raw = Vec::new();
     if let Some(word) = overlays.word_occurrence {
+        let word_cap = overlays.max_word_hits.unwrap_or(super::word_highlight::MAX_MATCHES_PER_LINE);
         for (start, end) in super::word_highlight::find_visible_identifier_occurrences_in_slice(
-            slice_text, &line.spans, local_byte_start, word,
-            super::word_highlight::MAX_MATCHES_PER_LINE,
+            slice_text, &line.spans, local_byte_start, word, word_cap,
         ) {
             raw.push(RawHighlightRange {
                 start_byte: start,

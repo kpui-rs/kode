@@ -4,11 +4,20 @@
 //! Inline Find & Replace state machine and revision-validated Replace / Replace All handlers.
 
 use kode_buffer::SearchDirection;
+use kode_core::i18n::ArgValue;
 
-use super::super::{MOD_CONTROL, MOD_SHIFT, VK_BACK, VK_ESCAPE, VK_RETURN, VK_TAB};
+use super::super::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_BACK, VK_ESCAPE, VK_RETURN, VK_TAB};
 use super::VK_F3;
+use super::edit_entry;
+use crate::workbench_app::i18n::tr_args;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::ActiveInput;
+
+/// Localized zero-match status label displayed in the docked Find bar counter.
+#[must_use]
+pub(crate) fn no_results_label() -> String {
+    tr_args("search-results-count", &[("count", ArgValue::Int(0))])
+}
 
 /// Self-contained inline Find & Replace session state (`Ctrl+F` and `Ctrl+H`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -261,6 +270,9 @@ pub(crate) fn handle_find_replace_key(
             find.sync_to_w6(state);
             popped
         }
+        VK_RETURN if exact_mods == MOD_ALT && !find.focus_replace => {
+            select_all_matches_with_state(state, find)
+        }
         VK_RETURN if exact_mods == (MOD_CONTROL | MOD_SHIFT) && find.replace_open => {
             replace_all_with_state(state, find)
         }
@@ -358,7 +370,7 @@ pub(crate) fn run_find_with_state(
                 {
                     Ok((None, identity, match_lines))
                 } else {
-                    controller.select_byte_range(start, end);
+                    controller.select_byte_range_centered_if_offscreen(start, end);
                     state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
                     Ok((Some((idx, total)), identity, match_lines))
                 }
@@ -376,7 +388,7 @@ pub(crate) fn run_find_with_state(
             find.match_lines = match_lines;
         }
         Ok((None, identity, match_lines)) => {
-            find.match_status = Some("0/0".to_string());
+            find.match_status = Some(no_results_label());
             find.error = None;
             find.match_view_raw = identity.map(|(v, _)| v);
             find.match_revision = identity.map(|(_, r)| r);
@@ -388,6 +400,53 @@ pub(crate) fn run_find_with_state(
             find.match_revision = None;
             find.match_view_raw = None;
             find.match_lines.clear();
+        }
+    }
+    find.sync_to_w6(state);
+    true
+}
+
+/// Selects all matches for the active Find query as multi-cursors and returns focus to the editor.
+///
+/// Caps selections at `kode_editor::MAX_MULTI_CURSORS` so giant documents remain responsive.
+/// Keeps focus inside the Find input when zero matches are found or regex compilation fails.
+pub(crate) fn select_all_matches_with_state(
+    state: &mut WorkbenchState,
+    find: &mut FindReplaceState,
+) -> bool {
+    if find.query.is_empty() {
+        return true;
+    }
+    let query = find.query.clone();
+    let option_bits = find.option_bits();
+    let scope = find.in_selection.then_some(find.selection_scope).flatten();
+    let outcome = {
+        let Ok(mut controller) = state.controller.try_borrow_mut() else {
+            return false;
+        };
+        let res = controller.select_all_find_matches_mc_tuple(&query, option_bits, scope);
+        let scroll = controller.active_view_state().scroll_line;
+        (res, scroll)
+    };
+    match outcome.0 {
+        Ok((0, _, _)) => {
+            find.match_status = Some(no_results_label());
+            find.error = None;
+        }
+        Ok((count, capped, proj)) => {
+            edit_entry::sync_mc_projection(state, proj);
+            state.shell.editor_scroll_line = outcome.1;
+            state.shell.active_input = ActiveInput::Editor;
+            find.match_status = Some(if capped {
+                format!("1/{count}+")
+            } else {
+                format!("1/{count}")
+            });
+            find.error = None;
+        }
+        Err(err) => {
+            find.match_status = None;
+            find.error = Some(err);
         }
     }
     find.sync_to_w6(state);

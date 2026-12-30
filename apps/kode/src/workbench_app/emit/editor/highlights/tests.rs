@@ -379,3 +379,46 @@ fn all_eight_themes_provide_visible_selection_inactive_and_occurrence_colors() {
         );
     }
 }
+
+#[test]
+fn compute_slice_highlights_respects_viewport_word_hit_cap() {
+    let styles = dummy_styles();
+    let line = EditorLineView {
+        number: 1,
+        text: "foo foo foo foo foo".to_string(),
+        spans: Vec::new(),
+        cursor_in_slice: Some(0),
+        slice_start_byte: 0,
+        slice_start_col: 0,
+        slice_applied: false,
+    };
+    let capped = compute_slice_highlights(
+        &line,
+        &line.text,
+        0,
+        LineOverlayRanges {
+            word_occurrence: Some("foo"),
+            max_word_hits: Some(2),
+            ..LineOverlayRanges::default()
+        },
+        &styles,
+        64,
+    );
+    assert_eq!(
+        capped.iter().filter(|h| h.style() == styles.word_occurrence_bg).count(),
+        2
+    );
+    let zero = compute_slice_highlights(
+        &line,
+        &line.text,
+        0,
+        LineOverlayRanges {
+            word_occurrence: Some("foo"),
+            max_word_hits: Some(0),
+            ..LineOverlayRanges::default()
+        },
+        &styles,
+        64,
+    );
+    assert!(zero.iter().all(|h| h.style() != styles.word_occurrence_bg));
+}

@@ -23,6 +23,7 @@ pub mod layout_map;
 pub mod modal;
 pub mod multicursor;
 pub mod navigation;
+pub mod occurrences;
 pub mod scroll_anchor;
 pub mod selection_gesture;
 pub mod symbols;
@@ -87,6 +88,12 @@ pub use multicursor::{
     MultiCursorEditOutcome, SelectionSet, scope_of,
 };
 pub use navigation::{ByteSpan, NavigationIndex, NavigationTarget, ReferenceCandidate, SymbolKind};
+pub use occurrences::{
+    MAX_OCCURRENCE_LINE_BYTES, MAX_OCCURRENCE_WORD_BYTES, MAX_OCCURRENCES_PER_LINE,
+    MAX_OCCURRENCES_PER_VIEWPORT, ViewportOccurrence, extract_identifier_at, is_common_keyword,
+    is_identifier_char, is_numeric_token, is_valid_occurrence_identifier, scan_line_occurrences,
+    scan_viewport_occurrences,
+};
 pub use scroll_anchor::{
     DEFAULT_MIN_THUMB_PX, ScrollAnchor, ScrollController, ScrollMetrics, ScrollbarConfig,
     ScrollbarDragState, ScrollbarOrientation, ScrollbarThumb, SharedScrollAnchor,

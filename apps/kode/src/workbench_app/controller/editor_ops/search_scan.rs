@@ -24,7 +24,7 @@ const WORD_SCAN_WINDOW_BYTES: u64 = 4 * 1024;
 
 /// Collects matches using `kode_buffer::SearchQuery` (for regex) or bounded literal scanning,
 /// applying optional Unicode whole-word boundary filtering.
-pub(super) fn collect_matches_with_options(
+pub(in crate::workbench_app::controller::editor_ops) fn collect_matches_with_options(
     buffer: &TextBuffer,
     query: &str,
     options: FindOptions,
