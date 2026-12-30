@@ -9,13 +9,23 @@ use kpui::prelude::{NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
 use super::super::bottom::git_log::GitLogW9Routes;
 use super::super::bottom::git_log::log_models::{CommitContextMenuState, CommitMenuAction};
 use super::super::common::{RenderContext, command_action, spacer};
-use super::context_menu::{AnchorSlot, clamp_menu_placement, emit_anchored_popup};
+use super::context_menu::{
+    AnchorSlot, clamp_menu_placement, emit_anchored_popup, estimate_menu_height,
+    status_bar_safe_viewport,
+};
 use crate::icons::KodeIcon;
 use crate::workbench_app::messages::Command;
 
-/// Fixed popup footprint used for viewport clamping/flip calculations.
+/// Fixed popup width used for viewport clamping/flip calculations.
 const COMMIT_MENU_WIDTH_PX: f32 = 280.0;
-const COMMIT_MENU_HEIGHT_PX: f32 = 382.0;
+
+/// Exact rendered outer height of the 6-group, 13-item commit context menu.
+fn commit_menu_height_px() -> f32 {
+    estimate_menu_height(
+        CommitMenuAction::ALL.len(),
+        CommitMenuAction::GROUPS.len().saturating_sub(1),
+    )
+}
 
 /// Emits the 6-group divided commit context menu anchored at the last pointer position.
 pub(crate) fn emit_commit_context_menu(
@@ -31,13 +41,14 @@ pub(crate) fn emit_commit_context_menu(
             Px((context.viewport.height.0 - 280.0).max(80.0)),
         )
     });
+    let menu_h = commit_menu_height_px();
     let clamped = clamp_menu_placement(
         Rect {
             origin,
             size: Size::new(Px(1.0), Px(1.0)),
         },
-        Size::new(Px(COMMIT_MENU_WIDTH_PX), Px(COMMIT_MENU_HEIGHT_PX)),
-        context.viewport,
+        Size::new(Px(COMMIT_MENU_WIDTH_PX), Px(menu_h)),
+        status_bar_safe_viewport(context.viewport),
         Px(DEFAULT_POPOVER_MARGIN_PX),
     )
     .map(|placement| placement.origin())
@@ -367,13 +378,30 @@ mod tests {
             );
         }
 
+        assert_commit_menu_bottom_right_clamp(kernel, root);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn assert_commit_menu_bottom_right_clamp(
+        kernel: &kpui::kernel::Kernel,
+        root: kpui::types::ScopeId,
+    ) {
+        let menu_h = commit_menu_height_px();
+        assert!((menu_h - 417.0).abs() < 0.01, "expected exact 13-item/5-sep height 417px, got {menu_h}");
+        let menu_key = NodeKey::from_str("kode/git_log/commit_menu_overlay").child(1);
+        let over = kernel
+            .committed_layout_override(root, kpui::types::LocalNodeKey::semantic(menu_key))
+            .unwrap_or_else(|| panic!("missing commit menu layout override"));
+        let max_bottom = 820.0 - crate::workbench_app::chrome::tokens::STATUS_HEIGHT - DEFAULT_POPOVER_MARGIN_PX;
+        assert!(
+            over.offset_y_px() + menu_h <= max_bottom + 0.01,
+            "commit menu overlapped status bar: y={} + h={menu_h} > {max_bottom}",
+            over.offset_y_px()
+        );
         let clamped = clamp_menu_placement(
-            Rect {
-                origin: Point::new(Px(1270.0), Px(810.0)),
-                size: Size::new(Px(1.0), Px(1.0)),
-            },
-            Size::new(Px(COMMIT_MENU_WIDTH_PX), Px(COMMIT_MENU_HEIGHT_PX)),
-            Size::new(Px(1280.0), Px(820.0)),
+            Rect { origin: Point::new(Px(1270.0), Px(810.0)), size: Size::new(Px(1.0), Px(1.0)) },
+            Size::new(Px(COMMIT_MENU_WIDTH_PX), Px(menu_h)),
+            status_bar_safe_viewport(Size::new(Px(1280.0), Px(820.0))),
             Px(DEFAULT_POPOVER_MARGIN_PX),
         )
         .unwrap_or_else(|| panic!("expected valid popover placement"));
@@ -382,15 +410,17 @@ mod tests {
         assert!(origin.x.0 >= DEFAULT_POPOVER_MARGIN_PX);
         assert!(origin.x.0 + COMMIT_MENU_WIDTH_PX <= 1280.0 - DEFAULT_POPOVER_MARGIN_PX);
         assert!(origin.y.0 >= DEFAULT_POPOVER_MARGIN_PX);
-        assert!(origin.y.0 + COMMIT_MENU_HEIGHT_PX <= 820.0 - DEFAULT_POPOVER_MARGIN_PX);
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(origin.y.0 + menu_h <= max_bottom + 0.01);
     }
 
     #[test]
     fn commit_menu_clamps_inside_viewport_across_all_four_corners() {
         let viewport = Size::new(Px(1280.0), Px(820.0));
-        let menu_size = Size::new(Px(COMMIT_MENU_WIDTH_PX), Px(COMMIT_MENU_HEIGHT_PX));
+        let safe_vp = status_bar_safe_viewport(viewport);
+        let menu_h = commit_menu_height_px();
+        let menu_size = Size::new(Px(COMMIT_MENU_WIDTH_PX), Px(menu_h));
         let margin = Px(DEFAULT_POPOVER_MARGIN_PX);
+        let max_bottom = viewport.height.0 - crate::workbench_app::chrome::tokens::STATUS_HEIGHT - margin.0;
         for (x, y, expect_left, expect_above) in [
             (0.0, 0.0, false, false),
             (1278.0, 2.0, true, false),
@@ -403,7 +433,7 @@ mod tests {
                     size: Size::new(Px(1.0), Px(1.0)),
                 },
                 menu_size,
-                viewport,
+                safe_vp,
                 margin,
             )
             .unwrap_or_else(|| panic!("missing placement for corner ({x}, {y})"));
@@ -418,8 +448,8 @@ mod tests {
             );
             assert!(origin.y.0 >= margin.0, "top overflow at ({x}, {y}): {}", origin.y.0);
             assert!(
-                origin.y.0 + COMMIT_MENU_HEIGHT_PX <= viewport.height.0 - margin.0,
-                "bottom overflow at ({x}, {y}): {}",
+                origin.y.0 + menu_h <= max_bottom + 0.01,
+                "status-bar overlap at ({x}, {y}): y={} + {menu_h} > {max_bottom}",
                 origin.y.0
             );
         }

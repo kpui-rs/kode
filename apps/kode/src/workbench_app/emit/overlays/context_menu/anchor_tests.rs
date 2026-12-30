@@ -77,6 +77,14 @@ fn tiny_workspace(label: &str) -> PathBuf {
 
 /// Builds a headless runtime whose first frame already has an editor right-click menu open.
 fn editor_menu_runtime(click: (f32, f32)) -> (AppRuntime<EditorMenuApp, HeadlessHost>, ScopeId) {
+    editor_menu_runtime_with_size(click, Size::new(Px(1280.0), Px(820.0)))
+}
+
+/// Builds a headless runtime at an explicit viewport size with an open editor context menu.
+fn editor_menu_runtime_with_size(
+    click: (f32, f32),
+    viewport: Size<Px>,
+) -> (AppRuntime<EditorMenuApp, HeadlessHost>, ScopeId) {
     let root = tiny_workspace("editor");
     let controller = Rc::new(RefCell::new(
         crate::workbench_app::controller::KodeWorkbench::new(&root)
@@ -88,7 +96,7 @@ fn editor_menu_runtime(click: (f32, f32)) -> (AppRuntime<EditorMenuApp, Headless
         std::sync::Arc::new(crate::workbench_app::regions::RegionEmitCounters::default()),
     );
     let app = EditorMenuApp { inner, click };
-    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let host = HeadlessHost::new(viewport);
     let mut runtime =
         AppRuntime::new(app, host).unwrap_or_else(|e| panic!("runtime init failed: {e}"));
     let scope = runtime
@@ -304,5 +312,29 @@ fn project_and_branch_popups_clamp_inside_420px_at_100_and_150_dpi() {
                 "scale={scale} {popup:?} y={y} expected 44"
             );
         }
+    }
+}
+
+/// Regression for the bottom-right clamp bug: right-clicking at (1405, 871) in a 1440x930
+/// window must keep the full 9-item editor menu (285px) strictly above the 24px status bar.
+#[test]
+fn editor_context_menu_bottom_right_clamps_strictly_above_status_bar() {
+    let vp = Size::new(Px(1440.0), Px(930.0));
+    let exact_h = super::estimate_menu_height(super::editor_menu::EDITOR_BASE_ITEM_COUNT, 1);
+    let margin = kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
+    let max_bottom = vp.height.0 - crate::workbench_app::chrome::tokens::STATUS_HEIGHT - margin;
+    for click in [(1405.0, 871.0), (1436.0, 926.0)] {
+        let (runtime, scope) = editor_menu_runtime_with_size(click, vp);
+        let (x, y) = committed_offset(&runtime, scope, NodeKey::from_str("kode/editor_menu/menu"));
+        assert!(x >= margin, "click={click:?} left overflow: {x}");
+        assert!(
+            x + crate::workbench_app::chrome::tokens::MENU_MAX_W.0 <= vp.width.0 - margin + 0.01,
+            "click={click:?} right overflow: x={x}"
+        );
+        assert!(y >= margin, "click={click:?} top overflow: {y}");
+        assert!(
+            y + exact_h <= max_bottom + 0.01,
+            "click={click:?} status-bar overlap: y={y} + h={exact_h} > {max_bottom}"
+        );
     }
 }

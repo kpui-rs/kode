@@ -402,3 +402,82 @@ fn clicking_second_hunk_checkbox_stages_and_unstages_only_that_hunk() {
     assert!(unstaged_after.contains("HUNK_TWO") && !unstaged_after.contains("HUNK_ONE"));
     assert_console_has_exit_zero(&session, "git unstage hunk");
 }
+
+#[test]
+fn multiline_hunk_emits_checkbox_only_on_first_row_and_none_on_subrows() {
+    let repo = TempRepo::new("multiline-single-cb");
+    let base: String = (1..=12).map(|i| format!("let item_{i} = {i};\n")).collect();
+    repo.write("multi.rs", &base);
+    repo.commit("init multi");
+    let modified = base
+        .replace("let item_3 = 3;\n", "let item_3 = 300;\n")
+        .replace("let item_4 = 4;\n", "let item_4 = 400;\n")
+        .replace("let item_5 = 5;\n", "let item_5 = 500;\n");
+    repo.write("multi.rs", &modified);
+
+    for (mode, is_staged) in [
+        (DiffCompareMode::IndexVsWorktree, false),
+        (DiffCompareMode::HeadVsIndex, true),
+    ] {
+        if is_staged {
+            repo.git(&["add", "multi.rs"]);
+        }
+        let mut session = new_session(&repo.dir);
+        let hunk_row_ids = {
+            let mut c = session.controller.borrow_mut();
+            c.git_log_mut()
+                .open_diff_path("multi.rs", mode)
+                .unwrap_or_else(|e| panic!("open diff failed: {e}"));
+            c.git_log_mut().set_diff_layout(DiffViewLayout::SideBySide);
+            c.sync_diff_active();
+            let proj = c
+                .git_log()
+                .diff_projection()
+                .unwrap_or_else(|| panic!("missing diff projection"));
+            assert_eq!(proj.hunk_count, 1, "expected a single multi-line hunk");
+            proj.rows
+                .iter()
+                .filter_map(|row| match row {
+                    kode_git::DiffViewRow::Content { hunk_id: Some(_), .. } => Some(row.id().raw()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(hunk_row_ids.len(), 3, "expected 3 contiguous changed rows");
+        session
+            .runtime
+            .rebuild_frame()
+            .unwrap_or_else(|e| panic!("rebuild_frame failed: {e}"));
+
+        let body = NodeKey::from_str("kode/diff/root").child(4).child(20);
+        let slots = session
+            .runtime
+            .kernel()
+            .committed_scope_slots(session.scopes.editor)
+            .unwrap_or_default();
+        let first_gutter = body.child(hunk_row_ids[0]).child(2);
+        assert!(
+            slots.iter().any(|s| s.key == first_gutter.child(3)),
+            "first row of multi-line hunk must emit hunk checkbox"
+        );
+        assert!(
+            !slots.iter().any(|s| s.key == first_gutter.child(6)),
+            "first row must never emit stray line checkbox"
+        );
+        for &sub_id in &hunk_row_ids[1..] {
+            let sub_gutter = body.child(sub_id).child(2);
+            for child_idx in [2_u64, 3, 6] {
+                assert!(
+                    !slots.iter().any(|s| s.key == sub_gutter.child(child_idx)),
+                    "non-first hunk row {sub_id} must not emit gutter widget child({child_idx})"
+                );
+            }
+            for (idx, slot) in slots.iter().enumerate() {
+                if slot.key == sub_gutter.child(6) || slot.key == sub_gutter.child(3) {
+                    let role = session.runtime.kernel().committed_a11y(session.scopes.editor, idx as u32);
+                    assert_ne!(role.map(|(r, _)| r), Some(SemanticRole::CheckBox));
+                }
+            }
+        }
+    }
+}

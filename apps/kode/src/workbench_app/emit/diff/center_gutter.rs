@@ -4,12 +4,12 @@
 //! Unified `108px` center dual-line-number gutter (`left_ln | >> | right_ln | [ ]`) for 1:1 Side-by-Side Diff.
 
 use kode_git::{ConnectorKind, DiffRow, DiffViewRow};
-use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SlotWriter};
 use kpui::types::{Color, Point, Px, VectorCommand};
 
 use super::gutter_widgets::{
     HUNK_ARROW_BTN_H_PX, HUNK_ARROW_BTN_W_PX, emit_hunk_arrow_btn, emit_hunk_stage_checkbox,
-    emit_positioned_checkbox, fixed_box,
+    fixed_box,
 };
 use super::overview_marks::{moved_accent_color, moved_fill_color};
 use super::ribbons::HunkGutterActions;
@@ -40,22 +40,13 @@ const _: () = assert!(
 
 /// Row metadata emitted inside the `108px` center dual-line-number gutter.
 #[derive(Clone, Copy)]
-pub(super) struct CenterGutterRow<'a> {
+pub(super) struct CenterGutterRow {
     pub(super) row_height_px: f32,
     pub(super) band: Option<(ConnectorKind, usize, usize)>,
     pub(super) actions: HunkGutterActions,
     pub(super) left_line_no: Option<u64>,
     pub(super) right_line_no: Option<u64>,
     pub(super) show_numbers: bool,
-    pub(super) line_checkbox: Option<LineCheckboxSpec<'a>>,
-}
-
-/// Optional per-line staging checkbox specification shown when line selection is active.
-#[derive(Clone, Copy)]
-pub(super) struct LineCheckboxSpec<'a> {
-    pub(super) checked: bool,
-    pub(super) action: Option<BoundAction>,
-    pub(super) a11y_label: &'a str,
 }
 
 /// Number of cubic Bezier subdivisions per center-gutter ribbon slice.
@@ -247,7 +238,7 @@ pub(super) fn emit_dual_ln_center_gutter(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    item: CenterGutterRow<'_>,
+    item: CenterGutterRow,
 ) {
     let styles = &context.styles.shell.git_diff;
     let colors = context.shell.theme.colors();
@@ -303,23 +294,13 @@ pub(super) fn emit_dual_ln_center_gutter(
         );
     }
 
+    // Only the first visible row of each hunk owns the per-hunk revert arrow and stage checkbox;
+    // non-first rows must not emit a duplicate unchecked line checkbox below it.
     if let Some(stage) = item.actions.stage_left {
         let label = format_hunk_stage_label(item.actions.stage_hunk_ordinal, item.actions.stage_is_unstage);
         emit_hunk_stage_checkbox(
             writer, context, node.child(3), (CHECKBOX_SLOT_X_PX, 0.0),
             item.actions.stage_is_unstage, hunk_stage_checkbox_colors(colors), stage, &label,
-        );
-    } else if let Some(cb) = item.line_checkbox
-        && cb.action.is_some()
-    {
-        emit_positioned_checkbox(
-            writer,
-            context,
-            node.child(6),
-            (CHECKBOX_SLOT_X_PX, 0.0),
-            cb.checked,
-            cb.action,
-            cb.a11y_label,
         );
     }
     writer.end();
