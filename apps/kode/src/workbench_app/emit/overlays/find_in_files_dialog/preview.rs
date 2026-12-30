@@ -1,17 +1,24 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Syntax-highlighted multi-line context preview pane for the floating Find in Files modal.
+//! Thin file context strip and multi-color syntax-highlighted code preview pane for Find/Replace.
 
 use kode_core::search::SearchHit;
-use kpui::prelude::{NodeKey, SlotWriter, TextHighlight, TextHighlightKind};
+use kpui::prelude::{
+    NodeKey, SlotWriter, StyleId, TextHighlight, TextHighlightKind, TextPaintSpan,
+};
 
 use crate::search_panel::modal_state::{ModalPreviewContext, PreviewTokenKind};
-use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::emit::common::{RenderContext, spacer};
 
 use super::inputs::apply_fixed_h;
 
-/// Emits the bottom context preview pane using cached syntax tokens (zero UI disk I/O).
+/// Thin `24px` file context bar separating the match list from the code preview.
+const CONTEXT_STRIP_H_PX: f32 = 24.0;
+/// Line height inside the code preview matching monospace readability.
+const PREVIEW_LINE_H_PX: f32 = 18.0;
+
+/// Emits Row 6: thin `24px` file context strip (`filename` + muted parent path) and syntax preview.
 pub(super) fn emit_preview_pane(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -20,7 +27,7 @@ pub(super) fn emit_preview_pane(
     preview_ctx: Option<&ModalPreviewContext>,
     preview_h: f32,
 ) {
-    writer.begin_container(node.child(20), context.styles.shell.dock.body);
+    writer.begin_container(node.child(20), context.styles.shell.editor.surface);
     apply_fixed_h(writer, preview_h);
     let Some(hit) = selected else {
         writer.container(node.child(21), context.styles.shell.dock.tree_row, |pw| {
@@ -31,32 +38,43 @@ pub(super) fn emit_preview_pane(
         return;
     };
 
-    let header = format!("{}:{}", hit.path, hit.line);
-    writer.container(node.child(21), context.styles.shell.dock.header, |hw| {
-        hw.text_styled(node.child(22), context.styles.text.title, &header);
+    let (filename, parent_dir) = split_filename_and_parent(&hit.path);
+    writer.begin_container(node.child(21), context.styles.shell.dock.header);
+    apply_fixed_h(writer, CONTEXT_STRIP_H_PX);
+    writer.container(node.child(22), context.styles.shell.frame.fit_row, |hw| {
+        hw.text_styled(node.child(25), context.styles.text.title, filename);
+        if !parent_dir.is_empty() {
+            hw.text_styled(node.child(26), context.styles.text.dim, parent_dir);
+        }
     });
+    spacer(writer, context, node.child(27));
+    writer.end();
 
     if let Some(ctx) = preview_ctx
         && ctx.path == hit.path
         && !ctx.lines.is_empty()
     {
-        let max_lines = ((preview_h - 30.0) / 18.0).floor().max(1.0) as usize;
+        let max_lines = ((preview_h - CONTEXT_STRIP_H_PX - 6.0) / PREVIEW_LINE_H_PX)
+            .floor()
+            .max(1.0) as usize;
         for (slot, line) in ctx.lines.iter().take(max_lines).enumerate() {
             let row_node = node.child(200 + slot as u64);
             let row_style = if line.is_target {
-                context.styles.shell.dock.tree_row_selected
+                context.styles.shell.editor.row_active
             } else {
-                context.styles.shell.dock.tree_row
+                context.styles.shell.editor.row
             };
             writer.begin_container(row_node, row_style);
-            let ln = format!("{:>4} ", line.line_number);
-            writer.text_styled(row_node.child(1), context.styles.text.dim, &ln);
+            apply_fixed_h(writer, PREVIEW_LINE_H_PX);
+            let ln = format!("{:>4}  ", line.line_number);
+            writer.text_styled(row_node.child(1), context.styles.text.gutter_dim, &ln);
 
-            let dominant_style = line
-                .tokens
-                .first()
-                .map_or(context.styles.text.body, |tok| token_style(context, tok.kind));
-            writer.text_styled(row_node.child(2), dominant_style, &line.text);
+            let spans = build_syntax_paint_spans(context, &line.text, &line.tokens);
+            if spans.is_empty() {
+                writer.text_styled(row_node.child(2), context.styles.syntax.body, &line.text);
+            } else {
+                writer.text_spans(row_node.child(2), &line.text, &spans, context.styles.syntax.body);
+            }
             if line.is_target
                 && let Some((ms, me)) = line.match_bytes
                 && me <= line.text.len()
@@ -66,7 +84,7 @@ pub(super) fn emit_preview_pane(
                 && let Ok(hl) = TextHighlight::new_checked(
                     s,
                     e,
-                    context.styles.search_panel.match_highlight_bg,
+                    context.styles.editor_highlights.find_active_bg,
                     TextHighlightKind::Background,
                 )
             {
@@ -80,23 +98,55 @@ pub(super) fn emit_preview_pane(
         } else {
             hit.snippet.as_ref()
         };
-        writer.container(node.child(23), context.styles.shell.dock.tree_row, |bw| {
-            bw.text_styled(node.child(24), context.styles.text.body, body);
+        writer.container(node.child(23), context.styles.shell.editor.row, |bw| {
+            bw.text_styled(node.child(24), context.styles.syntax.body, body);
         });
     }
     writer.end();
 }
 
-/// Maps preview token kinds to active theme text styles.
-fn token_style(
+/// Splits a workspace-relative path into `(filename, parent_dir)`.
+fn split_filename_and_parent(path: &str) -> (&str, &str) {
+    if let Some((parent, name)) = path.rsplit_once(['/', '\\']) {
+        (name, parent)
+    } else {
+        (path, "")
+    }
+}
+
+/// Converts preview tokens into validated non-overlapping `TextPaintSpan` entries.
+fn build_syntax_paint_spans(
     context: &RenderContext<'_>,
-    kind: PreviewTokenKind,
-) -> kpui::prelude::StyleId {
+    text: &str,
+    tokens: &[crate::search_panel::modal_state::ModalPreviewToken],
+) -> Vec<TextPaintSpan> {
+    let mut out = Vec::with_capacity(tokens.len());
+    let mut cursor = 0_usize;
+    for tok in tokens {
+        if tok.start_byte < cursor
+            || tok.start_byte >= tok.end_byte
+            || tok.end_byte > text.len()
+            || !text.is_char_boundary(tok.start_byte)
+            || !text.is_char_boundary(tok.end_byte)
+        {
+            continue;
+        }
+        if let (Ok(s), Ok(e)) = (u32::try_from(tok.start_byte), u32::try_from(tok.end_byte)) {
+            out.push(TextPaintSpan::new(s, e, token_style(context, tok.kind)));
+            cursor = tok.end_byte;
+        }
+    }
+    out
+}
+
+/// Maps preview token kinds directly to active theme monospace syntax styles.
+fn token_style(context: &RenderContext<'_>, kind: PreviewTokenKind) -> StyleId {
     match kind {
-        PreviewTokenKind::Keyword => context.styles.text.accent,
-        PreviewTokenKind::StringLit => context.styles.text.muted,
-        PreviewTokenKind::Comment => context.styles.text.dim,
-        PreviewTokenKind::Number => context.styles.text.warn,
-        PreviewTokenKind::TypeName | PreviewTokenKind::Function => context.styles.text.title,
+        PreviewTokenKind::Keyword => context.styles.syntax.keyword,
+        PreviewTokenKind::StringLit => context.styles.syntax.string,
+        PreviewTokenKind::Comment => context.styles.syntax.comment,
+        PreviewTokenKind::Number => context.styles.syntax.number,
+        PreviewTokenKind::TypeName => context.styles.syntax.type_,
+        PreviewTokenKind::Function => context.styles.syntax.function,
     }
 }

@@ -16,30 +16,13 @@ pub(crate) enum FindModalScope {
 }
 
 impl FindModalScope {
-    /// Canonical pill order displayed in the Find in Files header bar.
+    /// Canonical tab order displayed in the Find/Replace in Files scope bar.
     pub(crate) const ALL: [Self; 4] = [
         Self::Project,
         Self::Directory,
         Self::OpenFiles,
         Self::CurrentFile,
     ];
-
-    /// Fluent message key for this scope pill.
-    #[must_use]
-    pub(crate) const fn label_key(self) -> &'static str {
-        match self {
-            Self::Project => "search-scope-project",
-            Self::Directory => "search-scope-directory",
-            Self::OpenFiles => "search-scope-open-files",
-            Self::CurrentFile => "search-scope-current-file",
-        }
-    }
-
-    /// Localized display label for this scope pill.
-    #[must_use]
-    pub(crate) fn localized_label(self) -> String {
-        kode_core::i18n::t(self.label_key())
-    }
 }
 
 /// Active editable input field inside the floating Find/Replace in Files modal or sidebar.
@@ -176,6 +159,12 @@ pub(crate) struct SearchModalState {
     pub(crate) current_file_scope: Option<String>,
     pub(crate) focused_field: SearchModalField,
     pub(crate) show_filters: bool,
+    pub(crate) file_mask_enabled: bool,
+    pub(crate) saved_file_mask: String,
+    pub(crate) file_mask_menu_open: bool,
+    pub(crate) filter_menu_open: bool,
+    pub(crate) pinned: bool,
+    pub(crate) open_in_new_tab: bool,
     pub(crate) query_input: SingleLineInput,
     pub(crate) include_input: SingleLineInput,
     pub(crate) exclude_input: SingleLineInput,
@@ -199,7 +188,13 @@ impl Default for SearchModalState {
             directory_scope: String::new(),
             current_file_scope: None,
             focused_field: SearchModalField::Query,
-            show_filters: true,
+            show_filters: false,
+            file_mask_enabled: false,
+            saved_file_mask: String::new(),
+            file_mask_menu_open: false,
+            filter_menu_open: false,
+            pinned: false,
+            open_in_new_tab: false,
             query_input: SingleLineInput::new(),
             include_input: SingleLineInput::new(),
             exclude_input: SingleLineInput::new(),
@@ -251,15 +246,15 @@ impl SearchModalState {
         }
     }
 
-    /// Cycles focus across visible modal fields (`Tab` / `Shift+Tab`) in top-to-bottom visual order.
+    /// Cycles focus across visible modal fields (`Query -> Replace -> FileMask` when enabled).
     pub(crate) fn cycle_field(&mut self, replace_mode: bool, direction: MatchDirection) {
-        let mut fields = vec![SearchModalField::Query];
+        let mut fields = Vec::with_capacity(3);
+        fields.push(SearchModalField::Query);
         if replace_mode {
             fields.push(SearchModalField::Replace);
         }
-        if self.show_filters {
+        if self.file_mask_enabled {
             fields.push(SearchModalField::Include);
-            fields.push(SearchModalField::Exclude);
         }
         let idx = fields
             .iter()

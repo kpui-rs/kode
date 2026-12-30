@@ -76,3 +76,47 @@ search-replace-hit-a11y = Replace match
 # Wave 26 Search Engine
 search-preserve-case-a11y = Preserve case when replacing
 search-include-ignored-a11y = Include ignored files (.gitignore)
+
+# Wave 27 Compact Find/Replace Modal
+search-summary-no-matches = No matches
+search-summary-matches-files = { $matches ->
+    [one] 1 match in { $files ->
+        [one] 1 file
+       *[other] { $files } files
+    }
+   *[other] { $matches } matches in { $files ->
+        [one] 1 file
+       *[other] { $files } files
+    }
+}
+search-summary-matches-files-updating = { $matches ->
+    [one] 1 match in { $files ->
+        [one] 1 file
+       *[other] { $files } files
+    } (updating...)
+   *[other] { $matches } matches in { $files ->
+        [one] 1 file
+       *[other] { $files } files
+    } (updating...)
+}
+search-file-mask-label = File mask:
+search-file-mask-a11y = Filter by file mask glob
+search-file-mask-dropdown-a11y = Choose file mask preset
+search-pin-a11y = Pin dialog
+search-filter-popover-a11y = Search filter options
+search-clear-query-a11y = Clear search query
+search-history-a11y = Search history
+search-replace-placeholder-short = Replace
+search-tab-in-project = In Project
+search-tab-directory = Directory
+search-tab-open-files = Open Files
+search-tab-scope = Scope
+search-scope-pill-project = Project Files
+search-scope-pill-open = Open Buffers
+search-scope-pill-no-dir = Active Dir
+search-open-in-new-tab = Open results in new tab
+search-footer-ctrl-enter-hint = Ctrl+Enter
+search-filter-include-ignored = Include ignored files (.gitignore)
+search-filter-exclude-target = Exclude target/**
+search-filter-exclude-node = Exclude node_modules/**
+search-filter-clear-excludes = Clear exclude globs
