@@ -249,6 +249,7 @@ pub(crate) struct BreadcrumbDropdownState {
     pub(crate) error: Option<String>,
     pub(crate) filter: String,
     pub(crate) selected: usize,
+    preselect_label: Option<String>,
     dir_gen: u64,
     cancel_token: Option<Arc<AtomicBool>>,
 }
@@ -259,6 +260,11 @@ impl BreadcrumbDropdownState {
     #[allow(dead_code, reason = "Inspected by async breadcrumb race unit tests.")]
     pub(crate) const fn dir_gen(&self) -> u64 {
         self.dir_gen
+    }
+
+    /// Records the child/sibling label to highlight once the next directory listing completes.
+    pub(crate) fn set_preselect_label(&mut self, label: Option<String>) {
+        self.preselect_label = label;
     }
 
     /// Cancels any previous directory scan and starts a new generation-tagged load request.
@@ -275,6 +281,7 @@ impl BreadcrumbDropdownState {
         self.error = None;
         self.filter.clear();
         self.selected = 0;
+        self.preselect_label = None;
         (self.dir_gen, cancel)
     }
 
@@ -297,9 +304,9 @@ impl BreadcrumbDropdownState {
         self.cancel_token = None;
         match result {
             Ok(entries) => {
+                self.selected = find_preselected_index(&entries, self.preselect_label.as_deref());
                 self.entries = entries;
                 self.error = None;
-                self.selected = 0;
             }
             Err(message) => {
                 self.entries.clear();
@@ -307,6 +314,7 @@ impl BreadcrumbDropdownState {
                 self.selected = 0;
             }
         }
+        self.preselect_label = None;
         true
     }
 
@@ -320,6 +328,7 @@ impl BreadcrumbDropdownState {
         self.target_dir = None;
         self.filter.clear();
         self.selected = 0;
+        self.preselect_label = None;
     }
 
     /// Signals cancellation for the currently active IO task, if one exists.
@@ -328,4 +337,20 @@ impl BreadcrumbDropdownState {
             token.store(true, Ordering::Release);
         }
     }
+}
+
+/// Resolves the initial highlighted row matching `target` (exact first, then ASCII-insensitive).
+fn find_preselected_index(entries: &[BreadcrumbDropdownEntry], target: Option<&str>) -> usize {
+    let Some(target) = target else {
+        return 0;
+    };
+    entries
+        .iter()
+        .position(|entry| entry.label == target)
+        .or_else(|| {
+            entries
+                .iter()
+                .position(|entry| entry.label.eq_ignore_ascii_case(target))
+        })
+        .unwrap_or(0)
 }

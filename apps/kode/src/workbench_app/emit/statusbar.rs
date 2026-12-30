@@ -362,9 +362,10 @@ fn emit_breadcrumb_item(
     } else {
         crate::workbench_app::i18n::display_tab_label(&segment.label, &segment.label)
     };
-    let (action, a11y_label, text_style) = match &segment.kind {
+    let (action, secondary, a11y_label, text_style) = match &segment.kind {
         SegmentKind::Dir(_) => (
-            StatusbarMsg::BreadcrumbRevealFolder(original_index),
+            StatusbarMsg::BreadcrumbClick(original_index),
+            Some(StatusbarMsg::BreadcrumbRevealFolder(original_index)),
             tr_args(
                 "statusbar-a11y-breadcrumb-folder",
                 &[("label", ArgValue::Str(&raw_label))],
@@ -373,6 +374,7 @@ fn emit_breadcrumb_item(
         ),
         SegmentKind::File(_) => (
             StatusbarMsg::BreadcrumbClick(original_index),
+            None,
             tr_args(
                 "statusbar-a11y-breadcrumb-file",
                 &[("label", ArgValue::Str(&raw_label))],
@@ -381,6 +383,7 @@ fn emit_breadcrumb_item(
         ),
         SegmentKind::Symbol { .. } => (
             StatusbarMsg::BreadcrumbOpenSymbols,
+            None,
             tr_args(
                 "statusbar-a11y-breadcrumb-symbol",
                 &[("label", ArgValue::Str(&raw_label))],
@@ -393,6 +396,7 @@ fn emit_breadcrumb_item(
         ),
         SegmentKind::Special => (
             StatusbarMsg::BreadcrumbFocusEditor,
+            None,
             tr_args(
                 "statusbar-a11y-breadcrumb-special",
                 &[("label", ArgValue::Str(&raw_label))],
@@ -402,6 +406,9 @@ fn emit_breadcrumb_item(
     };
     writer.begin_container(seg_key, styles.breadcrumb_seg);
     writer.on_click(context.routes.statusbar.bind(action.encode()));
+    if let Some(sec) = secondary {
+        writer.on_secondary_click(context.routes.statusbar.bind(sec.encode()));
+    }
     writer.a11y(SemanticRole::Button, &a11y_label);
     match &segment.kind {
         SegmentKind::File(_) => {
