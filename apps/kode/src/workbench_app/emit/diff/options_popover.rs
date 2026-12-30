@@ -68,6 +68,7 @@ pub(super) fn emit_if_open(
     let card_x = OPTIONS_PREFERRED_X_PX.min((avail_w - OPTIONS_CARD_WIDTH_PX - 8.0).max(8.0));
 
     writer.begin_container(key("kode/diff/options_scrim"), context.styles.shell.controls.popup_scrim);
+    crate::workbench_app::emit::overlays::mark_scrim_a11y(writer);
     LocalOffset::apply_box(writer, 0.0, 0.0, vp_w, vp_h);
     writer.on_click(context.routes.command.bind(DIFF_CMD_TOGGLE_OPTIONS));
 
@@ -188,4 +189,73 @@ fn emit_option_row(
     }
     writer.text_styled(node.child(2), fg, label);
     writer.end();
+}
+
+#[cfg(test)]
+mod scrim_a11y_unit_tests {
+    use super::*;
+    use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+
+    #[test]
+    fn diff_options_scrim_exposes_region_role_not_button() {
+        let dir = std::env::temp_dir().join(format!(
+            "kode-w44-diff-scrim-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let run_git = |args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .current_dir(&dir)
+                .args(args)
+                .output()
+                .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+            assert!(out.status.success(), "git {args:?} failed");
+        };
+        std::fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap_or_else(|e| panic!("{e}"));
+        run_git(&["init"]);
+        run_git(&["config", "user.email", "test@example.com"]);
+        run_git(&["config", "user.name", "Test"]);
+        run_git(&["add", "main.rs"]);
+        run_git(&["commit", "-m", "init"]);
+        std::fs::write(dir.join("main.rs"), "fn main() { let _x = 1; }\n")
+            .unwrap_or_else(|e| panic!("{e}"));
+        let mut session = crate::fixture::create_workbench_runtime_with_settings(
+            &kode_core::WorkbenchSettings::new(),
+            crate::workbench_app::shell_state::SettingsState::default(),
+            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init: {e}"));
+        {
+            let mut c = session.controller.borrow_mut();
+            c.git_log_mut()
+                .open_diff_path("main.rs", kode_git::DiffCompareMode::IndexVsWorktree)
+                .unwrap_or_else(|e| panic!("open diff: {e}"));
+            c.sync_diff_active();
+        }
+        session
+            .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::G3(
+                G3Command::DiffToggleOptions,
+            ))
+            .unwrap_or_else(|e| panic!("toggle options: {e}"));
+        let scrim = key("kode/diff/options_scrim");
+        let editor = session.scopes.editor;
+        let kernel = session.runtime.kernel();
+        let idx = kernel
+            .committed_scope_slots(editor)
+            .unwrap_or(&[])
+            .iter()
+            .position(|slot| slot.key == scrim)
+            .unwrap_or_else(|| panic!("missing diff options scrim"));
+        let a11y = kernel.committed_a11y(editor, idx as u32);
+        assert_eq!(
+            a11y.map(|(role, _)| role),
+            Some(SemanticRole::Region),
+            "diff options scrim must expose SemanticRole::Region, got {a11y:?}"
+        );
+        drop(session);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

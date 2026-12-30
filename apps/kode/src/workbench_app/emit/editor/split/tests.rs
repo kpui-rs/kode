@@ -383,3 +383,82 @@ fn word_wrap_continuation_row_preserves_exact_gutter_width_and_blank_line_number
     drop(session);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn split_active_tab_accent_bar_sits_on_bottom_edge_with_no_top_bar() {
+    use crate::workbench_app::emit::editor::tabs::TAB_UNDERLINE_CHILD;
+    use kpui::prelude::{Px, ScaleFactor, Size, WindowId};
+    use kpui::runtime::{CommittedFrameInput, FramePipeline};
+
+    let dir = temp_test_dir("bottom-underline");
+    let _ = std::fs::write(dir.join("alpha.rs"), "pub fn a() {}\n");
+    let _ = std::fs::write(dir.join("beta.rs"), "pub fn b() {}\n");
+    let viewport = Size::new(Px(1280.0), Px(820.0));
+    let host = RecordingA11yHost {
+        viewport,
+        latest_controls: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
+    };
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        host,
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init: {e}"));
+    let (va, vb) = {
+        let mut wb = session.controller.borrow_mut();
+        let va = wb.open_file("alpha.rs").unwrap_or_else(|e| panic!("{e}")).view_id();
+        let vb = wb.open_file("beta.rs").unwrap_or_else(|e| panic!("{e}")).view_id();
+        wb.split_layout_mut().open_view_in_group(EditorGroupId::Primary, va);
+        wb.split_layout_mut().open_view_in_group(EditorGroupId::Secondary, vb);
+        wb.focus_split_group(EditorGroupId::Secondary).unwrap_or_else(|e| panic!("{e}"));
+        (va, vb)
+    };
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild: {e}"));
+
+    let state = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+    let scopes = session.scopes.all();
+    let palette = {
+        let c = state.0.controller.borrow();
+        crate::workbench_app::theme::active_palette_for_state(&c, &state.0)
+    };
+    let input = CommittedFrameInput::new(
+        session.runtime.kernel(),
+        &scopes,
+        session.runtime.style_table(),
+        &palette,
+        viewport,
+        ScaleFactor::STANDARD_1X,
+    );
+    let mut pipeline = FramePipeline::default();
+    let snapshot = pipeline
+        .project_snapshot(&input)
+        .unwrap_or_else(|e| panic!("project_snapshot: {e}"));
+
+    let kernel = session.runtime.kernel();
+    let editor = session.scopes.editor;
+    let slots = kernel.committed_scope_slots(editor).unwrap_or(&[]);
+    let rect_of = |node_key: NodeKey, label: &str| {
+        let idx = slots.iter().position(|s| s.key == node_key).unwrap_or_else(|| panic!("missing slot for {label}"));
+        let id = kernel.committed_scope_node_id(editor, idx).unwrap_or_else(|| panic!("missing node id for {label}"));
+        snapshot.snapped_bounds().iter().find(|(nid, _)| *nid == id).map(|(_, rect)| *rect).unwrap_or_else(|| panic!("missing bounds for {label}"))
+    };
+
+    for (pane_id, view_raw) in [(0_u32, va.raw()), (1_u32, vb.raw())] {
+        assert!(
+            !slots.iter().any(|s| s.key == pane_node_key(pane_id).child(1)),
+            "pane {pane_id} must not emit a top-edge accent bar above the tabbar"
+        );
+        let tab_key = pane_tabbar_key(pane_id).child(1).child(view_raw);
+        let tab_content = rect_of(tab_key.child(2), "tab_content");
+        let accent_bar = rect_of(tab_key.child(TAB_UNDERLINE_CHILD), "tab_accent");
+        let content_bottom = tab_content.origin.y.0 as f32 + tab_content.size.height.0 as f32;
+        assert!(
+            accent_bar.origin.y.0 as f32 >= content_bottom - 1.0,
+            "pane {pane_id}: expected bottom underline (accent top={} >= content bottom={content_bottom})",
+            accent_bar.origin.y.0
+        );
+    }
+    drop(session);
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -167,6 +167,7 @@ pub(crate) fn emit_open_picker(
     let sb = &context.routes.statusbar;
 
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    crate::workbench_app::emit::overlays::mark_scrim_a11y(writer);
     writer.on_click(sb.bind(StatusbarMsg::ClosePicker.encode()));
     writer.begin_container(root, styles.picker_card);
     writer.on_click(sb.bind(StatusbarMsg::Noop.encode()));
@@ -425,4 +426,42 @@ fn emit_visibility_menu(
             .statusbar
             .bind(StatusbarMsg::ResetVisibility.encode()),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kpui::prelude::{HeadlessHost, Px, SemanticRole, Size, WindowId};
+
+    #[test]
+    fn statusbar_picker_scrim_exposes_region_role_not_button() {
+        let mut session = crate::fixture::create_workbench_runtime_with_settings(
+            &kode_core::WorkbenchSettings::new(),
+            crate::workbench_app::shell_state::SettingsState::default(),
+            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+            env!("CARGO_MANIFEST_DIR"),
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+        session
+            .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::Statusbar(
+                StatusbarMsg::TogglePicker(StatusbarPickerKind::Eol),
+            ))
+            .unwrap_or_else(|e| panic!("open statusbar picker: {e}"));
+        let scrim = key("kode/statusbar/picker/scrim");
+        let overlay = session.scopes.overlay;
+        let kernel = session.runtime.kernel();
+        let idx = kernel
+            .committed_scope_slots(overlay)
+            .unwrap_or(&[])
+            .iter()
+            .position(|slot| slot.key == scrim)
+            .unwrap_or_else(|| panic!("missing statusbar picker scrim"));
+        let a11y = kernel.committed_a11y(overlay, idx as u32);
+        assert_eq!(
+            a11y.map(|(role, _)| role),
+            Some(SemanticRole::Region),
+            "statusbar picker scrim must expose SemanticRole::Region, got {a11y:?}"
+        );
+    }
 }

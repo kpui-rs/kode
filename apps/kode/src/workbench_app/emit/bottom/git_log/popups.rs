@@ -107,6 +107,7 @@ pub(super) fn emit_destructive_reset_dialog(
     let controls = &context.styles.shell.controls;
     let styles = &context.styles.shell.git_diff;
     writer.begin_container(node, controls.scrim);
+    crate::workbench_app::emit::overlays::mark_scrim_a11y(writer);
     if let Some(route) = routes.cancel_reset_hard {
         writer.on_click(route.bind(0));
     }
@@ -179,4 +180,162 @@ pub(super) fn emit_destructive_reset_dialog(
     );
     writer.end();
     writer.end();
+}
+
+#[cfg(test)]
+pub(super) mod scrim_a11y_tests {
+    use super::*;
+    use kpui::prelude::{
+        AppRuntime, AppSetup, Application, HeadlessHost, Px, SemanticRole, Size, ValueState,
+    };
+
+    pub(super) type EmitFn = fn(&mut SlotWriter, &RenderContext<'_>);
+
+    struct ScrimProbe {
+        inner: crate::workbench_app::WorkbenchApp,
+        styles: Option<crate::workbench_app::chrome::ThemeStyleSets>,
+        emit_fn: EmitFn,
+    }
+
+    impl Application for ScrimProbe {
+        type State = ValueState<crate::workbench_app::messages::WorkbenchState>;
+        type Message = crate::workbench_app::messages::WorkbenchMsg;
+        type Routes = crate::workbench_app::messages::WorkbenchRoutes;
+
+        fn initial_state(&self) -> Self::State {
+            <crate::workbench_app::WorkbenchApp as Application>::initial_state(&self.inner)
+        }
+        fn register(
+            &mut self,
+            setup: &mut AppSetup<'_, Self::State, Self::Message>,
+        ) -> Result<Self::Routes, kpui::kernel::RegisterError> {
+            self.styles = Some(crate::workbench_app::chrome::register_styles(
+                setup,
+                Px(crate::workbench_app::chrome::tokens::CODE_FONT),
+            )?);
+            <crate::workbench_app::WorkbenchApp as Application>::register(&mut self.inner, setup)
+        }
+        fn emit(
+            &self,
+            state: &Self::State,
+            routes: &Self::Routes,
+            _scope: kpui::types::ScopeId,
+            writer: &mut SlotWriter,
+        ) {
+            let Some(style_sets) = self.styles.as_ref() else {
+                return;
+            };
+            let styles =
+                style_sets.get_preset_with_ui_font(crate::theme::KodeThemeId::KodeDark, 13);
+            let tier = style_sets.editor_font_tier_preset(crate::theme::KodeThemeId::KodeDark, 14);
+            let view = crate::workbench_app::model::WorkbenchView::empty_adapter();
+            let ctx = RenderContext {
+                styles: &styles,
+                editor_font_tier: tier,
+                routes,
+                view: &view,
+                shell: &state.0.shell,
+                paths: state.0.paths.as_ref(),
+                viewport: Size::new(Px(1280.0), Px(820.0)),
+                drawer: crate::workbench_app::shell_state::DrawerMode::Split,
+                diff_toolbar: false,
+                left_visible: true,
+                right_visible: false,
+                has_commit_changes: false,
+                notice: None,
+                tab_spaces: 4,
+                editor_selection: None,
+                editor_bracket_pair: None,
+                editor_find_matches: &[],
+                editor_active_find: None,
+                terminal_selection: None,
+                recent_workspaces: &[],
+                workspace_root: "",
+                split_secondary: None,
+                lsp_bridge: None,
+                w10: None,
+                ime_composition: None,
+                diagnostics_fanout: None,
+                lsp_manager_snapshot: None,
+                formatter_snapshot: None,
+                plugin_snapshot: None,
+                missing_on_disk_views: &[],
+            };
+            (self.emit_fn)(writer, &ctx);
+        }
+        fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
+            <crate::workbench_app::WorkbenchApp as Application>::reducer()
+        }
+    }
+
+    pub(super) fn assert_scrim_is_region(scrim_key: NodeKey, label: &str, emit_fn: EmitFn) {
+        let dir = std::env::temp_dir().join(format!(
+            "kode-w44-gitlog-scrim-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let controller = std::rc::Rc::new(std::cell::RefCell::new(
+            crate::workbench_app::controller::KodeWorkbench::new(&dir)
+                .unwrap_or_else(|e| panic!("wb: {e}")),
+        ));
+        let inner = crate::workbench_app::WorkbenchApp::new(
+            controller,
+            &kode_core::WorkbenchSettings::new(),
+        );
+        let mut rt = AppRuntime::new(
+            ScrimProbe {
+                inner,
+                styles: None,
+                emit_fn,
+            },
+            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+        )
+        .unwrap_or_else(|e| panic!("rt: {e}"));
+        let root = rt.create_scope().unwrap_or_else(|e| panic!("scope: {e}"));
+        rt.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::Noop)
+            .unwrap_or_else(|e| panic!("noop: {e}"));
+        rt.rebuild_frame().unwrap_or_else(|e| panic!("frame: {e}"));
+        let kernel = rt.kernel();
+        let idx = kernel
+            .committed_scope_slots(root)
+            .unwrap_or(&[])
+            .iter()
+            .position(|slot| slot.key == scrim_key)
+            .unwrap_or_else(|| panic!("missing scrim slot for {label}"));
+        let a11y = kernel.committed_a11y(root, idx as u32);
+        assert_eq!(
+            a11y.map(|(role, _)| role),
+            Some(SemanticRole::Region),
+            "{label} scrim must expose SemanticRole::Region, got {a11y:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn destructive_reset_scrim_exposes_region_role_not_button() {
+        assert_scrim_is_region(
+            NodeKey::from_str("kode/git_log/reset_dialog_overlay"),
+            "reset",
+            |writer, ctx| {
+                let guard = DestructiveResetGuard {
+                    target_oid: "0123456789abcdef".to_owned(),
+                    short_oid: "0123456".to_owned(),
+                    repo_gen: 1,
+                    repo_root: std::path::PathBuf::from("."),
+                    affected_paths: vec!["main.rs".to_owned()],
+                    untracked_paths: Vec::new(),
+                    backup_note: "backup".to_owned(),
+                    confirmed: false,
+                };
+                emit_destructive_reset_dialog(
+                    writer,
+                    ctx,
+                    NodeKey::from_str("kode/git_log/reset_dialog_overlay"),
+                    &guard,
+                    GitLogW9Routes::default(),
+                );
+            },
+        );
+    }
 }

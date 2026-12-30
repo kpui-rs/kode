@@ -240,13 +240,8 @@ fn emit_pane(
         SplitAxisKind::Vertical => pane_height_px,
     };
     apply_fixed_extent(writer, axis, extent);
-    let bar_style = if pane.focused {
-        context.styles.shell.editor.tab_accent
-    } else {
-        context.styles.shell.editor.tab_accent_inactive
-    };
-    writer.begin_container(pane_key.child(1), bar_style);
-    writer.end();
+    // Active tab underline is rendered along the bottom edge by `emit_pane_tabbar` (matching
+    // single-pane tabs); omit the former full-width top-edge accent bar above the tabbar.
     emit_pane_tabbar(writer, context, pane, pane_width_px);
     emit_pane_surface(writer, context, pane, pane_width_px, pane_height_px, hl_styles, doc_name);
     if let Some((target_id, drop_axis, before)) = drop_preview

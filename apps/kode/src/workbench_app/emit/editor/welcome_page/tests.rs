@@ -101,7 +101,60 @@ fn responsive_metrics_cap_recent_rows_and_collapse_below_620() {
     assert_eq!(wide.visible_recent_rows(12), MAX_RECENT_SHOWN);
     assert!(!wide.recent_overflow(MAX_RECENT_SHOWN));
     assert!(wide.recent_overflow(MAX_RECENT_SHOWN + 1));
-    assert!((wide.content_w - 740.0).abs() < 0.01);
+    assert!((wide.content_w - 640.0).abs() < 0.01);
+}
+
+#[test]
+fn welcome_content_stays_inside_centered_settings_modal_in_dark_and_light() {
+    use crate::workbench_app::theme::UiTheme;
+
+    // With the left dock open (~309px) and right stripe (40px), Welcome centers inside the
+    // editor surface while the 954px Settings modal centers on the full viewport.
+    for (vp_w, vp_h, modal_w) in [(1280.0_f32, 800.0_f32, 954.0_f32), (1440.0, 900.0, 954.0)] {
+        let editor_left = 309.0;
+        let editor_w = vp_w - editor_left - 40.0;
+        let m = WelcomeMetrics::for_surface(editor_w, vp_h - 100.0, 4);
+        let welcome_left = editor_left + m.content_x;
+        let welcome_right = welcome_left + m.content_w;
+        let modal_left = (vp_w - modal_w) * 0.5;
+        let modal_right = modal_left + modal_w;
+        assert!(
+            welcome_left >= modal_left && welcome_right <= modal_right,
+            "Welcome [{welcome_left}..{welcome_right}] overflows modal [{modal_left}..{modal_right}] at {vp_w}x{vp_h}"
+        );
+    }
+
+    let remove_label = tr("common-recent-remove");
+    for theme in [UiTheme::Dark, UiTheme::Light] {
+        let mut session = welcome_session(&format!("modal-fit-{theme:?}"));
+        {
+            let mut controller = session
+                .controller
+                .try_borrow_mut()
+                .unwrap_or_else(|error| panic!("{error}"));
+            controller
+                .explorer_ops_mut()
+                .recent_mut()
+                .record_open("C:/workspace/alpha".to_owned(), 1)
+                .unwrap_or_else(|error| panic!("{error}"));
+        }
+        session
+            .dispatch_message(WorkbenchMsg::SetTheme(theme))
+            .unwrap_or_else(|error| panic!("{error}"));
+        assert!(
+            slot_index_with_a11y(
+                &session,
+                SemanticRole::Pane,
+                &tr("welcome-pane-a11y")
+            )
+            .is_some(),
+            "{theme:?}: Welcome pane missing"
+        );
+        assert!(
+            slot_index_with_a11y(&session, SemanticRole::Button, &remove_label).is_some(),
+            "{theme:?}: Remove action must remain accessible"
+        );
+    }
 }
 
 #[test]
