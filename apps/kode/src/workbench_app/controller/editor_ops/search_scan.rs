@@ -237,6 +237,94 @@ fn find_exact_in_chunk(chunk: &str, needle: &str) -> Vec<(usize, usize)> {
     out
 }
 
+/// Compiles a `kode_editor::find::CompiledMatcher` when regex expansion is active.
+pub(super) fn compile_replace_matcher(
+    query: &str,
+    options: FindOptions,
+) -> Result<Option<kode_editor::find::CompiledMatcher>, String> {
+    if !options.regex {
+        return Ok(None);
+    }
+    let find_opts = kode_editor::find::FindOptions {
+        case_sensitive: options.case_sensitive,
+        whole_word: options.whole_word,
+        use_regex: true,
+        preserve_case: options.preserve_case,
+        in_selection: false,
+        filter_lines: false,
+    };
+    kode_editor::find::CompiledMatcher::compile(query, find_opts).map(Some).map_err(|err| {
+        let msg = err.to_string();
+        tr_args("search-err-regex-invalid", &[("err", ArgValue::Str(&msg))])
+    })
+}
+
+/// Expands one match replacement with regex capture groups and optional `preserve_case`.
+///
+/// Reads only the match bytes plus up to 4 bytes of context on each side so anchors (`^`, `$`)
+/// and word boundaries (`\b`) evaluate accurately without materializing large buffers.
+pub(super) fn expand_match_replacement(
+    buffer: &TextBuffer,
+    matcher: Option<&kode_editor::find::CompiledMatcher>,
+    span: (u64, u64),
+    template: &str,
+    preserve_case: bool,
+) -> Result<String, String> {
+    if matcher.is_none() && !preserve_case {
+        return Ok(template.to_owned());
+    }
+    let doc_len = buffer.len();
+    let (start, end) = (span.0.min(doc_len), span.1.min(doc_len));
+    if start > end {
+        return Ok(template.to_owned());
+    }
+    if let Some(compiled) = matcher {
+        let win_start = floor_utf8_boundary(buffer, start.saturating_sub(4)).unwrap_or(start);
+        let raw_end = end.saturating_add(4).min(doc_len);
+        let win_end = (raw_end..=doc_len)
+            .find(|&pos| floor_utf8_boundary(buffer, pos) == Some(pos))
+            .unwrap_or(end);
+        let bytes = buffer
+            .read_range(ByteOffset(win_start), ByteOffset(win_end))
+            .map_err(|err| err.to_string())?;
+        let window = String::from_utf8(bytes).map_err(|err| err.to_string())?;
+        let local_span = kode_editor::find::MatchSpan::new(
+            start.saturating_sub(win_start),
+            end.saturating_sub(win_start),
+        );
+        compiled
+            .expand_for_match(&window, local_span, 0, template, preserve_case)
+            .map_err(|err| {
+                let msg = err.to_string();
+                tr_args("search-err-regex-invalid", &[("err", ArgValue::Str(&msg))])
+            })
+    } else {
+        let bytes = buffer
+            .read_range(ByteOffset(start), ByteOffset(end))
+            .map_err(|err| err.to_string())?;
+        let matched = String::from_utf8(bytes).map_err(|err| err.to_string())?;
+        Ok(kode_editor::find::preserve_case(template, &matched))
+    }
+}
+
+/// Shifts a selection scope's end offset by the net byte delta of non-overlapping edits inside it.
+pub(super) fn shift_selection_scope(
+    scope: Option<(u64, u64)>,
+    edits: &[kode_buffer::Edit],
+) -> Option<(u64, u64)> {
+    let (lo, hi) = scope?;
+    let mut delta: i128 = 0;
+    for edit in edits {
+        let s = edit.start().0;
+        let e = edit.end().0;
+        if s >= lo && e <= hi {
+            delta += edit.replacement().len() as i128 - (e.saturating_sub(s) as i128);
+        }
+    }
+    let next_hi = ((hi as i128) + delta).max(lo as i128) as u64;
+    Some((lo, next_hi))
+}
+
 /// Finds case-insensitive matches in `chunk`, preserving original UTF-8 byte offsets.
 fn find_folded_in_chunk(chunk: &str, folded_needle: &str) -> Vec<(usize, usize)> {
     let mut folded = String::with_capacity(chunk.len());
