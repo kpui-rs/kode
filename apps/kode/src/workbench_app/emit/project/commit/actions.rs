@@ -95,6 +95,11 @@ pub(crate) enum CommitE2Msg {
     ToggleCommitRepoCollapse(u64),
     SelectGitLogRepo(u64),
     InitWorkspaceRepo,
+    OpenSelectedSource,
+    RecallLastCommit,
+    CycleMessageHistory,
+    ToggleReformatChecks,
+    ToggleCommitOptions,
     Noop,
 }
 
@@ -169,6 +174,11 @@ impl CommitE2Msg {
             Self::ToggleCommitRepoCollapse(idx) => 65 | (idx << 8),
             Self::SelectGitLogRepo(idx) => 66 | (idx << 8),
             Self::InitWorkspaceRepo => 67,
+            Self::OpenSelectedSource => 68,
+            Self::RecallLastCommit => 69,
+            Self::CycleMessageHistory => 70,
+            Self::ToggleReformatChecks => 71,
+            Self::ToggleCommitOptions => 72,
             Self::Noop => 0,
         }
     }
@@ -245,6 +255,11 @@ impl CommitE2Msg {
             65 => Self::ToggleCommitRepoCollapse(arg),
             66 => Self::SelectGitLogRepo(arg),
             67 => Self::InitWorkspaceRepo,
+            68 => Self::OpenSelectedSource,
+            69 => Self::RecallLastCommit,
+            70 => Self::CycleMessageHistory,
+            71 => Self::ToggleReformatChecks,
+            72 => Self::ToggleCommitOptions,
             _ => Self::Noop,
         }
     }
@@ -376,9 +391,7 @@ fn reduce_dd14_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<(), S
             Ok(())
         }
         CommitE2Msg::CommitTreeSelect(path_id) => {
-            if let Some(path) = state.paths.try_borrow().ok().and_then(|p| p.get(path_id).map(str::to_owned)) {
-                state.shell.commit_drawers.tree_nav.select_path(&path);
-            }
+            if let Some(path) = state.paths.try_borrow().ok().and_then(|p| p.get(path_id).map(str::to_owned)) { state.shell.commit_drawers.tree_nav.select_path(&path); }
             Ok(())
         }
         CommitE2Msg::BranchRebase(ref_id) => crate::workbench_app::messages::git_log_lsp::dispatch_branch_rebase(state, ref_id),
@@ -393,19 +406,13 @@ fn reduce_w6_menu_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<()
     }
     match msg {
         CommitE2Msg::ToggleGroupMenu => {
-            state.shell.commit_drawers.active_menu = if state.shell.commit_drawers.active_menu == CommitMenuKind::GroupBy {
-                CommitMenuKind::None
-            } else {
-                CommitMenuKind::GroupBy
-            };
+            let open = state.shell.commit_drawers.active_menu == CommitMenuKind::GroupBy;
+            state.shell.commit_drawers.active_menu = if open { CommitMenuKind::None } else { CommitMenuKind::GroupBy };
             Ok(())
         }
         CommitE2Msg::ToggleMoreMenu => {
-            state.shell.commit_drawers.active_menu = if state.shell.commit_drawers.active_menu == CommitMenuKind::More {
-                CommitMenuKind::None
-            } else {
-                CommitMenuKind::More
-            };
+            let open = state.shell.commit_drawers.active_menu == CommitMenuKind::More;
+            state.shell.commit_drawers.active_menu = if open { CommitMenuKind::None } else { CommitMenuKind::More };
             Ok(())
         }
         CommitE2Msg::CloseMenu => { state.shell.commit_drawers.active_menu = CommitMenuKind::None; Ok(()) }
@@ -432,16 +439,8 @@ fn reduce_w6_menu_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<()
         CommitE2Msg::OpenSelectedDiff => open_selected_file_diff(state),
         CommitE2Msg::ToggleChangesRoot => { state.shell.commit_drawers.changes_root_collapsed = !state.shell.commit_drawers.changes_root_collapsed; Ok(()) }
         CommitE2Msg::ToggleUnversionedRoot => { state.shell.commit_drawers.unversioned_root_collapsed = !state.shell.commit_drawers.unversioned_root_collapsed; Ok(()) }
-        CommitE2Msg::ToggleStageChangesRoot => {
-            let res = toggle_stage_bucket(state, false);
-            let _ = crate::workbench_app::controller::git_multi_repo::sync_git_multi_ui(state);
-            res
-        }
-        CommitE2Msg::ToggleStageUnversionedRoot => {
-            let res = toggle_stage_bucket(state, true);
-            let _ = crate::workbench_app::controller::git_multi_repo::sync_git_multi_ui(state);
-            res
-        }
+        CommitE2Msg::ToggleStageChangesRoot => { let r = toggle_stage_bucket(state, false); let _ = crate::workbench_app::controller::git_multi_repo::sync_git_multi_ui(state); r }
+        CommitE2Msg::ToggleStageUnversionedRoot => { let r = toggle_stage_bucket(state, true); let _ = crate::workbench_app::controller::git_multi_repo::sync_git_multi_ui(state); r }
         other => reduce_merge_msg(state, other),
     }
 }
@@ -461,6 +460,7 @@ fn commit_group_for_raw(raw: u64) -> crate::workbench_app::shell_state::CommitGr
 }
 
 fn try_reduce_multi_repo_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Option<Result<(), String>> {
+    if let Some(res) = super::actions_ops_w21::try_reduce_w21_msg(state, msg) { return Some(res); }
     match msg {
         CommitE2Msg::SwitchGitRepo(idx) | CommitE2Msg::ToggleBranchRepoExpand(idx)
         | CommitE2Msg::ToggleCommitRepoCollapse(idx) | CommitE2Msg::SelectGitLogRepo(idx) => {

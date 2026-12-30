@@ -1,7 +1,8 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Dual-root (`Changes` / `Unversioned Files`) tri-state change tree for `Status`, `Directory`, and `Flat`.
+//! Hierarchical tri-state change tree with single-child directory compaction for `Directory`
+//! and `Flat` / `Status` modes.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +13,7 @@ use kode_git::{ChangeTreeEntry, StageCheckState};
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::actions::CommitE2Msg;
-use super::tree_rows::{RootBucketSpec, emit_file_row, emit_folder_row, emit_root_bucket_row};
+use super::tree_rows::{FolderRowSpec, RootBucketSpec, emit_file_row, emit_folder_row, emit_root_bucket_row};
 use super::widgets::BucketSummary;
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::tr;
@@ -42,14 +43,14 @@ pub(crate) fn commit_tree_row_count(
     build_tree_rows(entries, group, collapsed, RootCollapse::default()).len()
 }
 
-/// Collapse flags for the two top-level IDEA Commit buckets.
+/// Collapse flags for the top-level Commit buckets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RootCollapse {
     changes: bool,
     unversioned: bool,
 }
 
-/// Identifies the two independent IDEA Commit top-level root groups.
+/// Identifies the two independent Commit top-level root groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RootBucketKind {
     Changes,
@@ -58,11 +59,11 @@ pub(super) enum RootBucketKind {
 
 /// One flattened row emitted through the shared bounded `ListViewport`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum CommitTreeRow<'a> {
+pub(super) enum CommitTreeRow<'a> {
     RootBucket { kind: RootBucketKind, summary: BucketSummary, collapsed: bool, key: u64 },
     StatusHeader { title: &'static str, count: usize, key: u64 },
-    Folder { path: String, key: u64, collapsed: bool },
-    File { entry: &'a ChangeTreeEntry, display_name: &'a str, show_parent_hint: bool, key: u64 },
+    Folder { path: String, display_label: String, depth: u16, key: u64, collapsed: bool },
+    File { entry: &'a ChangeTreeEntry, display_name: &'a str, depth: u16, key: u64 },
 }
 
 /// Internal ancestor tree node keyed by directory segment path.
@@ -70,6 +71,126 @@ enum CommitTreeRow<'a> {
 struct DirNode<'a> {
     folders: BTreeMap<String, Self>,
     files: Vec<(&'a str, &'a ChangeTreeEntry)>,
+}
+
+/// Builds a compacted directory-tree row list for any slice of entries (reused by multi-repo tree).
+pub(super) fn build_compacted_dir_rows<'a>(
+    entries: &[&'a ChangeTreeEntry],
+    collapsed: &BTreeSet<String>,
+    folder_offset: u64,
+    file_offset: u64,
+    base_depth: u16,
+    rows: &mut Vec<CommitTreeRow<'a>>,
+) {
+    let mut root = DirNode::default();
+    for entry in entries {
+        let mut cursor = &mut root;
+        let path = entry.path();
+        let mut segments = path.split('/').peekable();
+        let mut file_name = path;
+        while let Some(segment) = segments.next() {
+            if segments.peek().is_none() {
+                file_name = segment;
+                break;
+            }
+            cursor = cursor.folders.entry(segment.to_owned()).or_default();
+        }
+        cursor.files.push((file_name, entry));
+    }
+
+    let mut next_folder_idx = 0_u64;
+    let mut next_file_idx = 0_u64;
+    flatten_compacted_dir_node(
+        &root,
+        "",
+        base_depth,
+        collapsed,
+        folder_offset,
+        file_offset,
+        &mut next_folder_idx,
+        &mut next_file_idx,
+        rows,
+    );
+}
+
+/// Collapses single-child intermediate folders (`src -> main -> java` => `src/main/java`).
+fn compact_chain<'a, 'b>(
+    segment: &str,
+    node: &'b DirNode<'a>,
+    prefix: &str,
+) -> (String, String, &'b DirNode<'a>) {
+    let mut label = segment.to_owned();
+    let mut full_path = if prefix.is_empty() {
+        segment.to_owned()
+    } else {
+        format!("{prefix}/{segment}")
+    };
+    let mut current = node;
+    while current.files.is_empty() && current.folders.len() == 1 {
+        let Some((child_seg, child_node)) = current.folders.iter().next() else {
+            break;
+        };
+        label.push('/');
+        label.push_str(child_seg);
+        full_path.push('/');
+        full_path.push_str(child_seg);
+        current = child_node;
+    }
+    (full_path, label, current)
+}
+
+#[allow(clippy::too_many_arguments, reason = "Recursive tree flattener state")]
+fn flatten_compacted_dir_node<'a>(
+    node: &DirNode<'a>,
+    prefix: &str,
+    depth: u16,
+    collapsed: &BTreeSet<String>,
+    folder_offset: u64,
+    file_offset: u64,
+    next_folder_idx: &mut u64,
+    next_file_idx: &mut u64,
+    rows: &mut Vec<CommitTreeRow<'a>>,
+) {
+    for (segment, child) in &node.folders {
+        let (path, display_label, target) = compact_chain(segment, child, prefix);
+        let is_collapsed = collapsed.contains(&path);
+        let key = FOLDER_KEY_BASE
+            .saturating_add(folder_offset)
+            .saturating_add(*next_folder_idx);
+        *next_folder_idx = next_folder_idx.saturating_add(1);
+        rows.push(CommitTreeRow::Folder {
+            path: path.clone(),
+            display_label,
+            depth,
+            key,
+            collapsed: is_collapsed,
+        });
+        if !is_collapsed {
+            flatten_compacted_dir_node(
+                target,
+                &path,
+                depth.saturating_add(1),
+                collapsed,
+                folder_offset,
+                file_offset,
+                next_folder_idx,
+                next_file_idx,
+                rows,
+            );
+        }
+    }
+    for (display_name, entry) in &node.files {
+        let key = FILE_KEY_BASE
+            .saturating_add(file_offset)
+            .saturating_add(*next_file_idx);
+        *next_file_idx = next_file_idx.saturating_add(1);
+        rows.push(CommitTreeRow::File {
+            entry,
+            display_name,
+            depth,
+            key,
+        });
+    }
 }
 
 /// Partitions entries into tracked `Changes` and untracked `Unversioned Files` slices.
@@ -86,7 +207,7 @@ fn partition_buckets(entries: &[ChangeTreeEntry]) -> (Vec<&ChangeTreeEntry>, Vec
     (changes, unversioned)
 }
 
-/// Builds the full visible row list split cleanly into `Changes (N)` and `Unversioned Files (N)`.
+/// Builds the full visible row list split cleanly into `Changes` and `Unversioned Files`.
 fn build_tree_rows<'a>(
     entries: &'a [ChangeTreeEntry],
     group: CommitGroup,
@@ -117,11 +238,12 @@ fn build_tree_rows<'a>(
         });
         if !roots.unversioned {
             match group {
-                CommitGroup::Directory => append_dir_rows(
+                CommitGroup::Directory => build_compacted_dir_rows(
                     &unversioned,
                     collapsed,
                     UNVERSIONED_FOLDER_OFFSET,
                     UNVERSIONED_FILE_OFFSET,
+                    1,
                     &mut rows,
                 ),
                 CommitGroup::Flat | CommitGroup::Status => {
@@ -144,11 +266,13 @@ fn append_bucket_rows<'a>(
     match group {
         CommitGroup::Flat => append_flat_rows(bucket, file_offset, rows),
         CommitGroup::Status => append_status_rows(bucket, file_offset, rows),
-        CommitGroup::Directory => append_dir_rows(bucket, collapsed, folder_offset, file_offset, rows),
+        CommitGroup::Directory => {
+            build_compacted_dir_rows(bucket, collapsed, folder_offset, file_offset, 1, rows);
+        }
     }
 }
 
-/// Emits the live dual-root tri-state change tree in bounded `O(viewport)` time.
+/// Emits the live hierarchical tri-state change tree in bounded `O(viewport)` time.
 pub(super) fn emit_tree(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     if emit_special_tree_states(writer, context, node) {
         return;
@@ -180,6 +304,7 @@ fn emit_single_repo_tree(writer: &mut SlotWriter, context: &RenderContext<'_>, n
         return;
     }
     let drawers = &context.shell.commit_drawers;
+    let no_file_selected = drawers.tree_nav.selected_path().is_none();
     let rows = build_tree_rows(
         entries,
         context.shell.commit_group,
@@ -203,56 +328,70 @@ fn emit_single_repo_tree(writer: &mut SlotWriter, context: &RenderContext<'_>, n
         .scrollbar_thumb(visible_rows as f32 * COMMIT_ROW_HEIGHT_PX)
         .is_some();
 
-    let e2 = &context.routes.commit_e2;
+    let mut first_root = true;
     for row in &rows[range] {
-        match row {
-            CommitTreeRow::RootBucket { kind, summary, collapsed, key } => {
-                let (label, toggle_collapse, toggle_stage) = match kind {
-                    RootBucketKind::Changes => (
-                        tr("git-commit-bucket-changes"),
-                        e2.bind(CommitE2Msg::ToggleChangesRoot.encode()),
-                        e2.bind(CommitE2Msg::ToggleStageChangesRoot.encode()),
-                    ),
-                    RootBucketKind::Unversioned => (
-                        tr("git-commit-bucket-unversioned"),
-                        e2.bind(CommitE2Msg::ToggleUnversionedRoot.encode()),
-                        e2.bind(CommitE2Msg::ToggleStageUnversionedRoot.encode()),
-                    ),
-                };
-                emit_root_bucket_row(
-                    writer,
-                    context,
-                    node.child(*key),
-                    RootBucketSpec {
-                        label: &label,
-                        summary: *summary,
-                        collapsed: *collapsed,
-                        toggle_collapse,
-                        toggle_stage,
-                    },
-                );
-            }
-            CommitTreeRow::StatusHeader { title, count, key } => {
-                let header = node.child(*key);
-                let label = format!("{} ({count})", tr(title));
-                writer.container(header, context.styles.shell.dock.tree_row, |writer| {
-                    writer.text_styled(header.child(1), context.styles.text.dim, &label);
-                });
-            }
-            CommitTreeRow::Folder { path, key, collapsed } => {
-                let summary = context.view.commit_folders.get(path).copied().unwrap_or_default();
-                emit_folder_row(writer, context, node.child(*key), path, summary, *collapsed);
-            }
-            CommitTreeRow::File { entry, display_name, show_parent_hint, key } => emit_file_row(
-                writer, context, node.child(*key), entry, display_name, *show_parent_hint,
-            ),
+        let selected = matches!(row, CommitTreeRow::RootBucket { .. }) && first_root && no_file_selected;
+        if matches!(row, CommitTreeRow::RootBucket { .. }) {
+            first_root = false;
         }
+        emit_single_tree_row(writer, context, node, row, selected);
     }
     if has_scroll {
         writer.begin_container(node.child(999), context.styles.shell.dock.scrollbar_track);
         writer.begin_container(node.child(1000), context.styles.shell.dock.scrollbar_thumb);
         writer.end();
         writer.end();
+    }
+}
+
+fn emit_single_tree_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    row: &CommitTreeRow<'_>,
+    selected: bool,
+) {
+    let e2 = &context.routes.commit_e2;
+    match row {
+        CommitTreeRow::RootBucket { kind, summary, collapsed, key } => {
+            let (label, toggle_collapse, toggle_stage) = match kind {
+                RootBucketKind::Changes => (
+                    tr("git-commit-bucket-changes"),
+                    e2.bind(CommitE2Msg::ToggleChangesRoot.encode()),
+                    e2.bind(CommitE2Msg::ToggleStageChangesRoot.encode()),
+                ),
+                RootBucketKind::Unversioned => (
+                    tr("git-commit-bucket-unversioned"),
+                    e2.bind(CommitE2Msg::ToggleUnversionedRoot.encode()),
+                    e2.bind(CommitE2Msg::ToggleStageUnversionedRoot.encode()),
+                ),
+            };
+            emit_root_bucket_row(
+                writer, context, node.child(*key),
+                RootBucketSpec { label: &label, summary: *summary, collapsed: *collapsed, selected, toggle_collapse, toggle_stage },
+            );
+        }
+        CommitTreeRow::StatusHeader { title, count, key } => {
+            let header = node.child(*key);
+            let label = format!("{} ({count})", tr(title));
+            writer.container(header, context.styles.shell.dock.tree_row, |writer| {
+                writer.text_styled(header.child(1), context.styles.text.dim, &label);
+            });
+        }
+        CommitTreeRow::Folder { path, display_label, depth, key, collapsed } => {
+            let raw = context.view.commit_folders.get(path).copied().unwrap_or_default();
+            emit_folder_row(
+                writer, context, node.child(*key),
+                FolderRowSpec {
+                    folder: path, display_label,
+                    summary: BucketSummary { total: raw.total(), state: raw.state() },
+                    collapsed: *collapsed, indent_px: f32::from(*depth) * 16.0,
+                },
+            );
+        }
+        CommitTreeRow::File { entry, display_name, depth, key } => {
+            emit_file_row(writer, context, node.child(*key), entry, display_name, f32::from(*depth) * 16.0);
+        }
     }
 }
 
@@ -265,7 +404,7 @@ fn append_flat_rows<'a>(
         rows.push(CommitTreeRow::File {
             entry,
             display_name: entry.path(),
-            show_parent_hint: true,
+            depth: 1,
             key: FILE_KEY_BASE
                 .saturating_add(file_offset)
                 .saturating_add(index as u64),
@@ -303,7 +442,7 @@ fn append_status_rows<'a>(
             rows.push(CommitTreeRow::File {
                 entry,
                 display_name: entry.path(),
-                show_parent_hint: true,
+                depth: 1,
                 key: FILE_KEY_BASE
                     .saturating_add(file_offset)
                     .saturating_add(file_index),
@@ -313,180 +452,6 @@ fn append_status_rows<'a>(
     }
 }
 
-fn append_dir_rows<'a>(
-    entries: &[&'a ChangeTreeEntry],
-    collapsed: &BTreeSet<String>,
-    folder_offset: u64,
-    file_offset: u64,
-    rows: &mut Vec<CommitTreeRow<'a>>,
-) {
-    let mut root = DirNode::default();
-    for entry in entries {
-        let mut cursor = &mut root;
-        let path = entry.path();
-        let mut segments = path.split('/').peekable();
-        let mut file_name = path;
-        while let Some(segment) = segments.next() {
-            if segments.peek().is_none() {
-                file_name = segment;
-                break;
-            }
-            cursor = cursor.folders.entry(segment.to_owned()).or_default();
-        }
-        cursor.files.push((file_name, entry));
-    }
-
-    let mut next_folder_idx = 0_u64;
-    let mut next_file_idx = 0_u64;
-    flatten_dir_node(
-        &root,
-        "",
-        collapsed,
-        folder_offset,
-        file_offset,
-        &mut next_folder_idx,
-        &mut next_file_idx,
-        rows,
-    );
-}
-
-#[allow(clippy::too_many_arguments, reason = "Recursive tree flattener state")]
-fn flatten_dir_node<'a>(
-    node: &DirNode<'a>,
-    prefix: &str,
-    collapsed: &BTreeSet<String>,
-    folder_offset: u64,
-    file_offset: u64,
-    next_folder_idx: &mut u64,
-    next_file_idx: &mut u64,
-    rows: &mut Vec<CommitTreeRow<'a>>,
-) {
-    for (segment, child) in &node.folders {
-        let path = if prefix.is_empty() {
-            segment.clone()
-        } else {
-            format!("{prefix}/{segment}")
-        };
-        let is_collapsed = collapsed.contains(&path);
-        let key = FOLDER_KEY_BASE
-            .saturating_add(folder_offset)
-            .saturating_add(*next_folder_idx);
-        *next_folder_idx = next_folder_idx.saturating_add(1);
-        rows.push(CommitTreeRow::Folder {
-            path: path.clone(),
-            key,
-            collapsed: is_collapsed,
-        });
-        if !is_collapsed {
-            flatten_dir_node(
-                child,
-                &path,
-                collapsed,
-                folder_offset,
-                file_offset,
-                next_folder_idx,
-                next_file_idx,
-                rows,
-            );
-        }
-    }
-    for (display_name, entry) in &node.files {
-        let key = FILE_KEY_BASE
-            .saturating_add(file_offset)
-            .saturating_add(*next_file_idx);
-        *next_file_idx = next_file_idx.saturating_add(1);
-        rows.push(CommitTreeRow::File {
-            entry,
-            display_name,
-            show_parent_hint: false,
-            key,
-        });
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use kode_git::{GitStatusEntry, build_change_entries};
-
-    fn untracked_entries(paths: &[&str]) -> Vec<ChangeTreeEntry> {
-        let status_entries: Vec<GitStatusEntry> = paths
-            .iter()
-            .map(|path| GitStatusEntry::Untracked(path.as_bytes().to_vec()))
-            .collect();
-        build_change_entries(&status_entries)
-    }
-
-    #[test]
-    fn collapse_all_keeps_top_level_ancestor_visible_and_expandable() {
-        let entries = untracked_entries(&["src/ui/a.rs"]);
-        let collapsed: BTreeSet<String> =
-            ["src", "src/ui"].into_iter().map(str::to_owned).collect();
-
-        let rows = build_tree_rows(&entries, CommitGroup::Directory, &collapsed, RootCollapse::default());
-        assert_eq!(rows.len(), 2);
-        assert!(matches!(
-            &rows[0],
-            CommitTreeRow::RootBucket { kind: RootBucketKind::Unversioned, .. }
-        ));
-        assert!(matches!(
-            &rows[1],
-            CommitTreeRow::Folder {
-                path,
-                collapsed: true,
-                key,
-            } if path == "src" && *key == FOLDER_KEY_BASE + UNVERSIONED_FOLDER_OFFSET
-        ));
-
-        let only_child_collapsed: BTreeSet<String> =
-            ["src/ui"].into_iter().map(str::to_owned).collect();
-        let expanded_root =
-            build_tree_rows(&entries, CommitGroup::Directory, &only_child_collapsed, RootCollapse::default());
-        assert_eq!(expanded_root.len(), 3);
-        assert!(matches!(
-            &expanded_root[1],
-            CommitTreeRow::Folder { path, collapsed: false, .. } if path == "src"
-        ));
-        assert!(matches!(
-            &expanded_root[2],
-            CommitTreeRow::Folder { path, collapsed: true, .. } if path == "src/ui"
-        ));
-    }
-
-    #[test]
-    fn large_directory_tree_assigns_disjoint_unique_keys() {
-        let paths: Vec<String> = (0..120)
-            .map(|idx| format!("dir_{idx:03}/file.rs"))
-            .collect();
-        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
-        let entries = untracked_entries(&refs);
-        let rows = build_tree_rows(&entries, CommitGroup::Directory, &BTreeSet::new(), RootCollapse::default());
-        assert_eq!(rows.len(), 241);
-
-        let mut seen = BTreeSet::new();
-        for row in rows {
-            let key = match row {
-                CommitTreeRow::RootBucket { key, .. } => key,
-                CommitTreeRow::Folder { key, .. } => key,
-                CommitTreeRow::File { key, .. } => key,
-                CommitTreeRow::StatusHeader { key, .. } => key,
-            };
-            assert!(seen.insert(key), "duplicate node key detected: {key:#x}");
-        }
-    }
-
-    #[test]
-    fn commit_tree_viewport_bounds_over_512_changed_files() {
-        let paths: Vec<String> = (0..600).map(|idx| format!("file_{idx:04}.rs")).collect();
-        let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
-        let entries = untracked_entries(&refs);
-        let rows = build_tree_rows(&entries, CommitGroup::Flat, &BTreeSet::new(), RootCollapse::default());
-        assert_eq!(rows.len(), 601);
-
-        let vp = ListViewport::new(595, 24, 2, rows.len());
-        assert_eq!(vp.first_visible, 577);
-        let range = vp.visible_range();
-        assert_eq!(range.len(), 24);
-        assert!(vp.scrollbar_thumb(24.0 * COMMIT_ROW_HEIGHT_PX).is_some());
-    }
-}
+#[path = "tree_tests.rs"]
+mod tests;

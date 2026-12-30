@@ -15,7 +15,7 @@ git-branch-group-local = Local
 git-branch-group-remote = Remote
 git-branch-empty = No branches found
 git-branch-create-checkout = Checkout after creation
-git-commit-placeholder = Commit message...
+git-commit-placeholder = Commit Message
 git-commit-amend = Amend
 git-commit-button = Commit ({ $count })
 git-commit-no-changes = No changes
@@ -522,3 +522,16 @@ git-branch-actions-for-a11y = Actions for { $branch }
 git-branch-rebase-onto = Rebase onto { $branch }
 git-branch-fav-add = Add to Favorites
 git-branch-fav-remove = Remove from Favorites
+
+# Wave 21 Commit
+git-commit-files-count = { $count ->
+    [one] { $count } file
+   *[other] { $count } files
+}
+git-commit-submit-label = Commit
+git-commit-submit-and-push-label = Commit and Push...
+git-commit-options-a11y = Commit Options
+git-commit-history-a11y = Commit Message History
+git-commit-checks-a11y = Pre-Commit Checks
+git-commit-jump-to-source-a11y = Jump to Source
+git-commit-last-commit-link = Last commit

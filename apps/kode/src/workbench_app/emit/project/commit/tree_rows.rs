@@ -1,206 +1,274 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Clean IDEA-style row emitters for Commit root buckets, folders, and changed files.
+//! Clean 1:1 row emitters for Commit root buckets, multi-repo headers, compacted folders,
+//! and changed file rows (zero right-aligned M/D/U badges).
 
-use kode_git::{ChangeTreeEntry, FolderStateSummary, StageCheckState};
+use kode_git::{ChangeTreeEntry, StageCheckState};
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
+use kpui::types::{Color, VectorCommand};
 
 use super::actions::CommitE2Msg;
-use super::widgets::{
-    BucketSummary, FIXED_ICON_PX, emit_checkbox, emit_fixed_icon, split_parent_and_name,
+use super::repo_palette::{
+    COMMIT_FOCUS_BLUE, COMMIT_SELECTED_UNFOCUSED_BLUE, branch_pill_bg,
+    effective_commit_panel_width, emit_indent_spacer, emit_repo_color_square,
+    estimate_label_width, files_count_label, format_compacted_dir_display, rounded_rect_poly,
 };
+use super::widgets::{BucketSummary, FIXED_ICON_PX, apply_fixed_size, emit_checkbox, emit_fixed_icon};
 use crate::icons::KodeIcon;
 use crate::icons::file_icons::EntryKind;
 use crate::workbench_app::controller::git_multi_repo::entry_file_status;
-use crate::workbench_app::emit::common::{RenderContext, git_style, spacer};
+use crate::workbench_app::emit::common::{RenderContext, git_style};
 use crate::workbench_app::i18n::tr;
+use crate::workbench_app::shell_state::ActiveInput;
 
-/// Presentation and action inputs for one top-level Commit bucket row.
+/// Row height shared across all Commit tree levels (`24px`).
+pub(super) const COMMIT_ROW_H_PX: f32 = 24.0;
+
+/// Presentation and action inputs for one top-level Commit bucket row (`Changes` / `Unversioned Files`).
 pub(super) struct RootBucketSpec<'a> {
     pub(super) label: &'a str,
     pub(super) summary: BucketSummary,
     pub(super) collapsed: bool,
+    pub(super) selected: bool,
     pub(super) toggle_collapse: BoundAction,
     pub(super) toggle_stage: BoundAction,
 }
 
-/// Emits a top-level collapsible root group (`Changes (N)` or `Unversioned Files (N)`).
+/// Begins a `24px` tree row container, painting a full-width blue inset highlight when `selected`.
+fn begin_selectable_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row: NodeKey,
+    selected: bool,
+) -> bool {
+    if !selected {
+        writer.begin_container(row, context.styles.shell.dock.tree_row);
+        return false;
+    }
+    let panel_w = effective_commit_panel_width(context);
+    let pill_w = (panel_w - 8.0).max(80.0);
+    let focused = context.shell.active_input != ActiveInput::Commit;
+    let fill = if focused {
+        COMMIT_FOCUS_BLUE
+    } else {
+        COMMIT_SELECTED_UNFOCUSED_BLUE
+    };
+    writer.begin_container(row, context.styles.shell.frame.fit_row);
+    apply_fixed_size(writer, panel_w, COMMIT_ROW_H_PX);
+    emit_indent_spacer(writer, context, row.child(90), 4.0);
+    writer.begin_container(row.child(91), context.styles.shell.controls.popup_scrim);
+    apply_fixed_size(writer, pill_w, COMMIT_ROW_H_PX);
+    writer.canvas(
+        row.child(92),
+        context.styles.shell.frame.topbar_group,
+        vec![VectorCommand::FillPolygon {
+            points: rounded_rect_poly(0.0, 1.0, pill_w, COMMIT_ROW_H_PX - 2.0, 4.0, false),
+            color: fill,
+        }],
+    );
+    apply_fixed_size(writer, pill_w, COMMIT_ROW_H_PX);
+    writer.begin_container(row.child(93), context.styles.shell.dock.tree_row);
+    apply_fixed_size(writer, pill_w, COMMIT_ROW_H_PX);
+    true
+}
+
+fn end_selectable_row(writer: &mut SlotWriter, wrapped: bool) {
+    writer.end();
+    if wrapped {
+        writer.end();
+        writer.end();
+    }
+}
+
+/// Emits a top-level collapsible root group (`Changes` + muted `N files`).
 pub(super) fn emit_root_bucket_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     row: NodeKey,
     spec: RootBucketSpec<'_>,
 ) {
-    let chevron = if spec.collapsed {
-        KodeIcon::ChevronRight
-    } else {
-        KodeIcon::ChevronDown
-    };
-    let title = format!("{} ({})", spec.label, spec.summary.total);
+    let chevron = if spec.collapsed { KodeIcon::ChevronRight } else { KodeIcon::ChevronDown };
+    let count_text = files_count_label(spec.summary.total);
     let stage_lbl = tr("git-tree-stage-toggle");
-    let stage_action =
-        (spec.summary.state != StageCheckState::Conflict).then_some(spec.toggle_stage);
-    writer.container(row, context.styles.shell.dock.tree_row, |writer| {
-        writer.begin_container(row.child(1), context.styles.shell.frame.topbar_group);
-        writer.on_click(spec.toggle_collapse);
-        writer.a11y(SemanticRole::Button, &title);
-        emit_fixed_icon(
-            writer,
-            context,
-            row.child(2),
-            chevron.source(),
-            context.styles.text.muted,
-            FIXED_ICON_PX,
-        );
-        writer.end();
+    let stage_action = (spec.summary.state != StageCheckState::Conflict).then_some(spec.toggle_stage);
+    let text_style = if spec.selected { context.styles.text.white } else { context.styles.text.body };
+    let count_style = if spec.selected { context.styles.text.white } else { context.styles.text.dim };
+    let icon_style = if spec.selected { context.styles.text.white } else { context.styles.text.muted };
 
-        emit_checkbox(
-            writer,
-            context,
-            row.child(3),
-            spec.summary.state,
-            stage_action,
-            &stage_lbl,
-        );
-
-        writer.begin_container(row.child(4), context.styles.shell.frame.topbar_group);
-        writer.on_click(spec.toggle_collapse);
-        writer.text_styled(row.child(5), context.styles.text.body, &title);
-        writer.end();
-    });
+    let wrapped = begin_selectable_row(writer, context, row, spec.selected);
+    writer.begin_container(row.child(1), context.styles.shell.frame.topbar_group);
+    writer.on_click(spec.toggle_collapse);
+    writer.a11y(SemanticRole::Button, &format!("{} {}", spec.label, count_text));
+    emit_fixed_icon(writer, context, row.child(2), chevron.source(), icon_style, FIXED_ICON_PX);
+    writer.end();
+    emit_checkbox(writer, context, row.child(3), spec.summary.state, stage_action, &stage_lbl);
+    writer.begin_container(row.child(4), context.styles.shell.frame.topbar_group);
+    writer.on_click(spec.toggle_collapse);
+    writer.text_styled(row.child(5), text_style, spec.label);
+    emit_indent_spacer(writer, context, row.child(6), 6.0);
+    writer.text_styled(row.child(7), count_style, &count_text);
+    writer.end();
+    end_selectable_row(writer, wrapped);
 }
 
-/// Emits one nested directory row with chevron, vector tri-state checkbox, and folder icon.
+/// Presentation and action inputs for one multi-repository Commit tree row (`indent: 16px`).
+pub(super) struct RepoRowSpec<'a> {
+    pub(super) repo_name: &'a str,
+    pub(super) branch: &'a str,
+    pub(super) summary: BucketSummary,
+    pub(super) collapsed: bool,
+    pub(super) indent_px: f32,
+    pub(super) toggle_collapse: BoundAction,
+    pub(super) toggle_stage: BoundAction,
+}
+
+/// Emits one multi-repo group row: `v [checkbox] [12x12 color square] <repo>  N files  [branch]`.
+pub(super) fn emit_repo_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row: NodeKey,
+    spec: RepoRowSpec<'_>,
+) {
+    let chevron = if spec.collapsed { KodeIcon::ChevronRight } else { KodeIcon::ChevronDown };
+    let count_text = files_count_label(spec.summary.total);
+    let stage_lbl = tr("git-tree-stage-toggle");
+    let stage_action = (spec.summary.state != StageCheckState::Conflict).then_some(spec.toggle_stage);
+
+    writer.begin_container(row, context.styles.shell.dock.tree_row);
+    emit_indent_spacer(writer, context, row.child(1), spec.indent_px);
+    writer.begin_container(row.child(2), context.styles.shell.frame.topbar_group);
+    writer.on_click(spec.toggle_collapse);
+    writer.a11y(SemanticRole::Button, &format!("{} {}", spec.repo_name, count_text));
+    emit_fixed_icon(writer, context, row.child(3), chevron.source(), context.styles.text.muted, FIXED_ICON_PX);
+    writer.end();
+    emit_checkbox(writer, context, row.child(4), spec.summary.state, stage_action, &stage_lbl);
+    emit_repo_color_square(writer, context, row.child(5), spec.repo_name);
+    emit_indent_spacer(writer, context, row.child(6), 4.0);
+    writer.begin_container(row.child(7), context.styles.shell.frame.topbar_group);
+    writer.on_click(spec.toggle_collapse);
+    writer.text_styled(row.child(8), context.styles.text.body, spec.repo_name);
+    emit_indent_spacer(writer, context, row.child(9), 6.0);
+    writer.text_styled(row.child(10), context.styles.text.dim, &count_text);
+    writer.end();
+    if !spec.branch.is_empty() {
+        emit_indent_spacer(writer, context, row.child(11), 6.0);
+        emit_branch_pill(writer, context, row.child(12), spec.branch);
+    }
+    writer.end();
+}
+
+/// Emits a subtle rounded grey branch pill (`bg: #393B40`, `px: 5`, `py: 1`, `radius: 3`).
+fn emit_branch_pill(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    branch: &str,
+) {
+    let pill_w = (estimate_label_width(branch, 11.0) + 10.0).clamp(24.0, 108.0);
+    let pill_h = 16.0_f32;
+    let bg = branch_pill_bg(context);
+    writer.begin_container(node, context.styles.shell.controls.popup_scrim);
+    apply_fixed_size(writer, pill_w, pill_h);
+    writer.canvas(
+        node.child(1),
+        context.styles.shell.frame.topbar_group,
+        vec![VectorCommand::FillPolygon {
+            points: rounded_rect_poly(0.0, 0.0, pill_w, pill_h, 3.0, false),
+            color: bg,
+        }],
+    );
+    apply_fixed_size(writer, pill_w, pill_h);
+    writer.begin_container(node.child(2), context.styles.shell.frame.fit_row);
+    apply_fixed_size(writer, pill_w, pill_h);
+    emit_indent_spacer(writer, context, node.child(3), 5.0);
+    writer.text_styled(node.child(4), context.styles.text.muted, branch);
+    writer.end();
+    writer.end();
+}
+
+/// Presentation and action inputs for one compacted directory row.
+pub(super) struct FolderRowSpec<'a> {
+    pub(super) folder: &'a str,
+    pub(super) display_label: &'a str,
+    pub(super) summary: BucketSummary,
+    pub(super) collapsed: bool,
+    pub(super) indent_px: f32,
+}
+
+/// Emits one compacted directory row: chevron, checkbox, folder icon, path, muted `N files`.
 pub(super) fn emit_folder_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     row: NodeKey,
-    folder: &str,
-    summary: FolderStateSummary,
-    collapsed: bool,
+    spec: FolderRowSpec<'_>,
 ) {
-    let folder_id = context.intern(folder);
-    let chevron = if collapsed {
-        KodeIcon::ChevronRight
-    } else {
-        KodeIcon::ChevronDown
-    };
-    let state = summary.state();
-    let (_, short_name) = split_parent_and_name(folder);
-    let title = format!("{short_name} ({})", summary.total());
+    let folder_id = context.intern(spec.folder);
+    let chevron = if spec.collapsed { KodeIcon::ChevronRight } else { KodeIcon::ChevronDown };
+    let state = spec.summary.state;
+    let count_text = files_count_label(spec.summary.total);
+    let pretty_dir = format_compacted_dir_display(spec.display_label);
     let stage_lbl = tr("git-tree-stage-toggle");
-    let stage_action = (state != StageCheckState::Conflict)
-        .then(|| context.routes.toggle_stage_folder.bind(folder_id));
+    let stage_action =
+        (state != StageCheckState::Conflict).then(|| context.routes.toggle_stage_folder.bind(folder_id));
     let (folder_src, folder_style) = crate::icons::theme::resolve_entry_icon(
         context.shell.settings.v5.icon_theme.as_str(),
         context.styles,
-        short_name,
-        if collapsed {
-            EntryKind::FolderCollapsed
-        } else {
-            EntryKind::FolderExpanded
-        },
+        spec.folder.rsplit('/').next().unwrap_or(spec.folder),
+        if spec.collapsed { EntryKind::FolderCollapsed } else { EntryKind::FolderExpanded },
     );
-    writer.container(row, context.styles.shell.dock.tree_row, |writer| {
-        writer.begin_container(row.child(1), context.styles.shell.frame.topbar_group);
-        writer.on_click(context.routes.toggle_commit_folder.bind(folder_id));
-        emit_fixed_icon(
-            writer,
-            context,
-            row.child(2),
-            chevron.source(),
-            context.styles.text.muted,
-            FIXED_ICON_PX,
-        );
-        writer.end();
-
-        emit_checkbox(
-            writer,
-            context,
-            row.child(3),
-            state,
-            stage_action,
-            &stage_lbl,
-        );
-
-        emit_fixed_icon(
-            writer,
-            context,
-            row.child(4),
-            folder_src,
-            folder_style,
-            FIXED_ICON_PX,
-        );
-        writer.text_styled(row.child(5), context.styles.text.dim, &title);
-    });
+    writer.begin_container(row, context.styles.shell.dock.tree_row);
+    emit_indent_spacer(writer, context, row.child(6), spec.indent_px);
+    writer.begin_container(row.child(1), context.styles.shell.frame.topbar_group);
+    writer.on_click(context.routes.toggle_commit_folder.bind(folder_id));
+    emit_fixed_icon(writer, context, row.child(2), chevron.source(), context.styles.text.muted, FIXED_ICON_PX);
+    writer.end();
+    emit_checkbox(writer, context, row.child(3), state, stage_action, &stage_lbl);
+    emit_fixed_icon(writer, context, row.child(4), folder_src, folder_style, FIXED_ICON_PX);
+    writer.text_styled(row.child(5), context.styles.text.body, &pretty_dir);
+    emit_indent_spacer(writer, context, row.child(7), 6.0);
+    writer.text_styled(row.child(8), context.styles.text.dim, &count_text);
+    writer.end();
 }
 
-/// Emits one clean IDEA file row: vector checkbox, `16x16` file icon, colored filename,
-/// muted parent directory path (when requested), and right-aligned Git status badge.
+/// Emits one clean 1:1 file row: `[checkbox] [16x16 file icon] <colored filename>`.
 ///
-/// Permanent per-row `File`/`Plus`/`Trash` buttons are intentionally removed; Open File,
-/// Stage, Add to `.gitignore`, and Rollback live on double-click / `F4` / `Space` / `Delete`
-/// and the right-click context menu.
+/// Right-aligned `M`/`D`/`U` letter badges are intentionally omitted to match the reference panel.
 pub(super) fn emit_file_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     row: NodeKey,
     entry: &ChangeTreeEntry,
     display_name: &str,
-    show_parent_hint: bool,
+    indent_px: f32,
 ) {
     let path_id = context.intern(entry.path());
     let state = entry.stage_state();
     let status = entry_file_status(entry);
-    let status_fg = git_style(context, status);
-    let stage_lbl = tr("git-tree-stage-toggle");
     let selected = context.shell.commit_drawers.tree_nav.selected_path() == Some(entry.path());
-    let row_style = if selected {
-        context.styles.shell.dock.tree_row_selected
-    } else {
-        context.styles.shell.dock.tree_row
-    };
-    let (parent_dir, file_name) = if show_parent_hint {
-        split_parent_and_name(entry.path())
-    } else {
-        ("", display_name)
-    };
+    let status_fg = if selected { context.styles.text.white } else { git_style(context, status) };
+    let stage_lbl = tr("git-tree-stage-toggle");
     let (file_icon_src, file_icon_style) = crate::icons::theme::resolve_entry_icon(
         context.shell.settings.v5.icon_theme.as_str(),
         context.styles,
-        file_name,
+        display_name,
         EntryKind::File,
     );
     let e2 = &context.routes.commit_e2;
-    writer.begin_container(row, row_style);
-    // Primary click selects the file and opens Diff; double-click opens editable source.
+    let wrapped = begin_selectable_row(writer, context, row, selected);
     writer.on_click(e2.bind(CommitE2Msg::OpenDiff(path_id).encode()));
     writer.on_double_click(context.routes.open_file.bind(path_id));
     writer.on_secondary_click(e2.bind(CommitE2Msg::OpenRowContextMenu(path_id).encode()));
     writer.a11y(SemanticRole::TreeItem, entry.path());
 
-    emit_checkbox(
-        writer,
-        context,
-        row.child(1),
-        state,
-        Some(context.routes.toggle_stage_file.bind(path_id)),
-        &stage_lbl,
-    );
-    emit_fixed_icon(
-        writer,
-        context,
-        row.child(2),
-        file_icon_src,
-        file_icon_style,
-        FIXED_ICON_PX,
-    );
-    writer.text_styled(row.child(3), status_fg, file_name);
-    if !parent_dir.is_empty() {
-        writer.text_styled(row.child(4), context.styles.text.dim, parent_dir);
-    }
-    spacer(writer, context, row.child(5));
-    writer.text_static(row.child(6), status_fg, entry.badge());
-    writer.end();
+    emit_indent_spacer(writer, context, row.child(4), indent_px);
+    emit_checkbox(writer, context, row.child(1), state, Some(context.routes.toggle_stage_file.bind(path_id)), &stage_lbl);
+    emit_fixed_icon(writer, context, row.child(2), file_icon_src, file_icon_style, FIXED_ICON_PX);
+    writer.text_styled(row.child(3), status_fg, display_name);
+    end_selectable_row(writer, wrapped);
+}
+
+#[allow(dead_code, reason = "Retained Color import check for visual constants.")]
+fn _keep_color_ref() -> Color {
+    Color::TRANSPARENT
 }

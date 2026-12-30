@@ -1,13 +1,15 @@
 // @author kongweiguang
 
-//! Live IDEA-style Git Commit panel with clean toolbar, dual-root tri-state tree, and composer.
+//! Live 1:1 Git Commit panel with compact 28px toolbar, hierarchical multi-repo tree, and tall composer.
 
 pub(crate) mod actions;
 pub(crate) mod actions_ops;
+mod actions_ops_w21;
 pub(crate) mod composer;
 pub(crate) mod drawers;
 pub(crate) mod menus;
 mod multi_repo_tree;
+pub(crate) mod repo_palette;
 pub(crate) mod stash_history;
 pub(crate) mod tree;
 mod tree_rows;
@@ -26,12 +28,13 @@ mod tests_w9_interactive;
 
 use self::actions::CommitE2Msg;
 use self::menus::CommitMenuKind;
-use self::widgets::{emit_group_by_button, emit_rollback_button};
+use self::repo_palette::{emit_hairline_divider, emit_toolbar_v_divider, shelve_icon_commands};
+use self::widgets::{FIXED_ICON_PX, apply_fixed_size, emit_rollback_button};
 
-use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter};
 
 use super::super::common::{
-    RenderContext, command_action, icon_button_a11y, key, spacer, text_button,
+    RenderContext, command_action, icon_button_a11y, key, text_button,
 };
 use crate::icons::KodeIcon;
 use crate::workbench_app::i18n::{tr, tr_args};
@@ -39,11 +42,12 @@ use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::CommitActionPrompt;
 use kode_core::i18n::ArgValue;
 
-/// Emits the IDEA Commit toolbar, menus, dual-root change tree, drawers, and commit composer.
+/// Emits the 1:1 Commit toolbar, hierarchical changes tree, discard banner, and tall composer.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/commit");
     writer.container(node, context.styles.shell.dock.body, |writer| {
         emit_toolbar(writer, context, node.child(1));
+        emit_hairline_divider(writer, context, node.child(2));
         menus::emit_toolbar_menu(writer, context, node.child(3));
         emit_banners(writer, context, node.child(5));
         writer.container(node.child(10), context.styles.shell.dock.body, |writer| {
@@ -51,7 +55,8 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         });
         menus::emit_context_menu(writer, context, node.child(12));
         emit_prompt(writer, context, node.child(15));
-        drawers::emit_drawers(writer, context, node.child(18));
+        drawers::emit_discard_confirm_if_pending(writer, context, node.child(18));
+        emit_hairline_divider(writer, context, node.child(19));
         let staged_count = staged_commit_count(&context.view.commit_entries);
         composer::emit_composer(writer, context, node.child(20), staged_count);
     });
@@ -68,32 +73,49 @@ pub(crate) fn staged_commit_count(entries: &[kode_git::ChangeTreeEntry]) -> usiz
         .count()
 }
 
-/// Emits the compact 7-control IDEA Commit toolbar:
-/// `[Refresh] [Rollback] [Show Diff] [Group By v] [Expand All] [Collapse All] [⋮]`.
-///
-/// Pull, Push, and Fetch stay in the Branch popup / Git menu (and in `[⋮]` overflow alongside
-/// Stash and Inline Blame) so the 268px sidebar stays focused and uncluttered.
+/// Emits the compact 28px Commit toolbar matching the 1:1 reference layout:
+/// `[Refresh] [Rollback] [Jump to Source] [Shelve] [Show Diff] | [Group By] [Expand All] [Collapse All]`.
 fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let e2 = &context.routes.commit_e2;
-    let active_menu = &context.shell.commit_drawers.active_menu;
-    let more_open = *active_menu == CommitMenuKind::More;
-    let group_open = *active_menu == CommitMenuKind::GroupBy;
-    let has_rollback = !context.view.commit_entries.is_empty();
+    let group_open = context.shell.commit_drawers.active_menu == CommitMenuKind::GroupBy;
+    let has_changes = !context.view.commit_entries.is_empty();
     let btn_style = context.styles.shell.controls.icon_button;
     let muted = context.styles.text.muted;
-    writer.container(node, context.styles.shell.dock.commit_bar, |writer| {
-        writer.container(node.child(1), context.styles.shell.frame.topbar_group, |writer| {
-            icon_button_a11y(writer, node.child(2), btn_style, KodeIcon::Refresh, muted, command_action(context, Command::CommitRefresh), (SemanticRole::Button, &tr("git-commit-refresh")));
-            emit_rollback_button(writer, context, node.child(3), has_rollback, e2.bind(CommitE2Msg::RollbackSelected.encode()), &tr("git-tree-discard"));
-            icon_button_a11y(writer, node.child(4), btn_style, KodeIcon::DiffSideBySide, muted, e2.bind(CommitE2Msg::OpenSelectedDiff.encode()), (SemanticRole::Button, &tr("git-diff-title")));
-            emit_group_by_button(writer, context, node.child(5), context.shell.commit_group, group_open, e2.bind(CommitE2Msg::ToggleGroupMenu.encode()), &tr("git-commit-group-by-status"));
-            icon_button_a11y(writer, node.child(6), btn_style, KodeIcon::ExpandAll, muted, command_action(context, Command::CommitExpandAll), (SemanticRole::Button, &tr("git-commit-expand-all")));
-            icon_button_a11y(writer, node.child(7), btn_style, KodeIcon::CollapseAll, muted, command_action(context, Command::CommitCollapseAll), (SemanticRole::Button, &tr("git-commit-collapse-all")));
-        });
-        spacer(writer, context, node.child(8));
-        let more_fg = if more_open { context.styles.text.accent } else { muted };
-        icon_button_a11y(writer, node.child(9), btn_style, KodeIcon::MoreVertical, more_fg, e2.bind(CommitE2Msg::ToggleMoreMenu.encode()), (SemanticRole::ToggleButton, &tr("git-log-rail-options")));
+    let group_fg = if group_open { context.styles.text.accent } else { muted };
+    let colors = context.shell.theme.colors();
+    writer.begin_container(node, context.styles.shell.dock.commit_bar);
+    if let Ok(ov) = LayoutOverride::new_checked(0.0, 28.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_H) {
+        writer.set_layout_override(ov);
+    }
+    writer.container(node.child(1), context.styles.shell.frame.topbar_group, |writer| {
+        icon_button_a11y(writer, node.child(2), btn_style, KodeIcon::Refresh, muted, command_action(context, Command::CommitRefresh), (SemanticRole::Button, &tr("git-commit-refresh")));
+        emit_rollback_button(writer, context, node.child(3), has_changes, e2.bind(CommitE2Msg::RollbackSelected.encode()), &tr("git-tree-discard"));
+        icon_button_a11y(writer, node.child(4), btn_style, KodeIcon::GoToDef, muted, e2.bind(CommitE2Msg::OpenSelectedSource.encode()), (SemanticRole::Button, &tr("git-commit-jump-to-source-a11y")));
+        emit_shelve_button(writer, context, node.child(5), colors.text_muted, e2.bind(CommitE2Msg::StashSave.encode()), &tr("git-stash-save"));
+        icon_button_a11y(writer, node.child(6), btn_style, KodeIcon::Preview, muted, e2.bind(CommitE2Msg::OpenSelectedDiff.encode()), (SemanticRole::Button, &tr("git-diff-title")));
+        emit_toolbar_v_divider(writer, context, node.child(7));
+        icon_button_a11y(writer, node.child(8), btn_style, KodeIcon::Locate, group_fg, e2.bind(CommitE2Msg::ToggleGroupMenu.encode()), (SemanticRole::ToggleButton, &tr("git-commit-group-by-status")));
+        icon_button_a11y(writer, node.child(9), btn_style, KodeIcon::ExpandAll, muted, command_action(context, Command::CommitExpandAll), (SemanticRole::Button, &tr("git-commit-expand-all")));
+        icon_button_a11y(writer, node.child(10), btn_style, KodeIcon::CollapseAll, muted, command_action(context, Command::CommitCollapseAll), (SemanticRole::Button, &tr("git-commit-collapse-all")));
     });
+    writer.end();
+}
+
+/// Emits the Shelve/Stash tray-down icon button matching the reference Commit toolbar.
+fn emit_shelve_button(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    color: kpui::types::Color,
+    action: kpui::prelude::BoundAction,
+    a11y_label: &str,
+) {
+    writer.begin_container(node, context.styles.shell.controls.icon_button);
+    writer.on_click(action);
+    writer.a11y(SemanticRole::Button, a11y_label);
+    writer.canvas(node.child(1), context.styles.shell.frame.topbar_group, shelve_icon_commands(color));
+    apply_fixed_size(writer, FIXED_ICON_PX, FIXED_ICON_PX);
+    writer.end();
 }
 
 /// Emits active push-retry, hook-modified warning, or diverged-update guidance banners.
