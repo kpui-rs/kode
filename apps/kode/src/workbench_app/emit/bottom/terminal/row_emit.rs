@@ -49,6 +49,8 @@ pub(super) fn emit_terminal_row(
     let overlays = RowOverlays {
         find_matches: row.find_matches,
         link_ranges: &link_ranges,
+        find_active_bg: Some(context.styles.editor_highlights.find_active_bg),
+        find_match_bg: Some(context.styles.editor_highlights.find_all_bg),
     };
     writer.container(node, context.styles.shell.editor.row, |writer| {
         if let Some(block) = row.block {

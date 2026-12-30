@@ -194,12 +194,18 @@ impl TerminalSlot {
             Ok(matches) => {
                 self.extras.find.regex_error = None;
                 let _ = self.extras.find.apply_results(generation, matches);
+                // Scroll the active match into view immediately so users never see a `1/N` count
+                // with zero visible active highlight after typing a query or toggling `Aa`/`.*`.
+                if let Some(active) = self.extras.find.active_match() {
+                    self.scroll_to_find_match(active.abs_row as usize);
+                }
             }
             Err(err) => {
                 self.extras.find.regex_error = Some(err);
                 let _ = self.extras.find.apply_results(generation, Vec::new());
             }
         }
+        self.delta_gen = self.delta_gen.saturating_add(1);
     }
 
     /// Computes visible find matches for an individual split leaf mirror.
@@ -345,5 +351,90 @@ mod tests {
         // Inactive split pane B never highlights active match.
         let visible_b = slot.pane_visible_find_matches(pane_b, 0, 6);
         assert!(visible_b.iter().all(|&(_, is_active)| !is_active));
+    }
+
+    #[test]
+    fn find_auto_scrolls_scrolled_match_into_viewport_and_bumps_delta_gen() {
+        let mut slot = TerminalSlot::new();
+        let pane_a = slot
+            .open(TerminalTransport::LoopbackForTests)
+            .unwrap_or_else(|e| panic!("open A failed: {e}"));
+        let _pane_b = slot
+            .split_active_with_transport(SplitAxis::Vertical, TerminalTransport::LoopbackForTests)
+            .unwrap_or_else(|e| panic!("split B failed: {e}"));
+        assert!(slot.switch_session(pane_a));
+
+        // Build 30 lines (screen_rows = 7, scrollback = 23) with "MATCH_" on rows 0..30
+        // matching the real split-find scenario where bottom viewport initially shows 23..30.
+        let mut prev = TerminalRevision::INITIAL;
+        for step in 0..=23_u32 {
+            let next = TerminalRevision::new(prev.raw() + 1);
+            let mut delta = GridDelta::new(
+                prev,
+                TerminalSnapshotMeta::new(next, 24, 7).with_scrollback_lines(step),
+            )
+            .with_full_repaint(true);
+            for r in 0..7_u16 {
+                let mut cells = vec![TermCell::BLANK; 24];
+                let line = format!("MATCH_{:02}", step as usize + usize::from(r));
+                for (i, ch) in line.chars().enumerate() {
+                    cells[i] = TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0);
+                }
+                assert!(delta.push_dirty_row(r, &cells));
+            }
+            assert!(slot.apply_mirror_delta_for_test(pane_a, true, &delta));
+            prev = next;
+        }
+
+        // Start scrolled at bottom showing the last 7 lines.
+        let initial_view = slot.screen_view(7);
+        assert_eq!(initial_view.scroll_offset, 0);
+        assert!(initial_view.first_abs_row > 0);
+        let gen_before = slot.delta_gen();
+
+        // Opening find selects match #0 (row 0, scrolled far above viewport) and MUST scroll it
+        // into `[first_abs_row, first_abs_row + 7)` while bumping `delta_gen`.
+        slot.open_find_with_query("MATCH_".to_string());
+        assert!(slot.delta_gen() > gen_before);
+        let view_open = slot.screen_view(7);
+        let active_0 = slot
+            .extras
+            .find
+            .active_match()
+            .unwrap_or_else(|| panic!("expected active match 0"));
+        assert_eq!((active_0.start_byte, active_0.end_byte), (0, 6));
+        assert!(
+            (active_0.abs_row as usize) >= view_open.first_abs_row
+                && (active_0.abs_row as usize) < view_open.first_abs_row + view_open.lines.len(),
+            "active match row {} must lie inside [{}..{})",
+            active_0.abs_row,
+            view_open.first_abs_row,
+            view_open.first_abs_row + view_open.lines.len()
+        );
+        assert!(view_open.scroll_offset > 0);
+
+        // Verify split-pane visible match list marks exactly the active match with exact byte range.
+        let visible = slot.pane_visible_find_matches(pane_a, view_open.first_abs_row, 7);
+        assert_eq!(visible.len(), 7);
+        let active_entries: Vec<_> = visible.iter().filter(|&&(_, active)| active).collect();
+        assert_eq!(active_entries.len(), 1);
+        assert_eq!(active_entries[0].0, active_0);
+
+        // Step backwards (wraparound to last match at bottom) and verify viewport follows it.
+        let gen_prev = slot.delta_gen();
+        let last = slot
+            .find_prev_match()
+            .unwrap_or_else(|| panic!("expected wrapped last match"));
+        assert!(slot.delta_gen() > gen_prev);
+        let view_last = slot.screen_view(7);
+        assert!(
+            (last.abs_row as usize) >= view_last.first_abs_row
+                && (last.abs_row as usize) < view_last.first_abs_row + view_last.lines.len(),
+            "wrapped last match row {} must lie inside [{}..{})",
+            last.abs_row,
+            view_last.first_abs_row,
+            view_last.first_abs_row + view_last.lines.len()
+        );
+        assert_eq!(view_last.scroll_offset, 0);
     }
 }

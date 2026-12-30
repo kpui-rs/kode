@@ -24,6 +24,8 @@ const BLOCK_CURSOR_GLYPH: char = '\u{2588}';
 pub(crate) struct RowOverlays<'a> {
     pub(crate) find_matches: &'a [(TerminalFindMatch, bool)],
     pub(crate) link_ranges: &'a [Range<usize>],
+    pub(crate) find_active_bg: Option<StyleId>,
+    pub(crate) find_match_bg: Option<StyleId>,
 }
 
 /// Projects ANSI style runs, optional cursor highlight, and mouse drag selection into validated
@@ -95,15 +97,15 @@ pub(crate) fn project_row_decorations_with_overlays(
         {
             bg_highlights.push(hl);
         }
-        push_find_match_highlights(
-            &mut bg_highlights,
-            overlays.find_matches,
-            abs_row,
-            ansi,
-            &boundaries,
-        );
         push_link_underlines(&mut bg_highlights, overlays.link_ranges, ansi, &boundaries);
     }
+    push_find_match_highlights(
+        &mut bg_highlights,
+        overlays,
+        abs_row,
+        palette,
+        &boundaries,
+    );
 
     let spans = merge_cursor_into_spans(fg_spans, cursor, &boundaries, rendered);
     let highlights_ok = validate_text_highlights(rendered.len(), &bg_highlights).is_ok()
@@ -118,14 +120,18 @@ pub(crate) fn project_row_decorations_with_overlays(
 }
 
 /// Appends background highlight bands for visible terminal search matches on `abs_row`.
+///
+/// Prefers the theme's warm amber/gold `editor_highlights` find styles so active and inactive
+/// matches stay unmistakable on both Dark and Light themes instead of blending into dark ANSI
+/// background slots.
 fn push_find_match_highlights(
     out: &mut Vec<TextHighlight>,
-    matches: &[(TerminalFindMatch, bool)],
+    overlays: RowOverlays<'_>,
     abs_row: usize,
-    ansi: &AnsiPalette,
+    palette: Option<&AnsiPalette>,
     boundaries: &[usize],
 ) {
-    for &(m, is_active) in matches {
+    for &(m, is_active) in overlays.find_matches {
         if m.abs_row != abs_row as u64 {
             continue;
         }
@@ -135,11 +141,17 @@ fn push_find_match_highlights(
         let Some((s, e)) = clamp_to_grapheme_bounds(s32, e32, boundaries) else {
             continue;
         };
-        // Use amber (slot 3) for the active match and subtle cyan (slot 6) for other matches.
         let bg_style = if is_active {
-            ansi.style_for_bg(3).unwrap_or_else(|| ansi.selection_bg_style())
+            overlays.find_active_bg.or_else(|| {
+                palette.map(|ansi| ansi.style_for_bg(3).unwrap_or_else(|| ansi.selection_bg_style()))
+            })
         } else {
-            ansi.style_for_bg(6).unwrap_or_else(|| ansi.selection_bg_style())
+            overlays.find_match_bg.or_else(|| {
+                palette.map(|ansi| ansi.style_for_bg(6).unwrap_or_else(|| ansi.selection_bg_style()))
+            })
+        };
+        let Some(bg_style) = bg_style else {
+            continue;
         };
         if let Ok(hl) = TextHighlight::new_checked(s, e, bg_style, TextHighlightKind::Background) {
             out.push(hl);
@@ -408,14 +420,35 @@ mod tests {
             RowOverlays {
                 find_matches: &matches,
                 link_ranges: std::slice::from_ref(&link),
+                find_active_bg: Some(StyleId(777)),
+                find_match_bg: Some(StyleId(776)),
             },
         );
         assert_eq!(highlights.len(), 3);
-        assert_eq!(highlights[0].style(), StyleId(203));
-        assert_eq!(highlights[0].kind(), TextHighlightKind::Background);
-        assert_eq!(highlights[1].style(), StyleId(206));
+        assert_eq!(highlights[0].style(), StyleId(106));
+        assert_eq!(highlights[0].kind(), TextHighlightKind::Underline);
+        assert_eq!(highlights[1].style(), StyleId(777));
         assert_eq!(highlights[1].kind(), TextHighlightKind::Background);
-        assert_eq!(highlights[2].style(), StyleId(106));
-        assert_eq!(highlights[2].kind(), TextHighlightKind::Underline);
+        assert_eq!(highlights[2].style(), StyleId(776));
+        assert_eq!(highlights[2].kind(), TextHighlightKind::Background);
+
+        // Fallback to ANSI background slots when explicit theme find styles are omitted.
+        let (_, fallback_hl) = project_row_decorations_with_overlays(
+            "foo foo",
+            &[],
+            5,
+            None,
+            Some(&palette),
+            None,
+            RowOverlays {
+                find_matches: &matches,
+                link_ranges: &[],
+                find_active_bg: None,
+                find_match_bg: None,
+            },
+        );
+        assert_eq!(fallback_hl.len(), 2);
+        assert_eq!(fallback_hl[0].style(), StyleId(203));
+        assert_eq!(fallback_hl[1].style(), StyleId(206));
     }
 }
