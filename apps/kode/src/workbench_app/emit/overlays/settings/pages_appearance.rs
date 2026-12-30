@@ -6,7 +6,7 @@
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 use super::dropdown::{SettingsDropdownId, emit_trigger};
-use super::pages_idea::{draft_locale, statusbar_row};
+use super::pages_workbench::{draft_locale, statusbar_row};
 use super::widgets::{self, form_row, section_card, segmented_selector};
 use crate::theme::KodeThemeFamily;
 use crate::workbench_app::emit::common::RenderContext;

@@ -98,7 +98,7 @@ pub(super) fn emit_body(
     let ui_px = context.shell.settings.settings_view().v5.ui_font_size;
     let viewport_h = content_viewport_height(context.viewport);
     let total_h = if page == SettingsPageId::KeymapOverview {
-        let count = super::pages_idea::visible_keymap_row_count(context);
+        let count = super::pages_workbench::visible_keymap_row_count(context);
         keymap_page_height_for_rows(count, ui_px)
     } else {
         page_height_for_ui(page, ui_px)
@@ -109,7 +109,7 @@ pub(super) fn emit_body(
     writer.container(node.child(SCROLL_CONTENT_STEP - 1), context.styles.shell.settings.scroll_row, |writer| {
         let content = node.child(SCROLL_CONTENT_STEP);
         writer.begin_container(content, context.styles.shell.settings.scroll_content);
-        super::pages_idea::emit_with_scroll(writer, context, node, page, scroll_row);
+        super::pages_workbench::emit_with_scroll(writer, context, node, page, scroll_row);
         writer.end();
 
         if metrics.overflow && viewport_h > 0.0 {
@@ -371,5 +371,130 @@ mod tests {
         assert!(page_height(SettingsPageId::AppearanceGeneral) > small);
         let tall = content_viewport_height(Size::new(Px(1280.0), Px(820.0)));
         assert!(page_height(SettingsPageId::AppearanceGeneral) <= tall);
+    }
+
+    #[derive(Debug)]
+    struct EventQueueHost(Size<Px>, std::collections::VecDeque<kpui::platform::PlatformEvent>);
+    impl kpui::host::RuntimeHost for EventQueueHost {
+        fn window_id(&self) -> Option<kpui::prelude::WindowId> { Some(kpui::prelude::WindowId::INVALID) }
+        fn viewport(&self) -> Size<Px> { self.0 }
+        fn scale_factor(&self) -> kpui::prelude::ScaleFactor { kpui::prelude::ScaleFactor::STANDARD_1X }
+        fn next_event(&mut self) -> Result<Option<kpui::platform::PlatformEvent>, kpui::host::HostError> { Ok(self.1.pop_front()) }
+        fn capabilities(&self) -> kpui::host::HostCapabilities {
+            kpui::host::HostCapabilities { platform_events: true, text_shaping: false, frame_presentation: false }
+        }
+    }
+    impl crate::fixture::host::HitTestHostExt for EventQueueHost {}
+
+    fn frame_plan_thumb_y(plan: &kpui::scene::FramePlan) -> Option<f32> {
+        plan.quads().iter().find(|q| (q.bounds[2] - SCROLLBAR_TRACK_W).abs() <= 1.0 && q.bounds[3] >= MIN_THUMB_PX && q.bounds[0] >= 1000.0 && q.bg_color_a != 0).map(|q| q.bounds[1])
+    }
+
+    fn visible_keymap_rows(session: &crate::fixture::WorkbenchSession<EventQueueHost>) -> Vec<String> {
+        let slots = session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[]);
+        (0..slots.len())
+            .filter_map(|i| {
+                let (_, n) = session.runtime.kernel().committed_a11y(session.scopes.overlay, i as u32)?;
+                (n.contains("search.everywhere") || n.contains("quickopen.") || n.contains("view.settings") || n.contains("file.close_tab") || n.contains("git.log")).then(|| n.to_owned())
+            })
+            .collect()
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("kode-w44-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        dir
+    }
+
+    fn keymap_session(events: Vec<kpui::platform::PlatformEvent>, dir: &std::path::Path) -> crate::fixture::WorkbenchSession<EventQueueHost> {
+        use crate::workbench_app::messages::{WorkbenchMsg, settings_h3::settings_draft as actions};
+        let mut s = crate::fixture::create_workbench_runtime(
+            &kode_core::WorkbenchSettings::new(), EventQueueHost(Size::new(Px(1280.0), Px(820.0)), events.into()), dir, kpui::prelude::WindowId::INVALID,
+        ).unwrap_or_else(|e| panic!("runtime: {e}"));
+        s.dispatch_message(WorkbenchMsg::ToggleSettings).unwrap_or_else(|e| panic!("{e}"));
+        s.dispatch_message(WorkbenchMsg::SettingsH3(actions::SELECT_PAGE | SettingsPageId::KeymapOverview as u64)).unwrap_or_else(|e| panic!("{e}"));
+        s
+    }
+
+    #[test]
+    fn keymap_wheel_invalidates_overlay_and_advances_frame_plan_thumb_and_top_row() {
+        use crate::workbench_app::input::{handle_platform_event, invalidation::{EventInvalidationExtras, classify_platform_invalidation}};
+        use crate::workbench_app::messages::impact::ImpactSnapshot;
+        use crate::workbench_app::regions::{REGION_EDITOR, REGION_OVERLAY};
+        use kpui::platform::PlatformEvent;
+        use kpui::prelude::{Point, WindowId};
+
+        let dir = temp_dir("km-wheel");
+        let wheel_ev = PlatformEvent::PointerWheel { window: WindowId::INVALID, delta: Point::new(Px(0.0), Px(-120.0)) };
+        let mut session = keymap_session(vec![
+            PlatformEvent::PointerMoved { window: WindowId::INVALID, position: Point::new(Px(760.0), Px(420.0)) },
+            wheel_ev.clone(),
+            PlatformEvent::WindowDestroyed { window: WindowId::INVALID },
+        ], &dir);
+        session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+
+        // Verify both body and sidebar wheel scrolling invalidate REGION_OVERLAY (never REGION_EDITOR).
+        let extras = EventInvalidationExtras { rebuild: true, ..Default::default() };
+        for (vp, pos) in [((1280.0, 820.0), (760.0, 420.0)), ((480.0, 360.0), (100.0, 200.0))] {
+            let mut probe = session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.clone();
+            (probe.shell.viewport_width, probe.shell.viewport_height) = vp;
+            probe.shell.w6.last_pointer_pos = Some(Point::new(Px(pos.0), Px(pos.1)));
+            let before = ImpactSnapshot::capture(&probe);
+            assert!(handle_platform_event(&mut probe, &wheel_ev));
+            let inv = classify_platform_invalidation(&wheel_ev, &before, &ImpactSnapshot::capture(&probe), extras);
+            assert!(inv.work_for(REGION_OVERLAY).is_some(), "wheel at {pos:?} must invalidate REGION_OVERLAY");
+            assert!(inv.work_for(REGION_EDITOR).is_none(), "wheel at {pos:?} must not invalidate REGION_EDITOR");
+        }
+
+        // Drive the real AppRuntime loop without calling any forced re-emit helper.
+        let before_thumb_y = frame_plan_thumb_y(session.runtime.frame_plan()).unwrap_or_else(|| panic!("missing initial thumb"));
+        let before_rows = visible_keymap_rows(&session);
+        assert!(before_rows.iter().any(|r| r.contains("search.everywhere")), "expected search.everywhere initially: {before_rows:?}");
+        session.runtime.run_until_close().unwrap_or_else(|e| panic!("run_until_close: {e}"));
+        assert_eq!(session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.w6.settings_body_scroll, 3);
+        let after_thumb_y = frame_plan_thumb_y(session.runtime.frame_plan()).unwrap_or_else(|| panic!("missing scrolled thumb"));
+        assert!(after_thumb_y > before_thumb_y, "FramePlan thumb Y did not advance: {after_thumb_y} <= {before_thumb_y}");
+        let after_rows = visible_keymap_rows(&session);
+        assert_ne!(after_rows.first(), before_rows.first(), "top visible Keymap row must change after wheel scroll");
+        assert!(!after_rows.iter().any(|r| r.contains("search.everywhere")), "search.everywhere must scroll out: {after_rows:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keymap_filter_clear_button_is_right_aligned_and_sidebar_uses_unicode_ellipsis() {
+        use crate::workbench_app::messages::{WorkbenchMsg, settings_h3::settings_draft as actions};
+        use kpui::platform::PlatformEvent;
+        use kpui::prelude::WindowId;
+
+        let dir = temp_dir("km-align");
+        let mut session = keymap_session(vec![
+            PlatformEvent::TextInput { window: WindowId::INVALID, text: "Shift+Alt+F".to_owned(), from_ime: false },
+            PlatformEvent::WindowDestroyed { window: WindowId::INVALID },
+        ], &dir);
+        session.dispatch_message(WorkbenchMsg::SettingsH3(actions::FOCUS_KEYMAP_FILTER)).unwrap_or_else(|e| panic!("{e}"));
+        session.runtime.run_until_close().unwrap_or_else(|e| panic!("run_until_close: {e}"));
+        let card = NodeKey::from_str("kode/settings/card");
+        let km_box = card.child(2).child(2).child(3).child(7);
+        let slots = session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[]);
+        let sb_idx = slots.iter().position(|s| s.key == card.child(2).child(1).child(100).child(2)).unwrap_or_else(|| panic!("sidebar text missing"));
+        let sb_text = session.runtime.kernel().committed_text(session.scopes.overlay, &slots[sb_idx]).unwrap_or("");
+        assert!(!sb_text.ends_with("...") && sb_text.ends_with('\u{2026}'), "expected Unicode ellipsis: {sb_text:?}");
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        let scopes = session.scopes.all();
+        let pal = crate::workbench_app::theme::active_palette_for_state(&st.0.controller.borrow(), &st.0);
+        let input = kpui::runtime::CommittedFrameInput::new(session.runtime.kernel(), &scopes, session.runtime.style_table(), &pal, Size::new(Px(1280.0), Px(820.0)), kpui::types::ScaleFactor::STANDARD_1X);
+        let snap = kpui::runtime::FramePipeline::default().project_snapshot(&input).unwrap_or_else(|e| panic!("snap: {e}"));
+        let rect_of = |key: NodeKey| {
+            let idx = slots.iter().position(|s| s.key == key).unwrap_or_else(|| panic!("missing {key:?}"));
+            let id = session.runtime.kernel().committed_scope_node_id(session.scopes.overlay, idx).unwrap_or_else(|| panic!("missing node id {key:?}"));
+            snap.snapped_bounds().iter().find(|(nid, _)| *nid == id).map(|(_, r)| *r).unwrap_or_else(|| panic!("missing rect {key:?}"))
+        };
+        let box_r = rect_of(km_box);
+        let clear_r = rect_of(km_box.child(3));
+        assert!(slots.iter().any(|s| s.key == km_box.child(4)), "keymap filter spacer missing");
+        let right_gap = (box_r.origin.x.0 + box_r.size.width.0) - (clear_r.origin.x.0 + clear_r.size.width.0);
+        assert!(right_gap <= 12, "clear button must hug right edge of filter input: gap={right_gap}, box={box_r:?}, clear={clear_r:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

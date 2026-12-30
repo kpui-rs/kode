@@ -256,6 +256,8 @@ fn emit_keymap_filter_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, 
         },
     );
     if !visible.is_empty() {
+        // Push the clear affordance to the trailing inner edge of the filter input.
+        crate::workbench_app::emit::common::spacer(writer, context, node.child(4));
         icon_button_a11y(
             writer,
             node.child(3),
