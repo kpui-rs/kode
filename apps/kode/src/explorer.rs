@@ -453,9 +453,14 @@ impl ExplorerController {
         if !std::mem::replace(&mut self.mounted, false) {
             return;
         }
-        self.pending
-            .drain(..)
-            .for_each(|p| p.cancel.store(true, Ordering::Release));
+        let pending: Vec<_> = self.pending.drain(..).collect();
+        for item in &pending {
+            item.cancel.store(true, Ordering::Release);
+        }
+        // Join cancelled workers so none outlive the controller or race CRT teardown.
+        for item in pending {
+            let _ = item.join.join();
+        }
         self.pending_refresh.clear();
         self.pending_chains.clear();
         self.quick_open = QuickOpenIndex::default();

@@ -27,6 +27,7 @@ struct ActiveIndexJob {
     cancel: Arc<AtomicBool>,
     rx: Receiver<IndexEvent>,
     last_epoch: u64,
+    join: Option<std::thread::JoinHandle<()>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,13 +72,14 @@ impl SparseIndexCoordinator {
             .spawn(move || {
                 run_sparse_index_worker(job, worker_cancel, tx, wake);
             });
-        if spawn.is_ok() {
+        if let Ok(join) = spawn {
             self.jobs.insert(
                 doc_id,
                 ActiveIndexJob {
                     cancel,
                     rx,
                     last_epoch: initial_epoch,
+                    join: Some(join),
                 },
             );
         }
@@ -123,17 +125,26 @@ impl SparseIndexCoordinator {
             }
         }
         for doc_id in finished {
-            self.jobs.remove(&doc_id);
+            if let Some(mut job) = self.jobs.remove(&doc_id)
+                && let Some(join) = job.join.take()
+            {
+                let _ = join.join();
+            }
         }
         changed
     }
 
-    /// Signals cancellation for every running worker (used on shutdown and root switch).
+    /// Signals cancellation and joins every running worker (used on shutdown and root switch).
     pub(crate) fn cancel_all(&mut self) {
-        for entry in self.jobs.values() {
+        let entries: Vec<_> = std::mem::take(&mut self.jobs).into_values().collect();
+        for entry in &entries {
             entry.cancel.store(true, Ordering::Release);
         }
-        self.jobs.clear();
+        for mut entry in entries {
+            if let Some(join) = entry.join.take() {
+                let _ = join.join();
+            }
+        }
     }
 
     /// Returns whether a background sparse-index worker is currently active for `doc_id`.

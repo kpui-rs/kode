@@ -33,6 +33,8 @@ use crate::workbench_app::syntax::treesitter::SyntaxEngineConfig;
 
 /// Maximum time `shutdown` waits for an in-flight pass before detaching the worker thread.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(500);
+/// Generous bounded wait before process exit so Tree-sitter DLLs and CRT state tear down safely.
+const EXIT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// One immutable source revision scheduled for background folding and outline analysis.
 #[derive(Debug)]
@@ -381,6 +383,15 @@ impl AnalysisWorker {
 
     /// Requests stop, cancels in-flight work, and waits a bounded interval before detaching.
     pub(crate) fn shutdown(&mut self) {
+        self.shutdown_with_timeout(SHUTDOWN_TIMEOUT);
+    }
+
+    /// Requests stop and waits up to `EXIT_SHUTDOWN_TIMEOUT` so no worker outlives process exit.
+    pub(crate) fn shutdown_for_exit(&mut self) {
+        self.shutdown_with_timeout(EXIT_SHUTDOWN_TIMEOUT);
+    }
+
+    fn shutdown_with_timeout(&mut self, timeout: Duration) {
         self.shared.stop.store(true, Ordering::Release);
         {
             let mut state = lock_state(&self.shared.state);
@@ -401,7 +412,7 @@ impl AnalysisWorker {
             self.shared.condvar.notify_all();
         }
         let finished = match self.done_rx.take() {
-            Some(done_rx) => match done_rx.recv_timeout(SHUTDOWN_TIMEOUT) {
+            Some(done_rx) => match done_rx.recv_timeout(timeout) {
                 Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => true,
                 Err(mpsc::RecvTimeoutError::Timeout) => false,
             },

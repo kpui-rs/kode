@@ -8,8 +8,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::thread;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use kode_core::workspace::GitignoreMatcher;
 use kode_core::{MAX_INDEX_FILES, WorkspaceFileIndex};
@@ -34,6 +35,42 @@ struct IndexScanMessage {
     outcome: Result<WorkspaceFileIndex, String>,
 }
 
+/// Bounded wait for a cancelled scan thread on `Drop` or explicit shutdown.
+const DROP_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
+/// Generous bounded wait before process exit so no scan thread races CRT teardown.
+const EXIT_JOIN_TIMEOUT: Duration = Duration::from_secs(5);
+
+struct ScanWorkerHandle {
+    join: JoinHandle<()>,
+    done_rx: Receiver<()>,
+}
+
+impl ScanWorkerHandle {
+    fn is_finished(&self) -> bool {
+        self.join.is_finished()
+    }
+
+    fn join_bounded(self, timeout: Duration) {
+        let finished = match self.done_rx.recv_timeout(timeout) {
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => true,
+            Err(mpsc::RecvTimeoutError::Timeout) => false,
+        };
+        if finished {
+            let _ = self.join.join();
+        }
+    }
+}
+
+struct ScanDoneGuard(Option<Sender<()>>);
+
+impl Drop for ScanDoneGuard {
+    fn drop(&mut self) {
+        if let Some(tx) = self.0.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
 /// Owns the active `WorkspaceFileIndex` snapshot and one cancellable background scan thread.
 pub(crate) struct FileIndexCoordinator {
     root: Option<PathBuf>,
@@ -46,6 +83,8 @@ pub(crate) struct FileIndexCoordinator {
     cancel_flag: Arc<AtomicBool>,
     receiver: Option<Receiver<IndexScanMessage>>,
     wake: Option<WakeCallback>,
+    active_worker: Option<ScanWorkerHandle>,
+    retired_workers: Vec<ScanWorkerHandle>,
 }
 
 impl fmt::Debug for FileIndexCoordinator {
@@ -71,7 +110,7 @@ impl Default for FileIndexCoordinator {
 
 impl Drop for FileIndexCoordinator {
     fn drop(&mut self) {
-        self.cancel_flag.store(true, Ordering::Release);
+        self.shutdown_with_timeout(DROP_JOIN_TIMEOUT);
     }
 }
 
@@ -94,6 +133,8 @@ impl FileIndexCoordinator {
             cancel_flag: Arc::new(AtomicBool::new(false)),
             receiver: None,
             wake: None,
+            active_worker: None,
+            retired_workers: Vec::new(),
         }
     }
 
@@ -131,9 +172,46 @@ impl FileIndexCoordinator {
         self.cancel_flag.store(true, Ordering::Release);
         self.current_scan_id = self.current_scan_id.wrapping_add(1);
         self.receiver = None;
+        if let Some(worker) = self.active_worker.take() {
+            self.retired_workers.push(worker);
+        }
+        self.reap_finished_workers();
         if self.state == IndexWorkerState::Scanning {
             self.state = IndexWorkerState::Idle;
         }
+    }
+
+    /// Cancels and joins all active and retired scan threads before process exit.
+    pub(crate) fn shutdown_for_exit(&mut self) {
+        self.shutdown_with_timeout(EXIT_JOIN_TIMEOUT);
+    }
+
+    fn shutdown_with_timeout(&mut self, timeout: Duration) {
+        self.cancel_flag.store(true, Ordering::Release);
+        self.current_scan_id = self.current_scan_id.wrapping_add(1);
+        self.receiver = None;
+        self.wake = None;
+        if let Some(worker) = self.active_worker.take() {
+            self.retired_workers.push(worker);
+        }
+        for worker in self.retired_workers.drain(..) {
+            worker.join_bounded(timeout);
+        }
+        if self.state == IndexWorkerState::Scanning {
+            self.state = IndexWorkerState::Idle;
+        }
+    }
+
+    fn reap_finished_workers(&mut self) {
+        let mut remaining = Vec::with_capacity(self.retired_workers.len());
+        for worker in self.retired_workers.drain(..) {
+            if worker.is_finished() {
+                let _ = worker.join.join();
+            } else {
+                remaining.push(worker);
+            }
+        }
+        self.retired_workers = remaining;
     }
 
     /// Starts an off-UI workspace scan fenced to `workspace_gen`.
@@ -142,6 +220,10 @@ impl FileIndexCoordinator {
     /// committed into the new workspace snapshot.
     pub(crate) fn start_scan(&mut self, root: PathBuf, workspace_gen: u64) {
         self.cancel_flag.store(true, Ordering::Release);
+        if let Some(worker) = self.active_worker.take() {
+            self.retired_workers.push(worker);
+        }
+        self.reap_finished_workers();
         if self.workspace_gen != workspace_gen || self.root.as_ref() != Some(&root) {
             self.snapshot = Arc::new(WorkspaceFileIndex::from_paths(Vec::new(), workspace_gen));
         }
@@ -156,6 +238,7 @@ impl FileIndexCoordinator {
         self.last_error = None;
 
         let (sender, receiver) = mpsc::channel();
+        let (done_tx, done_rx) = mpsc::channel();
         self.receiver = Some(receiver);
         let active_gen = Arc::clone(&self.active_gen);
         let wake = self.wake.clone();
@@ -163,6 +246,7 @@ impl FileIndexCoordinator {
         let spawn_result = thread::Builder::new()
             .name("kode-file-index".to_owned())
             .spawn(move || {
+                let _done_guard = ScanDoneGuard(Some(done_tx));
                 let outcome = scan_workspace_index(&root, workspace_gen, &cancel_flag, &active_gen);
                 let still_current = !cancel_flag.load(Ordering::Acquire)
                     && active_gen.load(Ordering::Acquire) == workspace_gen;
@@ -179,14 +263,19 @@ impl FileIndexCoordinator {
                 }
             });
 
-        if let Err(error) = spawn_result {
-            self.receiver = None;
-            self.state = IndexWorkerState::Failed;
-            let err_str = error.to_string();
-            self.last_error = Some(crate::workbench_app::i18n::tr_args(
-                "explorer-index-spawn-failed",
-                &[("err", kode_core::i18n::ArgValue::Str(&err_str))],
-            ));
+        match spawn_result {
+            Ok(join) => {
+                self.active_worker = Some(ScanWorkerHandle { join, done_rx });
+            }
+            Err(error) => {
+                self.receiver = None;
+                self.state = IndexWorkerState::Failed;
+                let err_str = error.to_string();
+                self.last_error = Some(crate::workbench_app::i18n::tr_args(
+                    "explorer-index-spawn-failed",
+                    &[("err", kode_core::i18n::ArgValue::Str(&err_str))],
+                ));
+            }
         }
     }
 

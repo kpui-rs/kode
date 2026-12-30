@@ -10,7 +10,9 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
+use std::thread::JoinHandle;
 
 use kode_buffer::{DocumentRevision, TextBuffer};
 use kode_git::{
@@ -140,12 +142,19 @@ impl GitPanel {
         let ticket = GitRefreshTicket(self.latest_ticket);
         self.updating = true;
         if self.repo.is_some() {
-            self.pending_status = porcelain::spawn_async_snapshot(
+            self.reap_finished_workers();
+            if let Some((rx, join)) = porcelain::spawn_async_snapshot(
                 self.repo_root_dir().to_path_buf(),
                 self.service.clone(),
                 ticket,
+                Arc::clone(&self.worker_cancel),
                 wake,
-            );
+            ) {
+                self.pending_status = Some(rx);
+                self.worker_joins.push(join);
+            } else {
+                self.pending_status = None;
+            }
             if self.pending_status.is_none()
                 && let Some(svc) = self.service.as_deref()
             {
@@ -309,8 +318,20 @@ impl GitPanel {
         self.diff_ticket = self.diff_ticket.saturating_add(1);
         let ticket = self.diff_ticket;
         self.active_diff_revision = Some(revision);
-        self.pending_diff =
-            spawn_async_diff(root, relative_path.to_owned(), text, revision, ticket);
+        self.reap_finished_workers();
+        if let Some((rx, join)) = spawn_async_diff(
+            root,
+            relative_path.to_owned(),
+            text,
+            revision,
+            ticket,
+            Arc::clone(&self.worker_cancel),
+        ) {
+            self.pending_diff = Some(rx);
+            self.worker_joins.push(join);
+        } else {
+            self.pending_diff = None;
+        }
         Ok(())
     }
 
@@ -374,6 +395,30 @@ impl GitPanel {
     pub(crate) fn last_warning(&self) -> Option<&str> {
         self.last_warning.as_deref()
     }
+
+    /// Reaps finished background worker handles without blocking the UI thread.
+    pub(super) fn reap_finished_workers(&mut self) {
+        let mut remaining = Vec::with_capacity(self.worker_joins.len());
+        for join in self.worker_joins.drain(..) {
+            if join.is_finished() { let _ = join.join(); } else { remaining.push(join); }
+        }
+        self.worker_joins = remaining;
+    }
+
+    /// Cancels and joins all active Git snapshot and diff workers before process exit.
+    pub(crate) fn shutdown_for_exit(&mut self) {
+        self.worker_cancel.store(true, Ordering::Release);
+        self.pending_wake = None;
+        self.pending_status = None;
+        self.pending_diff = None;
+        for join in self.worker_joins.drain(..) { let _ = join.join(); }
+    }
+}
+
+impl Drop for GitPanel {
+    fn drop(&mut self) {
+        self.shutdown_for_exit();
+    }
 }
 
 /// Captures status entries, folder summaries, preflight, branches, and op state from a repo.
@@ -407,6 +452,8 @@ pub(crate) fn capture_commit_metadata(repo: &GitCliRepo) -> CommitMetadata {
     metadata
 }
 
+type AsyncDiffWorker = (Receiver<Result<AsyncDiffResult, (u64, String)>>, JoinHandle<()>);
+
 /// Spawns a worker that computes one worktree diff and its virtual row count off the UI thread.
 fn spawn_async_diff(
     root: PathBuf,
@@ -414,32 +461,21 @@ fn spawn_async_diff(
     text: String,
     revision: DocumentRevision,
     ticket: u64,
-) -> Option<Receiver<Result<AsyncDiffResult, (u64, String)>>> {
+    cancel: Arc<AtomicBool>,
+) -> Option<AsyncDiffWorker> {
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("kode-git-diff".to_owned())
-        .spawn(move || {
-            let result = (|| -> Result<AsyncDiffResult, String> {
-                let repo = GitCliRepo::open(&root)
-                    .map_err(|err| format!("Git repository open failed: {err}"))?;
-                let snapshot = repo
-                    .diff_worktree(&relative_path, &text, revision)
-                    .map_err(|err| format!("Git worktree diff failed: {err}"))?;
-                let view = SideBySideView::new(
-                    snapshot.snapshot(),
-                    DocPx(f64::from(crate::theme::metrics::CODE_LINE_HEIGHT)),
-                )
+    let join = std::thread::Builder::new().name("kode-git-diff".to_owned()).spawn(move || {
+        if cancel.load(Ordering::Acquire) { return; }
+        let result = (|| -> Result<AsyncDiffResult, String> {
+            let repo = GitCliRepo::open(&root).map_err(|err| format!("Git repository open failed: {err}"))?;
+            let snapshot = repo.diff_worktree(&relative_path, &text, revision)
+                .map_err(|err| format!("Git worktree diff failed: {err}"))?;
+            let view = SideBySideView::new(snapshot.snapshot(), DocPx(f64::from(crate::theme::metrics::CODE_LINE_HEIGHT)))
                 .map_err(|err| format!("Git diff side-by-side failed: {err:?}"))?;
-                Ok(AsyncDiffResult {
-                    repo_root: root,
-                    ticket,
-                    revision,
-                    rows: view.virtual_index().row_count(),
-                    snapshot,
-                })
-            })();
-            let _ = tx.send(result.map_err(|err| (ticket, err)));
-        })
-        .ok()?;
-    Some(rx)
+            Ok(AsyncDiffResult { repo_root: root, ticket, revision, rows: view.virtual_index().row_count(), snapshot })
+        })();
+        if cancel.load(Ordering::Acquire) { return; }
+        let _ = tx.send(result.map_err(|err| (ticket, err)));
+    }).ok()?;
+    Some((rx, join))
 }

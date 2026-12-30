@@ -5,8 +5,9 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
-use std::thread;
+use std::thread::{self, JoinHandle};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use kode_core::workspace::GitFileStatus;
@@ -197,23 +198,35 @@ fn status_from_xy(xy: &str) -> GitFileStatus {
 ///
 /// The worker computes status + branch + commit metadata together and always invokes `wake`
 /// after publishing so the UI is guaranteed a repaint even for coalesced reruns.
+pub(super) type AsyncSnapshotWorker = (
+    Receiver<Result<AsyncGitSnapshot, (GitRefreshTicket, String)>>,
+    JoinHandle<()>,
+);
+
 pub(crate) fn spawn_async_snapshot(
     root: PathBuf,
     service: Option<Arc<SharedGitService>>,
     ticket: GitRefreshTicket,
+    cancel: Arc<AtomicBool>,
     wake: WakeCallback,
-) -> Option<Receiver<Result<AsyncGitSnapshot, (GitRefreshTicket, String)>>> {
+) -> Option<AsyncSnapshotWorker> {
     let (tx, rx) = mpsc::channel();
-    thread::Builder::new()
+    let join = thread::Builder::new()
         .name("kode-git-status".to_owned())
         .spawn(move || {
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
             let result =
                 fetch_full_snapshot(&root, service.as_deref(), ticket).map_err(|err| (ticket, err));
+            if cancel.load(Ordering::Acquire) {
+                return;
+            }
             let _ = tx.send(result);
             wake.call();
         })
         .ok()?;
-    Some(rx)
+    Some((rx, join))
 }
 
 /// Executes a single `porcelain=v2 -z -b` status command and records it to `service`.

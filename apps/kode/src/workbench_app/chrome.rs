@@ -44,7 +44,7 @@ pub(crate) struct EditorFontTier {
 #[derive(Clone, Debug)]
 pub(crate) struct ThemeStyleSets {
     presets: Box<[ChromeStyles; 12]>,
-    preset_tiers: Box<[[[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 6]; 12]>,
+    preset_tiers: Box<[Box<[[EditorFontTier; EDITOR_FONT_TIER_COUNT]; 6]>; 12]>,
     ui_text_tiers: Box<[[text::TextStyles; 5]; 12]>,
     settings_tiers: Box<[[layout::settings_styles::SettingsStyles; 5]; 12]>,
     dock_tiers: Box<[[layout::DockStyles; 5]; 12]>,
@@ -135,7 +135,15 @@ pub(crate) struct ChromeStyles {
     pub(crate) statusbar: crate::workbench_app::emit::statusbar::styles::StatusbarStyles,
 }
 
+/// Converts a heap-allocated `Vec<T>` into `Box<[T; N]>` in place without touching the stack.
+pub(super) fn box_array<T, const N: usize>(vec: Vec<T>) -> Result<Box<[T; N]>, RegisterError> {
+    vec.into_boxed_slice()
+        .try_into()
+        .map_err(|_| RegisterError::RegistryFull)
+}
+
 /// Registers all 12 built-in Kode theme variants independently for instant live swaps.
+#[inline(never)]
 pub(crate) fn register_styles(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     font_size: Px,
@@ -156,12 +164,12 @@ pub(crate) fn register_styles(
         statusbar_tiers.push(text::register_statusbar_ui_tiers(setup, colors)?);
     }
     Ok(ThemeStyleSets {
-        presets: Box::new(presets.try_into().map_err(|_| RegisterError::RegistryFull)?),
-        preset_tiers: Box::new(preset_tiers.try_into().map_err(|_| RegisterError::RegistryFull)?),
-        ui_text_tiers: Box::new(ui_text_tiers.try_into().map_err(|_| RegisterError::RegistryFull)?),
-        settings_tiers: Box::new(settings_tiers.try_into().map_err(|_| RegisterError::RegistryFull)?),
-        dock_tiers: Box::new(dock_tiers.try_into().map_err(|_| RegisterError::RegistryFull)?),
-        statusbar_tiers: Box::new(statusbar_tiers.try_into().map_err(|_| RegisterError::RegistryFull)?),
+        presets: box_array(presets)?,
+        preset_tiers: box_array(preset_tiers)?,
+        ui_text_tiers: box_array(ui_text_tiers)?,
+        settings_tiers: box_array(settings_tiers)?,
+        dock_tiers: box_array(dock_tiers)?,
+        statusbar_tiers: box_array(statusbar_tiers)?,
     })
 }
 
