@@ -51,7 +51,7 @@ fn wp_h3_zero_command_noop_in_settings_emit_modules() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/workbench_app/emit/overlays");
     let files = [
         dir.join("settings.rs"),
-        dir.join("settings/pages_idea.rs"),
+        dir.join("settings/pages_workbench.rs"),
         dir.join("settings/pages_editor.rs"),
         dir.join("settings/pages_services_idea.rs"),
         dir.join("settings/widgets.rs"),

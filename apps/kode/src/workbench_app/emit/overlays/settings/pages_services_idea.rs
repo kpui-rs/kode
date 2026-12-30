@@ -3,7 +3,7 @@
 
 //! Git, language server, terminal, and plugin Settings pages.
 
-use super::pages_idea::toggle;
+use super::pages_workbench::toggle;
 use super::widgets::{self, info_row, section_card, segmented_selector, form_row};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::i18n::tr;

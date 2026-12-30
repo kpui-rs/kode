@@ -5,7 +5,7 @@
 
 use kpui::prelude::{NodeKey, SlotWriter};
 
-use super::pages_idea::toggle;
+use super::pages_workbench::toggle;
 use super::widgets::{self, form_row, section_card, segmented_selector};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::i18n::tr;

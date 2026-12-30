@@ -14,7 +14,7 @@ mod numeric_field;
 mod pages_appearance;
 mod pages_editor;
 pub(crate) mod pages_formatting;
-mod pages_idea;
+mod pages_workbench;
 pub(crate) mod pages_lsp;
 pub(crate) mod pages_plugins;
 mod pages_services_idea;
@@ -130,7 +130,7 @@ fn collect_sidebar_rows(
                 page.category() == category
                     && (page.matches(query)
                         || (*page == SettingsPageId::KeymapOverview
-                            && pages_idea::keymap_matches(context, query))
+                            && pages_workbench::keymap_matches(context, query))
                         || (*page == SettingsPageId::Plugins
                             && selected == SettingsPageId::Plugins))
             })
@@ -346,6 +346,9 @@ fn search_box(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKe
     writer.a11y(SemanticRole::TextBox, &tr("settings-search-a11y"));
     writer.icon_source(node.child(1), KodeIcon::Search.source(), context.styles.text.dim);
     let placeholder = tr("settings-search-placeholder");
+    let placeholder = placeholder
+        .strip_suffix("...")
+        .map_or_else(|| placeholder.clone(), |prefix| format!("{prefix}…"));
     let visible_query = if settings.font_size_editing {
         ""
     } else {

@@ -363,7 +363,7 @@ fn build_options(context: &RenderContext<'_>, id: SettingsDropdownId) -> Vec<Dro
             })
             .collect(),
         SettingsDropdownId::UiLanguage => {
-            let locale = super::pages_idea::draft_locale(settings);
+            let locale = super::pages_workbench::draft_locale(settings);
             vec![
                 DropdownOption {
                     label: tr("settings-ui-language-chinese"),
