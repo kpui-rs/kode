@@ -5,10 +5,10 @@
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, DisplayMode, Edges, LayoutStyle, PaintStyle, Px, Sizing, StyleEntry,
-    StyleId, ValueState,
+    AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, LayoutStyle, PaintStyle, Px, Sizing,
+    StyleEntry, StyleId, ValueState,
 };
-use kpui::style::AlignItems;
+use kpui::style::{AlignItems, JustifyContent};
 use kpui::types::{Color, Corners};
 
 use crate::workbench_app::chrome::ChromeStyles;
@@ -34,6 +34,9 @@ pub(crate) struct EditorHighlightStyles {
     pub(crate) inlay_hint_pill: StyleId,
     pub(crate) inlay_hint_text: StyleId,
     pub(crate) inlay_hint_gap: StyleId,
+    pub(crate) line_num_col: StyleId,
+    pub(crate) fold_pill: StyleId,
+    pub(crate) fold_pill_text: StyleId,
 }
 
 /// Computes high-visibility `(selection, selection_inactive, word_occurrence)` fills for a theme.
@@ -91,6 +94,9 @@ impl EditorHighlightStyles {
             inlay_hint_pill: intern_inlay_pill(setup, colors, is_dark)?,
             inlay_hint_text: intern_inlay_text(setup, colors)?,
             inlay_hint_gap: intern_inlay_gap(setup)?,
+            line_num_col: intern_line_num_col(setup)?,
+            fold_pill: intern_fold_pill(setup, colors)?,
+            fold_pill_text: intern_fold_pill_text(setup, colors)?,
         })
     }
 
@@ -116,6 +122,9 @@ impl EditorHighlightStyles {
             inlay_hint_pill: styles.shell.editor.row_active,
             inlay_hint_text: styles.text.dim,
             inlay_hint_gap: styles.shell.frame.fit_row,
+            line_num_col: styles.shell.frame.fit_row,
+            fold_pill: styles.shell.editor.row_active,
+            fold_pill_text: styles.text.dim,
         }
     }
 }
@@ -268,6 +277,75 @@ fn intern_inlay_gap(
                     .with_width(Sizing::Fixed(Px(super::inlay_hints::INLAY_GAP_PX as f32)))
                     .with_height(Sizing::Fixed(Px(1.0))),
             ),
+        )
+        .map_err(|_| RegisterError::RegistryFull)
+}
+
+/// Registers a zero-padding right-aligned container keeping line-number columns strictly aligned.
+fn intern_line_num_col(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+) -> Result<StyleId, RegisterError> {
+    setup
+        .intern_style(
+            StyleEntry::new()
+                .with_layout(
+                    LayoutStyle::new()
+                        .with_display(DisplayMode::FlexRow)
+                        .with_width(Sizing::FitContent)
+                        .with_height(Sizing::FitContent)
+                        .with_align_items(AlignItems::Center)
+                        .with_justify_content(JustifyContent::End),
+                )
+                .with_cursor(CursorIcon::Default),
+        )
+        .map_err(|_| RegisterError::RegistryFull)
+}
+
+/// Registers the clickable rounded `...` pill badge shown after collapsed fold header lines.
+fn intern_fold_pill(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    setup
+        .intern_style(
+            StyleEntry::new()
+                .with_layout(
+                    LayoutStyle::new()
+                        .with_display(DisplayMode::FlexRow)
+                        .with_width(Sizing::FitContent)
+                        .with_height(Sizing::Fixed(Px(16.0)))
+                        .with_padding(Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)))
+                        .with_align_items(AlignItems::Center)
+                        .with_justify_content(JustifyContent::Center),
+                )
+                .with_paint(
+                    PaintStyle::new()
+                        .with_background(ColorVal::literal(colors.card_elevated))
+                        .with_border_color(ColorVal::literal(colors.divider))
+                        .with_border_widths(Edges::all(Px(1.0)))
+                        .with_corner_radii(Corners::all(Px(3.0))),
+                )
+                .with_cursor(CursorIcon::Pointer),
+        )
+        .map_err(|_| RegisterError::RegistryFull)
+}
+
+/// Registers muted monospace typography for the clickable `...` fold pill label.
+fn intern_fold_pill_text(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+) -> Result<StyleId, RegisterError> {
+    let size = (crate::workbench_app::chrome::tokens::CODE_FONT - 1.0).max(10.0);
+    setup
+        .intern_style(
+            StyleEntry::new()
+                .with_paint(
+                    PaintStyle::new()
+                        .with_foreground(ColorVal::literal(colors.text_muted))
+                        .with_font_size(Px(size))
+                        .with_font_family(crate::workbench_app::typography::code_font_family_spec()),
+                )
+                .with_cursor(CursorIcon::Pointer),
         )
         .map_err(|_| RegisterError::RegistryFull)
 }

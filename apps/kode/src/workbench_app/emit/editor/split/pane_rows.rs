@@ -14,7 +14,10 @@ use super::super::helpers::{
 use super::super::highlight_styles::EditorHighlightStyles;
 use super::super::highlights::{HighlightBudget, LineOverlayRanges, compute_slice_highlights};
 use super::super::ime_preedit::{EditorPreeditRow, try_emit_editor_row_preedit};
-use super::super::row_chrome::{FoldChevronArgs, emit_collapsed_pill, emit_fold_chevron_svg};
+use super::super::row_chrome::{
+    FoldChevronArgs, LineNumberColArgs, emit_collapsed_pill, emit_fold_chevron_svg,
+    emit_line_number_col,
+};
 use super::SplitPaneProps;
 use super::pane_chrome::{apply_fixed_width, emit_code_text_run};
 use crate::workbench_app::emit::common::RenderContext;
@@ -43,6 +46,7 @@ pub(super) struct PaneRowEmission<'a> {
     pub(super) local_cursor: Option<usize>,
     pub(super) git_status: Option<GitLineStatus>,
     pub(super) gutter_w: f32,
+    pub(super) line_num_col_w: f32,
     pub(super) hl_styles: &'a EditorHighlightStyles,
     pub(super) fold_chevron: Option<(bool, usize)>,
     pub(super) indent_guides: &'a [IndentGuide],
@@ -59,35 +63,15 @@ pub(super) fn emit_pane_lines(
     hl_budget: &mut HighlightBudget,
 ) {
     let gutter_w = super::super::guides::gutter_width_px(pane.total_lines, args.cell_w);
-    // Reserve `code_layer` left inset (6px) plus a 6px breathing margin so split panes fill
-    // their full available width instead of prematurely clipping code on the right.
-    let max_cols = ((args.pane_width_px - gutter_w - 12.0).max(80.0) / args.cell_w.max(1.0))
-        .floor()
-        .max(16.0) as usize;
-    let is_hidden = |line_number_1based: u64| {
-        pane.folding
-            .is_some_and(|map| map.is_line_hidden(line_number_1based.saturating_sub(1)))
-    };
+    let line_num_col_w = super::super::guides::line_number_col_width_px(pane.total_lines, args.cell_w);
+    let max_cols = ((args.pane_width_px - gutter_w - 12.0).max(80.0) / args.cell_w.max(1.0)).floor().max(16.0) as usize;
+    let is_hidden = |ln: u64| pane.folding.is_some_and(|map| map.is_line_hidden(ln.saturating_sub(1)));
     let slice_regions = match (pane.folding, pane.lines.first(), pane.lines.last()) {
-        (Some(map), Some(first), Some(last)) => {
-            let start = first.number.saturating_sub(1);
-            let end = last.number.max(first.number);
-            map.regions_in_line_range(start..end)
-        }
+        (Some(map), Some(first), Some(last)) => map.regions_in_line_range(first.number.saturating_sub(1)..last.number.max(first.number)),
         _ => &[],
     };
-    let vis_texts: Vec<&str> = pane
-        .lines
-        .iter()
-        .filter(|l| !is_hidden(l.number))
-        .map(|l| l.text.as_str())
-        .collect();
-    let cursor_vis_idx = pane
-        .lines
-        .iter()
-        .filter(|l| !is_hidden(l.number))
-        .position(|l| l.number == pane.cursor_line)
-        .unwrap_or(0);
+    let vis_texts: Vec<&str> = pane.lines.iter().filter(|l| !is_hidden(l.number)).map(|l| l.text.as_str()).collect();
+    let cursor_vis_idx = pane.lines.iter().filter(|l| !is_hidden(l.number)).position(|l| l.number == pane.cursor_line).unwrap_or(0);
     let guides = folding_minimap::compute_indent_guides(
         &vis_texts,
         cursor_vis_idx,
@@ -131,6 +115,7 @@ pub(super) fn emit_pane_lines(
             remaining,
             max_cols,
             gutter_w,
+            line_num_col_w,
             overlays,
             hl_budget,
             chevron,
@@ -188,6 +173,7 @@ fn emit_split_logical_line(
     max_rows: usize,
     max_cols: usize,
     gutter_w: f32,
+    line_num_col_w: f32,
     overlays: LineOverlayRanges<'_>,
     hl_budget: &mut HighlightBudget,
     fold_chevron: Option<(bool, usize)>,
@@ -205,6 +191,7 @@ fn emit_split_logical_line(
             max_rows,
             max_cols,
             gutter_w,
+            line_num_col_w,
             overlays,
             hl_budget,
             fold_chevron,
@@ -245,6 +232,7 @@ fn emit_split_logical_line(
             local_cursor,
             git_status,
             gutter_w,
+            line_num_col_w,
             hl_styles: args.hl_styles,
             fold_chevron,
             indent_guides,
@@ -265,6 +253,7 @@ fn emit_wrapped_segments(
     max_rows: usize,
     max_cols: usize,
     gutter_w: f32,
+    line_num_col_w: f32,
     overlays: LineOverlayRanges<'_>,
     hl_budget: &mut HighlightBudget,
     fold_chevron: Option<(bool, usize)>,
@@ -308,6 +297,7 @@ fn emit_wrapped_segments(
                 local_cursor,
                 git_status: (seg_idx == 0).then_some(git_status).flatten(),
                 gutter_w,
+                line_num_col_w,
                 hl_styles: args.hl_styles,
                 fold_chevron: (seg_idx == 0).then_some(fold_chevron).flatten(),
                 indent_guides: if seg_idx == 0 { indent_guides } else { &[] },
@@ -328,14 +318,24 @@ fn emit_pane_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Pane
     writer.begin_container(row.node, row_style);
     writer.begin_container(row.node.child(1), context.editor_font_tier.gutter);
     apply_fixed_width(writer, row.gutter_w);
-    if row.show_number && context.shell.settings.line_numbers {
-        let number = row.line_number.to_string();
+    if context.shell.settings.line_numbers {
         let style = if row.active {
             context.editor_font_tier.gutter_active
         } else {
             context.editor_font_tier.gutter_dim
         };
-        writer.text_styled(row.node.child(2), style, &number);
+        emit_line_number_col(
+            writer,
+            row.node.child(2),
+            LineNumberColArgs {
+                line_number: row.line_number,
+                show_number: row.show_number,
+                col_w: row.line_num_col_w,
+                row_h: context.editor_font_tier.row_height_px,
+                container_style: row.hl_styles.line_num_col,
+                text_style: style,
+            },
+        );
     }
     if let Some((collapsed, end_line)) = row.fold_chevron {
         emit_fold_chevron_svg(
@@ -406,11 +406,13 @@ fn emit_pane_code_layer(
     if let Some((true, end_line)) = row.fold_chevron {
         emit_collapsed_pill(
             writer,
+            row.node.child(12),
             row.node.child(5),
             row.line_number,
             end_line,
-            context.styles.shell.editor.selection_bg,
-            context.styles.text.dim,
+            row.hl_styles.inlay_hint_gap,
+            row.hl_styles.fold_pill,
+            row.hl_styles.fold_pill_text,
             context.routes.w10.toggle_editor_fold,
         );
     }

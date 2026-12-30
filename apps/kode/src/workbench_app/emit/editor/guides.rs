@@ -18,6 +18,20 @@ pub(crate) const GUTTER_BASE_WIDTH_PX: f32 = 61.0;
 /// and right inset (`12px`) so line numbers never touch or crowd fold chevrons.
 pub(crate) const GUTTER_CHROME_WIDTH_PX: f32 = 16.0 + 7.0 + 24.0;
 
+/// Returns the fixed horizontal width reserved for the line-number digit column.
+///
+/// Computed once from `total_lines.max(1)` (minimum 3 digits) so every row `1..=total_lines`
+/// occupies identical width and neither line numbers nor the blame gutter ever step horizontally
+/// across digit boundaries such as `9 -> 10` or `99 -> 100`.
+#[must_use]
+pub(crate) fn line_number_col_width_px(total_lines: u64, cell_width_px: f32) -> f32 {
+    if !cell_width_px.is_finite() || cell_width_px <= 0.0 {
+        return GUTTER_BASE_WIDTH_PX - GUTTER_CHROME_WIDTH_PX;
+    }
+    let digits = decimal_digits(total_lines.max(1)).max(3) as f32;
+    (digits * cell_width_px).ceil()
+}
+
 /// Returns the line-number gutter width for `total_lines` and the measured cell width.
 ///
 /// Scales dynamically with `cell_width_px` for every digit bucket (minimum 3 digits) so larger
@@ -127,5 +141,41 @@ mod tests {
         assert!(gutter_width_px(1_000, 14.0) > gutter_width_px(1_000, 8.0) + 20.0);
         // Invalid cell widths fall back to the base width instead of producing NaN.
         assert_eq!(gutter_width_px(10_000, f32::NAN), GUTTER_BASE_WIDTH_PX);
+    }
+
+    #[test]
+    fn line_number_col_width_is_constant_across_digit_steps_and_fits_gutter_chrome() {
+        for cell_w in [6.0_f32, 7.2, 7.8, 8.4, 9.6, 12.0, 14.5] {
+            assert_eq!(
+                line_number_col_width_px(1, cell_w),
+                line_number_col_width_px(9, cell_w)
+            );
+            assert_eq!(
+                line_number_col_width_px(9, cell_w),
+                line_number_col_width_px(10, cell_w)
+            );
+            assert_eq!(
+                line_number_col_width_px(10, cell_w),
+                line_number_col_width_px(23, cell_w)
+            );
+            assert_eq!(
+                line_number_col_width_px(23, cell_w),
+                line_number_col_width_px(999, cell_w)
+            );
+            assert_eq!(
+                line_number_col_width_px(1_000, cell_w),
+                line_number_col_width_px(9_999, cell_w)
+            );
+            for lines in [1_u64, 9, 10, 23, 99, 100, 999, 1_000, 20_000, 1_000_000] {
+                let col_w = line_number_col_width_px(lines, cell_w);
+                let total = gutter_width_px(lines, cell_w);
+                // Fixed right padding (4) + git (7) + fold (16) + 3 inter-slot gaps (18) = 45px.
+                assert!(
+                    total >= col_w + 45.0,
+                    "lines={lines} cell_w={cell_w}: total={total} < col_w+45={}",
+                    col_w + 45.0
+                );
+            }
+        }
     }
 }

@@ -99,10 +99,10 @@ fn handle_ctrl_shift_chord(state: &mut WorkbenchState, virtual_key: u32) -> Opti
                 c.transform_case_active(kode_editor::edit_core::CaseTransform::Upper)
             }))
         }
-        VK_OEM_4 => fold_cmd(state, crate::workbench_app::controller::fold_layout::FoldCommand::FoldAll),
-        VK_OEM_6 => fold_cmd(state, crate::workbench_app::controller::fold_layout::FoldCommand::UnfoldAll),
-        VK_OEM_MINUS => fold_cmd(state, crate::workbench_app::controller::fold_layout::FoldCommand::FoldCurrent),
-        VK_OEM_PLUS => fold_cmd(state, crate::workbench_app::controller::fold_layout::FoldCommand::UnfoldCurrent),
+        VK_OEM_4 => fold_cmd(state, '[', crate::workbench_app::controller::fold_layout::FoldCommand::FoldAll),
+        VK_OEM_6 => fold_cmd(state, ']', crate::workbench_app::controller::fold_layout::FoldCommand::UnfoldAll),
+        VK_OEM_MINUS => fold_cmd(state, '-', crate::workbench_app::controller::fold_layout::FoldCommand::FoldCurrent),
+        VK_OEM_PLUS => fold_cmd(state, '=', crate::workbench_app::controller::fold_layout::FoldCommand::UnfoldCurrent),
         VK_OEM_5 => {
             state.shell.suppress_ctrl_char = Some('\\');
             Some(with_notice(state, |c| {
@@ -116,8 +116,11 @@ fn handle_ctrl_shift_chord(state: &mut WorkbenchState, virtual_key: u32) -> Opti
 
 fn fold_cmd(
     state: &mut WorkbenchState,
+    suppress_ch: char,
     cmd: crate::workbench_app::controller::fold_layout::FoldCommand,
 ) -> Option<bool> {
+    // Prevent Windows from forwarding a translated character for Ctrl+Shift fold chords.
+    state.shell.suppress_ctrl_char = Some(suppress_ch);
     Some(with_notice(state, |c| {
         let _ = c.apply_fold_command(cmd);
         Ok(())
@@ -396,5 +399,69 @@ mod tests {
             .unwrap_or_else(|| panic!("expected target"));
         assert_eq!((idx, t.line), (1, 9));
         assert!(select_diagnostic_jump_target(&[], 1, 0, true).is_none());
+    }
+
+    #[test]
+    fn ctrl_shift_fold_shortcuts_toggle_regions_without_breaking_ctrl_ui_zoom() {
+        use kpui::platform::PlatformEvent;
+        use kpui::prelude::WindowId;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("kode-w40-fold-keys-{}-{nonce}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let src = "fn outer() {\n    if true {\n        let a = 1;\n        let b = 2;\n    }\n}\n";
+        std::fs::write(dir.join("fold.rs"), src).unwrap_or_else(|e| panic!("write: {e}"));
+        let mut wb = crate::workbench_app::controller::KodeWorkbench::new(&dir)
+            .unwrap_or_else(|e| panic!("wb: {e}"));
+        wb.open_file("fold.rs").unwrap_or_else(|e| panic!("open: {e}"));
+        let _ = wb.flush_deferred_analysis();
+        wb.place_cursor_at_byte(src.find("let a").unwrap_or(0) as u64, false);
+        let mut state = WorkbenchState::new(
+            std::rc::Rc::new(std::cell::RefCell::new(wb)),
+            WindowId::INVALID,
+        );
+        state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Editor;
+        let key_ev = |vk: u32, mods: u16| PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: vk,
+            pressed: true,
+            modifiers: mods,
+        };
+        let cs = MOD_CONTROL | MOD_SHIFT;
+
+        // Ctrl+Shift+- folds enclosing `if` region.
+        assert!(super::super::super::handle_platform_event(&mut state, &key_ev(VK_OEM_MINUS, cs)));
+        assert_eq!(state.shell.suppress_ctrl_char, Some('-'));
+        assert!(state.controller.borrow().active_folding().is_line_hidden(2));
+        assert!(!state.controller.borrow().active_folding().is_line_hidden(1));
+
+        // Ctrl+Shift+= unfolds enclosing `if` region.
+        assert!(super::super::super::handle_platform_event(&mut state, &key_ev(VK_OEM_PLUS, cs)));
+        assert_eq!(state.shell.suppress_ctrl_char, Some('='));
+        assert!(!state.controller.borrow().active_folding().is_line_hidden(2));
+
+        // Ctrl+Shift+[ folds all regions; Ctrl+Shift+] unfolds all regions.
+        assert!(super::super::super::handle_platform_event(&mut state, &key_ev(VK_OEM_4, cs)));
+        assert_eq!(state.shell.suppress_ctrl_char, Some('['));
+        assert!(state.controller.borrow().active_folding().is_line_hidden(1));
+        assert!(state.controller.borrow().active_folding().is_line_hidden(2));
+        assert!(super::super::super::handle_platform_event(&mut state, &key_ev(VK_OEM_6, cs)));
+        assert_eq!(state.shell.suppress_ctrl_char, Some(']'));
+        assert!(!state.controller.borrow().active_folding().is_line_hidden(1));
+        assert!(!state.controller.borrow().active_folding().is_line_hidden(2));
+
+        // Plain Ctrl+= / Ctrl+- / Ctrl+0 still drive Global UI Zoom without regression.
+        assert!(super::super::super::handle_platform_event(&mut state, &key_ev(VK_OEM_PLUS, MOD_CONTROL)));
+        assert_eq!(state.shell.w6.ui_zoom_pct, Some(110));
+        assert!(super::super::super::handle_platform_event(&mut state, &key_ev(VK_OEM_MINUS, MOD_CONTROL)));
+        assert_eq!(state.shell.w6.ui_zoom_pct, None);
+        assert!(super::super::super::handle_platform_event(&mut state, &key_ev(VK_OEM_PLUS, MOD_CONTROL)));
+        assert_eq!(state.shell.w6.ui_zoom_pct, Some(110));
+        assert!(super::super::super::handle_platform_event(&mut state, &key_ev(0x30, MOD_CONTROL)));
+        assert_eq!(state.shell.w6.ui_zoom_pct, None);
+
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

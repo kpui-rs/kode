@@ -24,6 +24,9 @@ fn dummy_styles() -> EditorHighlightStyles {
         inlay_hint_pill: StyleId(22),
         inlay_hint_text: StyleId(23),
         inlay_hint_gap: StyleId(24),
+        line_num_col: StyleId(25),
+        fold_pill: StyleId(26),
+        fold_pill_text: StyleId(27),
     }
 }
 

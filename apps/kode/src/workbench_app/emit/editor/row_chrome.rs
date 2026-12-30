@@ -117,23 +117,81 @@ pub(super) fn emit_gutter_git_slot(
     writer.end();
 }
 
-/// Emits the inline collapsed summary pill (`⋯ N lines`) after a folded header line.
+/// Fixed horizontal gap (`6px`) separating a folded header line from its `...` pill badge.
+pub(crate) const FOLD_PILL_GAP_PX: f32 = 6.0;
+/// Fixed horizontal space between the right edge of `gutter` and the left edge of `line_num_col`
+/// (`pad_right = 4px`, `git_slot = 7px`, `fold_slot = 16px`, two `6px` inter-slot gaps = `39px`).
+pub(crate) const GUTTER_RIGHT_CHROME_W: f32 = 4.0 + 7.0 + 6.0 + 16.0 + 6.0;
+
+/// Geometry and style inputs for emitting one fixed-width right-aligned line-number column.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LineNumberColArgs {
+    pub(crate) line_number: u64,
+    pub(crate) show_number: bool,
+    pub(crate) col_w: f32,
+    pub(crate) row_h: f32,
+    pub(crate) container_style: StyleId,
+    pub(crate) text_style: StyleId,
+}
+
+/// Emits the fixed-width right-aligned line-number column (`row_node.child(2)`).
+///
+/// Reserving identical `col_w` across every row (including wrapped continuations where
+/// `show_number` is `false`) guarantees razor-straight alignment for both line numbers and any
+/// preceding `176px` blame gutter column across digit steps such as `9 -> 10`.
+pub(crate) fn emit_line_number_col(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    args: LineNumberColArgs,
+) {
+    writer.begin_container(node, args.container_style);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        args.col_w,
+        args.row_h,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W | kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    if args.show_number {
+        let number = args.line_number.to_string();
+        writer.text_styled(node.child(1), args.text_style, &number);
+    }
+    writer.end();
+}
+
+/// Emits the clickable rounded inline `...` pill badge immediately after a folded header line.
+#[allow(clippy::too_many_arguments, reason = "Direct emission params avoid per-row allocations")]
 pub(crate) fn emit_collapsed_pill(
     writer: &mut SlotWriter,
+    gap_node: NodeKey,
     node: NodeKey,
     line_number: u64,
     end_line: usize,
+    gap_style: StyleId,
     pill_style: StyleId,
     text_style: StyleId,
     toggle_route: Route<u64>,
 ) {
     let hidden = end_line.saturating_sub(line_number as usize);
-    let label = format!(" ⋯ {hidden} lines ");
+    let a11y_label = format!("... ({hidden} lines)");
     let packed = (line_number << 32) | (end_line as u64 & 0xFFFF_FFFF); // TOKEN-ALLOW: 32-bit packed line range mask
+    writer.begin_container(gap_node, gap_style);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        FOLD_PILL_GAP_PX,
+        1.0,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W | kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    writer.end();
     writer.begin_container(node, pill_style);
-    writer.a11y(SemanticRole::Button, &label);
+    writer.a11y(SemanticRole::Button, &a11y_label);
     writer.on_click(toggle_route.bind(packed));
-    writer.text_styled(node.child(1), text_style, &label);
+    writer.text_styled(node.child(1), text_style, "...");
     writer.end();
 }
 
@@ -268,12 +326,15 @@ pub(super) fn collect_row_caret_highlights_styled(
     out
 }
 
-/// Emits a compact gutter diagnostic dot (`●`) from `DiagnosticsFanoutSnapshot::gutter_dots`.
+/// Emits a compact gutter diagnostic dot (`●`) out of flex flow so it never shifts line numbers
+/// or the blame gutter column.
 pub(super) fn emit_gutter_diagnostic_dot(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     severity: crate::workbench_app::lsp::sync::DiagnosticSeverityKind,
+    dot_x: f32,
+    row_h: f32,
 ) {
     use crate::workbench_app::lsp::sync::DiagnosticSeverityKind;
     let style = match severity {
@@ -282,7 +343,10 @@ pub(super) fn emit_gutter_diagnostic_dot(
         DiagnosticSeverityKind::Info => context.styles.text.accent,
         DiagnosticSeverityKind::Hint => context.styles.text.dim,
     };
-    writer.text_styled(node, style, "●");
+    writer.begin_container(node, context.styles.shell.frame.fit_row);
+    kpui::kit::LocalOffset::apply_box(writer, dot_x, 0.0, 8.0, row_h);
+    writer.text_styled(node.child(1), style, "●");
+    writer.end();
 }
 
 #[cfg(test)]

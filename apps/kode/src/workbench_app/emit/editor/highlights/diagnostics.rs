@@ -181,6 +181,9 @@ mod tests {
             inlay_hint_pill: StyleId(14),
             inlay_hint_text: StyleId(15),
             inlay_hint_gap: StyleId(16),
+            line_num_col: StyleId(17),
+            fold_pill: StyleId(18),
+            fold_pill_text: StyleId(19),
         }
     }
 
