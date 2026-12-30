@@ -24,6 +24,8 @@ const VK_ESCAPE: u32 = 0x1B;
 const VK_UP: u32 = 0x26;
 const VK_DOWN: u32 = 0x28;
 const PICKER_WIDTH_PX: f32 = 340.0;
+// Horizontal card chrome: 6px padding + 1px border on each side.
+const PICKER_INNER_WIDTH_PX: f32 = PICKER_WIDTH_PX - 14.0;
 const PICKER_MAX_VISIBLE_ROWS: usize = 12;
 const PICKER_ROW_H_PX: f32 = 26.0;
 const PICKER_HEADER_H_PX: f32 = 66.0;
@@ -299,7 +301,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let scrim = key("kode/compare_branch/scrim");
     let card = key("kode/compare_branch/card");
     let slot = AnchorSlot::AnchoredCard {
-        style: context.styles.shell.controls.menu,
+        style: context.styles.shell.controls.popup_anchor_branch,
         offset,
     };
     let dismiss = context
@@ -325,7 +327,7 @@ fn emit_header(
 ) {
     let placeholder = tr("git-compare-branch-placeholder");
     writer.begin_container(title_node, context.styles.shell.frame.fit_row);
-    apply_width(writer, PICKER_WIDTH_PX - 12.0);
+    apply_width(writer, PICKER_INNER_WIDTH_PX);
     writer.icon_source(
         title_node.child(1),
         KodeIcon::GitBranch.source(),
@@ -337,7 +339,7 @@ fn emit_header(
     writer.text_styled(title_node.child(4), context.styles.text.dim, display_path);
     writer.end();
     writer.begin_container(input_node, context.styles.shell.dock.input);
-    apply_size(writer, PICKER_WIDTH_PX - 12.0, 26.0);
+    apply_size(writer, PICKER_INNER_WIDTH_PX, 26.0);
     writer.a11y(SemanticRole::TextBox, &placeholder);
     writer.icon_source(
         input_node.child(1),
@@ -382,7 +384,7 @@ fn emit_branch_rows(
             context.styles.shell.controls.menu_item
         };
         writer.begin_container(row, style);
-        apply_size(writer, PICKER_WIDTH_PX - 12.0, PICKER_ROW_H_PX);
+        apply_size(writer, PICKER_INNER_WIDTH_PX, PICKER_ROW_H_PX);
         writer.on_click(
             context
                 .routes

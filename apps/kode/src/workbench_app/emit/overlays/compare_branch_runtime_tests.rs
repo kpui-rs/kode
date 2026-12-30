@@ -370,3 +370,112 @@ fn topbar_branch_text(session: &WorkbenchSession<HeadlessHost>, branch_key: Node
         .and_then(|slot| session.runtime.kernel().committed_text(topbar, slot))
         .map(str::to_owned)
 }
+
+fn snapshot_bounds_for_key(
+    snapshot: &kpui::runtime::DerivedFrameSnapshot,
+    kernel: &kpui::kernel::Kernel,
+    scope: kpui::types::ScopeId,
+    key: NodeKey,
+    label: &str,
+) -> kpui::types::Rect<kpui::types::DevicePx> {
+    let slots = kernel.committed_scope_slots(scope).unwrap_or(&[]);
+    let idx = slots
+        .iter()
+        .position(|s| s.key == key)
+        .unwrap_or_else(|| panic!("missing slot for {label}"));
+    let node_id = kernel
+        .committed_scope_node_id(scope, idx)
+        .unwrap_or_else(|| panic!("missing node id for {label}"));
+    snapshot
+        .snapped_bounds()
+        .iter()
+        .find(|(id, _)| *id == node_id)
+        .map(|(_, rect)| *rect)
+        .unwrap_or_else(|| panic!("missing snapped bounds for {label}"))
+}
+
+#[test]
+fn compare_branch_picker_card_wraps_header_input_and_rows_with_zero_overflow() {
+    let repo = TempRepo::new("card-bounds");
+    repo.write("demo.rs", "pub fn val() -> u64 { 1 }\n");
+    repo.git(&["add", "-A"]);
+    repo.git(&["commit", "-m", "main base"]);
+    repo.git(&["branch", "feature/demo"]);
+
+    let viewport = Size::new(Px(1440.0), Px(900.0));
+    let mut session = create_session(&repo);
+    let demo_id = session
+        .runtime
+        .state()
+        .unwrap_or_else(|e| panic!("state: {e}"))
+        .0
+        .paths
+        .borrow_mut()
+        .intern("demo.rs");
+    session
+        .dispatch_message(WorkbenchMsg::OpenFile(demo_id))
+        .unwrap_or_else(|e| panic!("open demo.rs: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::EditorContextAction(
+            EditorContextAction::CompareWithBranch.encode(),
+        ))
+        .unwrap_or_else(|e| panic!("open compare picker: {e}"));
+    session
+        .runtime
+        .rebuild_frame()
+        .unwrap_or_else(|e| panic!("rebuild: {e}"));
+
+    let state = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+    let scopes = session.scopes.all();
+    let palette = {
+        let c = state.0.controller.borrow();
+        crate::workbench_app::theme::active_palette_for_state(&c, &state.0)
+    };
+    let input = kpui::runtime::CommittedFrameInput::new(
+        session.runtime.kernel(),
+        &scopes,
+        session.runtime.style_table(),
+        &palette,
+        viewport,
+        kpui::types::ScaleFactor::STANDARD_1X,
+    );
+    let mut pipeline = kpui::runtime::FramePipeline::default();
+    let snapshot = pipeline
+        .project_snapshot(&input)
+        .unwrap_or_else(|e| panic!("project_snapshot: {e}"));
+
+    let kernel = session.runtime.kernel();
+    let overlay = session.scopes.overlay;
+    let card_key = NodeKey::from_str("kode/compare_branch/card");
+    let card = snapshot_bounds_for_key(&snapshot, kernel, overlay, card_key, "card");
+    let header_file =
+        snapshot_bounds_for_key(&snapshot, kernel, overlay, card_key.child(1).child(4), "file");
+    let filter_input =
+        snapshot_bounds_for_key(&snapshot, kernel, overlay, card_key.child(2), "filter_input");
+
+    let card_l = card.origin.x.0 as f32;
+    let card_t = card.origin.y.0 as f32;
+    let card_w = card.size.width.0 as f32;
+    let card_r = card_l + card_w;
+    let card_b = card_t + card.size.height.0 as f32;
+    assert!((336.0..=360.0).contains(&card_w), "card width {card_w} must wrap picker content");
+    assert!(card_w >= filter_input.size.width.0 as f32 + 8.0, "card {card_w} < input+8");
+    let file_r = (header_file.origin.x.0 + header_file.size.width.0) as f32;
+    assert!(file_r <= card_r - 6.0, "header file label right {file_r} overflows card {card_r}");
+
+    let branch_count = state.0.shell.w6.compare_branch.branches.len();
+    assert!(branch_count >= 2);
+    for idx in 0..branch_count {
+        let row_key = card_key.child(3).child(10 + idx as u64);
+        let row = snapshot_bounds_for_key(&snapshot, kernel, overlay, row_key, "branch_row");
+        let (rl, rt) = (row.origin.x.0 as f32, row.origin.y.0 as f32);
+        let (rr, rb) = (rl + row.size.width.0 as f32, rt + row.size.height.0 as f32);
+        assert!(rl >= card_l + 4.0 && rr <= card_r - 4.0, "row {idx} x=[{rl},{rr}] vs card [{card_l},{card_r}]");
+        assert!(rt >= card_t + 4.0 && rb <= card_b - 4.0, "row {idx} y=[{rt},{rb}] vs card [{card_t},{card_b}]");
+        for child_idx in [1_u64, 2, 4] {
+            let child = snapshot_bounds_for_key(&snapshot, kernel, overlay, row_key.child(child_idx), "row_child");
+            let cr = (child.origin.x.0 + child.size.width.0) as f32;
+            assert!(child.origin.x.0 as f32 >= card_l && cr <= card_r, "row {idx} child {child_idx} leaked");
+        }
+    }
+}
