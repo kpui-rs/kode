@@ -227,3 +227,90 @@ fn nested_commit_filename_truncates_at_260px_with_12px_right_margin() {
         + (6.0 + gap * 2.0 + text_width_px(count, font_px));
     assert!(panel_w - (folder_prefix + text_width_px(&fitted_folder, font_px)) >= 12.0 - 1e-3);
 }
+
+fn setup_single_repo_with_nested_probe(label: &str, nested_rel: &str) -> std::path::PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("{label}-{}-{nanos}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let nested_abs = dir.join(nested_rel);
+    if let Some(parent) = nested_abs.parent() {
+        std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    }
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "-b", "main"]);
+    git(&["config", "user.name", "W31"]);
+    git(&["config", "user.email", "w31@kode.local"]);
+    git(&["config", "core.autocrlf", "false"]);
+    std::fs::write(&nested_abs, "# line 1\n# line 2\n").unwrap_or_else(|e| panic!("w: {e}"));
+    git(&["add", nested_rel]);
+    git(&["commit", "--quiet", "-m", "init"]);
+    std::fs::write(&nested_abs, "# line 1 edited\n# line 2\n# line 3\n")
+        .unwrap_or_else(|e| panic!("w2: {e}"));
+    dir
+}
+
+#[test]
+fn single_repo_ctrl_d_opens_diff_and_preserves_commit_entries_across_async_refresh() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    use kpui::platform::PlatformEvent;
+    use kpui::types::WindowId;
+
+    use crate::workbench_app::controller::KodeWorkbench;
+    use crate::workbench_app::input::routing::handle_platform_input;
+    use crate::workbench_app::messages::WorkbenchState;
+    use crate::workbench_app::shell_state::{ActiveInput, PanelId};
+
+    const MOD_CONTROL: u16 = 2;
+    let nested_rel = "tests/visual/wave26_plugins_and_pillars_probe.ps1";
+    let dir = setup_single_repo_with_nested_probe("kode-w31-single-ctrl-d", nested_rel);
+
+    let wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+    let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
+    state.shell.activate_panel(PanelId::Commit);
+    state.shell.panel_focus = Some(PanelId::Commit);
+    state.shell.active_input = ActiveInput::Editor;
+    state.shell.w6.explorer_tree_focused = false;
+    state.shell.commit_drawers.tree_nav.select_path(nested_rel);
+
+    assert!(handle_platform_input(
+        &mut state,
+        &PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: 0x44,
+            pressed: true,
+            modifiers: MOD_CONTROL,
+        },
+    ));
+    assert!(state.controller.borrow().is_diff_toolbar_active());
+    assert_eq!(state.controller.borrow().git_log().diff_layout(), kode_git::DiffViewLayout::SideBySide);
+    assert!(state.controller.borrow().git_commit_entries().iter().any(|e| e.path() == nested_rel));
+
+    // Trigger subsequent async git refresh and verify commit entries stay populated.
+    state.controller.borrow_mut().request_git_async_refresh();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let _ = state.controller.borrow_mut().poll_async_services();
+        assert!(
+            state.controller.borrow().git_commit_entries().iter().any(|e| e.path() == nested_rel),
+            "single-repo commit entries disappeared during async refresh"
+        );
+        if !state.controller.borrow().is_git_updating() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

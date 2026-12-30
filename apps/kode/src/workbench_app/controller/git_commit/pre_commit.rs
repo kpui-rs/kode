@@ -161,11 +161,12 @@ impl crate::workbench_app::controller::KodeWorkbench {
 
     /// Mirrors freshly mutated repo entries into `git_multi` before an async open finishes.
     pub(crate) fn sync_multi_cache_from_repo(&mut self, repo: &GitCliRepo) {
-        let entries: std::sync::Arc<[ChangeTreeEntry]> = std::sync::Arc::from(
-            repo.status()
-                .map(|snap| build_change_entries(snap.entries()))
-                .unwrap_or_default(),
-        );
+        let Ok(snap) = repo.status() else {
+            self.request_git_async_refresh();
+            return;
+        };
+        let entries: std::sync::Arc<[ChangeTreeEntry]> =
+            std::sync::Arc::from(build_change_entries(snap.entries()));
         let folders = std::sync::Arc::new(kode_git::aggregate_folder_states(&entries));
         let branch = self.git.branch().to_owned();
         let git_gen = self.git.git_gen();
@@ -179,5 +180,11 @@ impl crate::workbench_app::controller::KodeWorkbench {
     #[cfg(test)]
     pub(crate) fn is_git_committing(&self) -> bool {
         self.git.is_committing()
+    }
+
+    /// Returns whether a background Git status refresh is currently in flight.
+    #[cfg(test)]
+    pub(crate) fn is_git_updating(&self) -> bool {
+        self.git.is_updating()
     }
 }

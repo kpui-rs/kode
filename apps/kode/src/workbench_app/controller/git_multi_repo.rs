@@ -101,7 +101,8 @@ pub(super) struct RepoSummaryItem {
     pub(super) worktree_root: PathBuf,
     pub(super) branch: String,
     pub(super) branches: Vec<String>,
-    pub(super) entries: Vec<ChangeTreeEntry>,
+    /// `None` preserves the last cached entries when a transient `git status` fails.
+    pub(super) entries: Option<Vec<ChangeTreeEntry>>,
 }
 
 /// Result returned by the background `git init` + `GitCliRepo::open` worker thread.

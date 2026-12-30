@@ -223,3 +223,156 @@ fn multi_repo_explorer_aggregates_git_statuses_across_all_sub_repos() {
     assert_eq!(find("repo-beta/untracked_beta.md"), Some((GitFileStatus::Untracked, Some("U"))), "rows={dump:?}");
     assert_eq!(find("repo-beta/clean_beta.ts"), Some((GitFileStatus::Clean, None)), "rows={dump:?}");
 }
+
+fn init_probe_file(repo_dir: &Path, nested_rel: &str) {
+    let probe = repo_dir.join(nested_rel);
+    if let Some(parent) = probe.parent() {
+        fs::create_dir_all(parent).unwrap_or_else(|e| panic!("mkdir probe: {e}"));
+    }
+    fs::write(&probe, "# line 1\n# line 2\n").unwrap_or_else(|e| panic!("write base: {e}"));
+    for args in [&["add", nested_rel][..], &["commit", "-m", "add probe"][..]] {
+        let out = Command::new("git")
+            .current_dir(repo_dir)
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        assert!(out.status.success(), "git {args:?} failed");
+    }
+    fs::write(&probe, "# line 1 modified\n# line 2\n# line 3\n")
+        .unwrap_or_else(|e| panic!("write mod: {e}"));
+}
+
+fn assert_commit_group_never_empties(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+    nested_rel: &str,
+    label: &str,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut saw_settled = false;
+    while Instant::now() < deadline {
+        let _ = state.controller.borrow_mut().poll_async_services();
+        let _ = super::sync_git_multi_ui(state);
+        let multi = &state.shell.w6.git_multi;
+        assert!(multi.is_multi_repo(), "{label}: lost multi-repo state");
+        let has_probe = multi.commit_groups.iter().any(|g| {
+            g.repo_name == "repo-beta" && g.entries.iter().any(|e| e.path() == nested_rel)
+        });
+        assert!(
+            has_probe,
+            "{label}: commit tree emptied to No changes across repositories: {:?}",
+            multi.commit_groups
+        );
+        let c = state.controller.borrow();
+        if c.git_multi.open_rx.is_none()
+            && !c.git.is_updating()
+            && !c.git.commit_entries().is_empty()
+        {
+            saw_settled = true;
+            break;
+        }
+        drop(c);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(saw_settled, "{label}: async refresh did not settle");
+}
+
+fn wait_for_beta_probe(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+    nested_rel: &str,
+) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        let _ = state.controller.borrow_mut().poll_async_services();
+        let _ = super::sync_git_multi_ui(state);
+        let has_probe = state.shell.w6.git_multi.commit_groups.iter().any(|g| {
+            g.repo_name == "repo-beta" && g.entries.iter().any(|e| e.path() == nested_rel)
+        });
+        if has_probe {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("timed out waiting for repo-beta commit group to populate");
+}
+
+#[test]
+fn multi_repo_ctrl_d_and_switch_open_diff_preserve_commit_tree_across_async_refreshes() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use kpui::platform::PlatformEvent;
+    use kpui::types::WindowId;
+
+    use crate::workbench_app::controller::git_multi_repo::force_sync_git_multi_ui;
+    use crate::workbench_app::emit::project::commit::actions::{CommitE2Msg, reduce_commit_e2};
+    use crate::workbench_app::input::routing::handle_platform_input;
+    use crate::workbench_app::messages::WorkbenchState;
+    use crate::workbench_app::shell_state::{ActiveInput, PanelId};
+
+    const MOD_CONTROL: u16 = 2;
+
+    let tmp = TempDir::new("w31_multirepo_diff");
+    let root = &tmp.0;
+    let nested_rel = "tests/visual/wave26_plugins_and_pillars_probe.ps1";
+    init_commit_repo(&root.join("repo-alpha"), "alpha.rs");
+    init_commit_repo(&root.join("repo-beta"), "beta.rs");
+    init_probe_file(&root.join("repo-beta"), nested_rel);
+
+    let repos = discover_workspace_repos(root, DEFAULT_REPO_SCAN_DEPTH);
+    assert_eq!(repos.len(), 2);
+    let alpha_idx = repos.iter().position(|r| r.name == "repo-alpha").unwrap_or_else(|| panic!("missing repo-alpha"));
+    let beta_idx = repos.iter().position(|r| r.name == "repo-beta").unwrap_or_else(|| panic!("missing repo-beta"));
+
+    let wb = KodeWorkbench::new_skeleton(root).unwrap_or_else(|e| panic!("wb: {e}"));
+    let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
+    state.shell.activate_panel(PanelId::Commit);
+    state.shell.panel_focus = Some(PanelId::Commit);
+    state.shell.active_input = ActiveInput::Editor;
+    state.shell.w6.explorer_tree_focused = false;
+    state.controller.borrow_mut().apply_discovered_repos(repos, Some(alpha_idx), None, None);
+    wait_for_beta_probe(&mut state, nested_rel);
+
+    // Clicking a nested file row in the inactive dirty repo triggers SwitchAndOpenDiff.
+    let path_id = state.paths.borrow_mut().intern(nested_rel);
+    let packed = ((beta_idx as u64) & 0xffff) | (path_id << 16);
+    reduce_commit_e2(&mut state, CommitE2Msg::SwitchAndOpenDiff(packed))
+        .unwrap_or_else(|e| panic!("switch_and_open_diff: {e}"));
+    assert!(state.controller.borrow().is_diff_toolbar_active());
+    assert_eq!(state.controller.borrow().git_log().diff_layout(), kode_git::DiffViewLayout::SideBySide);
+    assert_commit_group_never_empties(&mut state, nested_rel, "after SwitchAndOpenDiff");
+
+    // Pressing Ctrl+D in the focused Commit panel re-opens Diff and preserves commit_groups.
+    {
+        let mut c = state.controller.borrow_mut();
+        c.git_log_mut().close_diff();
+        c.sync_diff_active();
+        c.request_git_async_refresh();
+        c.spawn_multi_repo_summaries();
+    }
+    state.shell.commit_drawers.tree_nav.select_path(nested_rel);
+    assert!(handle_platform_input(
+        &mut state,
+        &PlatformEvent::KeyInput { window: WindowId::INVALID, virtual_key: 0x44, pressed: true, modifiers: MOD_CONTROL },
+    ));
+    assert!(state.controller.borrow().is_diff_toolbar_active());
+    assert_commit_group_never_empties(&mut state, nested_rel, "after Commit Ctrl+D");
+
+    // Deterministic check: syncing right after repo switch before snapshot arrival keeps cached rows.
+    {
+        let mut c = state.controller.borrow_mut();
+        assert!(c.switch_active_git_repo(alpha_idx));
+        assert!(c.switch_active_git_repo(beta_idx));
+        let root_beta = c.git_multi.repos[beta_idx].dirs.worktree_root.clone();
+        let opened = kode_git::GitCliRepo::open(&root_beta).ok();
+        let svc = c.git_service.clone();
+        c.git_multi.open_rx = None;
+        c.git.set_repo_and_service(opened, svc);
+        assert!(c.git.commit_entries().is_empty());
+        assert!(!c.sync_active_repo_multi_cache());
+        assert!(c.git_multi.cached_entries.get(&root_beta).is_some_and(|e| e.iter().any(|item| item.path() == nested_rel)));
+    }
+    force_sync_git_multi_ui(&mut state);
+    assert!(state.shell.w6.git_multi.commit_groups.iter().any(|g| {
+        g.repo_name == "repo-beta" && g.entries.iter().any(|e| e.path() == nested_rel)
+    }));
+}
