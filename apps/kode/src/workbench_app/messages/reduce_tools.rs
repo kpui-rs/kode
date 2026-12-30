@@ -290,11 +290,12 @@ pub(super) fn open_file(state: &mut WorkbenchState, id: u64) -> Result<(), Strin
         // Markdown auto-opened live preview for side-by-side Split mode without hiding source.
         state.shell.preview_active = false;
     }
+    state.shell.w6.quick_open.mru.record_file(&path);
     Ok(())
 }
 
 /// Opens a file at a 1-based `(line, col)` target, clearing any active Diff overlay first.
-pub(super) fn open_location(state: &WorkbenchState, id: u64) -> Result<(), String> {
+pub(super) fn open_location(state: &mut WorkbenchState, id: u64) -> Result<(), String> {
     let target = state
         .paths
         .try_borrow()
@@ -302,7 +303,7 @@ pub(super) fn open_location(state: &WorkbenchState, id: u64) -> Result<(), Strin
         .get_location(id)
         .cloned()
         .ok_or_else(|| "the requested location is no longer available".to_string())?;
-    with_controller(state, |controller| {
+    let res = with_controller(state, |controller| {
         if controller.is_diff_toolbar_active() {
             controller.git_log_mut().close_diff();
             controller.sync_diff_active();
@@ -310,7 +311,9 @@ pub(super) fn open_location(state: &WorkbenchState, id: u64) -> Result<(), Strin
         controller.open_file_at(&target.path, target.line, target.col)?;
         controller.select_search_hit_span_if_present(&target.path, target.line, target.col);
         Ok(())
-    })
+    });
+    if res.is_ok() { state.shell.w6.quick_open.mru.record_file(&target.path); }
+    res
 }
 
 /// Toggles an Explorer directory by interned path ID.

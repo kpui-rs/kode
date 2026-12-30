@@ -142,6 +142,10 @@ fn dismiss_transient_overlay(state: &mut WorkbenchState, overlay: TopmostOverlay
             state.shell.w6.quick_open.close();
             true
         }
+        TopmostOverlay::RecentFiles => {
+            state.shell.w6.recent_files.close();
+            true
+        }
         TopmostOverlay::FindInFiles => {
             state.shell.w6.find_in_files_open = false;
             true

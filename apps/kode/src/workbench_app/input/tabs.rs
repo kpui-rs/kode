@@ -10,7 +10,6 @@ use kode_core::services::ViewId;
 
 use super::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_TAB};
 use crate::workbench_app::messages::WorkbenchState;
-use crate::workbench_app::quick_open::QuickOpenMode;
 use crate::workbench_app::shell_state::ActiveInput;
 
 pub(super) const VK_CONTROL: u32 = 0x11;
@@ -140,10 +139,10 @@ pub(super) fn handle_tab_key_down(
         return Some(jump_to_last_edit(state));
     }
 
-    // Ctrl+E: recent files Quick Open.
+    // Ctrl+E: open centered two-column Recent Files popup.
     if exact_mods == MOD_CONTROL && virtual_key == VK_E {
         state.shell.suppress_ctrl_char = Some('e');
-        crate::workbench_app::messages::search_quick_open::open_quick_open(state, QuickOpenMode::Files);
+        super::recent_files::open_recent_files(state);
         return Some(true);
     }
 

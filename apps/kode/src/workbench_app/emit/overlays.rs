@@ -25,6 +25,7 @@ pub(crate) mod project_switcher;
 mod prompt;
 pub(crate) mod push_preview;
 mod quick_open;
+pub(crate) mod recent_files;
 pub(crate) mod settings;
 pub(crate) mod shortcuts_modal;
 pub(crate) mod stripe_menu;
@@ -103,6 +104,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         match_highlight_style: Some(context.styles.shell.editor.selection_bg),
     };
     quick_open::emit(writer, context, &context.shell.w6.quick_open, qo_actions);
+    recent_files::emit(writer, context);
     emit_picker_and_rebase_overlays(writer, context);
     emit_lsp_overlays(writer, context);
     super::bottom::git_log::emit_overlays(writer, context);

@@ -104,14 +104,43 @@ pub(crate) fn close_view_and_record(
     close_res
 }
 
-/// Closes each view in `views` within `group`, recording every genuinely closed file-backed tab.
+/// Closes each clean view in `views` within `group` and raises the unsaved-change blocker for at
+/// most the first dirty last view without overwriting pending close state or losing unsaved edits.
 pub(crate) fn close_views_and_record(
     state: &mut WorkbenchState,
     group: EditorGroupId,
     views: &[ViewId],
 ) {
-    for &view_id in views {
+    let mut dirty_candidates = Vec::new();
+    let mut clean_candidates = Vec::new();
+    if let Ok(controller) = state.controller.try_borrow() {
+        for &vid in views {
+            let shared = controller
+                .registry_view_ids()
+                .iter()
+                .filter(|&&other| {
+                    other != vid
+                        && controller.display_path_for_view(other)
+                            == controller.display_path_for_view(vid)
+                })
+                .count()
+                > 0;
+            if controller.is_view_dirty(vid) && !shared {
+                dirty_candidates.push(vid);
+            } else {
+                clean_candidates.push(vid);
+            }
+        }
+    } else {
+        clean_candidates.extend_from_slice(views);
+    }
+    for view_id in clean_candidates {
         let _ = close_view_and_record(state, view_id, Some(group));
+    }
+    if let Some(&first_dirty) = dirty_candidates.first() {
+        let _ = state.controller.try_borrow_mut().map(|mut c| {
+            let _ = c.request_close_view_in_group(group, first_dirty);
+        });
     }
 }
 

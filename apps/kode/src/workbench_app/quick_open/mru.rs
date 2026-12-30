@@ -39,6 +39,20 @@ impl QuickOpenMru {
         self.files.touch(normalized);
     }
 
+    /// Removes `path` from the tracked recent-files list (used by `Delete` in Recent Files).
+    pub(crate) fn remove_file(&mut self, path: &str) {
+        let normalized = kode_core::strip_verbatim_prefix(path).replace('\\', "/");
+        if !normalized.is_empty() {
+            self.files.remove(&normalized);
+        }
+    }
+
+    /// Returns tracked recent file paths ordered from most-recently-visited to oldest.
+    #[must_use]
+    pub(crate) fn ordered_files(&self) -> &[String] {
+        self.files.ordered()
+    }
+
     /// Promotes `id` to the front of recent commands.
     pub(crate) fn record_command(&mut self, id: &str) {
         if id.is_empty() {

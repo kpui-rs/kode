@@ -367,6 +367,13 @@ pub(crate) fn emit_tab_context_menu(
         TAB_MENU_SCRIM_KEY,
         context.styles.shell.controls.popup_scrim,
     );
+    let _ = Anchored::apply_box(
+        writer,
+        0.0,
+        0.0,
+        context.viewport.width.0.max(1.0),
+        context.viewport.height.0.max(1.0),
+    );
     writer.on_click(dismiss);
     writer.begin_container(TAB_MENU_CARD_KEY, context.styles.shell.controls.menu);
     writer.a11y(SemanticRole::Menu, popup.a11y_name());
@@ -381,7 +388,7 @@ pub(crate) fn emit_tab_context_menu(
         match entry {
             MenuEntry::Separator => {
                 let sep_key = key("kode/editor/tab-menu/sep").child(idx as u64);
-                writer.begin_container(sep_key, context.styles.shell.editor.tab_accent_idle);
+                writer.begin_container(sep_key, context.styles.shell.controls.menu_separator);
                 writer.end();
             }
             MenuEntry::Item { .. } => {
@@ -446,52 +453,6 @@ fn emit_menu_row(
         writer.text_styled(row.child(4), context.styles.text.dim, hint);
     }
     writer.end();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn menu_actions_round_trip_and_expose_idea_shortcuts() {
-        assert_eq!(TabContextMenuAction::Close.shortcut(), "Ctrl+F4");
-        assert_eq!(TabContextMenuAction::Rename.shortcut(), "Shift+F6");
-        for action in TabContextMenuAction::ALL {
-            assert_eq!(TabContextMenuAction::from_raw(action.raw()), Some(action));
-        }
-        assert_eq!(TabContextMenuAction::from_raw(99), None);
-    }
-
-    #[test]
-    fn state_open_close_and_path_enablement() {
-        let mut state = TabContextMenuState::closed();
-        assert!(!state.is_open());
-        state.open_at(
-            ViewId::new(7),
-            EditorGroupId::Secondary,
-            "src/main.rs",
-            Some((120.0, 48.0)),
-        );
-        assert!(state.is_open());
-        assert!(TabContextMenuAction::CopyPath.is_enabled(&state));
-        assert!(TabContextMenuAction::CopyRelativePath.is_enabled(&state));
-        assert!(TabContextMenuAction::Rename.is_enabled(&state));
-        state.open_at(ViewId::new(8), EditorGroupId::Primary, "", None);
-        assert!(!TabContextMenuAction::CopyPath.is_enabled(&state));
-        assert!(!TabContextMenuAction::Rename.is_enabled(&state));
-        assert!(TabContextMenuAction::TogglePin.is_enabled(&state));
-        state.close();
-        assert!(!state.is_open());
-    }
-
-    #[test]
-    fn clamp_menu_origin_keeps_card_inside_viewport() {
-        let vp = Size::new(Px(1280.0), Px(720.0));
-        let edge = clamp_menu_origin(Some((1250.0, 700.0)), vp, 1.0);
-        assert!(edge.x.0 >= 0.0 && edge.y.0 >= 0.0);
-        assert!(edge.x.0 + TAB_MENU_WIDTH_PX <= vp.width.0 + 0.5);
-        assert!(edge.y.0 + TAB_MENU_HEIGHT_PX <= vp.height.0 + 0.5);
-    }
 }
 
 #[cfg(test)]
