@@ -83,7 +83,7 @@ fn en_us_and_zh_cn_have_full_key_param_and_ref_parity() {
     }
 }
 
-const SAMPLE_I18N_ARGS: [(&str, ArgValue<'_>); 99] = [
+const SAMPLE_I18N_ARGS: [(&str, ArgValue<'_>); 100] = [
         ("count", ArgValue::Int(0)),
         ("limit", ArgValue::Int(65_536)),
         ("name", ArgValue::Str("main.rs")),
@@ -183,6 +183,7 @@ const SAMPLE_I18N_ARGS: [(&str, ArgValue<'_>); 99] = [
         ("reference", ArgValue::Str("src/main.rs:42")),
         ("author", ArgValue::Str("Alice")),
         ("summary", ArgValue::Str("initial commit")),
+        ("cap", ArgValue::Int(200)),
     ];
 
 #[test]
