@@ -8,6 +8,10 @@ use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::{ActiveInput, PanelId};
 use kpui::platform::PlatformEvent;
 
+#[path = "commit_key.rs"]
+mod commit_key;
+pub(super) use self::commit_key::handle_commit_key;
+
 /// Tracks held modifier keys from `KeyInput` edges so `TextInput` and synthetic `PostMessage`
 /// chords respect `Ctrl`/`Alt`/`Meta`/`Shift` even when OS `GetKeyState` is unupdated.
 pub(super) fn update_held_mods(state: &mut WorkbenchState, vk: u32, pressed: bool) {
@@ -70,6 +74,14 @@ pub(super) fn handle_text_input(state: &mut WorkbenchState, text: &str, from_ime
     if let Some(suppressed) = state.shell.suppress_ctrl_char.take()
         && !from_ime
         && super::super::filter::is_suppressed_chord_text(text, suppressed)
+    {
+        return true;
+    }
+    // Any non-IME printable WM_CHAR arriving while Ctrl or Meta is held (excluding AltGr = Ctrl+Alt)
+    // is a trailing shortcut artifact and must never leak into buffers or text inputs.
+    if !from_ime
+        && (state.shell.held_mods & (super::MOD_CONTROL | super::MOD_META)) != 0
+        && (state.shell.held_mods & super::MOD_ALT) == 0
     {
         return true;
     }

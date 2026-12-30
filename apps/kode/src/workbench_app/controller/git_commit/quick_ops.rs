@@ -202,13 +202,13 @@ impl KodeWorkbench {
         if was_untracked {
             let target: PathBuf = repo.worktree_dir().join(Path::new(&normalized));
             std::fs::remove_file(&target).map_err(|error| {
-                let bak = backup_path.display().to_string();
+                let bak = kode_core::format_display_path(&backup_path);
                 let msg = error.to_string();
                 tr_args("git-err-remove-untracked", &[("path", ArgValue::Str(&bak)), ("err", ArgValue::Str(&msg))])
             })?;
             self.refresh_git_state();
         } else {
-            let bak = backup_path.display().to_string();
+            let bak = kode_core::format_display_path(&backup_path);
             self.git_log.spawn_commit_op(
                 vec![
                     "restore".to_owned(),
@@ -389,5 +389,36 @@ pub(super) fn toggle_amend(state: &mut crate::workbench_app::messages::Workbench
     state.amend_draft.draft_edited_by_user = !composer.amend && !composer.text().trim().is_empty();
     if !was_amend && composer.amend && had_draft {
         state.shell.notice = Some(tr("git-notice-amend-draft-kept"));
+    }
+}
+
+/// Formats a discard backup path for user-visible notices without Windows verbatim prefixes.
+#[cfg(test)]
+pub(crate) fn format_discard_backup_notice(path: &str, backup_path: &Path) -> String {
+    let bak = kode_core::format_display_path(backup_path);
+    tr_args(
+        "git-notice-restored",
+        &[("path", ArgValue::Str(path)), ("err", ArgValue::Str(&bak))],
+    )
+}
+
+#[cfg(test)]
+mod display_path_tests {
+    use super::*;
+
+    #[test]
+    fn discard_backup_notice_strips_windows_verbatim_prefix() {
+        let notice = format_discard_backup_notice(
+            "discard_me.txt",
+            Path::new(r"\\?\C:\Users\dev\AppData\Local\Temp\repo\.git\kode-discard-backups\a.bak"),
+        );
+        assert!(
+            !notice.contains(r"\\?\") && !notice.contains("//?/"),
+            "verbatim prefix leaked into discard notice: {notice}"
+        );
+        assert!(
+            notice.contains(r"C:\Users\dev\AppData\Local\Temp\repo\.git\kode-discard-backups\a.bak"),
+            "expected clean Windows path in notice: {notice}"
+        );
     }
 }

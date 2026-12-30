@@ -38,7 +38,7 @@ pub(super) fn emit_if_active(writer: &mut SlotWriter, context: &RenderContext<'_
     let restore_style = context.styles.shell.controls.button_for(&restore_label, true);
     let close_style = context.styles.shell.controls.button_for(&close_label, false);
 
-    writer.begin_container(banner, context.styles.shell.git_diff.diff_fold_bar);
+    writer.begin_container(banner, context.styles.shell.dock.banner_bar);
     writer.a11y(SemanticRole::Pane, &notice);
     writer.icon_source(
         banner.child(1),
