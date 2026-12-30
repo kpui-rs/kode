@@ -178,7 +178,7 @@ pub(super) fn handle_editor_context_action(
                 crate::workbench_app::input::diff_lsp_events::handle_go_to_type_definition(state);
         }
         EditorContextAction::FormatDocument => {
-            let _ = crate::workbench_app::input::diff_lsp_events::handle_format_document(state);
+            let _ = format_save::format_selection_or_document(state);
         }
         EditorContextAction::ShowFileHistory => super::palette_edit_ops::show_active_file_history(state),
         EditorContextAction::CompareWithBranch => crate::workbench_app::emit::overlays::compare_branch::open_for_active_file(state),

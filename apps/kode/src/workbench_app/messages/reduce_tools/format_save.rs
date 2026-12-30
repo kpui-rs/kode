@@ -347,6 +347,16 @@ pub(crate) fn try_start_external_format_async(state: &mut WorkbenchState) -> boo
         .map_err(|_| "workbench controller is already borrowed".to_owned())
         .and_then(|mut c| c.start_external_format_async(request));
     if let Err(err) = start_res {
+        if is_json
+            && !has_explicit_formatter_override(&state.shell.settings.jsonc_source, "json", &tools)
+            && let Some((live_source, _)) = state
+                .controller
+                .try_borrow()
+                .ok()
+                .and_then(|c| c.active_document_snapshot())
+        {
+            return try_format_json_builtin(state, &path, &live_source);
+        }
         push_format_toast(state, ToastSeverity::Error, err);
     }
     true
@@ -394,38 +404,58 @@ pub(crate) fn poll_external_format(state: &mut WorkbenchState) -> bool {
     let Some(result) = result else {
         return false;
     };
+    apply_external_format_result(state, result)
+}
+
+/// Applies one completed external format result, falling back to built-in JSON formatting when
+/// an un-overridden external tool fails or returns empty stdout for strict `.json`.
+fn apply_external_format_result(
+    state: &mut WorkbenchState,
+    result: crate::workbench_app::services::format_service::ExternalFormatResult,
+) -> bool {
     let live = state.controller.try_borrow().ok().and_then(|c| {
-        let (_, rev) = c.active_document_snapshot()?;
+        let (source, rev) = c.active_document_snapshot()?;
         let path = c.active_display_path()?;
-        Some((c.active_document_id_raw(), rev, path))
+        let tools = Arc::clone(&c.plugin_snapshot().tools);
+        Some((c.active_document_id_raw(), rev, path, source, tools))
     });
-    let Some((live_doc, live_rev, path)) = live else {
+    let Some((live_doc, live_rev, path, live_source, tools)) = live else {
         return false;
     };
     if (live_doc, live_rev) != (result.doc_id, result.base_rev) {
         return false;
     }
     let name = format_display_basename(&path);
+    let can_fallback_json = json_format::is_strict_json_path(&path)
+        && !has_explicit_formatter_override(&state.shell.settings.jsonc_source, "json", &tools);
     match result.outcome {
-        Ok(formatted) => match compute_minimal_diff(&result.source, &formatted) {
-            Some((start, end, replacement)) => {
-                match apply_minimal_diff_to_active(state, start, end, replacement, Some(&formatted))
-                {
-                    Ok(()) => push_format_toast(
-                        state,
-                        ToastSeverity::Success,
-                        format!("Formatted {name}"),
-                    ),
-                    Err(err) => push_format_toast(state, ToastSeverity::Error, err),
+        Ok(formatted) if !(can_fallback_json && formatted.trim().is_empty()) => {
+            match compute_minimal_diff(&result.source, &formatted) {
+                Some((start, end, replacement)) => {
+                    match apply_minimal_diff_to_active(state, start, end, replacement, Some(&formatted))
+                    {
+                        Ok(()) => push_format_toast(
+                            state,
+                            ToastSeverity::Success,
+                            format!("Formatted {name}"),
+                        ),
+                        Err(err) => push_format_toast(state, ToastSeverity::Error, err),
+                    }
                 }
+                None => push_format_toast(
+                    state,
+                    ToastSeverity::Info,
+                    format!("Already formatted {name}"),
+                ),
             }
-            None => push_format_toast(
-                state,
-                ToastSeverity::Info,
-                format!("Already formatted {name}"),
-            ),
-        },
+        }
+        Ok(_) => {
+            return try_format_json_builtin(state, &path, &live_source);
+        }
         Err(err) => {
+            if can_fallback_json {
+                return try_format_json_builtin(state, &path, &live_source);
+            }
             push_format_toast(state, ToastSeverity::Error, err);
         }
     }
@@ -458,3 +488,7 @@ pub(crate) fn format_selection_or_document(state: &mut WorkbenchState) -> bool {
 #[cfg(test)]
 #[path = "format_save_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "format_save_e2e_tests.rs"]
+mod e2e_tests;
