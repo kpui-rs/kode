@@ -86,7 +86,7 @@ pub(crate) struct ImpactSnapshot {
     pub(crate) find_bar_sig: u64,
     pub(crate) inlay_sig: u64,
     pub(crate) git_gutter_sig: u64,
-    pub(crate) gutter_popup_sig: u64,
+    pub(crate) gutter_popup_sig: u64, pub(crate) outline_ui_sig: u64,
     pub(crate) missing_on_disk_sig: u64,
 }
 
@@ -214,7 +214,7 @@ impl ImpactSnapshot {
             find_bar_sig: impact_table::find_bar_signature(shell),
             inlay_sig,
             git_gutter_sig: impact_table::git_gutter_signature(shell) ^ crate::workbench_app::emit::editor::gutter_diff::blame_gutter_impact_hash(shell).rotate_left(17),
-            gutter_popup_sig: impact_table::gutter_popup_signature(shell),
+            gutter_popup_sig: impact_table::gutter_popup_signature(shell), outline_ui_sig: crate::workbench_app::emit::project::outline::outline_ui_signature(state),
             missing_on_disk_sig,
         }
     }
@@ -381,7 +381,7 @@ pub(crate) fn diff_impact_snapshots(before: &ImpactSnapshot, after: &ImpactSnaps
             mask = mask.union(RegionMask::OVERLAY);
         }
     }
-    if before.versions.right.outline_gen != after.versions.right.outline_gen {
+    if before.versions.right.outline_gen != after.versions.right.outline_gen || before.outline_ui_sig != after.outline_ui_sig {
         mask = mask.union(after.visible_dock_for(PanelId::Outline));
     }
     if before.versions.bottom.diag_gen != after.versions.bottom.diag_gen
@@ -493,7 +493,7 @@ fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
     h = h.rotate_left(3) ^ hash_bytes(s.branch_filter.as_bytes());
     h = h.rotate_left(3) ^ hash_bytes(s.new_branch_name.as_bytes());
     h = h.rotate_left(3) ^ hash_bytes(s.w6.quick_open.query.as_bytes());
-    h = h.rotate_left(3) ^ s.w6.recent_files.impact_hash();
+    h = h.rotate_left(3) ^ s.w6.recent_files.impact_hash() ^ s.w6.file_structure.impact_hash().rotate_left(11);
     h = h.rotate_left(3) ^ (s.tab_overflow_page as u64);
     h = h.rotate_left(3) ^ state.lsp_bridge.overlay_impact_hash();
     h ^ crate::workbench_app::emit::project::explorer::new_popup::new_popup_impact_hash() ^ crate::workbench_app::emit::overlays::gutter_menu::gutter_menu_impact_hash(s).rotate_left(13)

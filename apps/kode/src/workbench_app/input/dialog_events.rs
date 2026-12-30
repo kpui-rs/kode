@@ -142,6 +142,13 @@ fn handle_w8_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
             modifiers,
         ));
     }
+    if state.shell.w6.file_structure.open {
+        return Some(super::file_structure::handle_file_structure_key(
+            state,
+            virtual_key,
+            modifiers,
+        ));
+    }
     if state.shell.w6.quick_open.open {
         return match handle_quick_open_key(&mut state.shell.w6.quick_open, virtual_key, modifiers) {
             QuickOpenInputOutcome::Ignored => None,
@@ -167,6 +174,10 @@ fn handle_w8_key(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16) -
         };
         if mode == crate::workbench_app::quick_open::QuickOpenMode::RecentFiles {
             super::recent_files::open_recent_files(state);
+        } else if mode == crate::workbench_app::quick_open::QuickOpenMode::Symbols
+            && virtual_key == super::file_structure::VK_F12
+        {
+            super::file_structure::open_file_structure(state);
         } else {
             open_quick_open(state, mode);
         }
@@ -385,6 +396,9 @@ pub(super) fn handle_w8_text(state: &mut WorkbenchState, text: &str) -> Option<b
     }
     if state.shell.w6.recent_files.open {
         return Some(super::recent_files::handle_recent_files_text(state, text));
+    }
+    if state.shell.w6.file_structure.open {
+        return Some(super::file_structure::handle_file_structure_text(state, text));
     }
     if state.shell.w6.quick_open.open {
         if let Some(suppressed) = state.shell.suppress_ctrl_char.take()

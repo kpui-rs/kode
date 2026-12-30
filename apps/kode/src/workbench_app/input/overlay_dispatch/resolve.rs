@@ -22,6 +22,7 @@ pub(crate) enum TopmostOverlay {
     Settings,
     QuickOpen,
     RecentFiles,
+    FileStructure,
     FindInFiles,
     FloatingPicker,
     BranchPopup,
@@ -105,6 +106,9 @@ fn resolve_transient_overlay(state: &WorkbenchState) -> Option<TopmostOverlay> {
     }
     if state.shell.w6.recent_files.open {
         return Some(TopmostOverlay::RecentFiles);
+    }
+    if state.shell.w6.file_structure.open {
+        return Some(TopmostOverlay::FileStructure);
     }
     if state.shell.w6.find_in_files_open {
         return Some(TopmostOverlay::FindInFiles);

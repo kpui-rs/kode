@@ -451,6 +451,7 @@ pub(super) fn reduce_dd11_statusbar(state: &mut WorkbenchState, msg: super::Stat
         StatusbarMsg::OutlineExpandAll => outline_expand_all(state),
         StatusbarMsg::OutlineCollapseAll => outline_collapse_all(state),
         StatusbarMsg::OutlineClearFilter => outline_clear_filter(state),
+        StatusbarMsg::OutlineToggleSort => { state.shell.w6.outline_sort_alpha = !state.shell.w6.outline_sort_alpha; }
         _ => {}
     }
 }

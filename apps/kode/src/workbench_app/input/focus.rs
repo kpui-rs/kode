@@ -57,6 +57,7 @@ pub(crate) fn shell_overlay_open(shell: &ShellState) -> bool {
         || shell.plugin_gui.consent_dialog_open
         || shell.w6.quick_open.open
         || shell.w6.recent_files.open
+        || shell.w6.file_structure.open
         || shell.w6.floating_picker.open
         || shell.w6.floating_picker.recorder.active
         || shell.w6.find_in_files_open
