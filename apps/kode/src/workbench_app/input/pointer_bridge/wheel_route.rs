@@ -169,13 +169,17 @@ pub(super) fn try_handle_split_pane_down(
         shift: bridge.shift_held,
         alt: bridge.alt_held,
     };
-    Some(pane_hit::handle_pane_pointer_down(
+    let pane_width_px = ctx
+        .node_bounds(kpui::prelude::LocalNodeKey::semantic(hit.surface_key))
+        .map(|b| b.size.width.0);
+    Some(pane_hit::handle_pane_pointer_down_with_width(
         state,
         &mut bridge.editor,
         now_ms,
         pos,
         mods,
         hit,
+        pane_width_px,
     ))
 }
 

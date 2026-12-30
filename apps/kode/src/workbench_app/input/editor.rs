@@ -29,10 +29,9 @@ pub(crate) use self::find_replace::{
     FindReplaceState, handle_find_replace_key, handle_find_replace_text, no_results_label,
     replace_all_with_state, replace_current_with_state, run_find_with_state,
 };
-#[allow(
-    unused_imports,
-    reason = "Public-crate Wave 7B pointer/IME hooks wired by Integration Owner"
-)]
+#[cfg(test)]
+pub(crate) use self::pointer::resolve_doc_byte;
+#[allow(unused_imports, reason = "Public-crate Wave 7B pointer/IME hooks wired by Integration Owner")]
 pub(crate) use self::pointer::{
     EditorPointerTarget, compute_ime_cursor_area, handle_horizontal_wheel,
     handle_ime_composition_change, handle_pointer_cancel_or_blur, handle_pointer_move,
@@ -105,9 +104,8 @@ pub(super) fn handle_editor_key(
     if exact_mods == MOD_ALT && editor_owns_input(state) {
         return match virtual_key {
             VK_UP => Some(with_notice(state, |c| c.move_active_lines_up().map(|_| ()))),
-            VK_DOWN => Some(with_notice(state, |c| {
-                c.move_active_lines_down().map(|_| ())
-            })),
+            VK_DOWN => Some(with_notice(state, |c| c.move_active_lines_down().map(|_| ()))),
+            VK_Z => Some(crate::workbench_app::messages::reduce_p1::toggle_word_wrap_with_notice(state).map_or_else(|e| { state.shell.notice = Some(e); true }, |()| true)),
             _ => None,
         };
     }

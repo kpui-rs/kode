@@ -301,6 +301,15 @@ fn handle_editor_lsp_key(
             ),
         );
     }
+    if exact_mods == (MOD_CONTROL | MOD_ALT)
+        && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT)
+        && state
+            .controller
+            .try_borrow()
+            .is_ok_and(|c| c.split_layout().split_active)
+    {
+        return None;
+    }
     if (exact_mods == (MOD_CONTROL | MOD_ALT) || exact_mods == MOD_ALT)
         && (virtual_key == VK_LEFT || virtual_key == VK_RIGHT)
     {

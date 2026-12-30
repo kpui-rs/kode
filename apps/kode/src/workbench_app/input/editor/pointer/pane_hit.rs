@@ -6,7 +6,7 @@
 use kode_editor::selection_gesture::PointerGestureModifiers;
 use kpui::prelude::{CaptureRequest, EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect};
 
-use super::{EditorPointerTarget, PointerSelectionState, handle_pointer_down_with_mods};
+use super::{EditorPointerTarget, PointerSelectionState};
 use crate::workbench_app::controller::split_groups::EditorGroupId;
 use crate::workbench_app::emit::editor::split;
 use crate::workbench_app::messages::WorkbenchState;
@@ -207,6 +207,7 @@ pub(crate) fn focus_pane_group(state: &mut WorkbenchState, pane_id: u32) -> bool
 }
 
 /// Focuses the clicked split pane and routes pointer-down into that pane's active view.
+#[cfg(test)]
 pub(crate) fn handle_pane_pointer_down(
     state: &mut WorkbenchState,
     pointer: &mut PointerSelectionState,
@@ -215,8 +216,46 @@ pub(crate) fn handle_pane_pointer_down(
     mods: PointerGestureModifiers,
     hit: PaneHitResult,
 ) -> CaptureRequest {
+    handle_pane_pointer_down_with_width(state, pointer, now_ms, pt, mods, hit, None)
+}
+
+/// Computes the exact wrapped column budget matching `emit/editor/split/pane_rows.rs`.
+fn split_pane_wrap_columns(state: &WorkbenchState, pane_width_px: f32) -> Option<usize> {
+    if !state.shell.settings.word_wrap || !pane_width_px.is_finite() || pane_width_px <= 0.0 {
+        return None;
+    }
+    let total_lines = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|c| c.active_tab().map(|t| t.buffer().line_count()))
+        .unwrap_or(1);
+    let cell_w = crate::workbench_app::font_metrics::TextMetrics::for_font_size(f32::from(
+        state.shell.settings.font_size.max(8),
+    ))
+    .cell_width_px();
+    let gutter_w = crate::workbench_app::emit::editor::guides::gutter_width_px(total_lines, cell_w);
+    Some(
+        ((pane_width_px - gutter_w - 12.0).max(80.0) / cell_w.max(1.0))
+            .floor()
+            .max(16.0) as usize,
+    )
+}
+
+/// Focuses the clicked split pane and routes pointer-down using the pane's actual width so
+/// word-wrapped continuation clicks land on the exact character column.
+pub(crate) fn handle_pane_pointer_down_with_width(
+    state: &mut WorkbenchState,
+    pointer: &mut PointerSelectionState,
+    now_ms: u64,
+    pt: Point<Px>,
+    mods: PointerGestureModifiers,
+    hit: PaneHitResult,
+    pane_width_px: Option<f32>,
+) -> CaptureRequest {
     let _ = focus_pane_group(state, hit.pane_id);
-    handle_pointer_down_with_mods(state, pointer, now_ms, pt, mods, hit.target)
+    let wrap_cols = pane_width_px.and_then(|w| split_pane_wrap_columns(state, w));
+    super::handle_pointer_down_with_wrap(state, pointer, now_ms, pt, mods, hit.target, wrap_cols)
 }
 
 /// Scrolls the hovered split pane independently without transferring active focus.

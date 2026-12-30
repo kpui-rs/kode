@@ -100,7 +100,7 @@ pub(super) fn register_tabs(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<TabBarStyles, RegisterError> {
-    let tab_accent_dim = with_alpha_factor(colors.accent_fill, 0.5);
+    let tab_accent_dim = colors.divider;
     let tab_fill_focused = colors.card;
     let (tabbar, tabs_scroll, tab, tab_active, tab_active_inactive) =
         register_tab_shell(setup, colors, tab_fill_focused)?;

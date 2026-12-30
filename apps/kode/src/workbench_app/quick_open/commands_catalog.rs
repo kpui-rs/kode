@@ -203,6 +203,8 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("editor.undo", "cmd-edit-undo", "cmd-cat-edit", "undo revert", QuickOpenAction::Undo),
     def("editor.redo", "cmd-edit-redo", "cmd-cat-edit", "redo", QuickOpenAction::Redo),
     def("editor.split", "cmd-view-split-editor", "cmd-cat-view", "split editor pane", QuickOpenAction::Command(Command::SplitEditor)),
+    def("view.move_to_opposite_group", "cmd-view-move-to-opposite-group", "cmd-cat-view", "move tab opposite other split group pane", QuickOpenAction::Command(Command::MoveTabToOtherPane)),
+    def("view.focus_other_split_group", "cmd-view-focus-other-group", "cmd-cat-view", "focus other next split group pane", QuickOpenAction::Command(Command::FocusNextPane)),
     def("editor.toggle_preview", "cmd-editor-toggle-preview", "cmd-cat-view", "preview markdown image hex csv", QuickOpenAction::Command(Command::TogglePreview)),
     def("editor.close_preview", "cmd-editor-close-preview", "cmd-cat-view", "close preview", QuickOpenAction::Command(Command::ClosePreview)),
     def("view.toggle_left_dock", "cmd-view-toggle-left-dock", "cmd-cat-view", "sidebar left dock toggle explorer", QuickOpenAction::Command(Command::ToggleLeftDock)),

@@ -45,11 +45,12 @@ pub(crate) enum TabContextMenuAction {
     SplitDown = 11,
     MoveToNewWindow = 12,
     CopyRelativePath = 13,
+    MoveToOppositeGroup = 14,
 }
 
 impl TabContextMenuAction {
     /// Menu items in exact WP-C3 product-spec display order.
-    pub(crate) const ALL: [Self; 14] = [
+    pub(crate) const ALL: [Self; 15] = [
         Self::Close,
         Self::CloseOthers,
         Self::CloseToRight,
@@ -60,6 +61,7 @@ impl TabContextMenuAction {
         Self::Rename,
         Self::OpenInSecondarySplit,
         Self::SplitDown,
+        Self::MoveToOppositeGroup,
         Self::MoveToNewWindow,
         Self::CopyPath,
         Self::CopyRelativePath,
@@ -88,6 +90,7 @@ impl TabContextMenuAction {
             11 => Some(Self::SplitDown),
             12 => Some(Self::MoveToNewWindow),
             13 => Some(Self::CopyRelativePath),
+            14 => Some(Self::MoveToOppositeGroup),
             _ => None,
         }
     }
@@ -106,6 +109,7 @@ impl TabContextMenuAction {
             Self::OpenInSecondarySplit => "editor-tab-menu-split-right",
             Self::SplitDown => "editor-tab-menu-split-down",
             Self::MoveToNewWindow => "editor-tab-menu-move-window",
+            Self::MoveToOppositeGroup => "editor-tab-menu-move-opposite",
             Self::CopyPath => "editor-tab-menu-copy-path",
             Self::CopyRelativePath => "editor-tab-menu-copy-rel",
             Self::RevealInExplorer => "editor-tab-menu-reveal",
@@ -134,6 +138,7 @@ impl TabContextMenuAction {
             Self::OpenInSecondarySplit => KodeIcon::DiffSideBySide.source(),
             Self::SplitDown => KodeIcon::DiffTopBottom.source(),
             Self::MoveToNewWindow => KodeIcon::Project.source(),
+            Self::MoveToOppositeGroup => KodeIcon::ArrowRight.source(),
             Self::CopyPath | Self::CopyRelativePath => KodeIcon::CopyPath.source(),
             Self::RevealInExplorer => KodeIcon::FolderOpen.source(),
         }
@@ -157,13 +162,15 @@ impl TabContextMenuAction {
                 | Self::CloseSaved
                 | Self::TogglePin
                 | Self::Rename
-                | Self::MoveToNewWindow => false,
+                | Self::MoveToNewWindow
+                | Self::MoveToOppositeGroup => false,
             };
         }
         match self {
             Self::CopyPath | Self::CopyRelativePath | Self::RevealInExplorer | Self::Rename => {
                 !state.target_path.trim().is_empty()
             }
+            Self::MoveToOppositeGroup => state.split_active && state.target_view.is_some(),
             _ => state.target_view.is_some(),
         }
     }
@@ -182,6 +189,7 @@ impl TabContextMenuAction {
 pub(crate) struct TabContextMenuState {
     pub(crate) open: bool,
     pub(crate) is_diff: bool,
+    pub(crate) split_active: bool,
     pub(crate) target_view: Option<ViewId>,
     pub(crate) target_group: EditorGroupId,
     pub(crate) target_path: String,
@@ -194,6 +202,7 @@ impl TabContextMenuState {
         Self {
             open: false,
             is_diff: false,
+            split_active: false,
             target_view: None,
             target_group: EditorGroupId::Primary,
             target_path: String::new(),
@@ -235,6 +244,7 @@ impl TabContextMenuState {
     pub(crate) fn close(&mut self) {
         self.open = false;
         self.is_diff = false;
+        self.split_active = false;
         self.target_view = None;
         self.target_path.clear();
         self.anchor_pos = None;
@@ -264,6 +274,7 @@ pub(crate) struct TabContextMenuBindings {
     pub(crate) split_down: Option<BoundAction>,
     pub(crate) move_to_new_window: Option<BoundAction>,
     pub(crate) copy_relative_path: Option<BoundAction>,
+    pub(crate) move_to_opposite_group: Option<BoundAction>,
 }
 
 impl TabContextMenuBindings {
@@ -284,6 +295,7 @@ impl TabContextMenuBindings {
             TabContextMenuAction::SplitDown => self.split_down,
             TabContextMenuAction::MoveToNewWindow => self.move_to_new_window,
             TabContextMenuAction::CopyRelativePath => self.copy_relative_path,
+            TabContextMenuAction::MoveToOppositeGroup => self.move_to_opposite_group,
         }
     }
 }

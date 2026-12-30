@@ -232,3 +232,38 @@ fn corrupt_session_snapshot_materializes_missing_pane_and_keeps_valid_focus() {
     assert!(restored.pane(restored.focused()).is_some());
     assert_eq!(restored.pane_count(), restored.pane_order().len());
 }
+
+#[test]
+fn closing_last_primary_tab_collapses_split_and_promotes_secondary() {
+    let docs = map_docs(&[(1, 10), (2, 20), (3, 30)]);
+    let doc_of = |vid| docs.get(&vid).copied();
+    let mut layout = SplitLayoutState::new();
+    layout.open_view_in_group(P, v(1));
+    layout.open_view_in_group(S, v(2));
+    layout.open_view_in_group(S, v(3));
+    assert!(layout.split_active);
+    let disp = layout.close_view_in_group(P, v(1), doc_of);
+    assert_eq!(
+        disp,
+        CloseViewDisposition::CloseDocumentIfCleanOrPrompt {
+            document_id: d(10),
+            collapsed_secondary: true,
+        }
+    );
+    assert!(!layout.split_active, "must collapse to single-pane mode with zero empty dead panes");
+    assert_eq!(layout.active_group, P);
+    assert_eq!(layout.primary.tab_order, vec![v(2), v(3)]);
+    assert_eq!(layout.primary.active_view, Some(v(3)));
+    assert!(layout.secondary.is_empty());
+
+    // Registry sync also collapses cleanly when primary disappears externally.
+    layout.open_view_in_group(S, v(2));
+    assert!(layout.split_active);
+    layout.primary.tab_order.clear();
+    layout.primary.active_view = None;
+    layout.sync_with_registry(&[v(2), v(3)], Some(v(2)));
+    assert!(!layout.split_active);
+    assert_eq!(layout.active_group, P);
+    assert_eq!(layout.primary.tab_order, vec![v(2), v(3)]);
+    assert_eq!(layout.primary.active_view, Some(v(2)));
+}
