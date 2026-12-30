@@ -1,15 +1,16 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Live `10px` right-edge editor overview ruler powered by `kpui::kit::OverviewRuler`.
+//! Unified `14px` right-edge editor overview ruler and scrollbar track powered by `kpui::kit::OverviewRuler`.
 //!
-//! Displays diagnostics (error/warning), active Find-in-file matches, live Git gutter diff hunks
-//! (added/modified/deleted), and the current viewport thumb. A fixed 64-bucket stack array caps
-//! emitted vector marks and hit targets at `<= 64` even on 20,000+ line files in `O(N)` time and
-//! `O(1)` extra memory, merging nearby lines by highest severity so clicking always jumps to the
-//! most important line in that band and centers the viewport.
+//! Displays diagnostics (error/warning), active Find-in-file matches, and live Git gutter diff
+//! hunks (added/modified/deleted) inside the same single `14px` track as `emit_scrollbar`.
+//! Passes `viewport: None` so only ONE draggable scrollbar thumb exists (zero duplicate thumbs).
+//! A fixed 64-bucket stack array caps emitted vector marks and hit targets at `<= 64` even on
+//! 20,000+ line files in `O(N)` time and `O(1)` extra memory, merging nearby lines by highest
+//! severity so clicking always jumps to the most important line in that band.
 
-use kpui::kit::{OverviewMark, OverviewRuler, OverviewRulerStyles, OverviewViewport};
+use kpui::kit::{OverviewMark, OverviewRuler, OverviewRulerStyles};
 use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SlotWriter};
 use kpui::types::Color;
 
@@ -19,14 +20,12 @@ use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::lsp::ProblemItemView;
 use crate::workbench_app::theme::ThemeColors;
 
-/// Fixed width of the editor overview ruler strip in logical pixels (`10.0 px`).
-pub(crate) const OVERVIEW_RULER_WIDTH_PX: f32 = kpui::kit::OVERVIEW_RULER_WIDTH_PX;
+/// Fixed width of the unified right-edge scrollbar and overview mark track (`14.0 px`).
+pub(crate) const OVERVIEW_SCROLLBAR_WIDTH_PX: f32 = 14.0;
 /// Maximum bucketed marks emitted per frame so massive files stay bounded (`<= 64`).
 pub(crate) const MAX_EDITOR_OVERVIEW_MARKS: usize = 64;
 /// Minimum rendered height of one overview mark band in logical pixels.
 pub(crate) const MIN_EDITOR_OVERVIEW_MARK_H_PX: f32 = 3.0;
-/// Minimum rendered height of the translucent viewport thumb in logical pixels.
-pub(crate) const MIN_EDITOR_OVERVIEW_VIEWPORT_H_PX: f32 = 14.0;
 /// Warm gold marker tint for active Find-in-file hits on dark surfaces.
 const SEARCH_MATCH_GOLD_DARK: Color = Color::from_rgba8_unpremultiplied(0xE8, 0xB8, 0x4B, 0xFF);
 /// Warm amber-gold marker tint for active Find-in-file hits on light surfaces.
@@ -56,7 +55,6 @@ pub(crate) struct EditorOverviewBucket {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EditorOverviewInput<'a> {
     pub(crate) total_lines: usize,
-    pub(crate) first_visible_row: usize,
     pub(crate) visible_rows: usize,
     pub(crate) total_display_rows: usize,
     pub(crate) track_height_px: f32,
@@ -261,36 +259,20 @@ pub(crate) fn build_editor_overview_ruler(
         })
         .collect();
 
-    let vp_denom = input.total_display_rows.max(1) as f32;
-    let vp_start = (input.first_visible_row.min(input.total_display_rows) as f32 / vp_denom)
-        .clamp(0.0, 1.0);
-    let vp_end = (input
-        .first_visible_row
-        .saturating_add(input.visible_rows.max(1))
-        .min(input.total_display_rows) as f32
-        / vp_denom)
-        .clamp(vp_start, 1.0);
-
+    // Omit `OverviewViewport` so `emit_scrollbar` owns the single draggable thumb in this track.
     Some(
         OverviewRuler::new(marks)
             .with_a11y_label("Editor overview ruler")
-            .with_width_px(OVERVIEW_RULER_WIDTH_PX)
-            .with_min_mark_height_px(MIN_EDITOR_OVERVIEW_MARK_H_PX)
-            .with_min_viewport_height_px(MIN_EDITOR_OVERVIEW_VIEWPORT_H_PX)
-            .with_viewport(OverviewViewport::new(
-                vp_start,
-                vp_end,
-                kpui::kit::with_alpha(colors.text_muted, 0.16),
-            )),
+            .with_width_px(OVERVIEW_SCROLLBAR_WIDTH_PX)
+            .with_min_mark_height_px(MIN_EDITOR_OVERVIEW_MARK_H_PX),
     )
 }
 
-/// Emits the live `10px` overview ruler along the right edge of the active editor surface.
+/// Emits the unified `14px` track background, `1px` left divider hairline, and clickable marks.
 pub(super) fn emit_editor_overview_ruler(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     parent: NodeKey,
-    first_row: usize,
     visible_lines: usize,
     total_rows: usize,
 ) {
@@ -310,7 +292,6 @@ pub(super) fn emit_editor_overview_ruler(
         );
     let input = EditorOverviewInput {
         total_lines,
-        first_visible_row: first_row,
         visible_rows: visible_lines,
         total_display_rows: total_rows,
         track_height_px: track_h,
@@ -334,7 +315,7 @@ pub(super) fn emit_editor_overview_ruler(
 
     writer.begin_container(parent, track_style);
     if let Ok(ov) = LayoutOverride::new_checked(
-        OVERVIEW_RULER_WIDTH_PX,
+        OVERVIEW_SCROLLBAR_WIDTH_PX,
         track_h,
         0.0,
         0.0,
@@ -417,7 +398,6 @@ mod tests {
         let snap = GitGutterSnapshot::new(0, 0, statuses).with_hunks(vec![hunk]);
         let input = EditorOverviewInput {
             total_lines: total,
-            first_visible_row: 5_000,
             visible_rows: 40,
             total_display_rows: total,
             track_height_px: 800.0,
@@ -431,14 +411,15 @@ mod tests {
         let ruler = build_editor_overview_ruler(&input, dark, route)
             .unwrap_or_else(|| panic!("expected overview ruler"));
         assert!(ruler.marks().len() <= MAX_EDITOR_OVERVIEW_MARKS);
-        assert_eq!(ruler.width_px(), 10.0);
+        assert_eq!(ruler.width_px(), OVERVIEW_SCROLLBAR_WIDTH_PX);
         assert!(
             ruler.marks().iter().any(|m| m.color() == dark.err && m.action() == Some(route.bind(5_000))),
             "expected highest-priority red error mark to preserve jump target line 5000"
         );
-        let vp = ruler.viewport().unwrap_or_else(|| panic!("expected viewport thumb"));
-        assert!((vp.start_frac() - 0.25).abs() < 0.01);
-        assert!(vp.end_frac() > vp.start_frac());
+        assert!(
+            ruler.viewport().is_none(),
+            "editor overview ruler must omit viewport thumb so only emit_scrollbar renders one thumb"
+        );
     }
 
     #[test]
@@ -448,7 +429,6 @@ mod tests {
         let dark = UiTheme::Dark.colors();
         let inactive = EditorOverviewInput {
             total_lines: 30,
-            first_visible_row: 0,
             visible_rows: 40,
             total_display_rows: 30,
             track_height_px: 600.0,
@@ -468,5 +448,39 @@ mod tests {
         assert_eq!(ruler.marks().len(), 3);
         assert!(ruler.marks().iter().all(|m| m.color() == SEARCH_MATCH_GOLD_DARK));
         assert_eq!(ruler.marks()[1].action(), Some(route.bind(15)));
+    }
+
+    #[test]
+    fn unified_editor_right_edge_emits_single_14px_track_and_single_thumb() {
+        use kpui::prelude::{HeadlessHost, LocalNodeKey, Px, Size, WindowId};
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("kode-w28-unified-{}-{nonce}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let src: String = (1..=200).map(|i| format!("let line_{i} = {i};\n")).collect();
+        std::fs::write(dir.join("long.rs"), src).unwrap_or_else(|e| panic!("write: {e}"));
+        let mut session = crate::fixture::create_workbench_runtime_with_settings(
+            &kode_core::WorkbenchSettings::new(), crate::workbench_app::shell_state::SettingsState::default(),
+            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))), &dir, WindowId::INVALID,
+        ).unwrap_or_else(|e| panic!("{e}"));
+        let id = session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.paths.borrow_mut().intern("long.rs");
+        session.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::OpenFile(id)).unwrap_or_else(|e| panic!("{e}"));
+        session.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::FocusEditor).unwrap_or_else(|e| panic!("{e}"));
+        let surface = NodeKey::from_str("kode/editor/surface");
+        let (sb_key, ruler_key) = (surface.child(30), surface.child(31));
+        let slots = session.runtime.kernel().committed_scope_slots(session.scopes.editor).unwrap_or_else(|| panic!("missing editor slots"));
+        assert!(slots.iter().any(|s| s.key == sb_key), "missing scrollbar track");
+        assert!(slots.iter().any(|s| s.key == sb_key.child(1)), "missing single scrollbar thumb");
+        assert!(slots.iter().any(|s| s.key == ruler_key), "missing unified 14px track");
+        assert!(!slots.iter().any(|s| s.key == ruler_key.child(2).child(1)), "duplicate OverviewViewport thumb must not exist");
+        let sb_ov = session.runtime.kernel().committed_layout_override(session.scopes.editor, LocalNodeKey::semantic(sb_key)).unwrap_or_else(|| panic!("missing scrollbar override"));
+        let r_ov = session.runtime.kernel().committed_layout_override(session.scopes.editor, LocalNodeKey::semantic(ruler_key)).unwrap_or_else(|| panic!("missing ruler override"));
+        assert!((r_ov.width_px() - OVERVIEW_SCROLLBAR_WIDTH_PX).abs() <= 0.5, "track width {} != 14.0", r_ov.width_px());
+        let track_q = session.runtime.frame_plan().quads().iter().find(|q| (q.bounds[2] - OVERVIEW_SCROLLBAR_WIDTH_PX).abs() <= 0.5 && q.bounds[3] >= 100.0).map(|q| q.bounds).unwrap_or_else(|| panic!("missing 14px unified track quad"));
+        let surface_x = crate::theme::metrics::STRIPE_W + crate::theme::metrics::LEFT_DOCK;
+        let sb_abs_left = surface_x + sb_ov.offset_x_px();
+        let sb_abs_right = sb_abs_left + sb_ov.width_px();
+        assert!(sb_abs_left >= track_q[0] - 2.0 && sb_abs_right <= track_q[0] + track_q[2] + 2.0, "sb [{sb_abs_left}..{sb_abs_right}] outside 14px track [{}, {}]", track_q[0], track_q[0] + track_q[2]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

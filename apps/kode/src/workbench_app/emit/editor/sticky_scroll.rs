@@ -13,12 +13,12 @@ use kode_buffer::TextBuffer;
 use kode_editor::{FoldingMap, Language};
 use kpui::prelude::{NodeKey, SlotWriter};
 
-use super::guides;
+use super::{guides, helpers};
 use crate::workbench_app::emit::common::RenderContext;
-use crate::workbench_app::input::splitters::layout_override_fixed_w;
+use crate::workbench_app::input::splitters::{layout_override_fixed_h, layout_override_fixed_w};
 use crate::workbench_app::model::StickyHeaderView;
 
-/// Maximum pinned sticky rows mirroring Winc's `STICKY_MAX = 5`.
+/// Maximum pinned sticky rows capped at five lines.
 pub(crate) const STICKY_MAX_ROWS: usize = 5;
 /// Maximum upward scan distance (lines) bounding Markdown heading cost on huge files.
 const SCAN_UP_LINES: usize = 2_000;
@@ -219,49 +219,82 @@ pub(crate) fn emit_sticky_headers(
     ))
     .cell_width_px();
     let gutter_w = guides::gutter_width_px(context.view.editor_total_lines, cell_w);
+    let max_cols = helpers::visible_editor_columns(context);
+    let syntax = context
+        .editor_font_tier
+        .syntax
+        .with_italic_comments(context.shell.settings.v5.italic_comments);
+    let row_h = context.editor_font_tier.row_height_px.max(12.0);
+    // Reserve exact integer row heights plus 1px divider child and 1px bottom padding so the
+    // opaque sticky surface never slices the top of the first scrolled code line beneath it.
+    let sticky_total_h = (headers.len() as f32) * row_h + 2.0;
     let root = parent.child(9);
-    writer.container(root, context.editor_font_tier.sticky_root, |writer| {
-        for (idx, header) in headers.iter().enumerate() {
-            let row_node = root.child(idx as u64 + 1);
-            // Use the transparent row style so `sticky_root`'s elevated surface shows cleanly
-            // without mimicking the active caret line highlight.
-            writer.begin_container(row_node, context.editor_font_tier.row);
-            writer.on_click(context.routes.jump_to_line.bind(header.line));
-            writer.begin_container(row_node.child(1), context.editor_font_tier.gutter);
-            if let Some(over) = layout_override_fixed_w(gutter_w) {
-                writer.set_layout_override(over);
-            }
-            // Gutter slot order matches regular and split rows: line number -> 16px fold -> 7px Git.
-            let num = header.line.to_string();
-            writer.text_styled(row_node.child(2), context.editor_font_tier.gutter_dim, &num);
-            writer.begin_container(row_node.child(8), context.editor_font_tier.fold_slot);
-            if let Some(over) = layout_override_fixed_w(16.0) {
-                writer.set_layout_override(over);
-            }
-            writer.end();
-            writer.begin_container(row_node.child(7), context.styles.shell.frame.fit_row);
-            if let Some(over) = layout_override_fixed_w(7.0) {
-                writer.set_layout_override(over);
-            }
-            writer.end();
-            writer.end();
-            writer.container(
-                row_node.child(3),
-                context.editor_font_tier.code_layer,
-                |writer| {
-                    writer.text_styled(
-                        row_node.child(4),
-                        context.editor_font_tier.syntax.body,
-                        &header.text,
-                    );
-                },
-            );
-            writer.end();
+    writer.begin_container(root, context.editor_font_tier.sticky_root);
+    if let Some(over) = layout_override_fixed_h(sticky_total_h) {
+        writer.set_layout_override(over);
+    }
+    for (idx, header) in headers.iter().enumerate() {
+        let row_node = root.child(idx as u64 + 1);
+        // Use the transparent row style so `sticky_root`'s elevated opaque surface shows
+        // cleanly without mimicking the active caret line highlight.
+        writer.begin_container(row_node, context.editor_font_tier.row);
+        writer.on_click(context.routes.jump_to_line.bind(header.line));
+        writer.begin_container(row_node.child(1), context.editor_font_tier.gutter);
+        if let Some(over) = layout_override_fixed_w(gutter_w) {
+            writer.set_layout_override(over);
         }
-        // Crisp 1px separator beneath pinned scope rows so they never blend into scrolled lines.
-        writer.begin_container(root.child(99), context.styles.splitters.horizontal_line);
+        // Gutter slot order matches regular and split rows: line number -> 16px fold -> 7px Git.
+        let num = header.line.to_string();
+        writer.text_styled(row_node.child(2), context.editor_font_tier.gutter_dim, &num);
+        writer.begin_container(row_node.child(8), context.editor_font_tier.fold_slot);
+        if let Some(over) = layout_override_fixed_w(16.0) {
+            writer.set_layout_override(over);
+        }
         writer.end();
-    });
+        writer.begin_container(row_node.child(7), context.styles.shell.frame.fit_row);
+        if let Some(over) = layout_override_fixed_w(7.0) {
+            writer.set_layout_override(over);
+        }
+        writer.end();
+        writer.end();
+        writer.container(
+            row_node.child(3),
+            context.editor_font_tier.code_layer,
+            |writer| {
+                let mut lexer_state = kode_editor::LexerState::INITIAL;
+                let source_spans = crate::workbench_app::syntax::syntax_line(
+                    &context.view.active_path,
+                    &header.text,
+                    &mut lexer_state,
+                )
+                .unwrap_or_default();
+                let (visible_text, visible_spans, _, _) = helpers::clip_line_window_with_bounds(
+                    &header.text,
+                    &source_spans,
+                    context.view.editor_scroll_col,
+                    max_cols,
+                );
+                if visible_text.is_empty() {
+                    writer.text_static(row_node.child(4), syntax.body, "");
+                } else {
+                    helpers::emit_styled_text_with_selection(
+                        writer,
+                        row_node.child(4),
+                        visible_text,
+                        &visible_spans,
+                        &syntax,
+                        &[],
+                        &[],
+                    );
+                }
+            },
+        );
+        writer.end();
+    }
+    // Subtle theme-aware 1px `colors.divider` bottom hairline (never inherits default white).
+    writer.begin_container(root.child(99), context.styles.shell.git_diff.diff_divider_h);
+    writer.end();
+    writer.end();
 }
 
 fn read_line_trimmed_end(buffer: &TextBuffer, line_zero: usize) -> Option<String> {
@@ -307,7 +340,7 @@ mod tests {
     }
 
     #[test]
-    fn sticky_limit_matches_winc_40pct_and_max_5_cap() {
+    fn sticky_limit_matches_40pct_and_max_5_cap() {
         assert_eq!(sticky_limit(0), 0);
         assert_eq!(sticky_limit(2), 0);
         assert_eq!(sticky_limit(5), 2);
@@ -377,5 +410,50 @@ body text
         assert!(headers[0].text.starts_with("# Top"));
         assert!(headers[1].text.starts_with("## Sub"));
         assert!(headers[2].text.starts_with("#"));
+    }
+
+    #[test]
+    fn sticky_rows_emit_syntax_spans_divider_color_and_exact_non_overlapping_height() {
+        use kpui::prelude::{HeadlessHost, Px, Size, StateMask, WindowId};
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("kode-w28-sticky-{}-{nonce}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let mut src = String::from("fn item_00032(x: u32) -> u32 {\n");
+        for i in 0..80 { src.push_str(&format!("    let y_{i} = x.wrapping_add({i});\n")); }
+        src.push_str("    y_0\n}\n");
+        std::fs::write(dir.join("perf_sample.rs"), src).unwrap_or_else(|e| panic!("write: {e}"));
+        let settings = crate::workbench_app::shell_state::SettingsState { font_size: 13, ..Default::default() };
+        let mut session = crate::fixture::create_workbench_runtime_with_settings(
+            &kode_core::WorkbenchSettings::new(), settings,
+            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))), &dir, WindowId::INVALID,
+        ).unwrap_or_else(|e| panic!("{e}"));
+        let id = session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.paths.borrow_mut().intern("perf_sample.rs");
+        session.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::OpenFile(id)).unwrap_or_else(|e| panic!("{e}"));
+        session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.controller.borrow_mut().scroll_active_vertical(2);
+        session.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::FocusEditor).unwrap_or_else(|e| panic!("{e}"));
+        let colors = crate::workbench_app::theme::theme_colors_for_preset(crate::theme::KodeThemeId::KodeDark);
+        let palette = crate::workbench_app::theme::palette_for_preset(crate::theme::KodeThemeId::KodeDark);
+        let row_h = crate::theme::metrics::code_line_height_px(13.0);
+        let sticky_root = NodeKey::from_str("kode/editor/surface").child(10).child(9);
+        let kernel = session.runtime.kernel();
+        let slots = kernel.committed_scope_slots(session.scopes.editor).unwrap_or_else(|| panic!("missing editor slots"));
+        let text_idx = slots.iter().position(|s| s.key == sticky_root.child(1).child(4)).unwrap_or_else(|| panic!("missing sticky text"));
+        let paint_spans = kernel.committed_text_spans(session.scopes.editor, &slots[text_idx]).unwrap_or_else(|| panic!("missing sticky syntax spans"));
+        let distinct_styles: std::collections::HashSet<_> = paint_spans.iter().map(|s| s.style()).collect();
+        assert!(distinct_styles.len() >= 2, "expected multi-color syntax tokens on sticky row, got {paint_spans:?}");
+        let div_idx = slots.iter().position(|s| s.key == sticky_root.child(99)).unwrap_or_else(|| panic!("missing sticky divider"));
+        let div_res = session.runtime.style_table().resolve(slots[div_idx].style, StateMask::NONE, &palette).unwrap_or_else(|e| panic!("resolve divider: {e:?}"));
+        let white = kpui::types::Color::from_rgba8_unpremultiplied(0xFF, 0xFF, 0xFF, 0xFF);
+        assert_eq!(div_res.background(), colors.divider);
+        assert_ne!(div_res.background(), white);
+        assert_ne!(div_res.border_color(), white);
+        let content_top = crate::theme::metrics::TOP_BAR + crate::theme::metrics::TAB_HEIGHT;
+        let sticky_b = session.runtime.frame_plan().quads().iter().find(|q| q.bg_color_a == colors.card_elevated.0 && q.bounds[1] >= content_top - 1.0 && q.bounds[2] >= 400.0).map(|q| q.bounds).unwrap_or_else(|| panic!("missing sticky quad"));
+        assert!((sticky_b[3] - (row_h + 2.0)).abs() <= 0.5, "sticky height {} != {}", sticky_b[3], row_h + 2.0);
+        if let Some(code_b) = session.runtime.frame_plan().quads().iter().find(|q| q.bg_color_a == colors.active_line.0).map(|q| q.bounds) {
+            assert!(code_b[1] >= sticky_b[1] + sticky_b[3] - 0.5, "code row y={} overlaps sticky bottom={}", code_b[1], sticky_b[1] + sticky_b[3]);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

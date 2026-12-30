@@ -240,11 +240,8 @@ pub(crate) fn emit_scrollbar(
         max_travel_px: thumb_f64.scrollable_track_px as f32,
     };
     let surface_w = split_width_px.unwrap_or_else(|| compute_editor_surface_width(context));
-    let track_x = (surface_w
-        - super::overview_ruler::OVERVIEW_RULER_WIDTH_PX
-        - super::super::scrollbar::SCROLLBAR_TRACK_WIDTH_PX
-        - 2.0)
-        .max(0.0);
+    // Sit inside the unified 14px right-edge overview track, leaving its 1px left divider clear.
+    let track_x = (surface_w - super::overview_ruler::OVERVIEW_SCROLLBAR_WIDTH_PX + 1.0).max(0.0);
     super::super::scrollbar::emit_overlay_scrollbar_with_markers(
         writer,
         &context.styles.scrollbar,
