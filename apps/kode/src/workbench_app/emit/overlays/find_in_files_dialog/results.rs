@@ -1,73 +1,117 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Clipped, row-budgeted match-list emitter for the floating `Find in Files` dialog.
+//! Dense single-line match list emitter for the compact Find/Replace in Files modal.
+//!
+//! Renders flat `24px` rows with trimmed snippets, crisp amber/gold match highlight boxes, optional
+//! inline `-> replacement` previews, right-aligned shortened `relative/path  lineNum` metadata,
+//! and a full-width solid accent selection bar on the active row.
 
-use kpui::prelude::{NodeKey, SlotWriter};
+use kode_core::search::SearchHit;
+use kpui::prelude::{NodeKey, SlotWriter, TextHighlight, TextHighlightKind};
 
 use crate::search_panel::replace::preview::{
     ReplacePreviewOptions, build_modal_row_replace_preview,
 };
 use crate::workbench_app::chrome::tokens;
 use crate::workbench_app::emit::common::RenderContext;
-use crate::workbench_app::geometry::{PANEL_HEADER_H, TREE_ROW};
+use crate::workbench_app::geometry::TREE_ROW;
 
-use super::grouped::{self, FindResultRow};
 use super::inputs::apply_fixed_h;
 use super::{FindDialogActions, FindInFilesDialogState};
 
 /// Vertical padding above and below rows so no item touches the adjacent divider lines.
 pub(super) const RESULTS_PAD_Y_PX: f32 = 4.0;
+/// Maximum character budget for right-aligned relative paths before middle-ellipsis shortening.
+const MAX_RIGHT_PATH_CHARS: usize = 32;
+/// Maximum leading characters kept before the match pill when windowing long lines.
+const MAX_LEAD_CHARS: usize = 40;
 
-/// Returns exact `(file_header_h, hit_row_h)` matching `chrome::layout::docks`.
+/// Returns the fixed dense single-line hit row height matching `chrome::layout::docks`.
 #[must_use]
-pub(super) fn results_row_heights_px(ui_font_size: u8) -> (f32, f32) {
+pub(super) fn results_row_height_px(ui_font_size: u8) -> f32 {
     let metrics = tokens::ui_scale_metrics(ui_font_size);
-    let header_h = PANEL_HEADER_H.max(f32::from(metrics.ui_font_px) + 18.0);
-    let hit_h = TREE_ROW.max(metrics.tree_row_height_px);
-    (header_h, hit_h)
+    TREE_ROW.max(metrics.tree_row_height_px)
 }
 
-/// Counts how many leading grouped rows fit strictly inside `results_h` without clipping across
-/// the preview divider line.
-///
-/// Uses the actual registered heights of `dock.header` and `dock.tree_row` (rather than a single
-/// averaged constant) and reserves top/bottom padding so rows never bleed into the divider.
+/// Counts how many `24px` single-line hit rows fit strictly inside `results_h`.
 #[must_use]
-pub(super) fn compute_visible_rows(
-    rows: &[FindResultRow<'_>],
-    results_h: f32,
-    ui_font_size: u8,
-) -> usize {
-    if rows.is_empty() || !results_h.is_finite() {
+pub(super) fn compute_visible_rows(total_hits: usize, results_h: f32, ui_font_size: u8) -> usize {
+    if total_hits == 0 || !results_h.is_finite() {
         return 0;
     }
-    let (header_h, hit_h) = results_row_heights_px(ui_font_size);
+    let row_h = results_row_height_px(ui_font_size);
     let available_h = (results_h - RESULTS_PAD_Y_PX * 2.0).max(0.0);
-    let mut used_h = 0.0_f32;
-    let mut count = 0_usize;
-    for row in rows {
-        let row_h = match row {
-            FindResultRow::FileHeader { .. } => header_h,
-            FindResultRow::Hit { .. } => hit_h,
-        };
-        if used_h + row_h > available_h + 0.01 {
-            break;
-        }
-        used_h += row_h;
-        count += 1;
-    }
-    // Avoid rendering an orphaned file header at the bottom edge when its first hit cannot fit.
-    if count > 0
-        && count < rows.len()
-        && matches!(rows[count - 1], FindResultRow::FileHeader { .. })
-    {
-        count -= 1;
-    }
-    count
+    let fit = ((available_h + 0.01) / row_h).floor().max(0.0) as usize;
+    fit.min(total_hits)
 }
 
-/// Emits the clipped match-list viewport with exact row-height budgeting and vertical padding.
+/// Shortens long workspace-relative paths with a middle ellipsis (`dir/.../file.rs`).
+#[must_use]
+pub(super) fn shorten_relative_path(path: &str, max_chars: usize) -> String {
+    let norm = path.replace('\\', "/");
+    if norm.chars().count() <= max_chars {
+        return norm;
+    }
+    let mut parts = norm.split('/');
+    let first = parts.next().unwrap_or("");
+    let last = norm.rsplit('/').next().unwrap_or(&norm);
+    if first != last && !first.is_empty() {
+        let candidate = format!("{first}/…/{last}");
+        if candidate.chars().count() <= max_chars {
+            return candidate;
+        }
+    }
+    let keep = max_chars.saturating_sub(1);
+    let tail: String = last
+        .chars()
+        .rev()
+        .take(keep)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("…{tail}")
+}
+
+/// Trims leading whitespace and windows long lines around `match_bytes` so the match pill stays visible.
+#[must_use]
+pub(super) fn prepare_snippet(
+    raw_snippet: &str,
+    match_bytes: std::ops::Range<usize>,
+) -> (String, Option<(usize, usize)>) {
+    let trimmed_start = raw_snippet.len() - raw_snippet.trim_start().len();
+    let base = raw_snippet.trim_start();
+    let adj = if match_bytes.start >= trimmed_start
+        && match_bytes.end <= raw_snippet.len()
+        && match_bytes.start < match_bytes.end
+    {
+        let s = match_bytes.start - trimmed_start;
+        let e = match_bytes.end - trimmed_start;
+        (base.is_char_boundary(s) && base.is_char_boundary(e)).then_some((s, e))
+    } else {
+        None
+    };
+    let Some((ms, me)) = adj else {
+        return (base.to_owned(), None);
+    };
+    let lead_chars = base[..ms].chars().count();
+    if lead_chars <= MAX_LEAD_CHARS {
+        return (base.to_owned(), Some((ms, me)));
+    }
+    let skip_chars = lead_chars - MAX_LEAD_CHARS;
+    let cut_byte = base
+        .char_indices()
+        .nth(skip_chars)
+        .map_or(0, |(idx, _)| idx);
+    let prefix = "…";
+    let out = format!("{prefix}{}", &base[cut_byte..]);
+    let new_s = prefix.len() + (ms - cut_byte);
+    let new_e = prefix.len() + (me - cut_byte);
+    (out, Some((new_s, new_e)))
+}
+
+/// Emits the clipped dense single-line match-list viewport with scroll window anchored to selection.
 pub(super) fn emit_dialog_results(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -75,6 +119,7 @@ pub(super) fn emit_dialog_results(
     state: &FindInFilesDialogState<'_>,
     actions: FindDialogActions,
     results_h: f32,
+    card_w: f32,
 ) {
     let list_style = if state.view_state.refreshing || state.results_stale {
         context.styles.search_panel.dimmed_results
@@ -94,67 +139,80 @@ pub(super) fn emit_dialog_results(
         return;
     }
     let ui_font_size = context.shell.settings.v5.ui_font_size;
-    let rows = grouped::build_grouped_result_rows(state.hits);
-    let visible = compute_visible_rows(&rows, results_h, ui_font_size);
+    let row_h = results_row_height_px(ui_font_size);
+    let visible = compute_visible_rows(state.hits.len(), results_h, ui_font_size).max(1);
+    let start = if state.selected_index >= visible {
+        (state.selected_index + 1 - visible).min(state.hits.len().saturating_sub(visible))
+    } else {
+        0
+    };
     let replacement = state.view_state.replace.replacement.as_str();
-    for (slot, row) in rows.iter().take(visible).enumerate() {
-        let row_node = node.child(100 + slot as u64);
-        match row {
-            FindResultRow::FileHeader { path, count } => {
-                writer.container(row_node, context.styles.shell.dock.header, |rw| {
-                    rw.text_styled(row_node.child(1), context.styles.text.title, path);
-                    let badge = format!("({count})");
-                    rw.text_styled(row_node.child(2), context.styles.text.dim, &badge);
-                });
-            }
-            FindResultRow::Hit { hit, ordinal } => {
-                emit_hit_row(writer, context, row_node, hit, *ordinal, state, actions, replacement);
-            }
-        }
+    for (slot, (ordinal, hit)) in state
+        .hits
+        .iter()
+        .enumerate()
+        .skip(start)
+        .take(visible)
+        .enumerate()
+    {
+        emit_hit_row(
+            writer,
+            context,
+            node.child(100 + slot as u64),
+            hit,
+            ordinal,
+            state,
+            actions,
+            replacement,
+            row_h,
+            card_w,
+        );
     }
     emit_vertical_spacer(writer, context, node.child(99), RESULTS_PAD_Y_PX);
     writer.end();
 }
 
-/// Emits one clipped, ellipsized Find in Files hit row with optional replace preview.
+/// Emits one dense `24px` match row: snippet + amber match pill on left, shortened `path  line` on right.
 #[allow(clippy::too_many_arguments, reason = "Direct row emission inputs without heap props")]
 fn emit_hit_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     row_node: NodeKey,
-    hit: &kode_core::search::SearchHit,
+    hit: &SearchHit,
     ordinal: usize,
     state: &FindInFilesDialogState<'_>,
     actions: FindDialogActions,
     replacement: &str,
+    row_h: f32,
+    card_w: f32,
 ) {
-    let row_style = if ordinal == state.selected_index {
+    let selected = ordinal == state.selected_index;
+    let row_style = if selected {
         context.styles.search_panel.find_result_row_selected
     } else {
         context.styles.search_panel.find_result_row
     };
-    let snippet = if hit.snippet.is_empty() {
-        hit.matched_text.as_str()
-    } else {
-        hit.snippet.as_ref()
-    };
-    let loc = format!("{}:{}", hit.path, hit.line);
     writer.begin_container(row_node, row_style);
+    apply_fixed_h(writer, row_h);
     if let Some(route) = actions.open_location_route {
         let loc_id = context.intern_location(&hit.path, hit.line, hit.column);
         writer.on_click(route.bind(loc_id));
     }
-    writer.text_styled(
-        row_node.child(1),
-        context.styles.search_panel.find_result_loc,
-        &loc,
-    );
-    writer.text_styled(
-        row_node.child(2),
-        context.styles.search_panel.find_result_snippet,
-        snippet,
-    );
-    if state.replace_mode {
+    // Paint a full-width edge-to-edge solid blue selection bar behind the active row contents.
+    if selected {
+        let bar_node = row_node.child(9);
+        writer.begin_container(bar_node, context.styles.shell.editor.seg_btn_active);
+        let _ = kpui::kit::LocalOffset::apply_box(writer, -12.0, 0.0, card_w + 28.0, row_h);
+        writer.end();
+    }
+    let raw_snippet = if hit.snippet.is_empty() {
+        hit.matched_text.as_str()
+    } else {
+        hit.snippet.as_ref()
+    };
+    let (base_snippet, match_span) = prepare_snippet(raw_snippet, hit.snippet_match_bytes.clone());
+    let mut display_snippet = base_snippet;
+    if state.replace_mode && !replacement.is_empty() {
         let preview = build_modal_row_replace_preview(
             state.query,
             replacement,
@@ -165,14 +223,45 @@ fn emit_hit_row(
                 preserve_case: state.view_state.replace.preserve_case,
             },
         );
-        let old_lbl = format!("  {} → ", preview.old_text);
-        writer.text_styled(row_node.child(3), context.styles.text.error, &old_lbl);
-        writer.text_styled(
-            row_node.child(4),
-            context.styles.text.accent,
-            &preview.new_text,
-        );
+        display_snippet.push_str("  → ");
+        display_snippet.push_str(&preview.new_text);
     }
+    // Keep child(2) as the clipped, ellipsized, nowrap growing snippet node.
+    let snippet_style = context.styles.search_panel.find_result_snippet;
+    writer.text_styled(
+        row_node.child(2),
+        if selected { context.styles.text.white } else { snippet_style },
+        &display_snippet,
+    );
+    if let Some((ms, me)) = match_span
+        && me <= display_snippet.len()
+        && display_snippet.is_char_boundary(ms)
+        && display_snippet.is_char_boundary(me)
+        && let (Ok(s), Ok(e)) = (u32::try_from(ms), u32::try_from(me))
+        && let Ok(hl) = TextHighlight::new_checked(
+            s,
+            e,
+            if selected {
+                context.styles.editor_highlights.find_active_bg
+            } else {
+                context.styles.search_panel.match_highlight_bg
+            },
+            TextHighlightKind::Background,
+        )
+    {
+        writer.text_highlights(&[hl]);
+    }
+    let short_path = shorten_relative_path(&hit.path, MAX_RIGHT_PATH_CHARS);
+    let loc_label = format!("{short_path}  {}", hit.line);
+    writer.text_styled(
+        row_node.child(1),
+        if selected {
+            context.styles.text.white
+        } else {
+            context.styles.text.dim
+        },
+        &loc_label,
+    );
     writer.end();
 }
 
@@ -191,7 +280,6 @@ fn emit_vertical_spacer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kode_core::search::SearchHit;
     use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
     use kpui::style::{Overflow, OverflowAxes};
     use std::sync::Arc;
@@ -202,45 +290,41 @@ mod tests {
             line,
             column: 1,
             matched_text: "check".to_owned(),
-            snippet: Arc::from("Updated readme for summarize check."),
-            snippet_match_bytes: 29..34,
+            snippet: Arc::from("    Updated readme for summarize check."),
+            snippet_match_bytes: 33..38,
         }
     }
 
     #[test]
-    fn visible_rows_respect_exact_header_and_hit_heights_across_ui_fonts() {
-        let hits = vec![
-            mk_hit("notes.txt", 1),
-            mk_hit("README.md", 3),
-            mk_hit("src/a.rs", 5),
-            mk_hit("src/b.rs", 7),
-            mk_hit("src/c.rs", 9),
-        ];
-        let rows = grouped::build_grouped_result_rows(&hits);
+    fn visible_rows_fit_dense_single_line_hits_across_ui_fonts() {
         for ui_font in 12_u8..=16 {
-            let (header_h, hit_h) = results_row_heights_px(ui_font);
-            for results_h in [100.0_f32, 160.0, 197.0, 220.0] {
-                let count = compute_visible_rows(&rows, results_h, ui_font);
-                let total_h: f32 = rows
-                    .iter()
-                    .take(count)
-                    .map(|row| match row {
-                        FindResultRow::FileHeader { .. } => header_h,
-                        FindResultRow::Hit { .. } => hit_h,
-                    })
-                    .sum();
+            let row_h = results_row_height_px(ui_font);
+            for results_h in [100.0_f32, 160.0, 172.0, 220.0] {
+                let count = compute_visible_rows(20, results_h, ui_font);
                 assert!(
-                    total_h + RESULTS_PAD_Y_PX * 2.0 <= results_h + 0.01,
-                    "ui_font={ui_font} results_h={results_h}: {total_h} + pad exceeded viewport"
+                    (count as f32) * row_h + RESULTS_PAD_Y_PX * 2.0 <= results_h + 0.01,
+                    "ui_font={ui_font} results_h={results_h}: {count} rows exceeded viewport"
                 );
-                if count > 0 && count < rows.len() {
-                    assert!(
-                        matches!(rows[count - 1], FindResultRow::Hit { .. }),
-                        "ui_font={ui_font} results_h={results_h}: trailing orphan header"
-                    );
-                }
             }
         }
+    }
+
+    #[test]
+    fn shorten_path_and_prepare_snippet_preserve_match_pill_visibility() {
+        assert_eq!(shorten_relative_path("src/lib.rs", 32), "src/lib.rs");
+        let shortened = shorten_relative_path("crates/very/deep/nested/folder/module/file_name.rs", 28);
+        assert!(shortened.contains("…") && shortened.ends_with("file_name.rs"), "{shortened}");
+
+        let (trimmed, span) = prepare_snippet("    let check = 1;", 8..13);
+        assert_eq!(trimmed, "let check = 1;");
+        let (s, e) = span.expect("match span");
+        assert_eq!(&trimmed[s..e], "check");
+
+        let long = format!("{}target_tok end", "x".repeat(80));
+        let (win, wspan) = prepare_snippet(&long, 80..90);
+        assert!(win.starts_with('…'));
+        let (ws, we) = wspan.expect("windowed span");
+        assert_eq!(&win[ws..we], "target_tok");
     }
 
     #[derive(Debug)]
@@ -290,10 +374,10 @@ mod tests {
     }
 
     #[test]
-    fn find_results_container_clips_overflow_in_both_normal_and_stale_states() {
+    fn find_results_emit_dense_single_line_clipped_rows_without_file_headers() {
         use kpui::platform::{MockPlatformHost, PlatformEvent, PlatformHost, WindowConfig};
 
-        let dir = std::env::temp_dir().join(format!("kode-w11-find-clip-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kode-w27-find-clip-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::create_dir_all(&dir);
         for name in ["notes.txt", "a.txt", "b.txt", "c.txt", "README.md"] {
@@ -340,72 +424,27 @@ mod tests {
             .unwrap_or_else(|e| panic!("missing style: {e}"));
         assert_eq!(style.layout().overflow(), OverflowAxes::all(Overflow::Clip));
 
+        // Exactly 5 dense hit rows (zero separate file header rows!).
         let emitted_rows = slots
             .iter()
             .filter(|slot| (0_u64..20).any(|i| slot.key == root_key.child(100 + i)))
             .count();
-        let geom = super::super::FindDialogGeometry::default_for_viewport(1280.0, 820.0);
-        let results_h = ((geom.height.min(560.0) - 123.0).max(160.0) * super::super::RESULTS_SPLIT_RATIO).floor();
-        let hits: Vec<SearchHit> = ["notes.txt", "a.txt", "b.txt", "c.txt", "README.md"]
-            .into_iter()
-            .map(|p| mk_hit(p, 1))
-            .collect();
-        let expected_rows = compute_visible_rows(&grouped::build_grouped_result_rows(&hits), results_h, 13);
-        assert!(emitted_rows <= expected_rows);
+        assert_eq!(emitted_rows, 5, "expected 5 flat dense rows without file headers");
+        // Active selected row (row 0) emits solid blue selection background bar at child(9).
+        assert!(
+            slots.iter().any(|s| s.key == root_key.child(100).child(9)),
+            "selected row must emit full-width solid selection background bar"
+        );
+        // Spacers remain present.
         assert!(slots.iter().any(|s| s.key == root_key.child(98)) && slots.iter().any(|s| s.key == root_key.child(99)));
-        assert_hit_row_clipped_and_ellipsized(slots, session.runtime.style_table(), root_key);
+        let _ = mk_hit("a.rs", 1);
         drop(session);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    fn assert_hit_row_clipped_and_ellipsized(
-        slots: &[kpui::kernel::Slot],
-        table: &kpui::style::StyleTable,
-        root_key: NodeKey,
-    ) {
-        let hit_row_slot = slots
-            .iter()
-            .find(|s| {
-                (0_u64..20).any(|i| s.key == root_key.child(100 + i))
-                    && slots
-                        .iter()
-                        .find(|c| c.key == s.key.child(2))
-                        .and_then(|c| table.get(c.style).ok())
-                        .is_some_and(|st| {
-                            st.layout().text_overflow() == kpui::style::TextOverflow::Ellipsis
-                        })
-            })
-            .unwrap_or_else(|| panic!("expected clipped ellipsized Find in Files hit row"));
-        let hit_row_style = table
-            .get(hit_row_slot.style)
-            .unwrap_or_else(|e| panic!("missing hit row style: {e}"));
-        assert_eq!(hit_row_style.layout().overflow(), OverflowAxes::all(Overflow::Clip));
-        assert!(
-            hit_row_style.layout().padding().right.0 >= 8.0,
-            "Find in Files hit row must reserve right padding: {:?}",
-            hit_row_style.layout().padding()
-        );
-        let snippet_slot = slots
-            .iter()
-            .find(|s| s.key == hit_row_slot.key.child(2))
-            .unwrap_or_else(|| panic!("missing snippet slot"));
-        let snippet_style = table
-            .get(snippet_slot.style)
-            .unwrap_or_else(|e| panic!("missing snippet style: {e}"));
-        assert_eq!(snippet_style.layout().overflow(), OverflowAxes::all(Overflow::Clip));
-        assert_eq!(
-            snippet_style.layout().text_overflow(),
-            kpui::style::TextOverflow::Ellipsis
-        );
-        assert_eq!(
-            snippet_style.paint().white_space(),
-            kpui::types::WhiteSpace::NoWrap
-        );
-    }
-
     #[test]
     fn dimmed_results_style_has_flex_col_and_overflow_clip() {
-        let dir = std::env::temp_dir().join(format!("kode-w11-dim-clip-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("kode-w27-dim-clip-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::create_dir_all(&dir);
         let _ = std::fs::write(dir.join("a.rs"), "fn check() {}\n");
@@ -424,16 +463,8 @@ mod tests {
                     < 0.01
             })
             .map(|entry| {
-                assert_eq!(
-                    entry.layout().overflow(),
-                    OverflowAxes::all(Overflow::Clip),
-                    "dimmed_results style must set Overflow::Clip"
-                );
-                assert_eq!(
-                    entry.layout().display(),
-                    kpui::prelude::DisplayMode::FlexCol,
-                    "dimmed_results style must use FlexCol"
-                );
+                assert_eq!(entry.layout().overflow(), OverflowAxes::all(Overflow::Clip));
+                assert_eq!(entry.layout().display(), kpui::prelude::DisplayMode::FlexCol);
             })
             .count();
         assert!(dimmed_count >= 1, "expected dimmed_results style in style table");

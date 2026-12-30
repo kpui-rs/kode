@@ -107,7 +107,7 @@ fn try_reduce_search_ops(
             Ok(None)
         }
         WorkbenchMsg::SearchDismissHit(loc_id) => {
-            dismiss_search_hit(state, loc_id);
+            handle_search_dismiss_or_modal_action(state, loc_id);
             Ok(None)
         }
         WorkbenchMsg::SearchDismissFile(path_id) => {
@@ -281,6 +281,18 @@ fn collapse_all_search_groups(state: &mut WorkbenchState) {
         .search_view
         .tree
         .collapse_all(paths.iter().map(String::as_str));
+}
+
+/// Routes high-bit tagged modal actions through the modal handler, else dismisses one hit.
+fn handle_search_dismiss_or_modal_action(state: &mut WorkbenchState, loc_id: u64) {
+    use crate::workbench_app::emit::overlays::find_in_files_dialog::actions::{
+        FindModalAction, apply_find_modal_action,
+    };
+    if let Some(action) = FindModalAction::decode(loc_id) {
+        apply_find_modal_action(state, action);
+    } else {
+        dismiss_search_hit(state, loc_id);
+    }
 }
 
 /// Dismisses one individual search hit from visible results.

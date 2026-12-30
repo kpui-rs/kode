@@ -14,18 +14,29 @@ use crate::workbench_app::input::{MOD_ALT, MOD_SHIFT, VK_RETURN, filter};
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::ActiveInput;
 
+const MOD_CONTROL: u16 = 2;
+const VK_ESCAPE: u32 = 0x1B;
 const VK_UP: u32 = 0x26;
 const VK_DOWN: u32 = 0x28;
 const VK_TAB: u32 = 0x09;
 const VK_F3: u32 = 0x72;
 
-/// Handles `Up`/`Down`/`Enter`/`Tab` navigation and query-history cycling inside Find in Files.
+/// Handles `Up`/`Down`/`Enter`/`Ctrl+Enter`/`Tab`/`Escape` inside Find/Replace in Files.
 pub(crate) fn handle_find_in_files_modal_key(
     state: &mut WorkbenchState,
     virtual_key: u32,
     modifiers: u16,
 ) -> Option<bool> {
     match virtual_key {
+        VK_ESCAPE => {
+            let modal = &mut state.shell.w6.search_view.modal;
+            if modal.file_mask_menu_open || modal.filter_menu_open {
+                modal.file_mask_menu_open = false;
+                modal.filter_menu_open = false;
+                return Some(true);
+            }
+            None
+        }
         VK_DOWN | VK_UP => {
             let forward = virtual_key == VK_DOWN;
             let hit_count = visible_modal_hit_count(state);
@@ -66,33 +77,42 @@ pub(crate) fn handle_find_in_files_modal_key(
             };
             Some(true)
         }
-        VK_RETURN => {
-            state
-                .shell
-                .w6
-                .search_view
-                .modal
-                .history
-                .push(&state.shell.search_query);
-            let selected = state.shell.w6.search_view.modal.selected_index;
-            let target = visible_modal_hit_at(state, selected);
-            if let Some(hit) = target {
-                state.shell.w6.find_in_files_open = false;
-                state.shell.active_input = ActiveInput::Editor;
-                let _ = state.controller.try_borrow_mut().map(|mut c| {
-                    if c.open_search_hit(&hit.path).is_ok() {
-                        c.jump_to_line_col(hit.line.saturating_sub(1), hit.column.saturating_sub(1));
-                    }
-                });
-            }
-            Some(true)
-        }
+        VK_RETURN => Some(handle_modal_return(state, modifiers)),
         VK_F3 => {
             let _ = step_search_dock_match(state, modifiers & MOD_SHIFT == 0);
             Some(true)
         }
         _ => handle_modal_query_key(state, virtual_key, modifiers),
     }
+}
+
+/// Handles `Enter` (open selected match) and `Ctrl+Enter` (Open in Find Window / New Tab).
+fn handle_modal_return(state: &mut WorkbenchState, modifiers: u16) -> bool {
+    state
+        .shell
+        .w6
+        .search_view
+        .modal
+        .history
+        .push(&state.shell.search_query);
+    if modifiers & MOD_CONTROL != 0 {
+        use crate::workbench_app::emit::overlays::find_in_files_dialog::actions::{
+            FindModalAction, apply_find_modal_action,
+        };
+        apply_find_modal_action(state, FindModalAction::OpenInFindWindow);
+        return true;
+    }
+    let selected = state.shell.w6.search_view.modal.selected_index;
+    if let Some(hit) = visible_modal_hit_at(state, selected) {
+        state.shell.w6.find_in_files_open = false;
+        state.shell.active_input = ActiveInput::Editor;
+        let _ = state.controller.try_borrow_mut().map(|mut c| {
+            if c.open_search_hit(&hit.path).is_ok() {
+                c.jump_to_line_col(hit.line.saturating_sub(1), hit.column.saturating_sub(1));
+            }
+        });
+    }
+    true
 }
 
 /// Returns the non-dismissed hit count using the shared `SearchPanelViewState::visible_hits` SSOT.

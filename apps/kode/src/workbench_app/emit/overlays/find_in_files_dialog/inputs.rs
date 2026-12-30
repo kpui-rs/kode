@@ -1,24 +1,39 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Editable single-line inputs, 4-way scope bar, matching chips, and regex error banner
-//! for the floating Find/Replace in Files dialog.
+//! Rows 1, 2, 3, 4, and 7 for the compact 7-row Find/Replace in Files modal.
 
 use crate::icons::KodeIcon;
 use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter};
 
 use crate::search_panel::modal_state::{FindModalScope, SearchModalField};
 use crate::search_panel::single_line_input::SingleLineInput;
-use crate::workbench_app::emit::common::{RenderContext, command_action};
+use crate::workbench_app::emit::common::{RenderContext, command_action, icon_button_a11y, spacer};
+use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
 
-use super::FindInFilesDialogState;
+use super::actions::FindModalAction;
+use super::footer::{active_scope_pill_label, emit_checkbox};
+use super::{FindInFilesDialogState, format_header_match_summary, modal_action};
 
 /// Applies an in-flow fixed height override without setting `OVERLAY_OFFSET`.
 pub(super) fn apply_fixed_h(writer: &mut SlotWriter, height_px: f32) {
     if let Ok(ov) =
         LayoutOverride::new_checked(0.0, height_px, 0.0, 0.0, LayoutOverrideFlags::FIXED_H)
     {
+        writer.set_layout_override(ov);
+    }
+}
+
+/// Applies an in-flow fixed width and height override in a single `set_layout_override` call.
+pub(super) fn apply_fixed_size(writer: &mut SlotWriter, width_px: f32, height_px: f32) {
+    if let Ok(ov) = LayoutOverride::new_checked(
+        width_px,
+        height_px,
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
+    ) {
         writer.set_layout_override(ov);
     }
 }
@@ -32,52 +47,152 @@ pub(super) fn apply_fixed_w(writer: &mut SlotWriter, width_px: f32) {
     }
 }
 
-/// Computes the horizontal pixel width needed for a scope pill or footer button label.
-///
-/// Uses the `base` (`13px`) UI font size matching `text.body` inside footer buttons so long
-/// English labels like `Open in Find Window` never crowd or touch their button border.
+/// Computes the horizontal pixel width needed for a tab, pill, or footer button label.
 pub(super) fn measured_pill_width(label: &str, pad_total_px: f32, min_px: f32) -> f32 {
     let font_px = crate::workbench_app::chrome::tokens::font_scale().base().0;
     let text_w = crate::workbench_app::font_metrics::text_width_px(label, font_px);
     (text_w + pad_total_px).ceil().max(min_px)
 }
 
-/// Emits the 4-way scope pill bar (`Project` / `Directory` / `Open Files` / `Current File`).
-pub(super) fn emit_scope_pills(
+/// Emits Row 1: bold title + inline match count + `File mask:` checkbox/glob input + funnel + pin.
+pub(super) fn emit_compact_header_bar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    active_scope: FindModalScope,
-    scope_actions: [Option<BoundAction>; 4],
+    state: &FindInFilesDialogState<'_>,
+    focus_include: Option<BoundAction>,
 ) {
-    writer.container(node, context.styles.shell.frame.fit_row, |sw| {
-        for (idx, scope) in FindModalScope::ALL.into_iter().enumerate() {
-            let active = scope == active_scope;
-            let style = if active {
-                context.styles.search_panel.chip_wide_active
+    let modal = &state.view_state.modal;
+    let title = tr(if state.replace_mode {
+        "common-find-title-replace"
+    } else {
+        "common-find-title-find"
+    });
+    let summary = format_header_match_summary(state);
+    writer.begin_container(node.child(1), context.styles.shell.dock.header);
+    apply_fixed_h(writer, 36.0);
+    // Left: title + inline muted match/file count right next to it.
+    writer.container(node.child(2), context.styles.shell.frame.fit_row, |lw| {
+        lw.text_styled(node.child(3), context.styles.text.title, &title);
+        lw.begin_container(node.child(15), context.styles.shell.frame.fit_row);
+        apply_fixed_w(lw, 6.0);
+        lw.end();
+        lw.text_styled(node.child(16), context.styles.text.dim, &summary);
+    });
+    spacer(writer, context, node.child(4));
+    // Right: File mask checkbox + editable/dropdown glob box + filter funnel + pin icon.
+    writer.container(node.child(13), context.styles.shell.frame.fit_row, |rw| {
+        emit_checkbox(
+            rw,
+            context,
+            node.child(14),
+            modal.file_mask_enabled,
+            &tr("search-file-mask-label"),
+            modal_action(context, FindModalAction::ToggleFileMask),
+            &tr("search-file-mask-a11y"),
+        );
+        emit_file_mask_box(rw, context, node.child(17), state, focus_include);
+
+        let funnel_active = modal.filter_menu_open
+            || state.view_state.scope.include_ignored
+            || !state.view_state.filters.exclude_spec.trim().is_empty();
+        icon_button_a11y(
+            rw,
+            node.child(12),
+            if funnel_active {
+                context.styles.search_panel.chip_active
             } else {
-                context.styles.search_panel.chip_wide_idle
-            };
-            let fg = if active {
+                context.styles.shell.controls.header_icon_button
+            },
+            KodeIcon::Sliders,
+            if funnel_active {
                 context.styles.text.white
             } else {
                 context.styles.text.muted
-            };
-            let label = scope.localized_label();
-            let width = measured_pill_width(&label, 18.0, 48.0);
-            let pill_node = node.child(idx as u64);
-            sw.begin_container(pill_node, style);
-            apply_fixed_w(sw, width);
-            if let Some(action) = scope_actions[idx] {
-                sw.on_click(action);
-            }
-            sw.text_styled(pill_node.child(1), fg, &label);
-            sw.end();
-        }
+            },
+            modal_action(context, FindModalAction::ToggleFilterMenu),
+            (SemanticRole::ToggleButton, &tr("search-filter-popover-a11y")),
+        );
+        icon_button_a11y(
+            rw,
+            node.child(49),
+            if modal.pinned {
+                context.styles.search_panel.chip_active
+            } else {
+                context.styles.shell.controls.header_icon_button
+            },
+            KodeIcon::Pin,
+            if modal.pinned {
+                context.styles.text.white
+            } else {
+                context.styles.text.muted
+            },
+            modal_action(context, FindModalAction::TogglePin),
+            (SemanticRole::ToggleButton, &tr("search-pin-a11y")),
+        );
     });
+    writer.end();
 }
 
-/// Emits the query input bar with caret indicator, `Aa` / `\b` / `.*` chips, and regex error banner.
+/// Emits the compact header file mask glob input and dropdown chevron trigger.
+fn emit_file_mask_box(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    mask_box: NodeKey,
+    state: &FindInFilesDialogState<'_>,
+    focus_include: Option<BoundAction>,
+) {
+    let modal = &state.view_state.modal;
+    let mask_focused = modal.file_mask_enabled && modal.focused_field == SearchModalField::Include;
+    let box_style = if mask_focused {
+        context.styles.shell.settings.search_box_active
+    } else {
+        context.styles.shell.settings.search_box
+    };
+    writer.begin_container(mask_box, box_style);
+    apply_fixed_size(writer, 96.0, 22.0);
+    if let Some(act) = focus_include
+        && modal.file_mask_enabled
+    {
+        writer.on_click(act);
+    } else {
+        writer.on_click(modal_action(context, FindModalAction::ToggleFileMask));
+    }
+    if mask_focused {
+        emit_editable_text(
+            writer,
+            context,
+            mask_box.child(1),
+            &state.view_state.filters.include_spec,
+            &modal.include_input,
+            true,
+            "*.rs",
+        );
+    } else {
+        let mask_text = if state.view_state.filters.include_spec.is_empty() {
+            "*.rs"
+        } else {
+            state.view_state.filters.include_spec.as_str()
+        };
+        let fg = if !modal.file_mask_enabled || state.view_state.filters.include_spec.is_empty() {
+            context.styles.text.dim
+        } else {
+            context.styles.text.body
+        };
+        writer.text_styled(mask_box.child(1), fg, mask_text);
+    }
+    spacer(writer, context, mask_box.child(2));
+    let dd_node = mask_box.child(3);
+    writer.begin_container(dd_node, context.styles.shell.controls.header_icon_button);
+    apply_fixed_size(writer, 16.0, 18.0);
+    writer.on_click(modal_action(context, FindModalAction::ToggleFileMaskMenu));
+    writer.a11y(SemanticRole::Button, &tr("search-file-mask-dropdown-a11y"));
+    writer.icon_source(dd_node.child(1), KodeIcon::ChevronDown.source(), context.styles.text.muted);
+    writer.end();
+    writer.end();
+}
+
+/// Emits Row 2: full-width Find input box with left history trigger and inline `x | Cc | W | .*`.
 pub(super) fn emit_query_bar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -87,22 +202,29 @@ pub(super) fn emit_query_bar(
     let modal = &state.view_state.modal;
     let query_focused = modal.focused_field == SearchModalField::Query;
     writer.begin_container(node.child(5), context.styles.shell.dock.header);
-    apply_fixed_h(writer, 38.0);
-    writer.begin_container(node.child(6), context.styles.shell.dock.input);
+    apply_fixed_h(writer, 34.0);
+    let box_style = if query_focused {
+        context.styles.shell.settings.search_box_active
+    } else {
+        context.styles.shell.settings.search_box
+    };
+    writer.begin_container(node.child(6), box_style);
+    apply_fixed_h(writer, 28.0);
     writer.on_click(command_action(context, Command::SearchFocusQuery));
-    writer.a11y(SemanticRole::TextBox, &crate::workbench_app::i18n::tr("search-query-a11y"));
-    let query_a11y_value = if modal.query_input.text().is_empty() && !state.query.is_empty() {
+    writer.a11y(SemanticRole::TextBox, &tr("search-query-a11y"));
+    let a11y_val = if modal.query_input.text().is_empty() && !state.query.is_empty() {
         state.query
     } else {
         modal.query_input.text()
     };
-    writer.a11y_value(query_a11y_value);
-    writer.icon_source(
-        node.child(7),
-        KodeIcon::Search.source(),
-        context.styles.text.muted,
-    );
-    let placeholder = crate::workbench_app::i18n::tr("common-find-placeholder");
+    writer.a11y_value(a11y_val);
+    let hist_node = node.child(7);
+    writer.begin_container(hist_node, context.styles.shell.frame.fit_row);
+    writer.on_click(modal_action(context, FindModalAction::CycleHistoryPrev));
+    writer.a11y(SemanticRole::Button, &tr("search-history-a11y"));
+    writer.icon_source(hist_node.child(1), KodeIcon::Search.source(), context.styles.text.muted);
+    writer.icon_source(hist_node.child(2), KodeIcon::ChevronDown.source(), context.styles.text.dim);
+    writer.end();
     emit_editable_text(
         writer,
         context,
@@ -110,149 +232,172 @@ pub(super) fn emit_query_bar(
         state.query,
         &modal.query_input,
         query_focused,
-        &placeholder,
+        &tr("common-find-placeholder"),
     );
-    writer.end();
-
+    spacer(writer, context, node.child(9));
+    // Inline clear (`x`) + `Cc` (Match Case) + `W` (Whole Word) + `.*` (Regex).
+    if !a11y_val.is_empty() {
+        icon_button_a11y(
+            writer,
+            node.child(55),
+            context.styles.shell.controls.header_icon_button,
+            KodeIcon::Close,
+            context.styles.text.muted,
+            modal_action(context, FindModalAction::ClearQuery),
+            (SemanticRole::Button, &tr("search-clear-query-a11y")),
+        );
+    }
     let chips = [
-        ("Aa", context.shell.search_case_sensitive, Command::ToggleSearchCase),
-        ("\\b", context.shell.search_whole_word, Command::ToggleSearchWholeWord),
+        ("Cc", context.shell.search_case_sensitive, Command::ToggleSearchCase),
+        ("W", context.shell.search_whole_word, Command::ToggleSearchWholeWord),
         (".*", context.shell.search_regex, Command::ToggleSearchRegex),
-        ("Ign", state.view_state.scope.include_ignored, Command::SearchToggleIncludeIgnored),
     ];
-    writer.container(node.child(9), context.styles.shell.frame.fit_row, |cw| {
-        for (idx, (label, active, cmd)) in chips.into_iter().enumerate() {
-            let style = if active { context.styles.search_panel.chip_active } else { context.styles.search_panel.chip_idle };
-            let text_style = if active { context.styles.text.white } else { context.styles.text.muted };
-            let chip_node = node.child(50 + idx as u64);
-            cw.begin_container(chip_node, style);
-            cw.on_click(command_action(context, cmd));
-            if cmd == Command::SearchToggleIncludeIgnored {
-                cw.a11y(SemanticRole::Button, &crate::workbench_app::i18n::tr("search-include-ignored-a11y"));
-            }
-            cw.text_styled(chip_node.child(1), text_style, label);
-            cw.end();
-        }
-    });
+    for (idx, (label, active, cmd)) in chips.into_iter().enumerate() {
+        let chip_node = node.child(50 + idx as u64);
+        let style = if active {
+            context.styles.search_panel.chip_active
+        } else {
+            context.styles.search_panel.chip_idle
+        };
+        let fg = if active { context.styles.text.white } else { context.styles.text.muted };
+        writer.begin_container(chip_node, style);
+        apply_fixed_h(writer, 20.0);
+        writer.on_click(command_action(context, cmd));
+        writer.text_styled(chip_node.child(1), fg, label);
+        writer.end();
+    }
+    writer.end();
     writer.end();
 
     if let Some(err) = state.regex_error {
         writer.begin_container(node.child(60), context.styles.shell.dock.header);
-        apply_fixed_h(writer, 22.0);
+        apply_fixed_h(writer, 20.0);
         writer.text_styled(node.child(61), context.styles.text.warn, err);
-        writer.end();
-    }
-    if let Some(hint) = crate::workbench_app::emit::project::search::scope::empty_active_scope_hint(
-        modal.scope,
-        Some(context.view.active_path.as_str()),
-    ) {
-        writer.begin_container(node.child(62), context.styles.shell.dock.header);
-        apply_fixed_h(writer, 22.0);
-        writer.text_styled(node.child(63), context.styles.text.warn, &hint);
         writer.end();
     }
 }
 
-/// Emits the built-in Replace input directly below Find when `replace_mode` is active,
-/// followed by the Include/Exclude glob filter row.
-pub(super) fn emit_filter_and_replace_bars(
+/// Emits Row 3: full-width Replace input box with inline `AA` (`Preserve Case`) toggle.
+pub(super) fn emit_replace_bar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     state: &FindInFilesDialogState<'_>,
-    include_action: Option<BoundAction>,
-    exclude_action: Option<BoundAction>,
     replace_action: Option<BoundAction>,
 ) {
     let modal = &state.view_state.modal;
-    if state.replace_mode {
-        writer.begin_container(node.child(80), context.styles.shell.dock.header);
-        apply_fixed_h(writer, 34.0);
-        let replace_label = crate::workbench_app::i18n::tr("search-label-replace");
-        let replace_hint = crate::workbench_app::i18n::tr("search-replace-regex-hint");
-        emit_labeled_field(
-            writer,
-            context,
-            node.child(81),
-            &replace_label,
-            &state.view_state.replace.replacement,
-            &modal.replace_input,
-            modal.focused_field == SearchModalField::Replace,
-            &replace_hint,
-            replace_action,
-        );
-        let pc_active = state.view_state.replace.preserve_case;
-        let pc_style = if pc_active { context.styles.search_panel.chip_active } else { context.styles.search_panel.chip_idle };
-        let pc_fg = if pc_active { context.styles.text.white } else { context.styles.text.muted };
-        writer.begin_container(node.child(85), pc_style);
-        writer.on_click(command_action(context, Command::SearchTogglePreserveCase));
-        writer.a11y(SemanticRole::Button, &crate::workbench_app::i18n::tr("search-preserve-case-a11y"));
-        writer.text_styled(node.child(85).child(1), pc_fg, "AB");
-        writer.end();
-        writer.end();
-    }
-
-    if modal.show_filters
-        || !state.view_state.filters.include_spec.is_empty()
-        || !state.view_state.filters.exclude_spec.is_empty()
-    {
-        writer.begin_container(node.child(70), context.styles.shell.dock.header);
-        apply_fixed_h(writer, 32.0);
-        let include_label = crate::workbench_app::i18n::tr("search-label-include");
-        emit_labeled_field(
-            writer,
-            context,
-            node.child(71),
-            &include_label,
-            &state.view_state.filters.include_spec,
-            &modal.include_input,
-            modal.focused_field == SearchModalField::Include,
-            "*.rs, src/**",
-            include_action,
-        );
-        let exclude_label = crate::workbench_app::i18n::tr("search-label-exclude");
-        emit_labeled_field(
-            writer,
-            context,
-            node.child(75),
-            &exclude_label,
-            &state.view_state.filters.exclude_spec,
-            &modal.exclude_input,
-            modal.focused_field == SearchModalField::Exclude,
-            "target/**, *.lock",
-            exclude_action,
-        );
-        writer.end();
-    }
-}
-
-#[allow(clippy::too_many_arguments, reason = "Flat single-line field emitter avoids heap props struct per frame")]
-fn emit_labeled_field(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    label: &str,
-    text: &str,
-    input: &SingleLineInput,
-    focused: bool,
-    placeholder: &str,
-    focus_action: Option<BoundAction>,
-) {
-    writer.begin_container(node, context.styles.shell.dock.input);
-    if let Some(action) = focus_action {
+    let focused = modal.focused_field == SearchModalField::Replace;
+    let box_style = if focused {
+        context.styles.shell.settings.search_box_active
+    } else {
+        context.styles.shell.settings.search_box
+    };
+    writer.begin_container(node.child(80), context.styles.shell.dock.header);
+    apply_fixed_h(writer, 34.0);
+    writer.begin_container(node.child(81), box_style);
+    apply_fixed_h(writer, 28.0);
+    if let Some(action) = replace_action {
         writer.on_click(action);
     }
-    writer.text_styled(node.child(1), context.styles.text.dim, label);
+    writer.icon_source(
+        node.child(82),
+        KodeIcon::Search.source(),
+        context.styles.text.muted,
+    );
     emit_editable_text(
         writer,
         context,
-        node.child(2),
-        text,
-        input,
+        node.child(83),
+        &state.view_state.replace.replacement,
+        &modal.replace_input,
         focused,
-        placeholder,
+        &tr("search-replace-placeholder-short"),
+    );
+    spacer(writer, context, node.child(84));
+    let pc_active = state.view_state.replace.preserve_case;
+    let pc_style = if pc_active {
+        context.styles.search_panel.chip_active
+    } else {
+        context.styles.search_panel.chip_idle
+    };
+    let pc_fg = if pc_active { context.styles.text.white } else { context.styles.text.muted };
+    writer.begin_container(node.child(85), pc_style);
+    apply_fixed_h(writer, 20.0);
+    writer.on_click(command_action(context, Command::SearchTogglePreserveCase));
+    writer.a11y(SemanticRole::Button, &tr("search-preserve-case-a11y"));
+    writer.text_styled(node.child(85).child(1), pc_fg, "AA");
+    writer.end();
+    writer.end();
+    writer.end();
+}
+
+/// Emits Row 4: compact horizontal scope tabs (`In Project | Directory | Open Files | Scope`) + right pill.
+pub(super) fn emit_scope_tabs_strip(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    state: &FindInFilesDialogState<'_>,
+    scope_actions: [Option<BoundAction>; 4],
+) {
+    let active_scope = state.view_state.modal.scope;
+    let tab_keys = [
+        "search-tab-in-project",
+        "search-tab-directory",
+        "search-tab-open-files",
+        "search-tab-scope",
+    ];
+    writer.begin_container(node.child(11), context.styles.shell.dock.header);
+    apply_fixed_h(writer, 30.0);
+    writer.container(node.child(65), context.styles.shell.frame.fit_row, |sw| {
+        for (idx, key_name) in tab_keys.into_iter().enumerate() {
+            let scope = FindModalScope::ALL[idx];
+            let active = scope == active_scope;
+            let style = if active {
+                context.styles.shell.settings.segment_btn_active
+            } else {
+                context.styles.shell.settings.segment_btn
+            };
+            let fg = if active { context.styles.text.white } else { context.styles.text.muted };
+            let label = tr(key_name);
+            let pill_node = node.child(66 + idx as u64);
+            sw.begin_container(pill_node, style);
+            apply_fixed_h(sw, 22.0);
+            if let Some(action) = scope_actions[idx] {
+                sw.on_click(action);
+            }
+            sw.a11y(SemanticRole::Tab, &label);
+            sw.text_styled(pill_node.child(1), fg, &label);
+            sw.end();
+        }
+    });
+    spacer(writer, context, node.child(70));
+    let scope_pill_label = active_scope_pill_label(active_scope, context.view.active_path.as_str());
+    let pill_node = node.child(71);
+    writer.begin_container(pill_node, context.styles.shell.settings.dropdown.trigger);
+    apply_fixed_size(
+        writer,
+        measured_pill_width(&scope_pill_label, 34.0, 96.0).min(240.0),
+        22.0,
+    );
+    writer.text_styled(pill_node.child(1), context.styles.text.muted, &scope_pill_label);
+    spacer(writer, context, pill_node.child(2));
+    writer.icon_source(
+        pill_node.child(3),
+        KodeIcon::ChevronDown.source(),
+        context.styles.text.dim,
     );
     writer.end();
+    writer.end();
+
+    if let Some(hint) = crate::workbench_app::emit::project::search::scope::empty_active_scope_hint(
+        active_scope,
+        Some(context.view.active_path.as_str()),
+    ) {
+        writer.begin_container(node.child(62), context.styles.shell.dock.header);
+        apply_fixed_h(writer, 20.0);
+        writer.text_styled(node.child(63), context.styles.text.warn, &hint);
+        writer.end();
+    }
 }
 
 /// Emits single-line text with an inline caret marker when focused or placeholder when empty.
@@ -294,155 +439,5 @@ fn emit_editable_text(
         }
     } else {
         writer.text_styled(node, context.styles.text.body, active_text);
-    }
-}
-
-/// Emits a footer button sized to its measured label width so long strings never overlap.
-pub(super) fn emit_measured_btn(
-    writer: &mut SlotWriter,
-    node: NodeKey,
-    controls: &crate::workbench_app::chrome::layout::ControlStyles,
-    label_key: &str,
-    fg: kpui::prelude::StyleId,
-    action: BoundAction,
-    primary: bool,
-) {
-    let label = crate::workbench_app::i18n::tr(label_key);
-    writer.begin_container(node, controls.button_for(&label, primary));
-    apply_fixed_w(writer, measured_pill_width(&label, 42.0, 72.0));
-    writer.on_click(action);
-    writer.text_styled(node.child(1), fg, &label);
-    writer.end();
-}
-
-/// Emits compact footer `Replace` (selected match) and `Replace All` buttons side by side.
-#[allow(clippy::too_many_arguments, reason = "Flat footer emitter passes borrowed state and keys")]
-pub(super) fn emit_footer_replace_buttons(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    replace_one_node: NodeKey,
-    gap_node: NodeKey,
-    replace_all_node: NodeKey,
-    can_replace: bool,
-    replace_current: Option<BoundAction>,
-    replace_all: Option<BoundAction>,
-) {
-    let controls = &context.styles.shell.controls;
-    let one_label = crate::workbench_app::i18n::tr("search-replace-one");
-    let one_enabled = can_replace && replace_current.is_some();
-    writer.begin_container(replace_one_node, controls.button_for(&one_label, false));
-    apply_fixed_w(writer, measured_pill_width(&one_label, 28.0, 62.0));
-    if one_enabled && let Some(act) = replace_current {
-        writer.on_click(act);
-        writer.a11y(SemanticRole::Button, &one_label);
-    }
-    let one_fg = if one_enabled { context.styles.text.body } else { context.styles.text.dim };
-    writer.text_styled(replace_one_node.child(1), one_fg, &one_label);
-    writer.end();
-
-    writer.begin_container(gap_node, context.styles.shell.frame.fit_row);
-    apply_fixed_w(writer, 0.0);
-    writer.end();
-
-    let all_label = crate::workbench_app::i18n::tr("common-find-replace-all");
-    let all_enabled = can_replace && replace_all.is_some();
-    writer.begin_container(replace_all_node, controls.button_for(&all_label, all_enabled));
-    apply_fixed_w(writer, measured_pill_width(&all_label, 30.0, 72.0));
-    if all_enabled && let Some(act) = replace_all {
-        writer.on_click(act);
-        writer.a11y(SemanticRole::Button, &all_label);
-    }
-    let all_fg = if all_enabled { context.styles.text.white } else { context.styles.text.dim };
-    writer.text_styled(replace_all_node.child(1), all_fg, &all_label);
-    writer.end();
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scope_pills_and_footer_buttons_get_non_overlapping_measured_widths() {
-        let project = measured_pill_width("Project", 18.0, 48.0);
-        let directory = measured_pill_width("Directory", 18.0, 48.0);
-        let open_files = measured_pill_width("Open Files", 18.0, 48.0);
-        let current = measured_pill_width("Current File", 18.0, 48.0);
-        assert!(project >= 48.0 && directory > project && current > project);
-        assert!(open_files + directory + project + current + 12.0 < 460.0);
-
-        let dock_btn = measured_pill_width("Open in Find Window", 42.0, 72.0);
-        let tab_btn = measured_pill_width("Open in Editor Tab", 42.0, 72.0);
-        let close_btn = measured_pill_width("Close", 42.0, 72.0);
-        assert!(dock_btn > 140.0, "must leave generous padding around button label: {dock_btn}");
-        assert!(tab_btn > 130.0, "must leave generous padding around button label: {tab_btn}");
-        assert!(dock_btn + tab_btn + close_btn + 24.0 < 600.0);
-    }
-
-    #[test]
-    fn footer_status_and_search_editor_header_pluralize_match_counts() {
-        use crate::search_panel::view_state::SearchPanelViewState;
-        use crate::workbench_app::emit::overlays::find_in_files_dialog::{
-            build_search_editor_snapshot, format_dialog_footer_status,
-        };
-        use kode_core::search::SearchHit;
-        use std::sync::Arc;
-
-        let _guard = crate::workbench_app::i18n::test_locale_guard();
-        let prev = crate::workbench_app::i18n::app_locale();
-        crate::workbench_app::i18n::set_app_locale(kode_core::i18n::LocaleId::EnUs);
-        let mk_hit = |line: u64| SearchHit {
-            path: "a.rs".to_owned(),
-            line,
-            column: 1,
-            matched_text: "alpha".to_owned(),
-            snippet: Arc::from("alpha"),
-            snippet_match_bytes: 0..5,
-        };
-        let view_state = SearchPanelViewState::default();
-        let footer = |hits: &[SearchHit], stale: bool| {
-            format_dialog_footer_status(&FindInFilesDialogState {
-                open: true,
-                replace_mode: false,
-                query: "alpha",
-                selected_index: 0,
-                hits,
-                view_state: &view_state,
-                requested_size: (760.0, 560.0),
-                regex_error: None,
-                results_stale: stale,
-                replace_enabled: false,
-                preview_context: None,
-            })
-        };
-        let (f0, f1, f2, f1s) = (
-            footer(&[], false),
-            footer(&[mk_hit(1)], false),
-            footer(&[mk_hit(1), mk_hit(2)], false),
-            footer(&[mk_hit(1)], true),
-        );
-        let (_, one_doc) = build_search_editor_snapshot("alpha", &[mk_hit(1)]);
-        let (_, two_doc) = build_search_editor_snapshot("alpha", &[mk_hit(1), mk_hit(2)]);
-        crate::workbench_app::i18n::set_app_locale(prev);
-        assert_eq!(f0, "0 matches");
-        assert_eq!(f1, "1 match");
-        assert_eq!(f2, "2 matches");
-        assert!(f1s.starts_with("1 match (refreshing "));
-        assert!(one_doc.starts_with("# Search: alpha (1 match)\n"));
-        assert!(two_doc.starts_with("# Search: alpha (2 matches)\n"));
-    }
-
-    #[test]
-    fn find_in_files_scopes_and_filter_labels_localize_in_zh_cn() {
-        use crate::workbench_app::i18n::tr_in;
-        use kode_core::i18n::LocaleId;
-
-        let labels: Vec<String> = FindModalScope::ALL
-            .into_iter()
-            .map(|scope| tr_in(LocaleId::ZhCn, scope.label_key()))
-            .collect();
-        assert_eq!(labels, vec!["项目", "目录", "打开的文件", "当前文件"]);
-        assert_eq!(tr_in(LocaleId::ZhCn, "search-label-include"), "包含:");
-        assert_eq!(tr_in(LocaleId::ZhCn, "search-label-exclude"), "排除:");
-        assert_eq!(tr_in(LocaleId::ZhCn, "search-label-replace"), "替换:");
     }
 }

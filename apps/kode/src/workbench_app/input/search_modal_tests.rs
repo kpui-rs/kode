@@ -316,19 +316,22 @@ fn typing_incomplete_regex_shows_inline_error_with_zero_toasts_and_clears_when_v
     let st = session.runtime.state().unwrap();
     assert!(st.0.shell.w6.search_view.modal.regex_error.is_some());
     assert!(st.0.shell.notice.is_none());
-    assert!(st.0.shell.notifications.visible_toasts().0.is_empty());
+    assert!(st.0.shell.notifications.visible_toasts().0.is_empty(), "toasts: {:?}", st.0.shell.notifications.visible_toasts().0);
     let _ = st;
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn replace_modal_tab_order_and_emitted_rows_place_replace_above_filters() {
+fn replace_modal_tab_order_and_emitted_rows_follow_compact_7_row_layout() {
     use crate::workbench_app::emit::common::key;
+    use crate::workbench_app::emit::overlays::find_in_files_dialog::actions::{
+        FindModalAction, apply_find_modal_action,
+    };
 
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!("kode-w26b-order-{}-{nonce}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kode-w27-order-{}-{nonce}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("a.rs"), "pub fn alpha_old() {}\n").unwrap();
@@ -337,14 +340,19 @@ fn replace_modal_tab_order_and_emitted_rows_place_replace_above_filters() {
     let mut state = WorkbenchState::new(Rc::clone(&session.controller), window);
     state.shell.w6.find_in_files_open = true;
     state.shell.w6.find_in_files_replace = true;
-    state.shell.w6.search_view.modal.show_filters = true;
     state.shell.w6.search_view.modal.focused_field = SearchModalField::Query;
 
-    // Forward Tab order in Replace mode: Query -> Replace -> Include -> Exclude -> Query.
+    // Without File mask checked: Query -> Replace -> Query.
+    super::handle_find_in_files_modal_key(&mut state, 0x09, 0);
+    assert_eq!(state.shell.w6.search_view.modal.focused_field, SearchModalField::Replace);
+    super::handle_find_in_files_modal_key(&mut state, 0x09, 0);
+    assert_eq!(state.shell.w6.search_view.modal.focused_field, SearchModalField::Query);
+
+    // With File mask checked: Query -> Replace -> FileMask (Include) -> Query.
+    state.shell.w6.search_view.modal.file_mask_enabled = true;
     let expected = [
         (SearchModalField::Replace, ActiveInput::SearchReplace),
         (SearchModalField::Include, ActiveInput::SearchInclude),
-        (SearchModalField::Exclude, ActiveInput::SearchExclude),
         (SearchModalField::Query, ActiveInput::Search),
     ];
     for (field, input) in expected {
@@ -353,9 +361,30 @@ fn replace_modal_tab_order_and_emitted_rows_place_replace_above_filters() {
         assert_eq!(state.shell.active_input, input);
     }
     super::handle_find_in_files_modal_key(&mut state, 0x09, 1);
-    assert_eq!(state.shell.w6.search_view.modal.focused_field, SearchModalField::Exclude);
+    assert_eq!(state.shell.w6.search_view.modal.focused_field, SearchModalField::Include);
 
-    // Emit the overlay in Replace mode via Ctrl+Shift+H and assert Replace (80) precedes Filters (70).
+    // Pinned modal ignores outside scrim clicks; unpinned closes cleanly.
+    apply_find_modal_action(&mut state, FindModalAction::TogglePin);
+    assert!(state.shell.w6.search_view.modal.pinned);
+    apply_find_modal_action(&mut state, FindModalAction::ScrimDismiss);
+    assert!(state.shell.w6.find_in_files_open);
+    apply_find_modal_action(&mut state, FindModalAction::TogglePin);
+    apply_find_modal_action(&mut state, FindModalAction::ScrimDismiss);
+    assert!(!state.shell.w6.find_in_files_open);
+
+    // ToggleFileMask preserves and restores the last non-empty glob.
+    state.shell.w6.find_in_files_open = true;
+    apply_find_modal_action(&mut state, FindModalAction::SetFileMaskPreset(0));
+    assert!(state.shell.w6.search_view.modal.file_mask_enabled);
+    assert_eq!(state.shell.w6.search_view.filters.include_spec, "*.rs");
+    apply_find_modal_action(&mut state, FindModalAction::ToggleFileMask);
+    assert!(!state.shell.w6.search_view.modal.file_mask_enabled);
+    assert!(state.shell.w6.search_view.filters.include_spec.is_empty());
+    apply_find_modal_action(&mut state, FindModalAction::ToggleFileMask);
+    assert!(state.shell.w6.search_view.modal.file_mask_enabled);
+    assert_eq!(state.shell.w6.search_view.filters.include_spec, "*.rs");
+
+    // Emit the overlay in Replace mode via Ctrl+Shift+H and assert 7-row order.
     platform.push_event(PlatformEvent::KeyInput { window, virtual_key: 0x48, pressed: true, modifiers: 0x0003 });
     platform.push_event(PlatformEvent::CloseRequested { window });
     session.runtime.run_until_close().unwrap();
@@ -366,12 +395,24 @@ fn replace_modal_tab_order_and_emitted_rows_place_replace_above_filters() {
         .kernel()
         .committed_scope_slots(session.scopes.overlay)
         .unwrap_or(&[]);
-    let find_pos = slots.iter().position(|s| s.key == root_key.child(5)).expect("find bar");
-    let replace_pos = slots.iter().position(|s| s.key == root_key.child(80)).expect("replace bar");
-    let filters_pos = slots.iter().position(|s| s.key == root_key.child(70)).expect("filters bar");
+    let pos = |k| slots.iter().position(|s| s.key == k).expect("missing row key");
+    let r1_header = pos(root_key.child(1));
+    let r2_find = pos(root_key.child(5));
+    let r3_replace = pos(root_key.child(80));
+    let r4_scopes = pos(root_key.child(11));
+    let r5_results = pos(root_key.child(10));
+    let r6_preview = pos(root_key.child(20));
+    let r7_footer = pos(root_key.child(30));
     assert!(
-        find_pos < replace_pos && replace_pos < filters_pos,
-        "expected Find ({find_pos}) < Replace ({replace_pos}) < Include/Exclude ({filters_pos})"
+        r1_header < r2_find
+            && r2_find < r3_replace
+            && r3_replace < r4_scopes
+            && r4_scopes < r5_results
+            && r5_results < r6_preview
+            && r6_preview < r7_footer,
+        "expected strict 7-row order, got {r1_header},{r2_find},{r3_replace},{r4_scopes},{r5_results},{r6_preview},{r7_footer}"
     );
+    // Bulky separate Include/Exclude row (child 70 in old layout) is gone from row 3/4.
+    assert!(slots.iter().all(|s| s.key != root_key.child(75)));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,33 +1,42 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! IDEA-style floating `Find in Files` dialog geometry, `.kode-search` virtual tab builder,
-//! live capture-group replace preview, and zero-I/O syntax-highlighted preview emitter.
+//! Floating Find/Replace in Files dialog matching the compact 7-row layout:
+//! 1. Header bar (title + inline count + File mask checkbox/input + funnel + pin)
+//! 2. Full-width Find input (history dropdown + clear + Cc/W/.* toggles)
+//! 3. Full-width Replace input (Replace mode only, with AA Preserve Case toggle)
+//! 4. Scope tabs strip (In Project | Directory | Open Files | Scope + active scope pill)
+//! 5. Dense single-line match list with amber match pills and right-aligned shortened paths
+//! 6. Thin file context strip + multi-color syntax-highlighted code preview
+//! 7. Footer bar (Open results in new tab + Ctrl+Enter hint + action buttons)
 
-use crate::icons::KodeIcon;
 use kode_core::search::{BROWSE_DELAY_MS, SEARCH_DELAY_MS, SearchHit};
 use kpui::prelude::{BoundAction, NodeKey, Route, SlotWriter};
 
 use crate::search_panel::modal_state::ModalPreviewContext;
-use crate::search_panel::view_state::{SEARCH_DIM_OPACITY, SearchPanelViewState};
-use crate::workbench_app::emit::common::{
-    RenderContext, command_action, icon_button, key as make_key, spacer,
-};
+use crate::search_panel::view_state::SearchPanelViewState;
+use crate::workbench_app::emit::common::{RenderContext, command_action, key as make_key};
 use crate::workbench_app::messages::Command;
 
-#[path = "find_in_files_dialog/grouped.rs"]
-mod grouped;
+pub(crate) mod actions;
+#[path = "find_in_files_dialog/footer.rs"]
+mod footer;
 #[path = "find_in_files_dialog/inputs.rs"]
 mod inputs;
+#[path = "find_in_files_dialog/popovers.rs"]
+mod popovers;
 #[path = "find_in_files_dialog/preview.rs"]
 mod preview;
 #[path = "find_in_files_dialog/results.rs"]
 mod results;
 
+use self::actions::FindModalAction;
+use self::footer::emit_dialog_footer;
 use self::inputs::{
-    apply_fixed_h, emit_filter_and_replace_bars, emit_footer_replace_buttons, emit_measured_btn,
-    emit_query_bar, emit_scope_pills,
+    apply_fixed_h, emit_compact_header_bar, emit_query_bar, emit_replace_bar,
+    emit_scope_tabs_strip,
 };
+use self::popovers::emit_header_popovers;
 use self::preview::emit_preview_pane;
 use self::results::emit_dialog_results;
 
@@ -96,22 +105,20 @@ impl FindDialogGeometry {
     }
 }
 
-/// Action bundle bound into the floating `Find in Files` modal header, inputs, rows, and footer.
+/// Action bundle bound into the floating Find/Replace in Files modal controls.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FindDialogActions {
-    pub(crate) dismiss: Option<BoundAction>,
     pub(crate) open_in_dock: Option<BoundAction>,
     pub(crate) open_in_editor_tab: Option<BoundAction>,
     pub(crate) replace_current: Option<BoundAction>,
     pub(crate) replace_all: Option<BoundAction>,
     pub(crate) focus_include: Option<BoundAction>,
-    pub(crate) focus_exclude: Option<BoundAction>,
     pub(crate) focus_replace: Option<BoundAction>,
     pub(crate) scope_actions: [Option<BoundAction>; 4],
     pub(crate) open_location_route: Option<Route<u64>>,
 }
 
-/// State descriptor driving the floating `Find in Files` dialog emitter.
+/// State descriptor driving the floating Find/Replace in Files dialog emitter.
 #[derive(Clone, Debug)]
 pub(crate) struct FindInFilesDialogState<'a> {
     pub(crate) open: bool,
@@ -127,7 +134,13 @@ pub(crate) struct FindInFilesDialogState<'a> {
     pub(crate) preview_context: Option<&'a ModalPreviewContext>,
 }
 
-/// Emits the full centered scrim + IDEA-style floating `Find in Files` overlay.
+/// Encodes one modal-local control action on the existing `search_dismiss_hit` route.
+#[inline]
+pub(super) fn modal_action(context: &RenderContext<'_>, action: FindModalAction) -> BoundAction {
+    context.routes.search_dismiss_hit.bind(action.encode())
+}
+
+/// Emits the centered scrim + compact 7-row floating Find/Replace in Files overlay.
 #[cold]
 #[inline(never)]
 pub(crate) fn emit_overlay_scrim(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -138,11 +151,17 @@ pub(crate) fn emit_overlay_scrim(writer: &mut SlotWriter, context: &RenderContex
         context.viewport.width.0,
         context.viewport.height.0,
     );
-    let card_w = geom.width.min(800.0).min((context.viewport.width.0 - SCRIM_PAD_PX * 2.0).max(320.0));
-    let card_h = geom.height.min(560.0).min((context.viewport.height.0 - SCRIM_PAD_PX * 2.0).max(240.0));
+    let card_w = geom
+        .width
+        .min(800.0)
+        .min((context.viewport.width.0 - SCRIM_PAD_PX * 2.0).max(320.0));
+    let card_h = geom
+        .height
+        .min(560.0)
+        .min((context.viewport.height.0 - SCRIM_PAD_PX * 2.0).max(240.0));
     let x = ((context.viewport.width.0 - card_w) * 0.5 - SCRIM_PAD_PX).max(0.0);
     let y = ((context.viewport.height.0 - card_h) * 0.5 - SCRIM_PAD_PX).max(0.0);
-    let dismiss = command_action(context, Command::CloseOverlays);
+    let scrim_dismiss = modal_action(context, FindModalAction::ScrimDismiss);
     let noop = command_action(context, Command::Noop);
     let scrim = make_key("kode/overlay/find_in_files/scrim");
     let frame = make_key("kode/overlay/find_in_files/frame");
@@ -154,7 +173,7 @@ pub(crate) fn emit_overlay_scrim(writer: &mut SlotWriter, context: &RenderContex
         context.viewport.width.0.max(1.0),
         context.viewport.height.0.max(1.0),
     );
-    writer.on_click(dismiss);
+    writer.on_click(scrim_dismiss);
     writer.begin_container(frame, context.styles.shell.controls.settings_card);
     writer.on_click(noop);
     let _ = kpui::kit::Anchored::apply_box(writer, x, y, card_w, card_h);
@@ -175,13 +194,11 @@ pub(crate) fn emit_overlay_scrim(writer: &mut SlotWriter, context: &RenderContex
         preview_context: modal.preview_context.as_ref(),
     };
     let actions = FindDialogActions {
-        dismiss: Some(dismiss),
         open_in_dock: Some(command_action(context, Command::FocusSearch)),
         open_in_editor_tab: Some(command_action(context, Command::SearchOpenInEditorTab)),
         replace_current,
         replace_all: Some(command_action(context, Command::SearchReplaceAll)),
         focus_include: Some(command_action(context, Command::SearchFocusInclude)),
-        focus_exclude: Some(command_action(context, Command::SearchFocusExclude)),
         focus_replace: Some(command_action(context, Command::SearchFocusReplace)),
         scope_actions: [
             Some(command_action(context, Command::SearchSetScope(0))),
@@ -234,7 +251,7 @@ fn collect_visible_modal_hits(
     (projected_hits, clamped_sel, replace_current)
 }
 
-/// Emits the IDEA-style floating `Find in Files` dialog using strictly in-memory precomputed snippets.
+/// Emits the compact 7-row Find/Replace in Files dialog using strictly in-memory snippets.
 pub(crate) fn emit(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -250,171 +267,80 @@ pub(crate) fn emit(
         context.viewport.width.0,
         context.viewport.height.0,
     );
-    let show_filters = state.view_state.modal.show_filters
-        || !state.view_state.filters.include_spec.is_empty()
-        || !state.view_state.filters.exclude_spec.is_empty();
     let has_scope_hint = crate::workbench_app::emit::project::search::scope::empty_active_scope_hint(
         state.view_state.modal.scope,
         Some(context.view.active_path.as_str()),
     )
     .is_some();
-    let overhead = 123.0
-        + if show_filters { 32.0 } else { 0.0 }
+    // Row 1 (36) + Row 2 (34) + Row 4 (30) + 3 dividers (3) + Row 7 (40) = 143px base overhead.
+    let overhead = 143.0
         + if state.replace_mode { 34.0 } else { 0.0 }
-        + if state.regex_error.is_some() { 22.0 } else { 0.0 }
-        + if has_scope_hint { 22.0 } else { 0.0 };
+        + if state.regex_error.is_some() { 20.0 } else { 0.0 }
+        + if has_scope_hint { 20.0 } else { 0.0 };
     let body_h = (geom.height - overhead).max(160.0);
     let results_h = (body_h * RESULTS_SPLIT_RATIO).floor();
-    let preview_h = (body_h - results_h).max(60.0);
+    let preview_h = (body_h - results_h).max(72.0);
     let node: NodeKey = make_key("kode/overlay/find_in_files");
-    writer.container(node, context.styles.shell.dock.body, |w| {
-        emit_dialog_header(w, context, node, state, actions);
-        emit_query_bar(w, context, node, state);
-        emit_filter_and_replace_bars(
-            w,
-            context,
-            node,
-            state,
-            actions.focus_include,
-            actions.focus_exclude,
-            actions.focus_replace,
-        );
-        emit_dialog_divider(w, context, node.child(18));
-        emit_dialog_results(w, context, node, state, actions, results_h);
-        emit_dialog_divider(w, context, node.child(19));
-        emit_preview_pane(
-            w,
-            context,
-            node,
-            state.hits.get(state.selected_index),
-            state.preview_context,
-            preview_h,
-        );
-        emit_dialog_divider(w, context, node.child(29));
-        emit_dialog_footer(w, context, node, state, actions);
-    });
-}
-
-fn emit_dialog_divider(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    writer.begin_container(node, context.styles.splitters.horizontal_line);
-    writer.end();
-}
-
-fn emit_dialog_header(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    state: &FindInFilesDialogState<'_>,
-    actions: FindDialogActions,
-) {
-    let title = crate::workbench_app::i18n::tr(if state.replace_mode {
-        "common-find-title-replace"
-    } else {
-        "common-find-title-find"
-    });
-    writer.begin_container(node.child(1), context.styles.shell.dock.header);
-    apply_fixed_h(writer, 38.0);
-    writer.container(node.child(2), context.styles.shell.frame.fit_row, |lw| {
-        lw.text_styled(node.child(3), context.styles.text.title, &title);
-    });
-    spacer(writer, context, node.child(4));
-    emit_scope_pills(
+    writer.begin_container(node, context.styles.shell.dock.body);
+    // Row 1: Compact header bar.
+    emit_compact_header_bar(writer, context, node, state, actions.focus_include);
+    // Row 2: Full-width Find input bar (plus optional inline regex error hint).
+    emit_query_bar(writer, context, node, state);
+    // Row 3: Full-width Replace input bar (immediately below Find in Replace mode).
+    if state.replace_mode {
+        emit_replace_bar(writer, context, node, state, actions.focus_replace);
+    }
+    // Row 4: Compact scope tabs strip + right-side scope pill.
+    emit_scope_tabs_strip(writer, context, node, state, actions.scope_actions);
+    emit_dialog_divider(writer, context, node.child(18));
+    // Row 5: Dense single-line match list.
+    emit_dialog_results(writer, context, node, state, actions, results_h, geom.width);
+    emit_dialog_divider(writer, context, node.child(19));
+    // Row 6: Thin file context strip + live syntax-highlighted code preview.
+    emit_preview_pane(
         writer,
         context,
-        node.child(11),
-        state.view_state.modal.scope,
-        actions.scope_actions,
+        node,
+        state.hits.get(state.selected_index),
+        state.preview_context,
+        preview_h,
     );
-    if let Some(dismiss) = actions.dismiss {
-        icon_button(
-            writer,
-            node.child(12),
-            context.styles.shell.controls.header_icon_button,
-            KodeIcon::Close,
-            context.styles.text.muted,
-            dismiss,
-        );
+    emit_dialog_divider(writer, context, node.child(29));
+    // Row 7: Bottom footer bar.
+    emit_dialog_footer(writer, context, node, state, actions);
+    // Floating header popovers paint above Rows 2-4 without shifting vertical layout.
+    emit_header_popovers(writer, context, node, state, geom.width);
+    writer.end();
+}
+
+/// Emits a crisp 1px horizontal divider spanning the full dialog width.
+fn emit_dialog_divider(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    writer.begin_container(node, context.styles.splitters.horizontal_line);
+    apply_fixed_h(writer, 1.0);
+    writer.end();
+}
+
+/// Formats the header match/file summary (`2 matches in 1 file` / `No matches`).
+pub(super) fn format_header_match_summary(state: &FindInFilesDialogState<'_>) -> String {
+    if state.hits.is_empty() {
+        return crate::workbench_app::i18n::tr("search-summary-no-matches");
     }
-    writer.end();
-}
-
-fn emit_dialog_footer(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    state: &FindInFilesDialogState<'_>,
-    actions: FindDialogActions,
-) {
-    let status = format_dialog_footer_status(state);
-    let controls = &context.styles.shell.controls;
-    let can_replace = state.replace_enabled
-        && !state.results_stale
-        && state.regex_error.is_none()
-        && !state.hits.is_empty();
-    writer.begin_container(node.child(30), context.styles.shell.dock.header);
-    apply_fixed_h(writer, 42.0);
-    writer.text_styled(node.child(31), context.styles.text.dim, &status);
-    spacer(writer, context, node.child(40));
-    writer.container(node.child(41), context.styles.shell.frame.fit_row, |fw| {
-        let mut need_gap = false;
-        let emit_gap = |fw: &mut SlotWriter, gap_node: NodeKey| {
-            fw.begin_container(gap_node, context.styles.shell.frame.fit_row);
-            inputs::apply_fixed_w(fw, 0.0);
-            fw.end();
-        };
-        if let Some(act) = actions.open_in_dock {
-            emit_measured_btn(fw, node.child(32), controls, "common-find-open-dock", context.styles.text.body, act, false);
-            need_gap = true;
-        }
-        if let Some(act) = actions.open_in_editor_tab {
-            if need_gap {
-                emit_gap(fw, node.child(42));
-            }
-            emit_measured_btn(fw, node.child(34), controls, "common-find-open-tab", context.styles.text.body, act, false);
-            need_gap = true;
-        }
-        if state.replace_mode {
-            if need_gap {
-                emit_gap(fw, node.child(43));
-            }
-            emit_footer_replace_buttons(
-                fw,
-                context,
-                node.child(35),
-                node.child(45),
-                node.child(36),
-                can_replace,
-                actions.replace_current,
-                actions.replace_all,
-            );
-            need_gap = true;
-        }
-        if let Some(act) = actions.dismiss {
-            if need_gap {
-                emit_gap(fw, node.child(44));
-            }
-            emit_measured_btn(fw, node.child(38), controls, "common-close", context.styles.text.muted, act, false);
-        }
-    });
-    writer.end();
-}
-
-pub(super) fn format_dialog_footer_status(state: &FindInFilesDialogState<'_>) -> String {
-    if state.view_state.refreshing || state.results_stale {
-        let opacity = format!("{SEARCH_DIM_OPACITY:.2}");
-        crate::workbench_app::i18n::tr_args(
-            "common-find-status-refreshing",
-            &[
-                ("count", kode_core::i18n::ArgValue::Int(state.hits.len() as i64)),
-                ("opacity", kode_core::i18n::ArgValue::Str(&opacity)),
-            ],
-        )
+    let mut unique_files = std::collections::BTreeSet::new();
+    for hit in state.hits {
+        unique_files.insert(hit.path.as_str());
+    }
+    let key = if state.view_state.refreshing || state.results_stale {
+        "search-summary-matches-files-updating"
     } else {
-        crate::workbench_app::i18n::tr_args(
-            "common-find-status-count",
-            &[("count", kode_core::i18n::ArgValue::Int(state.hits.len() as i64))],
-        )
-    }
+        "search-summary-matches-files"
+    };
+    crate::workbench_app::i18n::tr_args(
+        key,
+        &[
+            ("matches", kode_core::i18n::ArgValue::Int(state.hits.len() as i64)),
+            ("files", kode_core::i18n::ArgValue::Int(unique_files.len() as i64)),
+        ],
+    )
 }
 
 /// Builds a virtual `.kode-search` tab title and formatted text snapshot for `Open in Editor`.
