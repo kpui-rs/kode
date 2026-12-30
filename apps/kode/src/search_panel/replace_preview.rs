@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use crate::search_panel::replace_regex::expand_replacement_preview;
+use crate::search_panel::replace_regex::ReplacementTemplate;
 use super::types::{ReplaceMatchSpan, ReplaceSnapshot};
 
 /// Live per-row old -> new preview rendered inside the floating Replace in Files modal.
@@ -19,11 +19,12 @@ pub(crate) struct ModalRowReplacePreview {
     pub(crate) new_text: String,
 }
 
-/// Matching options controlling capture-group replacement preview expansion.
+/// Matching options controlling capture-group replacement preview expansion and casing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ReplacePreviewOptions {
     pub(crate) case_sensitive: bool,
     pub(crate) is_regex: bool,
+    pub(crate) preserve_case: bool,
 }
 
 /// Builds a live capture-group replacement preview for one hit row in Replace in Files.
@@ -34,10 +35,10 @@ pub(crate) fn build_modal_row_replace_preview(
     matched_text: &str,
     options: ReplacePreviewOptions,
 ) -> ModalRowReplacePreview {
-    let new_text = expand_replacement_preview(pattern, replacement, matched_text, options);
+    let template = ReplacementTemplate::new(pattern, replacement, options);
     ModalRowReplacePreview {
         old_text: matched_text.to_owned(),
-        new_text,
+        new_text: template.resolve(matched_text),
     }
 }
 
@@ -66,17 +67,26 @@ pub(crate) struct ReplacePreviewSummary {
     pub(crate) total_matches: usize,
 }
 
-/// Builds a pure before/after preview across all captured `ReplaceSnapshot` entries.
+/// Builds a pure literal before/after preview across all captured `ReplaceSnapshot` entries.
 pub(crate) fn build_replace_preview(
     snapshots: &[ReplaceSnapshot],
     replacement: &str,
+) -> ReplacePreviewSummary {
+    let template = ReplacementTemplate::literal(replacement);
+    build_replace_preview_with_template(snapshots, &template)
+}
+
+/// Builds a pure template-expanded before/after preview matching `execute_global_replace_with_template`.
+pub(crate) fn build_replace_preview_with_template(
+    snapshots: &[ReplaceSnapshot],
+    template: &ReplacementTemplate,
 ) -> ReplacePreviewSummary {
     let mut summary = ReplacePreviewSummary::default();
     for snapshot in snapshots {
         let Ok(raw) = fs::read_to_string(&snapshot.canonical_path) else {
             continue;
         };
-        let diffs = compute_line_diffs(&raw, &snapshot.matches, replacement);
+        let diffs = compute_line_diffs(&raw, &snapshot.matches, template);
         if diffs.is_empty() {
             continue;
         }
@@ -92,11 +102,11 @@ pub(crate) fn build_replace_preview(
     summary
 }
 
-/// Applies all `matches` inside `source` grouped by 1-based line number for concise preview output.
+/// Applies all `matches` inside `source` grouped by 1-based line number using `template`.
 fn compute_line_diffs(
     source: &str,
     matches: &[ReplaceMatchSpan],
-    replacement: &str,
+    template: &ReplacementTemplate,
 ) -> Vec<ReplaceLineDiff> {
     let mut line_starts: Vec<usize> = vec![0];
     for (idx, b) in source.bytes().enumerate() {
@@ -135,7 +145,8 @@ fn compute_line_diffs(
         let mut after = before_raw.to_owned();
         for (s, e) in spans {
             if e <= after.len() && after.is_char_boundary(s) && after.is_char_boundary(e) {
-                after.replace_range(s..e, replacement);
+                let resolved = template.resolve(&after[s..e]);
+                after.replace_range(s..e, &resolved);
             }
         }
         diffs.push(ReplaceLineDiff {

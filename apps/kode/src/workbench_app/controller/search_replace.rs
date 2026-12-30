@@ -20,8 +20,9 @@ use kode_core::services::{DocumentId, DocumentRegistry, ResourceKey};
 )]
 pub(crate) use crate::search_panel::replace::{
     DirtyApplyError, GlobalReplaceHost, GlobalReplaceReport, OpenBufferState, ReplaceFileIssue,
-    ReplaceMatchSpan, ReplaceSkipReason, ReplaceSnapshot, capture_file_snapshot,
-    execute_global_replace, fnv1a_64, replace_spans_in_text, resolve_workspace_file,
+    ReplaceMatchSpan, ReplaceSkipReason, ReplaceSnapshot, ReplacementTemplate,
+    capture_file_snapshot, execute_global_replace, execute_global_replace_with_template, fnv1a_64,
+    replace_spans_in_text, replace_spans_in_text_with_template, resolve_workspace_file,
     validate_sorted_spans, write_file_atomic,
 };
 
@@ -83,18 +84,19 @@ pub(crate) fn capture_open_buffer_state(
 }
 
 /// Verifies dirty state, revision, and every expected UTF-8 span, then builds one descending
-/// `EditTransaction` suitable for atomic `UndoTree::apply` execution.
-pub(crate) fn build_dirty_edit_transaction(
+/// `EditTransaction` expanding `template` identically to replace previews and disk writes.
+pub(crate) fn build_dirty_edit_transaction_with_template(
     buffer: &TextBuffer,
     expected_revision: u64,
     spans: &[ReplaceMatchSpan],
-    replacement: &str,
+    template: &ReplacementTemplate,
 ) -> Result<EditTransaction, DirtyApplyError> {
     if !buffer.is_dirty() || buffer.revision().raw() != expected_revision {
         return Err(DirtyApplyError::Stale(ReplaceSkipReason::StaleRevision));
     }
     let sorted = validate_sorted_spans(spans).map_err(DirtyApplyError::Stale)?;
-    for span in &sorted {
+    let mut resolved_pairs: Vec<(ReplaceMatchSpan, String)> = Vec::with_capacity(sorted.len());
+    for span in sorted {
         let bytes = buffer
             .read_range(
                 ByteOffset(span.start_byte as u64),
@@ -106,15 +108,17 @@ pub(crate) fn build_dirty_edit_transaction(
         if actual != span.expected_text {
             return Err(DirtyApplyError::Stale(ReplaceSkipReason::StaleContent));
         }
+        let resolved = template.resolve(actual);
+        resolved_pairs.push((span, resolved));
     }
-    let edits: Vec<Edit> = sorted
-        .iter()
+    let edits: Vec<Edit> = resolved_pairs
+        .into_iter()
         .rev()
-        .map(|span| {
+        .map(|(span, resolved)| {
             Edit::new(
                 ByteOffset(span.start_byte as u64),
                 ByteOffset(span.end_byte as u64),
-                replacement,
+                resolved,
             )
         })
         .collect();
@@ -175,6 +179,17 @@ where
         edits: &[ReplaceMatchSpan],
         replacement: &str,
     ) -> Result<usize, DirtyApplyError> {
+        let template = ReplacementTemplate::literal(replacement);
+        self.apply_dirty_buffer_with_template(canonical_path, expected_revision, edits, &template)
+    }
+
+    fn apply_dirty_buffer_with_template(
+        &mut self,
+        canonical_path: &Path,
+        expected_revision: u64,
+        edits: &[ReplaceMatchSpan],
+        template: &ReplacementTemplate,
+    ) -> Result<usize, DirtyApplyError> {
         let key = ResourceKey::File(canonical_path.to_path_buf());
         let doc_id = self
             .registry
@@ -190,7 +205,12 @@ where
                 .ok_or(DirtyApplyError::Stale(
                     ReplaceSkipReason::DirtyBufferUnavailable,
                 ))?;
-            build_dirty_edit_transaction(entry.buffer(), expected_revision, edits, replacement)?
+            build_dirty_edit_transaction_with_template(
+                entry.buffer(),
+                expected_revision,
+                edits,
+                template,
+            )?
         };
         let count = edits.len();
         (self.apply_dirty_tx)(self.registry, doc_id, tx).map_err(DirtyApplyError::Failed)?;
@@ -258,4 +278,92 @@ impl KodeWorkbench {
         let report = execute_global_replace(snapshots, replacement, &mut host);
         (report, reload_queue)
     }
+}
+
+/// Resolves and verifies one hit's exact UTF-8 byte span inside `text`.
+pub(super) fn hit_byte_span(text: &str, hit: &kode_core::search::SearchHit) -> Option<(usize, usize)> {
+    let line_idx = hit.line.saturating_sub(1) as usize;
+    let line_start = text
+        .split_inclusive('\n')
+        .take(line_idx)
+        .map(str::len)
+        .reduce(usize::saturating_add)
+        .or_else(|| (line_idx == 0).then_some(0))?;
+    let start = line_start.saturating_add(hit.column.saturating_sub(1) as usize);
+    let end = start.saturating_add(hit.matched_text.len());
+    if end > text.len()
+        || !text.is_char_boundary(start)
+        || !text.is_char_boundary(end)
+        || &text[start..end] != hit.matched_text.as_str()
+    {
+        return None;
+    }
+    Some((start, end))
+}
+
+/// Finds non-overlapping literal match byte spans in `text` for untitled in-memory replace.
+pub(super) fn find_literal_match_spans(
+    text: &str,
+    needle: &str,
+    case_sensitive: bool,
+) -> Vec<(usize, usize)> {
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    let mut spans = Vec::new();
+    if case_sensitive {
+        let mut cursor = 0_usize;
+        while let Some(rel) = text[cursor..].find(needle) {
+            let start = cursor + rel;
+            let end = start + needle.len();
+            spans.push((start, end));
+            cursor = end;
+        }
+    } else {
+        let lower_text = text.to_lowercase();
+        let lower_needle = needle.to_lowercase();
+        let mut cursor = 0_usize;
+        while let Some(rel) = lower_text[cursor..].find(&lower_needle) {
+            let start = cursor + rel;
+            let end = start + lower_needle.len();
+            if text.is_char_boundary(start) && text.is_char_boundary(end) {
+                spans.push((start, end));
+            }
+            cursor = end;
+        }
+    }
+    spans
+}
+
+/// Finds non-overlapping byte spans inside an untitled `TextBuffer` for either literal or regex queries.
+pub(super) fn find_buffer_match_spans(
+    buffer: &TextBuffer,
+    text: &str,
+    template: &ReplacementTemplate,
+) -> Vec<(usize, usize)> {
+    if template.pattern.is_empty() {
+        return Vec::new();
+    }
+    if !template.is_regex {
+        return find_literal_match_spans(text, &template.pattern, template.case_sensitive);
+    }
+    let query = kode_buffer::SearchQuery::Regex {
+        pattern: template.pattern.clone(),
+        case_sensitive: template.case_sensitive,
+    };
+    let cancel = kode_buffer::CancelToken::new();
+    let Ok(matches) = query.find_all_checked(buffer, buffer.revision(), &cancel) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(matches.len());
+    let mut prev_end = 0_usize;
+    for m in matches {
+        let s = m.start().0 as usize;
+        let e = m.end().0 as usize;
+        if s < e && s >= prev_end && e <= text.len() && text.is_char_boundary(s) && text.is_char_boundary(e) {
+            out.push((s, e));
+            prev_end = e;
+        }
+    }
+    out
 }

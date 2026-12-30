@@ -184,6 +184,17 @@ pub(crate) trait GlobalReplaceHost {
         replacement: &str,
     ) -> Result<usize, DirtyApplyError>;
 
+    /// Applies template-expanded replacements to an open dirty buffer as one undo step.
+    fn apply_dirty_buffer_with_template(
+        &mut self,
+        canonical_path: &Path,
+        expected_revision: u64,
+        edits: &[ReplaceMatchSpan],
+        template: &crate::search_panel::replace_regex::ReplacementTemplate,
+    ) -> Result<usize, DirtyApplyError> {
+        self.apply_dirty_buffer(canonical_path, expected_revision, edits, &template.replacement)
+    }
+
     /// Marks an open clean buffer as needing reload after its backing file was atomically replaced.
     fn mark_clean_buffer_for_reload(&mut self, _canonical_path: &Path) {}
 }

@@ -6,15 +6,13 @@
 use kode_core::search::ReplaceReloadAction;
 
 use super::KodeWorkbench;
+use super::super::search_replace::{
+    ReplacementTemplate, find_buffer_match_spans, hit_byte_span,
+};
 
 impl KodeWorkbench {
-    /// Executes verified global replace, routing open dirty buffers through undo-safe edits and
-    /// reloading clean open buffers atomically from disk.
-    ///
-    /// Dirty snapshots captured at preview time are applied to their live buffers when the revision
-    /// and content hash still match (`execute_confirmed_global_replace` verifies this); only a dirty
-    /// buffer that changed after preview is reported as a conflict. This keeps unsaved work in the
-    /// replace pass instead of silently skipping it as "disk-only" content.
+    /// Executes verified global replace using a literal replacement string.
+    #[cfg(test)]
     pub(crate) fn execute_confirmed_global_replace_actions(
         &mut self,
         snapshots: &[crate::search_panel::replace::ReplaceSnapshot],
@@ -23,9 +21,23 @@ impl KodeWorkbench {
         crate::search_panel::replace::GlobalReplaceReport,
         Vec<ReplaceReloadAction>,
     ) {
+        let template = ReplacementTemplate::literal(replacement);
+        self.execute_confirmed_global_replace_actions_with_template(snapshots, &template)
+    }
+
+    /// Executes verified global replace with `template`, routing open dirty buffers through
+    /// undo-safe edits and reloading clean open buffers atomically from disk.
+    pub(crate) fn execute_confirmed_global_replace_actions_with_template(
+        &mut self,
+        snapshots: &[crate::search_panel::replace::ReplaceSnapshot],
+        template: &ReplacementTemplate,
+    ) -> (
+        crate::search_panel::replace::GlobalReplaceReport,
+        Vec<ReplaceReloadAction>,
+    ) {
         let mut actions = Vec::new();
         let (report, reloaded_paths) =
-            self.execute_confirmed_global_replace(snapshots, replacement);
+            self.execute_confirmed_global_replace_with_template(snapshots, template);
         for rel in &report.reload_required_paths {
             let was_reloaded = reloaded_paths
                 .iter()
@@ -62,13 +74,26 @@ impl KodeWorkbench {
         (report, actions)
     }
 
-    /// Replaces one individual search hit with undo-safe open-buffer edits or disk CAS checks.
+    /// Replaces one individual search hit with literal replacement text.
+    #[cfg(test)]
     pub(crate) fn replace_single_hit(
         &mut self,
         rel_path: &str,
         line: u64,
         column: u64,
         replacement: &str,
+    ) -> Result<ReplaceReloadAction, String> {
+        let template = ReplacementTemplate::literal(replacement);
+        self.replace_single_hit_with_template(rel_path, line, column, &template)
+    }
+
+    /// Replaces one individual search hit using `template` with undo-safe open-buffer or disk CAS checks.
+    pub(crate) fn replace_single_hit_with_template(
+        &mut self,
+        rel_path: &str,
+        line: u64,
+        column: u64,
+        template: &ReplacementTemplate,
     ) -> Result<ReplaceReloadAction, String> {
         let Some(hit) = self
             .search
@@ -82,7 +107,7 @@ impl KodeWorkbench {
             ));
         };
         if let Some(untitled_doc_id) = self.find_untitled_doc_for_hit(&hit.path) {
-            return self.replace_single_untitled_hit(untitled_doc_id, &hit, replacement);
+            return self.replace_single_untitled_hit(untitled_doc_id, &hit, template);
         }
         let full = self.root.join(&hit.path);
         let text = std::fs::canonicalize(&full)
@@ -113,7 +138,7 @@ impl KodeWorkbench {
                 issue.relative_path,
             ));
         }
-        let (report, _) = self.execute_confirmed_global_replace(&snapshots, replacement);
+        let (report, _) = self.execute_confirmed_global_replace_with_template(&snapshots, template);
         if report.replaced_matches > 0 {
             Ok(ReplaceReloadAction::ReloadedClean(hit.path))
         } else if let Some(failed) = report.failed.into_iter().next() {
@@ -145,7 +170,7 @@ impl KodeWorkbench {
         &mut self,
         doc_id: kode_core::services::DocumentId,
         hit: &kode_core::search::SearchHit,
-        replacement: &str,
+        template: &ReplacementTemplate,
     ) -> Result<ReplaceReloadAction, String> {
         let Some(doc) = self.registry.document(doc_id) else {
             return Ok(ReplaceReloadAction::SkippedExternalModified(hit.path.clone()));
@@ -159,7 +184,8 @@ impl KodeWorkbench {
         let Some((start, end)) = hit_byte_span(&text, hit) else {
             return Ok(ReplaceReloadAction::SkippedExternalModified(hit.path.clone()));
         };
-        match self.apply_untitled_span_tx(doc_id, &[(start, end)], replacement) {
+        let resolved = template.resolve(&text[start..end]);
+        match self.apply_untitled_span_tx(doc_id, &[(start, end, resolved)]) {
             Ok(()) => {
                 self.clamp_doc_views_utf8(doc_id);
                 self.request_analysis(doc_id);
@@ -172,12 +198,11 @@ impl KodeWorkbench {
         }
     }
 
-    /// Applies descending byte-span edits to one untitled document as one undo step.
+    /// Applies descending byte-span edits with per-span resolved text as one undo step.
     fn apply_untitled_span_tx(
         &mut self,
         doc_id: kode_core::services::DocumentId,
-        spans: &[(usize, usize)],
-        replacement: &str,
+        spans: &[(usize, usize, String)],
     ) -> Result<(), String> {
         let Some(doc) = self.registry.document(doc_id) else {
             return Err("untitled document unavailable".to_owned());
@@ -185,11 +210,11 @@ impl KodeWorkbench {
         let edits: Vec<kode_buffer::Edit> = spans
             .iter()
             .rev()
-            .map(|(s, e)| {
+            .map(|(s, e, resolved)| {
                 kode_buffer::Edit::new(
                     kode_buffer::ByteOffset(*s as u64),
                     kode_buffer::ByteOffset(*e as u64),
-                    replacement,
+                    resolved.as_str(),
                 )
             })
             .collect();
@@ -220,15 +245,31 @@ impl KodeWorkbench {
     }
 
     /// Replaces literal matches across open `Untitled` buffers strictly in memory as one undo step.
-    ///
-    /// Used by `OpenOnly` global replace where untitled tabs have no disk path and must bypass CAS.
+    #[cfg(test)]
     pub(crate) fn replace_open_untitled_buffers(
         &mut self,
         needle: &str,
         replacement: &str,
         case_sensitive: bool,
     ) -> (usize, usize) {
-        if needle.is_empty() {
+        let template = ReplacementTemplate::new(
+            needle,
+            replacement,
+            crate::search_panel::replace::preview::ReplacePreviewOptions {
+                case_sensitive,
+                is_regex: false,
+                preserve_case: false,
+            },
+        );
+        self.replace_open_untitled_buffers_with_template(&template)
+    }
+
+    /// Replaces matches across open `Untitled` buffers using `template` as one undo step per buffer.
+    pub(crate) fn replace_open_untitled_buffers_with_template(
+        &mut self,
+        template: &ReplacementTemplate,
+    ) -> (usize, usize) {
+        if template.pattern.is_empty() {
             return (0, 0);
         }
         let untitled_ids: Vec<kode_core::services::DocumentId> = self
@@ -252,11 +293,15 @@ impl KodeWorkbench {
             let Ok(text) = doc.buffer().read_text() else {
                 continue;
             };
-            let spans = find_literal_match_spans(&text, needle, case_sensitive);
-            if spans.is_empty() {
+            let raw_spans = find_buffer_match_spans(doc.buffer(), &text, template);
+            if raw_spans.is_empty() {
                 continue;
             }
-            if self.apply_untitled_span_tx(doc_id, &spans, replacement).is_ok() {
+            let spans: Vec<(usize, usize, String)> = raw_spans
+                .into_iter()
+                .map(|(s, e)| (s, e, template.resolve(&text[s..e])))
+                .collect();
+            if self.apply_untitled_span_tx(doc_id, &spans).is_ok() {
                 docs_touched = docs_touched.saturating_add(1);
                 total_matches = total_matches.saturating_add(spans.len());
                 touched_docs.push(doc_id);
@@ -438,55 +483,4 @@ impl KodeWorkbench {
         }
         std::fs::read_to_string(full).ok()
     }
-}
-
-/// Resolves and verifies one hit's exact UTF-8 byte span inside `text`.
-fn hit_byte_span(text: &str, hit: &kode_core::search::SearchHit) -> Option<(usize, usize)> {
-    let line_idx = hit.line.saturating_sub(1) as usize;
-    let line_start = text
-        .split_inclusive('\n')
-        .take(line_idx)
-        .map(str::len)
-        .reduce(usize::saturating_add)
-        .or_else(|| (line_idx == 0).then_some(0))?;
-    let start = line_start.saturating_add(hit.column.saturating_sub(1) as usize);
-    let end = start.saturating_add(hit.matched_text.len());
-    if end > text.len()
-        || !text.is_char_boundary(start)
-        || !text.is_char_boundary(end)
-        || &text[start..end] != hit.matched_text.as_str()
-    {
-        return None;
-    }
-    Some((start, end))
-}
-
-/// Finds non-overlapping literal match byte spans in `text` for untitled in-memory replace.
-fn find_literal_match_spans(text: &str, needle: &str, case_sensitive: bool) -> Vec<(usize, usize)> {
-    if needle.is_empty() {
-        return Vec::new();
-    }
-    let mut spans = Vec::new();
-    if case_sensitive {
-        let mut cursor = 0_usize;
-        while let Some(rel) = text[cursor..].find(needle) {
-            let start = cursor + rel;
-            let end = start + needle.len();
-            spans.push((start, end));
-            cursor = end;
-        }
-    } else {
-        let lower_text = text.to_lowercase();
-        let lower_needle = needle.to_lowercase();
-        let mut cursor = 0_usize;
-        while let Some(rel) = lower_text[cursor..].find(&lower_needle) {
-            let start = cursor + rel;
-            let end = start + lower_needle.len();
-            if text.is_char_boundary(start) && text.is_char_boundary(end) {
-                spans.push((start, end));
-            }
-            cursor = end;
-        }
-    }
-    spans
 }

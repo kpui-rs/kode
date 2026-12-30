@@ -17,6 +17,8 @@ mod dd13_tests;
 mod tests;
 #[cfg(test)]
 mod w24_tests;
+#[cfg(test)]
+mod w26_tests;
 
 use std::collections::BTreeMap;
 

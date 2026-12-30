@@ -256,6 +256,7 @@ fn find_modal_keyboard_nav_ctrl_shift_h_replace_preview_and_double_shift_all() {
         ReplacePreviewOptions {
             case_sensitive: true,
             is_regex: true,
+            preserve_case: false,
         },
     );
     assert_eq!(rp.new_text, "pub fn format_four_v2");

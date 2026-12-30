@@ -11,6 +11,7 @@ pub(crate) fn build_live_search_query(
         .with_case_sensitive(state.shell.search_case_sensitive)
         .with_whole_word(state.shell.search_whole_word)
         .with_regex(state.shell.search_regex)
+        .with_respect_gitignore(!state.shell.w6.search_view.scope.include_ignored)
         .with_include_globs(kode_core::search::split_glob_patterns(&filters.include_spec))
         .with_exclude_globs(kode_core::search::split_glob_patterns(&filters.exclude_spec));
     super::dialog_events::search_modal::apply_modal_scope_filter(state, query)

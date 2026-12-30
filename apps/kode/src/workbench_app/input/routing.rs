@@ -235,11 +235,7 @@ fn route_text_sink_key(
         | ActiveInput::SearchExclude
         | ActiveInput::SearchReplace => {
             if input == ActiveInput::Commit && let Some(h) = text::handle_commit_key(state, virtual_key, exact) { return h; }
-            if let Some(handled) =
-                super::dialog_events::search_modal::handle_search_aux_key(state, virtual_key, modifiers)
-            {
-                return handled;
-            }
+            if let Some(h) = super::dialog_events::search_modal::handle_search_dock_key(state, virtual_key, modifiers) { return h; }
             if virtual_key == VK_BACK { return super::handle_backspace(state); }
             if virtual_key == VK_RETURN { return super::handle_enter(state); }
             route_global_key(state, virtual_key, exact, modifiers)

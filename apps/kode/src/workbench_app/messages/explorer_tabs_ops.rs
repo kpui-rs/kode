@@ -120,6 +120,10 @@ fn try_reduce_search_ops(
             }
             Ok(None)
         }
+        WorkbenchMsg::SearchTogglePreserveCase | WorkbenchMsg::SearchToggleIncludeIgnored => {
+            toggle_search_flag(state, message);
+            Ok(None)
+        }
         WorkbenchMsg::SearchConfirmReplaceAll => {
             execute_confirmed_global_replace(state)?;
             Ok(None)
@@ -211,9 +215,10 @@ fn prepare_global_replace(state: &mut WorkbenchState) -> Result<(), String> {
         });
         return Ok(());
     }
-    let replacement = state.shell.w6.search_view.replace.replacement.clone();
-    let preview =
-        crate::search_panel::replace::preview::build_replace_preview(&snapshots, &replacement);
+    let template = active_replacement_template(state);
+    let preview = crate::search_panel::replace::preview::build_replace_preview_with_template(
+        &snapshots, &template,
+    );
     state.shell.w6.search_view.replace.preview = Some(preview);
     state.shell.w6.pending_replace_snapshots = snapshots;
     if state
@@ -289,10 +294,15 @@ fn replace_single_search_hit(state: &mut WorkbenchState, loc_id: u64) -> Result<
     else {
         return Ok(());
     };
-    let replacement = state.shell.w6.search_view.replace.replacement.clone();
+    let template = active_replacement_template(state);
     let action = {
         let mut c = super::reduce::controller_mut(state)?;
-        let action = c.replace_single_hit(&target.path, target.line, target.col, &replacement)?;
+        let action = c.replace_single_hit_with_template(
+            &target.path,
+            target.line,
+            target.col,
+            &template,
+        )?;
         let _ = c.refresh_workspace();
         c.invalidate_quick_open_index();
         action
@@ -342,21 +352,27 @@ fn execute_confirmed_global_replace(state: &mut WorkbenchState) -> Result<(), St
         state.shell.w6.search_view.replace.cancel_confirm();
         return Ok(());
     }
-    let replacement = state.shell.w6.search_view.replace.replacement.clone();
+    let template = active_replacement_template(state);
     let is_open_only = matches!(
         state.shell.w6.search_view.scope.kind,
         kode_core::search::SearchScopeKind::OpenOnly
     );
-    let query_text = state.shell.search_query.clone();
-    let case_sensitive = state.shell.search_case_sensitive;
+    state
+        .shell
+        .w6
+        .search_view
+        .modal
+        .history
+        .push(&state.shell.search_query);
     let (report, actions, untitled_stats) = {
         let mut c = super::reduce::controller_mut(state)?;
         let untitled = if is_open_only {
-            c.replace_open_untitled_buffers(&query_text, &replacement, case_sensitive)
+            c.replace_open_untitled_buffers_with_template(&template)
         } else {
             (0, 0)
         };
-        let (report, actions) = c.execute_confirmed_global_replace_actions(&snapshots, &replacement);
+        let (report, actions) =
+            c.execute_confirmed_global_replace_actions_with_template(&snapshots, &template);
         let _ = c.refresh_workspace();
         c.invalidate_quick_open_index();
         (report, actions, untitled)
@@ -389,4 +405,34 @@ fn execute_confirmed_global_replace(state: &mut WorkbenchState) -> Result<(), St
     state.shell.w6.search_view.replace.record_report(report);
     state.shell.notice = Some(summary);
     Ok(())
+}
+
+/// Builds the active `ReplacementTemplate` from live shell query flags and search view state.
+fn active_replacement_template(
+    state: &WorkbenchState,
+) -> crate::search_panel::replace::ReplacementTemplate {
+    state.shell.w6.search_view.replacement_template(
+        &state.shell.search_query,
+        crate::search_panel::replace::preview::ReplacePreviewOptions {
+            case_sensitive: state.shell.search_case_sensitive,
+            is_regex: state.shell.search_regex,
+            preserve_case: state.shell.w6.search_view.replace.preserve_case,
+        },
+    )
+}
+
+/// Toggles `preserve_case` or `include_ignored` and restarts search when ignore rules change.
+fn toggle_search_flag(state: &mut WorkbenchState, message: WorkbenchMsg) {
+    match message {
+        WorkbenchMsg::SearchTogglePreserveCase => {
+            state.shell.w6.search_view.replace.preserve_case =
+                !state.shell.w6.search_view.replace.preserve_case;
+        }
+        WorkbenchMsg::SearchToggleIncludeIgnored => {
+            state.shell.w6.search_view.scope.include_ignored =
+                !state.shell.w6.search_view.scope.include_ignored;
+            crate::workbench_app::input::restart_search(state);
+        }
+        _ => {}
+    }
 }

@@ -196,22 +196,17 @@ pub(crate) fn emit_overlay_scrim(writer: &mut SlotWriter, context: &RenderContex
     writer.end();
 }
 
-/// Filters dismissed hits, clamps the selected row, and binds single-match Replace.
+/// Filters dismissed hits via the shared `is_hit_dismissed` predicate, clamps selection, and binds Replace.
 fn collect_visible_modal_hits(
     context: &RenderContext<'_>,
 ) -> (Vec<SearchHit>, usize, Option<BoundAction>) {
+    let view_state = &context.shell.w6.search_view;
     let projected_hits: Vec<SearchHit> = context
         .view
         .search
         .hits
         .iter()
-        .filter(|h| {
-            !context
-                .shell
-                .w6
-                .search_view
-                .is_hit_dismissed(&h.path, h.line, h.column)
-        })
+        .filter(|h| !view_state.is_hit_dismissed(&h.path, h.line, h.column))
         .map(|h| SearchHit {
             path: h.path.clone(),
             line: h.line,

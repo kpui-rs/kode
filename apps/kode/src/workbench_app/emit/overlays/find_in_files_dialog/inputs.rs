@@ -9,7 +9,7 @@ use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, S
 
 use crate::search_panel::modal_state::{FindModalScope, SearchModalField};
 use crate::search_panel::single_line_input::SingleLineInput;
-use crate::workbench_app::emit::common::{RenderContext, command_action, text_button};
+use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::messages::Command;
 
 use super::FindInFilesDialogState;
@@ -115,38 +115,23 @@ pub(super) fn emit_query_bar(
     writer.end();
 
     let chips = [
-        (
-            "Aa",
-            context.shell.search_case_sensitive,
-            Command::ToggleSearchCase,
-        ),
-        (
-            "\\b",
-            context.shell.search_whole_word,
-            Command::ToggleSearchWholeWord,
-        ),
+        ("Aa", context.shell.search_case_sensitive, Command::ToggleSearchCase),
+        ("\\b", context.shell.search_whole_word, Command::ToggleSearchWholeWord),
         (".*", context.shell.search_regex, Command::ToggleSearchRegex),
+        ("Ign", state.view_state.scope.include_ignored, Command::SearchToggleIncludeIgnored),
     ];
     writer.container(node.child(9), context.styles.shell.frame.fit_row, |cw| {
         for (idx, (label, active, cmd)) in chips.into_iter().enumerate() {
-            let style = if active {
-                context.styles.search_panel.chip_active
-            } else {
-                context.styles.search_panel.chip_idle
-            };
-            let text_style = if active {
-                context.styles.text.white
-            } else {
-                context.styles.text.muted
-            };
-            text_button(
-                cw,
-                node.child(50 + idx as u64),
-                style,
-                label,
-                text_style,
-                command_action(context, cmd),
-            );
+            let style = if active { context.styles.search_panel.chip_active } else { context.styles.search_panel.chip_idle };
+            let text_style = if active { context.styles.text.white } else { context.styles.text.muted };
+            let chip_node = node.child(50 + idx as u64);
+            cw.begin_container(chip_node, style);
+            cw.on_click(command_action(context, cmd));
+            if cmd == Command::SearchToggleIncludeIgnored {
+                cw.a11y(SemanticRole::Button, &crate::workbench_app::i18n::tr("search-include-ignored-a11y"));
+            }
+            cw.text_styled(chip_node.child(1), text_style, label);
+            cw.end();
         }
     });
     writer.end();
@@ -228,6 +213,14 @@ pub(super) fn emit_filter_and_replace_bars(
             &replace_hint,
             replace_action,
         );
+        let pc_active = state.view_state.replace.preserve_case;
+        let pc_style = if pc_active { context.styles.search_panel.chip_active } else { context.styles.search_panel.chip_idle };
+        let pc_fg = if pc_active { context.styles.text.white } else { context.styles.text.muted };
+        writer.begin_container(node.child(85), pc_style);
+        writer.on_click(command_action(context, Command::SearchTogglePreserveCase));
+        writer.a11y(SemanticRole::Button, &crate::workbench_app::i18n::tr("search-preserve-case-a11y"));
+        writer.text_styled(node.child(85).child(1), pc_fg, "AB");
+        writer.end();
         writer.end();
     }
 }

@@ -143,6 +143,18 @@ fn emit_option_chip_row(
                     command_action(context, command),
                 );
             }
+            emit_compact_chip(
+                writer,
+                context,
+                node.child(15),
+                panel_styles,
+                SearchOptionChip {
+                    label: "Ign",
+                    active: context.shell.w6.search_view.scope.include_ignored,
+                    wide: true,
+                },
+                command_action(context, Command::SearchToggleIncludeIgnored),
+            );
             emit_optional_icon(
                 writer,
                 context,
@@ -244,6 +256,18 @@ pub(super) fn emit_replace_rows(
             node.child(45),
             context.styles.shell.frame.fit_row,
             |writer| {
+                emit_compact_chip(
+                    writer,
+                    context,
+                    node.child(48),
+                    &SearchPanelStyles::fallback_from_chrome(context.styles),
+                    SearchOptionChip {
+                        label: "AB",
+                        active: replace.preserve_case,
+                        wide: false,
+                    },
+                    command_action(context, Command::SearchTogglePreserveCase),
+                );
                 if show_bar_buttons {
                     emit_replace_action_button(
                         writer,

@@ -17,6 +17,7 @@ pub(crate) use self::types::{
     DirtyApplyError, GlobalReplaceHost, GlobalReplaceReport, OpenBufferState, ReplaceFileIssue,
     ReplaceMatchSpan, ReplaceSkipReason, ReplaceSnapshot,
 };
+pub(crate) use super::replace_regex::ReplacementTemplate;
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -139,10 +140,20 @@ pub(crate) fn capture_file_snapshot(
     })
 }
 
-/// Validates and executes a guarded global replace across every snapshot in order.
+/// Validates and executes a guarded literal global replace across every snapshot in order.
 pub(crate) fn execute_global_replace(
     snapshots: &[ReplaceSnapshot],
     replacement: &str,
+    host: &mut dyn GlobalReplaceHost,
+) -> GlobalReplaceReport {
+    let template = ReplacementTemplate::literal(replacement);
+    execute_global_replace_with_template(snapshots, &template, host)
+}
+
+/// Validates and executes a guarded template-expanded global replace across every snapshot.
+pub(crate) fn execute_global_replace_with_template(
+    snapshots: &[ReplaceSnapshot],
+    template: &ReplacementTemplate,
     host: &mut dyn GlobalReplaceHost,
 ) -> GlobalReplaceReport {
     let mut report = GlobalReplaceReport::default();
@@ -160,7 +171,7 @@ pub(crate) fn execute_global_replace(
     };
     let active_gen = host.workspace_gen();
     for snapshot in snapshots {
-        match process_single_snapshot(snapshot, &canonical_root, active_gen, replacement, host) {
+        match process_single_snapshot(snapshot, &canonical_root, active_gen, template, host) {
             Ok((applied, reload_needed)) => {
                 report.replaced_files = report.replaced_files.saturating_add(1);
                 report.replaced_matches = report.replaced_matches.saturating_add(applied);
@@ -187,7 +198,7 @@ fn process_single_snapshot(
     snapshot: &ReplaceSnapshot,
     canonical_root: &Path,
     active_gen: u64,
-    replacement: &str,
+    template: &ReplacementTemplate,
     host: &mut dyn GlobalReplaceHost,
 ) -> Result<(usize, bool), ReplaceFileIssue> {
     let rel = snapshot.relative_path.as_str();
@@ -216,7 +227,7 @@ fn process_single_snapshot(
             return Err(ReplaceFileIssue::skipped(rel, reason, reason.label()));
         }
         let applied = host
-            .apply_dirty_buffer(&canonical, state.revision, &sorted_spans, replacement)
+            .apply_dirty_buffer_with_template(&canonical, state.revision, &sorted_spans, template)
             .map_err(|error| match error {
                 DirtyApplyError::Stale(reason) => {
                     ReplaceFileIssue::skipped(rel, reason, reason.label())
@@ -230,7 +241,7 @@ fn process_single_snapshot(
         return Err(ReplaceFileIssue::skipped(rel, reason, reason.label()));
     }
 
-    let applied = replace_clean_disk_file(snapshot, &canonical, &sorted_spans, replacement)?;
+    let applied = replace_clean_disk_file(snapshot, &canonical, &sorted_spans, template)?;
     let reload_needed = open_state.is_some();
     if reload_needed {
         host.mark_clean_buffer_for_reload(&canonical);
@@ -243,7 +254,7 @@ fn replace_clean_disk_file(
     snapshot: &ReplaceSnapshot,
     canonical: &Path,
     sorted_spans: &[ReplaceMatchSpan],
-    replacement: &str,
+    template: &ReplacementTemplate,
 ) -> Result<usize, ReplaceFileIssue> {
     let rel = snapshot.relative_path.as_str();
     let expected_fp = snapshot.disk_fingerprint.ok_or_else(|| {
@@ -274,7 +285,7 @@ fn replace_clean_disk_file(
         return Err(ReplaceFileIssue::skipped(rel, reason, reason.label()));
     }
 
-    let (updated_text, applied) = replace_spans_in_text(text, sorted_spans, replacement)
+    let (updated_text, applied) = replace_spans_in_text_with_template(text, sorted_spans, template)
         .map_err(|reason| ReplaceFileIssue::skipped(rel, reason, reason.label()))?;
 
     let pre_rename_fp = DiskFingerprint::capture(canonical).map_err(|error| {
@@ -321,11 +332,22 @@ pub(crate) fn validate_sorted_spans(
     Ok(sorted)
 }
 
-/// Applies sorted non-overlapping spans after verifying UTF-8 boundaries and expected text.
+/// Applies sorted non-overlapping spans with literal replacement text.
 pub(crate) fn replace_spans_in_text(
     text: &str,
     sorted_spans: &[ReplaceMatchSpan],
     replacement: &str,
+) -> Result<(String, usize), ReplaceSkipReason> {
+    let template = ReplacementTemplate::literal(replacement);
+    replace_spans_in_text_with_template(text, sorted_spans, &template)
+}
+
+/// Applies sorted non-overlapping spans after verifying UTF-8 boundaries, expected text, and
+/// expanding `template` identically to replace previews.
+pub(crate) fn replace_spans_in_text_with_template(
+    text: &str,
+    sorted_spans: &[ReplaceMatchSpan],
+    template: &ReplacementTemplate,
 ) -> Result<(String, usize), ReplaceSkipReason> {
     if sorted_spans.is_empty() {
         return Err(ReplaceSkipReason::NoMatchingSpans);
@@ -339,7 +361,8 @@ pub(crate) fn replace_spans_in_text(
         if actual != span.expected_text {
             return Err(ReplaceSkipReason::StaleContent);
         }
-        out.replace_range(span.start_byte..span.end_byte, replacement);
+        let resolved = template.resolve(actual);
+        out.replace_range(span.start_byte..span.end_byte, &resolved);
         applied = applied.saturating_add(1);
     }
     Ok((out, applied))

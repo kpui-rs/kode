@@ -57,3 +57,7 @@ search-query-a11y = 在文件中查找
 # Wave 24 Search
 search-scope-no-active-file = 当前范围没有活动文件
 search-replace-hit-a11y = 替换此匹配
+
+# Wave 26 Search Engine
+search-preserve-case-a11y = 替换时保留大小写
+search-include-ignored-a11y = 包含被忽略的文件（.gitignore）
