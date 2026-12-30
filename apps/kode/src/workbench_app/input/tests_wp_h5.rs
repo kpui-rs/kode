@@ -108,15 +108,17 @@ fn idea_quick_open_and_find_in_files_shortcuts_work() {
         &mut state,
         &key_down(VK_E, MOD_CONTROL)
     ));
-    assert_eq!(state.shell.w6.quick_open.mode(), QuickOpenMode::Files);
+    assert!(state.shell.w6.recent_files.open);
     assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
+    assert!(!state.shell.w6.recent_files.open);
 
     assert!(handle_platform_event(
         &mut state,
         &key_down(VK_F12, MOD_CONTROL)
     ));
-    assert_eq!(state.shell.w6.quick_open.mode(), QuickOpenMode::Symbols);
+    assert!(state.shell.w6.file_structure.open);
     assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
+    assert!(!state.shell.w6.file_structure.open);
 
     assert!(handle_platform_event(
         &mut state,
