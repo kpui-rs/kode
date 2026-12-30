@@ -108,12 +108,15 @@ pub(crate) fn handle_commit_tree_key(
     key: CommitTreeKey,
 ) -> Result<bool, String> {
     let root = super::super::actions_ops::active_repo_root(state)?;
-    let entries = kode_git::GitCliRepo::open(&root)
+    let live_entries = kode_git::GitCliRepo::open(&root)
         .ok()
         .and_then(|repo| repo.status().ok())
-        .map(|snap| kode_git::build_change_entries(snap.entries()))
-        .unwrap_or_default();
-    state.shell.commit_drawers.tree_nav.reconcile(&entries);
+        .map(|snap| kode_git::build_change_entries(snap.entries()));
+    // Reconcile only against a successful status read so transient errors never clear selection.
+    if let Some(ref loaded) = live_entries {
+        state.shell.commit_drawers.tree_nav.reconcile(loaded);
+    }
+    let entries = live_entries.unwrap_or_default();
     match key {
         CommitTreeKey::Up => {
             let _ = state.shell.commit_drawers.tree_nav.step_rows(&entries, -1);

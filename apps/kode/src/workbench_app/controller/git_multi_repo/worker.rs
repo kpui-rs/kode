@@ -45,6 +45,8 @@ impl KodeWorkbench {
         self.git_service = active_service.clone();
         self.git
             .set_repo_and_service(active_repo, active_service.clone());
+        // Skip syncing the cleared pre-snapshot GitPanel placeholder into cached_entries.
+        self.git_multi.last_synced_git_gen = self.git.git_gen();
         if let Some(active) = self
             .git_multi
             .active_index
@@ -91,6 +93,9 @@ impl KodeWorkbench {
             Some(service.clone()),
             target.branch_hint.as_deref(),
         );
+        // Prevent the empty post-switch placeholder from clobbering cached multi-repo rows
+        // once `open_rx` completes and before the fresh async status snapshot lands.
+        self.git_multi.last_synced_git_gen = self.git.git_gen();
         self.git_log.retarget_repo_async(root.clone(), Some(service.clone()));
         self.spawn_repo_open_async(root, service);
         self.git_multi.mark_dirty();
@@ -218,8 +223,8 @@ impl KodeWorkbench {
                     };
                     let entries = repo
                         .status()
-                        .map(|snapshot| build_change_entries(snapshot.entries()))
-                        .unwrap_or_default();
+                        .ok()
+                        .map(|snapshot| build_change_entries(snapshot.entries()));
                     let (branch, branches) = match list_branches(&repo) {
                         Ok(list) => {
                             let current = list
@@ -272,6 +277,8 @@ impl KodeWorkbench {
                         .is_some_and(|r| r.dirs.worktree_root == payload.root) =>
             {
                 self.git.set_repo_and_service(payload.repo, Some(payload.service));
+                // Keep cached_entries intact until the newly spawned async snapshot commits.
+                self.git_multi.last_synced_git_gen = self.git.git_gen();
                 if self.git.has_repo() {
                     self.request_git_async_refresh();
                 }
@@ -301,13 +308,15 @@ impl KodeWorkbench {
                     self.git_multi
                         .cached_branches
                         .insert(item.worktree_root.clone(), item.branches);
-                    let folders = Arc::new(aggregate_folder_states(&item.entries));
-                    self.git_multi
-                        .cached_folders
-                        .insert(item.worktree_root.clone(), folders);
-                    self.git_multi
-                        .cached_entries
-                        .insert(item.worktree_root, Arc::from(item.entries));
+                    if let Some(entries) = item.entries {
+                        let folders = Arc::new(aggregate_folder_states(&entries));
+                        self.git_multi
+                            .cached_folders
+                            .insert(item.worktree_root.clone(), folders);
+                        self.git_multi
+                            .cached_entries
+                            .insert(item.worktree_root, Arc::from(entries));
+                    }
                 }
                 self.git_multi.status_rev = self.git_multi.status_rev.wrapping_add(1);
                 self.git_multi.mark_dirty();
