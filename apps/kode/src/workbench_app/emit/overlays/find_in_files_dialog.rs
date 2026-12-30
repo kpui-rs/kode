@@ -305,6 +305,7 @@ pub(crate) fn emit(
         state.hits.get(state.selected_index),
         state.preview_context,
         preview_h,
+        state.regex_error.is_some(),
     );
     emit_dialog_divider(writer, context, node.child(29));
     // Row 7: Bottom footer bar.

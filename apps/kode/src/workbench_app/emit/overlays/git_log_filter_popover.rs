@@ -4,12 +4,16 @@
 //! Anchored interactive popovers for the 4 Git Log filter chips (`Branch`, `User`, `Date`, `Paths`).
 
 use kode_core::i18n::ArgValue;
+use kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
 use kpui::prelude::{BoundAction, NodeKey, Point, Px, Rect, Route, SemanticRole, Size, SlotWriter};
 
 use super::super::bottom::git_log::log_models::{DatePreset, GitLogFilterDropdown};
 use super::super::bottom::git_log::{GitLogW9Routes, estimate_filter_chip_rect};
 use super::super::common::{RenderContext, command_action, key, spacer};
-use super::context_menu::{AnchorSlot, emit_anchored_popup, solve_anchor_point};
+use super::context_menu::{
+    AnchorSlot, clamp_menu_placement, emit_anchored_popup, estimate_menu_height,
+    status_bar_safe_viewport,
+};
 use crate::icons::KodeIcon;
 use crate::workbench_app::chrome::tokens;
 use crate::workbench_app::i18n::{tr, tr_args};
@@ -17,8 +21,6 @@ use crate::workbench_app::messages::Command;
 
 const POPOVER_MAX_ITEMS: usize = 12;
 const POPOVER_MIN_W_PX: f32 = 240.0;
-const ROW_H_PX: f32 = 26.0;
-const HEADER_CHROME_PX: f32 = 44.0;
 
 /// Computes the clamped logical popup origin directly above or below the clicked filter chip.
 #[must_use]
@@ -26,17 +28,19 @@ pub(crate) fn compute_filter_popover_origin(
     trigger: Rect<Px>,
     estimated_rows: usize,
     viewport: Size<Px>,
-    scale_factor: f64,
+    _scale_factor: f64,
 ) -> Point<Px> {
     let popup_w = tokens::GIT_LOG_POPUP_W.0.max(POPOVER_MIN_W_PX);
-    let popup_h = (HEADER_CHROME_PX + estimated_rows.clamp(2, 10) as f32 * ROW_H_PX)
+    let popup_h = estimate_menu_height(estimated_rows.clamp(2, 10) + 1, 0)
         .min(tokens::GIT_LOG_POPUP_H.0);
-    solve_anchor_point(
+    clamp_menu_placement(
         trigger,
         Size::new(Px(popup_w), Px(popup_h)),
-        viewport,
-        scale_factor,
+        status_bar_safe_viewport(viewport),
+        Px(DEFAULT_POPOVER_MARGIN_PX),
     )
+    .map(|placement| placement.origin())
+    .unwrap_or_else(|| Point::new(Px(0.0), Px(0.0)))
 }
 
 /// Emits the active Git Log filter dropdown popover directly anchored to its chip.
@@ -464,8 +468,11 @@ mod tests {
             size: Size::new(Px(72.0), Px(22.0)),
         };
         let origin = compute_filter_popover_origin(trigger, 6, viewport, 1.0);
+        let popup_h = estimate_menu_height(7, 0).min(tokens::GIT_LOG_POPUP_H.0);
+        let max_bottom = viewport.height.0 - tokens::STATUS_HEIGHT - DEFAULT_POPOVER_MARGIN_PX;
         assert!(origin.x.0 >= 0.0 && origin.x.0 + POPOVER_MIN_W_PX <= viewport.width.0 + 0.5);
         assert!(origin.y.0 >= 0.0 && origin.y.0 < trigger.origin.y.0);
+        assert!(origin.y.0 + popup_h <= max_bottom + 0.01);
     }
 
     #[test]

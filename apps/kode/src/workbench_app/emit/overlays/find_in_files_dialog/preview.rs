@@ -28,38 +28,23 @@ pub(super) fn emit_preview_pane(
     selected: Option<&SearchHit>,
     preview_ctx: Option<&ModalPreviewContext>,
     preview_h: f32,
+    suppress_empty_hint: bool,
 ) {
     // Use the vertical card column (`FlexCol`, zero padding, clip) instead of `editor.surface`
     // (`FlexRow`), which would squash the context strip and code lines onto a single row.
     writer.begin_container(node.child(20), context.styles.shell.editor.card);
     apply_fixed_h(writer, preview_h);
     let Some(hit) = selected else {
-        writer.container(node.child(21), context.styles.shell.dock.tree_row, |pw| {
+        if !suppress_empty_hint {
             let empty = crate::workbench_app::i18n::tr("common-find-no-selection");
-            pw.text_styled(node.child(22), context.styles.text.dim, &empty);
-        });
+            writer.container(node.child(21), context.styles.shell.dock.tree_row, |pw| {
+                pw.text_styled(node.child(22), context.styles.text.dim, &empty);
+            });
+        }
         writer.end();
         return;
     };
-
-    let (filename, parent_dir) = split_filename_and_parent(&hit.path);
-    writer.begin_container(node.child(21), context.styles.shell.dock.header);
-    apply_fixed_h(writer, CONTEXT_STRIP_H_PX);
-    writer.container(node.child(22), context.styles.shell.frame.fit_row, |hw| {
-        hw.text_styled(node.child(25), context.styles.text.title, filename);
-        if !parent_dir.is_empty() {
-            hw.begin_container(node.child(28), context.styles.shell.frame.fit_row);
-            apply_fixed_w(hw, 8.0);
-            hw.end();
-            hw.text_styled(node.child(26), context.styles.text.dim, parent_dir);
-        }
-    });
-    spacer(writer, context, node.child(27));
-    writer.end();
-    writer.begin_container(node.child(199), context.styles.shell.git_diff.diff_divider_h);
-    apply_fixed_h(writer, CONTEXT_DIVIDER_H_PX);
-    writer.end();
-
+    emit_preview_header(writer, context, node, &hit.path);
     if let Some(ctx) = preview_ctx
         && ctx.path == hit.path
         && !ctx.lines.is_empty()
@@ -113,6 +98,32 @@ pub(super) fn emit_preview_pane(
             bw.text_styled(node.child(24), context.styles.syntax.body, body);
         });
     }
+    writer.end();
+}
+
+/// Emits the `24px` file context strip and its `1px` divider above preview code lines.
+fn emit_preview_header(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    path: &str,
+) {
+    let (filename, parent_dir) = split_filename_and_parent(path);
+    writer.begin_container(node.child(21), context.styles.shell.dock.header);
+    apply_fixed_h(writer, CONTEXT_STRIP_H_PX);
+    writer.container(node.child(22), context.styles.shell.frame.fit_row, |hw| {
+        hw.text_styled(node.child(25), context.styles.text.title, filename);
+        if !parent_dir.is_empty() {
+            hw.begin_container(node.child(28), context.styles.shell.frame.fit_row);
+            apply_fixed_w(hw, 8.0);
+            hw.end();
+            hw.text_styled(node.child(26), context.styles.text.dim, parent_dir);
+        }
+    });
+    spacer(writer, context, node.child(27));
+    writer.end();
+    writer.begin_container(node.child(199), context.styles.shell.git_diff.diff_divider_h);
+    apply_fixed_h(writer, CONTEXT_DIVIDER_H_PX);
     writer.end();
 }
 

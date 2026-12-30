@@ -10,7 +10,7 @@ use kpui::prelude::{
 
 use super::super::bottom::{estimate_chip_width_px, visible_terminal_tabs_for_width};
 use super::super::common::{RenderContext, command_action, key, spacer};
-use super::context_menu::popup_origin_below;
+use super::context_menu::{estimate_menu_height, popup_origin_below};
 use crate::icons::KodeIcon;
 use crate::theme::metrics::{PANEL_GAP, RIGHT_DOCK, STRIPE_W, TOP_BAR};
 use crate::workbench_app::i18n::tr;
@@ -24,14 +24,10 @@ use crate::workbench_app::shell_state::{
 
 /// Compact floating card width accommodating shell icon, label, and default checkmark cleanly.
 pub(crate) const POPOVER_WIDTH_PX: f32 = 248.0;
-/// Single-row terminal tool window header height in logical pixels.
+/// Height of the single-row terminal tool window header in logical pixels.
 const HEADER_HEIGHT_PX: f32 = 30.0;
 /// Vertical gap between the `⌄` trigger edge and the popover top edge.
 const POPOVER_GAP_PX: f32 = 2.0;
-/// Height of one profile or action row (`controls.menu_item` / `menu_item_active`).
-const ROW_HEIGHT_PX: f32 = 28.0;
-/// Vertical padding, inter-row gap, and divider allowance for height estimation.
-const POPOVER_BASE_CHROME_PX: f32 = 12.0 + 9.0 + ROW_HEIGHT_PX;
 /// Horizontal padding/gap inside the left header group matching `emit/bottom.rs`.
 const HEADER_LEFT_PAD_PX: f32 = 12.0;
 const HEADER_GROUP_GAP_PX: f32 = 6.0;
@@ -44,8 +40,7 @@ pub(crate) fn compute_profile_popover_origin(
     profile_count: usize,
     viewport: Size<Px>,
 ) -> Point<Px> {
-    let rows = profile_count.max(1) as f32;
-    let est_h = POPOVER_BASE_CHROME_PX + rows * (ROW_HEIGHT_PX + 2.0);
+    let est_h = estimate_menu_height(profile_count.max(1) + 1, 1);
     popup_origin_below(
         trigger,
         Size::new(Px(POPOVER_WIDTH_PX), Px(est_h)),
@@ -374,9 +369,15 @@ mod tests {
             origin: Point::new(Px(1200.0), Px(780.0)),
             size: Size::new(Px(26.0), Px(26.0)),
         };
-        let clamped = compute_profile_popover_origin(low, 4, Size::new(Px(1280.0), Px(820.0)));
-        assert!(clamped.x.0 + POPOVER_WIDTH_PX <= 1280.0);
+        let vp = Size::new(Px(1280.0), Px(820.0));
+        let est_h = estimate_menu_height(5, 1);
+        let max_bottom = vp.height.0
+            - crate::workbench_app::chrome::tokens::STATUS_HEIGHT
+            - kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
+        let clamped = compute_profile_popover_origin(low, 4, vp);
+        assert!(clamped.x.0 + POPOVER_WIDTH_PX <= vp.width.0 - kpui::kit::DEFAULT_POPOVER_MARGIN_PX + 0.01);
         assert!(clamped.y.0 < low.origin.y.0);
+        assert!(clamped.y.0 + est_h <= max_bottom + 0.01);
     }
 
     #[test]

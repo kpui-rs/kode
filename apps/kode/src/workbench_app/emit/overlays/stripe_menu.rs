@@ -5,13 +5,13 @@
 
 use crate::icons::KodeIcon;
 use kpui::kernel::RegisterError;
-use kpui::kit::Anchored;
+use kpui::kit::{Anchored, DEFAULT_POPOVER_MARGIN_PX};
 use kpui::prelude::{AppSetup, BoundAction, ColorVal, CursorIcon, Edges, NodeKey, PaintOverride, PaintStyle, Point, Px, Rect, Route, Size, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet};
 use kpui::style::AlignItems;
 use kpui::types::{Color, Corners, StateMask};
 
 use super::super::common::{RenderContext, command_action, key};
-use super::context_menu::solve_anchor_point;
+use super::context_menu::{clamp_menu_placement, estimate_menu_height, status_bar_safe_viewport};
 use crate::workbench_app::chrome::{column, grow, row};
 use crate::workbench_app::messages::{Command, WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::shell_state::{DockArea, PanelId, ShellState};
@@ -271,6 +271,29 @@ fn intern_menu_item(
         .map_err(|_| RegisterError::RegistryFull)
 }
 
+/// Computes a conservative menu height using the shared row/separator estimator.
+pub(super) fn stripe_menu_height_px(hidden_count: usize) -> f32 {
+    let extra_rows = if hidden_count == 0 { 0 } else { 1 + hidden_count };
+    let sep_count = 1 + usize::from(hidden_count > 0);
+    estimate_menu_height(5 + extra_rows, sep_count)
+}
+
+/// Clamps the Stripe context menu origin inside the status-bar-safe viewport.
+pub(super) fn clamp_stripe_menu_origin(
+    anchor: Point<Px>,
+    hidden_count: usize,
+    viewport: Size<Px>,
+) -> Point<Px> {
+    clamp_menu_placement(
+        Rect { origin: anchor, size: Size::new(Px(1.0), Px(1.0)) },
+        Size::new(tokens::STRIPE_CONTEXT_MENU_W, Px(stripe_menu_height_px(hidden_count))),
+        status_bar_safe_viewport(viewport),
+        Px(DEFAULT_POPOVER_MARGIN_PX),
+    )
+    .map(|placement| placement.origin())
+    .unwrap_or_else(|| Point::new(Px(0.0), Px(0.0)))
+}
+
 /// Emits the floating Stripe panel context menu when `state.is_open` is `true`.
 pub(crate) fn emit_stripe_context_menu(
     writer: &mut SlotWriter,
@@ -283,21 +306,7 @@ pub(crate) fn emit_stripe_context_menu(
         return;
     }
     let hidden = hidden_stripe_panels(context.shell);
-    let est_height = 144.0
-        + if hidden.is_empty() {
-            0.0
-        } else {
-            28.0 + hidden.len() as f32 * 28.0
-        };
-    let origin = solve_anchor_point(
-        Rect {
-            origin: state.anchor,
-            size: Size::new(Px(1.0), Px(1.0)),
-        },
-        Size::new(tokens::STRIPE_CONTEXT_MENU_W, Px(est_height)),
-        context.viewport,
-        context.shell.scale_factor,
-    );
+    let origin = clamp_stripe_menu_origin(state.anchor, hidden.len(), context.viewport);
     let scrim = key("kode/stripe_menu/scrim");
     let menu = key("kode/stripe_menu/card");
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);

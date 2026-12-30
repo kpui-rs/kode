@@ -52,11 +52,10 @@ fn emit_explorer_new_popup(writer: &mut SlotWriter, context: &RenderContext<'_>)
         origin: Point::new(Px(popup.anchor_x_px), Px(popup.anchor_y_px)),
         size: Size::new(Px(120.0), Px(0.0)),
     };
-    let offset = super::context_menu::solve_anchor_point(
+    let offset = clamp_explorer_new_popup_origin(
         anchor,
-        Size::new(Px(190.0), Px(112.0)),
+        NewPopupItem::ALL.len(),
         context.viewport,
-        context.shell.scale_factor,
     );
     let scrim = key("kode/explorer_new/scrim");
     let menu = key("kode/explorer_new/menu");
@@ -462,16 +461,39 @@ fn popup_header(writer: &mut SlotWriter, context: &RenderContext<'_>, node: Node
     });
 }
 
+/// Clamps the Explorer `New` popup origin inside the status-bar-safe viewport.
+fn clamp_explorer_new_popup_origin(
+    anchor: kpui::prelude::Rect<kpui::prelude::Px>,
+    item_count: usize,
+    viewport: kpui::prelude::Size<kpui::prelude::Px>,
+) -> kpui::prelude::Point<kpui::prelude::Px> {
+    use kpui::prelude::{Point, Px, Size};
+    let h = super::context_menu::estimate_menu_height(1 + item_count, 0);
+    super::context_menu::clamp_menu_placement(
+        anchor,
+        Size::new(Px(190.0), Px(h)),
+        super::context_menu::status_bar_safe_viewport(viewport),
+        Px(kpui::kit::DEFAULT_POPOVER_MARGIN_PX),
+    )
+    .map_or_else(|| Point::new(Px(0.0), Px(0.0)), |p| p.origin())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn hamburger_menu_source_uses_idea_shortcut_hints() {
         let src = include_str!("menu.rs");
-        assert!(src.contains("\"Ctrl+Alt+S\""));
-        assert!(src.contains("\"Alt+1\""));
-        assert!(src.contains("\"Alt+F12\""));
-        assert!(!src.contains("\"Ctrl+,\""));
-        assert!(!src.contains("\"Ctrl+B\""));
-        assert!(!src.contains("\"Ctrl+J\""));
+        assert!(src.contains("\"Ctrl+Alt+S\"") && src.contains("\"Alt+1\"") && src.contains("\"Alt+F12\""));
+        assert!(!src.contains("\"Ctrl+,\"") && !src.contains("\"Ctrl+B\"") && !src.contains("\"Ctrl+J\""));
+    }
+
+    #[test]
+    fn explorer_new_popup_clamps_strictly_above_status_bar() {
+        use kpui::prelude::{Point, Px, Rect, Size};
+        let (vp, h) = (Size::new(Px(800.0), Px(600.0)), super::super::context_menu::estimate_menu_height(4, 0));
+        let max_b = vp.height.0 - crate::workbench_app::chrome::tokens::STATUS_HEIGHT - kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
+        let pt = super::clamp_explorer_new_popup_origin(Rect { origin: Point::new(Px(790.0), Px(595.0)), size: Size::new(Px(120.0), Px(0.0)) }, 3, vp);
+        assert!(pt.x.0 + 190.0 <= vp.width.0 - kpui::kit::DEFAULT_POPOVER_MARGIN_PX + 0.01);
+        assert!(pt.y.0 + h <= max_b + 0.01, "y={} + h={h} > {max_b}", pt.y.0);
     }
 }

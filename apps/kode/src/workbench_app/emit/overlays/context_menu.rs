@@ -371,7 +371,7 @@ pub(crate) fn popup_origin_below(
         size_w + POPUP_VIEWPORT_MARGIN * 2.0
     };
     let view_h = if viewport.height.0.is_finite() && viewport.height.0 > 0.0 {
-        viewport.height.0
+        status_bar_safe_viewport(viewport).height.0
     } else {
         size_h + POPUP_VIEWPORT_MARGIN * 2.0
     };

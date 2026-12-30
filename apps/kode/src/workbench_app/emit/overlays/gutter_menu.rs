@@ -4,10 +4,12 @@
 //! Right-click editor gutter context menu (`Annotate with Git Blame`, `Close Annotations`,
 //! `Show Commit in Git Log`, `Copy Commit Hash`, `Toggle Line Numbers`, `Copy Line Reference`).
 
-use kpui::kit::{Anchored, ContextMenuPopup, DropdownAnchor, MenuEntry};
+use kpui::kit::{Anchored, ContextMenuPopup, DEFAULT_POPOVER_MARGIN_PX, MenuEntry};
 use kpui::platform::PlatformCommand;
 use kpui::prelude::{NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
 use kpui::render::IconSource;
+
+use super::context_menu::{clamp_menu_placement, estimate_menu_height, status_bar_safe_viewport};
 
 use crate::icons::KodeIcon;
 use crate::workbench_app::emit::common::{RenderContext, command_action, key, spacer};
@@ -21,10 +23,11 @@ use crate::workbench_app::messages::{Command, WorkbenchState};
 /// Stable semantic keys for click-outside scrim and the floating gutter context menu card.
 pub(crate) const GUTTER_MENU_SCRIM_KEY: NodeKey = NodeKey::from_str("kode/editor/gutter-menu/scrim");
 pub(crate) const GUTTER_MENU_CARD_KEY: NodeKey = NodeKey::from_str("kode/editor/gutter-menu/card");
-/// Logical reservation used when viewport-clamping the compact gutter menu.
+/// Logical width reserved when viewport-clamping the compact gutter menu.
 const GUTTER_MENU_WIDTH_PX: f32 = 248.0;
-const GUTTER_MENU_HEIGHT_CLOSED_PX: f32 = 128.0;
-const GUTTER_MENU_HEIGHT_OPEN_PX: f32 = 204.0;
+fn gutter_menu_height_px(blame_visible: bool) -> f32 {
+    if blame_visible { estimate_menu_height(5, 2) } else { estimate_menu_height(3, 1) }
+}
 
 /// Payload range routed cleanly through existing `context.routes.w10.gutter_popup_op`.
 #[cfg(test)]
@@ -319,12 +322,11 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         has_active_doc,
         has_committed_oid: menu_state.commit_oid.is_some(),
     });
-    let menu_h = if blame_visible {
-        GUTTER_MENU_HEIGHT_OPEN_PX
-    } else {
-        GUTTER_MENU_HEIGHT_CLOSED_PX
-    };
-    let origin = clamp_gutter_menu_origin(menu_state.anchor_pos, menu_h, context.viewport);
+    let origin = clamp_gutter_menu_origin(
+        menu_state.anchor_pos,
+        gutter_menu_height_px(blame_visible),
+        context.viewport,
+    );
     let route = context.routes.w10.gutter_popup_op;
 
     writer.begin_container(GUTTER_MENU_SCRIM_KEY, context.styles.shell.controls.popup_scrim);
@@ -394,30 +396,20 @@ fn emit_menu_row(
     writer.end();
 }
 
-fn clamp_gutter_menu_origin(
-    anchor_pos: (f32, f32),
-    menu_height_px: f32,
-    viewport: Size<Px>,
-) -> Point<Px> {
+fn clamp_gutter_menu_origin(anchor_pos: (f32, f32), menu_h: f32, viewport: Size<Px>) -> Point<Px> {
     let (raw_x, raw_y) = if anchor_pos.0.is_finite() && anchor_pos.1.is_finite() {
         anchor_pos
     } else {
         (48.0, 48.0)
     };
-    let vp_rect = Rect::from_xywh(
-        0.0,
-        0.0,
-        viewport.width.0.max(0.0),
-        viewport.height.0.max(0.0),
-    );
-    DropdownAnchor::solve(
+    clamp_menu_placement(
         Rect::from_xywh(raw_x, raw_y, 0.0, 0.0),
-        Size::new(Px(GUTTER_MENU_WIDTH_PX), Px(menu_height_px)),
-        vp_rect,
-        Px(0.0),
-        Px(8.0),
+        Size::new(Px(GUTTER_MENU_WIDTH_PX), Px(menu_h)),
+        status_bar_safe_viewport(viewport),
+        Px(DEFAULT_POPOVER_MARGIN_PX),
     )
-    .origin
+    .map(|p| p.origin())
+    .unwrap_or_else(|| Point::new(Px(0.0), Px(0.0)))
 }
 
 fn committed_oid_for_line(state: &WorkbenchState, line_number: u64) -> Option<String> {
@@ -482,11 +474,15 @@ mod tests {
     }
 
     #[test]
-    fn gutter_menu_clamps_inside_viewport() {
+    fn gutter_menu_clamps_strictly_above_status_bar() {
         let vp = Size::new(Px(800.0), Px(600.0));
-        let pt = clamp_gutter_menu_origin((790.0, 590.0), GUTTER_MENU_HEIGHT_OPEN_PX, vp);
-        assert!(pt.x.0 >= 0.0 && pt.y.0 >= 0.0);
-        assert!(pt.x.0 + GUTTER_MENU_WIDTH_PX <= vp.width.0 + 0.5);
-        assert!(pt.y.0 + GUTTER_MENU_HEIGHT_OPEN_PX <= vp.height.0 + 0.5);
+        let max_bottom = vp.height.0 - crate::workbench_app::chrome::tokens::STATUS_HEIGHT - DEFAULT_POPOVER_MARGIN_PX;
+        for blame_open in [false, true] {
+            let h = gutter_menu_height_px(blame_open);
+            let pt = clamp_gutter_menu_origin((795.0, 595.0), h, vp);
+            assert!(pt.x.0 >= DEFAULT_POPOVER_MARGIN_PX && pt.y.0 >= DEFAULT_POPOVER_MARGIN_PX);
+            assert!(pt.x.0 + GUTTER_MENU_WIDTH_PX <= vp.width.0 - DEFAULT_POPOVER_MARGIN_PX + 0.01);
+            assert!(pt.y.0 + h <= max_bottom + 0.01, "blame={blame_open}: y={} + {h} > {max_bottom}", pt.y.0);
+        }
     }
 }
