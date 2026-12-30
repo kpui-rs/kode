@@ -51,17 +51,29 @@ pub(crate) enum TerminalShortcut {
     ScrollToTop,
     /// Snaps local scrollback back to live bottom output (`Shift+End`).
     ScrollToBottom,
+    /// Moves focus to the previous split terminal pane (`Alt+Left`).
+    FocusPrevPane,
+    /// Moves focus to the next split terminal pane (`Alt+Right`).
+    FocusNextPane,
 }
 
 /// Classifies local terminal chords while keeping `Ctrl+L` flowing to the shell as `\x0c`.
 ///
 /// Intercepts `Shift+PageUp/PageDown/Home/End` before PTY encoding so local scrollback navigation
-/// works reliably instead of being dropped when `Shift` is held.
+/// works reliably instead of being dropped when `Shift` is held. `Alt+Left/Right` switch focus
+/// between split terminal panes when a split layout is active.
 pub(crate) const fn classify_terminal_shortcut(
     virtual_key: u32,
     modifiers: u16,
 ) -> Option<TerminalShortcut> {
     let exact_mods = modifiers & (MOD_SHIFT | MOD_CONTROL | MOD_ALT | MOD_META);
+    if exact_mods == MOD_ALT {
+        return match virtual_key {
+            VK_LEFT => Some(TerminalShortcut::FocusPrevPane),
+            VK_RIGHT => Some(TerminalShortcut::FocusNextPane),
+            _ => None,
+        };
+    }
     if exact_mods == MOD_SHIFT {
         return match virtual_key {
             VK_PRIOR => Some(TerminalShortcut::ScrollPageUp),

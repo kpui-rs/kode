@@ -331,3 +331,147 @@ fn terminal_ctrl_shift_t_and_w_manage_tabs_without_breaking_ctrl_c_or_d() {
     drop(session);
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn split_pane_ctrl_click_opens_demo_rs_and_skeleton_preserves_workspace_root() {
+    use crate::workbench_app::terminal::layout_state::SplitAxis;
+
+    let dir = temp_dir("split-links");
+    fs::write(dir.join("demo.rs"), "pub fn shared_token() -> i32 { 1 }\n")
+        .unwrap_or_else(|e| panic!("write demo.rs: {e}"));
+    // Start via new_skeleton (matching production async startup where finish_init is skipped).
+    let mut wb = crate::workbench_app::KodeWorkbench::new_skeleton(&dir)
+        .unwrap_or_else(|e| panic!("skeleton init: {e}"));
+    let shells = wb.terminal_slot().available_shells();
+    assert!(!shells.is_empty());
+    // Ensure default session records workspace_root even under skeleton startup.
+    let first = wb
+        .terminal_slot_mut()
+        .open_in(TerminalTransport::LoopbackForTests, Some(&dir), 0)
+        .unwrap_or_else(|e| panic!("open first: {e}"));
+    let _ = wb.terminal_slot_mut().ensure_default_session_in(&shells[0].command, Some(&dir), 0);
+    let second = wb
+        .terminal_slot_mut()
+        .split_active_with_transport(SplitAxis::Vertical, TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("split vertical: {e}"));
+
+    let line = "--> demo.rs:1:1";
+    for (id, is_active) in [(first, false), (second, true)] {
+        let mut delta = GridDelta::new(
+            TerminalRevision::INITIAL,
+            TerminalSnapshotMeta::new(TerminalRevision::new(1), line.len() as u16, 8),
+        )
+        .with_full_repaint(true);
+        let cells: Vec<TermCell> = line
+            .chars()
+            .map(|ch| TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0))
+            .collect();
+        assert!(delta.push_dirty_row(0, &cells));
+        assert!(wb.terminal_slot_mut().apply_mirror_delta_for_test(id, is_active, &delta));
+    }
+
+    // Both split panes must inherit the workspace root and resolve `demo.rs:1:1`.
+    for target in [first, second] {
+        let action = wb
+            .terminal_slot()
+            .resolve_link_at_session(target, 0, 6, 8);
+        assert_eq!(
+            action,
+            Some(ResolvedLinkAction::OpenFile {
+                relative_path: "demo.rs".to_string(),
+                line: 1,
+                col: 1,
+            })
+        );
+    }
+
+    // Verify Split Down also resolves cleanly and opens demo.rs at line 1, col 1.
+    let third = wb
+        .terminal_slot_mut()
+        .split_active_with_transport(SplitAxis::Horizontal, TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("split horizontal: {e}"));
+    let mut delta3 = GridDelta::new(
+        TerminalRevision::INITIAL,
+        TerminalSnapshotMeta::new(TerminalRevision::new(1), line.len() as u16, 8),
+    )
+    .with_full_repaint(true);
+    let cells3: Vec<TermCell> = line
+        .chars()
+        .map(|ch| TermCell::from_char(ch, 0xFFFF_FFFF, 0, 0))
+        .collect();
+    assert!(delta3.push_dirty_row(0, &cells3));
+    assert!(wb.terminal_slot_mut().apply_mirror_delta_for_test(third, true, &delta3));
+    if let Some(ResolvedLinkAction::OpenFile {
+        relative_path,
+        line: ln,
+        col,
+    }) = wb.terminal_slot().resolve_link_at_session(third, 0, 6, 8)
+    {
+        wb.open_file_at(&relative_path, ln, col)
+            .unwrap_or_else(|e| panic!("open demo.rs: {e}"));
+    } else {
+        panic!("expected OpenFile for horizontal split pane");
+    }
+    assert_eq!(wb.active_cursor_line_and_slice_byte(), Some((1, 0)));
+
+    drop(wb);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn terminal_alt_arrows_switch_split_panes_and_pass_through_when_unsplit() {
+    use crate::workbench_app::terminal::layout_state::SplitAxis;
+
+    const MOD_ALT: u16 = 4;
+    const VK_LEFT: u32 = 0x25;
+    const VK_RIGHT: u32 = 0x27;
+
+    let dir = temp_dir("alt-focus");
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(720.0)));
+    let mut session =
+        create_workbench_runtime(&WorkbenchSettings::default(), host, &dir, WindowId::INVALID)
+            .unwrap_or_else(|e| panic!("runtime init: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Terminal))
+        .unwrap_or_else(|e| panic!("toggle terminal: {e}"));
+    let mut state = session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.clone();
+    state.shell.active_input = ActiveInput::Terminal;
+
+    // Single pane: Alt+Left/Right are unhandled so normal tab/history bindings still work.
+    assert_eq!(handle_terminal_chord(&mut state, VK_LEFT, MOD_ALT), None);
+    assert_eq!(handle_terminal_chord(&mut state, VK_RIGHT, MOD_ALT), None);
+
+    // Split right: Alt+Left/Right cycle focus between the two live panes.
+    let (pane_a, pane_b) = {
+        let mut c = state.controller.borrow_mut();
+        let slot = c.terminal_slot_mut();
+        let a = slot
+            .active_session_raw()
+            .map(kode_terminal::TerminalSessionId::new)
+            .unwrap_or_else(|| panic!("expected active pane"));
+        let b = slot
+            .split_active_with_transport(SplitAxis::Vertical, TerminalTransport::LoopbackForTests)
+            .unwrap_or_else(|e| panic!("split pane: {e}"));
+        (a, b)
+    };
+    assert_eq!(state.controller.borrow().terminal_slot().active_session_raw(), Some(pane_b.raw()));
+    assert_eq!(handle_terminal_chord(&mut state, VK_LEFT, MOD_ALT), Some(true));
+    assert_eq!(state.controller.borrow().terminal_slot().active_session_raw(), Some(pane_a.raw()));
+    assert_eq!(handle_terminal_chord(&mut state, VK_RIGHT, MOD_ALT), Some(true));
+    assert_eq!(state.controller.borrow().terminal_slot().active_session_raw(), Some(pane_b.raw()));
+
+    // Closing one split pane returns to single full-width pane with immediate focus on sibling.
+    {
+        let mut c = state.controller.borrow_mut();
+        c.terminal_slot_mut()
+            .set_confirm_close(kode_terminal::TerminalConfirmClose::Never);
+    }
+    assert_eq!(handle_terminal_chord(&mut state, VK_W, MOD_CONTROL | MOD_SHIFT), Some(true));
+    assert_eq!(state.controller.borrow().terminal_slot().active_session_raw(), Some(pane_a.raw()));
+    assert!(state.controller.borrow().terminal_slot().screen_view(8).split_panes.is_empty());
+    assert_eq!(state.shell.active_input, ActiveInput::Terminal);
+
+    drop(state);
+    drop(session);
+    let _ = fs::remove_dir_all(&dir);
+}

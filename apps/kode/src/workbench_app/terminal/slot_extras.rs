@@ -73,6 +73,10 @@ impl TerminalSlot {
     }
 
     /// Splits the active terminal view along `axis` using an explicit `TerminalTransport`.
+    ///
+    /// Inherits the active session's known working directory (falling back to workspace root and
+    /// user home) and synchronizes `split_tree.active_leaf` with the live active session so
+    /// splitting after switching panes targets the focused pane.
     pub(crate) fn split_active_with_transport(
         &mut self,
         axis: SplitAxis,
@@ -82,14 +86,51 @@ impl TerminalSlot {
             .manager
             .active_session_id()
             .ok_or_else(|| "no active terminal session".to_string())?;
-        let new_id = self.open(transport)?;
+        let cwd = self.effective_spawn_cwd(Some(active));
+        let workspace_gen = self.workspace_gen;
+        let new_id = self.open_in(transport, cwd.as_deref(), workspace_gen)?;
         let tree = self
             .extras
             .split_tree
             .get_or_insert_with(|| TerminalSplitTree::single(active));
+        if tree.leaves().contains(&active) {
+            tree.active_leaf = active;
+        }
         let _ = tree.split_active(axis, new_id);
         tree.clamp_ratios();
         Ok(new_id)
+    }
+
+    /// Moves focus to the previous (`forward = false`) or next (`forward = true`) split pane.
+    ///
+    /// Returns `false` when fewer than two split panes exist so `Alt+Left/Right` falls through.
+    pub(crate) fn focus_adjacent_split_pane(&mut self, forward: bool) -> bool {
+        let Some(leaves) = self.extras.split_tree.as_ref().map(TerminalSplitTree::leaves) else {
+            return false;
+        };
+        if leaves.len() < 2 {
+            return false;
+        }
+        let current = self
+            .manager
+            .active_session_id()
+            .and_then(|id| leaves.iter().position(|&leaf| leaf == id))
+            .unwrap_or(0);
+        let next_idx = if forward {
+            (current + 1) % leaves.len()
+        } else {
+            (current + leaves.len() - 1) % leaves.len()
+        };
+        let target = leaves[next_idx];
+        if let Some(tree) = self.extras.split_tree.as_mut() {
+            tree.active_leaf = target;
+        }
+        if self.switch_session(target) {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+            true
+        } else {
+            false
+        }
     }
 
     /// Returns whether the compact terminal find overlay is currently open.

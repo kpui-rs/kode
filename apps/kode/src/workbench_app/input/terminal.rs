@@ -34,6 +34,8 @@ pub(crate) enum TerminalKeyOutcome {
     ClearedScrollback,
     /// `Shift+PageUp/PageDown/Home/End` adjusted local scrollback without writing to the PTY.
     ScrolledScrollback,
+    /// `Alt+Left/Right` moved focus to an adjacent split terminal pane.
+    FocusedPane,
 }
 
 /// Encodes one normalized virtual-key press into VT/ANSI terminal input bytes.
@@ -79,6 +81,20 @@ pub(crate) fn handle_terminal_key(
             TerminalShortcut::ScrollToBottom => {
                 let _ = terminal.snap_active_to_bottom();
                 TerminalKeyOutcome::ScrolledScrollback
+            }
+            TerminalShortcut::FocusPrevPane => {
+                if terminal.focus_adjacent_split_pane(false) {
+                    TerminalKeyOutcome::FocusedPane
+                } else {
+                    TerminalKeyOutcome::Unhandled
+                }
+            }
+            TerminalShortcut::FocusNextPane => {
+                if terminal.focus_adjacent_split_pane(true) {
+                    TerminalKeyOutcome::FocusedPane
+                } else {
+                    TerminalKeyOutcome::Unhandled
+                }
             }
         };
     }

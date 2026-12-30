@@ -93,7 +93,8 @@ pub(super) fn handle_terminal_chord(
         super::terminal::TerminalKeyOutcome::Unhandled => None,
         super::terminal::TerminalKeyOutcome::SentBytes
         | super::terminal::TerminalKeyOutcome::ClearedScrollback
-        | super::terminal::TerminalKeyOutcome::ScrolledScrollback => Some(true),
+        | super::terminal::TerminalKeyOutcome::ScrolledScrollback
+        | super::terminal::TerminalKeyOutcome::FocusedPane => Some(true),
         super::terminal::TerminalKeyOutcome::NewTab => Some(open_new_terminal_tab(state)),
         super::terminal::TerminalKeyOutcome::CloseTab => Some(sync_focus_after_terminal_close(state)),
         super::terminal::TerminalKeyOutcome::Copy(Some(text)) => {

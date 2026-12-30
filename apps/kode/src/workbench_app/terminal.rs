@@ -179,14 +179,14 @@ impl TerminalSlot {
         available_shell_profiles()
     }
 
-    /// Starts one managed session using the currently configured workspace root, if any.
+    /// Starts one managed session using the SSOT cwd helper (workspace root or home fallback).
     pub(crate) fn open(
         &mut self,
         transport: TerminalTransport,
     ) -> Result<TerminalSessionId, String> {
-        let root = self.workspace_root.clone();
+        let cwd = self.effective_spawn_cwd(None);
         let workspace_gen = self.workspace_gen;
-        self.open_in(transport, root.as_deref(), workspace_gen)
+        self.open_in(transport, cwd.as_deref(), workspace_gen)
     }
 
     /// Starts one managed session in `workspace_root`, fenced by `workspace_gen`.
@@ -259,6 +259,7 @@ impl TerminalSlot {
         workspace_root: Option<&Path>,
         workspace_gen: u64,
     ) -> Result<(), String> {
+        self.record_workspace_root_if_unset(workspace_root, workspace_gen);
         if self.open_count() > 0 {
             return Ok(());
         }
@@ -330,6 +331,14 @@ impl TerminalSlot {
                 .and_then(|t| t.remove_leaf(id))
             {
                 let _ = self.manager.set_active_session(next_leaf);
+                if self
+                    .extras
+                    .split_tree
+                    .as_ref()
+                    .is_some_and(|t| t.leaves().len() < 2)
+                {
+                    self.extras.split_tree = None;
+                }
             } else {
                 self.extras.split_tree = None;
             }
