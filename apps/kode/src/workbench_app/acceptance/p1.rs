@@ -314,8 +314,12 @@ fn p1_lsp_invalid_executable_and_rich_preview_toggle() {
     );
     let preview_texts = texts(&session, &subtree(&session, key("kode/preview/surface")));
     assert!(
-        preview_texts.iter().any(|t| t.contains("Markdown Preview")),
-        "missing Markdown preview header: {preview_texts:?}"
+        preview_texts.iter().any(|t| t.contains("Workspace")),
+        "missing rendered Markdown content: {preview_texts:?}"
+    );
+    assert!(
+        !preview_texts.iter().any(|t| t.contains("Markdown Preview")),
+        "redundant Markdown Preview sub-bar must remain removed: {preview_texts:?}"
     );
     session
         .dispatch_message(WorkbenchMsg::ClosePreview)
