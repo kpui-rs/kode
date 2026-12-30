@@ -151,8 +151,11 @@ pub(crate) fn emit(
     let counter = format!("{}/{}", hunk_index.saturating_add(1), total_hunks.max(1));
 
     // Transparent scrim covers the editor surface so clicking outside dismisses the popover.
+    // Assign a container role so UIA never exposes it as a phantom Button concatenating card text.
     writer.begin_container(GUTTER_DIFF_POPUP_SCRIM_KEY, context.styles.shell.controls.popup_scrim);
     let _ = Anchored::apply_box(writer, 0.0, 0.0, editor_w.max(1.0), editor_h.max(1.0));
+    let dismiss_label = tr("common-settings-sc-dismiss");
+    writer.a11y(SemanticRole::Region, &dismiss_label);
     if let Some(close_act) = actions.close_popup {
         writer.on_click(close_act);
     }
@@ -280,6 +283,37 @@ fn emit_preview_body(
     }
 }
 
+/// Returns `true` when `pos` lands inside a visible clickable Git hunk bar in the editor gutter
+/// so primary-down does not fall through and select the entire line underneath the indicator.
+#[must_use]
+pub(crate) fn is_git_hunk_bar_hit(
+    state: &WorkbenchState,
+    ctx: &EventCtx<'_>,
+    pos: Point<Px>,
+    visible_lines: &[u64],
+) -> bool {
+    let Some(snap) = state.shell.w6.git_gutter.as_ref() else { return false; };
+    if snap.hunks().is_empty() { return false; }
+    let active_matches = state.controller.try_borrow().ok()
+        .and_then(|c| c.active_display_path())
+        .zip(state.shell.w6.git_gutter_path.as_deref())
+        .is_some_and(|(cur, cached)| cur.replace('\\', "/") == cached);
+    if !active_matches { return false; }
+    let lines_key = NodeKey::from_str("kode/editor/surface").child(10);
+    visible_lines.iter().copied().any(|line| {
+        if !snap.hunks().iter().any(|h| line >= h.start_line && line <= h.end_line) {
+            return false;
+        }
+        let slot = kode_editor::visual_row_node_key(lines_key, line, 0).child(7);
+        ctx.node_bounds(LocalNodeKey::semantic(slot)).is_some_and(|r| {
+            pos.x.0 >= r.origin.x.0
+                && pos.x.0 < r.origin.x.0 + r.size.width.0
+                && pos.y.0 >= r.origin.y.0
+                && pos.y.0 < r.origin.y.0 + r.size.height.0
+        })
+    })
+}
+
 /// Restores the active gutter hunk's original HEAD lines as one atomic undoable edit.
 pub(crate) fn rollback_active_gutter_hunk(state: &mut WorkbenchState) {
     let target = active_hunk_snapshot(state).map(|(_, h)| h);
@@ -319,7 +353,14 @@ pub(crate) fn rollback_active_gutter_hunk(state: &mut WorkbenchState) {
                 &msg,
             );
         }
-        Ok(false) => {}
+        Ok(false) => {
+            let msg = tr("git-diff-no-changes");
+            push_gutter_hunk_toast(
+                state,
+                crate::workbench_app::services::notifications::ToastSeverity::Info,
+                &msg,
+            );
+        }
         Err(err) => {
             push_gutter_hunk_toast(
                 state,

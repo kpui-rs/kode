@@ -22,7 +22,7 @@ use kpui::prelude::{
 use kpui::types::{ScopeId, WindowId};
 
 use super::super::gutter_diff;
-use super::GUTTER_DIFF_POPUP_CARD_KEY;
+use super::{GUTTER_DIFF_POPUP_CARD_KEY, GUTTER_DIFF_POPUP_SCRIM_KEY};
 use crate::workbench_app::WorkbenchApp;
 use crate::workbench_app::controller::KodeWorkbench;
 use crate::workbench_app::i18n::set_app_locale;
@@ -47,6 +47,8 @@ struct Probe {
     down_capture: Vec<CaptureRequest>,
     observed_hunks: Vec<Option<usize>>,
     hit_keys: Vec<Option<NodeKey>>,
+    selection_after_gutter_click: Option<String>,
+    popup_after_gutter_click: Option<usize>,
     editor_text_after_revert: Option<String>,
     popup_after_revert: Option<usize>,
     hunks_after_revert: Option<usize>,
@@ -61,6 +63,8 @@ struct Probe {
 
 #[derive(Clone, Copy, Debug)]
 enum ClickStep {
+    PollGutter,
+    ClickGutterBar(u64),
     HeaderChild(u64),
     OpenFirstHunk,
     RecordHunk,
@@ -74,6 +78,83 @@ struct ProbeApp {
     inner: WorkbenchApp,
     probe: Rc<RefCell<Probe>>,
     counters: Arc<RegionEmitCounters>,
+}
+
+impl ProbeApp {
+    fn run_probe_step(&self, step: ClickStep, state: &mut ValueState<WorkbenchState>, ctx: &EventCtx<'_>) -> kpui::Invalidation {
+        match step {
+            ClickStep::PollGutter => {
+                let _ = gutter_diff::poll_gutter_async(&mut state.0);
+                assert!(state.0.shell.w6.git_gutter.as_ref().is_some_and(|s| !s.hunks().is_empty()), "expected gutter hunks");
+                kpui::Invalidation::all()
+            }
+            ClickStep::ClickGutterBar(line) => {
+                let bar = kode_editor::visual_row_node_key(NodeKey::from_str("kode/editor/surface").child(10), line, 0).child(7).child(1);
+                let rect = ctx.node_bounds(LocalNodeKey::semantic(bar))
+                    .unwrap_or_else(|| panic!("missing bounds for gutter bar on line {line}"));
+                let pos = Point::new(Px(rect.origin.x.0 + rect.size.width.0 * 0.5), Px(rect.origin.y.0 + rect.size.height.0 * 0.5));
+                push_click(&mut self.probe.borrow_mut().queue, pos);
+                kpui::Invalidation::none()
+            }
+            ClickStep::OpenFirstHunk => {
+                let _ = gutter_diff::poll_gutter_async(&mut state.0);
+                assert!(state.0.shell.w6.git_gutter.as_ref().is_some_and(|s| !s.hunks().is_empty()), "expected gutter hunks");
+                state.0.shell.w6.gutter_popup_hunk = Some(0);
+                kpui::Invalidation::all()
+            }
+            ClickStep::RecordHunk => {
+                self.probe.borrow_mut().observed_hunks.push(state.0.shell.w6.gutter_popup_hunk);
+                kpui::Invalidation::none()
+            }
+            ClickStep::HeaderChild(child) => {
+                let mut p = self.probe.borrow_mut();
+                if p.popup_after_gutter_click.is_none() {
+                    p.popup_after_gutter_click = state.0.shell.w6.gutter_popup_hunk;
+                    p.selection_after_gutter_click = state.0.controller.borrow().active_selected_text();
+                }
+                let rect = ctx.node_bounds(LocalNodeKey::semantic(GUTTER_DIFF_POPUP_CARD_KEY.child(1).child(child)))
+                    .unwrap_or_else(|| panic!("missing bounds for header child {child}"));
+                let pos = Point::new(Px(rect.origin.x.0 + rect.size.width.0 * 0.5), Px(rect.origin.y.0 + rect.size.height.0 * 0.5));
+                let counts = self.counters.snapshot();
+                p.hit_keys.push(ctx.hit_test(pos).map(|h| h.local_key().key));
+                p.editor_emits_before_click = counts.editor;
+                p.overlay_emits_before_click = counts.overlay;
+                push_click(&mut p.queue, pos);
+                kpui::Invalidation::none()
+            }
+            ClickStep::ScrimOutside => {
+                let card = ctx.node_bounds(LocalNodeKey::semantic(GUTTER_DIFF_POPUP_CARD_KEY))
+                    .unwrap_or_else(|| panic!("missing card bounds"));
+                let pos = Point::new(Px(card.origin.x.0 + card.size.width.0 + 30.0), Px(card.origin.y.0 + 16.0));
+                push_click(&mut self.probe.borrow_mut().queue, pos);
+                kpui::Invalidation::none()
+            }
+            ClickStep::CaptureRevertState => {
+                let counts = self.counters.snapshot();
+                let mut p = self.probe.borrow_mut();
+                let c = state.0.controller.borrow();
+                let tab = c.active_tab().unwrap_or_else(|| panic!("active tab"));
+                p.editor_text_after_revert = Some(tab.buffer().read_text().unwrap_or_default());
+                p.dirty_after_revert = tab.buffer().is_dirty();
+                p.hunks_after_revert = state.0.shell.w6.git_gutter.as_ref().map(|s| s.hunks().len());
+                p.popup_after_revert = state.0.shell.w6.gutter_popup_hunk;
+                p.success_toast_after_revert = state.0.shell.notifications.visible_toasts().0.iter().any(|t| t.severity == ToastSeverity::Success);
+                p.editor_emits_after_click = counts.editor;
+                p.overlay_emits_after_click = counts.overlay;
+                kpui::Invalidation::none()
+            }
+            ClickStep::SendKey(vk, mods) => {
+                self.probe.borrow_mut().queue.push_back(PlatformEvent::KeyInput { window: WindowId::INVALID, virtual_key: vk, pressed: true, modifiers: mods });
+                kpui::Invalidation::none()
+            }
+            ClickStep::CaptureDiskAfterSave => {
+                if let Some(path) = state.0.controller.borrow().active_tab().and_then(|t| t.buffer().metadata().path().map(PathBuf::from)) {
+                    self.probe.borrow_mut().disk_after_save = fs::read_to_string(path).ok();
+                }
+                kpui::Invalidation::none()
+            }
+        }
+    }
 }
 
 impl Application for ProbeApp {
@@ -92,62 +173,7 @@ impl Application for ProbeApp {
                 return kpui::Invalidation::none();
             };
             self.probe.borrow_mut().step_idx += 1;
-            match step {
-                ClickStep::OpenFirstHunk => {
-                    let _ = gutter_diff::poll_gutter_async(&mut state.0);
-                    assert!(state.0.shell.w6.git_gutter.as_ref().is_some_and(|s| !s.hunks().is_empty()), "expected gutter hunks");
-                    state.0.shell.w6.gutter_popup_hunk = Some(0);
-                    return kpui::Invalidation::all();
-                }
-                ClickStep::RecordHunk => {
-                    self.probe.borrow_mut().observed_hunks.push(state.0.shell.w6.gutter_popup_hunk);
-                    return kpui::Invalidation::none();
-                }
-                ClickStep::HeaderChild(child) => {
-                    let rect = ctx.node_bounds(LocalNodeKey::semantic(GUTTER_DIFF_POPUP_CARD_KEY.child(1).child(child)))
-                        .unwrap_or_else(|| panic!("missing bounds for header child {child}"));
-                    let pos = Point::new(Px(rect.origin.x.0 + rect.size.width.0 * 0.5), Px(rect.origin.y.0 + rect.size.height.0 * 0.5));
-                    let hit = ctx.hit_test(pos).map(|h| h.local_key().key);
-                    let counts = self.counters.snapshot();
-                    let mut p = self.probe.borrow_mut();
-                    p.hit_keys.push(hit);
-                    p.editor_emits_before_click = counts.editor;
-                    p.overlay_emits_before_click = counts.overlay;
-                    push_click(&mut p.queue, pos);
-                    return kpui::Invalidation::none();
-                }
-                ClickStep::ScrimOutside => {
-                    let card = ctx.node_bounds(LocalNodeKey::semantic(GUTTER_DIFF_POPUP_CARD_KEY))
-                        .unwrap_or_else(|| panic!("missing card bounds"));
-                    let pos = Point::new(Px(card.origin.x.0 + card.size.width.0 + 30.0), Px(card.origin.y.0 + 16.0));
-                    push_click(&mut self.probe.borrow_mut().queue, pos);
-                    return kpui::Invalidation::none();
-                }
-                ClickStep::CaptureRevertState => {
-                    let counts = self.counters.snapshot();
-                    let mut p = self.probe.borrow_mut();
-                    let c = state.0.controller.borrow();
-                    let tab = c.active_tab().unwrap_or_else(|| panic!("active tab"));
-                    p.editor_text_after_revert = Some(tab.buffer().read_text().unwrap_or_default());
-                    p.dirty_after_revert = tab.buffer().is_dirty();
-                    p.hunks_after_revert = state.0.shell.w6.git_gutter.as_ref().map(|s| s.hunks().len());
-                    p.popup_after_revert = state.0.shell.w6.gutter_popup_hunk;
-                    p.success_toast_after_revert = state.0.shell.notifications.visible_toasts().0.iter().any(|t| t.severity == ToastSeverity::Success);
-                    p.editor_emits_after_click = counts.editor;
-                    p.overlay_emits_after_click = counts.overlay;
-                    return kpui::Invalidation::none();
-                }
-                ClickStep::SendKey(vk, mods) => {
-                    self.probe.borrow_mut().queue.push_back(PlatformEvent::KeyInput { window: WindowId::INVALID, virtual_key: vk, pressed: true, modifiers: mods });
-                    return kpui::Invalidation::none();
-                }
-                ClickStep::CaptureDiskAfterSave => {
-                    if let Some(path) = state.0.controller.borrow().active_tab().and_then(|t| t.buffer().metadata().path().map(PathBuf::from)) {
-                        self.probe.borrow_mut().disk_after_save = fs::read_to_string(path).ok();
-                    }
-                    return kpui::Invalidation::none();
-                }
-            }
+            return self.run_probe_step(step, state, ctx);
         }
         let inv = self.inner.on_platform_event_with_ctx(state, event, ctx);
         if matches!(event, PlatformEvent::PointerButton { button: PointerButton::Primary, pressed: true, .. }) {
@@ -257,7 +283,8 @@ fn real_pointer_click_revert_hunk_reverts_buffer_saves_and_undoes() {
         &dir,
         MOD_HEAD,
         vec![
-            ClickStep::OpenFirstHunk,
+            ClickStep::PollGutter,
+            ClickStep::ClickGutterBar(6),
             ClickStep::HeaderChild(13),
             ClickStep::CaptureRevertState,
             ClickStep::SendKey(0x53, 2),
@@ -267,8 +294,10 @@ fn real_pointer_click_revert_hunk_reverts_buffer_saves_and_undoes() {
     );
     let _ = rt.run_until_close();
     let p = probe.borrow();
-    assert_eq!(p.kept_on_down, vec![true], "hits={:?}", p.hit_keys);
-    assert_eq!(p.down_capture, vec![CaptureRequest::Keep]);
+    assert_eq!(p.popup_after_gutter_click, Some(0), "clicking Git gutter bar must open popover");
+    assert_eq!(p.selection_after_gutter_click, None, "clicking Git gutter bar must not select line text");
+    assert_eq!(p.kept_on_down, vec![false, true], "hits={:?}", p.hit_keys);
+    assert_eq!(p.down_capture, vec![CaptureRequest::Keep, CaptureRequest::Keep]);
     assert_eq!(p.editor_text_after_revert.as_deref(), Some(MOD_HEAD));
     assert_eq!(p.popup_after_revert, None);
     assert_eq!(p.hunks_after_revert, Some(0));
@@ -281,6 +310,32 @@ fn real_pointer_click_revert_hunk_reverts_buffer_saves_and_undoes() {
     let text_after_undo = rt.state().unwrap_or_else(|e| panic!("st: {e}")).0.controller.borrow()
         .active_tab().and_then(|t| t.buffer().read_text().ok()).unwrap_or_default();
     assert_eq!(text_after_undo, MOD_WT);
+    drop(rt);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scrim_has_region_role_and_does_not_masquerade_as_revert_button() {
+    use kpui::prelude::SemanticRole;
+    let dir = init_git_repo("scrim-a11y", MOD_HEAD, MOD_WT);
+    let (mut rt, _probe) = setup_runtime(&dir, MOD_HEAD, vec![ClickStep::OpenFirstHunk]);
+    let _ = rt.run_until_close();
+    let editor_scope = rt.region_scope(REGION_EDITOR).unwrap_or_else(|| panic!("missing editor scope"));
+    let kernel = rt.kernel();
+    let mut scrim_a11y = None;
+    let mut revert_buttons = 0usize;
+    let slots = kernel.committed_scope_slots(editor_scope).unwrap_or(&[]);
+    for (idx, slot) in slots.iter().enumerate() {
+        let Some((role, name)) = kernel.committed_a11y(editor_scope, idx as u32) else { continue; };
+        if slot.key == GUTTER_DIFF_POPUP_SCRIM_KEY {
+            scrim_a11y = Some((role, name.to_owned()));
+        }
+        if role == SemanticRole::Button && name.contains("Revert Hunk") {
+            revert_buttons += 1;
+        }
+    }
+    assert_eq!(scrim_a11y.map(|(r, _)| r), Some(SemanticRole::Region), "scrim must expose Region role, never phantom Button");
+    assert_eq!(revert_buttons, 1, "exactly one Button may match 'Revert Hunk'");
     drop(rt);
     let _ = fs::remove_dir_all(&dir);
 }
