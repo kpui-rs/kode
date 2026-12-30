@@ -379,6 +379,9 @@ impl Application for WorkbenchApp {
             ctx,
             now_ms,
         );
+        if self.pointer.editor.secondary_carets != state.0.shell.w6.editor_extra_carets {
+            self.pointer.editor.secondary_carets = state.0.shell.w6.editor_extra_carets.clone();
+        }
         let viewport = self.viewport.get();
         let (heights_changed, diff_toolbar) =
             state

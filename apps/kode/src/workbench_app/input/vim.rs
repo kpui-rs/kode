@@ -170,10 +170,12 @@ fn execute_vim_action(state: &mut WorkbenchState, action: VimAction) {
         }
         VimAction::EnterInsert(pos) => apply_enter_insert(state, pos),
         VimAction::Undo => {
-            let _ = super::with_notice(state, |c| c.undo_active().map(|_| ()));
+            let changed = super::with_notice(state, |c| c.undo_active().map(|_| ()));
+            if changed { super::editor::edit_entry::sync_mc_from_controller(state); }
         }
         VimAction::Redo => {
-            let _ = super::with_notice(state, |c| c.redo_active().map(|_| ()));
+            let changed = super::with_notice(state, |c| c.redo_active().map(|_| ()));
+            if changed { super::editor::edit_entry::sync_mc_from_controller(state); }
         }
         VimAction::DeleteChar { count, before } => {
             for _ in 0..count.min(256) {

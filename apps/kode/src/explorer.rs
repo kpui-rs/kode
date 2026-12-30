@@ -310,7 +310,8 @@ impl ExplorerController {
 
     /// Reveals one path's ancestors progressively and selects it once loaded.
     pub fn locate(&mut self, path: &str) -> Result<(), ExplorerError> {
-        let normalized = path.replace('\\', "/");
+        let normalized = normalize_dir_path(path);
+        let normalized = normalized.strip_prefix("./").unwrap_or(&normalized).to_owned();
         if self.workspace.entry(&normalized).is_some() {
             self.pending_locate = None;
             self.selection.select_single(Some(normalized.clone()));

@@ -3,14 +3,14 @@
 
 //! Right-side statusbar pills: memory-stable `tnum` pills, pickers, and language readout.
 
-use kode_core::i18n::ArgValue;
+use kode_core::i18n::{ArgValue, LocaleId};
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use super::actions::StatusbarMsg;
 use super::pickers::StatusbarPickerKind;
 use super::types::StatusSnapshot;
 use crate::workbench_app::emit::common::RenderContext;
-use crate::workbench_app::i18n::tr_args;
+use crate::workbench_app::i18n::{app_locale, tr_args};
 use crate::workbench_app::shell_state::StatusItemId;
 
 /// Emits one right-side `20px` `tnum` pill keyed cleanly by `StatusItemId`.
@@ -101,25 +101,14 @@ pub(super) fn emit_right_pill(
             StatusbarPickerKind::Indent,
         ),
         StatusItemId::CursorPos => {
-            let label = if context.view.selected_chars > 0 {
-                tr_args(
-                    "statusbar-cursor-pos-selected",
-                    &[
-                        ("line", ArgValue::Int(snapshot.cursor_line as i64)),
-                        ("col", ArgValue::Int(snapshot.cursor_col as i64)),
-                        ("count", ArgValue::Int(context.view.selected_chars as i64)),
-                    ],
-                )
-            } else {
-                tr_args(
-                    "statusbar-cursor-pos",
-                    &[
-                        ("line", ArgValue::Int(snapshot.cursor_line as i64)),
-                        ("col", ArgValue::Int(snapshot.cursor_col as i64)),
-                    ],
-                )
-            };
-            let container = if context.view.selected_chars > 0 {
+            let caret_count = 1 + context.shell.w6.editor_extra_carets.len();
+            let label = format_cursor_label(
+                snapshot.cursor_line,
+                snapshot.cursor_col,
+                context.view.selected_chars,
+                caret_count,
+            );
+            let container = if context.view.selected_chars > 0 || caret_count > 1 {
                 styles.cursor_pill_selected
             } else {
                 styles.cursor_pill
@@ -229,6 +218,40 @@ pub(super) fn emit_plugin_items(
     }
 }
 
+/// Formats the cursor pill label with localized multi-cursor caret count when `caret_count > 1`.
+fn format_cursor_label(
+    line: u64,
+    col: u64,
+    selected_chars: usize,
+    caret_count: usize,
+) -> String {
+    let base = if selected_chars > 0 {
+        tr_args(
+            "statusbar-cursor-pos-selected",
+            &[
+                ("line", ArgValue::Int(line as i64)),
+                ("col", ArgValue::Int(col as i64)),
+                ("count", ArgValue::Int(selected_chars as i64)),
+            ],
+        )
+    } else {
+        tr_args(
+            "statusbar-cursor-pos",
+            &[
+                ("line", ArgValue::Int(line as i64)),
+                ("col", ArgValue::Int(col as i64)),
+            ],
+        )
+    };
+    if caret_count <= 1 {
+        return base;
+    }
+    match app_locale() {
+        LocaleId::ZhCn => format!("{base} ({caret_count} 个光标)"),
+        LocaleId::EnUs => format!("{base} ({caret_count} carets)"),
+    }
+}
+
 /// Emits one clickable fixed/max-width pill carrying a single `tnum` text child.
 pub(super) fn emit_clickable_pill(
     writer: &mut SlotWriter,
@@ -244,4 +267,34 @@ pub(super) fn emit_clickable_pill(
     writer.a11y(SemanticRole::Button, a11y_label);
     writer.text_styled(node.child(1), text_style, label);
     writer.end();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workbench_app::i18n::{set_app_locale, test_locale_guard};
+
+    #[test]
+    fn cursor_label_formats_multi_caret_count_in_en_and_zh() {
+        let _guard = test_locale_guard();
+        let prev = app_locale();
+
+        set_app_locale(LocaleId::EnUs);
+        assert_eq!(format_cursor_label(3, 5, 0, 1), "Ln 3, Col 5");
+        assert_eq!(format_cursor_label(3, 5, 0, 3), "Ln 3, Col 5 (3 carets)");
+        assert_eq!(
+            format_cursor_label(3, 5, 4, 2),
+            "Ln 3, Col 5 (4 selected) (2 carets)"
+        );
+
+        set_app_locale(LocaleId::ZhCn);
+        assert_eq!(format_cursor_label(3, 5, 0, 1), "行 3, 列 5");
+        assert_eq!(format_cursor_label(3, 5, 0, 3), "行 3, 列 5 (3 个光标)");
+        assert_eq!(
+            format_cursor_label(3, 5, 4, 2),
+            "行 3, 列 5 (已选 4 个字符) (2 个光标)"
+        );
+
+        set_app_locale(prev);
+    }
 }

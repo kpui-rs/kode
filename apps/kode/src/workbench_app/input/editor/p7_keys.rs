@@ -77,7 +77,11 @@ fn handle_ctrl_shift_chord(state: &mut WorkbenchState, virtual_key: u32) -> Opti
     match virtual_key {
         VK_Z => {
             state.shell.suppress_ctrl_char = Some('z');
-            Some(with_notice(state, |c| c.redo_active().map(|_| ())))
+            let handled = with_notice(state, |c| c.redo_active().map(|_| ()));
+            if handled {
+                edit_entry::sync_mc_from_controller(state);
+            }
+            Some(handled)
         }
         VK_D => {
             state.shell.suppress_ctrl_char = Some('d');

@@ -42,6 +42,16 @@ pub(crate) fn sync_mc_projection(
     state.shell.w6.editor_extra_selections = proj.2;
 }
 
+/// Pulls the controller's authoritative `SelectionSet` projection into `shell.w6` mirrors.
+pub(crate) fn sync_mc_from_controller(state: &mut WorkbenchState) {
+    let Ok(controller) = state.controller.try_borrow() else {
+        return;
+    };
+    let proj = controller.active_multicursor_projection().into_tuple();
+    drop(controller);
+    sync_mc_projection(state, proj);
+}
+
 /// Returns whether multiple cursors or secondary selections are active in shell state.
 pub(super) fn has_multi_cursors(state: &WorkbenchState) -> bool {
     state.shell.w6.multi_cursor_count > 1

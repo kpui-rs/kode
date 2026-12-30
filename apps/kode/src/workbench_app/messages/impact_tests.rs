@@ -343,3 +343,43 @@ fn large_buffer_keystroke_skips_sync_gutter_diff_until_save() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Verifies adding, moving, and collapsing multi-cursors deterministically invalidates `EDITOR | STATUS`.
+#[test]
+fn multicursor_changes_invalidate_editor_and_status_regions() {
+    let (root, mut state) = temp_workbench_state();
+    state.shell.w6.multi_cursor_count = 0;
+    let base_zero = ImpactSnapshot::capture(&state);
+    state.shell.w6.multi_cursor_count = 1;
+    let base_one = ImpactSnapshot::capture(&state);
+    assert_eq!(base_zero.multicursor_sig, base_one.multicursor_sig);
+    assert!(!diff_impact_snapshots(&base_zero, &base_one).contains(RegionMask::STATUS));
+
+    // Add one extra caret.
+    state.shell.w6.editor_extra_carets = vec![5];
+    state.shell.w6.multi_cursor_count = 2;
+    let added = ImpactSnapshot::capture(&state);
+    assert_ne!(base_one.multicursor_sig, added.multicursor_sig);
+    let add_mask = diff_impact_snapshots(&base_one, &added);
+    assert!(add_mask.contains(RegionMask::EDITOR));
+    assert!(add_mask.contains(RegionMask::STATUS));
+
+    // Move caret position without changing caret count.
+    state.shell.w6.editor_extra_carets = vec![9];
+    let moved = ImpactSnapshot::capture(&state);
+    assert_ne!(added.multicursor_sig, moved.multicursor_sig);
+    let move_mask = diff_impact_snapshots(&added, &moved);
+    assert!(move_mask.contains(RegionMask::EDITOR));
+    assert!(move_mask.contains(RegionMask::STATUS));
+
+    // Collapse back to single cursor.
+    state.shell.w6.editor_extra_carets.clear();
+    state.shell.w6.multi_cursor_count = 1;
+    let collapsed = ImpactSnapshot::capture(&state);
+    assert_eq!(base_one.multicursor_sig, collapsed.multicursor_sig);
+    let collapse_mask = diff_impact_snapshots(&moved, &collapsed);
+    assert!(collapse_mask.contains(RegionMask::EDITOR));
+    assert!(collapse_mask.contains(RegionMask::STATUS));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
