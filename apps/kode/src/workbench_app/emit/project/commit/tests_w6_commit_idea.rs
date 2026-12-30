@@ -86,27 +86,21 @@ impl Drop for TempRepo {
 }
 
 #[test]
-fn commit_toolbar_removes_wrong_icons_and_keeps_seven_idea_controls() {
+fn commit_toolbar_matches_compact_w21_reference_controls() {
     let commit_src = include_str!("../commit.rs");
     assert!(!commit_src.contains("emit_toolbar_git_ops"));
     assert!(!commit_src.contains("KodeIcon::ArrowDown"));
     assert!(!commit_src.contains("KodeIcon::ArrowUp"));
     assert!(!commit_src.contains("KodeIcon::ArrowRight"));
     assert!(!commit_src.contains("KodeIcon::Info"));
+    assert!(!commit_src.contains("emit_drawers("));
 
     for expected in [
-        "KodeIcon::Refresh",
-        "emit_rollback_button",
-        "KodeIcon::DiffSideBySide",
-        "emit_group_by_button",
-        "KodeIcon::ExpandAll",
-        "KodeIcon::CollapseAll",
-        "KodeIcon::MoreVertical",
+        "KodeIcon::Refresh", "emit_rollback_button", "KodeIcon::GoToDef",
+        "emit_shelve_button", "KodeIcon::Preview", "emit_toolbar_v_divider",
+        "KodeIcon::Locate", "KodeIcon::ExpandAll", "KodeIcon::CollapseAll",
     ] {
-        assert!(
-            commit_src.contains(expected),
-            "toolbar missing expected IDEA control: {expected}"
-        );
+        assert!(commit_src.contains(expected), "toolbar missing expected 1:1 control: {expected}");
     }
     assert_eq!(group_icon(CommitGroup::Status), KodeIcon::GroupByStatus);
     assert_eq!(group_icon(CommitGroup::Directory), KodeIcon::GroupByDir);
@@ -142,34 +136,22 @@ fn commit_panel_replaces_raw_unicode_glyphs_and_row_button_clutter() {
     // All displaced actions remain reachable inside menus.rs.
     let menus_src = include_str!("menus.rs");
     for action in [
-        "CommitE2Msg::OpenDiff",
-        "context.routes.open_file",
-        "context.routes.toggle_stage_file",
-        "CommitE2Msg::AddToGitignore",
-        "context.routes.extra_w9.commit_discard_file",
-        "CommitE2Msg::StashApply",
-        "CommitE2Msg::StashPopAt",
-        "CommitE2Msg::StashDiff",
-        "CommitE2Msg::StashDropPrompt",
-        "CommitE2Msg::StashSave",
-        "CommitE2Msg::StashPop",
-        "CommitE2Msg::ToggleBlame",
-        "CommitE2Msg::ToggleMode",
-        "Command::UpdateProject",
-        "CommitE2Msg::OpenPushPreview",
-        "G3Command::GitLogFetch",
-        "CommitE2Msg::SetGroupBy",
+        "CommitE2Msg::OpenDiff", "context.routes.open_file", "context.routes.toggle_stage_file",
+        "CommitE2Msg::AddToGitignore", "context.routes.extra_w9.commit_discard_file",
+        "CommitE2Msg::StashApply", "CommitE2Msg::StashPopAt", "CommitE2Msg::StashDiff",
+        "CommitE2Msg::StashDropPrompt", "CommitE2Msg::StashSave", "CommitE2Msg::StashPop",
+        "CommitE2Msg::ToggleBlame", "CommitE2Msg::ToggleMode", "Command::UpdateProject",
+        "CommitE2Msg::OpenPushPreview", "G3Command::GitLogFetch", "CommitE2Msg::SetGroupBy",
     ] {
-        assert!(
-            menus_src.contains(action),
-            "menus.rs lost reachable action: {action}"
-        );
+        assert!(menus_src.contains(action), "menus.rs lost reachable action: {action}");
     }
 
-    // Composer keeps flex spacer between Amend checkbox and subject counter.
+    // Composer keeps flex spacer before the far-right gear icon and omits the legacy counter.
     let composer_src = include_str!("composer.rs");
     assert!(composer_src.contains("emit_checkbox"));
     assert!(composer_src.contains("spacer(writer, context"));
+    assert!(!composer_src.contains("{len}/50"));
+    assert!(!tree_rows_src.contains("entry.badge()"));
 }
 
 #[test]
@@ -434,8 +416,13 @@ fn multi_repo_commit_panel_renders_checkboxes_icons_and_accurate_footer_for_all_
         }
     }
     let texts: Vec<&str> = slots.iter().filter_map(|s| session.runtime.kernel().committed_text(session.scopes.left, s)).collect();
-    assert!(texts.contains(&"4 changes across 2 repos"), "texts={texts:?}");
+    assert!(texts.contains(&"Changes"), "texts={texts:?}");
+    assert!(texts.contains(&"4 files"), "texts={texts:?}");
+    assert!(texts.contains(&"Commit"), "texts={texts:?}");
+    assert!(texts.contains(&"Commit and Push..."), "texts={texts:?}");
     assert!(!texts.contains(&"No changes"));
+    assert!(!texts.iter().any(|t| t.starts_with("Commit (")), "texts={texts:?}");
+    assert!(!texts.iter().any(|t| *t == "M" || *t == "U" || *t == "D"), "badges leaked: {texts:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -494,5 +481,7 @@ fn clean_commit_panel_does_not_duplicate_no_changes_in_footer() {
     let slots = session.runtime.kernel().committed_scope_slots(session.scopes.left).unwrap_or(&[]);
     let texts: Vec<&str> = slots.iter().filter_map(|s| session.runtime.kernel().committed_text(session.scopes.left, s)).collect();
     assert_eq!(texts.iter().filter(|&&t| t == "No changes").count(), 1, "texts={texts:?}");
-    assert!(texts.contains(&"Commit (0)"), "texts={texts:?}");
+    assert!(texts.contains(&"Commit"), "texts={texts:?}");
+    assert!(texts.contains(&"Commit and Push..."), "texts={texts:?}");
+    assert!(!texts.iter().any(|t| t.starts_with("Commit (")), "texts={texts:?}");
 }

@@ -179,6 +179,7 @@ pub(crate) fn format_blocker_hint(blocker: &CommitBlocker) -> String {
 }
 
 /// Emits near-button validation hint and already-pushed Amend warning derived from `context`.
+#[allow(dead_code, reason = "Retained helper after 1:1 composer simplified footer hints.")]
 pub(super) fn emit_commit_hints_for_context(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -232,6 +233,7 @@ pub(super) fn emit_commit_hints_for_context(
 /// Summarizes uncommitted/untracked files across multi-repo or single-repo Commit panels so the
 /// footer never displays "No changes" when unstaged or untracked entries are present.
 #[must_use]
+#[cfg_attr(not(test), allow(dead_code, reason = "Retained for single/multi-repo summary unit tests."))]
 pub(crate) fn dirty_changes_summary(
     multi: &crate::workbench_app::controller::git_multi_repo::GitMultiRepoUi,
     single_repo_entries: usize,
@@ -247,6 +249,7 @@ pub(crate) fn dirty_changes_summary(
 
 /// Summarizes dirty/untracked files across multi-repo groups so the footer never says "No changes".
 #[must_use]
+#[cfg_attr(not(test), allow(dead_code, reason = "Retained for single/multi-repo summary unit tests."))]
 pub(super) fn multi_repo_dirty_summary(
     multi: &crate::workbench_app::controller::git_multi_repo::GitMultiRepoUi,
 ) -> Option<String> {
@@ -276,6 +279,7 @@ pub(super) fn multi_repo_dirty_summary(
 }
 
 /// Emits near-button validation hint and already-pushed Amend warning inside the Commit footer.
+#[allow(dead_code, reason = "Retained helper after 1:1 composer simplified footer hints.")]
 pub(super) fn emit_commit_hints(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

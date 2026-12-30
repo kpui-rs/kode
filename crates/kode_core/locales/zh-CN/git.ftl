@@ -15,7 +15,7 @@ git-branch-group-local = 本地
 git-branch-group-remote = 远程
 git-branch-empty = 暂无分支
 git-branch-create-checkout = 创建后切换
-git-commit-placeholder = 输入提交信息…
+git-commit-placeholder = 提交消息
 git-commit-amend = 修正
 git-commit-button = 提交 ({ $count })
 git-commit-no-changes = 无更改
@@ -511,3 +511,13 @@ git-diff-options-a11y = 差异选项
 # Wave 21 Branch Popup
 git-branch-action-new-worktree = 新建工作树…
 git-branch-local-in-repo = { $repo } 中的本地分支
+
+# Wave 21 Commit
+git-commit-files-count = { $count } 个文件
+git-commit-submit-label = 提交 (I)
+git-commit-submit-and-push-label = 提交并推送(P)...
+git-commit-options-a11y = 提交选项
+git-commit-history-a11y = 提交消息历史
+git-commit-checks-a11y = 提交前检查
+git-commit-jump-to-source-a11y = 跳转到源码
+git-commit-last-commit-link = 上次提交

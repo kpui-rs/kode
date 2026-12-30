@@ -301,6 +301,7 @@ pub(crate) fn emit_fixed_icon(
 
 /// Returns the icon variant representing the active Commit grouping mode.
 #[must_use]
+#[cfg_attr(not(test), allow(dead_code, reason = "Retained for Commit grouping icon parity tests."))]
 pub(crate) const fn group_icon(group: CommitGroup) -> KodeIcon {
     match group {
         CommitGroup::Status => KodeIcon::GroupByStatus,
@@ -310,6 +311,7 @@ pub(crate) const fn group_icon(group: CommitGroup) -> KodeIcon {
 }
 
 /// Emits the compact `[GroupIcon ⌄]` toolbar dropdown trigger collapsing three toggle buttons.
+#[allow(dead_code, reason = "Retained helper; 1:1 toolbar uses compact crosshair trigger.")]
 pub(crate) fn emit_group_by_button(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
