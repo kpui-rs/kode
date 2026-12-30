@@ -87,6 +87,7 @@ pub(crate) fn emit_interactive_rebase_dialog(
     let controls = &context.styles.shell.controls;
     let styles = &context.styles.shell.git_diff;
     writer.begin_container(node, controls.scrim);
+    super::mark_scrim_a11y(writer);
     if let Some(cancel) = routes.cancel {
         writer.on_click(cancel);
     }

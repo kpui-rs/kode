@@ -16,6 +16,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     };
     let scrim = key("kode/prompt/scrim");
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(command_action(context, Command::CancelNewEntry));
     let dialog = key("kode/prompt/dialog");
     writer.begin_container(dialog, context.styles.shell.controls.dialog);

@@ -114,6 +114,7 @@ pub(crate) fn emit_hover_card_with_actions(
     if !passive {
         let scrim = key("kode/lsp/hover/scrim");
         writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+        super::super::mark_scrim_a11y(writer);
         writer.on_click(dismiss);
     }
     let card = key("kode/lsp/hover/card");

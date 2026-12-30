@@ -32,6 +32,7 @@ pub(crate) fn emit_gear_popover(writer: &mut SlotWriter, context: &RenderContext
 
     let root = key("kode/settings/plugins/gear_scrim");
     writer.begin_container(root, context.styles.shell.settings.dropdown.popup_scrim);
+    super::super::super::mark_scrim_a11y(writer);
     let _ = Anchored::apply_box(writer, 0.0, 0.0, vp_w, vp_h);
     writer.on_click(route(context, plugin_actions::PLUGIN_CLOSE_GEAR_MENU));
 

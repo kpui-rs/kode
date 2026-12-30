@@ -40,6 +40,7 @@ pub(crate) fn emit(
     let is_reserved = reserved.is_some();
 
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    super::super::mark_scrim_a11y(writer);
     let _ = kpui::kit::Anchored::apply_box(
         writer,
         0.0,

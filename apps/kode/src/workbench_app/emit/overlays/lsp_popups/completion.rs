@@ -42,6 +42,7 @@ pub(crate) fn emit_completion_popup(
     );
     let scrim = key("kode/lsp/completion/scrim");
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    super::super::mark_scrim_a11y(writer);
     writer.on_click(dismiss);
     let list = key("kode/lsp/completion/list");
     let visible = popup.visible_items();

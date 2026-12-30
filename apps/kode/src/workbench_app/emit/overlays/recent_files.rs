@@ -84,6 +84,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let inner_w = (width - DIALOG_INNER_PAD_PX).max(320.0);
 
     writer.begin_container(RECENT_FILES_SCRIM_KEY, context.styles.shell.controls.scrim);
+    super::mark_scrim_a11y(writer);
     let _ = kpui::kit::Anchored::apply_box(
         writer,
         0.0,

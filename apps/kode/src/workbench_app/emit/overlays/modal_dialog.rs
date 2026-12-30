@@ -97,6 +97,7 @@ pub(crate) fn emit_modal_dialog(
     let _ = (MODAL_RADIUS_PX, MODAL_BTN_W_PX, MODAL_BTN_H_PX);
     let root = key("kode/overlay/modal-dialog");
     writer.begin_container(root, context.styles.shell.controls.popup_scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(on_cancel);
     let card = root.child(1);
     writer.begin_container(card, context.styles.shell.dock.commit_footer);
@@ -137,7 +138,20 @@ pub(crate) fn emit_modal_dialog(
         writer.text_styled(row.child(2), context.styles.text.body, shown);
         writer.end();
     }
-    let footer = card.child(90);
+    emit_modal_footer(writer, context, card.child(90), state, on_confirm, on_cancel);
+    writer.end();
+    writer.end();
+}
+
+/// Emits the Cancel / Confirm button row at the bottom of the unified modal dialog.
+fn emit_modal_footer(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    footer: kpui::prelude::NodeKey,
+    state: &ModalDialogState,
+    on_confirm: BoundAction,
+    on_cancel: BoundAction,
+) {
     writer.container(footer, context.styles.shell.frame.fit_row, |writer| {
         let cancel_owned;
         let cancel = if state.cancel_label.is_empty() {
@@ -170,6 +184,4 @@ pub(crate) fn emit_modal_dialog(
             on_confirm,
         );
     });
-    writer.end();
-    writer.end();
 }

@@ -328,6 +328,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let route = context.routes.w10.gutter_popup_op;
 
     writer.begin_container(GUTTER_MENU_SCRIM_KEY, context.styles.shell.controls.popup_scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(route.bind(GutterMenuAction::Dismiss.raw()));
     writer.begin_container(GUTTER_MENU_CARD_KEY, context.styles.shell.controls.menu);
     writer.a11y(SemanticRole::Menu, popup.a11y_name());

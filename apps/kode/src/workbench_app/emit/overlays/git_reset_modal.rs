@@ -51,6 +51,7 @@ pub(crate) fn emit_reset_branch_modal(
     let controls = &context.styles.shell.controls;
     let sel = |raw| context.routes.git_log_select_branch.bind(raw);
     writer.begin_container(node, controls.scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(sel(GitLogController::ref_cancel_reset_modal_payload()));
 
     let dialog = node.child(1);
@@ -212,6 +213,7 @@ pub(crate) fn emit_reword_prompt_modal(
     let styles = &context.styles.shell.git_diff;
     let sel = |raw| context.routes.git_log_select_branch.bind(raw);
     writer.begin_container(node, controls.scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(sel(GitLogController::ref_cancel_reword_prompt_payload()));
 
     let dialog = node.child(1);

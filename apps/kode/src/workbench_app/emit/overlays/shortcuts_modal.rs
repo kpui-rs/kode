@@ -203,6 +203,7 @@ pub(crate) fn emit_shortcuts_modal(
     let scrim = key("kode/shortcuts_modal/scrim");
     let card = key("kode/shortcuts_modal/card");
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    super::mark_scrim_a11y(writer);
     let _ = kpui::kit::Anchored::apply_box(writer, 0.0, 0.0, context.viewport.width.0.max(1.0), context.viewport.height.0.max(1.0));
     writer.on_click(dismiss);
     writer.begin_container(card, styles.card);

@@ -26,6 +26,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let controls = &context.styles.shell.controls;
     let sel = |raw| context.routes.git_log_select_branch.bind(raw);
     writer.begin_container(node, controls.scrim);
+    crate::workbench_app::emit::overlays::mark_scrim_a11y(writer);
     writer.on_click(sel(GitLogController::ref_stash_cancel_payload()));
 
     let dialog = node.child(1);

@@ -31,6 +31,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         .min(ordered.len().saturating_sub(1));
 
     writer.begin_container(MRU_SCRIM_KEY, context.styles.shell.controls.scrim);
+    super::mark_scrim_a11y(writer);
     let _ = kpui::kit::Anchored::apply_box(writer, 0.0, 0.0, context.viewport.width.0.max(1.0), context.viewport.height.0.max(1.0));
     writer.on_click(command_action(context, Command::CloseOverlays));
     writer.begin_container(MRU_CARD_KEY, context.styles.shell.editor.mru_card);

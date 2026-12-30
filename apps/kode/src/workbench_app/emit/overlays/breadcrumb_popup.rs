@@ -78,6 +78,7 @@ pub(crate) fn emit_with_state(
     let card = key("kode/overlay/breadcrumb_popup/card");
 
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(sb.bind(StatusbarMsg::BreadcrumbClose.encode()));
     writer.begin_container(card, styles.picker_card);
     writer.on_click(sb.bind(StatusbarMsg::Noop.encode()));
