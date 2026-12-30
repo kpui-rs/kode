@@ -335,6 +335,17 @@ pub(crate) fn format_detached_head(oid: &str) -> String {
     )
 }
 
+/// Formats compact `↑A` / `↓B` tracking counts, omitting zero values entirely.
+#[must_use]
+pub(super) fn format_ahead_behind(ahead: u64, behind: u64) -> Option<String> {
+    match (ahead, behind) {
+        (0, 0) => None,
+        (a, 0) => Some(format!("↑{a}")),
+        (0, b) => Some(format!("↓{b}")),
+        (a, b) => Some(format!("↑{a} ↓{b}")),
+    }
+}
+
 /// Truncates a long branch name cleanly at Unicode character boundaries.
 pub(crate) fn truncate_branch_name(name: &str, max_chars: usize) -> String {
     if name.chars().count() <= max_chars {
@@ -344,4 +355,17 @@ pub(crate) fn truncate_branch_name(name: &str, max_chars: usize) -> String {
     let mut out: String = name.chars().take(keep).collect();
     out.push('…');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_ahead_behind;
+
+    #[test]
+    fn branch_popup_ahead_behind_omits_zeros_and_formats_compactly() {
+        assert_eq!(format_ahead_behind(0, 0), None);
+        assert_eq!(format_ahead_behind(4, 0), Some("↑4".to_owned()));
+        assert_eq!(format_ahead_behind(0, 1), Some("↓1".to_owned()));
+        assert_eq!(format_ahead_behind(4, 1), Some("↑4 ↓1".to_owned()));
+    }
 }

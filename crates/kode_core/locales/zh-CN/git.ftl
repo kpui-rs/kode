@@ -662,3 +662,11 @@ git-w23-reflog-checkout = 检出
 git-w23-reflog-new-branch = 新建分支
 git-w23-reflog-checkout-bg = 正在检出 { $target }…
 git-w23-reflog-checkout-done = 已检出 { $target }
+
+# Wave 23 Ref Grammar
+git-w23-ref-overflow-a11y = 全部引用（{ $count }）：{ $refs }
+git-w23-ref-head-a11y = 当前 HEAD：{ $name }
+git-w23-ref-local-a11y = 本地分支：{ $name }
+git-w23-ref-remote-a11y = 远程分支：{ $name }
+git-w23-ref-tag-a11y = 标签：{ $name }
+git-w23-ref-stash-a11y = 贮藏：{ $name }

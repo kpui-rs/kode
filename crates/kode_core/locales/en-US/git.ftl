@@ -695,3 +695,11 @@ git-w23-reflog-checkout = Checkout
 git-w23-reflog-new-branch = New Branch
 git-w23-reflog-checkout-bg = Checking out { $target }…
 git-w23-reflog-checkout-done = Checked out { $target }
+
+# Wave 23 Ref Grammar
+git-w23-ref-overflow-a11y = All refs ({ $count }): { $refs }
+git-w23-ref-head-a11y = Current HEAD: { $name }
+git-w23-ref-local-a11y = Local branch: { $name }
+git-w23-ref-remote-a11y = Remote branch: { $name }
+git-w23-ref-tag-a11y = Tag: { $name }
+git-w23-ref-stash-a11y = Stash: { $name }

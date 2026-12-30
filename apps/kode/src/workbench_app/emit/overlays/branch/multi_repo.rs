@@ -16,7 +16,35 @@ use super::apply_row_height;
 use super::super::branch_actions::{BRANCH_LIST_WIDTH_PX, BRANCH_POPUP_ROW_HEIGHT_PX};
 use super::widgets::{
     apply_fixed_size, emit_amber_tag_icon, emit_fixed_spacer, emit_repo_color_square,
+    format_ahead_behind,
 };
+
+/// Resolves `(ahead, behind)` counts for `branch_name` inside the active repository.
+fn active_repo_ahead_behind(
+    context: &RenderContext<'_>,
+    repo: &GitRepoUiEntry,
+    branch_name: &str,
+) -> Option<String> {
+    if !repo.is_active {
+        return None;
+    }
+    if let Some(entry) = context
+        .view
+        .branches
+        .local()
+        .iter()
+        .find(|b| b.name() == branch_name)
+    {
+        return format_ahead_behind(entry.ahead(), entry.behind());
+    }
+    context
+        .view
+        .git_log
+        .refs
+        .iter()
+        .find(|r| r.kind == kode_git::GitRefKind::Local && r.name == branch_name)
+        .and_then(|r| format_ahead_behind(u64::from(r.ahead), u64::from(r.behind)))
+}
 
 /// Maximum repository rows emitted concurrently inside the multi-repo popup section.
 const MAX_VISIBLE_REPO_ROWS: usize = 10;
@@ -101,6 +129,10 @@ fn emit_repo_row(
         repo.branch.clone()
     };
     writer.text_styled(main_target.child(4), context.styles.text.dim, &branch_text);
+    if let Some(sync) = active_repo_ahead_behind(context, repo, &repo.branch) {
+        emit_fixed_spacer(writer, context, main_target.child(8), 4.0);
+        writer.text_styled(main_target.child(9), context.styles.text.muted, &sync);
+    }
     writer.end();
 
     let toggle = row.child(5);
@@ -176,6 +208,10 @@ fn emit_repo_branch_children(
             },
             branch,
         );
+        if let Some(sync) = active_repo_ahead_behind(context, repo, branch) {
+            spacer(writer, context, child.child(4));
+            writer.text_styled(child.child(5), context.styles.text.muted, &sync);
+        }
         writer.end();
     }
 }

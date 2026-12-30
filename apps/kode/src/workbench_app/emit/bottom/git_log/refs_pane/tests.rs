@@ -381,3 +381,41 @@ fn grouped_tags_display_exact_owning_repo_not_first_repo() {
     assert_eq!(fallback_labels, vec!["v0.1 (repo-beta)"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ahead_behind_formatter_omits_zeros_and_formats_all_states() {
+    use super::rows::format_ahead_behind;
+    assert_eq!(format_ahead_behind(0, 0), None);
+    assert_eq!(format_ahead_behind(3, 0), Some("↑3".to_owned()));
+    assert_eq!(format_ahead_behind(0, 4), Some("↓4".to_owned()));
+    assert_eq!(format_ahead_behind(2, 5), Some("↑2 ↓5".to_owned()));
+}
+
+#[test]
+fn stash_marker_entries_are_excluded_from_tag_section_in_branch_tree() {
+    let mut refs = fixture_refs();
+    refs.push(entry(GitRefKind::Tag, "stash@{0}", "refs/stash@{0}", false));
+    let expanded = BTreeSet::new();
+    let owners = HashMap::new();
+    let rows = collect_ref_rows(CollectRefRowsArgs {
+        refs: &refs,
+        repos: &[],
+        active_repo_name: None,
+        commits: &[],
+        commit_repo_names: &owners,
+        query: "",
+        collapsed_mask: 0,
+        group_by_repo: true,
+        origin_collapsed: false,
+        expanded_repos: &expanded,
+        selected_repo_section: None,
+    });
+    assert!(!rows.iter().any(|r| matches!(
+        r,
+        RefRow::Entry { entry, .. } if entry.name.starts_with("stash@{")
+    )));
+    assert!(rows.iter().any(|r| matches!(
+        r,
+        RefRow::Entry { entry, .. } if entry.name == "v0.1.0"
+    )));
+}

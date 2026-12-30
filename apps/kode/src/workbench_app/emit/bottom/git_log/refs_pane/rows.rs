@@ -403,7 +403,7 @@ fn push_tag_section<'a>(
     let tags: Vec<(usize, &'a GitRefEntry)> = refs
         .iter()
         .enumerate()
-        .filter(|(_, e)| e.kind == GitRefKind::Tag && ref_matches(e, needle))
+        .filter(|(_, e)| e.kind == GitRefKind::Tag && !is_stash_ref_entry(e) && ref_matches(e, needle))
         .collect();
     if tags.is_empty() {
         return;
@@ -466,6 +466,23 @@ fn resolve_tag_repo_label(entry: &GitRefEntry, tag_ctx: TagOwnerCtx<'_>) -> Opti
         return Some(owners.join(", "));
     }
     tag_ctx.active_repo_name.map(str::to_owned)
+}
+
+fn is_stash_ref_entry(entry: &GitRefEntry) -> bool {
+    entry.full_ref == "refs/stash"
+        || entry.full_ref.starts_with("refs/stash@{")
+        || entry.full_ref.starts_with("refs/stash/")
+}
+
+/// Formats compact `↑A` / `↓B` tracking counts for branch tree rows, omitting zeros.
+#[must_use]
+pub(super) fn format_ahead_behind(ahead: u32, behind: u32) -> Option<String> {
+    match (ahead, behind) {
+        (0, 0) => None,
+        (a, 0) => Some(format!("↑{a}")),
+        (0, b) => Some(format!("↓{b}")),
+        (a, b) => Some(format!("↑{a} ↓{b}")),
+    }
 }
 
 fn is_symbolic_remote_head(entry: &GitRefEntry) -> bool {

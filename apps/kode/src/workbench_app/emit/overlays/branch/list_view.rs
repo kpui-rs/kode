@@ -22,7 +22,7 @@ use super::super::branch_actions::{
 use super::actions_view::emit_separator;
 use super::widgets::{
     apply_fixed_size, branch_name_max_chars, emit_amber_tag_icon, emit_fixed_spacer,
-    format_detached_head, truncate_branch_name, BranchRowBudget,
+    format_ahead_behind, format_detached_head, truncate_branch_name, BranchRowBudget,
 };
 use super::{BRANCH_SCROLLBAR_GUTTER_PX, ScrollbarGutter, apply_list_bounds, apply_row_height};
 use crate::workbench_app::chrome::tokens::spacing;
@@ -420,8 +420,7 @@ fn emit_branch_row(
         writer.on_secondary_click(context.routes.extra_w9.branch_toggle_menu.bind(ref_id));
     }
     writer.a11y(SemanticRole::ListItem, branch.name());
-    let has_sync = branch.ahead() > 0 || branch.behind() > 0;
-    let sync_label = has_sync.then(|| format!("↑{} ↓{}", branch.ahead(), branch.behind()));
+    let sync_label = format_ahead_behind(branch.ahead(), branch.behind());
     let has_worktree = branch.occupied_by_other_worktree();
     let max_name_chars = branch_name_max_chars(BranchRowBudget {
         upstream: branch.upstream(),
