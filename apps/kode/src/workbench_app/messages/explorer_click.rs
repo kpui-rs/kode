@@ -88,17 +88,6 @@ pub(crate) enum ExplorerClickMode {
     Range,
 }
 
-/// Selects a row; single-click toggles folders and opens files while keeping tree focus.
-///
-/// Delegates to `select_row_with_mode` using plain single-click semantics.
-pub(super) fn select_row(
-    state: &mut WorkbenchState,
-    id: u64,
-    directory: bool,
-) -> Result<(), String> {
-    select_row_with_mode(state, id, ExplorerClickMode::Single { directory })
-}
-
 /// Assigns keyboard focus to the Project Explorer tree, including updating any saved overlay origin.
 fn focus_explorer_tree(state: &mut WorkbenchState) {
     state.shell.active_input = ActiveInput::Editor;

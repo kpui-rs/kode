@@ -357,17 +357,9 @@ fn active_label(active: &ActiveTooltip, context: &RenderContext<'_>) -> String {
             .explorer_rows
             .iter()
             .find(|row| row.key.get().get() == raw_key)
-            .map(|row| {
-                let segments: Vec<&str> = row
-                    .label
-                    .split('/')
-                    .filter(|segment| !segment.is_empty())
-                    .collect();
-                if segments.is_empty() {
-                    row.label.clone()
-                } else {
-                    segments.join(" / ")
-                }
+            .and_then(|row| {
+                let dock_w = crate::workbench_app::emit::project::explorer::left_dock_width_px(context);
+                crate::workbench_app::emit::project::explorer::explorer_row_tooltip_for_width(dock_w, row)
             })
             .unwrap_or_default(),
         _ => crate::workbench_app::i18n::tr(active.label_key),

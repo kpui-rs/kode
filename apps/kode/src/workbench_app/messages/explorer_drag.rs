@@ -198,21 +198,21 @@ pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Resu
 }
 
 /// Dispatches row click (`Single`/`Ctrl`/`Shift`) and mid-drag copy-mode toggle tags.
-fn dispatch_click_or_mode(
-    state: &mut WorkbenchState,
-    tag: u64,
-    path_id: u64,
-) -> Result<Option<()>, String> {
-    use super::explorer_click::{ExplorerClickMode, select_row, select_row_with_mode};
+fn dispatch_click_or_mode(state: &mut WorkbenchState, tag: u64, path_id: u64) -> Result<Option<()>, String> {
+    use super::explorer_click::{ExplorerClickMode, select_row_with_mode};
     match tag {
-        14 | 15 => select_row(state, path_id, tag == 14).map(Some),
+        14 | 15 => {
+            let m = state.shell.held_mods;
+            let mode = match (m & 2 != 0, m & 1 != 0) {
+                (true, false) => ExplorerClickMode::Toggle,
+                (false, true) => ExplorerClickMode::Range,
+                _ => ExplorerClickMode::Single { directory: tag == 14 },
+            };
+            select_row_with_mode(state, path_id, mode).map(Some)
+        }
         16 => {
             crate::workbench_app::emit::project::explorer::set_drag_copy_mirror(path_id != 0);
-            super::reduce::with_controller(state, |c| {
-                c.explorer_ops_mut().drag_mut().set_copy_mode(path_id != 0);
-                Ok(())
-            })
-            .map(Some)
+            super::reduce::with_controller(state, |c| { c.explorer_ops_mut().drag_mut().set_copy_mode(path_id != 0); Ok(()) }).map(Some)
         }
         17 => select_row_with_mode(state, path_id, ExplorerClickMode::Toggle).map(Some),
         18 => select_row_with_mode(state, path_id, ExplorerClickMode::Range).map(Some),

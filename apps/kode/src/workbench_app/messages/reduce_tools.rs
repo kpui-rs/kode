@@ -304,9 +304,9 @@ pub(super) fn open_location(state: &WorkbenchState, id: u64) -> Result<(), Strin
             controller.git_log_mut().close_diff();
             controller.sync_diff_active();
         }
-        controller
-            .open_file_at(&target.path, target.line, target.col)
-            .map(|_| ())
+        controller.open_file_at(&target.path, target.line, target.col)?;
+        controller.select_search_hit_span_if_present(&target.path, target.line, target.col);
+        Ok(())
     })
 }
 
