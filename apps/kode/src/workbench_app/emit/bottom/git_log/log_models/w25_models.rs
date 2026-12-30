@@ -6,9 +6,10 @@
 
 use std::path::PathBuf;
 
+use kode_core::i18n::ArgValue;
 use kode_git::CommitHandle;
 
-use crate::workbench_app::i18n::tr;
+use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Reset strategy offered inside the unified `Reset Current Branch to Here…` modal.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -175,6 +176,17 @@ impl CommitMenuAction {
             Self::GoToChild => tr("git-w25-menu-go-child"),
             Self::GoToParent => tr("git-w25-menu-go-parent"),
         }
+    }
+
+    /// Returns the localized menu item label parameterized with the target commit's short OID.
+    pub(crate) fn label_for(self, short_oid: &str) -> String {
+        if matches!(self, Self::CheckoutRevision) && !short_oid.is_empty() {
+            return tr_args(
+                "git-w25-menu-checkout-revision-short",
+                &[("short", ArgValue::Str(short_oid))],
+            );
+        }
+        self.label()
     }
 
     /// Returns the right-aligned keyboard shortcut hint shown on the menu item row.

@@ -124,9 +124,10 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 }
 
 impl GitLogController {
-    /// Records one structured Git command execution with elapsed duration into the shared console.
-    pub(crate) fn record_git_console(
+    /// Records one structured Git command execution attributed to `repo_root` when supplied.
+    pub(crate) fn record_git_console_in_repo(
         &mut self,
+        repo_root: Option<&std::path::Path>,
         command_summary: &str,
         started: Instant,
         exit_code: Option<i32>,
@@ -139,7 +140,21 @@ impl GitLogController {
         let snippet = first_non_empty_line(output)
             .map(|line| truncate_chars(&collapse_whitespace(line), MAX_OUTPUT_SNIPPET_CHARS))
             .unwrap_or_default();
-        self.record_console(&summary, started, exit_code, &snippet);
+        let repo_name = repo_root
+            .and_then(std::path::Path::file_name)
+            .and_then(std::ffi::OsStr::to_str);
+        self.record_console_in_repo(repo_name, &summary, started, exit_code, &snippet);
+    }
+
+    /// Records one structured Git command execution with elapsed duration into the shared console.
+    pub(crate) fn record_git_console(
+        &mut self,
+        command_summary: &str,
+        started: Instant,
+        exit_code: Option<i32>,
+        output: &str,
+    ) {
+        self.record_git_console_in_repo(None, command_summary, started, exit_code, output);
     }
 
     /// Records a completed Git mutation callback that did not retain its start `Instant`.

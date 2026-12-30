@@ -481,11 +481,13 @@ fn reduce_git_log_branch_payload(
                 .execute_branch_menu_action(BranchMenuAction::NewBranchFromHere)?;
             Ok(())
         })?;
-        if let Some((target_oid, short_oid)) = requested {
+        if let Some((target_oid, short_oid, repo_root)) = requested {
             super::menu_bar::dismiss_competing_popups(state);
             state.shell.open_popup = Some(crate::workbench_app::shell_state::PopupKind::Branch);
             state.shell.new_branch_name.clear(); state.shell.new_branch_open = true; state.shell.new_branch_error = None;
-            state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::NewBranch; state.shell.w6.pending_branch_base = Some((target_oid, short_oid));
+            state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::NewBranch;
+            state.shell.w6.pending_branch_base = Some((target_oid, short_oid));
+            state.shell.w6.pending_branch_base_repo = (!repo_root.as_os_str().is_empty()).then_some(repo_root);
         }
         return Ok(());
     }

@@ -55,6 +55,7 @@ pub(super) struct MenuOpPayload {
     pub(super) cmd_summary: String,
     pub(super) success_notice: String,
     pub(super) can_enter_conflict: bool,
+    pub(super) reloads_worktree: bool,
     pub(super) backup_ref: Option<String>,
     pub(super) started: Instant,
     pub(super) result: Result<GitOpResult, String>,
@@ -147,11 +148,19 @@ impl GitLogController {
         self.async_git.branch.fence();
         self.async_git.active_jobs = 0;
         self.async_git.pending_notices.clear();
+        self.async_git.pending_toasts.clear();
     }
 
     /// Drains pending user-facing notices produced by completed background Git operations.
     pub(crate) fn take_async_notices(&mut self) -> Vec<String> {
         self.async_git.pending_notices.drain(..).collect()
+    }
+
+    /// Drains severity-tagged toasts produced by completed background Git operations.
+    pub(crate) fn take_async_toasts(
+        &mut self,
+    ) -> Vec<(crate::workbench_app::services::notifications::ToastSeverity, String)> {
+        self.async_git.pending_toasts.drain(..).collect()
     }
 
     /// Consumes the flag signaling open clean buffers should reload after a worktree mutation.
@@ -324,17 +333,13 @@ impl GitLogController {
         backup_ref: Option<String>,
     ) -> Result<(), String> {
         let target_root = repo_root.clone();
+        let reloads_worktree = args.first().is_some_and(|cmd| {
+            matches!(cmd.as_str(), "switch" | "checkout" | "reset" | "cherry-pick" | "revert" | "merge" | "rebase" | "am")
+        });
         let cmd_summary = super::console_log::format_git_command_summary(&args);
         self.dispatch_git_job_in_repo(repo_root, args, false, move |started, result| {
             AsyncGitEvent::MenuOp(Box::new(MenuOpPayload {
-                repo_root: target_root,
-                label,
-                cmd_summary,
-                success_notice,
-                can_enter_conflict,
-                backup_ref,
-                started,
-                result,
+                repo_root: target_root, label, cmd_summary, success_notice, can_enter_conflict, reloads_worktree, backup_ref, started, result,
             }))
         })
     }

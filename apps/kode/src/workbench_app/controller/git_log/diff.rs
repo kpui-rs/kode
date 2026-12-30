@@ -174,7 +174,7 @@ impl GitLogController {
                 let is_conflict = matches!(doc.mode().side_badges(), ("CONFLICT", _) | (_, "CONFLICT"));
                 let doc_path = doc.path().to_owned();
                 self.async_git.diff_open_in_flight = None;
-                self.e4.standalone_diff_sides = None; self.diff_doc = Some(doc);
+                self.e4.standalone_diff_sides = None; self.diff_doc = Some(doc); self.e4.diff_owner_repo = Some(repo.worktree_dir().to_path_buf());
                 self.e4.dd14.line_selection.clear();
                 self.request_diff_extras_async(&doc_path, is_conflict);
                 if is_conflict { self.sync_active_merge_session(); }
@@ -202,7 +202,7 @@ impl GitLogController {
     pub(crate) fn close_diff(&mut self) {
         self.diff_snapshot_seq = self.diff_snapshot_seq.saturating_add(1);
         self.async_git.diff_open_in_flight = None;
-        self.diff_doc = None; self.e4.standalone_diff_sides = None; self.e4.dd14.line_selection.clear();
+        self.diff_doc = None; self.e4.standalone_diff_sides = None; self.e4.diff_owner_repo = None; self.e4.dd14.line_selection.clear();
         self.diff_active_hunk = 0;
         self.diff_active_hunk_id = None;
         self.diff_scroll_row = 0;
@@ -311,7 +311,7 @@ impl GitLogController {
             .as_ref()
             .map_or(DiffCompareMode::IndexVsWorktree, |d| d.mode().clone());
         let (path, old_path) = self.diff_file_list[next].clone();
-        self.open_diff_path_with_old_path(&path, old_path.as_deref(), mode)
+        self.open_step_diff_file(&path, old_path.as_deref(), mode)
     }
 
     /// Enforces `DiffCompareMode` stage safety before staging any hunk.

@@ -95,12 +95,13 @@ pub(super) fn handle_git_log_panel_key(
 
 /// Opens the focused `New Branch` form pre-targeted at the currently selected commit.
 fn open_new_branch_for_selected_commit(state: &mut WorkbenchState) -> bool {
-    let selected = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| c.git_log().selected_commit_oid());
-    let Some(target_oid) = selected else {
+    let selected = state.controller.try_borrow().ok().and_then(|c| {
+        let log = c.git_log();
+        let oid = log.selected_commit_oid()?;
+        let repo = log.selected_handle_for_ui().map(|h| log.commit_repo_root_for(h));
+        Some((oid, repo))
+    });
+    let Some((target_oid, target_repo)) = selected else {
         return false;
     };
     let short_oid: String = target_oid.chars().take(7).collect();
@@ -110,6 +111,7 @@ fn open_new_branch_for_selected_commit(state: &mut WorkbenchState) -> bool {
     state.shell.new_branch_error = None;
     state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::NewBranch;
     state.shell.w6.pending_branch_base = Some((target_oid, short_oid.clone()));
+    state.shell.w6.pending_branch_base_repo = target_repo.filter(|p| !p.as_os_str().is_empty());
     state.shell.notice = Some(tr_args(
         "git-create-branch-from",
         &[("short", ArgValue::Str(&short_oid))],

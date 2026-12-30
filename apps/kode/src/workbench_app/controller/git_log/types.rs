@@ -214,4 +214,57 @@ impl super::GitLogController {
             || self.w9.stash_modal.is_some()
             || self.e4.overflow_ref_popover.is_some()
     }
+
+    /// Returns a compact hash over all Git Log overlay state so `REGION_OVERLAY` invalidates on change.
+    pub(crate) fn overlay_impact_hash(&self) -> u64 {
+        fn mix(h: u64, v: u64) -> u64 {
+            h.rotate_left(7) ^ v.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        }
+        fn mix_bytes(mut h: u64, bytes: &[u8]) -> u64 {
+            for &b in bytes {
+                h = h.wrapping_mul(1_099_511_628_211) ^ u64::from(b);
+            }
+            h
+        }
+        let mut h = mix(0, self.w9.active_dropdown.raw());
+        h = mix_bytes(h, self.filter_popover_query().as_bytes());
+        h = mix(h, u64::from(self.w9.commit_menu.is_some()));
+        if let Some(m) = self.w9.commit_menu.as_ref() {
+            h = mix(mix(h, m.handle.raw()), m.repo_gen);
+            h = mix_bytes(h, m.oid.as_bytes());
+        }
+        h = mix(h, u64::from(self.w9.reset_modal.is_some()));
+        if let Some(m) = self.w9.reset_modal.as_ref() {
+            h = mix(mix(h, m.mode.raw()), m.repo_gen);
+            h = mix_bytes(h, m.target_oid.as_bytes());
+        }
+        h = mix(h, u64::from(self.w9.destructive_guard.is_some()));
+        if let Some(g) = self.w9.destructive_guard.as_ref() {
+            h = mix_bytes(mix(h, g.repo_gen), g.target_oid.as_bytes());
+        }
+        h = mix(h, u64::from(self.w9.branch_menu.is_some()));
+        if let Some(bm) = self.w9.branch_menu.as_ref() {
+            h = mix_bytes(mix(h, bm.ref_index as u64), bm.name.as_bytes());
+        }
+        h = mix(h, u64::from(self.w9.branch_delete_confirm.is_some()));
+        if let Some(dc) = self.w9.branch_delete_confirm.as_ref() {
+            h = mix_bytes(h, dc.name.as_bytes());
+        }
+        h = mix(h, u64::from(self.w9.tag_prompt.is_some()));
+        if let Some(tp) = self.w9.tag_prompt.as_ref() {
+            h = mix_bytes(h, tp.input.as_bytes());
+            if let Some(err) = tp.error.as_deref() {
+                h = mix_bytes(h, err.as_bytes());
+            }
+        }
+        h = mix(h, u64::from(self.w9.reword_prompt.is_some()));
+        if let Some(rp) = self.w9.reword_prompt.as_ref() {
+            h = mix_bytes(h, rp.input.as_bytes());
+            if let Some(err) = rp.error.as_deref() {
+                h = mix_bytes(h, err.as_bytes());
+            }
+        }
+        h = mix(h, u64::from(self.w9.stash_modal.is_some()));
+        mix(h, u64::from(self.e4.overflow_ref_popover.is_some()))
+    }
 }

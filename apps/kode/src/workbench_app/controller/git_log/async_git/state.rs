@@ -13,6 +13,7 @@ use super::load_more::LoadMoreFence;
 use super::{AsyncGitEvent, CachedHeadMeta, DiffExtrasKey};
 use crate::fixture::host::AsyncWakeHandle;
 use crate::workbench_app::git::exec_worker::DiffExtraPayloads;
+use crate::workbench_app::services::notifications::ToastSeverity;
 
 use kode_git::GitLogFilter;
 
@@ -25,6 +26,7 @@ pub(crate) struct AsyncGitState {
     pub(crate) fetch_in_flight: bool,
     pub(crate) active_jobs: usize,
     pub(crate) pending_notices: VecDeque<String>,
+    pub(crate) pending_toasts: VecDeque<(ToastSeverity, String)>,
     pub(crate) head_meta: CachedHeadMeta,
     pub(crate) head_msg_in_flight: bool,
     pub(crate) merged_refs: BTreeSet<String>,
@@ -57,6 +59,7 @@ impl Default for AsyncGitState {
             fetch_in_flight: false,
             active_jobs: 0,
             pending_notices: VecDeque::new(),
+            pending_toasts: VecDeque::new(),
             head_meta: CachedHeadMeta::default(),
             head_msg_in_flight: false,
             merged_refs: BTreeSet::new(),

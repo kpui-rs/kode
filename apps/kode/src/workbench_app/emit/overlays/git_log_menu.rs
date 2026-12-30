@@ -74,6 +74,7 @@ fn emit_menu_groups(
                 context,
                 parent.child(1 + item_idx as u64),
                 action,
+                &menu_state.short_oid,
                 enabled,
                 routes,
             );
@@ -86,10 +87,11 @@ fn emit_menu_row(
     context: &RenderContext<'_>,
     row: NodeKey,
     action: CommitMenuAction,
+    short_oid: &str,
     enabled: bool,
     routes: GitLogW9Routes,
 ) {
-    let label = action.label();
+    let label = action.label_for(short_oid);
     let shortcut = action.shortcut();
     let icon_style = if enabled {
         context.styles.text.muted
@@ -187,5 +189,192 @@ mod tests {
         assert!(state.is_action_enabled(CommitMenuAction::GoToChild));
         assert!(state.is_action_enabled(CommitMenuAction::ResetBranch));
         assert!(state.is_action_enabled(CommitMenuAction::CreatePatch));
+    }
+
+    struct MenuProbe {
+        inner: crate::workbench_app::WorkbenchApp,
+        styles: Option<crate::workbench_app::chrome::ThemeStyleSets>,
+    }
+
+    impl kpui::prelude::Application for MenuProbe {
+        type State = kpui::prelude::ValueState<crate::workbench_app::messages::WorkbenchState>;
+        type Message = crate::workbench_app::messages::WorkbenchMsg;
+        type Routes = crate::workbench_app::messages::WorkbenchRoutes;
+
+        fn initial_state(&self) -> Self::State {
+            <crate::workbench_app::WorkbenchApp as kpui::prelude::Application>::initial_state(&self.inner)
+        }
+        fn register(
+            &mut self,
+            setup: &mut kpui::prelude::AppSetup<'_, Self::State, Self::Message>,
+        ) -> Result<Self::Routes, kpui::kernel::RegisterError> {
+            self.styles = Some(crate::workbench_app::chrome::register_styles(
+                setup,
+                Px(crate::workbench_app::chrome::tokens::CODE_FONT),
+            )?);
+            <crate::workbench_app::WorkbenchApp as kpui::prelude::Application>::register(&mut self.inner, setup)
+        }
+        fn emit(
+            &self,
+            state: &Self::State,
+            routes: &Self::Routes,
+            _scope: kpui::types::ScopeId,
+            writer: &mut SlotWriter,
+        ) {
+            let Some(style_sets) = self.styles.as_ref() else {
+                return;
+            };
+            let styles =
+                style_sets.get_preset_with_ui_font(crate::theme::KodeThemeId::KodeDark, 13);
+            let tier =
+                style_sets.editor_font_tier_preset(crate::theme::KodeThemeId::KodeDark, 14);
+            let view = crate::workbench_app::model::WorkbenchView::empty_adapter();
+            let mut shell = state.0.shell.clone();
+            shell.w6.last_pointer_pos = Some(Point::new(Px(1270.0), Px(810.0)));
+            let ctx = build_probe_context(&styles, tier, routes, &view, &shell, state.0.paths.as_ref());
+            let menu_state = sample_menu_state();
+            emit_commit_context_menu(
+                writer,
+                &ctx,
+                NodeKey::from_str("kode/git_log/commit_menu_overlay"),
+                &menu_state,
+                routes.git_log_w9,
+            );
+        }
+        fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
+            <crate::workbench_app::WorkbenchApp as kpui::prelude::Application>::reducer()
+        }
+    }
+
+    fn build_probe_context<'a>(
+        styles: &'a crate::workbench_app::chrome::ChromeStyles,
+        editor_font_tier: &'a crate::workbench_app::chrome::EditorFontTier,
+        routes: &'a crate::workbench_app::messages::WorkbenchRoutes,
+        view: &'a crate::workbench_app::model::WorkbenchView,
+        shell: &'a crate::workbench_app::shell_state::ShellState,
+        paths: &'a std::cell::RefCell<crate::workbench_app::shell_state::PathInterner>,
+    ) -> RenderContext<'a> {
+        RenderContext {
+            styles,
+            editor_font_tier,
+            routes,
+            view,
+            shell,
+            paths,
+            viewport: Size::new(Px(1280.0), Px(820.0)),
+            drawer: crate::workbench_app::shell_state::DrawerMode::Split,
+            diff_toolbar: false,
+            left_visible: true,
+            right_visible: false,
+            has_commit_changes: false,
+            notice: None,
+            tab_spaces: 4,
+            editor_selection: None,
+            editor_bracket_pair: None,
+            editor_find_matches: &[],
+            editor_active_find: None,
+            terminal_selection: None,
+            recent_workspaces: &[],
+            workspace_root: "",
+            split_secondary: None,
+            lsp_bridge: None,
+            w10: None,
+            ime_composition: None,
+            diagnostics_fanout: None,
+            lsp_manager_snapshot: None,
+            formatter_snapshot: None,
+            plugin_snapshot: None,
+            missing_on_disk_views: &[],
+        }
+    }
+
+    fn sample_menu_state() -> CommitContextMenuState {
+        CommitContextMenuState {
+            handle: kode_git::CommitHandle::new(7),
+            oid: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+            short_oid: "0123456".to_owned(),
+            subject: "feat: commit row menu".to_owned(),
+            repo_gen: 1,
+            is_head: false,
+            has_parent: true,
+            has_child: true,
+            can_undo: false,
+            can_edit_message: false,
+            repo_name: "repo_b".to_owned(),
+            repo_root: std::path::PathBuf::from("repo_b"),
+        }
+    }
+
+    #[test]
+    fn commit_menu_emits_six_core_items_clamps_viewport_and_marks_scrim_region() {
+        use kpui::prelude::{AppRuntime, HeadlessHost};
+
+        let dir = std::env::temp_dir().join(format!("kode-w46-commit-menu-emit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let controller = std::rc::Rc::new(std::cell::RefCell::new(
+            crate::workbench_app::controller::KodeWorkbench::new(&dir)
+                .unwrap_or_else(|e| panic!("wb: {e}")),
+        ));
+        let inner = crate::workbench_app::WorkbenchApp::new(
+            controller,
+            &kode_core::WorkbenchSettings::new(),
+        );
+        let mut rt = AppRuntime::new(
+            MenuProbe { inner, styles: None },
+            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+        )
+        .unwrap_or_else(|e| panic!("rt: {e}"));
+        let root = rt.create_scope().unwrap_or_else(|e| panic!("scope: {e}"));
+        rt.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::Noop)
+            .unwrap_or_else(|e| panic!("noop: {e}"));
+        rt.rebuild_frame().unwrap_or_else(|e| panic!("frame: {e}"));
+        let kernel = rt.kernel();
+        let slots = kernel.committed_scope_slots(root).unwrap_or(&[]);
+
+        let scrim_key = NodeKey::from_str("kode/git_log/commit_menu_overlay");
+        let scrim_idx = slots
+            .iter()
+            .position(|slot| slot.key == scrim_key)
+            .unwrap_or_else(|| panic!("missing commit menu scrim"));
+        assert_eq!(
+            kernel.committed_a11y(root, scrim_idx as u32).map(|(r, _)| r),
+            Some(SemanticRole::Region),
+            "commit menu scrim must expose SemanticRole::Region, never Button"
+        );
+
+        let a11y_items: Vec<String> = (0..slots.len())
+            .filter_map(|idx| {
+                let (role, name) = kernel.committed_a11y(root, idx as u32)?;
+                (role == SemanticRole::MenuItem).then(|| name.to_owned())
+            })
+            .collect();
+        for action in [
+            CommitMenuAction::CopyRevision,
+            CommitMenuAction::CheckoutRevision,
+            CommitMenuAction::NewBranch,
+            CommitMenuAction::CherryPick,
+            CommitMenuAction::ResetBranch,
+            CommitMenuAction::CompareWithLocal,
+        ] {
+            let expected = action.label_for("0123456");
+            assert!(
+                a11y_items.iter().any(|name| name.starts_with(&expected)),
+                "missing menu item {expected:?} in {a11y_items:?}"
+            );
+        }
+
+        let clamped = solve_anchor_point(
+            Rect {
+                origin: Point::new(Px(1270.0), Px(810.0)),
+                size: Size::new(Px(1.0), Px(1.0)),
+            },
+            Size::new(Px(COMMIT_MENU_WIDTH_PX), Px(COMMIT_MENU_HEIGHT_PX)),
+            Size::new(Px(1280.0), Px(820.0)),
+            1.0,
+        );
+        assert!(clamped.x.0 >= 0.0 && clamped.x.0 + COMMIT_MENU_WIDTH_PX <= 1280.0);
+        assert!(clamped.y.0 >= 0.0 && clamped.y.0 + COMMIT_MENU_HEIGHT_PX <= 820.0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

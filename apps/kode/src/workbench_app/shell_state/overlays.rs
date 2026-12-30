@@ -100,6 +100,7 @@ pub(crate) struct Wave6ShellState {
     pub(crate) explorer_clipboard_cut: bool,
     pub(crate) pending_replace_snapshots: Vec<crate::search_panel::replace::ReplaceSnapshot>,
     pub(crate) pending_branch_base: Option<(String, String)>,
+    pub(crate) pending_branch_base_repo: Option<std::path::PathBuf>,
     pub(crate) branch_scroll_offset: usize,
     pub(crate) branch_popup_scroll: usize,
     pub(crate) project_popup_scroll: usize,
