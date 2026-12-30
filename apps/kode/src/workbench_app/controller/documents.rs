@@ -166,6 +166,7 @@ impl KodeWorkbench {
         self.registry
             .focus_view(view_id)
             .map_err(|error| format!("view activation failed: {error}"))?;
+        let _ = self.follow_active_document_repo();
         self.sync_split_after_view_change();
         self.request_lsp_auto_start();
         self.refresh_active_document()?;

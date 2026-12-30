@@ -245,6 +245,7 @@ impl GitPanel {
         self.repo_op_state = RepoOpState::Normal;
         self.diff = None;
         self.diff_rows = 0;
+        self.last_warning = None;
         self.branch = branch_hint.unwrap_or("").to_owned();
         self.git_gen = self.git_gen.saturating_add(1);
     }

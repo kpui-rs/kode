@@ -44,6 +44,11 @@ impl KodeWorkbench {
         if let Some(ref abs_path) = active_abs {
             self.follow_repo_for_path(abs_path);
         }
+        if self.git_multi.open_rx.is_some() {
+            // Sub-repo handle is opening asynchronously; `poll_opened_repo` schedules the refresh.
+            self.git_refresh_dirty = true;
+            return;
+        }
         let repo_root = self.active_git_repo_root();
         match self.registry.document(document_id) {
             Some(tab)

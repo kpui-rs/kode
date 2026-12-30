@@ -81,6 +81,21 @@ impl KodeWorkbench {
         self.git_multi.log_filter_repo_index = Some(index);
         let dirs = target.dirs.clone();
         let root = dirs.worktree_root.clone();
+        // Read `.git/HEAD` directly (zero subprocesses) so branch changes made externally or
+        // after startup are reflected immediately on the Topbar pill when switching repos.
+        let fresh_branch = kode_git::read_head_branch_fast(&dirs.git_dir);
+        let branch_label = fresh_branch
+            .clone()
+            .or_else(|| self.git_multi.cached_branch_names.get(&root).cloned())
+            .or_else(|| target.branch_hint.clone());
+        if let Some(branch) = fresh_branch {
+            self.git_multi
+                .cached_branch_names
+                .insert(root.clone(), branch.clone());
+            if let Some(entry) = self.git_multi.repos.get_mut(index) {
+                entry.branch_hint = Some(branch);
+            }
+        }
         let service = Arc::new(SharedGitService::new(
             RepoId::new((index as u64).saturating_add(1)),
             dirs,
@@ -91,7 +106,7 @@ impl KodeWorkbench {
             root.clone(),
             None,
             Some(service.clone()),
-            target.branch_hint.as_deref(),
+            branch_label.as_deref(),
         );
         // Prevent the empty post-switch placeholder from clobbering cached multi-repo rows
         // once `open_rx` completes and before the fresh async status snapshot lands.
@@ -145,13 +160,30 @@ impl KodeWorkbench {
         true
     }
 
-    /// Auto-follows the repository owning `path` when switching tabs.
-    pub(crate) fn follow_repo_for_path(&mut self, path: &Path) {
+    /// Auto-follows the repository owning the active editor document on tab activation.
+    ///
+    /// Returns immediately in single-repo workspaces without cloning paths or touching Git state.
+    pub(crate) fn follow_active_document_repo(&mut self) -> bool {
         if self.git_multi.repos.len() <= 1 || self.git.is_committing() {
-            return;
+            return false;
+        }
+        let Some(abs_path) = self
+            .registry
+            .active_document()
+            .and_then(|tab| tab.buffer().metadata().path().map(Path::to_path_buf))
+        else {
+            return false;
+        };
+        self.follow_repo_for_path(&abs_path)
+    }
+
+    /// Auto-follows the repository owning `path` when switching or opening tabs.
+    pub(crate) fn follow_repo_for_path(&mut self, path: &Path) -> bool {
+        if self.git_multi.repos.len() <= 1 || self.git.is_committing() {
+            return false;
         }
         let Some(owner) = repo_owning_path(&self.git_multi.repos, path) else {
-            return;
+            return false;
         };
         let target_root = owner.dirs.worktree_root.clone();
         if let Some(idx) = self
@@ -161,8 +193,9 @@ impl KodeWorkbench {
             .position(|r| r.dirs.worktree_root == target_root)
             && self.git_multi.active_index != Some(idx)
         {
-            let _ = self.switch_active_git_repo(idx);
+            return self.switch_active_git_repo(idx);
         }
+        false
     }
 
     /// Initializes a new Git repository in `self.root` asynchronously for the empty-state CTA.
