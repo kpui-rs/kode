@@ -140,6 +140,7 @@ impl KodeWorkbench {
             .collect();
         for (doc_id, dirty) in affected_docs {
             self.w8.disk_stamps.remove(&doc_id);
+            self.w8.missing_on_disk.remove(&doc_id);
             self.w8.external_conflicts.remove(&doc_id);
             if !dirty {
                 let views = self.registry.views_for_document(doc_id);

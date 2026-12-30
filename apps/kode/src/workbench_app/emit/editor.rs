@@ -18,6 +18,7 @@ mod highlight_styles;
 mod highlights;
 pub(crate) mod ime_preedit;
 pub(crate) mod inlay_hints;
+pub(crate) mod missing_banner;
 mod overview_markers;
 mod row_chrome;
 pub(crate) mod split;
@@ -91,6 +92,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.a11y(SemanticRole::Pane, &crate::workbench_app::i18n::tr("editor-a11y-pane"));
     {
             tabs::emit_tabbar_v5(writer, context, key("kode/editor/tabbar"));
+            missing_banner::emit_if_active(writer, context);
             match surface {
                 ActiveCenterSurface::Diff => {
                     if let Some(diff_data) = &context.view.diff {

@@ -109,6 +109,7 @@ mod tests {
                 diagnostics_fanout: None,
                 lsp_manager_snapshot: None,
                 formatter_snapshot: None,
+                missing_on_disk_views: &[],
             };
 
             // Emit default drop-in wrappers first to prove they render cleanly.

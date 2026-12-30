@@ -239,6 +239,7 @@ impl KodeWorkbench {
             entry.mark_saved();
         }
         self.w8.disk_stamps.insert(doc_id, result.stamp);
+        self.w8.missing_on_disk.remove(&doc_id);
         self.w8.external_conflicts.remove(&doc_id);
         self.w8.discarded_recovery.remove(&doc_id);
         self.git_refresh_dirty = true;
@@ -286,6 +287,7 @@ impl KodeWorkbench {
             entry.mark_saved();
         }
         self.w8.disk_stamps.insert(doc_id, conflict.disk_stamp);
+        self.w8.missing_on_disk.remove(&doc_id);
         self.w8.external_conflicts.remove(&doc_id);
         if self.registry.active_document_id() == Some(doc_id) {
             self.replace_active_document_analysis()?;
@@ -340,6 +342,7 @@ impl KodeWorkbench {
             entry.mark_saved();
         }
         self.w8.disk_stamps.insert(doc_id, result.stamp);
+        self.w8.missing_on_disk.remove(&doc_id);
         self.w8.external_conflicts.remove(&doc_id);
         self.git_refresh_dirty = true;
         Ok(())

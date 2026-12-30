@@ -155,7 +155,7 @@ impl KodeWorkbench {
                 _ => {}
             }
         }
-        if applied > 0 && self.poll_active_external_reload() {
+        if applied > 0 && self.poll_all_open_external_reloads() {
             applied = applied.saturating_add(1);
         }
         applied

@@ -84,6 +84,7 @@ pub(crate) struct ImpactSnapshot {
     pub(crate) terminal_menu_open: bool,
     pub(crate) find_bar_sig: u64,
     pub(crate) inlay_sig: u64,
+    pub(crate) missing_on_disk_sig: u64,
 }
 
 impl ImpactSnapshot {
@@ -99,18 +100,9 @@ impl ImpactSnapshot {
                 right: shell.right.open,
             },
         );
-        let (versions, diff_toolbar, has_commit_changes, git_popup_open, has_close, terminal_menu) =
+        let (versions, diff_toolbar, has_commit_changes, git_popup_open, has_close, terminal_menu, missing_on_disk_sig) =
             state.controller.try_borrow().map_or_else(
-                |_| {
-                    (
-                        RegionVersions::default(),
-                        false,
-                        false,
-                        false,
-                        false,
-                        false,
-                    )
-                },
+                |_| (RegionVersions::default(), false, false, false, false, false, 0),
                 |c| {
                     let diff = c.is_diff_toolbar_active();
                     let drawer = shell.drawer_mode_with_diff(viewport.height.0, diff);
@@ -121,6 +113,7 @@ impl ImpactSnapshot {
                         c.git_log().has_active_popup(),
                         c.pending_close_report().is_some(),
                         c.terminal_slot().is_menu_open(),
+                        c.missing_on_disk_signature(),
                     )
                 },
             );
@@ -223,6 +216,7 @@ impl ImpactSnapshot {
                         && !(shell.w6.quick_open.open || shell.settings_open),
                 ) << 42),
             inlay_sig,
+            missing_on_disk_sig,
         }
     }
 
@@ -341,6 +335,7 @@ pub(crate) fn diff_impact_snapshots(before: &ImpactSnapshot, after: &ImpactSnaps
         || before.tab_ui_sig != after.tab_ui_sig
         || before.find_bar_sig != after.find_bar_sig
         || before.inlay_sig != after.inlay_sig
+        || before.missing_on_disk_sig != after.missing_on_disk_sig
     {
         mask = mask.union(RegionMask::EDITOR);
     }

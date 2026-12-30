@@ -10,10 +10,11 @@ use std::io::Read;
 use std::path::Path;
 
 use kode_buffer::save_reload::{
-    DiskStamp, EncodingSpec, ExternalReloadKind, SaveJobResult, check_external_change, save_atomic,
-    stamp_file_streaming,
+    DiskStamp, EncodingSpec, ExternalReloadKind, SaveJobResult, save_atomic, stamp_file_streaming,
 };
-use kode_buffer::{ByteOffset, EditTransaction, TextEncoding};
+#[cfg(test)]
+use kode_buffer::save_reload::check_external_change;
+use kode_buffer::TextEncoding;
 use kode_core::services::DocumentId;
 
 use super::super::KodeWorkbench;
@@ -27,6 +28,9 @@ mod dd08_trash_tests;
 mod e4_tests;
 mod encoding_ops;
 mod external_conflict;
+mod missing_on_disk;
+#[cfg(test)]
+mod missing_on_disk_tests;
 mod permanent_delete;
 
 pub(crate) use self::auto_save::{AutoSaveMode, AutoSaveScheduler};
@@ -44,11 +48,13 @@ impl KodeWorkbench {
     /// Removes retained `DiskStamp` metadata when a document is closed in this workbench.
     pub(crate) fn clear_document_disk_stamp(&mut self, doc_id: DocumentId) {
         self.w8.disk_stamps.remove(&doc_id);
+        self.w8.missing_on_disk.remove(&doc_id);
         self.w8.auto_save_scheduler.clear_clean(doc_id);
     }
 
     /// Captures the active document's `EncodingSpec` (encoding, BOM policy, line ending),
     /// reading at most 4 leading bytes to probe BOM markers.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn active_encoding_spec(&self) -> EncodingSpec {
         let Some(tab) = self.active_tab() else {
@@ -120,6 +126,7 @@ impl KodeWorkbench {
             entry.mark_saved();
         }
         self.w8.disk_stamps.insert(doc_id, result.stamp);
+        self.w8.missing_on_disk.remove(&doc_id);
         self.git_refresh_dirty = true;
         Ok(Some(result))
     }
@@ -162,6 +169,7 @@ impl KodeWorkbench {
             entry.mark_saved();
         }
         self.w8.disk_stamps.insert(doc_id, result.stamp);
+        self.w8.missing_on_disk.remove(&doc_id);
         self.git_refresh_dirty = true;
         Ok(result)
     }
@@ -171,46 +179,12 @@ impl KodeWorkbench {
         let Some(doc_id) = self.registry.active_document_id() else {
             return false;
         };
-        let Some(path) = self
-            .active_tab()
-            .and_then(|t| t.buffer().metadata().path().map(Path::to_path_buf))
-        else {
-            return false;
-        };
-        let Some(baseline) = self.w8.disk_stamps.get(&doc_id).copied() else {
-            self.record_document_disk_stamp(doc_id, &path);
-            return false;
-        };
-        match self.check_active_external_change(&baseline) {
-            Ok(ExternalReloadKind::Unchanged) => false,
-            Ok(ExternalReloadKind::ConflictDirty) => {
-                self.record_external_conflict(doc_id, &path);
-                self.push_service_error(
-                    "external disk change conflicts with unsaved edits".to_string(),
-                );
-                false
-            }
-            Ok(kind) => match self.apply_active_external_reload(&kind) {
-                Ok(changed) => {
-                    if changed {
-                        self.record_document_disk_stamp(doc_id, &path);
-                    }
-                    changed
-                }
-                Err(err) => {
-                    self.push_service_error(err);
-                    false
-                }
-            },
-            Err(err) => {
-                self.push_service_error(err);
-                false
-            }
-        }
+        self.poll_document_external_reload(doc_id, true)
     }
 
     /// Checks the active file-backed document against `baseline` for external changes on disk,
     /// using the `AppendedTail` fast-path and protecting unsaved edits with `ConflictDirty`.
+    #[cfg(test)]
     pub(crate) fn check_active_external_change(
         &self,
         baseline: &DiskStamp,
@@ -230,75 +204,30 @@ impl KodeWorkbench {
 
     /// Applies an `ExternalReloadKind` outcome safely onto the active document buffer.
     ///
-    /// Returns `Ok(true)` when the buffer updated, `Ok(false)` on `Unchanged`/`ConflictDirty`.
+    /// Returns `Ok(true)` when the buffer or missing-on-disk state changed, and `Ok(false)` on
+    /// `Unchanged`, `ConflictDirty`, or repeated `MissingOnDisk`.
     pub(crate) fn apply_active_external_reload(
         &mut self,
         kind: &ExternalReloadKind,
     ) -> Result<bool, String> {
+        let Some(doc_id) = self.registry.active_document_id() else {
+            return Ok(false);
+        };
         match kind {
             ExternalReloadKind::Unchanged | ExternalReloadKind::ConflictDirty => Ok(false),
-            ExternalReloadKind::MissingOnDisk => {
-                Err("document was deleted or moved on disk".to_string())
-            }
+            ExternalReloadKind::MissingOnDisk => Ok(self.mark_missing_on_disk(doc_id)),
             ExternalReloadKind::AppendedTail(tail) if tail.is_empty() => Ok(false),
             ExternalReloadKind::AppendedTail(tail) => {
-                self.apply_active_reload_edit(tail, None)?;
+                self.apply_reload_edit_for_doc(doc_id, tail, None, true)?;
+                self.clear_missing_on_disk(doc_id);
                 Ok(true)
             }
             ExternalReloadKind::FullReload(content, spec) => {
-                self.apply_active_reload_edit(content, Some(*spec))?;
+                self.apply_reload_edit_for_doc(doc_id, content, Some(*spec), true)?;
+                self.clear_missing_on_disk(doc_id);
                 Ok(true)
             }
         }
-    }
-
-    /// Re-baselines the active document on disk before applying an external reload transaction so
-    /// `ensure_recovery()` never rejects a retired stream with `BaselineMismatch`.
-    fn apply_active_reload_edit(
-        &mut self,
-        text: &str,
-        full_spec: Option<EncodingSpec>,
-    ) -> Result<(), String> {
-        let doc_id = self
-            .registry
-            .active_document_id()
-            .ok_or_else(|| "no active document id".to_string())?;
-        let path = self
-            .registry
-            .document(doc_id)
-            .and_then(|t| t.buffer().metadata().path().map(Path::to_path_buf));
-        {
-            let tab = self
-                .registry
-                .document_mut(doc_id)
-                .ok_or_else(|| "active document unavailable".to_string())?;
-            if let Some(path) = path.as_deref() {
-                tab.buffer_mut()
-                    .adopt_external_write_baseline(path)
-                    .map_err(|e| format!("external baseline adopt failed: {e}"))?;
-            }
-            let end = ByteOffset(tab.buffer().len());
-            let start = if full_spec.is_some() {
-                ByteOffset::ZERO
-            } else {
-                end
-            };
-            let tx = EditTransaction::single(tab.buffer().revision(), start, end, text);
-            let entry = self.undo_history.entry(doc_id).or_default();
-            entry.apply_external_transaction(tab.buffer_mut(), tx)?;
-            if let Some(spec) = full_spec {
-                tab.buffer_mut().set_encoding(spec.encoding);
-                tab.buffer_mut().set_line_ending(spec.line_ending);
-            }
-            let _ = tab.buffer_mut().mark_saved_current();
-            if let Some(path) = path.as_deref() {
-                let _ = tab.buffer_mut().adopt_external_write_baseline(path);
-            }
-            entry.mark_saved();
-        }
-        self.replace_active_document_analysis()?;
-        self.sync_cursor_from_active_view();
-        Ok(())
     }
 
     /// Saves dirty file-backed documents silently through the full atomic/encoded save path,
@@ -313,6 +242,7 @@ impl KodeWorkbench {
                 entry.buffer().is_dirty()
                     && entry.buffer().metadata().path().is_some()
                     && !self.w8.external_conflicts.contains_key(&entry.document_id())
+                    && !self.w8.missing_on_disk.contains(&entry.document_id())
             })
             .map(|entry| (entry.document_id(), entry.resource_id()))
             .collect();

@@ -58,6 +58,8 @@ pub(crate) struct Wave8ControllerState {
     pub(crate) discarded_recovery: std::collections::BTreeSet<DocumentId>,
     /// External disk conflicts awaiting an explicit Compare / Keep Mine / Reload / Save As choice.
     pub(crate) external_conflicts: BTreeMap<DocumentId, ExternalConflictSnapshot>,
+    /// File-backed documents currently deleted or moved on disk (in-memory buffer stays intact).
+    pub(crate) missing_on_disk: std::collections::BTreeSet<DocumentId>,
     /// Tabs whose backing file is still being read off the UI thread, keyed by placeholder view.
     pub(crate) loading_opens: BTreeMap<kode_core::services::ViewId, LoadingOpen>,
     /// Zero-idle debounce scheduler for `files.autoSave = afterDelay`.
@@ -95,6 +97,7 @@ impl Wave8ControllerState {
             pending_close_tab: None,
             discarded_recovery: std::collections::BTreeSet::new(),
             external_conflicts: BTreeMap::new(),
+            missing_on_disk: std::collections::BTreeSet::new(),
             loading_opens: BTreeMap::new(),
             auto_save_scheduler: super::editor_ops::AutoSaveScheduler::default(),
             sparse_indexer: super::documents::SparseIndexCoordinator::default(),
