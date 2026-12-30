@@ -27,6 +27,48 @@ pub struct MergedCommitEntry {
     pub record: RawCommitRecord,
 }
 
+/// Internal wrapper retaining per-repo topological order and HEAD-tip flag during merge sort.
+struct RankedCommitEntry {
+    entry: MergedCommitEntry,
+    repo_order_index: usize,
+    is_head: bool,
+}
+
+/// Returns true when a commit carries the `HEAD` decoration (`HEAD` or `HEAD -> <branch>`).
+fn record_is_head(record: &RawCommitRecord) -> bool {
+    record
+        .refs
+        .iter()
+        .any(|r| r == "HEAD" || r.starts_with("HEAD -> "))
+}
+
+/// Sorts merged commits newest-first while preserving `git log --topo-order` on equal seconds.
+fn sort_ranked_entries(entries: &mut [RankedCommitEntry]) {
+    entries.sort_by(|left, right| {
+        right
+            .entry
+            .record
+            .timestamp
+            .cmp(&left.entry.record.timestamp)
+            .then_with(|| right.is_head.cmp(&left.is_head))
+            .then_with(|| {
+                left.entry
+                    .repo_name
+                    .to_lowercase()
+                    .cmp(&right.entry.repo_name.to_lowercase())
+            })
+            .then_with(|| left.repo_order_index.cmp(&right.repo_order_index))
+            .then_with(|| {
+                right
+                    .entry
+                    .record
+                    .oid
+                    .as_str()
+                    .cmp(left.entry.record.oid.as_str())
+            })
+    });
+}
+
 /// Fetches recent commits from every repository in parallel and merges them newest-first.
 ///
 /// Unborn repositories and individual repo read failures are skipped so a single empty or
@@ -41,7 +83,7 @@ pub fn load_merged_log(
     if repos.is_empty() || per_repo_limit == 0 || total_limit == 0 {
         return Vec::new();
     }
-    let mut merged: Vec<MergedCommitEntry> = std::thread::scope(|scope| {
+    let mut ranked: Vec<RankedCommitEntry> = std::thread::scope(|scope| {
         let handles: Vec<_> = repos
             .iter()
             .map(|discovered| {
@@ -58,16 +100,9 @@ pub fn load_merged_log(
         }
         out
     });
-    merged.sort_by(|left, right| {
-        right
-            .record
-            .timestamp
-            .cmp(&left.record.timestamp)
-            .then_with(|| left.repo_name.to_lowercase().cmp(&right.repo_name.to_lowercase()))
-            .then_with(|| right.record.oid.as_str().cmp(left.record.oid.as_str()))
-    });
-    merged.truncate(total_limit);
-    merged
+    sort_ranked_entries(&mut ranked);
+    ranked.truncate(total_limit);
+    ranked.into_iter().map(|item| item.entry).collect()
 }
 
 fn fetch_repo_entries(
@@ -75,7 +110,7 @@ fn fetch_repo_entries(
     repo_root: &PathBuf,
     filter: &GitLogFilter,
     limit: usize,
-) -> Vec<MergedCommitEntry> {
+) -> Vec<RankedCommitEntry> {
     let Ok(repo) = GitCliRepo::open(repo_root) else {
         return Vec::new();
     };
@@ -126,10 +161,137 @@ fn fetch_repo_entries(
     records
         .into_iter()
         .filter(|record| filter.matches_record(record))
-        .map(|record| MergedCommitEntry {
-            repo_name: repo_name.to_owned(),
-            repo_root: repo_root.clone(),
-            record,
+        .enumerate()
+        .map(|(repo_order_index, record)| {
+            let is_head = record_is_head(&record);
+            RankedCommitEntry {
+                entry: MergedCommitEntry {
+                    repo_name: repo_name.to_owned(),
+                    repo_root: repo_root.clone(),
+                    record,
+                },
+                repo_order_index,
+                is_head,
+            }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::git::{GitObjectId, ObjectFormat};
+
+    fn ranked(repo: &str, oid_hex: &str, ts: i64, order: usize, refs: Vec<&str>) -> RankedCommitEntry {
+        let oid = GitObjectId::parse(oid_hex.to_owned(), ObjectFormat::Sha1)
+            .unwrap_or_else(|e| panic!("invalid oid: {e}"));
+        let record = RawCommitRecord {
+            oid,
+            parents: Vec::new(),
+            author: "Dev".to_owned(),
+            author_email: "dev@example.invalid".to_owned(),
+            timestamp: ts,
+            date: "2026-12-30 10:19".to_owned(),
+            subject: format!("{repo}-{order}"),
+            refs: refs.into_iter().map(ToOwned::to_owned).collect(),
+        };
+        let is_head = record_is_head(&record);
+        RankedCommitEntry {
+            entry: MergedCommitEntry {
+                repo_name: repo.to_owned(),
+                repo_root: PathBuf::from(repo),
+                record,
+            },
+            repo_order_index: order,
+            is_head,
+        }
+    }
+
+    #[test]
+    fn same_second_commits_preserve_head_first_and_topo_order() {
+        let ts = 1_798_597_189;
+        // Intentionally assign parent higher hex OIDs than child so OID sorting would scramble order.
+        let mut entries = vec![
+            ranked("kode", "6e6417392b215ee39dd49c92f0b55985010f1770", ts, 2, vec![]),
+            ranked("kode", "43f2529f1f4cf570dcec10231349fccbae7b9611", ts, 1, vec![]),
+            ranked(
+                "kode",
+                "1111111111111111111111111111111111111111",
+                ts,
+                0,
+                vec!["HEAD -> main", "origin/main"],
+            ),
+            ranked("alpha", "2222222222222222222222222222222222222222", ts, 1, vec![]),
+            ranked(
+                "alpha",
+                "0000000000000000000000000000000000000000",
+                ts,
+                0,
+                vec!["HEAD -> main"],
+            ),
+        ];
+        sort_ranked_entries(&mut entries);
+        let ordered: Vec<(&str, usize, bool)> = entries
+            .iter()
+            .map(|e| (e.entry.repo_name.as_str(), e.repo_order_index, e.is_head))
+            .collect();
+        assert_eq!(
+            ordered,
+            vec![
+                ("alpha", 0, true),
+                ("kode", 0, true),
+                ("alpha", 1, false),
+                ("kode", 1, false),
+                ("kode", 2, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn same_second_real_repo_keeps_head_on_row_one_above_parents() {
+        let dir = std::env::temp_dir().join(format!(
+            "kode-multi-log-same-sec-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let run = |args: &[&str], iso: Option<&str>| {
+            let mut cmd = std::process::Command::new("git");
+            cmd.arg("-C").arg(&dir).args(args);
+            if let Some(date) = iso {
+                cmd.env("GIT_AUTHOR_DATE", date)
+                    .env("GIT_COMMITTER_DATE", date);
+            }
+            let out = cmd.output().unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        let same_ts = "2026-12-30T10:19:49+08:00";
+        run(&["init", "-b", "main"], None);
+        run(&["config", "user.name", "Test"], None);
+        run(&["config", "user.email", "test@example.invalid"], None);
+        std::fs::write(dir.join("a.txt"), "1").unwrap_or_else(|e| panic!("write: {e}"));
+        run(&["add", "-A"], None);
+        run(&["commit", "-m", "parent-one"], Some(same_ts));
+        std::fs::write(dir.join("a.txt"), "2").unwrap_or_else(|e| panic!("write: {e}"));
+        run(&["add", "-A"], None);
+        run(&["commit", "-m", "parent-two"], Some(same_ts));
+        std::fs::write(dir.join("a.txt"), "3").unwrap_or_else(|e| panic!("write: {e}"));
+        run(&["add", "-A"], None);
+        run(&["commit", "-m", "head-tip"], Some(same_ts));
+        let head_oid = run(&["rev-parse", "HEAD"], None);
+
+        let discovered = vec![DiscoveredRepo {
+            dirs: crate::multi_repo::resolve_git_dirs(&dir)
+                .unwrap_or_else(|e| panic!("resolve: {e}")),
+            name: "kode".to_owned(),
+            relative_path: "kode".to_owned(),
+            branch_hint: Some("main".to_owned()),
+        }];
+        let merged = load_merged_log(&discovered, &GitLogFilter::default(), 50, 200);
+        let subjects: Vec<&str> = merged.iter().map(|m| m.record.subject.as_str()).collect();
+        assert_eq!(merged[0].record.oid.as_str(), head_oid);
+        assert_eq!(subjects, vec!["head-tip", "parent-two", "parent-one"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

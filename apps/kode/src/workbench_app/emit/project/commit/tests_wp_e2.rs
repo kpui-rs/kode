@@ -18,9 +18,34 @@ use kode_git::{
 use super::actions::CommitE2Msg;
 use super::composer::{
     AiCommitTaskHandle, COMPOSER_MAX_HEIGHT_PX, COMPOSER_MIN_HEIGHT_PX, CommitComposerState,
-    MAX_AI_DIFF_CONTEXT_BYTES, MAX_MESSAGE_HISTORY,
+    MAX_AI_DIFF_CONTEXT_BYTES, MAX_MESSAGE_HISTORY, action_bar_button_widths,
 };
 use super::drawers::{CommitDrawersState, HOVER_CARD_OPEN_MS};
+
+#[test]
+fn action_bar_commit_and_push_buttons_fit_268px_without_clipping() {
+    let panel_w = 268.0_f32;
+    let font_px = crate::workbench_app::chrome::tokens::font_scale().base().0;
+    for (commit_label, push_label) in [
+        ("Commit", "Commit and Push..."),
+        ("提交 (I)", "提交并推送(P)..."),
+    ] {
+        let (commit_w, push_w) = action_bar_button_widths(panel_w, commit_label, push_label);
+        // Horizontal chrome: 12px left + 12px right padding + 1px left + 1px right border = 26px.
+        let inner_commit_w = commit_w - 26.0;
+        let est_commit_w = super::repo_palette::estimate_label_width(commit_label, font_px);
+        assert!(
+            commit_w >= 76.0 && inner_commit_w >= est_commit_w + 4.0,
+            "commit button too narrow for {commit_label:?}: commit_w={commit_w}, inner={inner_commit_w}, est={est_commit_w}"
+        );
+        // Fixed bar overhead: left 8 + gap 4 + gap 4 + gear 22 + gap 4 + right 8 = 50px.
+        let total = 50.0 + commit_w + push_w;
+        assert!(
+            total <= panel_w + 0.01,
+            "action bar overflowed for ({commit_label:?}, {push_label:?}): total={total} > {panel_w}"
+        );
+    }
+}
 
 #[test]
 fn commit_tree_click_opens_diff_f4_opens_source() {
