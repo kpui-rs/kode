@@ -311,3 +311,61 @@ fn hunk_navigation_wraps_with_context_and_f4_jump_returns_exact_location() {
         Some(("multi.rs".to_owned(), 78, 1))
     );
 }
+
+#[test]
+fn show_diff_action_opens_side_by_side_diff_for_selected_commit_first_file() {
+    let temp = init_multi_hunk_repo("show-diff-eye");
+    let secondary = init_multi_hunk_repo("show-diff-secondary");
+    std::fs::write(secondary.0.join("other.rs"), "fn main() {}\n")
+        .unwrap_or_else(|e| panic!("write other.rs failed: {e}"));
+    let git_out = |dir: &PathBuf, args: &[&str]| -> String {
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    let _ = git_out(&secondary.0, &["add", "-A"]);
+    let _ = git_out(&secondary.0, &["commit", "-m", "secondary change"]);
+
+    let mut controller = GitLogController::new(temp.0.clone());
+    // Primary repo commit opens index 0 in Side-by-Side Diff.
+    controller
+        .open_commit_file_by_index(0)
+        .unwrap_or_else(|e| panic!("open primary commit diff failed: {e}"));
+    let primary_proj = controller
+        .diff_projection()
+        .unwrap_or_else(|| panic!("missing primary diff projection"));
+    assert_eq!(primary_proj.path, "multi.rs");
+    assert_eq!(primary_proj.layout, DiffViewLayout::SideBySide);
+    assert!(primary_proj.is_commit_diff);
+
+    // Secondary repo commit owned via `e4.commit_repos` also opens its own first file.
+    let sec_controller = GitLogController::new(secondary.0.clone());
+    let sec_details = sec_controller
+        .selected_details
+        .unwrap_or_else(|| panic!("missing secondary commit details"));
+    assert_eq!(sec_details.files[0].path, "other.rs");
+    let handle = kode_git::CommitHandle::new(99);
+    controller.e4.commit_repos.insert(
+        handle,
+        super::super::async_git::CommitRepoMeta {
+            name: "secondary".to_owned(),
+            root: secondary.0.clone(),
+        },
+    );
+    controller.selected_handle = Some(handle);
+    controller.selected_details = Some(sec_details);
+    controller
+        .open_commit_file_by_index(0)
+        .unwrap_or_else(|e| panic!("open secondary commit diff failed: {e}"));
+    let sec_proj = controller
+        .diff_projection()
+        .unwrap_or_else(|| panic!("missing secondary diff projection"));
+    assert_eq!(sec_proj.path, "other.rs");
+    assert_eq!(sec_proj.layout, DiffViewLayout::SideBySide);
+    assert!(sec_proj.is_commit_diff);
+}

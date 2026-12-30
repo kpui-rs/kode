@@ -38,11 +38,13 @@ pub(super) fn emit_files_pane(
     let any_open = data.file_nodes.iter().any(|n| n.is_dir && !n.collapsed);
     let has_selection = details.is_some() || uncommitted.is_some();
 
+    let is_virtual = data.virtual_row_selected;
     emit_files_mini_toolbar(
         writer,
         context,
         FilesToolbarState {
             can_show_diff: has_selection && file_count > 0,
+            show_diff_payload: show_diff_payload(is_virtual, uncommitted),
             tree_mode: data.tree_mode,
             any_open: has_dirs && any_open,
         },
@@ -92,11 +94,11 @@ pub(super) fn emit_files_pane(
             writer.text_styled(repo_hdr.child(3), context.styles.text.dim, &count_txt);
             writer.end();
 
+            let display_nodes = compact_and_order_file_rows(&data.file_nodes, data.tree_mode);
             let start = data
                 .details_scroll_offset
-                .min(data.file_nodes.len().saturating_sub(1));
-            for (offset, item) in data
-                .file_nodes
+                .min(display_nodes.len().saturating_sub(1));
+            for (offset, item) in display_nodes
                 .iter()
                 .skip(start)
                 .take(MAX_VISIBLE_DETAIL_ROWS)
@@ -105,9 +107,9 @@ pub(super) fn emit_files_pane(
                 let row_node = list.child(100 + (start + offset) as u64);
                 emit_file_tree_row(writer, context, details, item, row_node);
             }
-            let end = (start + MAX_VISIBLE_DETAIL_ROWS).min(data.file_nodes.len());
-            if start > 0 || end < data.file_nodes.len() {
-                emit_files_pager(writer, context, start, end, data.file_nodes.len(), list.child(21));
+            let end = (start + MAX_VISIBLE_DETAIL_ROWS).min(display_nodes.len());
+            if start > 0 || end < display_nodes.len() {
+                emit_files_pager(writer, context, start, end, display_nodes.len(), list.child(21));
             }
         });
     });
@@ -115,8 +117,17 @@ pub(super) fn emit_files_pane(
 
 struct FilesToolbarState {
     can_show_diff: bool,
+    show_diff_payload: u64,
     tree_mode: bool,
     any_open: bool,
+}
+
+fn show_diff_payload(is_virtual: bool, uncommitted: Option<&VirtualUncommittedRow>) -> u64 {
+    if is_virtual && let Some(row) = uncommitted {
+        (row.repo_gen & 0xFFFF_FFFF) << 32 // TOKEN-ALLOW: 32-bit gen mask
+    } else {
+        0
+    }
 }
 
 struct MiniBtnProps<'a> {
@@ -139,7 +150,7 @@ fn emit_files_mini_toolbar(
     apply_fixed_h(writer, LOG_MINI_TOOLBAR_HEIGHT_PX);
 
     let show_diff_action = if state.can_show_diff {
-        context.routes.git_log_open_file.bind(0)
+        context.routes.git_log_open_file.bind(state.show_diff_payload)
     } else {
         command_action(context, Command::Noop)
     };
@@ -212,10 +223,7 @@ fn mini_btn(
     action: kpui::prelude::BoundAction,
 ) {
     let styles = &context.styles.shell.git_diff;
-    writer.begin_container(
-        node,
-        if props.active { styles.diff_icon_btn_active } else { styles.diff_icon_btn },
-    );
+    writer.begin_container(node, if props.active { styles.diff_icon_btn_active } else { styles.diff_icon_btn });
     apply_fixed_size(writer, 22.0, 22.0);
     writer.a11y(SemanticRole::Button, props.tooltip);
     writer.on_click(action);
@@ -341,4 +349,145 @@ fn truncate_path_tail_cols(text: &str, max_cols: usize) -> String {
     kept.reverse();
     let tail: String = kept.into_iter().collect();
     format!("\u{2026}{tail}")
+}
+
+struct TreeBucket {
+    node: CommitFileTreeNode,
+    dirs: Vec<Self>,
+    files: Vec<CommitFileTreeNode>,
+}
+
+/// Compacts single-child directory chains and lists direct files before nested subdirectories
+/// so actual changed files stay visible at default dock height.
+fn compact_and_order_file_rows(nodes: &[CommitFileTreeNode], tree_mode: bool) -> Vec<CommitFileTreeNode> {
+    if !tree_mode || nodes.is_empty() {
+        return nodes.to_vec();
+    }
+    let mut roots: Vec<TreeBucket> = Vec::new();
+    let mut root_files: Vec<CommitFileTreeNode> = Vec::new();
+    let mut stack: Vec<TreeBucket> = Vec::new();
+
+    let flush_to = |depth: usize, stack: &mut Vec<TreeBucket>, roots: &mut Vec<TreeBucket>| {
+        while stack.len() > depth {
+            if let Some(done) = stack.pop() {
+                if let Some(parent) = stack.last_mut() {
+                    parent.dirs.push(done);
+                } else {
+                    roots.push(done);
+                }
+            }
+        }
+    };
+
+    for item in nodes {
+        flush_to(item.depth, &mut stack, &mut roots);
+        if item.is_dir {
+            stack.push(TreeBucket { node: item.clone(), dirs: Vec::new(), files: Vec::new() });
+        } else if let Some(parent) = stack.last_mut() {
+            parent.files.push(item.clone());
+        } else {
+            root_files.push(item.clone());
+        }
+    }
+    flush_to(0, &mut stack, &mut roots);
+
+    let mut out = Vec::with_capacity(nodes.len());
+    for mut file in root_files {
+        file.depth = 0;
+        out.push(file);
+    }
+    for dir in roots {
+        flatten_compacted_bucket(dir, 0, &mut out);
+    }
+    out
+}
+
+fn flatten_compacted_bucket(mut bucket: TreeBucket, depth: usize, out: &mut Vec<CommitFileTreeNode>) {
+    let mut label = bucket.node.label.clone();
+    while !bucket.node.collapsed && bucket.files.is_empty() && bucket.dirs.len() == 1 {
+        let Some(child) = bucket.dirs.pop() else {
+            break;
+        };
+        label.push('/');
+        label.push_str(&child.node.label);
+        bucket = child;
+    }
+    let mut dir_row = bucket.node;
+    dir_row.label = label;
+    dir_row.depth = depth;
+    let collapsed = dir_row.collapsed;
+    out.push(dir_row);
+    if collapsed {
+        return;
+    }
+    for mut file in bucket.files {
+        file.depth = depth + 1;
+        out.push(file);
+    }
+    for child in bucket.dirs {
+        flatten_compacted_bucket(child, depth + 1, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kode_git::DiffstatBlock;
+
+    use super::*;
+
+    fn dir(path: &str, label: &str, depth: usize, collapsed: bool) -> CommitFileTreeNode {
+        CommitFileTreeNode {
+            path: path.to_owned(), label: label.to_owned(), depth, is_dir: true, collapsed,
+            status: String::new(), added: 1, removed: 0, bars: [DiffstatBlock::Empty; 5],
+        }
+    }
+
+    fn file(path: &str, label: &str, depth: usize) -> CommitFileTreeNode {
+        CommitFileTreeNode {
+            path: path.to_owned(), label: label.to_owned(), depth, is_dir: false, collapsed: false,
+            status: "M".to_owned(), added: 1, removed: 0, bars: [DiffstatBlock::Empty; 5],
+        }
+    }
+
+    #[test]
+    fn compacts_single_child_dir_chains_and_surfaces_direct_files_first() {
+        let uncompacted = vec![
+            dir("apps", "apps", 0, false),
+            dir("apps/kode", "kode", 1, false),
+            dir("apps/kode/emit", "emit", 2, false),
+            dir("apps/kode/emit/overlays", "overlays", 3, false),
+            dir("apps/kode/emit/overlays/branch", "branch", 4, false),
+            file("apps/kode/emit/overlays/branch/widgets.rs", "widgets.rs", 5),
+            file("apps/kode/emit/overlays/branch_tests.rs", "branch_tests.rs", 4),
+            file("apps/kode/emit/topbar_menu.rs", "topbar_menu.rs", 3),
+        ];
+        let out = compact_and_order_file_rows(&uncompacted, true);
+        let summary: Vec<(&str, &str, usize, bool)> = out
+            .iter()
+            .map(|n| (n.path.as_str(), n.label.as_str(), n.depth, n.is_dir))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("apps/kode/emit", "apps/kode/emit", 0, true),
+                ("apps/kode/emit/topbar_menu.rs", "topbar_menu.rs", 1, false),
+                ("apps/kode/emit/overlays", "overlays", 1, true),
+                ("apps/kode/emit/overlays/branch_tests.rs", "branch_tests.rs", 2, false),
+                ("apps/kode/emit/overlays/branch", "branch", 2, true),
+                ("apps/kode/emit/overlays/branch/widgets.rs", "widgets.rs", 3, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn show_diff_payload_encodes_virtual_gen_and_zero_for_commits() {
+        use crate::workbench_app::emit::bottom::git_log::log_models::VirtualUncommittedFile;
+        assert_eq!(show_diff_payload(false, None), 0);
+        assert_eq!(show_diff_payload(true, VirtualUncommittedRow::from_files(7, Vec::new()).as_ref()), 0);
+        let vfile = VirtualUncommittedFile {
+            path: "a.rs".to_owned(), badge: "M", stage_state: kode_git::StageCheckState::Unstaged,
+            is_untracked: false, is_deleted: false, is_conflict: false,
+        };
+        assert_eq!(show_diff_payload(true, VirtualUncommittedRow::from_files(7, vec![vfile]).as_ref()), 7_u64 << 32);
+    }
 }

@@ -434,15 +434,20 @@ fn emit_critical_warning(
     }
 }
 
+/// Computes symmetric `[Commit]` and `[Commit and Push...]` widths that fit inside `panel_w`.
+pub(crate) fn action_bar_button_widths(panel_w: f32, commit_label: &str, push_label: &str) -> (f32, f32) {
+    let font_px = crate::workbench_app::chrome::tokens::font_scale().base().0;
+    let commit_w = (estimate_label_width(commit_label, font_px) + 36.0).clamp(76.0, 96.0);
+    let max_push_w = (panel_w - commit_w - 50.0).max(112.0);
+    let push_w = (estimate_label_width(push_label, font_px) + 32.0).clamp(112.0, max_push_w);
+    (commit_w, push_w)
+}
+
 /// Emits the `36px` bottom action bar: left-aligned `Commit`, `Commit and Push...`, far-right gear.
 fn emit_action_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let commit_label = tr("git-commit-submit-label");
-    let push_label = tr("git-commit-submit-and-push-label");
-    let gear_label = tr("git-commit-options-a11y");
+    let (commit_label, push_label, gear_label) = (tr("git-commit-submit-label"), tr("git-commit-submit-and-push-label"), tr("git-commit-options-a11y"));
     let panel_w = effective_commit_panel_width(context);
-    let commit_w = (estimate_label_width(&commit_label, 12.0) + 24.0).clamp(62.0, 96.0);
-    let max_push_w = (panel_w - commit_w - 50.0).max(112.0);
-    let push_w = (estimate_label_width(&push_label, 12.0) + 32.0).clamp(112.0, max_push_w);
+    let (commit_w, push_w) = action_bar_button_widths(panel_w, &commit_label, &push_label);
     let e2 = &context.routes.commit_e2;
 
     writer.begin_container(node, context.styles.shell.frame.fit_row);
