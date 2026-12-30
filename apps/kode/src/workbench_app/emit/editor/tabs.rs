@@ -318,6 +318,7 @@ fn emit_tab_in_pane_with_lock(
     let is_pinned = tab_ui.is_pinned(tab.view_id.raw());
     let is_preview = tab_ui.is_preview(tab.view_id.raw());
     let is_hovered = tab_ui.hovered_tab == Some(tab.view_id.raw());
+    let is_missing = context.missing_on_disk_views.contains(&tab.view_id.raw());
     let renaming = tab_ui
         .rename
         .as_ref()
@@ -335,41 +336,16 @@ fn emit_tab_in_pane_with_lock(
     window::apply_locked_tab_width(writer, locked_width_px);
     writer.on_click(context.routes.activate_tab.bind(tab.view_id.raw()));
     attach_tab_drag_routes(writer, context, tab.view_id.raw());
-    writer.a11y(SemanticRole::TabItem, &localized_label);
+    let tab_a11y = if is_missing {
+        tr_args("editor-tab-missing-on-disk", &[("name", kode_core::i18n::ArgValue::Str(&localized_label))])
+    } else {
+        localized_label
+    };
+    writer.a11y(SemanticRole::TabItem, &tab_a11y);
     if let Some(action) = secondary_action {
         writer.on_secondary_click(action);
     }
-    writer.container(
-        node.child(2),
-        context.styles.shell.editor.tab_content,
-        |writer| {
-            let icon_target = if tab.path.is_empty() { &tab.label } else { &tab.path };
-            let (icon_src, icon_style) = crate::icons::theme::resolve_entry_icon(
-                context.shell.settings.v5.icon_theme.as_str(),
-                context.styles,
-                icon_target,
-                crate::icons::file_icons::EntryKind::File,
-            );
-            writer.icon_source(node.child(3), icon_src, icon_style);
-            if let Some(rename) = renaming {
-                writer.begin_container(node.child(4), context.styles.shell.editor.rename_input);
-                writer.text_styled(
-                    node.child(4).child(1),
-                    context.styles.text.body,
-                    &rename.draft,
-                );
-                writer.end();
-            } else {
-                let label_style = if is_preview {
-                    context.styles.shell.editor.tab_label_italic
-                } else {
-                    context.styles.shell.editor.tab_label
-                };
-                writer.text_styled(node.child(4), label_style, &display_label);
-            }
-            emit_right_slot(writer, context, node.child(5), tab, (is_pinned, is_hovered));
-        },
-    );
+    emit_tab_inner(writer, context, node, tab, &display_label, renaming.map(|r| r.draft.as_str()), [is_preview, is_missing, is_pinned, is_hovered]);
     // Bottom 2px IDEA accent bar: 100% accent when pane focused, 50% dimmed when inactive.
     let underline = if is_active && pane_focused {
         context.styles.shell.editor.tab_accent
@@ -390,6 +366,36 @@ fn emit_tab_in_pane_with_lock(
     }
     writer.end();
     writer.end();
+}
+
+/// Emits the icon, label (or rename draft), optional missing-on-disk warning icon, and right slot.
+fn emit_tab_inner(
+    writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey, tab: &TabView,
+    display_label: &str, rename_draft: Option<&str>, flags: [bool; 4],
+) {
+    let [is_preview, is_missing, is_pinned, is_hovered] = flags;
+    writer.container(node.child(2), context.styles.shell.editor.tab_content, |writer| {
+        let icon_target = if tab.path.is_empty() { &tab.label } else { &tab.path };
+        let (icon_src, icon_style) = crate::icons::theme::resolve_entry_icon(
+            context.shell.settings.v5.icon_theme.as_str(),
+            context.styles,
+            icon_target,
+            crate::icons::file_icons::EntryKind::File,
+        );
+        writer.icon_source(node.child(3), icon_src, icon_style);
+        if let Some(draft) = rename_draft {
+            writer.begin_container(node.child(4), context.styles.shell.editor.rename_input);
+            writer.text_styled(node.child(4).child(1), context.styles.text.body, draft);
+            writer.end();
+        } else {
+            let label_style = if is_preview { context.styles.shell.editor.tab_label_italic } else { context.styles.shell.editor.tab_label };
+            writer.text_styled(node.child(4), label_style, display_label);
+        }
+        if is_missing {
+            writer.icon_source(node.child(6), KodeIcon::WarningTriangle.source(), context.styles.text.warn);
+        }
+        emit_right_slot(writer, context, node.child(5), tab, (is_pinned, is_hovered));
+    });
 }
 
 /// Binds pointer-down/enter/up drag-reorder routes onto one tab header.

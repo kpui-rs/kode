@@ -346,6 +346,20 @@ impl KodeWorkbench {
         if !valid {
             return Err("deferred save target failed identity validation".to_string());
         }
+        if self.is_document_missing_on_disk(document_id) {
+            let _result = self.restore_missing_document(document_id)?;
+            let outcome = SaveOutcome::Committed {
+                revision: self
+                    .registry
+                    .document(document_id)
+                    .map_or(kode_buffer::DocumentRevision::INITIAL, |t| {
+                        t.buffer().revision()
+                    }),
+            };
+            self.record_save_outcome(document_id, resource_id, &outcome);
+            self.refresh_saved_document(document_id);
+            return Ok(outcome);
+        }
         if let Some(_result) = self.save_document_atomic_if_encoded(document_id)? {
             let outcome = SaveOutcome::Committed {
                 revision: self
@@ -371,6 +385,7 @@ impl KodeWorkbench {
         self.record_save_outcome(document_id, resource_id, &outcome);
         match &outcome {
             SaveOutcome::Committed { .. } => {
+                self.clear_missing_on_disk(document_id);
                 if let Some(entry) = self.undo_history.get_mut(&document_id) {
                     entry.mark_saved();
                 }

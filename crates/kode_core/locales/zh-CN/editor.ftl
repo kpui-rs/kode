@@ -86,3 +86,9 @@ editor-err-csv-view = CSV 预览视图创建失败：{ $err }
 editor-err-csv-open = 无法打开 CSV 预览文件：{ $err }
 editor-err-svg-validate = SVG 校验失败：{ $err }
 editor-err-invalid-utf8 = 无效 UTF-8 内容：{ $err }
+
+# Missing-on-disk recovery banner
+editor-missing-on-disk-notice = 此文件已在磁盘上被删除或移动。
+editor-missing-on-disk-restore = 保存以恢复
+editor-missing-on-disk-close = 关闭标签页
+editor-tab-missing-on-disk = { $name }（已在磁盘上删除）

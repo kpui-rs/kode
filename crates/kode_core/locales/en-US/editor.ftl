@@ -89,3 +89,9 @@ editor-err-csv-view = CSV preview view failed: { $err }
 editor-err-csv-open = CSV preview file could not open: { $err }
 editor-err-svg-validate = SVG validation failed: { $err }
 editor-err-invalid-utf8 = Invalid UTF-8 content: { $err }
+
+# Missing-on-disk recovery banner
+editor-missing-on-disk-notice = This file was deleted or moved on disk.
+editor-missing-on-disk-restore = Save to Restore
+editor-missing-on-disk-close = Close Tab
+editor-tab-missing-on-disk = { $name } (missing on disk)

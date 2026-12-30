@@ -132,7 +132,9 @@ impl KodeWorkbench {
         &mut self,
         previous_doc_id: DocumentId,
     ) -> Result<bool, String> {
-        if self.w8.external_conflicts.contains_key(&previous_doc_id) {
+        if self.w8.external_conflicts.contains_key(&previous_doc_id)
+            || self.w8.missing_on_disk.contains(&previous_doc_id)
+        {
             return Ok(false);
         }
         let target = self.registry.document(previous_doc_id).and_then(|entry| {
@@ -159,7 +161,9 @@ impl KodeWorkbench {
         let active_doc_id = self.registry.active_document_id();
         let mut saved = 0_usize;
         for doc_id in due {
-            if self.w8.external_conflicts.contains_key(&doc_id) {
+            if self.w8.external_conflicts.contains_key(&doc_id)
+                || self.w8.missing_on_disk.contains(&doc_id)
+            {
                 continue;
             }
             let target = self.registry.document(doc_id).and_then(|entry| {

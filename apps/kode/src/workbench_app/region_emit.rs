@@ -87,6 +87,7 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
         diagnostics_fanout: None,
         lsp_manager_snapshot: None,
         formatter_snapshot: None,
+        missing_on_disk_views: &[],
     };
     let with_view = |view, has_commit_changes, notice| RenderContext {
         view,
@@ -150,6 +151,7 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
             let editor = inputs.controller.build_editor_area_view(&params);
             let fanout = inputs.controller.diagnostics_fanout();
             let problems_current = inputs.controller.problems_projection(false);
+            let missing_views = inputs.controller.missing_on_disk_view_ids();
             let view = WorkbenchView::for_editor(&editor, problems_current);
             let mut ctx = with_view(&view, false, base_notice);
             ctx.editor_selection = editor.editor_selection;
@@ -160,6 +162,7 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
             ctx.workspace_root = &editor.workspace_root;
             ctx.split_secondary = editor.split_secondary.as_ref();
             ctx.diagnostics_fanout = Some(&fanout);
+            ctx.missing_on_disk_views = &missing_views;
             emit::editor::emit(writer, &ctx);
         }
         REGION_BOTTOM => {

@@ -116,6 +116,7 @@ impl KodeWorkbench {
         };
         self.undo_history.remove(&doc_id);
         self.record_document_disk_stamp(doc_id, &path);
+        self.w8.missing_on_disk.remove(&doc_id);
         self.w8.external_conflicts.remove(&doc_id);
         self.replace_active_document_analysis()?;
         self.sync_cursor_from_active_view();
@@ -202,6 +203,7 @@ impl KodeWorkbench {
             entry.mark_saved();
         }
         self.w8.disk_stamps.insert(doc_id, result.stamp);
+        self.w8.missing_on_disk.remove(&doc_id);
         self.w8.external_conflicts.remove(&doc_id);
         self.git_refresh_dirty = true;
         let _ = self.replace_active_document_analysis();
