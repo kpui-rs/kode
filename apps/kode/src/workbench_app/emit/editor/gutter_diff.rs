@@ -260,6 +260,7 @@ pub(crate) fn emit_gutter_diff_popup_if_open(
         stage_hunk: Some(context.routes.w10.gutter_popup_op.bind(4)),
         revert_hunk: Some(context.routes.w10.gutter_popup_op.bind(2)),
         show_full_diff: Some(context.routes.command.bind(Command::OpenGitLog.raw())),
+        close_popup: Some(context.routes.w10.gutter_popup_op.bind(5)),
     };
     emit_gutter_popup(writer, context, node, hunk, hunk_idx, snap.hunks().len(), actions);
 }
@@ -315,6 +316,19 @@ pub(crate) fn cached_base_blob_entry(state: &WorkbenchState) -> Option<(String, 
         .lock()
         .ok()
         .and_then(|g| g.base_blob.clone())
+}
+
+/// Injects a completed HEAD blob into the async gutter channel without spawning git (test helper).
+#[cfg(test)]
+pub(crate) fn enqueue_head_blob_for_test(state: &WorkbenchState, rel_path: &str, text: &str) {
+    if let Ok(mut guard) = state.shell.w6.git_gutter_sync.inner.lock() {
+        let entry = Some((rel_path.to_owned(), Some(text.to_owned())));
+        guard.base_blob = entry;
+        let _ = guard.tx.send(GutterJobResult::HeadBlob {
+            rel_path: rel_path.to_owned(),
+            text: Some(text.to_owned()),
+        });
+    }
 }
 
 fn diff_lines_lcs(base: &[&str], cur: &[&str]) -> (BTreeMap<u64, GitLineStatus>, Vec<GitHunkInfo>) {

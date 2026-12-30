@@ -7,7 +7,7 @@ use super::ImpactSnapshot;
 use super::super::WorkbenchMsg;
 use super::super::chrome_layout::W10Msg;
 use crate::workbench_app::regions::RegionMask;
-use crate::workbench_app::shell_state::PanelId;
+use crate::workbench_app::shell_state::{PanelId, ShellState};
 
 /// Exhaustive static region declaration for every `WorkbenchMsg` variant (no `_ =>`).
 #[allow(
@@ -297,11 +297,31 @@ fn static_w10_mask(msg: W10Msg) -> RegionMask {
         | W10Msg::RebaseCycleAction(_)
         | W10Msg::RebaseMoveUp(_)
         | W10Msg::RebaseMoveDown(_)
-        | W10Msg::RebaseConfirm(_)
-        | W10Msg::GutterPopupOp(_) => RegionMask::OVERLAY,
+        | W10Msg::RebaseConfirm(_) => RegionMask::OVERLAY,
+        W10Msg::GutterPopupOp(_) => RegionMask::EDITOR.union(RegionMask::OVERLAY),
         W10Msg::ToggleEditorFold(_) => RegionMask::EDITOR,
         W10Msg::NodeWheel(_) => RegionMask::NONE,
         #[cfg(test)]
         W10Msg::OpenFindCard => RegionMask::EDITOR,
     }
+}
+
+/// Computes a stable editor-region signature for the inline Git gutter hunk popover.
+///
+/// Returns `0` whenever the popover is closed so background gutter snapshot refreshes never
+/// trigger spurious `REGION_EDITOR` repaints.
+pub(super) fn gutter_popup_signature(shell: &ShellState) -> u64 {
+    let Some(idx) = shell.w6.gutter_popup_hunk else {
+        return 0;
+    };
+    let mut sig = (1_u64 << 63) ^ (idx as u64).wrapping_add(1);
+    if let Some(snap) = shell.w6.git_gutter.as_ref() {
+        sig = sig.rotate_left(7) ^ (snap.hunks().len() as u64);
+        if let Some(hunk) = snap.hunks().get(idx) {
+            sig = sig.rotate_left(11) ^ hunk.start_line;
+            sig = sig.rotate_left(13) ^ hunk.end_line;
+            sig ^= (hunk.status as u64) << 40;
+        }
+    }
+    sig
 }

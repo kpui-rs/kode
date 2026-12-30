@@ -155,6 +155,7 @@ pub(super) fn try_reduce_w10(
         state.w10.stripe_menu.close();
         state.w10.shortcuts_modal.close();
         state.w10.tooltip.dismiss();
+        state.shell.w6.gutter_popup_hunk = None;
         super::terminal_g1::close_menu(state);
         return Ok(Some(message));
     }
@@ -432,6 +433,7 @@ pub(crate) fn reduce_gutter_popup_op(state: &mut WorkbenchState, op: u64) {
             }
         }
         4 => stage_active_gutter_hunk(state),
+        5 => state.shell.w6.gutter_popup_hunk = None,
         open_idx if open_idx >= 1000 && hunk_count > 0 => {
             let target_idx = ((open_idx - 1000) as usize).min(hunk_count - 1);
             state.shell.w6.gutter_popup_hunk = if state.shell.w6.gutter_popup_hunk == Some(target_idx) {

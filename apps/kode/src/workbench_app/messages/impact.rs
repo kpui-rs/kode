@@ -84,6 +84,7 @@ pub(crate) struct ImpactSnapshot {
     pub(crate) terminal_menu_open: bool,
     pub(crate) find_bar_sig: u64,
     pub(crate) inlay_sig: u64,
+    pub(crate) gutter_popup_sig: u64,
     pub(crate) missing_on_disk_sig: u64,
 }
 
@@ -216,6 +217,7 @@ impl ImpactSnapshot {
                         && !(shell.w6.quick_open.open || shell.settings_open),
                 ) << 42),
             inlay_sig,
+            gutter_popup_sig: impact_table::gutter_popup_signature(shell),
             missing_on_disk_sig,
         }
     }
@@ -335,6 +337,7 @@ pub(crate) fn diff_impact_snapshots(before: &ImpactSnapshot, after: &ImpactSnaps
         || before.tab_ui_sig != after.tab_ui_sig
         || before.find_bar_sig != after.find_bar_sig
         || before.inlay_sig != after.inlay_sig
+        || before.gutter_popup_sig != after.gutter_popup_sig
         || before.missing_on_disk_sig != after.missing_on_disk_sig
     {
         mask = mask.union(RegionMask::EDITOR);
