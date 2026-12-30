@@ -47,6 +47,7 @@ pub(super) struct Wave9GitLogState {
     pub(super) selected_ref_index: Option<usize>,
     pub(super) reset_modal: Option<crate::workbench_app::emit::bottom::git_log::log_models::ResetBranchModalState>,
     pub(super) reword_prompt: Option<crate::workbench_app::emit::bottom::git_log::log_models::RewordPromptState>,
+    pub(super) stash_modal: Option<crate::workbench_app::emit::bottom::git_log::log_models::StashModalState>,
 }
 
 impl Default for Wave9GitLogState {
@@ -72,6 +73,7 @@ impl Default for Wave9GitLogState {
             selected_ref_index: None,
             reset_modal: None,
             reword_prompt: None,
+            stash_modal: None,
         }
     }
 }

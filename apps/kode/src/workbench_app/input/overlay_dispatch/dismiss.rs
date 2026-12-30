@@ -68,6 +68,8 @@ fn dismiss_blocking_overlay(state: &mut WorkbenchState, overlay: TopmostOverlay)
                     log.cancel_reset_modal();
                 } else if log.reword_prompt().is_some() {
                     log.cancel_reword_prompt();
+                } else if log.stash_modal().is_some() {
+                    log.cancel_stash_modal();
                 } else {
                     log.cancel_destructive_reset();
                 }

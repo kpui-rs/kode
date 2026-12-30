@@ -176,7 +176,7 @@ pub(crate) fn plan_menu_action(
         }
         CommitMenuAction::CherryPick => plan_conflict_capable_op(
             repo,
-            vec!["cherry-pick".to_owned(), menu.oid.clone()],
+            vec!["cherry-pick".to_owned(), "--no-edit".to_owned(), menu.oid.clone()],
             "git-cherry-pick-label",
             tr_args("git-cherry-pick-bg", &[("short", ArgValue::Str(&menu.short_oid))]),
             tr_args("git-cherry-pick-done", &[("short", ArgValue::Str(&menu.short_oid))]),

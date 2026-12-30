@@ -16,6 +16,8 @@ use crate::workbench_app::shell_state::PopupKind;
 const VK_C: u32 = 0x43;
 const VK_N: u32 = 0x4E;
 const VK_F2: u32 = 0x71;
+const VK_UP_KEY: u32 = 0x26;
+const VK_DOWN_KEY: u32 = 0x28;
 
 /// Handles Git Log list keyboard shortcuts when `PanelId::Git` owns focus.
 ///
@@ -113,14 +115,22 @@ pub(super) fn handle_git_log_modal_key(
     state: &mut WorkbenchState,
     virtual_key: u32,
 ) -> Option<bool> {
-    let (reset_open, reword_open) = state
+    let (reset_open, reword_open, stash_open) = state
         .controller
         .try_borrow()
         .ok()
-        .map_or((false, false), |c| {
+        .map_or((false, false, false), |c| {
             let log = c.git_log();
-            (log.reset_modal().is_some(), log.reword_prompt().is_some())
+            (
+                log.reset_modal().is_some(),
+                log.reword_prompt().is_some(),
+                log.stash_modal().is_some(),
+            )
         });
+    if stash_open {
+        handle_stash_modal_key(state, virtual_key);
+        return Some(true);
+    }
     if reset_open {
         if let Ok(mut c) = state.controller.try_borrow_mut() {
             match virtual_key {
@@ -161,16 +171,43 @@ pub(super) fn handle_git_log_modal_key(
     None
 }
 
-/// Handles `TextInput` for the `Edit Commit Message…` (`F2`) reword modal.
+/// Handles `TextInput` for the `Edit Commit Message…` (`F2`) reword and Stash modals.
 pub(super) fn handle_git_log_modal_text(state: &mut WorkbenchState, text: &str) -> bool {
     let Ok(mut c) = state.controller.try_borrow_mut() else {
         return false;
     };
+    if c.git_log().stash_modal().is_some() {
+        c.git_log_mut().stash_modal_push_text(text);
+        return true;
+    }
     if c.git_log().reword_prompt().is_none() {
         return false;
     }
     c.git_log_mut().reword_prompt_push_text(text);
     true
+}
+
+fn handle_stash_modal_key(state: &mut WorkbenchState, virtual_key: u32) {
+    let Ok(mut c) = state.controller.try_borrow_mut() else {
+        return;
+    };
+    let is_push = matches!(
+        c.git_log().stash_modal().map(|m| &m.mode),
+        Some(crate::workbench_app::emit::bottom::git_log::log_models::StashDialogMode::Push { .. })
+    );
+    match virtual_key {
+        VK_ESCAPE => c.git_log_mut().cancel_stash_modal(),
+        VK_BACK if is_push => c.git_log_mut().stash_modal_pop_char(),
+        VK_UP_KEY if !is_push => c.git_log_mut().stash_modal_move_selection(-1),
+        VK_DOWN_KEY if !is_push => c.git_log_mut().stash_modal_move_selection(1),
+        VK_RETURN if is_push => match c.git_log_mut().confirm_stash_push_async() {
+            Ok(notice) | Err(notice) => state.shell.notice = Some(notice),
+        },
+        VK_RETURN => match c.git_log_mut().pop_selected_stash_async() {
+            Ok(notice) | Err(notice) => state.shell.notice = Some(notice),
+        },
+        _ => {}
+    }
 }
 
 /// Handles `KeyInput` inside the open `User` or `Paths` Git Log filter popover without trapping shortcuts.

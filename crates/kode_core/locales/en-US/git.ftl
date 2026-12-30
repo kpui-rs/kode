@@ -805,3 +805,36 @@ git-filter-section-files = Recent Paths
 git-filter-section-local = Local Branches
 git-filter-section-remote = Remote Branches
 git-filter-apply-query = Apply: { $query }
+
+# Wave 36 Stash Dialog & Conflict Detail
+git-op-conflict-detail = { $label } has { $count } conflict file(s) ({ $paths }); resolve then continue or abort
+git-stash-modal-title = Stash Changes
+git-stash-modal-unstash-title = Unstash Changes
+git-stash-modal-msg-placeholder = Optional stash message…
+git-stash-modal-include-untracked = Include untracked files
+git-stash-modal-stash-btn = Stash
+git-stash-modal-apply-btn = Apply
+git-stash-modal-pop-btn = Pop
+git-stash-modal-drop-btn = Drop
+git-stash-modal-close-btn = Close
+git-stash-modal-view-unstash = View Stashes…
+git-stash-modal-new-stash = New Stash…
+git-stash-modal-empty = No stash entries saved in this repository.
+git-stash-modal-files = { $count ->
+    [one] 1 file
+   *[other] { $count } files
+}
+git-stash-modal-none-selected = Select a stash entry first.
+git-stash-no-changes = No local changes to stash.
+git-stash-saved-msg = Stashed changes: { $message }
+git-stash-applied-sel = Applied { $selector } (kept in stash list)
+git-stash-popped-sel = Applied and dropped { $selector }
+git-stash-dropped-sel = Dropped { $selector }
+git-stash-bg-push = Stashing changes…
+git-stash-bg-apply = Applying { $selector }…
+git-stash-bg-pop = Popping { $selector }…
+git-stash-bg-drop = Dropping { $selector }…
+git-stash-op-busy = Wait for the current Git operation to finish.
+git-stash-apply-failed = Failed to apply { $selector }: { $err }
+git-stash-pop-failed = Failed to pop { $selector }: { $err }
+git-stash-drop-failed = Failed to drop { $selector }: { $err }

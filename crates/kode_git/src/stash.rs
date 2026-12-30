@@ -181,6 +181,40 @@ pub fn drop_stash(repo: &GitCliRepo, selector: &str) -> Result<(), GitError> {
     Ok(())
 }
 
+/// Pushes working-tree changes with an optional message and untracked-file flag.
+pub fn stash_push(
+    repo: &GitCliRepo,
+    message: &str,
+    include_untracked: bool,
+) -> Result<String, GitError> {
+    save_stash(
+        repo,
+        &StashSaveOptions {
+            message: message.to_owned(),
+            include_untracked,
+            keep_index: false,
+        },
+    )
+}
+
+/// Applies `stash@{index}` without dropping it, running dirty-worktree preflight first.
+pub fn stash_apply(repo: &GitCliRepo, index: usize) -> Result<StashPopOutcome, GitError> {
+    let selector = format!("stash@{{{index}}}");
+    apply_stash(repo, &selector, false)
+}
+
+/// Pops `stash@{index}` safely: runs dirty preflight and never drops on conflict.
+pub fn stash_pop(repo: &GitCliRepo, index: usize) -> Result<StashPopOutcome, GitError> {
+    let selector = format!("stash@{{{index}}}");
+    pop_stash(repo, &selector, false)
+}
+
+/// Drops `stash@{index}` explicitly, returning a typed `GitError` if the entry is missing.
+pub fn stash_drop(repo: &GitCliRepo, index: usize) -> Result<(), GitError> {
+    let selector = format!("stash@{{{index}}}");
+    drop_stash(repo, &selector)
+}
+
 fn apply_stash_inner(repo: &GitCliRepo, selector: &str) -> Result<StashPopOutcome, GitError> {
     let output = crate::git::isolation::GitCommandIsolation::build_command(
         crate::git::isolation::GitOpKind::WorktreeMutating,
@@ -188,6 +222,7 @@ fn apply_stash_inner(repo: &GitCliRepo, selector: &str) -> Result<StashPopOutcom
         false,
         ["stash", "apply", selector],
     )?
+    .env("GIT_TERMINAL_PROMPT", "0")
     .output()
     .map_err(|err| GitError::GitUnavailable {
         message: err.to_string(),
@@ -291,10 +326,17 @@ fn git_cmd(repo: &GitCliRepo, args: &[&str], label: &'static str) -> Result<Stri
         .map(std::ffi::OsString::from)
         .collect::<Vec<_>>();
     let op_kind = crate::git::isolation::classify_git_operation(&arguments);
-    let output = crate::git::isolation::GitCommandIsolation::build_command(
+    let mut cmd = crate::git::isolation::GitCommandIsolation::build_command(
         op_kind, repo, false, &arguments,
-    )?
-    .output()
+    )?;
+    cmd.env("GIT_TERMINAL_PROMPT", "0");
+    if args.first().copied() == Some("stash") && args.get(1).copied() == Some("push") {
+        // Git's internal `stash push -u` cleanup relies on non-literal pathspecs, so
+        // keeping GIT_LITERAL_PATHSPECS=1 silently leaves untracked files behind.
+        cmd.env_remove("GIT_LITERAL_PATHSPECS");
+    }
+    let output = cmd
+        .output()
     .map_err(|err| GitError::GitUnavailable {
         message: err.to_string(),
     })?;

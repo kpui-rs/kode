@@ -83,11 +83,15 @@ pub(crate) fn classify_legacy_notice(text: &str) -> ToastSeverity {
         || cleaned.contains("unable")
         || cleaned.contains("conflict")
         || cleaned.contains("could not")
+        || cleaned.contains("冲突")
+        || cleaned.contains("失败")
     {
         ToastSeverity::Error
     } else if cleaned.contains("warning")
         || cleaned.contains("warn")
         || cleaned.contains("skipped")
+        || cleaned.contains("blocked")
+        || cleaned.contains("阻止")
     {
         ToastSeverity::Warning
     } else if cleaned.contains("success")
@@ -97,8 +101,20 @@ pub(crate) fn classify_legacy_notice(text: &str) -> ToastSeverity {
         || cleaned.contains("replaced ")
         || cleaned.contains("rebased ")
         || cleaned.contains("merged")
+        || cleaned.contains("cherry-picked")
+        || cleaned.contains("reverted")
+        || cleaned.contains("stashed changes")
+        || cleaned.contains("applied and dropped")
+        || cleaned.contains("applied stash@{")
+        || cleaned.contains("dropped stash@{")
         || cleaned.contains("已创建副本")
         || cleaned.contains("已替换")
+        || cleaned.contains("已遴选")
+        || cleaned.contains("已回退")
+        || cleaned.contains("已应用")
+        || cleaned.contains("已储藏")
+        || cleaned.contains("已贮藏")
+        || cleaned.contains("已删除储藏")
     {
         ToastSeverity::Success
     } else {

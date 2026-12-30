@@ -60,6 +60,7 @@ fn resolve_blocking_overlay(state: &WorkbenchState) -> Option<TopmostOverlay> {
         log.destructive_guard().is_some()
             || log.reset_modal().is_some()
             || log.reword_prompt().is_some()
+            || log.stash_modal().is_some()
     }) {
         return Some(TopmostOverlay::DestructiveReset);
     }

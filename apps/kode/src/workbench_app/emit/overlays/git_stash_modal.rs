@@ -1,0 +1,392 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! Centered floating modal for Git `Stash Changes…` and `Unstash Changes…` workflows.
+
+use kode_core::i18n::ArgValue;
+use kode_git::StashEntry;
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
+
+use crate::workbench_app::emit::bottom::git_log::log_models::StashDialogMode;
+use crate::workbench_app::emit::common::{RenderContext, command_action, key, spacer, text_button};
+use crate::icons::KodeIcon;
+use crate::workbench_app::controller::GitLogController;
+use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::messages::Command;
+
+/// Maximum visible stash rows inside the Unstash modal list container.
+const MAX_VISIBLE_STASH_ROWS: usize = 12;
+
+/// Emits the centered Stash / Unstash modal when active on `GitLogController`.
+pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    let Some(modal) = context.view.git_log.stash_modal.as_ref() else {
+        return;
+    };
+    let node = key("kode/git_log/stash_modal_overlay");
+    let controls = &context.styles.shell.controls;
+    let sel = |raw| context.routes.git_log_select_branch.bind(raw);
+    writer.begin_container(node, controls.scrim);
+    writer.on_click(sel(GitLogController::ref_stash_cancel_payload()));
+
+    let dialog = node.child(1);
+    let title = match &modal.mode {
+        StashDialogMode::Push { .. } => tr("git-stash-modal-title"),
+        StashDialogMode::Unstash { .. } => tr("git-stash-modal-unstash-title"),
+    };
+    writer.begin_container(dialog, controls.dialog);
+    writer.a11y(SemanticRole::Dialog, &title);
+    writer.on_click(command_action(context, Command::Noop));
+
+    emit_header(writer, context, dialog.child(1), &title, &modal.repo_name);
+    match &modal.mode {
+        StashDialogMode::Push {
+            message,
+            include_untracked,
+            error,
+        } => {
+            emit_push_body(
+                writer,
+                context,
+                dialog.child(2),
+                message,
+                *include_untracked,
+                error.as_deref(),
+            );
+            emit_push_footer(writer, context, dialog.child(3));
+        }
+        StashDialogMode::Unstash {
+            entries,
+            selected_index,
+            error,
+        } => {
+            emit_unstash_body(
+                writer,
+                context,
+                dialog.child(2),
+                entries,
+                *selected_index,
+                error.as_deref(),
+            );
+            emit_unstash_footer(writer, context, dialog.child(3), !entries.is_empty());
+        }
+    }
+
+    writer.end();
+    writer.end();
+}
+
+fn emit_header(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    header: NodeKey,
+    title: &str,
+    repo_name: &str,
+) {
+    writer.container(header, context.styles.shell.frame.fit_row, |writer| {
+        writer.icon_source(
+            header.child(1),
+            KodeIcon::ListFlat.source(),
+            context.styles.text.accent,
+        );
+        writer.text_styled(header.child(2), context.styles.text.title, title);
+        spacer(writer, context, header.child(3));
+        if !repo_name.is_empty() {
+            writer.text_styled(header.child(4), context.styles.text.dim, repo_name);
+        }
+    });
+}
+
+fn emit_push_body(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    body: NodeKey,
+    message: &str,
+    include_untracked: bool,
+    error: Option<&str>,
+) {
+    let controls = &context.styles.shell.controls;
+    let styles = &context.styles.shell.git_diff;
+    let sel = |raw| context.routes.git_log_select_branch.bind(raw);
+
+    let input = body.child(1);
+    writer.container(input, context.styles.shell.dock.input, |writer| {
+        let placeholder = tr("git-stash-modal-msg-placeholder");
+        let (shown, style) = if message.is_empty() {
+            (placeholder.as_str(), styles.log_filter_placeholder)
+        } else {
+            (message, styles.log_filter_text)
+        };
+        writer.text_styled(input.child(1), style, shown);
+    });
+
+    let toggle = body.child(2);
+    let label = tr("git-stash-modal-include-untracked");
+    writer.begin_container(toggle, controls.menu_item);
+    writer.a11y(SemanticRole::Button, &label);
+    writer.a11y_value(if include_untracked {
+        "checked"
+    } else {
+        "unchecked"
+    });
+    writer.on_click(sel(GitLogController::ref_stash_toggle_untracked_payload()));
+    let mark = if include_untracked { "\u{2611}" } else { "\u{2610}" };
+    let mark_style = if include_untracked {
+        context.styles.text.accent
+    } else {
+        context.styles.text.dim
+    };
+    writer.text_styled(toggle.child(1), mark_style, mark);
+    writer.text_styled(toggle.child(2), context.styles.text.body, &label);
+    writer.end();
+
+    if let Some(err) = error {
+        writer.text_styled(body.child(3), context.styles.text.error, err);
+    }
+}
+
+fn emit_push_footer(writer: &mut SlotWriter, context: &RenderContext<'_>, footer: NodeKey) {
+    let controls = &context.styles.shell.controls;
+    let sel = |raw| context.routes.git_log_select_branch.bind(raw);
+    writer.container(footer, context.styles.shell.frame.fit_row, |writer| {
+        let view_label = tr("git-stash-modal-view-unstash");
+        text_button(
+            writer,
+            footer.child(1),
+            controls.button,
+            &view_label,
+            context.styles.text.muted,
+            sel(GitLogController::ref_stash_switch_to_unstash_payload()),
+        );
+        spacer(writer, context, footer.child(2));
+        let cancel_label = tr("common-cancel");
+        text_button(
+            writer,
+            footer.child(3),
+            controls.button,
+            &cancel_label,
+            context.styles.text.body,
+            sel(GitLogController::ref_stash_cancel_payload()),
+        );
+        let stash_label = tr("git-stash-modal-stash-btn");
+        text_button(
+            writer,
+            footer.child(4),
+            controls.button_for(&stash_label, true),
+            &stash_label,
+            context.styles.text.white,
+            sel(GitLogController::ref_stash_confirm_push_payload()),
+        );
+    });
+}
+
+fn emit_unstash_body(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    body: NodeKey,
+    entries: &[StashEntry],
+    selected_index: usize,
+    error: Option<&str>,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let list_node = body.child(1);
+    writer.container(list_node, styles.log_meta_box, |writer| {
+        if entries.is_empty() {
+            let empty = tr("git-stash-modal-empty");
+            writer.text_styled(list_node.child(1), context.styles.text.dim, &empty);
+            return;
+        }
+        let start = selected_index.saturating_sub(MAX_VISIBLE_STASH_ROWS / 2);
+        let end = (start + MAX_VISIBLE_STASH_ROWS).min(entries.len());
+        for (slot, entry) in entries[start..end].iter().enumerate() {
+            let real_index = start + slot;
+            emit_stash_row(
+                writer,
+                context,
+                list_node.child(10 + slot as u64),
+                entry,
+                real_index,
+                real_index == selected_index,
+            );
+        }
+    });
+
+    if let Some(err) = error {
+        writer.text_styled(body.child(2), context.styles.text.error, err);
+    }
+}
+
+fn emit_stash_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row: NodeKey,
+    entry: &StashEntry,
+    index: usize,
+    selected: bool,
+) {
+    let controls = &context.styles.shell.controls;
+    let sel = |raw| context.routes.git_log_select_branch.bind(raw);
+    let summary = if entry.message.is_empty() {
+        entry.branch.clone()
+    } else {
+        entry.message.clone()
+    };
+    let a11y_label = format!("{} {} {}", entry.selector, entry.branch, summary);
+    writer.begin_container(row, controls.menu_item);
+    writer.a11y(SemanticRole::Button, &a11y_label);
+    writer.a11y_value(if selected { "selected" } else { "unselected" });
+    writer.on_click(sel(GitLogController::ref_stash_select_payload(index)));
+
+    let indicator = if selected { "\u{25b8}" } else { " " };
+    writer.text_styled(
+        row.child(1),
+        if selected {
+            context.styles.text.accent
+        } else {
+            context.styles.text.dim
+        },
+        indicator,
+    );
+    writer.text_styled(
+        row.child(2),
+        if selected {
+            context.styles.text.accent
+        } else {
+            context.styles.text.muted
+        },
+        &entry.selector,
+    );
+    if !entry.branch.is_empty() {
+        writer.text_styled(row.child(3), context.styles.text.dim, &entry.branch);
+    }
+    writer.text_styled(
+        row.child(4),
+        if selected {
+            context.styles.text.title
+        } else {
+            context.styles.text.body
+        },
+        &summary,
+    );
+    spacer(writer, context, row.child(5));
+    let files_badge = tr_args(
+        "git-stash-modal-files",
+        &[("count", ArgValue::Int(entry.file_count as i64))],
+    );
+    writer.text_styled(row.child(6), context.styles.text.dim, &files_badge);
+    if !entry.relative_time.is_empty() {
+        writer.text_styled(row.child(7), context.styles.text.dim, &entry.relative_time);
+    }
+    writer.end();
+}
+
+fn emit_unstash_footer(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    footer: NodeKey,
+    has_selection: bool,
+) {
+    let controls = &context.styles.shell.controls;
+    let sel = |raw| context.routes.git_log_select_branch.bind(raw);
+    let noop = command_action(context, Command::Noop);
+    writer.container(footer, context.styles.shell.frame.fit_row, |writer| {
+        let new_label = tr("git-stash-modal-new-stash");
+        text_button(
+            writer,
+            footer.child(1),
+            controls.button,
+            &new_label,
+            context.styles.text.muted,
+            sel(GitLogController::ref_stash_switch_to_push_payload()),
+        );
+        spacer(writer, context, footer.child(2));
+
+        let apply_label = tr("git-stash-modal-apply-btn");
+        text_button(
+            writer,
+            footer.child(3),
+            controls.button,
+            &apply_label,
+            if has_selection {
+                context.styles.text.body
+            } else {
+                context.styles.text.dim
+            },
+            if has_selection {
+                sel(GitLogController::ref_stash_apply_selected_payload())
+            } else {
+                noop
+            },
+        );
+        let pop_label = tr("git-stash-modal-pop-btn");
+        text_button(
+            writer,
+            footer.child(4),
+            controls.button_for(&pop_label, has_selection),
+            &pop_label,
+            if has_selection {
+                context.styles.text.white
+            } else {
+                context.styles.text.dim
+            },
+            if has_selection {
+                sel(GitLogController::ref_stash_pop_selected_payload())
+            } else {
+                noop
+            },
+        );
+        let drop_label = tr("git-stash-modal-drop-btn");
+        text_button(
+            writer,
+            footer.child(5),
+            controls.button,
+            &drop_label,
+            if has_selection {
+                context.styles.text.error
+            } else {
+                context.styles.text.dim
+            },
+            if has_selection {
+                sel(GitLogController::ref_stash_drop_selected_payload())
+            } else {
+                noop
+            },
+        );
+        let close_label = tr("git-stash-modal-close-btn");
+        text_button(
+            writer,
+            footer.child(6),
+            controls.button,
+            &close_label,
+            context.styles.text.body,
+            sel(GitLogController::ref_stash_cancel_payload()),
+        );
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workbench_app::emit::bottom::git_log::log_models::StashModalState;
+
+    #[test]
+    fn stash_modal_ftl_keys_resolve_cleanly() {
+        for key in [
+            "git-stash-modal-title",
+            "git-stash-modal-unstash-title",
+            "git-stash-modal-msg-placeholder",
+            "git-stash-modal-include-untracked",
+            "git-stash-modal-stash-btn",
+            "git-stash-modal-apply-btn",
+            "git-stash-modal-pop-btn",
+            "git-stash-modal-drop-btn",
+            "git-stash-modal-close-btn",
+            "git-stash-modal-empty",
+        ] {
+            let val = tr(key);
+            assert!(!val.trim().is_empty(), "empty translation for {key}");
+            assert!(!val.contains("[[MISSING:"), "missing translation for {key}: {val}");
+        }
+        let state = StashModalState::new_unstash(std::path::PathBuf::new(), "repo".to_owned(), Vec::new());
+        assert!(state.selected_entry().is_none());
+    }
+}

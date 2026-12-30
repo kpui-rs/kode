@@ -98,6 +98,12 @@ pub(crate) enum QuickOpenAction {
     FoldLevel2,
     /// Toggles inline/gutter Git Blame annotations.
     ToggleGitBlame,
+    /// Opens the centered `Stash Changes…` modal dialog.
+    GitStashChanges,
+    /// Pops `stash@{0}` safely in the background with Toast feedback.
+    GitPopLatestStash,
+    /// Opens the centered `Unstash Changes…` modal dialog listing saved stashes.
+    GitUnstashChanges,
     /// Jumps the terminal viewport to the previous `OSC 133` prompt mark.
     TerminalPrevPrompt,
     /// Jumps the terminal viewport to the next `OSC 133` prompt mark.
@@ -212,6 +218,9 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("git.branches", "cmd-git-branches", "cmd-cat-git", "git branch checkout", QuickOpenAction::Command(Command::ToggleBranchPopup)),
     def("git.log", "cmd-git-log", "cmd-cat-git", "git log history graph", QuickOpenAction::Command(Command::OpenGitLog)),
     def("git.console", "cmd-git-console", "cmd-cat-git", "git console output", QuickOpenAction::Command(Command::GitConsole)),
+    def("git.stash_changes", "cmd-git-stash-changes", "cmd-cat-git", "git stash changes save wip untracked", QuickOpenAction::GitStashChanges),
+    def("git.stash_pop_latest", "cmd-git-stash-pop-latest", "cmd-cat-git", "git stash pop latest unstash apply", QuickOpenAction::GitPopLatestStash),
+    def("git.unstash_changes", "cmd-git-unstash-changes", "cmd-cat-git", "git unstash stash list apply pop drop", QuickOpenAction::GitUnstashChanges),
     def("terminal.focus", "cmd-terminal-focus", "cmd-cat-terminal", "terminal focus shell", QuickOpenAction::Command(Command::FocusTerminal)),
     def("terminal.new", "cmd-terminal-new", "cmd-cat-terminal", "terminal new shell create", QuickOpenAction::Command(Command::NewTerminal)),
     def("terminal.close", "cmd-terminal-close", "cmd-cat-terminal", "terminal close kill", QuickOpenAction::Command(Command::CloseTerminal)),

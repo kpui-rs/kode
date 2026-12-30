@@ -4,6 +4,9 @@
 //! Centered floating modals for unified `Reset Current Branch to Here…` (`Soft`/`Mixed`/`Hard`/`Keep`)
 //! and `Edit Commit Message…` (`F2`) rewording of `HEAD`.
 
+#[path = "git_stash_modal.rs"]
+mod git_stash_modal;
+
 use kode_core::i18n::ArgValue;
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
@@ -35,6 +38,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             prompt,
         );
     }
+    git_stash_modal::emit(writer, context);
 }
 
 /// Emits the unified centered `Reset Current Branch to Here` modal with 4 radio strategies.
