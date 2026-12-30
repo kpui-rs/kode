@@ -449,22 +449,8 @@ pub(crate) fn reduce_tab_context_action(
     }
 }
 
-/// Collects unpinned tabs strictly to the right (or left) of `target` in visual left-grouped order.
-fn relative_unpinned_tabs(state: &WorkbenchState, group: crate::workbench_app::controller::split_groups::EditorGroupId, target: kode_core::services::ViewId, right: bool) -> Vec<kode_core::services::ViewId> {
-    let raw_ids: Vec<u64> = state.controller.try_borrow().ok().map(|c| c.split_layout().all_tabs(group).into_iter().map(kode_core::services::ViewId::raw).collect()).unwrap_or_default();
-    let ordered = state.shell.w6.tabs_ui.visual_tab_order(&raw_ids);
-    let Some(idx) = ordered.iter().position(|&id| id == target.raw()) else { return Vec::new(); };
-    let slice = if right { &ordered[idx + 1..] } else { &ordered[..idx] };
-    slice.iter().copied().filter(|&id| !state.shell.w6.tabs_ui.is_pinned(id)).map(kode_core::services::ViewId::new).collect()
-}
-
-/// Closes `views` and focuses `target_view` only if the previously active tab actually closed.
-fn close_relative_tabs(state: &mut WorkbenchState, group: crate::workbench_app::controller::split_groups::EditorGroupId, target: kode_core::services::ViewId, views: &[kode_core::services::ViewId]) {
-    let prev = state.controller.try_borrow().ok().and_then(|c| c.active_view_id());
-    crate::workbench_app::tabs_state::reopen::close_views_and_record(state, group, views);
-    let lost_active = prev.is_some_and(|p| state.controller.try_borrow().is_ok_and(|c| !c.registry_view_ids().contains(&p)));
-    if lost_active { let _ = super::reduce::with_controller(state, |c| c.activate_view(target)); }
-}
+mod tab_close;
+use self::tab_close::{close_relative_tabs, relative_unpinned_tabs};
 
 #[cfg(test)]
 mod tests {
