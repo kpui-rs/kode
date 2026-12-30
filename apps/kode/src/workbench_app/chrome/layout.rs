@@ -91,7 +91,7 @@ pub(crate) struct DockStyles {
     pub(crate) commit_footer: StyleId,
     /// Transparent dock tool tab (inactive) with no underline, used for terminal session tabs.
     pub(crate) tool_tab: StyleId,
-    /// Active dock tool tab: same metrics with a thin `3px` accent bottom underline.
+    /// Active dock tool tab: same metrics with a thin `2px` accent bottom underline.
     pub(crate) tool_tab_active: StyleId,
     pub(crate) tree_row: StyleId,
     pub(crate) tree_row_selected: StyleId,
@@ -164,11 +164,13 @@ pub(crate) struct ControlStyles {
     pub(crate) button_tiers: [StyleId; 6],
     pub(crate) button_primary_tiers: [StyleId; 6],
     pub(crate) icon_button: StyleId,
+    pub(crate) icon_button_active: StyleId,
     pub(crate) header_icon_button: StyleId,
     pub(crate) window_button_min: StyleId,
     pub(crate) window_button_max: StyleId,
     pub(crate) window_close_button: StyleId,
     pub(crate) menu_item: StyleId,
+    pub(crate) menu_item_active: StyleId,
     pub(crate) menu_separator: StyleId,
     pub(crate) project_row: StyleId,
     pub(crate) project_text: StyleId,

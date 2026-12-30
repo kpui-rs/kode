@@ -50,6 +50,8 @@ pub(crate) const RAW_RESTART_SESSION: u64 = 116;
 pub(crate) const RAW_SCROLL_TO_BOTTOM: u64 = 117;
 /// Raw route tag clearing retained scrollback history on the active terminal mirror.
 pub(crate) const RAW_CLEAR_SCROLLBACK: u64 = 118;
+/// Raw route tag opening Settings directly on the Terminal configuration page.
+pub(crate) const RAW_OPEN_TERMINAL_SETTINGS: u64 = 119;
 /// Base raw tag for `TerminalContextAction::ALL[idx]` menu dispatch.
 pub(crate) const RAW_ACTION_BASE: u64 = 200;
 /// Base raw tag for launching discovered shell profile `idx`.
@@ -274,6 +276,15 @@ fn reduce_terminal_session_action(state: &mut WorkbenchState, raw: u64) -> Resul
                 let _ = c.terminal_slot_mut().clear_active_scrollback();
                 Ok(())
             })?;
+            Ok(true)
+        }
+        RAW_OPEN_TERMINAL_SETTINGS => {
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().close_profile_menu();
+                Ok(())
+            })?;
+            super::settings_h3::settings_draft::open(state);
+            super::settings_h3::settings_draft::select_legacy(state, 2);
             Ok(true)
         }
         _ => Ok(false),

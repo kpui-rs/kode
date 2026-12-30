@@ -11,12 +11,14 @@ mod split;
 mod split_tests;
 mod tabs;
 
-pub(crate) use self::chrome::emit_header_tools;
-pub(crate) use self::tabs::emit_session_tabs_inline;
+pub(crate) use self::chrome::{emit_header_leading_actions, emit_header_tools};
+pub(crate) use self::tabs::{
+    emit_session_tabs_inline, estimate_chip_width_px, visible_terminal_tabs_for_width,
+};
 
 use kpui::prelude::{BoundAction, NodeKey, Route, SemanticRole, SlotWriter};
 
-use self::chrome::{emit_find_bar, emit_profile_picker_bar};
+use self::chrome::emit_find_bar;
 use self::row_emit::{TerminalRowSpec, emit_terminal_row};
 use super::super::common::{RenderContext, command_action, key, text_button};
 use crate::workbench_app::i18n::{tr, tr_args};
@@ -54,17 +56,8 @@ pub(crate) fn emit_with_extras(
         writer.on_secondary_click(menu_action);
     }
 
-    // Session tabs are merged into the single-row bottom header (see `emit/bottom.rs`);
-    // the body only carries transient find/profile bars and the terminal grid.
-    if screen.profile_menu_open {
-        emit_profile_picker_bar(
-            writer,
-            context,
-            &screen.available_profiles,
-            screen.active_profile_idx,
-            node.child(5),
-        );
-    }
+    // Session tabs, new-tab (+), and shell profile dropdown trigger live in the single-row
+    // header (`emit/bottom.rs`); shell profiles open in an anchored floating popover overlay.
     if screen.find_open {
         emit_find_bar(writer, context, screen, node.child(4));
     }
@@ -82,10 +75,6 @@ pub(crate) fn emit_with_extras(
             area,
         );
         let bar_overhead_px = if screen.find_open {
-            crate::workbench_app::chrome::tokens::TERMINAL_FIND_HEIGHT_PX
-        } else {
-            0.0
-        } + if screen.profile_menu_open {
             crate::workbench_app::chrome::tokens::TERMINAL_FIND_HEIGHT_PX
         } else {
             0.0

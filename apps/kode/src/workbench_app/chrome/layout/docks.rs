@@ -63,7 +63,7 @@ fn register_tool_tab(
     metrics: tokens::UiScaleMetrics,
 ) -> Result<StyleId, RegisterError> {
     let underline = if active {
-        tokens::DOCK_TAB_UNDERLINE
+        tokens::TAB_UNDERLINE
     } else {
         0.0
     };

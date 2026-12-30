@@ -53,16 +53,7 @@ pub(crate) fn register(
         popup_anchor_stripe_left,
         popup_anchor_stripe_right,
     ) = register_popup_anchors(setup, colors)?;
-    let (
-        button,
-        icon_button,
-        header_icon_button,
-        window_button_min,
-        window_button_max,
-        window_close_button,
-        menu_item,
-        badge,
-    ) = buttons::register_buttons(setup, colors)?;
+    let btns = buttons::register_buttons(setup, colors)?;
     let (button_tiers, button_primary_tiers) = buttons::register_button_tiers(setup, colors)?;
     let menu_separator = register_menu_separator(setup, colors)?;
     let project_row = register_project_row(setup, colors)?;
@@ -95,19 +86,21 @@ pub(crate) fn register(
         dialog: overlays.dialog,
         quick_open_dialog: overlays.quick_open_dialog,
         menu: overlays.menu,
-        button,
+        button: btns.button,
         button_tiers,
         button_primary_tiers,
-        icon_button,
-        header_icon_button,
-        window_button_min,
-        window_button_max,
-        window_close_button,
-        menu_item,
+        icon_button: btns.icon_button,
+        icon_button_active: btns.icon_button_active,
+        header_icon_button: btns.header_icon_button,
+        window_button_min: btns.window_button_min,
+        window_button_max: btns.window_button_max,
+        window_close_button: btns.window_close_button,
+        menu_item: btns.menu_item,
+        menu_item_active: btns.menu_item_active,
         menu_separator,
         project_row,
         project_text,
-        badge,
+        badge: btns.badge,
     })
 }
 

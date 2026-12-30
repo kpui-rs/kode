@@ -69,3 +69,9 @@ terminal-profile-picker = Shell 配置
 terminal-menu-restart = 重启会话
 terminal-scroll-to-bottom = 回到底部
 terminal-clear-scrollback = 清空回滚
+
+# Wave 27 Terminal Header & Profile Popover
+terminal-profile-settings = 设置
+terminal-more-options = 更多选项
+terminal-hide-panel = 隐藏
+terminal-no-profiles = 未检测到可用 Shell

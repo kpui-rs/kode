@@ -69,3 +69,9 @@ terminal-profile-picker = Shell Profile
 terminal-menu-restart = Restart Session
 terminal-scroll-to-bottom = Scroll to Bottom
 terminal-clear-scrollback = Clear Scrollback
+
+# Wave 27 Terminal Header & Profile Popover
+terminal-profile-settings = Settings
+terminal-more-options = More Options
+terminal-hide-panel = Hide
+terminal-no-profiles = No shell profiles detected

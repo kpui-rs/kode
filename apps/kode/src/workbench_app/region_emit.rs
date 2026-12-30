@@ -214,7 +214,17 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
                 let status = inputs.controller.build_status_view();
                 (status.eol, status.encoding, status.language)
             });
-            let view = WorkbenchView::for_overlay(&overlay, terminal_menu_open, picker_doc_meta);
+            let mut view =
+                WorkbenchView::for_overlay(&overlay, terminal_menu_open, picker_doc_meta);
+            let slot = inputs.controller.terminal_slot();
+            if slot.is_profile_menu_open() {
+                let term = slot.screen_view(0);
+                view.terminal.profile_menu_open = true;
+                view.terminal.available_profiles = term.available_profiles;
+                view.terminal.active_profile_idx = term.active_profile_idx;
+                view.terminal.sessions = term.sessions;
+                view.pane_heights = inputs.controller.pane_heights();
+            }
             let mut ctx = with_view(&view, false, base_notice);
             ctx.recent_workspaces = &overlay.recent_workspaces;
             ctx.workspace_root = &overlay.workspace_root;

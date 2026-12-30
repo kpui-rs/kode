@@ -115,7 +115,14 @@ fn emit_split_leaf(
     } else {
         context.styles.text.dim
     };
-    writer.text_styled(pane_node.child(1), header_fg, &pane.label);
+    // Slim 20px pane header keeps split panes distinct without adding chrome when unsplit.
+    let pane_header = pane_node.child(1);
+    writer.begin_container(pane_header, context.styles.shell.frame.topbar_group);
+    if let Ok(ov) = LayoutOverride::new_checked(0.0, 20.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_H) {
+        writer.set_layout_override(ov);
+    }
+    writer.text_styled(pane_header.child(1), header_fg, &pane.label);
+    writer.end();
 
     let cursor_style = if pane.active && focused {
         context.styles.text.accent

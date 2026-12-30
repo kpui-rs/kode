@@ -12,14 +12,51 @@ use crate::workbench_app::emit::common::{
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::messages::terminal_g1::{
-    RAW_CLEAR_SCROLLBACK, RAW_FIND_OPEN, RAW_FIND_CLOSE, RAW_FIND_NEXT, RAW_FIND_PREV,
-    RAW_FIND_TOGGLE_CASE, RAW_FIND_TOGGLE_REGEX, RAW_PROFILE_BASE, RAW_RESTART_SESSION,
-    RAW_SCROLL_TO_BOTTOM, RAW_SPLIT_HORIZONTAL, RAW_SPLIT_VERTICAL, RAW_TOGGLE_PROFILE_MENU,
+    RAW_FIND_CLOSE, RAW_FIND_NEXT, RAW_FIND_OPEN, RAW_FIND_PREV, RAW_FIND_TOGGLE_CASE,
+    RAW_FIND_TOGGLE_REGEX, RAW_SCROLL_TO_BOTTOM, RAW_SPLIT_VERTICAL, RAW_TOGGLE_PROFILE_MENU,
 };
 use crate::workbench_app::terminal::TerminalScreenView;
 use crate::workbench_app::terminal::dialogs::clamp_char_boundary;
 
-/// Emits UIA-labeled lifecycle, scrollback, profile, split, and find controls in the header.
+/// Emits the compact `+` (new terminal) and `⌄` (shell profile popover) controls directly
+/// beside the inline session tabs on the left side of the single-row header.
+pub(crate) fn emit_header_leading_actions(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    parent: NodeKey,
+) {
+    icon_button_a11y(
+        writer,
+        parent.child(7),
+        context.styles.shell.controls.icon_button,
+        KodeIcon::Plus,
+        context.styles.text.muted,
+        command_action(context, Command::NewTerminal),
+        (SemanticRole::Button, &tr("terminal-new-tab")),
+    );
+    let profile_open = context.view.terminal.profile_menu_open;
+    let chevron_style = if profile_open {
+        context.styles.shell.controls.icon_button_active
+    } else {
+        context.styles.shell.controls.icon_button
+    };
+    let chevron_fg = if profile_open {
+        context.styles.text.body
+    } else {
+        context.styles.text.muted
+    };
+    icon_button_a11y(
+        writer,
+        parent.child(13),
+        chevron_style,
+        KodeIcon::ChevronDown,
+        chevron_fg,
+        context.routes.terminal_g1.bind(RAW_TOGGLE_PROFILE_MENU),
+        (SemanticRole::Button, &tr("terminal-profile-picker")),
+    );
+}
+
+/// Emits minimal right-side header tools: conditional scroll-to-bottom, find, and split right.
 pub(crate) fn emit_header_tools(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -38,42 +75,6 @@ pub(crate) fn emit_header_tools(
     }
     icon_button_a11y(
         writer,
-        parent.child(7),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::Plus,
-        context.styles.text.muted,
-        command_action(context, Command::NewTerminal),
-        (SemanticRole::Button, &tr("terminal-new-tab")),
-    );
-    icon_button_a11y(
-        writer,
-        parent.child(13),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::ChevronDown,
-        context.styles.text.muted,
-        context.routes.terminal_g1.bind(RAW_TOGGLE_PROFILE_MENU),
-        (SemanticRole::Button, &tr("terminal-profile-picker")),
-    );
-    icon_button_a11y(
-        writer,
-        parent.child(10),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::DiffSideBySide,
-        context.styles.text.muted,
-        context.routes.terminal_g1.bind(RAW_SPLIT_VERTICAL),
-        (SemanticRole::Button, &tr("terminal-split-right")),
-    );
-    icon_button_a11y(
-        writer,
-        parent.child(11),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::DiffTopBottom,
-        context.styles.text.muted,
-        context.routes.terminal_g1.bind(RAW_SPLIT_HORIZONTAL),
-        (SemanticRole::Button, &tr("terminal-split-down")),
-    );
-    icon_button_a11y(
-        writer,
         parent.child(12),
         context.styles.shell.controls.icon_button,
         KodeIcon::Search,
@@ -83,21 +84,12 @@ pub(crate) fn emit_header_tools(
     );
     icon_button_a11y(
         writer,
-        parent.child(17),
+        parent.child(10),
         context.styles.shell.controls.icon_button,
-        KodeIcon::Trash,
+        KodeIcon::DiffSideBySide,
         context.styles.text.muted,
-        context.routes.terminal_g1.bind(RAW_CLEAR_SCROLLBACK),
-        (SemanticRole::Button, &tr("terminal-clear-scrollback")),
-    );
-    icon_button_a11y(
-        writer,
-        parent.child(18),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::Refresh,
-        context.styles.text.muted,
-        context.routes.terminal_g1.bind(RAW_RESTART_SESSION),
-        (SemanticRole::Button, &tr("terminal-restart")),
+        context.routes.terminal_g1.bind(RAW_SPLIT_VERTICAL),
+        (SemanticRole::Button, &tr("terminal-split-right")),
     );
 }
 
@@ -207,56 +199,6 @@ fn emit_find_toggles(
         },
         context.routes.terminal_g1.bind(RAW_FIND_TOGGLE_REGEX),
     );
-}
-
-/// Emits clickable shell profile chips highlighting the active/default profile with a checkmark.
-pub(super) fn emit_profile_picker_bar(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    profiles: &[String],
-    active_profile_idx: Option<usize>,
-    node: NodeKey,
-) {
-    if profiles.is_empty() {
-        return;
-    }
-    writer.container(node, context.styles.shell.dock.commit_bar, |writer| {
-        for (idx, label) in profiles.iter().enumerate() {
-            let is_active = active_profile_idx == Some(idx);
-            let chip = node.child(10 + idx as u64);
-            let pill_style = if is_active {
-                context
-                    .styles
-                    .shell
-                    .controls
-                    .button_for(&format!("  {label}"), true)
-            } else {
-                context.styles.shell.controls.button_for(label, false)
-            };
-            let fg = if is_active {
-                context.styles.text.white
-            } else {
-                context.styles.text.body
-            };
-            writer.container(chip, pill_style, |writer| {
-                writer.on_click(
-                    context
-                        .routes
-                        .terminal_g1
-                        .bind(RAW_PROFILE_BASE + idx as u64),
-                );
-                writer.a11y(SemanticRole::Button, label);
-                if is_active {
-                    writer.icon_source(
-                        chip.child(1),
-                        KodeIcon::Check.source(),
-                        context.styles.text.white,
-                    );
-                }
-                writer.text_styled(chip.child(2), fg, label);
-            });
-        }
-    });
 }
 
 /// Emits the `14px` OSC-133 command block gutter marker (exit status stripe, fold icon, duration).

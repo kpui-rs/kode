@@ -139,7 +139,7 @@ fn format_rename_display(draft: &str, cursor_byte: usize, select_all: bool) -> S
 }
 
 /// Computes the allocated pixel width for the terminal session tab rail.
-fn terminal_rail_budget_px(context: &RenderContext<'_>) -> f32 {
+pub(crate) fn terminal_rail_budget_px(context: &RenderContext<'_>) -> f32 {
     let in_side = context
         .shell
         .placement(crate::workbench_app::shell_state::PanelId::Terminal)
@@ -147,13 +147,14 @@ fn terminal_rail_budget_px(context: &RenderContext<'_>) -> f32 {
         .dock_area()
         != crate::workbench_app::shell_state::DockArea::Bottom;
     if in_side {
-        return 250.0;
+        return 140.0;
     }
-    (context.viewport.width.0 - 76.0 - 20.0).max(88.0)
+    // Reserve space for both stripes (76px), title (~64px), `+`/`v` (~58px), and right icons (~156px).
+    (context.viewport.width.0 - 76.0 - 278.0).max(88.0)
 }
 
-/// Conservatively matches the `ControlStyles::button_for` tier width plus inter-pill gap.
-fn estimate_chip_width_px(label: &str) -> f32 {
+/// Conservatively matches the tab-chip width plus inter-tab gap for both layout and popover anchor.
+pub(crate) fn estimate_chip_width_px(label: &str) -> f32 {
     let chars = label.chars().count();
     let pill = if chars <= 4 {
         64.0
@@ -168,7 +169,7 @@ fn estimate_chip_width_px(label: &str) -> f32 {
 }
 
 /// Fits actual session-pill widths around the active tab after reserving both prev and next buttons.
-fn visible_terminal_tabs_for_width(
+pub(crate) fn visible_terminal_tabs_for_width(
     sessions: &[TerminalTabView],
     rail_width_px: f32,
 ) -> (&[TerminalTabView], usize) {
