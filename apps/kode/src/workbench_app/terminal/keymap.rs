@@ -37,14 +37,34 @@ pub(crate) enum TerminalShortcut {
     Paste,
     /// Clears retained scrollback history on the active terminal mirror (`Ctrl+Shift+K`).
     ClearScrollback,
+    /// Scrolls local scrollback up by one viewport page (`Shift+PageUp`).
+    ScrollPageUp,
+    /// Scrolls local scrollback down by one viewport page (`Shift+PageDown`).
+    ScrollPageDown,
+    /// Jumps local scrollback to the oldest retained line (`Shift+Home`).
+    ScrollToTop,
+    /// Snaps local scrollback back to live bottom output (`Shift+End`).
+    ScrollToBottom,
 }
 
 /// Classifies local terminal chords while keeping `Ctrl+L` flowing to the shell as `\x0c`.
+///
+/// Intercepts `Shift+PageUp/PageDown/Home/End` before PTY encoding so local scrollback navigation
+/// works reliably instead of being dropped when `Shift` is held.
 pub(crate) const fn classify_terminal_shortcut(
     virtual_key: u32,
     modifiers: u16,
 ) -> Option<TerminalShortcut> {
     let exact_mods = modifiers & (MOD_SHIFT | MOD_CONTROL | MOD_ALT | MOD_META);
+    if exact_mods == MOD_SHIFT {
+        return match virtual_key {
+            VK_PRIOR => Some(TerminalShortcut::ScrollPageUp),
+            VK_NEXT => Some(TerminalShortcut::ScrollPageDown),
+            VK_HOME => Some(TerminalShortcut::ScrollToTop),
+            VK_END => Some(TerminalShortcut::ScrollToBottom),
+            _ => None,
+        };
+    }
     if exact_mods != (MOD_CONTROL | MOD_SHIFT) {
         return None;
     }

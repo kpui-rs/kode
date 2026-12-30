@@ -64,3 +64,8 @@ terminal-find-next = Next Match
 terminal-find-close = Close Find
 terminal-find-button = Find
 terminal-profile-picker = Shell Profile
+
+# Wave 24 Terminal
+terminal-menu-restart = Restart Session
+terminal-scroll-to-bottom = Scroll to Bottom
+terminal-clear-scrollback = Clear Scrollback

@@ -20,6 +20,7 @@ mod shell_selector;
 mod slot_dd15;
 mod slot_extras;
 mod slot_ops;
+mod slot_restart;
 mod slot_split_find;
 mod style_runs;
 #[cfg(test)]
@@ -49,8 +50,7 @@ pub(crate) use self::palette::{AnsiPalette, BG_DEFAULT};
 pub(crate) use self::selection::TermPos;
 pub(crate) use self::selection::{TerminalSelection, byte_offset_to_cell_col, cluster_cell_width};
 use self::shell_selector::{
-    ShellProfile, available_shell_profiles, concise_shell_label, native_transport_for_command,
-    resolve_spawn_cwd,
+    ShellProfile, available_shell_profiles, native_transport_for_command, resolve_spawn_cwd,
 };
 pub(crate) use self::style_runs::AnsiStyleRun;
 pub(crate) use self::view_types::TerminalSplitPaneView;
@@ -82,6 +82,7 @@ pub(crate) struct TerminalSlot {
     pub(self) extras: layout_state::TerminalExtras,
     pub(self) delta_gen: u64,
     pub(self) custom_titles: BTreeMap<TerminalSessionId, String>,
+    pub(self) tab_order: Vec<TerminalSessionId>,
     pub(self) custom_env: BTreeMap<String, String>,
     pub(self) rename: Option<dialogs::TerminalRenameState>,
     pub(self) pending_close: Option<dialogs::PendingCloseConfirm>,
@@ -120,6 +121,7 @@ impl TerminalSlot {
             extras: layout_state::TerminalExtras::default(),
             delta_gen: 1,
             custom_titles: BTreeMap::new(),
+            tab_order: Vec::new(),
             custom_env: BTreeMap::new(),
             rename: None,
             pending_close: None,
@@ -235,6 +237,9 @@ impl TerminalSlot {
         self.mirrors
             .entry(id)
             .or_insert_with(|| TermScreenMirror::new(cols, rows));
+        if !self.tab_order.contains(&id) {
+            self.tab_order.push(id);
+        }
         self.delta_gen = self.delta_gen.saturating_add(1);
         Ok(id)
     }
@@ -295,6 +300,7 @@ impl TerminalSlot {
             self.mirrors.remove(&id);
             self.session_cwds.remove(&id);
             self.custom_titles.remove(&id);
+            self.tab_order.retain(|&tid| tid != id);
             self.paste_confirm_suppressed
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -361,24 +367,7 @@ impl TerminalSlot {
 
     /// Returns concise tab descriptors `(id, label, is_active)` for open sessions only.
     pub(crate) fn sessions_summary(&self) -> Vec<(TerminalSessionId, String, bool)> {
-        let active = self.manager.active_session_id();
-        self.manager
-            .summaries()
-            .into_iter()
-            .filter(TerminalSessionSummary::is_open)
-            .enumerate()
-            .map(|(index, summary)| {
-                let label = self
-                    .custom_titles
-                    .get(&summary.id())
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        let short = concise_shell_label(summary.title());
-                        format!("{short} {}", index + 1)
-                    });
-                (summary.id(), label, active == Some(summary.id()))
-            })
-            .collect()
+        self.ordered_session_summaries()
     }
 
     /// Returns the raw active session identity, if any session is currently selected.

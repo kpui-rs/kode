@@ -28,6 +28,8 @@ pub(crate) enum TerminalKeyOutcome {
     PasteRequest,
     /// `Ctrl+Shift+K` cleared retained scrollback history on the active terminal mirror.
     ClearedScrollback,
+    /// `Shift+PageUp/PageDown/Home/End` adjusted local scrollback without writing to the PTY.
+    ScrolledScrollback,
 }
 
 /// Encodes one normalized virtual-key press into VT/ANSI terminal input bytes.
@@ -35,7 +37,8 @@ pub(crate) const fn encode_key(virtual_key: u32, modifiers: u16) -> Option<&'sta
     encode_terminal_key(virtual_key, modifiers)
 }
 
-/// Handles local terminal chords (`Ctrl+Shift+C/V/K`) and VT key forwarding (`Ctrl+L` -> `\x0c`).
+/// Handles local terminal chords (`Ctrl+Shift+C/V/K`, `Shift+PageUp/PageDown/Home/End`) and VT
+/// key forwarding (`Ctrl+L` -> `\x0c`).
 ///
 /// Any keystroke written to the shell automatically snaps the active session's scrollback offset
 /// back to `0` so live output stays visible.
@@ -51,6 +54,22 @@ pub(crate) fn handle_terminal_key(
             TerminalShortcut::ClearScrollback => {
                 let _ = terminal.clear_active_scrollback();
                 TerminalKeyOutcome::ClearedScrollback
+            }
+            TerminalShortcut::ScrollPageUp => {
+                let _ = terminal.scroll_active_page_up();
+                TerminalKeyOutcome::ScrolledScrollback
+            }
+            TerminalShortcut::ScrollPageDown => {
+                let _ = terminal.scroll_active_page_down();
+                TerminalKeyOutcome::ScrolledScrollback
+            }
+            TerminalShortcut::ScrollToTop => {
+                let _ = terminal.scroll_active_to_top();
+                TerminalKeyOutcome::ScrolledScrollback
+            }
+            TerminalShortcut::ScrollToBottom => {
+                let _ = terminal.snap_active_to_bottom();
+                TerminalKeyOutcome::ScrolledScrollback
             }
         };
     }
@@ -142,6 +161,52 @@ mod tests {
         );
         assert!(send_text_and_snap(&mut slot, "echo ok").is_ok());
         paste_async_and_snap(&mut slot, "pasted".to_string());
+    }
+
+    #[test]
+    fn shift_page_home_end_route_to_local_scrollback_without_pty_encoding() {
+        use kode_terminal::{GridDelta, TermCell, TerminalRevision, TerminalSnapshotMeta};
+
+        const MOD_SHIFT: u16 = 1;
+        const VK_PRIOR: u32 = 0x21;
+        const VK_NEXT: u32 = 0x22;
+        const VK_END: u32 = 0x23;
+        const VK_HOME: u32 = 0x24;
+
+        let mut slot = TerminalSlot::new();
+        let id = slot
+            .open(TerminalTransport::LoopbackForTests)
+            .unwrap_or_else(|error| panic!("open failed: {error}"));
+        let init = GridDelta::new(
+            TerminalRevision::INITIAL,
+            TerminalSnapshotMeta::new(TerminalRevision::new(1), 8, 4),
+        )
+        .with_full_repaint(true);
+        assert!(slot.apply_mirror_delta_for_test(id, true, &init));
+        let mut prev = TerminalRevision::new(1);
+        for step in 1..=3_u32 {
+            let next = TerminalRevision::new(prev.raw() + 1);
+            let mut pushed = GridDelta::new(
+                prev,
+                TerminalSnapshotMeta::new(next, 8, 4).with_scrollback_lines(step * 4),
+            )
+            .with_full_repaint(true);
+            assert!(pushed.push_dirty_row(0, &[TermCell::from_char('L', 0xFFFF_FFFF, 0, 0); 8]));
+            assert!(slot.apply_mirror_delta_for_test(id, true, &pushed));
+            prev = next;
+        }
+        // Shift+PageUp/PageDown/Home/End must be intercepted locally, never returning SentBytes.
+        assert_eq!(handle_terminal_key(&mut slot, VK_PRIOR, MOD_SHIFT), TerminalKeyOutcome::ScrolledScrollback);
+        assert_eq!(slot.screen_view(4).scroll_offset, 4);
+        assert_eq!(handle_terminal_key(&mut slot, VK_HOME, MOD_SHIFT), TerminalKeyOutcome::ScrolledScrollback);
+        assert_eq!(slot.screen_view(4).scroll_offset, 12);
+        assert_eq!(handle_terminal_key(&mut slot, VK_NEXT, MOD_SHIFT), TerminalKeyOutcome::ScrolledScrollback);
+        assert_eq!(slot.screen_view(4).scroll_offset, 8);
+        assert_eq!(handle_terminal_key(&mut slot, VK_END, MOD_SHIFT), TerminalKeyOutcome::ScrolledScrollback);
+        assert_eq!(slot.screen_view(4).scroll_offset, 0);
+        // Confirm encode_key still refuses Shift-modified navigation keys.
+        assert_eq!(encode_key(VK_PRIOR, MOD_SHIFT), None);
+        assert_eq!(encode_key(VK_NEXT, MOD_SHIFT), None);
     }
 
     #[test]

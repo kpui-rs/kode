@@ -44,6 +44,12 @@ pub(crate) const RAW_CONFIRM_PASTE_OK: u64 = 113;
 pub(crate) const RAW_CONFIRM_PASTE_CANCEL: u64 = 114;
 /// Raw route tag toggling "Don't ask again for this session" in the paste dialog.
 pub(crate) const RAW_CONFIRM_PASTE_TOGGLE_SUPPRESS: u64 = 115;
+/// Raw route tag restarting the active terminal shell in the same tab and working directory.
+pub(crate) const RAW_RESTART_SESSION: u64 = 116;
+/// Raw route tag snapping the active terminal mirror back to live bottom output.
+pub(crate) const RAW_SCROLL_TO_BOTTOM: u64 = 117;
+/// Raw route tag clearing retained scrollback history on the active terminal mirror.
+pub(crate) const RAW_CLEAR_SCROLLBACK: u64 = 118;
 /// Base raw tag for `TerminalContextAction::ALL[idx]` menu dispatch.
 pub(crate) const RAW_ACTION_BASE: u64 = 200;
 /// Base raw tag for launching discovered shell profile `idx`.
@@ -245,8 +251,43 @@ fn reduce_terminal_bar_action(state: &mut WorkbenchState, raw: u64) -> Result<bo
             })?;
             Ok(true)
         }
+        _ => reduce_terminal_session_action(state, raw),
+    }
+}
+
+/// Handles header toolbar actions for restarting the active session or adjusting scrollback.
+fn reduce_terminal_session_action(state: &mut WorkbenchState, raw: u64) -> Result<bool, String> {
+    match raw {
+        RAW_RESTART_SESSION => {
+            restart_active_terminal(state)?;
+            Ok(true)
+        }
+        RAW_SCROLL_TO_BOTTOM => {
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().snap_active_to_bottom();
+                Ok(())
+            })?;
+            Ok(true)
+        }
+        RAW_CLEAR_SCROLLBACK => {
+            super::reduce::with_controller(state, |c| {
+                let _ = c.terminal_slot_mut().clear_active_scrollback();
+                Ok(())
+            })?;
+            Ok(true)
+        }
         _ => Ok(false),
     }
+}
+
+/// Applies configured environment overrides and restarts the active shell session in place.
+fn restart_active_terminal(state: &mut WorkbenchState) -> Result<(), String> {
+    let jsonc = state.shell.settings.jsonc_source.clone();
+    state.shell.active_input = ActiveInput::Terminal;
+    super::reduce::with_controller(state, |c| {
+        c.terminal_slot_mut().apply_env_from_jsonc(&jsonc);
+        c.terminal_slot_mut().restart_active().map(|_| ())
+    })
 }
 
 fn dispatch_context_action(
@@ -266,6 +307,7 @@ fn dispatch_context_action(
         | TerminalContextAction::MoveToBottom
         | TerminalContextAction::MoveToRight
         | TerminalContextAction::MoveToEditor
+        | TerminalContextAction::Restart
         | TerminalContextAction::KillSession => dispatch_layout_action(state, action),
     }
 }
@@ -374,6 +416,9 @@ fn dispatch_layout_action(
                 Ok(())
             })?;
         }
+        TerminalContextAction::Restart => {
+            restart_active_terminal(state)?;
+        }
         TerminalContextAction::KillSession => {
             super::reduce::with_controller(state, |c| {
                 let _ = c.terminal_slot_mut().request_close_active();
@@ -383,4 +428,32 @@ fn dispatch_layout_action(
         _ => {}
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn header_and_menu_restart_routes_invoke_restart_active() {
+        let base = std::env::temp_dir().join(format!("kode_w24_g1_route_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&base);
+        let controller = crate::workbench_app::controller::KodeWorkbench::new(&base)
+            .unwrap_or_else(|e| panic!("open workspace failed: {e}"));
+        let mut state = WorkbenchState::new(Rc::new(RefCell::new(controller)), kpui::types::WindowId::INVALID);
+
+        let header_err = reduce_terminal_g1(&mut state, RAW_RESTART_SESSION);
+        assert_eq!(header_err, Err("no active terminal session".to_string()));
+
+        let restart_idx = TerminalContextAction::ALL
+            .iter()
+            .position(|(a, _)| *a == TerminalContextAction::Restart)
+            .unwrap_or_else(|| panic!("Restart action missing from menu"));
+        let menu_err = reduce_terminal_g1(&mut state, RAW_ACTION_BASE + restart_idx as u64);
+        assert_eq!(menu_err, Err("no active terminal session".to_string()));
+        assert_eq!(state.shell.active_input, ActiveInput::Terminal);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

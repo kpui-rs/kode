@@ -233,3 +233,240 @@ fn mirror_preserves_history_across_alt_screen_and_full_ring_shrink() {
     assert_eq!(mirror.scrollback_len(), 2);
     assert_eq!(mirror.visible_lines(2, 2).0, &["Q0", "Q1"]);
 }
+
+/// Seeds a loopback session's mirror with `rows` visible height and `scrollback` history lines.
+fn seed_scrollback_mirror(slot: &mut TerminalSlot, id: kode_terminal::TerminalSessionId, rows: u16, scrollback: u32) {
+    let Some(mirror) = slot.mirrors.get_mut(&id) else {
+        panic!("expected mirror for session {id:?}");
+    };
+    let r0 = TerminalRevision::INITIAL;
+    let r1 = TerminalRevision::new(1);
+    let mut init = GridDelta::new(r0, TerminalSnapshotMeta::new(r1, 8, rows)).with_full_repaint(true);
+    for row in 0..rows {
+        assert!(init.push_dirty_row(row, &ascii_row(&format!("I{row}"), 8)));
+    }
+    assert!(mirror.apply_delta(&init));
+    let mut prev = r1;
+    let mut pushed_total = 0_u32;
+    while pushed_total < scrollback {
+        let step = (scrollback - pushed_total).min(u32::from(rows));
+        pushed_total += step;
+        let next = TerminalRevision::new(prev.raw() + 1);
+        let mut delta = GridDelta::new(
+            prev,
+            TerminalSnapshotMeta::new(next, 8, rows).with_scrollback_lines(pushed_total),
+        )
+        .with_full_repaint(true);
+        for row in 0..rows {
+            assert!(delta.push_dirty_row(row, &ascii_row(&format!("S{pushed_total}_{row}"), 8)));
+        }
+        assert!(mirror.apply_delta(&delta));
+        prev = next;
+    }
+}
+
+#[test]
+fn shift_page_home_end_scroll_local_scrollback_and_clamp() {
+    use super::super::keymap::{TerminalShortcut, classify_terminal_shortcut};
+
+    const MOD_SHIFT: u16 = 1;
+    const VK_PRIOR: u32 = 0x21;
+    const VK_NEXT: u32 = 0x22;
+    const VK_END: u32 = 0x23;
+    const VK_HOME: u32 = 0x24;
+
+    assert_eq!(classify_terminal_shortcut(VK_PRIOR, MOD_SHIFT), Some(TerminalShortcut::ScrollPageUp));
+    assert_eq!(classify_terminal_shortcut(VK_NEXT, MOD_SHIFT), Some(TerminalShortcut::ScrollPageDown));
+    assert_eq!(classify_terminal_shortcut(VK_HOME, MOD_SHIFT), Some(TerminalShortcut::ScrollToTop));
+    assert_eq!(classify_terminal_shortcut(VK_END, MOD_SHIFT), Some(TerminalShortcut::ScrollToBottom));
+
+    let mut slot = TerminalSlot::new();
+    let id = slot
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("open failed: {e}"));
+    // 4 visible rows with 10 lines of scrollback => max scroll offset is 10.
+    seed_scrollback_mirror(&mut slot, id, 4, 10);
+    assert_eq!(slot.screen_view(4).scroll_offset, 0);
+
+    assert!(slot.scroll_active_page_up());
+    assert_eq!(slot.screen_view(4).scroll_offset, 4);
+    assert!(slot.scroll_active_page_up());
+    assert_eq!(slot.screen_view(4).scroll_offset, 8);
+    // Clamps cleanly to max_scrollback (10) instead of overflowing.
+    assert!(slot.scroll_active_page_up());
+    assert_eq!(slot.screen_view(4).scroll_offset, 10);
+    assert!(!slot.scroll_active_page_up());
+    assert_eq!(slot.screen_view(4).scroll_offset, 10);
+
+    assert!(slot.scroll_active_page_down());
+    assert_eq!(slot.screen_view(4).scroll_offset, 6);
+    assert!(slot.scroll_active_to_top());
+    assert_eq!(slot.screen_view(4).scroll_offset, 10);
+    assert!(slot.snap_active_to_bottom());
+    assert_eq!(slot.screen_view(4).scroll_offset, 0);
+    // Clamps cleanly at 0 when already at live bottom.
+    assert!(!slot.scroll_active_page_down());
+    assert_eq!(slot.screen_view(4).scroll_offset, 0);
+
+    // Alt-screen has zero scrollback so page-up stays clamped at 0.
+    if let Some(mirror) = slot.mirrors.get_mut(&id) {
+        let rev = mirror.last_revision();
+        let mut alt = GridDelta::new(
+            rev,
+            TerminalSnapshotMeta::new(TerminalRevision::new(rev.raw() + 1), 8, 4)
+                .with_alternate_screen(true),
+        )
+        .with_full_repaint(true);
+        assert!(alt.push_dirty_row(0, &ascii_row("ALT", 8)));
+        assert!(mirror.apply_delta(&alt));
+    }
+    assert!(!slot.scroll_active_page_up());
+    assert_eq!(slot.screen_view(4).scroll_offset, 0);
+}
+
+#[test]
+fn scroll_to_bottom_and_clear_scrollback_reset_offset() {
+    let mut slot = TerminalSlot::new();
+    let id = slot
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("open failed: {e}"));
+    seed_scrollback_mirror(&mut slot, id, 4, 12);
+
+    assert!(slot.scroll_active_to_top());
+    assert_eq!(slot.screen_view(4).scroll_offset, 12);
+    let gen_before_snap = slot.delta_gen();
+    assert!(slot.snap_active_to_bottom());
+    assert_eq!(slot.screen_view(4).scroll_offset, 0);
+    assert!(slot.delta_gen() > gen_before_snap);
+
+    assert!(slot.scroll_active_page_up());
+    assert_eq!(slot.screen_view(4).scroll_offset, 4);
+    assert!(slot.clear_active_scrollback());
+    assert_eq!(slot.screen_view(4).scroll_offset, 0);
+    assert_eq!(slot.active_mirror().map(TermScreenMirror::scrollback_len), Some(0));
+}
+
+#[test]
+fn restart_session_preserves_tab_slot_title_cwd_and_split_tree() {
+    let base = std::env::temp_dir().join(format!("kode_w24_restart_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let mut slot = TerminalSlot::new();
+    let tab_a = slot
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("open tab_a failed: {e}"));
+    let tab_b = slot
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("open tab_b failed: {e}"));
+    let tab_c = slot
+        .open(TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("open tab_c failed: {e}"));
+
+    slot.set_custom_title(tab_b, Some("Build".to_string()));
+    slot.session_cwds.insert(tab_b, base.clone());
+    seed_scrollback_mirror(&mut slot, tab_b, 4, 8);
+    assert!(slot.switch_session(tab_b));
+    assert!(slot.scroll_active_page_up());
+    assert_eq!(slot.screen_view(4).scroll_offset, 4);
+
+    // Mount tab_b inside a split tree alongside tab_a to verify ratio/position preservation.
+    let mut tree = super::super::layout_state::TerminalSplitTree::single(tab_a);
+    assert!(tree.split_active(super::super::layout_state::SplitAxis::Vertical, tab_b));
+    assert!(tree.set_ratio_at(0, 0.35));
+    slot.extras.split_tree = Some(tree);
+
+    let restarted = slot
+        .restart_session_with_transport(tab_b, TerminalTransport::LoopbackForTests)
+        .unwrap_or_else(|e| panic!("restart failed: {e}"));
+    assert_ne!(restarted, tab_b);
+    assert!(
+        !slot.manager().summary(tab_b).is_some_and(|s| s.is_open()),
+        "restarted source session must be closed"
+    );
+    assert_eq!(slot.active_session_raw(), Some(restarted.raw()));
+    assert_eq!(slot.session_cwd(restarted), Some(base.as_path()));
+    assert_eq!(slot.screen_view(4).scroll_offset, 0);
+
+    let summaries = slot.sessions_summary();
+    assert_eq!(summaries.len(), 3);
+    assert_eq!(summaries[0].0, tab_a);
+    assert_eq!(summaries[1].0, restarted);
+    assert_eq!(summaries[1].1, "Build");
+    assert!(summaries[1].2);
+    assert_eq!(summaries[2].0, tab_c);
+
+    let tree_after = slot
+        .extras
+        .split_tree
+        .as_ref()
+        .unwrap_or_else(|| panic!("split tree lost on restart"));
+    assert_eq!(tree_after.leaves(), vec![tab_a, restarted]);
+    assert_eq!(tree_after.active_leaf, restarted);
+    assert!((tree_after.ratio_at(0).unwrap_or(0.0) - 0.35).abs() < f32::EPSILON);
+
+    // Closing everything and calling restart_active returns an explicit error instead of panicking.
+    let mut empty = TerminalSlot::new();
+    assert!(empty.restart_active().is_err());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn terminal_g1_header_and_menu_actions_wire_scroll_clear_and_restart() {
+    use crate::fixture::create_workbench_runtime;
+    use crate::workbench_app::emit::overlays::terminal_menu::TerminalContextAction;
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use crate::workbench_app::messages::terminal_g1::{
+        RAW_ACTION_BASE, RAW_CLEAR_SCROLLBACK, RAW_SCROLL_TO_BOTTOM,
+    };
+    use crate::workbench_app::shell_state::PanelId;
+    use kode_core::WorkbenchSettings;
+    use kpui::host::HeadlessHost;
+    use kpui::prelude::{Px, Size};
+    use kpui::types::WindowId;
+
+    let base = std::env::temp_dir().join(format!("kode_w24_g1_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&base);
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(720.0)));
+    let mut session =
+        create_workbench_runtime(&WorkbenchSettings::default(), host, &base, WindowId::INVALID)
+            .unwrap_or_else(|e| panic!("runtime init: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Terminal))
+        .unwrap_or_else(|e| panic!("toggle terminal: {e}"));
+    let id = {
+        let mut c = session.controller.borrow_mut();
+        let sid = c
+            .terminal_slot_mut()
+            .open(TerminalTransport::LoopbackForTests)
+            .unwrap_or_else(|e| panic!("open loopback: {e}"));
+        seed_scrollback_mirror(c.terminal_slot_mut(), sid, 4, 10);
+        assert!(c.terminal_slot_mut().scroll_active_page_up());
+        assert_eq!(c.terminal_slot().screen_view(4).scroll_offset, 4);
+        sid
+    };
+
+    session
+        .dispatch_message(WorkbenchMsg::TerminalG1Action(RAW_SCROLL_TO_BOTTOM))
+        .unwrap_or_else(|e| panic!("scroll to bottom dispatch: {e}"));
+    assert_eq!(session.controller.borrow().terminal_slot().screen_view(4).scroll_offset, 0);
+
+    {
+        let mut c = session.controller.borrow_mut();
+        assert!(c.terminal_slot_mut().scroll_active_page_up());
+    }
+    session
+        .dispatch_message(WorkbenchMsg::TerminalG1Action(RAW_CLEAR_SCROLLBACK))
+        .unwrap_or_else(|e| panic!("clear scrollback dispatch: {e}"));
+    assert_eq!(
+        session.controller.borrow().terminal_slot().active_mirror().map(TermScreenMirror::scrollback_len),
+        Some(0)
+    );
+    assert_eq!(session.controller.borrow().terminal_slot().active_session_raw(), Some(id.raw()));
+
+    let restart_idx = TerminalContextAction::ALL
+        .iter()
+        .position(|(a, _)| *a == TerminalContextAction::Restart)
+        .unwrap_or_else(|| panic!("Restart action missing from menu"));
+    assert_eq!(restart_idx, 12);
+    let _ = RAW_ACTION_BASE + restart_idx as u64;
+    let _ = std::fs::remove_dir_all(&base);
+}

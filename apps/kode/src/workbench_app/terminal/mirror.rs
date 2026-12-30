@@ -134,6 +134,20 @@ impl TermScreenMirror {
         changed
     }
 
+    /// Jumps the scrollback view offset to the oldest retained line, clamped to `visible`.
+    pub(crate) fn scroll_to_top(&mut self, visible: usize) -> bool {
+        let total = self.lines.len();
+        if visible == 0 || total <= visible {
+            let changed = !self.scroll_state.is_at_bottom();
+            self.set_scroll_offset(0, 0);
+            return changed;
+        }
+        let max_offset = total.saturating_sub(visible);
+        let prev = self.scroll_state.offset_from_bottom();
+        self.set_scroll_offset(max_offset, max_offset);
+        self.scroll_state.offset_from_bottom() != prev
+    }
+
     /// Clears retained scrollback history while keeping active screen rows and style runs aligned.
     pub(crate) fn clear_scrollback(&mut self) -> bool {
         let prefix = self.screen_start();

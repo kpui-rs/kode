@@ -32,6 +32,7 @@ pub(crate) enum TerminalContextAction {
     MoveToBottom,
     MoveToRight,
     MoveToEditor,
+    Restart,
     KillSession,
 }
 
@@ -53,6 +54,7 @@ impl TerminalContextAction {
         (Self::MoveToBottom, "terminal-menu-move-bottom"),
         (Self::MoveToRight, "terminal-menu-move-right"),
         (Self::MoveToEditor, "terminal-menu-move-editor"),
+        (Self::Restart, "terminal-menu-restart"),
         (Self::KillSession, "terminal-menu-kill"),
     ];
 
@@ -71,6 +73,7 @@ impl TerminalContextAction {
             Self::MoveToBottom => KodeIcon::ArrowDown,
             Self::MoveToRight => KodeIcon::ArrowRight,
             Self::MoveToEditor => KodeIcon::Code,
+            Self::Restart => KodeIcon::Refresh,
             Self::KillSession => KodeIcon::Close,
         }
     }
@@ -323,10 +326,14 @@ mod tests {
 
     #[test]
     fn terminal_menu_keeps_edit_first_and_danger_last_with_section_boundaries() {
-        assert_eq!(TerminalContextAction::ALL.len(), 13);
+        assert_eq!(TerminalContextAction::ALL.len(), 14);
         assert_eq!(TerminalContextAction::ALL[0].0, TerminalContextAction::Copy);
         assert_eq!(
             TerminalContextAction::ALL[12].0,
+            TerminalContextAction::Restart
+        );
+        assert_eq!(
+            TerminalContextAction::ALL[13].0,
             TerminalContextAction::KillSession
         );
         assert!(TerminalContextAction::Copy.shortcut().starts_with("Ctrl+"));
