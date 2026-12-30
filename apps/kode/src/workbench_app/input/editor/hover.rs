@@ -310,6 +310,10 @@ fn hit_symbol(
     let (line_start, _) = controller.line_byte_range_for_view(line_number)?;
     let text = controller.line_text_for_view(line_number)?;
     let local = usize::try_from(offset.checked_sub(line_start)?).ok()?;
+    // Leave URLs and `path:line[:col]` tokens to the clickable link handler on Ctrl+Click.
+    if crate::workbench_app::navigation::links::link_at_byte(&text, local).is_some() {
+        return None;
+    }
     let (start, end) = identifier_span(&text, local)?;
     Some(PointerHover {
         start: line_start + start as u64,

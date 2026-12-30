@@ -175,7 +175,7 @@ fn emit_lsp_and_git_rows(writer: &mut SlotWriter, context: &RenderContext<'_>, m
     let compare_branch_lbl = crate::workbench_app::i18n::tr("git-compare-with-branch");
     writer.begin_container(menu.child(99), context.styles.shell.controls.menu_separator);
     writer.end();
-    emit_goto_definition_row(writer, context, menu.child(5), &goto_lbl, goto_ready);
+    emit_goto_definition_row(writer, context, menu.child(5), &goto_lbl, has_doc);
     emit_lsp_nav_row(
         writer, context, menu.child(6), KodeIcon::SymbolType, &goto_type_lbl,
         "Ctrl+Shift+B", EditorContextAction::GoToTypeDefinition, goto_ready,

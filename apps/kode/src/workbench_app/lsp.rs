@@ -302,11 +302,12 @@ impl LspIntegration {
         &self.status
     }
 
+    /// Returns whether the initialized server advertised `definitionProvider`.
+    #[must_use]
+    pub(crate) fn supports_definition(&self) -> bool { self.is_external_running() && self.session.capabilities().supports_definition }
     /// Returns whether the initialized server advertised `documentFormattingProvider`.
     #[must_use]
-    pub(crate) fn supports_document_formatting(&self) -> bool {
-        self.is_external_running() && self.session.capabilities().supports_document_formatting
-    }
+    pub(crate) fn supports_document_formatting(&self) -> bool { self.is_external_running() && self.session.capabilities().supports_document_formatting }
 
     /// Emits `textDocument/didSave` when the document is synchronized on an initialized server.
     #[cfg_attr(not(test), allow(dead_code, reason = "Called by host save pipeline"))]

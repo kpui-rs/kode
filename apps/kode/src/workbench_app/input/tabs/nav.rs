@@ -24,7 +24,7 @@ thread_local! {
 
 /// Resets per-thread unified navigation source order (used by deterministic tests).
 #[cfg(test)]
-pub(super) fn reset_nav_order_for_test() {
+pub(crate) fn reset_nav_order_for_test() {
     NAV_FORWARD_ORDER.with(|s| s.borrow_mut().clear());
     NAV_BACK_ORDER.with(|s| s.borrow_mut().clear());
 }
@@ -142,6 +142,12 @@ pub(super) fn capture_current_nav_entry(state: &WorkbenchState) -> Option<Unifie
     Some(UnifiedNavEntry::new(path, line, col, scroll_line))
 }
 
+/// Records one LSP-stack jump onto the unified LIFO source order and clears stale forward marks.
+pub(crate) fn record_lsp_nav_source() {
+    NAV_BACK_ORDER.with(|s| s.borrow_mut().push(NavSource::Lsp));
+    NAV_FORWARD_ORDER.with(|s| s.borrow_mut().clear());
+}
+
 /// Records the active editor's exact 1-based `(path, line, col)` location and scroll offset.
 pub(crate) fn record_nav_location(state: &mut WorkbenchState) {
     let Some(cur) = capture_current_nav_entry(state) else {
@@ -162,6 +168,7 @@ pub(crate) fn record_nav_location(state: &mut WorkbenchState) {
         .nav_history
         .record(cur.path, (cur.line as u32, cur.col as u32));
     NAV_BACK_ORDER.with(|s| s.borrow_mut().push(NavSource::Tab));
+    NAV_FORWARD_ORDER.with(|s| s.borrow_mut().clear());
 }
 
 fn is_near_lsp(a: &kode_lsp::NavLocation, b: &UnifiedNavEntry) -> bool {

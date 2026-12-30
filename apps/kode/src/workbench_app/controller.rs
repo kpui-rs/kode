@@ -15,15 +15,14 @@ pub(crate) mod fs_helpers;
 pub(crate) mod git_commit;
 pub(crate) mod git_log;
 pub(crate) mod git_multi_repo;
+pub(crate) mod lsp;
 mod lsp_auto;
 mod multi_root;
 mod p1_services;
 mod plugin_ctrl;
 mod search_replace;
 mod session_host;
-pub(crate) use session_host::{
-    SessionPersistKey, msg_affects_session, persist_default_session, persist_if_session_changed,
-};
+pub(crate) use session_host::{SessionPersistKey, msg_affects_session, persist_default_session, persist_if_session_changed};
 mod git_log_overlay_state;
 pub(crate) mod split_groups;
 mod split_view;
