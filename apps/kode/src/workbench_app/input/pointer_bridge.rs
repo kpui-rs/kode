@@ -189,13 +189,9 @@ pub(crate) fn handle_event_with_ctx(
     }
     let mut capture = CaptureRequest::Keep;
     let rebuild = match event {
-        PlatformEvent::PointerButton {
-            button: PointerButton::Primary,
-            pressed: true,
-            position,
-            ..
-        } if !super::has_blocking_overlay(state) => {
+        PlatformEvent::PointerButton { button: PointerButton::Primary, pressed: true, position, .. } if !super::has_blocking_overlay(state) => {
             state.shell.w6.editor_context_menu = None;
+            let _ = crate::workbench_app::emit::overlays::gutter_menu::close_gutter_menu(state);
             handle_primary_down(state, bridge, ctx, now_ms, *position, &mut capture)
         }
         PlatformEvent::PointerButton { button: PointerButton::Secondary, pressed: true, position, .. } if !super::has_blocking_overlay(state) && !super::notification_pointer::pointer_over_notification_overlay(ctx, *position) => {
@@ -335,6 +331,7 @@ fn handle_primary_down(
         if let Some(sp_cap) = wheel_route::try_handle_split_pane_down(state, bridge, ctx, now_ms, position) {
             *capture = sp_cap; return true;
         }
+        if crate::workbench_app::emit::editor::blame_gutter::try_handle_blame_primary_click(state, ctx, position) { return true; }
         let visible = visible_editor_line_numbers(state);
         let target = resolve_pointer_target_with_state(state, ctx, position, &visible);
         return try_editor_primary_target(state, bridge, now_ms, position, target, capture)

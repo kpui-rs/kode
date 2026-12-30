@@ -802,3 +802,19 @@ git-show-file-history = 显示文件历史
 git-file-history-no-repo = 文件不在 Git 仓库中
 git-file-history-opened = 正在显示 { $path } 的 Git 历史
 git-file-history-no-active-file = 请先打开一个文件再查看其 Git 历史
+
+# Wave 38 Gutter Git Blame Annotations
+git-gutter-menu-annotate = 使用 Git Blame 注解
+git-gutter-menu-close-annotations = 关闭注解
+git-gutter-menu-show-commit = 在 Git 日志中显示提交
+git-gutter-menu-copy-commit-hash = 复制提交哈希
+git-gutter-menu-toggle-line-numbers = 切换行号显示
+git-gutter-menu-copy-line-ref = 复制行引用
+git-blame-uncommitted = 未提交
+git-blame-uncommitted-summary = 尚未提交
+git-blame-revealed-commit = 已在 Git 日志中定位提交 { $short }
+git-blame-copied-hash = 已复制提交哈希 { $short }
+git-blame-copied-line-ref = 已复制行引用：{ $reference }
+git-blame-not-in-repo = 文件不在 Git 仓库中
+git-blame-commit-unavailable = 所选行尚未包含已提交的 Git 版本
+git-blame-hunk-a11y = Blame { $short }，作者 { $author }：{ $summary }

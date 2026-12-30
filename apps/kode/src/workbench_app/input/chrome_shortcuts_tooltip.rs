@@ -120,6 +120,11 @@ fn hit_test_tooltip_target_ctx(
     {
         return Some((target, rect, None));
     }
+    if let Some(hit) =
+        crate::workbench_app::emit::editor::blame_gutter::hit_test_blame_tooltip(state, ctx, pos)
+    {
+        return Some(hit);
+    }
     hit_test_panel_tooltips_ctx(state, ctx, pos)
 }
 

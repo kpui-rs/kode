@@ -361,6 +361,7 @@ pub(super) fn handle_editor_secondary_down(
     }
     state.shell.focus_editor();
     state.shell.close_popup();
+    crate::workbench_app::emit::overlays::gutter_menu::close_gutter_menu(state);
     state.shell.w6.editor_context_menu = Some((position.x.0, position.y.0));
     true
 }
@@ -403,6 +404,7 @@ fn handle_split_editor_secondary_down(
     }
     state.shell.focus_editor();
     state.shell.close_popup();
+    crate::workbench_app::emit::overlays::gutter_menu::close_gutter_menu(state);
     state.shell.w6.editor_context_menu = Some((position.x.0, position.y.0));
     true
 }
@@ -419,8 +421,18 @@ pub(crate) fn handle_editor_secondary_target(
     if !super::focus::editor_document_active(state) {
         return false;
     }
+    if let super::editor::EditorPointerTarget::Gutter { line_number } = target {
+        state.shell.focus_editor();
+        crate::workbench_app::emit::overlays::gutter_menu::open_gutter_menu(
+            state,
+            line_number,
+            (position.x.0, position.y.0),
+        );
+        return true;
+    }
     state.shell.focus_editor();
     state.shell.close_popup();
+    crate::workbench_app::emit::overlays::gutter_menu::close_gutter_menu(state);
     state.shell.w6.editor_context_menu = Some((position.x.0, position.y.0));
     true
 }

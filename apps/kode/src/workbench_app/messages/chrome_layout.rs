@@ -387,6 +387,9 @@ fn reduce_rebase_msg(state: &mut WorkbenchState, msg: W10Msg, row: u64) {
 }
 
 pub(crate) fn reduce_gutter_popup_op(state: &mut WorkbenchState, op: u64) {
+    if crate::workbench_app::emit::overlays::gutter_menu::try_reduce_gutter_menu_op(state, op) {
+        return;
+    }
     let hunk_count = state.shell.w6.git_gutter.as_ref().map_or(0, |s| s.hunks().len());
     match op {
         0 if hunk_count > 0 => {

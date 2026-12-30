@@ -272,6 +272,7 @@ impl TooltipTracker {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TooltipStyles {
     pub(crate) pill: StyleId,
+    pub(crate) multiline_pill: StyleId,
     pub(crate) label_ink: StyleId,
     pub(crate) chord_ink: StyleId,
 }
@@ -284,6 +285,14 @@ impl TooltipStyles {
     ) -> Result<Self, RegisterError> {
         let sp = tokens::spacing();
         let fs = tokens::font_scale();
+        let pill_paint = PaintStyle::new()
+            .with_background(ColorVal::literal(colors.popup))
+            .with_foreground(ColorVal::literal(colors.text_body))
+            .with_border_color(ColorVal::literal(colors.popup_border))
+            .with_border_widths(Edges::all(Px(1.0)))
+            .with_corner_radii(Corners::all(tokens::CONTROL_GAP))
+            .with_font_size(tokens::FONT_STATUS)
+            .with_elevation(kpui::style::Elevation::High);
         let pill = setup
             .intern_style(
                 StyleEntry::new()
@@ -296,16 +305,23 @@ impl TooltipStyles {
                         )
                         .with_gap(sp.s4()),
                     )
-                    .with_paint(
-                        PaintStyle::new()
-                            .with_background(ColorVal::literal(colors.popup))
-                            .with_foreground(ColorVal::literal(colors.text_body))
-                            .with_border_color(ColorVal::literal(colors.popup_border))
-                            .with_border_widths(Edges::all(Px(1.0)))
-                            .with_corner_radii(Corners::all(tokens::CONTROL_GAP))
-                            .with_font_size(tokens::FONT_STATUS)
-                            .with_elevation(kpui::style::Elevation::High),
+                    .with_paint(pill_paint)
+                    .with_transition(TransitionSpec::micro()),
+            )
+            .map_err(|_| RegisterError::RegistryFull)?;
+        let multiline_pill = setup
+            .intern_style(
+                StyleEntry::new()
+                    .with_layout(
+                        crate::workbench_app::chrome::column(
+                            Sizing::FitContent,
+                            Sizing::FitContent,
+                            Edges::new(sp.s6(), sp.s8(), sp.s6(), sp.s8()),
+                            AlignItems::Start,
+                        )
+                        .with_gap(Px(2.0)),
                     )
+                    .with_paint(pill_paint)
                     .with_transition(TransitionSpec::micro()),
             )
             .map_err(|_| RegisterError::RegistryFull)?;
@@ -329,6 +345,7 @@ impl TooltipStyles {
             .map_err(|_| RegisterError::RegistryFull)?;
         Ok(Self {
             pill,
+            multiline_pill,
             label_ink,
             chord_ink,
         })
@@ -348,10 +365,10 @@ pub(crate) fn emit_tooltip(
     if label.is_empty() {
         return;
     }
-    let max_width = if matches!(active.target, TooltipTargetId::ExplorerRow(_)) {
-        520.0
-    } else {
-        320.0
+    let max_width = match active.target {
+        TooltipTargetId::ExplorerRow(_) => 520.0,
+        TooltipTargetId::BlameGutterLine(_) => 480.0,
+        _ => 320.0,
     };
     let est_size = estimate_tooltip_size(&label, active.shortcut, max_width);
     let anchor = Rect {
@@ -368,6 +385,16 @@ pub(crate) fn emit_tooltip(
         context.shell.scale_factor,
     );
     let node = key("kode/overlay/tooltip");
+    if let Some((first, rest)) = label.split_once('\n') {
+        writer.begin_container(node, styles.multiline_pill);
+        Anchored::apply_offset(writer, origin.x.0, origin.y.0);
+        writer.text_styled(node.child(1), styles.label_ink, first);
+        if !rest.is_empty() {
+            writer.text_styled(node.child(2), styles.chord_ink, rest);
+        }
+        writer.end();
+        return;
+    }
     writer.begin_container(node, styles.pill);
     Anchored::apply_offset(writer, origin.x.0, origin.y.0);
     writer.text_styled(node.child(1), styles.label_ink, &label);
@@ -421,6 +448,7 @@ fn active_label(active: &ActiveTooltip, context: &RenderContext<'_>) -> String {
                     .map(|item| item.tooltip.clone())
             })
             .unwrap_or_default(),
+        TooltipTargetId::BlameGutterLine(_) => active.dynamic_text.clone().unwrap_or_default(),
         _ => crate::workbench_app::i18n::tr(active.label_key),
     }
 }
@@ -432,9 +460,16 @@ fn estimate_tooltip_size(label: &str, shortcut: Option<&str>, max_width: f32) ->
             .map(|ch| if ch.is_ascii() { 6.6 } else { 11.8 })
             .sum()
     };
+    let line_count = label.lines().count().max(1);
+    let widest = label.lines().map(text_px).fold(0.0_f32, f32::max);
     let chord_w = shortcut.map_or(0.0, |s| 14.0 + text_px(s));
-    let width = (18.0 + text_px(label) + chord_w).clamp(44.0, max_width);
-    Size::new(Px(width), tokens::spacing().s24())
+    let width = (18.0 + widest + chord_w).clamp(44.0, max_width);
+    let height = if line_count > 1 {
+        Px((14.0 + line_count as f32 * 16.0).min(80.0))
+    } else {
+        tokens::spacing().s24()
+    };
+    Size::new(Px(width), height)
 }
 
 #[cfg(test)]

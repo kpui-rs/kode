@@ -1,0 +1,292 @@
+// @author kongweiguang
+#![deny(unsafe_code)]
+
+//! End-to-end integration tests for gutter right-click menu, blame column emission,
+//! hover tooltips, click-to-reveal in Git Log, Escape dismissal, and zero closed overhead.
+
+use std::cell::RefCell;
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use kpui::platform::{PlatformCommand, PlatformEvent};
+use kpui::prelude::{HeadlessHost, Point, Px, SemanticRole, Size, WindowId};
+
+use super::*;
+use crate::workbench_app::controller::KodeWorkbench;
+use crate::workbench_app::emit::overlays::gutter_menu::{
+    GutterMenuAction, is_gutter_menu_open, try_reduce_gutter_menu_op,
+};
+use crate::workbench_app::input::editor::EditorPointerTarget;
+use crate::workbench_app::input::handle_editor_secondary_target;
+use crate::workbench_app::messages::WorkbenchState;
+use crate::workbench_app::shell_state::PanelId;
+
+static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
+
+fn temp_git_repo(name: &str, body: &str) -> (PathBuf, String, WorkbenchState) {
+    let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("kode-w38-blame-{name}-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    let git = |args: &[&str]| -> String {
+        let out = std::process::Command::new("git")
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("git: {e}"));
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    git(&["init", "-b", "main"]);
+    git(&["config", "user.email", "alice@example.com"]);
+    git(&["config", "user.name", "Alice Dev"]);
+    fs::write(root.join("lib.rs"), body).unwrap_or_else(|e| panic!("write: {e}"));
+    git(&["add", "lib.rs"]);
+    git(&["commit", "--quiet", "-m", "feat: blame fixture"]);
+    let oid = git(&["rev-parse", "HEAD"]);
+    let mut wb = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb: {e}"));
+    wb.open_file("lib.rs").unwrap_or_else(|e| panic!("open: {e}"));
+    let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
+    state.shell.viewport_width = 1280.0;
+    state.shell.viewport_height = 820.0;
+    (root, oid, state)
+}
+
+#[test]
+fn gutter_right_click_opens_menu_and_escape_unwinds_cleanly() {
+    let (root, _oid, mut state) = temp_git_repo("rclick", "fn a() {}\nfn b() {}\n");
+    let pos = Point::new(Px(64.0), Px(120.0));
+    assert!(handle_editor_secondary_target(
+        &mut state,
+        EditorPointerTarget::Gutter { line_number: 2 },
+        pos,
+    ));
+    assert!(is_gutter_menu_open(&state));
+    assert!(state.shell.w6.editor_context_menu.is_none());
+    let snap = state.shell.w6.git_gutter_sync.gutter_menu();
+    assert_eq!(snap.as_ref().map(|m| m.line_number), Some(2));
+    assert_eq!(snap.as_ref().map(|m| m.anchor_pos), Some((64.0, 120.0)));
+
+    // Escape closes the gutter menu as a single overlay layer.
+    assert!(crate::workbench_app::input::handle_platform_event(
+        &mut state,
+        &PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: 0x1B,
+            pressed: true,
+            modifiers: 0,
+        },
+    ));
+    assert!(!is_gutter_menu_open(&state));
+
+    // Secondary-clicking code text opens the regular editor menu and closes any gutter menu.
+    assert!(handle_editor_secondary_target(
+        &mut state,
+        EditorPointerTarget::Gutter { line_number: 1 },
+        pos,
+    ));
+    assert!(handle_editor_secondary_target(
+        &mut state,
+        EditorPointerTarget::CodeLine {
+            line_number: 1,
+            byte_in_line: Some(0),
+            rel_x_px: None,
+            seg_idx: 0,
+        },
+        Point::new(Px(220.0), Px(120.0)),
+    ));
+    assert!(!is_gutter_menu_open(&state));
+    assert!(state.shell.w6.editor_context_menu.is_some());
+
+    drop(state);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn gutter_menu_actions_annotate_copy_toggle_and_reveal_commit_in_git_log() {
+    let (root, oid, mut state) = temp_git_repo("actions", "fn first() {}\nfn second() {}\n");
+    let porcelain = format!(
+        "{oid} 1 1 2\nauthor Alice Dev\nauthor-time 1798588800\nsummary feat: blame fixture\nfilename lib.rs\n\tfn first() {{}}\n{oid} 2 2\n\tfn second() {{}}\n"
+    );
+    let lines: Vec<(u64, BlameLineInfo, i64)> = kode_git::parse_blame_porcelain(&porcelain)
+        .into_iter()
+        .enumerate()
+        .map(|(i, info)| ((i + 1) as u64, info, 1_798_588_800))
+        .collect();
+    let rev = state.controller.borrow().active_tab().map_or(0, |t| t.buffer().revision().raw());
+    state.shell.w6.git_gutter_sync.blame_store_for_test("lib.rs", rev, lines);
+
+    // Closed gutter -> Annotate with Git Blame enables blame from cache.
+    assert!(handle_editor_secondary_target(
+        &mut state,
+        EditorPointerTarget::Gutter { line_number: 1 },
+        Point::new(Px(40.0), Px(96.0)),
+    ));
+    assert!(try_reduce_gutter_menu_op(&mut state, GutterMenuAction::AnnotateWithBlame.raw()));
+    assert!(state.shell.w6.blame_visible);
+    assert_eq!(state.shell.w6.blame_lines.len(), 2);
+
+    // Open gutter -> Copy Commit Hash writes full OID to clipboard.
+    assert!(handle_editor_secondary_target(
+        &mut state,
+        EditorPointerTarget::Gutter { line_number: 2 },
+        Point::new(Px(40.0), Px(118.0)),
+    ));
+    assert_eq!(
+        state.shell.w6.git_gutter_sync.gutter_menu().and_then(|m| m.commit_oid),
+        Some(oid.clone())
+    );
+    assert!(try_reduce_gutter_menu_op(&mut state, GutterMenuAction::CopyCommitHash.raw()));
+    assert!(state.pending_commands.iter().any(|cmd| matches!(
+        cmd,
+        PlatformCommand::SetClipboardText { text } if text == &oid
+    )));
+
+    // Copy Line Reference writes `<rel>:<line>`.
+    assert!(handle_editor_secondary_target(
+        &mut state,
+        EditorPointerTarget::Gutter { line_number: 2 },
+        Point::new(Px(40.0), Px(118.0)),
+    ));
+    assert!(try_reduce_gutter_menu_op(&mut state, GutterMenuAction::CopyLineReference.raw()));
+    assert!(state.pending_commands.iter().any(|cmd| matches!(
+        cmd,
+        PlatformCommand::SetClipboardText { text } if text == "lib.rs:2"
+    )));
+
+    // Clicking a blame row reveals that commit in Git Log (selected directly or filtered by OID).
+    assert!(try_reduce_gutter_menu_op(&mut state, BLAME_REVEAL_LINE_BASE + 2));
+    assert!(state.shell.bottom.open);
+    assert_eq!(state.shell.bottom.active, PanelId::Git);
+    let revealed = state.controller.borrow().git_log().selected_handle_for_ui().is_some()
+        || state.controller.borrow().git_log().active_filter().query == oid[..7];
+    assert!(revealed, "expected commit {} selected or filtered in Git Log", &oid[..7]);
+    assert_eq!(state.shell.w6.git_log_query, &oid[..7]);
+
+    // Toggle line numbers flips cleanly.
+    let initial_ln = state.shell.settings.line_numbers;
+    assert!(try_reduce_gutter_menu_op(&mut state, GutterMenuAction::ToggleLineNumbers.raw()));
+    assert_eq!(state.shell.settings.line_numbers, !initial_ln);
+
+    // Close Annotations clears immediately.
+    assert!(try_reduce_gutter_menu_op(&mut state, GutterMenuAction::CloseAnnotations.raw()));
+    assert!(!state.shell.w6.blame_visible);
+    assert!(state.shell.w6.blame_lines.is_empty());
+
+    drop(state);
+    let _ = fs::remove_dir_all(&root);
+}
+
+fn init_emit_fixture(name: &str, file: &str, body: &str) -> (PathBuf, String) {
+    let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("kode-w38-{name}-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    let git = |args: &[&str]| -> String {
+        let out = std::process::Command::new("git")
+            .current_dir(&root)
+            .args(args)
+            .output()
+            .unwrap_or_else(|e| panic!("git: {e}"));
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    };
+    git(&["init", "-b", "main"]);
+    git(&["config", "user.email", "alice@example.com"]);
+    git(&["config", "user.name", "Alice Dev"]);
+    fs::write(root.join(file), body).unwrap_or_else(|e| panic!("write: {e}"));
+    git(&["add", file]);
+    git(&["commit", "--quiet", "-m", "feat: emit"]);
+    let oid = git(&["rev-parse", "HEAD"]);
+    (root, oid)
+}
+
+#[test]
+fn blame_gutter_emits_only_when_open_and_has_zero_overhead_when_closed() {
+    let (root, oid) = init_emit_fixture("emit", "main.rs", "fn alpha() {}\nfn beta() {}\n");
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::default(),
+        host,
+        &root,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime: {e}"));
+    let file_id = session
+        .runtime
+        .state()
+        .unwrap_or_else(|e| panic!("state: {e}"))
+        .0
+        .paths
+        .borrow_mut()
+        .intern("main.rs");
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::OpenFile(file_id))
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("frame closed: {e}"));
+    let closed_buttons = editor_button_labels(&session);
+    assert!(
+        !closed_buttons.iter().any(|l| l.starts_with("Blame ")),
+        "closed annotations must emit zero blame cells: {closed_buttons:?}"
+    );
+
+    // Populate blame cache and turn annotations ON through the real gutter menu route.
+    {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        let porcelain = format!(
+            "{oid} 1 1 2\nauthor Alice Dev\nauthor-time 1798588800\nsummary feat: emit\nfilename main.rs\n\tfn alpha() {{}}\n{oid} 2 2\n\tfn beta() {{}}\n"
+        );
+        let lines: Vec<(u64, BlameLineInfo, i64)> = kode_git::parse_blame_porcelain(&porcelain)
+            .into_iter()
+            .enumerate()
+            .map(|(i, info)| ((i + 1) as u64, info, 1_798_588_800))
+            .collect();
+        let rev = st.0.controller.borrow().active_tab().map_or(0, |t| t.buffer().revision().raw());
+        st.0.shell.w6.git_gutter_sync.blame_store_for_test("main.rs", rev, lines);
+    }
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::W10(
+            crate::workbench_app::messages::chrome_layout::W10Msg::GutterPopupOp(
+                GutterMenuAction::AnnotateWithBlame.raw(),
+            ),
+        ))
+        .unwrap_or_else(|e| panic!("annotate dispatch: {e}"));
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("frame open: {e}"));
+    let open_buttons = editor_button_labels(&session);
+    assert!(
+        open_buttons.iter().any(|l| l.starts_with(&format!("Blame {}", &oid[..7]))),
+        "open annotations must emit clickable blame cells: {open_buttons:?}"
+    );
+
+    // Closing removes all blame cells immediately.
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::W10(
+            crate::workbench_app::messages::chrome_layout::W10Msg::GutterPopupOp(
+                GutterMenuAction::CloseAnnotations.raw(),
+            ),
+        ))
+        .unwrap_or_else(|e| panic!("close dispatch: {e}"));
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("frame closed again: {e}"));
+    let after_buttons = editor_button_labels(&session);
+    assert!(!after_buttons.iter().any(|l| l.starts_with("Blame ")));
+
+    drop(session);
+    let _ = fs::remove_dir_all(&root);
+}
+
+fn editor_button_labels(session: &crate::fixture::WorkbenchSession<HeadlessHost>) -> Vec<String> {
+    let kernel = session.runtime.kernel();
+    let Some(slots) = kernel.committed_scope_slots(session.scopes.editor) else {
+        return Vec::new();
+    };
+    slots
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, _)| {
+            let (role, name) = kernel.committed_a11y(session.scopes.editor, idx as u32)?;
+            (role == SemanticRole::Button).then_some(name.to_owned())
+        })
+        .collect()
+}
