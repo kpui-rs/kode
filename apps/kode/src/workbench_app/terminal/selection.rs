@@ -92,6 +92,7 @@ impl TerminalSelection {
     }
 
     /// Selects the entire retained scrollback and active screen buffer.
+    #[cfg(test)]
     pub(crate) fn select_all(&mut self, mirror: &TermScreenMirror) -> bool {
         let total = mirror.total_lines();
         if total == 0 {
@@ -250,6 +251,7 @@ pub(crate) fn terminal_col_x_px(line: &str, byte_offset: usize, cell_w: f32) -> 
 }
 
 /// Computes the total terminal cell column width of `line`.
+#[cfg(test)]
 pub(crate) fn line_cell_width(line: &str) -> usize {
     let boundaries = compute_grapheme_boundaries(line);
     boundaries

@@ -466,7 +466,7 @@ fn terminal_g1_header_and_menu_actions_wire_scroll_clear_and_restart() {
         .iter()
         .position(|(a, _)| *a == TerminalContextAction::Restart)
         .unwrap_or_else(|| panic!("Restart action missing from menu"));
-    assert_eq!(restart_idx, 12);
+    assert_eq!(restart_idx, 7);
     let _ = RAW_ACTION_BASE + restart_idx as u64;
     let _ = std::fs::remove_dir_all(&base);
 }

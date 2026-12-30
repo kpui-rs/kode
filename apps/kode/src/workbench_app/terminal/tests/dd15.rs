@@ -409,7 +409,11 @@ fn terminal_menu_uses_distinct_semantic_icons_with_no_file_placeholders() {
         );
         seen.push(icon);
     }
-    assert!(TerminalContextAction::ALL.iter().any(|(a, _)| *a == TerminalContextAction::Rename));
+    assert!(
+        TerminalContextAction::ALL
+            .iter()
+            .any(|(a, _)| *a == TerminalContextAction::RenameSession)
+    );
 }
 
 #[test]

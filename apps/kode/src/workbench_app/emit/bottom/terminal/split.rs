@@ -8,7 +8,9 @@ use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SlotWri
 use super::TerminalEmitExtras;
 use super::row_emit::{TerminalRowSpec, emit_terminal_row};
 use crate::workbench_app::emit::common::RenderContext;
-use crate::workbench_app::messages::terminal_g1::RAW_RESET_SPLIT_BASE;
+use crate::workbench_app::messages::terminal_g1::{
+    RAW_OPEN_MENU_FOR_SESSION_BASE, RAW_RESET_SPLIT_BASE,
+};
 use crate::workbench_app::terminal::TerminalSplitPaneView;
 use crate::workbench_app::terminal::layout_state::SplitAxis;
 
@@ -97,33 +99,15 @@ fn emit_split_leaf(
     if let Some(route) = switch_session_route {
         writer.on_click(route.bind(pane.id.raw()));
     }
-    // Emit a constant-height 2px focus indicator so switching panes causes zero layout jitter.
-    let accent_style = if pane.active && focused {
-        context.styles.shell.editor.tab_accent
-    } else if pane.active {
-        context.styles.shell.editor.tab_accent_inactive
-    } else {
-        context.styles.shell.editor.tab_accent_idle
-    };
-    writer.begin_container(pane_node.child(2), accent_style);
-    writer.end();
-
-    let header_fg = if pane.active && focused {
-        context.styles.text.accent
-    } else if pane.active {
-        context.styles.text.body
-    } else {
-        context.styles.text.dim
-    };
-    // Slim 20px pane header keeps split panes distinct without adding chrome when unsplit.
-    let pane_header = pane_node.child(1);
-    writer.begin_container(pane_header, context.styles.shell.frame.topbar_group);
-    if let Ok(ov) = LayoutOverride::new_checked(0.0, 20.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_H) {
-        writer.set_layout_override(ov);
+    if extras.context_menu_action.is_some() {
+        writer.on_secondary_click(
+            context
+                .routes
+                .terminal_g1
+                .bind(RAW_OPEN_MENU_FOR_SESSION_BASE + pane.id.raw()),
+        );
     }
-    writer.text_styled(pane_header.child(1), header_fg, &pane.label);
-    writer.end();
-
+    emit_split_leaf_header(writer, context, pane, focused, pane_node);
     let cursor_style = if pane.active && focused {
         context.styles.text.accent
     } else {
@@ -167,6 +151,39 @@ fn emit_split_leaf(
             row_node,
         );
     }
+    writer.end();
+}
+
+/// Emits the constant-height 2px focus bar and slim 20px title header for one split leaf.
+fn emit_split_leaf_header(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    pane: &TerminalSplitPaneView,
+    focused: bool,
+    pane_node: NodeKey,
+) {
+    let accent_style = if pane.active && focused {
+        context.styles.shell.editor.tab_accent
+    } else if pane.active {
+        context.styles.shell.editor.tab_accent_inactive
+    } else {
+        context.styles.shell.editor.tab_accent_idle
+    };
+    writer.begin_container(pane_node.child(2), accent_style);
+    writer.end();
+    let header_fg = if pane.active && focused {
+        context.styles.text.accent
+    } else if pane.active {
+        context.styles.text.body
+    } else {
+        context.styles.text.dim
+    };
+    let pane_header = pane_node.child(1);
+    writer.begin_container(pane_header, context.styles.shell.frame.topbar_group);
+    if let Ok(ov) = LayoutOverride::new_checked(0.0, 20.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_H) {
+        writer.set_layout_override(ov);
+    }
+    writer.text_styled(pane_header.child(1), header_fg, &pane.label);
     writer.end();
 }
 

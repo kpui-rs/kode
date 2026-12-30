@@ -36,6 +36,7 @@ impl TerminalSlot {
             return false;
         };
         self.rename = Some(TerminalRenameState::open(id, &current));
+        self.delta_gen = self.delta_gen.saturating_add(1);
         true
     }
 
@@ -54,21 +55,32 @@ impl TerminalSlot {
 
     /// Inserts text into the active tab rename input (replacing pre-selected text first).
     pub(crate) fn rename_insert_text(&mut self, text: &str) -> bool {
-        self.rename.as_mut().is_some_and(|r| r.insert_text(text))
+        let changed = self.rename.as_mut().is_some_and(|r| r.insert_text(text));
+        if changed {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+        }
+        changed
     }
 
     /// Deletes backward inside the active tab rename input.
     pub(crate) fn rename_backspace(&mut self) -> bool {
-        self.rename
+        let changed = self
+            .rename
             .as_mut()
-            .is_some_and(TerminalRenameState::backspace)
+            .is_some_and(TerminalRenameState::backspace);
+        if changed {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+        }
+        changed
     }
 
     /// Deletes forward inside the active tab rename input.
     pub(crate) fn rename_delete(&mut self) -> bool {
-        self.rename
-            .as_mut()
-            .is_some_and(TerminalRenameState::delete)
+        let changed = self.rename.as_mut().is_some_and(TerminalRenameState::delete);
+        if changed {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+        }
+        changed
     }
 
     /// Moves the rename input caret left.
@@ -77,6 +89,7 @@ impl TerminalSlot {
             return false;
         };
         r.move_left();
+        self.delta_gen = self.delta_gen.saturating_add(1);
         true
     }
 
@@ -86,6 +99,7 @@ impl TerminalSlot {
             return false;
         };
         r.move_right();
+        self.delta_gen = self.delta_gen.saturating_add(1);
         true
     }
 
@@ -95,6 +109,7 @@ impl TerminalSlot {
             return false;
         };
         r.move_home();
+        self.delta_gen = self.delta_gen.saturating_add(1);
         true
     }
 
@@ -104,6 +119,7 @@ impl TerminalSlot {
             return false;
         };
         r.move_end();
+        self.delta_gen = self.delta_gen.saturating_add(1);
         true
     }
 
@@ -113,6 +129,7 @@ impl TerminalSlot {
             return false;
         };
         r.select_all_text();
+        self.delta_gen = self.delta_gen.saturating_add(1);
         true
     }
 
@@ -127,7 +144,11 @@ impl TerminalSlot {
 
     /// Cancels inline tab rename without altering the session title.
     pub(crate) fn cancel_rename(&mut self) -> bool {
-        self.rename.take().is_some()
+        let canceled = self.rename.take().is_some();
+        if canceled {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+        }
+        canceled
     }
 
     /// Sets or clears a session's persistent custom tab title override.

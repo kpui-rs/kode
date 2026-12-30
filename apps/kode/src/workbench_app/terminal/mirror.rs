@@ -168,6 +168,13 @@ impl TermScreenMirror {
         true
     }
 
+    /// Clears retained scrollback and visible buffer rows, resetting the cursor to `(0, 0)`.
+    pub(crate) fn clear_buffer(&mut self) -> bool {
+        let had = self.clear_scrollback() || self.cursor_col != 0 || self.cursor_row != 0 || self.lines.iter().any(|l| !l.is_empty());
+        if had { self.reset_buffers(usize::from(self.rows)); self.cursor_col = 0; self.cursor_row = 0; }
+        had
+    }
+
     /// Scrolls this session's history; wheel up (`delta < 0`) moves back, down returns to live.
     pub(crate) fn scroll_by(&mut self, delta: i64, visible: usize) -> bool {
         let total = self.lines.len();
@@ -467,9 +474,7 @@ impl TermScreenMirror {
         let keep = if meta.is_alternate_screen() {
             0
         } else {
-            let shrunk_by = self
-                .last_scrollback_lines
-                .saturating_sub(meta.scrollback_lines()) as usize;
+            let shrunk_by = self.last_scrollback_lines.saturating_sub(meta.scrollback_lines()) as usize;
             let after_shrink = current_prefix.saturating_sub(shrunk_by);
             let target_prefix = (meta.scrollback_lines() as usize).min(MAX_SCROLLBACK_LINES);
             after_shrink.min(target_prefix)

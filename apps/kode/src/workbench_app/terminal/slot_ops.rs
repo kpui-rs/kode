@@ -85,6 +85,20 @@ impl TerminalSlot {
         }
     }
 
+    /// Clears scrollback, visible buffer rows, command marks, and selection on the active session.
+    pub(crate) fn clear_active_buffer(&mut self) -> bool {
+        self.snap_pending_session.store(0, Ordering::Release);
+        let sel_cleared = self.selection.is_active();
+        let _ = self.selection.clear();
+        self.selection_session = None;
+        self.extras.command_blocks = kode_terminal::CommandBlockTracker::new(512);
+        self.extras.last_grid_scrollback = 0;
+        let cleared = self.manager.active_session_id().and_then(|id| self.mirrors.get_mut(&id)).is_some_and(TermScreenMirror::clear_buffer);
+        if self.extras.find.open { self.rescan_find_preserving_cursor(); }
+        if cleared || sel_cleared { self.delta_gen = self.delta_gen.saturating_add(1); }
+        cleared || sel_cleared
+    }
+
     /// Returns the active selection only when it belongs to the currently selected session.
     pub(crate) fn active_selection(&self) -> Option<&TerminalSelection> {
         let active = self.manager.active_session_id()?;
@@ -164,6 +178,7 @@ impl TerminalSlot {
     }
 
     /// Selects all retained scrollback and active screen content for the active session.
+    #[cfg(test)]
     pub(crate) fn select_all_active(&mut self) -> bool {
         let Some(active) = self.manager.active_session_id() else {
             return false;
@@ -277,8 +292,10 @@ impl TerminalSlot {
             is_starting,
             is_exited,
             has_live_session,
+            has_selection: self.has_any_selection(),
             failure_reason,
             menu_open: self.extras.menu_open,
+            menu_anchor: self.extras.menu_anchor,
             profile_menu_open: self.extras.profile_menu_open,
             available_profiles,
             active_profile_idx,
@@ -318,9 +335,25 @@ impl TerminalSlot {
             .collect()
     }
 
+    /// Returns whether any pane (active or inactive split leaf) holds an active text selection.
+    pub(crate) fn has_any_selection(&self) -> bool {
+        self.selection_session.is_some() && self.selection.is_active()
+    }
+
     /// Toggles or sets the terminal right-click context menu overlay visibility.
     pub(crate) fn set_menu_open(&mut self, open: bool) {
         self.extras.menu_open = open;
+        if !open { self.extras.menu_anchor = None; }
+    }
+
+    /// Records the viewport logical origin where the terminal context menu was invoked.
+    pub(crate) fn set_menu_anchor(&mut self, anchor: Option<(f32, f32)>) {
+        self.extras.menu_anchor = anchor;
+    }
+
+    /// Returns the viewport logical origin for the open terminal context menu, if any.
+    pub(crate) const fn menu_anchor(&self) -> Option<(f32, f32)> {
+        self.extras.menu_anchor
     }
 
     /// Returns whether the terminal context menu overlay is currently open.
@@ -344,25 +377,10 @@ impl TerminalSlot {
         }
     }
 
-    /// Moves the terminal surface placement without recreating any live PTY process.
-    pub(crate) fn set_dock_placement(&mut self, placement: super::layout_state::TerminalDockPlacement) {
-        self.extras.dock_placement = placement;
-    }
-
     /// Opens the compact `Ctrl+F` terminal find overlay and kicks off a generation-fenced scan.
     pub(crate) fn open_find_with_query(&mut self, query: String) {
         let _ = self.extras.find.begin_search(query);
         self.rescan_find_preserving_cursor();
-    }
-
-    /// Cycles to the next discovered shell profile and opens a fresh session for it.
-    pub(crate) fn cycle_shell_profile(&mut self) -> Result<TerminalSessionId, String> {
-        let profiles = self.available_shells();
-        let Some(profile) = profiles.get(self.extras.profile_cursor % profiles.len().max(1)) else {
-            return Err("no shell profiles discovered".to_string());
-        };
-        self.extras.profile_cursor = self.extras.profile_cursor.wrapping_add(1);
-        self.switch_shell_profile(&profile.command)
     }
 
     /// Projects OSC-133 command blocks intersecting the visible viewport row range.

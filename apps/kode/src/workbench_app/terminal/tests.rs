@@ -6,6 +6,7 @@
 mod dd15;
 mod domain_f;
 mod domain_f_real;
+mod menu_and_rename;
 mod scrollback;
 mod wave7;
 

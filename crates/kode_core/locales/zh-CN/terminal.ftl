@@ -75,3 +75,9 @@ terminal-profile-settings = 设置
 terminal-more-options = 更多选项
 terminal-hide-panel = 隐藏
 terminal-no-profiles = 未检测到可用 Shell
+
+# Wave 33 Terminal Menu
+terminal-menu-find-ellipsis = 查找…
+terminal-menu-rename-session = 重命名会话…
+terminal-menu-clear-buffer = 清空缓冲区
+terminal-menu-close-session = 关闭会话

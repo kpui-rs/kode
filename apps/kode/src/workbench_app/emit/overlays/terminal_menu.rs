@@ -1,12 +1,16 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Terminal context menu actions (`Copy`, `Paste`, `Rename`, `Split`, `Kill`) and safety modals.
+//! Terminal grouped context menu (`Copy`, `Paste`, `Find`, splits, session actions) and modals.
 
 use crate::icons::KodeIcon;
 use kode_core::i18n::{ArgValue, LocaleId};
+use kpui::kit::Anchored;
 use kpui::kernel::SlotWriter;
+use kpui::prelude::{Point, Px, Rect, SemanticRole, Size};
 
+use super::context_menu::solve_anchor_point;
+use crate::workbench_app::chrome::tokens;
 use crate::workbench_app::emit::RenderContext;
 use crate::workbench_app::emit::common::{command_action, key, spacer, text_button};
 use crate::workbench_app::i18n::{app_locale, tr, tr_args};
@@ -15,47 +19,41 @@ use crate::workbench_app::messages::terminal_g1::{
     RAW_ACTION_BASE, RAW_CLOSE_MENU, RAW_CONFIRM_CLOSE_CANCEL, RAW_CONFIRM_CLOSE_OK,
     RAW_CONFIRM_PASTE_CANCEL, RAW_CONFIRM_PASTE_OK, RAW_CONFIRM_PASTE_TOGGLE_SUPPRESS,
 };
+use crate::workbench_app::shell_state::{DockArea, PanelId, STATUSBAR_HEIGHT_PX, split_bottom_height};
 use crate::workbench_app::terminal::dialogs::{PendingCloseConfirm, PendingMultilinePaste};
 
-/// Full context menu action contract for integrated terminal panes.
+/// Estimated menu card dimensions used for viewport collision clamping and flip placement.
+const TERMINAL_MENU_SIZE: Size<Px> = Size::new(Px(228.0), Px(288.0));
+
+/// Grouped context menu action contract for integrated terminal panes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TerminalContextAction {
     Copy,
     Paste,
-    SelectAll,
     Find,
-    Clear,
-    SplitHorizontal,
-    SplitVertical,
-    SwitchProfile,
-    Rename,
-    MoveToBottom,
-    MoveToRight,
-    MoveToEditor,
+    SplitRight,
+    SplitDown,
+    RenameSession,
+    ClearBuffer,
     Restart,
-    KillSession,
+    CloseSession,
 }
 
 impl TerminalContextAction {
-    /// Complete ordered menu items paired with their Fluent `.ftl` keys.
+    /// Complete ordered 9-item grouped menu paired with Fluent `.ftl` keys.
     ///
-    /// The order stays stable because `terminal_g1` dispatches by index. Dangerous session-level
-    /// actions remain last so they are never adjacent to the frequently used edit actions.
+    /// Order stays aligned with `terminal_g1` index dispatch. Destructive `Close Session` sits
+    /// alone below a divider so it is never adjacent to edit or split actions.
     pub(crate) const ALL: &'static [(Self, &'static str)] = &[
         (Self::Copy, "terminal-menu-copy"),
         (Self::Paste, "terminal-menu-paste"),
-        (Self::SelectAll, "terminal-menu-select-all"),
-        (Self::Find, "terminal-menu-find"),
-        (Self::Clear, "terminal-menu-clear"),
-        (Self::SplitHorizontal, "terminal-menu-split-h"),
-        (Self::SplitVertical, "terminal-menu-split-v"),
-        (Self::SwitchProfile, "terminal-menu-switch-profile"),
-        (Self::Rename, "terminal-menu-rename"),
-        (Self::MoveToBottom, "terminal-menu-move-bottom"),
-        (Self::MoveToRight, "terminal-menu-move-right"),
-        (Self::MoveToEditor, "terminal-menu-move-editor"),
+        (Self::Find, "terminal-menu-find-ellipsis"),
+        (Self::SplitRight, "terminal-split-right"),
+        (Self::SplitDown, "terminal-split-down"),
+        (Self::RenameSession, "terminal-menu-rename-session"),
+        (Self::ClearBuffer, "terminal-menu-clear-buffer"),
         (Self::Restart, "terminal-menu-restart"),
-        (Self::KillSession, "terminal-menu-kill"),
+        (Self::CloseSession, "terminal-menu-close-session"),
     ];
 
     /// Returns a distinct semantic icon for every terminal context menu item.
@@ -63,40 +61,68 @@ impl TerminalContextAction {
         match self {
             Self::Copy => KodeIcon::Copy,
             Self::Paste => KodeIcon::Paste,
-            Self::SelectAll => KodeIcon::Check,
             Self::Find => KodeIcon::Search,
-            Self::Clear => KodeIcon::Trash,
-            Self::SplitHorizontal => KodeIcon::DiffTopBottom,
-            Self::SplitVertical => KodeIcon::DiffSideBySide,
-            Self::SwitchProfile => KodeIcon::Terminal,
-            Self::Rename => KodeIcon::Rename,
-            Self::MoveToBottom => KodeIcon::ArrowDown,
-            Self::MoveToRight => KodeIcon::ArrowRight,
-            Self::MoveToEditor => KodeIcon::Code,
+            Self::SplitRight => KodeIcon::DiffSideBySide,
+            Self::SplitDown => KodeIcon::DiffTopBottom,
+            Self::RenameSession => KodeIcon::Rename,
+            Self::ClearBuffer => KodeIcon::Trash,
             Self::Restart => KodeIcon::Refresh,
-            Self::KillSession => KodeIcon::Close,
+            Self::CloseSession => KodeIcon::Close,
         }
     }
 
     /// Returns the canonical shortcut hint displayed in the menu's right-aligned column.
-    const fn shortcut(self) -> &'static str {
+    pub(crate) const fn shortcut(self) -> &'static str {
         match self {
-            Self::Copy => "Ctrl+C",
-            Self::Paste => "Ctrl+V",
-            Self::SelectAll => "Ctrl+A",
+            Self::Copy => "Ctrl+Shift+C",
+            Self::Paste => "Ctrl+Shift+V",
             Self::Find => "Ctrl+F",
             _ => "",
         }
     }
 
     /// Returns `true` for destructive actions rendered with the error ink.
-    const fn is_dangerous(self) -> bool {
-        matches!(self, Self::KillSession)
+    pub(crate) const fn is_dangerous(self) -> bool {
+        matches!(self, Self::CloseSession)
     }
 
-    /// Returns whether a divider belongs above this action for logical section grouping.
-    const fn starts_section(self) -> bool {
-        matches!(self, Self::SplitHorizontal | Self::KillSession)
+    /// Returns whether a divider precedes this action to separate logical menu groups.
+    pub(crate) const fn starts_section(self) -> bool {
+        matches!(
+            self,
+            Self::Find | Self::SplitRight | Self::RenameSession | Self::CloseSession
+        )
+    }
+
+    /// Returns whether this action is currently enabled for the terminal screen state.
+    pub(crate) const fn is_enabled(self, has_selection: bool) -> bool {
+        match self {
+            Self::Copy => has_selection,
+            _ => true,
+        }
+    }
+
+    /// Resolves the localized label for this menu entry.
+    pub(crate) fn label(self, label_key: &str) -> String {
+        match self {
+            Self::Find => tr_or(label_key, "Find\u{2026}", "\u{67e5}\u{627e}\u{2026}"),
+            Self::RenameSession => tr_or(
+                label_key,
+                "Rename Session\u{2026}",
+                "\u{91cd}\u{547d}\u{540d}\u{4f1a}\u{8bdd}\u{2026}",
+            ),
+            Self::ClearBuffer => tr_or(
+                label_key,
+                "Clear Buffer",
+                "\u{6e05}\u{7a7a}\u{7f13}\u{51b2}\u{533a}",
+            ),
+            Self::CloseSession => tr_or(
+                label_key,
+                "Close Session",
+                "\u{5173}\u{95ed}\u{4f1a}\u{8bdd}",
+            ),
+            _ => tr(label_key),
+        }
     }
 }
 
@@ -113,49 +139,108 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     }
 }
 
-/// Emits the right-click context menu card with distinct semantic icons and section dividers.
+/// Computes the clamped logical viewport anchor for the terminal context menu.
+fn resolve_menu_anchor(context: &RenderContext<'_>) -> Point<Px> {
+    let trigger = if let Some((x, y)) = context.view.terminal.menu_anchor {
+        Rect {
+            origin: Point::new(Px(x), Px(y)),
+            size: Size::new(Px(0.0), Px(0.0)),
+        }
+    } else {
+        let area = context.shell.placement(PanelId::Terminal).zone.dock_area();
+        let vw = context.viewport.width.0;
+        let vh = context.viewport.height.0;
+        let header_y = match area {
+            DockArea::Bottom => {
+                let bottom_h = context
+                    .view
+                    .pane_heights
+                    .terminal_px
+                    .filter(|h| h.is_finite() && *h > 0.0)
+                    .map_or_else(
+                        || split_bottom_height(vh, context.diff_toolbar),
+                        |body_h| body_h + 31.0,
+                    );
+                (vh - STATUSBAR_HEIGHT_PX - bottom_h).max(tokens::TOP_BAR)
+            }
+            DockArea::Left | DockArea::Right => tokens::TOP_BAR + tokens::PANEL_GAP,
+        };
+        let x = (vw - tokens::STRIPE_W - tokens::PANEL_GAP - 56.0).max(tokens::STRIPE_W);
+        Rect {
+            origin: Point::new(Px(x), Px(header_y)),
+            size: Size::new(Px(26.0), Px(30.0)),
+        }
+    };
+    solve_anchor_point(
+        trigger,
+        TERMINAL_MENU_SIZE,
+        context.viewport,
+        context.shell.scale_factor,
+    )
+}
+
+/// Emits the grouped right-click context menu card with icons, dividers, and right-aligned keys.
 fn emit_context_menu(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let scrim = key("kode/overlay/terminal_menu_scrim");
     let root = key("kode/overlay/terminal_menu");
+    let origin = resolve_menu_anchor(context);
+    let has_selection = context.view.terminal.has_selection;
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
     writer.on_click(context.routes.terminal_g1.bind(RAW_CLOSE_MENU));
     writer.container(root, context.styles.shell.controls.menu, |writer| {
         writer.on_click(command_action(context, Command::Noop));
+        Anchored::apply_offset(writer, origin.x.0, origin.y.0);
+        writer.a11y(SemanticRole::Menu, &tr("terminal-more-options"));
         for (idx, (action, label_key)) in TerminalContextAction::ALL.iter().enumerate() {
             if action.starts_section() {
                 let divider = root.child(50 + idx as u64);
-                writer.begin_container(divider, context.styles.splitters.horizontal_line);
+                writer.begin_container(divider, context.styles.shell.controls.menu_separator);
                 writer.end();
             }
-            let label = match action {
-                TerminalContextAction::Rename => tr_or(label_key, "Rename Tab", "重命名标签"),
-                _ => tr(label_key),
-            };
+            let label = action.label(label_key);
+            let enabled = action.is_enabled(has_selection);
             let is_dangerous = action.is_dangerous();
             let row = root.child(100 + idx as u64);
             writer.begin_container(row, context.styles.shell.controls.menu_item);
-            writer.on_click(
-                context
-                    .routes
-                    .terminal_g1
-                    .bind(RAW_ACTION_BASE + idx as u64),
-            );
-            let icon_ink = if is_dangerous {
-                context.styles.text.error
+            let shortcut = action.shortcut();
+            let a11y_label = if shortcut.is_empty() {
+                label.clone()
             } else {
-                context.styles.text.muted
+                format!("{label} {shortcut}")
+            };
+            writer.a11y(SemanticRole::MenuItem, &a11y_label);
+            if enabled {
+                writer.on_click(
+                    context
+                        .routes
+                        .terminal_g1
+                        .bind(RAW_ACTION_BASE + idx as u64),
+                );
+            }
+            let (icon_ink, label_ink, shortcut_ink) = if !enabled {
+                (
+                    context.styles.text.dim,
+                    context.styles.text.dim,
+                    context.styles.text.dim,
+                )
+            } else if is_dangerous {
+                (
+                    context.styles.text.error,
+                    context.styles.text.error,
+                    context.styles.text.dim,
+                )
+            } else {
+                (
+                    context.styles.text.muted,
+                    context.styles.text.body,
+                    context.styles.text.dim,
+                )
             };
             writer.icon_source(row.child(1), action.icon().source(), icon_ink);
-            let label_ink = if is_dangerous {
-                context.styles.text.error
-            } else {
-                context.styles.text.body
-            };
             writer.text_styled(row.child(2), label_ink, &label);
-            let shortcut = action.shortcut();
             if !shortcut.is_empty() {
                 spacer(writer, context, row.child(3));
-                writer.text_styled(row.child(4), context.styles.text.dim, shortcut);
+                writer.text_styled(row.child(4), shortcut_ink, shortcut);
             }
             writer.end();
         }
@@ -325,21 +410,29 @@ mod tests {
     use crate::icons::KodeIcon;
 
     #[test]
-    fn terminal_menu_keeps_edit_first_and_danger_last_with_section_boundaries() {
-        assert_eq!(TerminalContextAction::ALL.len(), 14);
+    fn terminal_menu_has_nine_grouped_items_with_shortcuts_disabled_copy_and_danger_last() {
+        assert_eq!(TerminalContextAction::ALL.len(), 9);
         assert_eq!(TerminalContextAction::ALL[0].0, TerminalContextAction::Copy);
-        assert_eq!(
-            TerminalContextAction::ALL[12].0,
-            TerminalContextAction::Restart
-        );
-        assert_eq!(
-            TerminalContextAction::ALL[13].0,
-            TerminalContextAction::KillSession
-        );
-        assert!(TerminalContextAction::Copy.shortcut().starts_with("Ctrl+"));
-        assert!(TerminalContextAction::KillSession.is_dangerous());
-        assert!(TerminalContextAction::SplitHorizontal.starts_section());
-        assert!(TerminalContextAction::KillSession.starts_section());
+        assert_eq!(TerminalContextAction::ALL[1].0, TerminalContextAction::Paste);
+        assert_eq!(TerminalContextAction::ALL[2].0, TerminalContextAction::Find);
+        assert_eq!(TerminalContextAction::ALL[3].0, TerminalContextAction::SplitRight);
+        assert_eq!(TerminalContextAction::ALL[4].0, TerminalContextAction::SplitDown);
+        assert_eq!(TerminalContextAction::ALL[5].0, TerminalContextAction::RenameSession);
+        assert_eq!(TerminalContextAction::ALL[6].0, TerminalContextAction::ClearBuffer);
+        assert_eq!(TerminalContextAction::ALL[7].0, TerminalContextAction::Restart);
+        assert_eq!(TerminalContextAction::ALL[8].0, TerminalContextAction::CloseSession);
+
+        assert_eq!(TerminalContextAction::Copy.shortcut(), "Ctrl+Shift+C");
+        assert_eq!(TerminalContextAction::Paste.shortcut(), "Ctrl+Shift+V");
+        assert_eq!(TerminalContextAction::Find.shortcut(), "Ctrl+F");
+        assert!(!TerminalContextAction::Copy.is_enabled(false));
+        assert!(TerminalContextAction::Copy.is_enabled(true));
+        assert!(TerminalContextAction::Paste.is_enabled(false));
+        assert!(TerminalContextAction::Find.starts_section());
+        assert!(TerminalContextAction::SplitRight.starts_section());
+        assert!(TerminalContextAction::RenameSession.starts_section());
+        assert!(TerminalContextAction::CloseSession.starts_section());
+        assert!(TerminalContextAction::CloseSession.is_dangerous());
         assert_ne!(TerminalContextAction::Copy.icon(), KodeIcon::File);
     }
 }

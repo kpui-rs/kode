@@ -75,3 +75,9 @@ terminal-profile-settings = Settings
 terminal-more-options = More Options
 terminal-hide-panel = Hide
 terminal-no-profiles = No shell profiles detected
+
+# Wave 33 Terminal Menu
+terminal-menu-find-ellipsis = Find…
+terminal-menu-rename-session = Rename Session…
+terminal-menu-clear-buffer = Clear Buffer
+terminal-menu-close-session = Close Session

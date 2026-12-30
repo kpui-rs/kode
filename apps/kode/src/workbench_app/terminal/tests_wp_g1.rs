@@ -194,6 +194,8 @@ fn terminal_dual_dock_and_split_tree_invariants() {
         TerminalDockPlacement::default(),
         TerminalDockPlacement::Bottom
     );
+    assert_ne!(TerminalDockPlacement::Right, TerminalDockPlacement::Bottom);
+    assert_ne!(TerminalDockPlacement::EditorTab, TerminalDockPlacement::Bottom);
     assert!(can_show_dual_dock(1280.0, 40.0, 4.0));
     assert!(!can_show_dual_dock(500.0, 40.0, 4.0));
 
@@ -214,16 +216,16 @@ fn terminal_dual_dock_and_split_tree_invariants() {
 }
 
 #[test]
-fn terminal_context_menu_all_12_actions_wired() {
-    assert_eq!(TerminalContextAction::ALL.len(), 14);
+fn terminal_context_menu_all_9_grouped_actions_wired() {
+    assert_eq!(TerminalContextAction::ALL.len(), 9);
     assert_eq!(TerminalContextAction::ALL[0].0, TerminalContextAction::Copy);
     assert_eq!(
-        TerminalContextAction::ALL[12].0,
+        TerminalContextAction::ALL[7].0,
         TerminalContextAction::Restart
     );
     assert_eq!(
-        TerminalContextAction::ALL[13].0,
-        TerminalContextAction::KillSession
+        TerminalContextAction::ALL[8].0,
+        TerminalContextAction::CloseSession
     );
 }
 
