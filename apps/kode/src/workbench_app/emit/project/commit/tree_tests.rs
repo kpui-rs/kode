@@ -148,3 +148,36 @@ fn single_repo_changelist_mode_omits_unstaged_subheader_while_staging_keeps_it()
         CommitTreeRow::File { display_name, depth: 1, .. } if *display_name == "src/lib.rs"
     ));
 }
+
+#[test]
+fn long_commit_tree_filenames_and_folders_truncate_with_ellipsis() {
+    use super::super::tree_rows::{
+        file_label_budget_px, folder_label_budget_px, truncate_commit_label,
+    };
+
+    let long_file = "wave26_plugins_and_pillars_probe.ps1";
+    let file_budget = file_label_budget_px(268.0, 48.0, false);
+    let truncated = truncate_commit_label(long_file, file_budget, 13.0);
+    assert!(
+        truncated.ends_with('\u{2026}'),
+        "expected trailing ellipsis for long file at budget={file_budget:.1}, got {truncated:?}"
+    );
+    assert!(truncated.len() < long_file.len());
+
+    // Short filenames remain completely untouched.
+    assert_eq!(truncate_commit_label("lib.rs", file_budget, 13.0), "lib.rs");
+
+    // Selected row slightly narrows budget to honor the rounded inset pill.
+    assert!(file_label_budget_px(268.0, 48.0, true) < file_budget);
+
+    // Compacted folder paths truncate cleanly while reserving space for the `4 files` count.
+    let long_folder = "apps\\kode\\src\\workbench_app\\emit\\project\\commit";
+    let folder_budget = folder_label_budget_px(268.0, 32.0, "4 files", 13.0);
+    let trunc_folder = truncate_commit_label(long_folder, folder_budget, 13.0);
+    assert!(
+        trunc_folder.ends_with('\u{2026}'),
+        "expected trailing ellipsis for long folder at budget={folder_budget:.1}, got {trunc_folder:?}"
+    );
+    assert!(trunc_folder.len() < long_folder.len());
+    assert_eq!(truncate_commit_label("src", folder_budget, 13.0), "src");
+}

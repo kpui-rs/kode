@@ -26,7 +26,23 @@ use super::winc_palette;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::shell_state::{DrawerMode, split_bottom_height};
 
-/// Emits the simultaneous top Changed Files (~55%) + bottom Commit Details (~45%, min 92px) pane.
+/// Splits the Git Log details pane height into `(files_top_h, details_bottom_h)`.
+///
+/// Allocates enough minimum height (`114px`) for the bottom Commit Details pane so a 2-line
+/// wrapped subject, author/date metadata line, `In N branches` summary, and ref chip row all
+/// fit without bottom clipping at the default bottom dock height.
+pub(super) fn split_details_heights(total_h: f32) -> (f32, f32) {
+    let clamped_total = total_h.max(140.0);
+    let usable_h = (clamped_total - 1.0).max(139.0);
+    let bottom_h = (usable_h * 0.50)
+        .round()
+        .max(114.0)
+        .min((usable_h - 48.0).max(48.0));
+    let top_h = (usable_h - bottom_h).max(48.0);
+    (top_h, bottom_h)
+}
+
+/// Emits the simultaneous top Changed Files + bottom Commit Details (min 114px) pane.
 pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
@@ -57,13 +73,7 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
             DrawerMode::Split => split_bottom_height(context.viewport.height.0, context.diff_toolbar) - 31.0,
         })
         .max(140.0);
-    let usable_h = (total_h - 1.0).max(139.0);
-    let mut bottom_h = (usable_h * 0.45).round().max(92.0);
-    let mut top_h = (usable_h - bottom_h).max(48.0);
-    if top_h + bottom_h > usable_h {
-        bottom_h = (usable_h - top_h).max(48.0);
-        top_h = (usable_h - bottom_h).max(48.0);
-    }
+    let (top_h, bottom_h) = split_details_heights(total_h);
 
     let (details, uncommitted, file_count) = if data.virtual_row_selected
         && let Some(row) = data.virtual_uncommitted.as_ref()
@@ -75,7 +85,7 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
         (None, None, 0)
     };
 
-    // TOP HALF (~55%): Changed Files Tree (or centered empty prompt).
+    // TOP HALF: Changed Files Tree (or centered empty prompt).
     let top_node = node.child(3);
     writer.begin_container(top_node, styles.log_center_pane);
     apply_fixed_h(writer, top_h);
@@ -86,7 +96,7 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
     writer.begin_container(node.child(4), styles.diff_divider_h);
     writer.end();
 
-    // BOTTOM HALF (~45%, min 92px): Commit Details (or centered empty prompt).
+    // BOTTOM HALF (min 114px): Commit Details (or centered empty prompt).
     let bottom_node = node.child(5);
     writer.begin_container(bottom_node, styles.log_center_pane);
     apply_fixed_h(writer, bottom_h);
@@ -432,5 +442,17 @@ mod tests {
         assert!(truncated.contains("7"), "got {truncated:?}");
         assert!(truncated.contains('\u{2026}'), "got {truncated:?}");
         assert!(!truncated.contains("b6"), "got {truncated:?}");
+    }
+
+    #[test]
+    fn details_height_split_fits_wrapped_subject_and_ref_chips() {
+        let (top, bottom) = super::split_details_heights(215.0);
+        assert!(bottom >= 114.0, "bottom pane too short to fit wrapped subject + chips: {bottom}");
+        assert!(top >= 96.0, "top changed files pane too cramped: {top}");
+        assert!((top + bottom - 214.0).abs() < 0.01);
+
+        let (min_top, min_bottom) = super::split_details_heights(100.0);
+        assert!(min_top >= 48.0);
+        assert!(min_bottom >= 48.0);
     }
 }
