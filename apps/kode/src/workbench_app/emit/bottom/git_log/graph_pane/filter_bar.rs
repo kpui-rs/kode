@@ -92,16 +92,32 @@ pub(super) fn emit_filter_bar(
 
     // Sort direction icon button (`↓↑`).
     let sort_btn = node.child(11);
-    writer.begin_container(sort_btn, styles.diff_icon_btn);
+    let sort_oldest = data.sort_order.is_oldest_first();
+    writer.begin_container(
+        sort_btn,
+        if sort_oldest {
+            styles.diff_icon_btn_active
+        } else {
+            styles.diff_icon_btn
+        },
+    );
     apply_fixed_size(writer, 22.0, 22.0);
-    writer.a11y(SemanticRole::Button, &tr("git-w21-sort-toggle"));
-    writer.on_click(g3_action(context, G3Command::GitLogRefresh));
+    writer.a11y(SemanticRole::Button, &data.sort_order.label());
+    writer.on_click(
+        context.routes.git_log_select_branch.bind(
+            crate::workbench_app::controller::GitLogController::ref_toggle_sort_order_payload(),
+        ),
+    );
     emit_compact_glyph(
         writer,
         sort_btn.child(1),
         context.styles.shell.frame.fit_row,
         CompactGlyph::SortArrows,
-        palette.text_muted,
+        if sort_oldest {
+            palette.text
+        } else {
+            palette.text_muted
+        },
     );
     writer.end();
 
@@ -145,7 +161,7 @@ pub(super) fn emit_filter_bar(
         writer,
         context,
         node.child(14),
-        CompactGlyph::Search,
+        CompactGlyph::Settings,
         &tr("git-w21-rail-settings"),
         context.shell.git_options_open,
         g3_action(context, G3Command::GitLogToggleOptions),

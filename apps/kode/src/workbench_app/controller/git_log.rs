@@ -3,6 +3,7 @@
 //! Stateful controller owning the 3-mode Diff viewer and 3-pane bottom Git Log panel.
 
 mod async_git;
+mod branch_and_tag_ops;
 mod context_menu;
 mod dd14_state;
 mod diff;
@@ -408,7 +409,10 @@ impl GitLogController {
         let details_scroll_offset = self
             .details_scroll_offset
             .min(file_nodes.len().saturating_sub(1));
-        let commits = self.paginator.commits().to_vec();
+        let mut commits = self.paginator.commits().to_vec();
+        if self.w9.sort_order.is_oldest_first() {
+            commits.reverse();
+        }
         let graph_rows = compute_graph_layouts(&commits);
         let active_filter_count = self.active_filter_count();
         let filter_candidates = self.build_filter_candidates();
@@ -463,6 +467,13 @@ impl GitLogController {
                 .collect(),
             all_repo_names: self.e4.all_repo_names.clone(),
             selected_repo_section: self.e4.selected_repo_section,
+            tag_prompt: self.w9.tag_prompt.clone(),
+            favorites_only: self.w9.favorites_only,
+            sort_order: self.w9.sort_order,
+            branch_menu: self.w9.branch_menu.clone(),
+            branch_delete_confirm: self.w9.branch_delete_confirm.clone(),
+            console_tab_hidden: self.w9.console_tab_hidden,
+            selected_ref_index: self.w9.selected_ref_index,
         }
     }
 

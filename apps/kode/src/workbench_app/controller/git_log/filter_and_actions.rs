@@ -2,8 +2,6 @@
 
 //! Wave 9 Git Log state container and methods: Virtual Row 0, 4 filter dropdowns, and context menu.
 
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
-
 use kode_core::i18n::ArgValue;
 use kode_git::{CommitHandle, GitLogFilter, RepoOpState, detect_repo_op_state};
 
@@ -32,6 +30,13 @@ pub(super) struct Wave9GitLogState {
     pub(super) repo_op_state: RepoOpState,
     pub(super) commit_menu: Option<CommitContextMenuState>,
     pub(super) destructive_guard: Option<DestructiveResetGuard>,
+    pub(super) tag_prompt: Option<crate::workbench_app::emit::bottom::git_log::log_models::TagPromptState>,
+    pub(super) favorites_only: bool,
+    pub(super) sort_order: crate::workbench_app::emit::bottom::git_log::log_models::GitLogSortOrder,
+    pub(super) branch_menu: Option<crate::workbench_app::emit::bottom::git_log::log_models::BranchMenuState>,
+    pub(super) branch_delete_confirm: Option<crate::workbench_app::emit::bottom::git_log::log_models::BranchDeleteConfirmState>,
+    pub(super) console_tab_hidden: bool,
+    pub(super) selected_ref_index: Option<usize>,
 }
 
 impl Default for Wave9GitLogState {
@@ -44,6 +49,13 @@ impl Default for Wave9GitLogState {
             repo_op_state: RepoOpState::Normal,
             commit_menu: None,
             destructive_guard: None,
+            tag_prompt: None,
+            favorites_only: false,
+            sort_order: crate::workbench_app::emit::bottom::git_log::log_models::GitLogSortOrder::NewestFirst,
+            branch_menu: None,
+            branch_delete_confirm: None,
+            console_tab_hidden: false,
+            selected_ref_index: None,
         }
     }
 }
@@ -237,8 +249,14 @@ impl GitLogController {
             .iter()
             .find(|r| r.kind == kode_git::GitRefKind::Head)
             .and_then(|r| r.target.as_ref());
-        let is_head = head_target.is_some_and(|oid| oid == &commit.oid);
+        let is_head = head_target.is_some_and(|oid| oid == &commit.oid)
+            || commit
+                .refs
+                .iter()
+                .any(|r| r == "HEAD" || r.starts_with("HEAD -> "));
+        let repo_root = self.commit_repo_root_for(handle);
         self.w9.active_dropdown = GitLogFilterDropdown::None;
+        self.w9.branch_menu = None;
         self.w9.commit_menu = Some(CommitContextMenuState {
             handle,
             oid: commit.oid.as_str().to_owned(),
@@ -246,6 +264,7 @@ impl GitLogController {
             subject: commit.subject.clone(),
             repo_gen: self.w9.repo_gen,
             is_head,
+            repo_root,
         });
         Ok(())
     }
@@ -255,7 +274,7 @@ impl GitLogController {
         self.w9.commit_menu = None;
     }
 
-    /// Dispatches one typed `CommitMenuAction` against the active race-safe context menu.
+    /// Dispatches one typed `CommitMenuAction` against the commit's OWN owning repository.
     pub(crate) fn execute_commit_menu_action(
         &mut self,
         action: CommitMenuAction,
@@ -264,24 +283,43 @@ impl GitLogController {
             return Err(tr("git-menu-not-open"));
         };
         let repo_gen = self.w9.repo_gen;
-        self.ensure_repo()?;
-        let repo = self
-            .repo
-            .as_ref()
-            .ok_or_else(|| tr("git-repo-unavailable"))?;
-        let outcome = match plan_menu_action(repo, &menu, action, repo_gen) {
+        let target_root = if menu.repo_root.as_os_str().is_empty() {
+            self.commit_repo_root_for(menu.handle)
+        } else {
+            menu.repo_root.clone()
+        };
+        if action == CommitMenuAction::CreateTag {
+            self.w9.tag_prompt = Some(crate::workbench_app::emit::bottom::git_log::log_models::TagPromptState {
+                target_oid: menu.oid,
+                short_oid: menu.short_oid.clone(),
+                repo_root: target_root,
+                repo_gen,
+                input: String::new(),
+                error: None,
+            });
+            return Ok(CommitMenuExecution::Completed {
+                notice: tr_args("git-w22-tag-prompt-title", &[("short", ArgValue::Str(&menu.short_oid))]),
+            });
+        }
+        if action == CommitMenuAction::ShowDiffWithLocal {
+            let path = self.open_commit_diff_with_local(menu.handle)?;
+            return Ok(CommitMenuExecution::Completed {
+                notice: tr_args("git-w22-diff-local-opened", &[("path", ArgValue::Str(&path))]),
+            });
+        }
+        let target_repo = self.open_target_repo_for(&target_root)?;
+        let outcome = match plan_menu_action(&target_repo, &menu, action, repo_gen) {
             MenuActionPlan::Immediate(immediate) => immediate,
             MenuActionPlan::AsyncOp(plan) => {
-                self.spawn_menu_op(
+                self.spawn_menu_op_in_repo(
+                    target_root,
                     plan.args,
                     plan.label,
                     plan.success_notice,
                     plan.can_enter_conflict,
                     None,
                 )?;
-                CommitMenuExecution::Completed {
-                    notice: plan.pending_notice,
-                }
+                CommitMenuExecution::Completed { notice: plan.pending_notice }
             }
         };
         if let CommitMenuExecution::NeedsDestructiveConfirm(guard) = &outcome {
@@ -290,34 +328,51 @@ impl GitLogController {
         Ok(outcome)
     }
 
+    fn open_target_repo_for(&mut self, target_root: &std::path::Path) -> Result<kode_git::GitCliRepo, String> {
+        if let Some(active) = self.repo.as_ref()
+            && active.worktree_dir() == target_root
+        {
+            return kode_git::GitCliRepo::open(target_root).map_err(|e| e.to_string());
+        }
+        if let Ok(repo) = kode_git::GitCliRepo::open(target_root) {
+            return Ok(repo);
+        }
+        self.ensure_repo()?;
+        let active_root = self
+            .repo
+            .as_ref()
+            .ok_or_else(|| tr("git-repo-unavailable"))?
+            .worktree_dir()
+            .to_path_buf();
+        kode_git::GitCliRepo::open(&active_root).map_err(|e| e.to_string())
+    }
+
     /// Cancels a pending destructive `Reset --hard` confirmation dialog.
     pub(crate) fn cancel_destructive_reset(&mut self) {
         self.w9.destructive_guard = None;
     }
 
-    /// Confirms and executes a guarded `git reset --hard` after verifying `repo_gen` and backup ref.
+    /// Confirms and executes a guarded `git reset --hard` on the target commit's own sub-repo.
     pub(crate) fn confirm_destructive_reset(&mut self) -> Result<CommitMenuExecution, String> {
         let Some(mut guard) = self.w9.destructive_guard.take() else {
             return Err(tr("git-reset-none-pending"));
         };
         guard.confirmed = true;
         validate_reset_guard(&guard, self.w9.repo_gen)?;
-        self.ensure_repo()?;
-        let repo = self
-            .repo
-            .as_ref()
-            .ok_or_else(|| tr("git-repo-unavailable"))?;
-        let backup_ref = create_pre_reset_backup_ref(repo)?;
+        let target_root = if guard.repo_root.as_os_str().is_empty() {
+            self.current_repo_root()
+        } else {
+            guard.repo_root.clone()
+        };
+        let target_repo = self.open_target_repo_for(&target_root)?;
+        let backup_ref = create_pre_reset_backup_ref(&target_repo)?;
         let args = [
             ("short", ArgValue::Str(&guard.short_oid)),
             ("ref", ArgValue::Str(&backup_ref)),
         ];
-        self.spawn_menu_op(
-            vec![
-                "reset".to_owned(),
-                "--hard".to_owned(),
-                guard.target_oid.clone(),
-            ],
+        self.spawn_menu_op_in_repo(
+            target_root,
+            vec!["reset".to_owned(), "--hard".to_owned(), guard.target_oid.clone()],
             "git-reset-hard-label",
             tr_args("git-reset-hard-done", &args),
             false,
@@ -382,91 +437,9 @@ impl GitLogController {
         self.refresh_page_only()
     }
 
-    /// Toggles between collapsible folder tree and flat changed-file list.
-    pub(crate) fn toggle_tree_flat(&mut self) {
-        self.tree_mode = !self.tree_mode;
-        self.details_scroll_offset = 0;
-    }
-
-    /// Toggles collapse state for one directory path inside the changed-files tree.
-    pub(crate) fn toggle_dir(&mut self, path: &str) {
-        if !self.collapsed_dirs.remove(path) {
-            self.collapsed_dirs.insert(path.to_owned());
-        }
-        let max_offset = self.current_file_nodes().len().saturating_sub(1);
-        self.details_scroll_offset = self.details_scroll_offset.min(max_offset);
-    }
-
-    /// Expands all directory nodes inside the changed-files tree.
-    pub(crate) fn expand_all_dirs(&mut self) {
-        self.collapsed_dirs.clear();
-    }
-
-    /// Collapses every directory node inside the changed-files tree (including Virtual Row 0).
-    pub(crate) fn collapse_all_dirs(&mut self) {
-        let paths: Vec<String> = if self.w9.virtual_row_selected
-            && let Some(row) = self.w9.virtual_uncommitted.as_ref()
-        {
-            row.files.iter().map(|f| f.path.clone()).collect()
-        } else if let Some(details) = &self.selected_details {
-            details.files.iter().map(|f| f.path.clone()).collect()
-        } else {
-            Vec::new()
-        };
-        for path in paths {
-            let mut prefix = String::new();
-            let parts: Vec<&str> = path.split('/').collect();
-            for seg in parts.iter().take(parts.len().saturating_sub(1)) {
-                if !prefix.is_empty() {
-                    prefix.push('/');
-                }
-                prefix.push_str(seg);
-                self.collapsed_dirs.insert(prefix.clone());
-            }
-        }
-        let max_offset = self.current_file_nodes().len().saturating_sub(1);
-        self.details_scroll_offset = self.details_scroll_offset.min(max_offset);
-    }
-
-    /// Clears all retained entries from the shared or local bounded console ring buffer.
-    pub(crate) fn clear_console(&mut self) {
-        if let Some(svc) = self.service.as_deref() {
-            svc.clear_console();
-        } else {
-            self.console.clear();
-        }
-    }
-
     /// Returns the shared repository service handle when attached.
     #[cfg(test)]
     pub(crate) const fn service(&self) -> Option<&std::sync::Arc<kode_git::SharedGitService>> {
         self.service.as_ref()
-    }
-
-    /// Records a bounded, redacted execution entry in the shared or local console ring buffer.
-    pub(super) fn record_console(
-        &mut self,
-        label: &str,
-        started: Instant,
-        exit_code: Option<i32>,
-        stderr: &str,
-    ) {
-        let timestamp_ms = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        let duration_ms = started.elapsed().as_millis() as u64;
-        if let Some(svc) = self.service.as_deref() {
-            let _ = svc.record_console(timestamp_ms, label, duration_ms, exit_code, stderr);
-        } else {
-            let _ = self.console.record(
-                timestamp_ms,
-                self.repo_name.clone(),
-                label,
-                duration_ms,
-                exit_code,
-                stderr,
-            );
-        }
     }
 }

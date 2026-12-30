@@ -2,7 +2,15 @@
 
 //! Shared pure Wave 9 Git Log view-model types consumed by both controller and emitters.
 
+mod w22_models;
+
 use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+pub(crate) use self::w22_models::{
+    BranchDeleteConfirmState, BranchMenuAction, BranchMenuState, GitLogSortOrder, TagPromptState,
+    format_epoch_date_utc,
+};
 
 use kode_git::{
     CommitDetails, CommitHandle, DiffCompareMode, GitLogCommit, GitLogFilter, GitRefEntry,
@@ -357,17 +365,23 @@ pub(crate) enum CommitMenuAction {
     Revert,
     ResetMixed,
     ResetHard,
+    CreateTag,
+    ResetSoft,
+    ShowDiffWithLocal,
 }
 
 impl CommitMenuAction {
     /// Canonical display order inside the commit context menu.
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 11] = [
         Self::CopyHash,
         Self::CopyMessage,
         Self::CreateBranchHere,
+        Self::CreateTag,
         Self::Checkout,
         Self::CherryPick,
         Self::Revert,
+        Self::ShowDiffWithLocal,
+        Self::ResetSoft,
         Self::ResetMixed,
         Self::ResetHard,
     ];
@@ -378,9 +392,12 @@ impl CommitMenuAction {
             Self::CopyHash => tr("git-menu-copy-hash"),
             Self::CopyMessage => tr("git-menu-copy-msg"),
             Self::CreateBranchHere => tr("git-menu-branch-here"),
+            Self::CreateTag => tr("git-w22-menu-new-tag"),
             Self::Checkout => tr("git-menu-checkout"),
             Self::CherryPick => tr("git-menu-cherry-pick"),
             Self::Revert => tr("git-menu-revert"),
+            Self::ShowDiffWithLocal => tr("git-w22-menu-diff-local"),
+            Self::ResetSoft => tr("git-w22-menu-reset-soft"),
             Self::ResetMixed => tr("git-menu-reset-mixed"),
             Self::ResetHard => tr("git-menu-reset-hard"),
         }
@@ -391,17 +408,20 @@ impl CommitMenuAction {
         matches!(self, Self::ResetHard)
     }
 
-    /// Encodes this menu action as a compact route payload.
+    /// Encodes this menu action as a compact route payload matching `ALL` index order.
     pub(crate) const fn raw(self) -> u64 {
         match self {
             Self::CopyHash => 0,
             Self::CopyMessage => 1,
             Self::CreateBranchHere => 2,
-            Self::Checkout => 3,
-            Self::CherryPick => 4,
-            Self::Revert => 5,
-            Self::ResetMixed => 6,
-            Self::ResetHard => 7,
+            Self::CreateTag => 3,
+            Self::Checkout => 4,
+            Self::CherryPick => 5,
+            Self::Revert => 6,
+            Self::ShowDiffWithLocal => 7,
+            Self::ResetSoft => 8,
+            Self::ResetMixed => 9,
+            Self::ResetHard => 10,
         }
     }
 }
@@ -415,6 +435,7 @@ pub(crate) struct CommitContextMenuState {
     pub(crate) subject: String,
     pub(crate) repo_gen: u64,
     pub(crate) is_head: bool,
+    pub(crate) repo_root: PathBuf,
 }
 
 /// Preflight guard required before executing `git reset --hard`.
@@ -423,6 +444,7 @@ pub(crate) struct DestructiveResetGuard {
     pub(crate) target_oid: String,
     pub(crate) short_oid: String,
     pub(crate) repo_gen: u64,
+    pub(crate) repo_root: PathBuf,
     pub(crate) affected_paths: Vec<String>,
     pub(crate) untracked_paths: Vec<String>,
     pub(crate) backup_note: String,
@@ -467,22 +489,4 @@ impl RepoOpBannerModel {
         };
         Some(Self { op_state, title, conflict_paths, can_continue, can_abort, continue_label, abort_label })
     }
-}
-
-/// Formats a Unix UTC timestamp (seconds) as `YYYY-MM-DD` using Howard Hinnant's civil algorithm.
-pub(crate) fn format_epoch_date_utc(epoch_secs: i64) -> String {
-    let days = epoch_secs.div_euclid(SECS_PER_DAY);
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let mut year = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    if month <= 2 {
-        year += 1;
-    }
-    format!("{year:04}-{month:02}-{day:02}")
 }

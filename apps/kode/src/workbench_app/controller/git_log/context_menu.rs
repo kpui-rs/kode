@@ -58,6 +58,7 @@ pub(crate) fn capture_destructive_reset_guard(
         target_oid: target_oid.to_owned(),
         short_oid: short_oid.to_owned(),
         repo_gen,
+        repo_root: repo.worktree_dir().to_path_buf(),
         affected_paths,
         untracked_paths,
         backup_note,
@@ -188,7 +189,44 @@ pub(crate) fn plan_menu_action(
             tr_args("git-revert-done", &[("short", ArgValue::Str(&menu.short_oid))]),
         ),
         CommitMenuAction::ResetMixed => plan_reset_mixed(repo, menu),
+        CommitMenuAction::ResetSoft => plan_reset_soft(repo, menu),
+        CommitMenuAction::CreateTag => MenuActionPlan::Immediate(CommitMenuExecution::Completed {
+            notice: tr_args(
+                "git-w22-tag-prompt-title",
+                &[("short", ArgValue::Str(&menu.short_oid))],
+            ),
+        }),
+        CommitMenuAction::ShowDiffWithLocal => {
+            MenuActionPlan::Immediate(CommitMenuExecution::Completed {
+                notice: tr("git-w22-menu-diff-local"),
+            })
+        }
     }
+}
+
+fn plan_reset_soft(repo: &GitCliRepo, menu: &CommitContextMenuState) -> MenuActionPlan {
+    let op = detect_repo_op_state(repo);
+    if !op.is_normal() {
+        return MenuActionPlan::Immediate(CommitMenuExecution::Rejected {
+            reason: tr_args(
+                "git-w22-reset-soft-busy",
+                &[("op", ArgValue::Str(op.label()))],
+            ),
+        });
+    }
+    MenuActionPlan::AsyncOp(PlannedGitOp {
+        args: vec!["reset".to_owned(), "--soft".to_owned(), menu.oid.clone()],
+        label: "git-w22-reset-soft-label",
+        pending_notice: tr_args(
+            "git-w22-reset-soft-bg",
+            &[("short", ArgValue::Str(&menu.short_oid))],
+        ),
+        success_notice: tr_args(
+            "git-w22-reset-soft-done",
+            &[("short", ArgValue::Str(&menu.short_oid))],
+        ),
+        can_enter_conflict: false,
+    })
 }
 
 fn plan_checkout_detached(

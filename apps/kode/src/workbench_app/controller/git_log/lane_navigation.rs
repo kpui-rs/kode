@@ -147,6 +147,71 @@ impl GitLogController {
         super::p9w4_helpers::REF_COLLAPSE_ALL_GROUPS_PAYLOAD
     }
 
+    /// Sentinel payload toggling the Favorites-only filter inside the left branch tree.
+    pub(crate) const fn ref_toggle_favorites_only_payload() -> u64 {
+        super::p9w4_helpers::REF_TOGGLE_FAVORITES_ONLY_PAYLOAD
+    }
+
+    /// Sentinel payload toggling commit graph sort order.
+    pub(crate) const fn ref_toggle_sort_order_payload() -> u64 {
+        super::p9w4_helpers::REF_TOGGLE_SORT_ORDER_PAYLOAD
+    }
+
+    /// Sentinel payload deleting the currently selected branch or tag.
+    pub(crate) const fn ref_delete_selected_payload() -> u64 {
+        super::p9w4_helpers::REF_DELETE_SELECTED_PAYLOAD
+    }
+
+    /// Sentinel payload closing the Branch/Tag context menu.
+    pub(crate) const fn ref_close_branch_menu_payload() -> u64 {
+        super::p9w4_helpers::REF_CLOSE_BRANCH_MENU_PAYLOAD
+    }
+
+    /// Sentinel payload confirming branch/tag deletion.
+    pub(crate) const fn ref_confirm_branch_delete_payload() -> u64 {
+        super::p9w4_helpers::REF_CONFIRM_BRANCH_DELETE_PAYLOAD
+    }
+
+    /// Sentinel payload cancelling branch/tag deletion.
+    pub(crate) const fn ref_cancel_branch_delete_payload() -> u64 {
+        super::p9w4_helpers::REF_CANCEL_BRANCH_DELETE_PAYLOAD
+    }
+
+    /// Sentinel payload confirming inline tag creation.
+    pub(crate) const fn ref_confirm_tag_prompt_payload() -> u64 {
+        super::p9w4_helpers::REF_CONFIRM_TAG_PROMPT_PAYLOAD
+    }
+
+    /// Sentinel payload cancelling inline tag creation.
+    pub(crate) const fn ref_cancel_tag_prompt_payload() -> u64 {
+        super::p9w4_helpers::REF_CANCEL_TAG_PROMPT_PAYLOAD
+    }
+
+    /// Sentinel payload hiding the Git Console header tab.
+    pub(crate) const fn ref_hide_console_tab_payload() -> u64 {
+        super::p9w4_helpers::REF_HIDE_CONSOLE_TAB_PAYLOAD
+    }
+
+    /// Sentinel payload reopening the Git Console header tab.
+    pub(crate) const fn ref_show_console_tab_payload() -> u64 {
+        super::p9w4_helpers::REF_SHOW_CONSOLE_TAB_PAYLOAD
+    }
+
+    /// Sentinel payload focusing the left Branch/Tag tree search input.
+    pub(crate) const fn ref_focus_refs_filter_payload() -> u64 {
+        super::p9w4_helpers::REF_FOCUS_REFS_FILTER_PAYLOAD
+    }
+
+    /// Encodes opening the Branch/Tag right-click menu for `ref_index`.
+    pub(crate) const fn ref_open_branch_menu_payload(ref_index: usize) -> u64 {
+        super::p9w4_helpers::ref_open_branch_menu_payload(ref_index)
+    }
+
+    /// Encodes executing one Branch/Tag right-click menu action.
+    pub(crate) const fn ref_branch_menu_action_payload(action_raw: u64) -> u64 {
+        super::p9w4_helpers::ref_branch_menu_action_payload(action_raw)
+    }
+
     /// Encodes a per-repo branch expand/collapse toggle payload.
     pub(crate) const fn ref_repo_expand_payload(repo_index: usize) -> u64 {
         super::p9w4_helpers::ref_repo_expand_payload(repo_index)

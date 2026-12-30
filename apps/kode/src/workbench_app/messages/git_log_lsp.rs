@@ -164,6 +164,9 @@ pub(super) fn try_reduce_w9(
             log.close_commit_menu();
             log.close_filter_dropdown();
             log.cancel_destructive_reset();
+            log.cancel_tag_prompt();
+            log.close_branch_menu();
+            log.cancel_branch_delete();
         }
         state.lsp_bridge.close_popups();
         state.shell.w6.branch_menu_ref = None;
@@ -306,6 +309,9 @@ fn reduce_commit_menu_action(state: &mut WorkbenchState, raw: u64) -> Result<(),
     let outcome = {
         let mut c = super::reduce::controller_mut(state)?;
         let res = c.git_log_mut().execute_commit_menu_action(action)?;
+        if action == CommitMenuAction::ShowDiffWithLocal {
+            c.sync_diff_active();
+        }
         if matches!(
             res,
             CommitMenuExecution::Completed { .. } | CommitMenuExecution::EnteredConflict { .. }

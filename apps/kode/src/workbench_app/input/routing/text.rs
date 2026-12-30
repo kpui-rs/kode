@@ -91,6 +91,9 @@ pub(super) fn handle_text_input(state: &mut WorkbenchState, text: &str, from_ime
     if super::super::has_pending_close(state) {
         return false;
     }
+    if super::super::overlay_dispatch::handle_git_log_tag_prompt_text(state, text) {
+        return true;
+    }
     if state.shell.w6.git_log_refs_filter_focused {
         let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
         if !filtered.is_empty() {

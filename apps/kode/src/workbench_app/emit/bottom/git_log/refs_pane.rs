@@ -3,6 +3,7 @@
 //! Collapsible `230px` Branch / Tag filter tree (`HEAD (Current Branch)`, `Local`, `Remote`, `Tags`)
 //! supporting both grouped (`ref-2`) and per-repository (`ref-3`) modes.
 
+mod chrome;
 mod repos;
 mod rows;
 
@@ -10,11 +11,15 @@ use kode_core::i18n::ArgValue;
 use kode_git::{GitRefEntry, GitRefKind};
 use kpui::prelude::{NodeKey, SlotWriter};
 
+use self::chrome::{
+    emit_options_popover, emit_refs_scrollbar, emit_refs_search, map_ref_index, ref_is_favorite,
+};
+
 use self::repos::{RepoHeaderProps, emit_repo_header_row};
 use self::rows::{CollectRefRowsArgs, RefRow, collect_ref_rows};
 #[cfg(test)]
 use self::rows::ref_matches;
-use super::super::super::common::{RenderContext, g3_action, spacer};
+use super::super::super::common::{RenderContext, g3_action};
 use super::graph_lanes_ui;
 use super::repo_visuals::emit_filled_tag;
 use super::winc_icons::{apply_fixed_h, apply_fixed_w, emit_star_mark};
@@ -40,9 +45,25 @@ pub(super) fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_
     let multi = &context.shell.w6.git_multi;
     let query = context.shell.w6.git_log_refs_filter.as_str();
     let workspace_names = collect_workspace_repo_names(context);
+    let (fav_filtered_refs, fav_index_map): (Vec<GitRefEntry>, Vec<usize>) = if data.favorites_only {
+        let favs = &context.shell.w6.branch_prefs.favorites;
+        data.refs
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| ref_is_favorite(r, favs))
+            .map(|(idx, r)| (r.clone(), idx))
+            .unzip()
+    } else {
+        (Vec::new(), Vec::new())
+    };
+    let refs_slice: &[GitRefEntry] = if data.favorites_only {
+        &fav_filtered_refs
+    } else {
+        &data.refs
+    };
     let flat_rows = collect_ref_rows(CollectRefRowsArgs {
-        refs: &data.refs,
-        repos: &multi.repos,
+        refs: refs_slice,
+        repos: if data.favorites_only { &[] } else { &multi.repos },
         query,
         collapsed_mask: data.collapsed_ref_groups,
         group_by_repo: data.group_by_repo,
@@ -50,6 +71,7 @@ pub(super) fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_
         expanded_repos: &data.expanded_log_repos,
         selected_repo_section: data.selected_repo_section,
     });
+    let index_map: Option<&[usize]> = data.favorites_only.then_some(fav_index_map.as_slice());
     let visible_rows = refs_visible_rows(context);
     let viewport = ListViewport::new(
         context.shell.w6.scroll.git_refs,
@@ -80,23 +102,57 @@ pub(super) fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_
         emit_options_popover(writer, context, node.child(2));
     }
     emit_accessible_ref_count(writer, context, node.child(9), data.refs.len());
-    emit_refs_body(writer, context, node.child(3), &flat_rows, &workspace_names, viewport, track_px);
+    emit_refs_body(
+        writer,
+        context,
+        node.child(3),
+        RefsBodyView {
+            flat_rows: &flat_rows,
+            workspace_names: &workspace_names,
+            index_map,
+            viewport,
+            track_px,
+        },
+    );
     writer.end();
+}
+
+struct RefsBodyView<'a> {
+    flat_rows: &'a [RefRow<'a>],
+    workspace_names: &'a [String],
+    index_map: Option<&'a [usize]>,
+    viewport: ListViewport,
+    track_px: f32,
 }
 
 fn emit_refs_body(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     body: NodeKey,
-    flat_rows: &[RefRow<'_>],
-    workspace_names: &[String],
-    viewport: ListViewport,
-    track_px: f32,
+    view: RefsBodyView<'_>,
 ) {
+    let RefsBodyView {
+        flat_rows,
+        workspace_names,
+        index_map,
+        viewport,
+        track_px,
+    } = view;
     let styles = &context.styles.shell.git_diff;
     writer.container(body, styles.diff_body_row, |writer| {
         let list = body.child(1);
         writer.container(list, styles.log_center_pane, |writer| {
+            if context.view.git_log.favorites_only
+                && !flat_rows
+                    .iter()
+                    .any(|r| matches!(r, RefRow::Entry { .. } | RefRow::GroupedEntry { .. }))
+            {
+                writer.text_styled(
+                    list.child(99),
+                    context.styles.text.dim,
+                    &tr("git-w22-no-favorites"),
+                );
+            }
             for row in &flat_rows[viewport.visible_range()] {
                 match row {
                     RefRow::HeadCurrent => emit_head_current_row(writer, context, list.child(5)),
@@ -107,8 +163,9 @@ fn emit_refs_body(
                         emit_origin_folder_row(writer, context, list.child(25), label, *collapsed);
                     }
                     RefRow::GroupedEntry { id, name, repos_suffix, kind, is_current, is_remote_origin, depth, first_ref_index } => {
+                        let mapped_idx = first_ref_index.map(|i| map_ref_index(index_map, i));
                         emit_grouped_entry_row(writer, context, list.child(*id), GroupedRowProps {
-                            name, repos_suffix, kind: *kind, is_current: *is_current, is_remote_origin: *is_remote_origin, depth: *depth, first_ref_index: *first_ref_index,
+                            name, repos_suffix, kind: *kind, is_current: *is_current, is_remote_origin: *is_remote_origin, depth: *depth, first_ref_index: mapped_idx,
                         });
                     }
                     RefRow::RepoHeader { repo_index, name, expanded, section, is_selected } => {
@@ -126,68 +183,14 @@ fn emit_refs_body(
                         emit_repo_branch_row(writer, context, list.child(*id), *repo_index, branch_name, *is_current, *depth);
                     }
                     RefRow::Entry { index, entry, label, depth } => {
-                        emit_ref_entry(writer, context, list.child(100 + *index as u64), *index, entry, label, *depth);
+                        let real_idx = map_ref_index(index_map, *index);
+                        emit_ref_entry(writer, context, list.child(100 + real_idx as u64), real_idx, entry, label, *depth);
                     }
                 }
             }
         });
         emit_refs_scrollbar(writer, context, body.child(2), viewport, track_px);
     });
-}
-
-fn emit_refs_scrollbar(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    viewport: ListViewport,
-    track_px: f32,
-) {
-    let styles = &context.styles.shell.git_diff;
-    let Some((top_px, thumb_px)) = viewport.scrollbar_thumb(track_px) else {
-        return;
-    };
-    let travel = (track_px - thumb_px).max(1.0);
-    let progress = (top_px / travel).clamp(0.0, 1.0);
-    let track = if progress < 0.33 {
-        styles.scroll_track_top
-    } else if progress > 0.66 {
-        styles.scroll_track_bot
-    } else {
-        styles.scroll_track_mid
-    };
-    writer.container(node, track, |writer| {
-        writer.begin_container(node.child(1), context.styles.shell.dock.scrollbar_thumb);
-        writer.end();
-    });
-}
-
-fn emit_refs_search(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    query: &str,
-) {
-    let styles = &context.styles.shell.git_diff;
-    writer.begin_container(node, styles.log_filter_bar);
-    apply_fixed_h(writer, LOG_MINI_TOOLBAR_HEIGHT_PX);
-    let input = node.child(1);
-    writer.container(input, context.styles.shell.dock.input, |writer| {
-        writer.icon_source(
-            input.child(1),
-            KodeIcon::Search.source(),
-            context.styles.text.muted,
-        );
-        let trimmed = query.trim();
-        let placeholder = tr("git-log-refs-search-placeholder");
-        let clipped: String = trimmed.chars().take(80).collect();
-        let (label, label_style) = if trimmed.is_empty() {
-            (placeholder.as_str(), styles.log_filter_placeholder)
-        } else {
-            (clipped.as_str(), styles.log_filter_text)
-        };
-        writer.text_styled(input.child(2), label_style, label);
-    });
-    writer.end();
 }
 
 fn emit_accessible_ref_count(
@@ -304,6 +307,12 @@ fn emit_grouped_entry_row(
     apply_fixed_h(writer, REFS_ROW_PITCH_PX);
     if let Some(ref_idx) = props.first_ref_index {
         writer.on_click(context.routes.git_log_select_branch.bind(ref_idx as u64));
+        writer.on_secondary_click(
+            context
+                .routes
+                .git_log_select_branch
+                .bind(GitLogController::ref_open_branch_menu_payload(ref_idx)),
+        );
     }
     let indent_px = 14.0 + props.depth as f32 * BRANCH_FOLDER_INDENT_PX;
     let pad = node.child(1);
@@ -387,6 +396,14 @@ fn emit_ref_entry(
     writer.begin_container(node, if selected { styles.log_row_selected } else { styles.log_row });
     apply_fixed_h(writer, REFS_ROW_PITCH_PX);
     writer.on_click(context.routes.git_log_select_branch.bind(index as u64));
+    if entry.kind != GitRefKind::Head {
+        writer.on_secondary_click(
+            context
+                .routes
+                .git_log_select_branch
+                .bind(GitLogController::ref_open_branch_menu_payload(index)),
+        );
+    }
     let indent_px = 14.0 + depth as f32 * BRANCH_FOLDER_INDENT_PX;
     let pad = node.child(1);
     writer.begin_container(pad, context.styles.shell.frame.fit_row);
@@ -409,36 +426,6 @@ fn emit_ref_entry(
         &shown,
     );
     writer.end();
-}
-
-fn emit_options_popover(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let styles = &context.styles.shell.git_diff;
-    let tree_mode = context.view.git_log.tree_mode;
-    writer.container(node, styles.log_options_bar, |writer| {
-        writer.container(node.child(1), context.styles.shell.frame.fit_row, |writer| {
-            writer.text_styled(node.child(1).child(1), context.styles.text.title, &tr("git-log-options-title"));
-            spacer(writer, context, node.child(1).child(2));
-            let close = node.child(1).child(3);
-            writer.begin_container(close, styles.log_chip);
-            writer.on_click(g3_action(context, G3Command::GitLogToggleOptions));
-            writer.text_styled(close.child(1), context.styles.text.muted, &tr("git-commit-close"));
-            writer.end();
-        });
-        let group = node.child(3);
-        let label = if tree_mode {
-            tr("git-log-options-tree-on")
-        } else {
-            tr("git-log-options-tree-flat")
-        };
-        writer.begin_container(group, if tree_mode { styles.log_chip_active } else { styles.log_chip });
-        writer.on_click(g3_action(context, G3Command::GitLogToggleTreeFlat));
-        writer.text_styled(
-            group.child(1),
-            if tree_mode { context.styles.text.accent } else { context.styles.text.muted },
-            &label,
-        );
-        writer.end();
-    });
 }
 
 /// Counts flattened refs rows using default unfiltered grouped mode.

@@ -2,6 +2,12 @@
 
 //! Overlay emitters for the 4 filter dropdowns, commit context menu, reset guard, and conflict banner.
 
+mod w22_overlays;
+
+pub(super) use self::w22_overlays::{
+    emit_branch_context_menu, emit_branch_delete_confirm_dialog, emit_tag_prompt_dialog,
+};
+
 use kode_core::i18n::ArgValue;
 use kpui::kit::Anchored;
 use kpui::prelude::{NodeKey, Point, Px, Rect, Route, Size, SlotWriter};

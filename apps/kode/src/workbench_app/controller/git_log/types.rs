@@ -112,6 +112,13 @@ pub(crate) struct GitLogViewData {
     pub(crate) commit_repo_names: std::collections::HashMap<CommitHandle, String>,
     pub(crate) all_repo_names: Vec<String>,
     pub(crate) selected_repo_section: Option<(usize, kode_git::GitRefKind)>,
+    pub(crate) tag_prompt: Option<crate::workbench_app::emit::bottom::git_log::log_models::TagPromptState>,
+    pub(crate) favorites_only: bool,
+    pub(crate) sort_order: crate::workbench_app::emit::bottom::git_log::log_models::GitLogSortOrder,
+    pub(crate) branch_menu: Option<crate::workbench_app::emit::bottom::git_log::log_models::BranchMenuState>,
+    pub(crate) branch_delete_confirm: Option<crate::workbench_app::emit::bottom::git_log::log_models::BranchDeleteConfirmState>,
+    pub(crate) console_tab_hidden: bool,
+    pub(crate) selected_ref_index: Option<usize>,
 }
 
 impl GitLogViewData {
@@ -158,6 +165,13 @@ impl GitLogViewData {
             commit_repo_names: std::collections::HashMap::new(),
             all_repo_names: Vec::new(),
             selected_repo_section: None,
+            tag_prompt: None,
+            favorites_only: false,
+            sort_order: crate::workbench_app::emit::bottom::git_log::log_models::GitLogSortOrder::NewestFirst,
+            branch_menu: None,
+            branch_delete_confirm: None,
+            console_tab_hidden: false,
+            selected_ref_index: None,
         }
     }
 }
@@ -173,6 +187,9 @@ impl super::GitLogController {
         self.w9.active_dropdown != GitLogFilterDropdown::None
             || self.w9.commit_menu.is_some()
             || self.w9.destructive_guard.is_some()
+            || self.w9.tag_prompt.is_some()
+            || self.w9.branch_menu.is_some()
+            || self.w9.branch_delete_confirm.is_some()
             || self.e4.overflow_ref_popover.is_some()
     }
 }

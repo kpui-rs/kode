@@ -332,6 +332,7 @@ fn reset_guard_and_repo_op_banner_state_machine() {
         target_oid: "0123456789abcdef".to_owned(),
         short_oid: "0123456".to_owned(),
         repo_gen: 1,
+        repo_root: std::path::PathBuf::new(),
         affected_paths: vec!["shared.txt".to_owned()],
         untracked_paths: vec!["scratch.txt".to_owned()],
         backup_note: "backup".to_owned(),

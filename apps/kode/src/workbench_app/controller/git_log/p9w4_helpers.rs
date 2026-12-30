@@ -88,12 +88,66 @@ pub(crate) const REF_TOGGLE_ORIGIN_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 17;
 pub(crate) const REF_EXPAND_ALL_GROUPS_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 18;
 /// Sentinel payload collapsing all branch tree groups and repository sections.
 pub(crate) const REF_COLLAPSE_ALL_GROUPS_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 19;
+/// Sentinel payload toggling the Favorites-only filter inside the left branch/tag tree.
+pub(crate) const REF_TOGGLE_FAVORITES_ONLY_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 20;
+/// Sentinel payload toggling commit graph sort order (`NewestFirst` <-> `OldestFirst`).
+pub(crate) const REF_TOGGLE_SORT_ORDER_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 21;
+/// Sentinel payload deleting the currently selected branch or tag (with confirmation guard).
+pub(crate) const REF_DELETE_SELECTED_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 22;
+/// Sentinel payload closing the Branch/Tag right-click context menu.
+pub(crate) const REF_CLOSE_BRANCH_MENU_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 23;
+/// Sentinel payload confirming deletion inside the branch/tag delete confirmation dialog.
+pub(crate) const REF_CONFIRM_BRANCH_DELETE_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 24;
+/// Sentinel payload cancelling the branch/tag delete confirmation dialog.
+pub(crate) const REF_CANCEL_BRANCH_DELETE_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 25;
+/// Sentinel payload confirming inline tag creation.
+pub(crate) const REF_CONFIRM_TAG_PROMPT_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 26;
+/// Sentinel payload cancelling inline tag creation.
+pub(crate) const REF_CANCEL_TAG_PROMPT_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 27;
+/// Sentinel payload hiding the Git Console tab and returning to Log.
+pub(crate) const REF_HIDE_CONSOLE_TAB_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 28;
+/// Sentinel payload reopening the Git Console tab.
+pub(crate) const REF_SHOW_CONSOLE_TAB_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 29;
+/// Sentinel payload focusing the left Branch/Tag tree search box.
+pub(crate) const REF_FOCUS_REFS_FILTER_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 30;
 /// Sentinel range encoding per-repo branch expand/collapse toggles (`base + repo_index`).
 pub(crate) const REF_REPO_EXPAND_BASE: u64 = REF_GROUP_COLLAPSE_BASE + 0x100;
 /// Sentinel range selecting one repository under the `Local` section (`base + repo_index`).
 pub(crate) const REF_REPO_SELECT_LOCAL_BASE: u64 = REF_GROUP_COLLAPSE_BASE + 0x1_000;
 /// Sentinel range selecting one repository under the `Remote` section (`base + repo_index`).
 pub(crate) const REF_REPO_SELECT_REMOTE_BASE: u64 = REF_GROUP_COLLAPSE_BASE + 0x2_000;
+/// Sentinel range opening the Branch/Tag context menu for one ref index (`base + ref_index`).
+pub(crate) const REF_OPEN_BRANCH_MENU_BASE: u64 = REF_GROUP_COLLAPSE_BASE + 0x3_000;
+/// Sentinel range executing one Branch/Tag context menu action (`base + action_raw`).
+pub(crate) const REF_BRANCH_MENU_ACTION_BASE: u64 = REF_GROUP_COLLAPSE_BASE + 0x4_000;
+
+/// Encodes opening the Branch/Tag context menu for `ref_index`.
+pub(crate) const fn ref_open_branch_menu_payload(ref_index: usize) -> u64 {
+    REF_OPEN_BRANCH_MENU_BASE + ref_index as u64
+}
+
+/// Decodes a Branch/Tag context menu open payload into its `ref_index`.
+pub(crate) const fn ref_open_branch_menu_from_payload(raw: u64) -> Option<usize> {
+    if raw >= REF_OPEN_BRANCH_MENU_BASE && raw < REF_BRANCH_MENU_ACTION_BASE {
+        Some((raw - REF_OPEN_BRANCH_MENU_BASE) as usize)
+    } else {
+        None
+    }
+}
+
+/// Encodes one Branch/Tag context menu action offset into a sentinel payload.
+pub(crate) const fn ref_branch_menu_action_payload(action_raw: u64) -> u64 {
+    REF_BRANCH_MENU_ACTION_BASE + action_raw
+}
+
+/// Decodes a Branch/Tag context menu action payload back into its raw action offset.
+pub(crate) const fn ref_branch_menu_action_from_payload(raw: u64) -> Option<u64> {
+    if raw >= REF_BRANCH_MENU_ACTION_BASE {
+        Some(raw - REF_BRANCH_MENU_ACTION_BASE)
+    } else {
+        None
+    }
+}
 
 /// Stable bit mask for one ref group inside `WpE4State::collapsed_ref_groups`.
 pub(crate) const fn ref_group_bit(kind: GitRefKind) -> u8 {

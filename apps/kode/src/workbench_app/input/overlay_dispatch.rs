@@ -18,9 +18,10 @@ pub(crate) use self::dismiss::dismiss_overlay;
 pub(crate) use self::resolve::{TopmostOverlay, resolve_topmost};
 
 const VK_BACK: u32 = 0x08;
+const VK_RETURN: u32 = 0x0D;
 const VK_ESCAPE: u32 = 0x1B;
 
-/// Handles wheel, `Esc`, and Git Log refs-filter keys for the current topmost overlay.
+/// Handles wheel, `Esc`, tag-prompt typing, and Git Log refs-filter keys for the topmost overlay.
 ///
 /// Returns `Some(handled)` when an overlay owns the event so callers never fall through to the
 /// Editor/Explorer wheel routing underneath it.
@@ -28,6 +29,9 @@ pub(super) fn try_handle_topmost_overlay(
     state: &mut WorkbenchState,
     event: &PlatformEvent,
 ) -> Option<bool> {
+    if let Some(handled) = handle_git_log_tag_prompt(state, event) {
+        return Some(handled);
+    }
     if let Some(overlay) = resolve_topmost(state) {
         return dispatch_overlay_event(state, overlay, event);
     }
@@ -65,6 +69,59 @@ fn dispatch_overlay_key(
     match overlay {
         // Blocking modals own keyboard focus completely so nothing reaches the Editor below.
         TopmostOverlay::CloseConfirm | TopmostOverlay::PluginConsent => Some(false),
+        _ => None,
+    }
+}
+
+/// Handles `KeyInput` for the inline `New Tag…` prompt before normal keyboard routing.
+pub(super) fn handle_git_log_tag_prompt_key(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+) -> Option<bool> {
+    let prompt_open = state
+        .controller
+        .try_borrow()
+        .ok()
+        .is_some_and(|c| c.git_log().tag_prompt().is_some());
+    if !prompt_open {
+        return None;
+    }
+    if let Ok(mut c) = state.controller.try_borrow_mut() {
+        match virtual_key {
+            VK_ESCAPE => c.git_log_mut().cancel_tag_prompt(),
+            VK_BACK => c.git_log_mut().tag_prompt_pop_char(),
+            VK_RETURN => match c.git_log_mut().confirm_tag_prompt() {
+                Ok(notice) | Err(notice) => state.shell.notice = Some(notice),
+            },
+            _ => {}
+        }
+    }
+    Some(true)
+}
+
+/// Handles `TextInput` for the inline `New Tag…` prompt before normal text routing.
+pub(super) fn handle_git_log_tag_prompt_text(state: &mut WorkbenchState, text: &str) -> bool {
+    let Ok(mut c) = state.controller.try_borrow_mut() else {
+        return false;
+    };
+    if c.git_log().tag_prompt().is_none() {
+        return false;
+    }
+    c.git_log_mut().tag_prompt_push_text(text);
+    true
+}
+
+/// Routes typing, Backspace, Enter, and `Esc` into the inline Git Log `New Tag…` prompt.
+fn handle_git_log_tag_prompt(state: &mut WorkbenchState, event: &PlatformEvent) -> Option<bool> {
+    match event {
+        PlatformEvent::KeyInput {
+            virtual_key,
+            pressed: true,
+            ..
+        } => handle_git_log_tag_prompt_key(state, *virtual_key),
+        PlatformEvent::TextInput { text, .. } => {
+            handle_git_log_tag_prompt_text(state, text).then_some(true)
+        }
         _ => None,
     }
 }
