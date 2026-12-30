@@ -2,6 +2,7 @@
 
 //! Diff viewer lifecycle, layout, whitespace, fold, and navigation controller methods.
 
+mod async_open;
 mod view_ext;
 
 use std::time::Instant;
@@ -12,6 +13,8 @@ use kode_git::{
     DiffCompareMode, DiffViewLayout, DiffWhitespacePolicy, HunkId, RepositoryRevision,
     compute_visible_connectors,
 };
+
+pub(super) use self::async_open::DiffOpenPayload;
 
 pub(crate) use self::view_ext::DIFF_HORIZONTAL_SCROLL_COLS;
 pub(super) use self::view_ext::DiffViewViewportState;
@@ -164,6 +167,7 @@ impl GitLogController {
                 self.reset_diff_horizontal_scroll();
                 let is_conflict = matches!(doc.mode().side_badges(), ("CONFLICT", _) | (_, "CONFLICT"));
                 let doc_path = doc.path().to_owned();
+                self.async_git.diff_open_in_flight = None;
                 self.e4.standalone_diff_sides = None; self.diff_doc = Some(doc);
                 self.e4.dd14.line_selection.clear();
                 self.request_diff_extras_async(&doc_path, is_conflict);
@@ -190,6 +194,8 @@ impl GitLogController {
 
     /// Closes the 1:1 Diff viewer and restores the normal editor surface.
     pub(crate) fn close_diff(&mut self) {
+        self.diff_snapshot_seq = self.diff_snapshot_seq.saturating_add(1);
+        self.async_git.diff_open_in_flight = None;
         self.diff_doc = None; self.e4.standalone_diff_sides = None; self.e4.dd14.line_selection.clear();
         self.diff_active_hunk = 0;
         self.diff_active_hunk_id = None;

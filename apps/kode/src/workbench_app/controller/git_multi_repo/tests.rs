@@ -295,6 +295,63 @@ fn wait_for_beta_probe(
     panic!("timed out waiting for repo-beta commit group to populate");
 }
 
+fn assert_async_diff_populates(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+    nested_rel: &str,
+) {
+    let diff_deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < diff_deadline {
+        let _ = state.controller.borrow_mut().poll_async_services();
+        let populated = state
+            .controller
+            .borrow()
+            .git_log()
+            .diff_projection()
+            .is_some_and(|p| p.path == nested_rel && !p.rows.is_empty() && (p.added_lines > 0 || p.removed_lines > 0));
+        if populated {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let proj = state
+        .controller
+        .borrow()
+        .git_log()
+        .diff_projection()
+        .unwrap_or_else(|| panic!("expected populated async diff projection"));
+    assert_eq!(proj.path, nested_rel);
+    assert!(
+        !proj.rows.is_empty() && (proj.added_lines > 0 || proj.removed_lines > 0),
+        "async diff worker must populate rows for {nested_rel}: added={} removed={} rows={}",
+        proj.added_lines,
+        proj.removed_lines,
+        proj.rows.len()
+    );
+}
+
+fn assert_close_cancels_in_flight_diff_open(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+    beta_idx: usize,
+    nested_rel: &str,
+) {
+    let mut c = state.controller.borrow_mut();
+    let root_beta = c.git_multi.repos[beta_idx].dirs.worktree_root.clone();
+    c.git_log_mut().open_diff_path_async(
+        root_beta,
+        nested_rel.to_owned(),
+        None,
+        kode_git::DiffCompareMode::IndexVsWorktree,
+        true,
+    );
+    c.git_log_mut().close_diff();
+    c.sync_diff_active();
+    let _ = c.git_log_mut().drain_async_git_until_idle(Duration::from_secs(5));
+    assert!(
+        !c.git_log().is_diff_active() && !c.is_diff_toolbar_active(),
+        "stale async diff completion must not resurrect a closed Diff tab"
+    );
+}
+
 #[test]
 fn multi_repo_ctrl_d_and_switch_open_diff_preserve_commit_tree_across_async_refreshes() {
     use std::cell::RefCell;
@@ -332,20 +389,23 @@ fn multi_repo_ctrl_d_and_switch_open_diff_preserve_commit_tree_across_async_refr
     state.controller.borrow_mut().apply_discovered_repos(repos, Some(alpha_idx), None, None);
     wait_for_beta_probe(&mut state, nested_rel);
 
-    // Clicking a nested file row in the inactive dirty repo triggers SwitchAndOpenDiff.
+    // Clicking a nested file row in the inactive dirty repo triggers async SwitchAndOpenDiff.
     let path_id = state.paths.borrow_mut().intern(nested_rel);
     let packed = ((beta_idx as u64) & 0xffff) | (path_id << 16);
+    let click_started = Instant::now();
     reduce_commit_e2(&mut state, CommitE2Msg::SwitchAndOpenDiff(packed))
         .unwrap_or_else(|e| panic!("switch_and_open_diff: {e}"));
+    let click_elapsed_ms = click_started.elapsed().as_millis();
+    assert!(click_elapsed_ms < 50, "SwitchAndOpenDiff stalled UI thread: {click_elapsed_ms}ms");
     assert!(state.controller.borrow().is_diff_toolbar_active());
     assert_eq!(state.controller.borrow().git_log().diff_layout(), kode_git::DiffViewLayout::SideBySide);
     assert_commit_group_never_empties(&mut state, nested_rel, "after SwitchAndOpenDiff");
+    assert_async_diff_populates(&mut state, nested_rel);
+    assert_close_cancels_in_flight_diff_open(&mut state, beta_idx, nested_rel);
 
     // Pressing Ctrl+D in the focused Commit panel re-opens Diff and preserves commit_groups.
     {
         let mut c = state.controller.borrow_mut();
-        c.git_log_mut().close_diff();
-        c.sync_diff_active();
         c.request_git_async_refresh();
         c.spawn_multi_repo_summaries();
     }

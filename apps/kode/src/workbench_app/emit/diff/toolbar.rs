@@ -357,6 +357,18 @@ fn emit_non_sbs_path_badge(
     });
 }
 
+/// Resolves the secondary label rendered right after `Current:` in the Side-by-Side sub-header.
+pub(super) fn subheader_right_detail<'a>(
+    diff: &'a DiffViewData,
+    short_path: &'a str,
+) -> Option<&'a str> {
+    if diff.is_commit_diff {
+        (!diff.right_badge.is_empty()).then_some(diff.right_badge.as_str())
+    } else {
+        (!short_path.is_empty()).then_some(short_path)
+    }
+}
+
 /// Emits the `24px` metadata sub-header aligned with the left pane, `108px` center gutter, and right pane.
 fn emit_subheader_strip(
     writer: &mut SlotWriter,
@@ -367,7 +379,6 @@ fn emit_subheader_strip(
     let styles = &context.styles.shell.git_diff;
     let colors = context.shell.theme.colors();
     let (left_eol, right_eol) = detect_line_endings(&diff.rows);
-    let eol_mismatch = left_eol != right_eol;
     let max_chars = toolbar_path_max_chars(ToolbarBudgetInput {
         viewport_width: context.viewport.width.0,
         left_visible: context.left_visible,
@@ -379,15 +390,11 @@ fn emit_subheader_strip(
     let short_path = truncate_path_tail(&diff.path, max_chars);
 
     writer.begin_container(node, styles.diff_header_row);
-    if let Some(ov) = fixed_height(DIFF_SUBHEADER_H_PX) {
-        writer.set_layout_override(ov);
-    }
+    if let Some(ov) = fixed_height(DIFF_SUBHEADER_H_PX) { writer.set_layout_override(ov); }
 
     // Left pane metadata: [lock] [left_badge] [truncated_path] ... [LF/CRLF].
     writer.begin_container(node.child(1), styles.diff_half_header);
-    if let Some(ov) = fixed_height(DIFF_SUBHEADER_H_PX) {
-        writer.set_layout_override(ov);
-    }
+    if let Some(ov) = fixed_height(DIFF_SUBHEADER_H_PX) { writer.set_layout_override(ov); }
     emit_lock_icon(writer, node.child(1).child(1), styles.diff_center_gutter, colors.text_dim);
     writer.text_styled(node.child(1).child(2), context.styles.text.muted, &diff.left_badge);
     writer.container(node.child(1).child(3), styles.diff_path_slot, |writer| {
@@ -398,17 +405,13 @@ fn emit_subheader_strip(
 
     // Center `108px` header cell aligned vertically with the dual-line-number gutter below.
     writer.begin_container(node.child(2), styles.diff_center_gutter);
-    if let Some(ov) = fixed_width(DIFF_CENTER_COLUMN_WIDTH_PX) {
-        writer.set_layout_override(ov);
-    }
+    if let Some(ov) = fixed_width(DIFF_CENTER_COLUMN_WIDTH_PX) { writer.set_layout_override(ov); }
     writer.canvas(
         node.child(2).child(1),
         styles.diff_center_gutter,
         subheader_hairline_commands(DIFF_SUBHEADER_H_PX, colors.divider),
     );
-    if let Some(ov) = fixed_box(DIFF_CENTER_COLUMN_WIDTH_PX, DIFF_SUBHEADER_H_PX) {
-        writer.set_layout_override(ov);
-    }
+    if let Some(ov) = fixed_box(DIFF_CENTER_COLUMN_WIDTH_PX, DIFF_SUBHEADER_H_PX) { writer.set_layout_override(ov); }
     emit_positioned_checkbox(
         writer,
         context,
@@ -420,23 +423,20 @@ fn emit_subheader_strip(
     );
     writer.end();
 
-    // Right pane metadata: localized "Current:" label ... [LF/CRLF].
+    // Right pane metadata: localized "Current:" label + filename or commit hash ... [LF/CRLF].
     writer.begin_container(node.child(3), styles.diff_half_header);
-    if let Some(ov) = fixed_height(DIFF_SUBHEADER_H_PX) {
-        writer.set_layout_override(ov);
-    }
+    if let Some(ov) = fixed_height(DIFF_SUBHEADER_H_PX) { writer.set_layout_override(ov); }
     let current_lbl = tr("git-diff-current-label");
     writer.text_styled(node.child(3).child(1), context.styles.text.muted, &current_lbl);
-    if diff.is_commit_diff && !diff.right_badge.is_empty() {
-        writer.text_styled(node.child(3).child(2), context.styles.text.dim, &diff.right_badge);
-    }
-    writer.begin_container(node.child(3).child(3), context.styles.shell.frame.spacer);
-    writer.end();
-    let right_eol_style = if eol_mismatch {
-        context.styles.text.git_d
+    if let Some(detail) = subheader_right_detail(diff, &short_path) {
+        writer.container(node.child(3).child(2), styles.diff_path_slot, |writer| {
+            writer.text_styled(node.child(3).child(2).child(1), context.styles.text.dim, detail);
+        });
     } else {
-        context.styles.text.dim
-    };
+        writer.begin_container(node.child(3).child(3), context.styles.shell.frame.spacer);
+        writer.end();
+    }
+    let right_eol_style = if left_eol != right_eol { context.styles.text.git_d } else { context.styles.text.dim };
     writer.text_styled(node.child(3).child(4), right_eol_style, right_eol);
     writer.end();
 

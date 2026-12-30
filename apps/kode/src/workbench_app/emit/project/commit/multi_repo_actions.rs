@@ -49,7 +49,10 @@ pub(super) const fn unpack_repo_path(raw: u64) -> (usize, u64) {
     ((raw & 0xffff) as usize, raw >> 16)
 }
 
-/// Switches the active repository to `repo_index` and opens Diff for `path_id` in one click.
+/// Switches the active repository to `repo_index` and opens Diff for `path_id` asynchronously.
+///
+/// Uses cached multi-repo stage state and spawns the diff computation on a background Git worker
+/// so clicking a secondary sub-repo row never blocks the UI thread on synchronous `git` processes.
 pub(super) fn switch_and_open_diff(
     state: &mut WorkbenchState,
     raw: u64,
@@ -72,18 +75,16 @@ pub(super) fn switch_and_open_diff(
         let Some(target_root) = controller.multi_repo_root_at(repo_index) else {
             return Ok(());
         };
+        let stage_state = controller.cached_stage_state_in_repo(&target_root, &rel_path);
         let _ = controller.switch_active_git_repo(repo_index);
-        let stage_state = GitCliRepo::open(&target_root)
-            .ok()
-            .and_then(|repo| repo.status().ok())
-            .and_then(|snap| {
-                build_change_entries(snap.entries())
-                    .into_iter()
-                    .find(|e| e.path() == rel_path)
-                    .map(|e| e.stage_state())
-            });
         let mode = preferred_diff_mode_for_entry(stage_state);
-        controller.git_log_mut().open_diff_path(&rel_path, mode)?;
+        controller.git_log_mut().open_diff_path_async(
+            target_root,
+            rel_path.clone(),
+            None,
+            mode,
+            stage_state.is_none(),
+        );
         controller.sync_diff_active();
     }
     state.shell.commit_drawers.tree_nav.select_path(&rel_path);

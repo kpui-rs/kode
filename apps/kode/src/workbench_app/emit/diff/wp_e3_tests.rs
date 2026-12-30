@@ -429,3 +429,61 @@ fn wave21_dual_ln_center_gutter_and_lock_icon_geometry() {
     let (l_eol, r_eol) = detect_line_endings(&crlf_doc.visible_rows());
     assert!(matches!(l_eol, "LF" | "CRLF") && matches!(r_eol, "LF" | "CRLF"));
 }
+
+#[test]
+fn non_commit_diff_subheader_displays_right_pane_filename() {
+    use super::toolbar::subheader_right_detail;
+    use crate::workbench_app::controller::DiffViewData;
+
+    let sample_diff = |is_commit_diff: bool, right_badge: &str| DiffViewData {
+        path: "tests/visual/wave26_plugins_and_pillars_probe.ps1".to_owned(),
+        left_badge: "Index".to_owned(),
+        right_badge: right_badge.to_owned(),
+        left_header: "Index".to_owned(),
+        right_header: "Worktree".to_owned(),
+        layout: kode_git::DiffViewLayout::SideBySide,
+        ignore_whitespace: false,
+        allows_stage: !is_commit_diff,
+        allows_revert: !is_commit_diff,
+        is_commit_diff,
+        added_lines: 0,
+        removed_lines: 0,
+        hunk_count: 0,
+        active_hunk: 0,
+        file_index: 0,
+        file_count: 1,
+        scroll_row: 0,
+        scroll_col: 0,
+        word_wrap: false,
+        total_rows: 0,
+        summary_notice: None,
+        rows: Vec::new(),
+        connectors: Vec::new(),
+        left_image_bytes: None,
+        right_image_bytes: None,
+        conflict_base_text: None,
+        conflict_current_text: None,
+        conflict_incoming_text: None,
+        merge_session: None,
+        selected_lines: std::collections::BTreeSet::new(),
+        selected_line_count: 0,
+        can_stage_lines: false,
+        can_unstage_lines: false,
+        can_revert_lines: false,
+    };
+
+    let wt = sample_diff(false, "Worktree");
+    assert_eq!(
+        subheader_right_detail(&wt, "…ins_and_pillars_probe.ps1"),
+        Some("…ins_and_pillars_probe.ps1")
+    );
+    assert_eq!(subheader_right_detail(&wt, ""), None);
+
+    let commit = sample_diff(true, "abc1234");
+    assert_eq!(
+        subheader_right_detail(&commit, "…ins_and_pillars_probe.ps1"),
+        Some("abc1234")
+    );
+    let commit_empty = sample_diff(true, "");
+    assert_eq!(subheader_right_detail(&commit_empty, "…short.ps1"), None);
+}

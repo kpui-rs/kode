@@ -69,6 +69,7 @@ impl GitLogController {
                 }
             }
             AsyncGitEvent::DiffExtras { key, extras } => self.finish_diff_extras(key, extras),
+            AsyncGitEvent::DiffOpen(payload) => self.finish_diff_open(*payload),
             AsyncGitEvent::LoadMore(payload) => self.finish_load_more(*payload),
             AsyncGitEvent::BranchStage {
                 op_id,
