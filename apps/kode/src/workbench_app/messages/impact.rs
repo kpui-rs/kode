@@ -469,23 +469,22 @@ fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
     h ^= s.settings.open_dropdown.map_or(0, |id| 1 + id as u64) << 32;
     let (toasts, _) = s.notifications.visible_toasts();
     h = h.rotate_left(7) ^ (toasts.len() as u64);
-    if let Some(top) = toasts.first() {
-        h = h.rotate_left(5) ^ top.id;
-    }
-    if let Some(notice) = s.notice.as_deref() {
-        h = h.rotate_left(3) ^ hash_bytes(notice.as_bytes());
-    }
-    if let Some(menu_ref) = s.w6.branch_menu_ref.as_deref() {
-        h = h.rotate_left(11) ^ hash_bytes(menu_ref.as_bytes());
-    }
+    if let Some(top) = toasts.first() { h = h.rotate_left(5) ^ top.id; }
+    if let Some(notice) = s.notice.as_deref() { h = h.rotate_left(3) ^ hash_bytes(notice.as_bytes()); }
+    if let Some(menu_ref) = s.w6.branch_menu_ref.as_deref() { h = h.rotate_left(11) ^ hash_bytes(menu_ref.as_bytes()); }
     if let Some(active_tip) = state.w10.tooltip.active() {
-        h = h.rotate_left(5)
-            ^ active_tip.shown_gen()
-            ^ hash_bytes(active_tip.label_key().as_bytes());
+        h = h.rotate_left(5) ^ active_tip.shown_gen() ^ hash_bytes(active_tip.label_key().as_bytes());
     }
-    if let Some(prompt) = s.new_entry_prompt.as_ref() {
-        h = h.rotate_left(3) ^ hash_bytes(prompt.input.as_bytes());
-    }
+    if let Some(prompt) = s.new_entry_prompt.as_ref() { h = h.rotate_left(3) ^ hash_bytes(prompt.input.as_bytes()); }
+    // Track breadcrumb dropdown transitions so async wake polls invalidate `REGION_OVERLAY`.
+    let bc = &s.breadcrumb_dropdown;
+    let mut bc_hash = u64::from(bc.open) | (u64::from(bc.loading) << 1) | (u64::from(bc.error.is_some()) << 2);
+    bc_hash = bc_hash.rotate_left(5) ^ (bc.entries.len() as u64);
+    bc_hash = bc_hash.rotate_left(5) ^ (bc.selected as u64);
+    bc_hash = bc_hash.rotate_left(5) ^ bc.focused_index.map_or(0, |i| 1 + i as u64);
+    if let Some(dir) = bc.target_dir.as_ref() { bc_hash = bc_hash.rotate_left(5) ^ hash_bytes(dir.to_string_lossy().as_bytes()); }
+    if let Some(err) = bc.error.as_deref() { bc_hash = bc_hash.rotate_left(3) ^ hash_bytes(err.as_bytes()); }
+    h = h.rotate_left(7) ^ bc_hash;
     h = h.rotate_left(3) ^ hash_bytes(s.branch_filter.as_bytes());
     h = h.rotate_left(3) ^ hash_bytes(s.new_branch_name.as_bytes());
     h = h.rotate_left(3) ^ hash_bytes(s.w6.quick_open.query.as_bytes());

@@ -88,10 +88,21 @@ pub(crate) fn emit_with_state(
             .enumerate()
         {
             let row = card.child(10 + slot as u64);
-            let row_style = if idx == state.selected {
+            let is_selected = idx == state.selected;
+            let row_style = if is_selected {
                 context.styles.shell.dock.tree_row_selected
             } else {
                 styles.picker_row
+            };
+            let label_style = if is_selected {
+                styles.text_body
+            } else {
+                styles.text_muted
+            };
+            let icon_style = if is_selected {
+                styles.text_body
+            } else {
+                styles.text_dim
             };
             let icon = if entry.is_dir {
                 KodeIcon::Folder
@@ -102,8 +113,8 @@ pub(crate) fn emit_with_state(
             };
             writer.begin_container(row, row_style);
             writer.on_click(sb.bind(StatusbarMsg::BreadcrumbAccept(idx).encode()));
-            writer.icon_source(row.child(1), icon.source(), styles.text_dim);
-            writer.text_styled(row.child(2), styles.text_muted, &entry.label);
+            writer.icon_source(row.child(1), icon.source(), icon_style);
+            writer.text_styled(row.child(2), label_style, &entry.label);
             if let Some(line) = entry.line {
                 let suffix = format!(":{line}");
                 writer.text_styled(row.child(3), styles.text_tnum_dim, &suffix);
@@ -241,5 +252,173 @@ mod tests {
             slots.iter().any(|slot| slot.key == card),
             "expected emitted breadcrumb popup card slot"
         );
+    }
+
+    #[derive(Debug)]
+    struct WakeTestHost {
+        viewport: kpui::prelude::Size<kpui::prelude::Px>,
+        wakes_left: std::sync::atomic::AtomicUsize,
+        wake_seen: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        drained_after_wake: std::sync::atomic::AtomicBool,
+    }
+    impl kpui::host::RuntimeHost for WakeTestHost {
+        fn viewport(&self) -> kpui::prelude::Size<kpui::prelude::Px> {
+            self.viewport
+        }
+        fn scale_factor(&self) -> kpui::prelude::ScaleFactor {
+            kpui::prelude::ScaleFactor::STANDARD_1X
+        }
+        fn present(&mut self, _: &kpui::prelude::FramePlan) -> Result<(), kpui::host::HostError> {
+            Ok(())
+        }
+        fn capabilities(&self) -> kpui::host::HostCapabilities {
+            kpui::host::HostCapabilities::default()
+        }
+        fn next_event(
+            &mut self,
+        ) -> Result<Option<kpui::platform::PlatformEvent>, kpui::host::HostError> {
+            use std::sync::atomic::Ordering;
+            if self.drained_after_wake.load(Ordering::Acquire)
+                || self.wakes_left.load(Ordering::Acquire) == 0
+            {
+                return Ok(None);
+            }
+            self.wakes_left.fetch_sub(1, Ordering::AcqRel);
+            if self.wake_seen.load(Ordering::Acquire) {
+                self.drained_after_wake.store(true, Ordering::Release);
+            } else {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Ok(Some(kpui::platform::PlatformEvent::WakeRequested))
+        }
+    }
+    impl crate::fixture::host::HitTestHostExt for WakeTestHost {}
+
+    fn assert_loading_to_loaded_invalidates_overlay(
+        controller: Rc<RefCell<crate::workbench_app::controller::KodeWorkbench>>,
+        nested: &std::path::Path,
+    ) {
+        let mut probe = WorkbenchState::new(controller, kpui::types::WindowId::INVALID);
+        let (gen_id, _cancel) = probe
+            .shell
+            .breadcrumb_dropdown
+            .begin_load(2, nested.to_path_buf());
+        probe
+            .shell
+            .breadcrumb_dropdown
+            .set_preselect_label(Some("demo.rs".to_owned()));
+        let before = crate::workbench_app::messages::impact::ImpactSnapshot::capture(&probe);
+        assert!(probe.shell.breadcrumb_dropdown.apply_load_result(
+            gen_id,
+            Ok(vec![
+                BreadcrumbDropdownEntry {
+                    label: "demo.rs".to_owned(),
+                    path: nested.join("demo.rs"),
+                    is_dir: false,
+                    line: None,
+                },
+                BreadcrumbDropdownEntry {
+                    label: "sibling.rs".to_owned(),
+                    path: nested.join("sibling.rs"),
+                    is_dir: false,
+                    line: None,
+                },
+            ]),
+        ));
+        let after = crate::workbench_app::messages::impact::ImpactSnapshot::capture(&probe);
+        assert!(
+            crate::workbench_app::messages::impact::diff_impact_snapshots(&before, &after)
+                .contains(crate::workbench_app::regions::RegionMask::OVERLAY),
+            "loading -> loaded transition must invalidate REGION_OVERLAY"
+        );
+    }
+
+    #[test]
+    fn breadcrumb_click_wakes_invalidates_overlay_renders_rows_and_opens_sibling() {
+        use kpui::prelude::{NodeKey, Px, Size, WindowId};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let dir = std::env::temp_dir().join(format!("kode-w31-bc-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let nested = dir.join("src").join("nested");
+        std::fs::create_dir_all(&nested).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        std::fs::write(nested.join("demo.rs"), "pub fn a() -> i32 { 99 }\n")
+            .unwrap_or_else(|e| panic!("write demo: {e}"));
+        std::fs::write(nested.join("sibling.rs"), "pub fn b() -> i32 { 1 }\n")
+            .unwrap_or_else(|e| panic!("write sibling: {e}"));
+
+        let wake_seen = Arc::new(AtomicBool::new(false));
+        let host = WakeTestHost {
+            viewport: Size::new(Px(1280.0), Px(820.0)),
+            wakes_left: AtomicUsize::new(80),
+            wake_seen: Arc::clone(&wake_seen),
+            drained_after_wake: AtomicBool::new(false),
+        };
+        let mut session = crate::fixture::create_workbench_runtime(
+            &kode_core::WorkbenchSettings::default(),
+            host,
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("init failed: {e}"));
+        let wake = session
+            .controller
+            .borrow()
+            .wake_handle()
+            .unwrap_or_else(|| panic!("expected wake handle wired on workbench controller"));
+        let wake_seen_bg = Arc::clone(&wake_seen);
+        wake.attach_native_wake(move || wake_seen_bg.store(true, Ordering::Release));
+        session
+            .controller
+            .borrow_mut()
+            .open_file("src/nested/demo.rs")
+            .unwrap_or_else(|e| panic!("open demo: {e}"));
+        let _ = session.runtime.rebuild_frame();
+
+        wake_seen.store(false, Ordering::Release);
+        let _ = session.dispatch_message(
+            crate::workbench_app::messages::WorkbenchMsg::Statusbar(
+                super::StatusbarMsg::BreadcrumbClick(2),
+            ),
+        );
+        let _ = session.runtime.run_until_close();
+        assert!(
+            wake_seen.load(Ordering::Acquire),
+            "background breadcrumb worker must notify AsyncWakeHandle"
+        );
+        assert_loading_to_loaded_invalidates_overlay(session.controller.clone(), &nested);
+
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        let bc = &st.0.shell.breadcrumb_dropdown;
+        let labels: Vec<&str> = bc.entries.iter().map(|e| e.label.as_str()).collect();
+        assert!(bc.open && !bc.loading && bc.error.is_none());
+        assert_eq!(labels, vec!["demo.rs", "sibling.rs"]);
+        assert_eq!(bc.selected, 0, "demo.rs must be preselected");
+
+        let slots = session
+            .runtime
+            .kernel()
+            .committed_scope_slots(session.scopes.overlay)
+            .unwrap_or_else(|| panic!("missing overlay scope slots"));
+        let card = NodeKey::from_str("kode/overlay/breadcrumb_popup/card");
+        assert!(slots.iter().any(|s| s.key == card));
+        assert!(!slots.iter().any(|s| s.key == card.child(1)));
+        assert!(slots.iter().any(|s| s.key == card.child(10)));
+        assert!(slots.iter().any(|s| s.key == card.child(11)));
+
+        let _ = session.dispatch_message(
+            crate::workbench_app::messages::WorkbenchMsg::Statusbar(
+                super::StatusbarMsg::BreadcrumbAccept(1),
+            ),
+        );
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        assert!(!st.0.shell.breadcrumb_dropdown.open);
+        assert_eq!(
+            st.0.controller.borrow().active_display_path().as_deref(),
+            Some("src/nested/sibling.rs")
+        );
+        drop(session);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
