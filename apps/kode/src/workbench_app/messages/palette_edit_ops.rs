@@ -128,6 +128,40 @@ fn apply_secondary_palette_action(state: &mut WorkbenchState, action: QuickOpenA
         QuickOpenAction::LspSignatureHelp => {
             let _ = crate::workbench_app::input::diff_lsp_events::handle_signature_help(state);
         }
+        QuickOpenAction::GitStashChanges => {
+            if let Ok(mut c) = state.controller.try_borrow_mut() {
+                let root = c.active_git_repo_root();
+                c.git_log_mut().open_stash_push_modal(root);
+            }
+        }
+        QuickOpenAction::GitPopLatestStash => {
+            let notice = state
+                .controller
+                .try_borrow_mut()
+                .ok()
+                .map(|mut c| {
+                    let root = c.active_git_repo_root();
+                    c.git_log_mut().pop_latest_stash_async(root)
+                });
+            if let Some(Ok(msg) | Err(msg)) = notice
+                && !msg.is_empty()
+            {
+                state.shell.notice = Some(msg);
+            }
+        }
+        QuickOpenAction::GitUnstashChanges => {
+            let res = state
+                .controller
+                .try_borrow_mut()
+                .ok()
+                .map(|mut c| {
+                    let root = c.active_git_repo_root();
+                    c.git_log_mut().open_unstash_modal(root)
+                });
+            if let Some(Err(err)) = res {
+                state.shell.notice = Some(err);
+            }
+        }
         _ => {}
     }
     Ok(())

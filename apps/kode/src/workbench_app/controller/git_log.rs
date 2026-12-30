@@ -12,6 +12,7 @@ mod filters;
 mod hunk_ops;
 mod lane_navigation;
 mod p9w4_helpers;
+mod stash_modal;
 use self::p9w4_helpers as file_nodes;
 #[cfg(test)]
 mod tests;
@@ -483,6 +484,7 @@ impl GitLogController {
             selected_ref_index: self.w9.selected_ref_index,
             reset_modal: self.w9.reset_modal.clone(),
             reword_prompt: self.w9.reword_prompt.clone(),
+            stash_modal: self.w9.stash_modal.clone(),
         }
     }
 

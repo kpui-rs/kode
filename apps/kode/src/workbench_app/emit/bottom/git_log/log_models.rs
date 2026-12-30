@@ -5,6 +5,7 @@
 mod filter_models;
 mod w22_models;
 mod w25_models;
+mod w36_stash_models;
 
 use std::path::PathBuf;
 
@@ -22,6 +23,7 @@ pub(crate) use self::w22_models::format_epoch_iso_utc;
 pub(crate) use self::w25_models::{
     CommitContextMenuState, CommitMenuAction, ResetBranchModalState, ResetMode, RewordPromptState,
 };
+pub(crate) use self::w36_stash_models::{StashDialogMode, StashModalState};
 
 use kode_core::i18n::ArgValue;
 use kode_git::{CommitHandle, DiffCompareMode, RepoOpState, StageCheckState};

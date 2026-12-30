@@ -78,7 +78,8 @@ pub use remotes_tags::{
 };
 pub use stash::{
     StashEntry, StashPopOutcome, StashSaveOptions, apply_stash, branch_from_stash, drop_stash,
-    list_stashes, pop_stash, preflight_stash_apply, save_stash, stash_diff, stash_paths,
+    list_stashes, pop_stash, preflight_stash_apply, save_stash, stash_apply, stash_diff,
+    stash_drop, stash_paths, stash_pop, stash_push,
 };
 pub use worktree::{
     WorktreeEntry, add_worktree, default_worktree_sibling_path, list_worktrees, lock_worktree,

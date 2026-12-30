@@ -48,20 +48,25 @@ pub(crate) struct CachedHeadMeta {
     pub(crate) full_message: Option<String>,
 }
 
+/// Bundled completion payload for a commit context menu or repo-op Git command.
+pub(super) struct MenuOpPayload {
+    pub(super) repo_root: std::path::PathBuf,
+    pub(super) label: &'static str,
+    pub(super) success_notice: String,
+    pub(super) can_enter_conflict: bool,
+    pub(super) backup_ref: Option<String>,
+    pub(super) started: Instant,
+    pub(super) result: Result<GitOpResult, String>,
+}
+
 /// Typed completion payload emitted by background Git worker threads.
 pub(super) enum AsyncGitEvent {
     InitialLoad(Box<InitialLoadPayload>),
     BranchLogReload(Box<InitialLoadPayload>),
     LogJobCancelled,
     CommitDetails(Box<routing::CommitDetailsPayload>),
-    MenuOp {
-        label: &'static str,
-        success_notice: String,
-        can_enter_conflict: bool,
-        backup_ref: Option<String>,
-        started: Instant,
-        result: Result<GitOpResult, String>,
-    },
+    MenuOp(Box<MenuOpPayload>),
+    StashOp(Box<super::stash_modal::StashOpPayload>),
     CommitOp {
         label: String,
         ok_notice: String,
@@ -145,6 +150,11 @@ impl GitLogController {
     /// Drains pending user-facing notices produced by completed background Git operations.
     pub(crate) fn take_async_notices(&mut self) -> Vec<String> {
         self.async_git.pending_notices.drain(..).collect()
+    }
+
+    /// Consumes the flag signaling open clean buffers should reload after a worktree mutation.
+    pub(crate) fn take_pending_buffer_reload(&mut self) -> bool {
+        std::mem::take(&mut self.async_git.pending_buffer_reload)
     }
 
     /// Returns cached `HEAD` metadata (populated in-memory from loaded commits + async full msg).
@@ -311,15 +321,17 @@ impl GitLogController {
         can_enter_conflict: bool,
         backup_ref: Option<String>,
     ) -> Result<(), String> {
+        let target_root = repo_root.clone();
         self.dispatch_git_job_in_repo(repo_root, args, false, move |started, result| {
-            AsyncGitEvent::MenuOp {
+            AsyncGitEvent::MenuOp(Box::new(MenuOpPayload {
+                repo_root: target_root,
                 label,
                 success_notice,
                 can_enter_conflict,
                 backup_ref,
                 started,
                 result,
-            }
+            }))
         })
     }
 

@@ -13,18 +13,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::commit_flow::{push_commit_oid, update_project, PushOutcome, UpdateOutcome};
 use crate::commit_ops::{
-    HistoryMutationOutcome, abort_cherry_pick, cherry_pick_commit, compare_commits_diff,
-    file_history, revert_commit, safe_repo_status_isolated,
+    HistoryMutationOutcome, abort_cherry_pick, abort_revert, cherry_pick_commit,
+    compare_commits_diff, file_history, revert_commit, safe_repo_status_isolated,
 };
 use crate::remotes_tags::{
     add_remote, create_tag, delete_local_tag, delete_remote_tag, fetch_remote, list_remotes,
     list_tags, push_tag, remove_remote,
 };
 use crate::stash::{
-    StashPopOutcome, StashSaveOptions, list_stashes, pop_stash, save_stash, stash_diff,
+    StashPopOutcome, StashSaveOptions, list_stashes, pop_stash, save_stash, stash_apply,
+    stash_diff, stash_drop, stash_pop, stash_push,
 };
 use crate::trust::{RepoTrustState, audit_common_dir_config};
-use crate::{GitCliRepo, GitObjectId, ObjectFormat};
+use crate::{GitCliRepo, GitError, GitObjectId, ObjectFormat};
 
 static SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -205,6 +206,113 @@ fn cherry_pick_revert_compare_and_rename_file_history() {
     let conf = cherry_pick_commit(&repo, &conf_oid).unwrap_or_else(|e| panic!("{e}"));
     assert!(matches!(conf, HistoryMutationOutcome::Conflict { .. }));
     abort_cherry_pick(&repo).unwrap_or_else(|e| panic!("{e}"));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn stash_index_wrappers_round_trip_and_surface_errors() {
+    let dir = temp_dir("stash-index-api");
+    let repo = init_repo_with_commit(&dir);
+
+    fs::write(dir.join("app.txt"), "line1\nstashed via wrapper\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    fs::write(dir.join("extra.txt"), "untracked note\n").unwrap_or_else(|e| panic!("{e}"));
+    let _ = stash_push(&repo, "w36 wrapper msg", true).unwrap_or_else(|e| panic!("{e}"));
+
+    // Working tree must be clean after stash push with untracked files included.
+    assert_eq!(
+        fs::read_to_string(dir.join("app.txt")).unwrap_or_default(),
+        "line1\nline2\n"
+    );
+    assert!(!dir.join("extra.txt").exists());
+
+    let listed = list_stashes(&repo).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].index, 0);
+    assert_eq!(listed[0].selector, "stash@{0}");
+    assert_eq!(listed[0].branch, "main");
+    assert_eq!(listed[0].message, "w36 wrapper msg");
+    assert!(!listed[0].relative_time.is_empty());
+    assert!(listed[0].file_count >= 1);
+
+    // Apply restores changes while keeping the stash entry intact.
+    assert_eq!(
+        stash_apply(&repo, 0).unwrap_or_else(|e| panic!("{e}")),
+        StashPopOutcome::Applied
+    );
+    assert!(
+        fs::read_to_string(dir.join("app.txt"))
+            .unwrap_or_default()
+            .contains("stashed via wrapper")
+    );
+    assert!(dir.join("extra.txt").is_file());
+    assert_eq!(list_stashes(&repo).unwrap_or_default().len(), 1);
+
+    // Reset worktree cleanly, then pop restores changes and removes the stash entry.
+    git_ok(&dir, &["checkout", "--", "app.txt"]);
+    let _ = fs::remove_file(dir.join("extra.txt"));
+    assert_eq!(
+        stash_pop(&repo, 0).unwrap_or_else(|e| panic!("{e}")),
+        StashPopOutcome::Applied
+    );
+    assert!(
+        fs::read_to_string(dir.join("app.txt"))
+            .unwrap_or_default()
+            .contains("stashed via wrapper")
+    );
+    assert!(list_stashes(&repo).unwrap_or_default().is_empty());
+
+    // Push another entry, verify drop removes it, and out-of-range drop returns typed GitError.
+    let _ = stash_push(&repo, "drop target", false).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(list_stashes(&repo).unwrap_or_default().len(), 1);
+    stash_drop(&repo, 0).unwrap_or_else(|e| panic!("{e}"));
+    assert!(list_stashes(&repo).unwrap_or_default().is_empty());
+    let drop_err = stash_drop(&repo, 99);
+    assert!(matches!(drop_err, Err(GitError::CommandFailed { .. })));
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn revert_conflict_and_invalid_oid_surface_typed_results() {
+    let dir = temp_dir("revert-conflict");
+    let repo = init_repo_with_commit(&dir);
+    let c0 = git_ok(&dir, &["rev-parse", "HEAD"]);
+
+    // Invalid OIDs are rejected cleanly before spawning Git.
+    assert!(matches!(
+        cherry_pick_commit(&repo, "--bad"),
+        Err(GitError::CommandFailed { .. })
+    ));
+    assert!(matches!(
+        revert_commit(&repo, "  "),
+        Err(GitError::CommandFailed { .. })
+    ));
+
+    // Modify app.txt in two stacked commits touching the same line so reverting c1 conflicts.
+    fs::write(dir.join("app.txt"), "line1\nv1\n").unwrap_or_else(|e| panic!("{e}"));
+    git_ok(&dir, &["add", "app.txt"]);
+    git_ok(&dir, &["commit", "-m", "v1"]);
+    let c1 = git_ok(&dir, &["rev-parse", "HEAD"]);
+
+    fs::write(dir.join("app.txt"), "line1\nv2\n").unwrap_or_else(|e| panic!("{e}"));
+    git_ok(&dir, &["add", "app.txt"]);
+    git_ok(&dir, &["commit", "-m", "v2"]);
+
+    let rev = revert_commit(&repo, &c1).unwrap_or_else(|e| panic!("{e}"));
+    match rev {
+        HistoryMutationOutcome::Conflict { conflict_paths } => {
+            assert!(conflict_paths.iter().any(|p| p == "app.txt"));
+            abort_revert(&repo).unwrap_or_else(|e| panic!("{e}"));
+        }
+        other => panic!("expected revert conflict, got {other:?}"),
+    }
+    assert_eq!(
+        fs::read_to_string(dir.join("app.txt")).unwrap_or_default(),
+        "line1\nv2\n"
+    );
+    assert_ne!(git_ok(&dir, &["rev-parse", "HEAD"]), c0);
 
     let _ = fs::remove_dir_all(&dir);
 }

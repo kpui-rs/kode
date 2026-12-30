@@ -19,21 +19,8 @@ impl GitLogController {
             AsyncGitEvent::BranchLogReload(payload) => self.finish_branch_log_reload(*payload),
             AsyncGitEvent::LogJobCancelled => AsyncGitPollResult::default(),
             AsyncGitEvent::CommitDetails(payload) => self.finish_commit_details(*payload),
-            AsyncGitEvent::MenuOp {
-                label,
-                success_notice,
-                can_enter_conflict,
-                backup_ref,
-                started,
-                result,
-            } => self.finish_menu_op(
-                label,
-                success_notice,
-                can_enter_conflict,
-                backup_ref,
-                started,
-                result,
-            ),
+            AsyncGitEvent::MenuOp(payload) => self.finish_menu_op(*payload),
+            AsyncGitEvent::StashOp(payload) => self.finish_stash_op(*payload),
             AsyncGitEvent::CommitOp {
                 label,
                 ok_notice,
@@ -119,34 +106,65 @@ impl GitLogController {
         }
     }
 
-    fn finish_menu_op(
-        &mut self,
-        label: &'static str,
-        success_notice: String,
-        can_enter_conflict: bool,
-        backup_ref: Option<String>,
-        started: Instant,
-        result: Result<GitOpResult, String>,
-    ) -> AsyncGitPollResult {
+    fn finish_menu_op(&mut self, payload: super::MenuOpPayload) -> AsyncGitPollResult {
+        let super::MenuOpPayload {
+            repo_root,
+            label,
+            success_notice,
+            can_enter_conflict,
+            backup_ref,
+            started,
+            result,
+        } = payload;
         if can_enter_conflict
             && let Ok(ref res) = result
             && !res.success
-            && stderr_mentions_conflict(&res.stderr_redacted)
         {
-            self.record_console(label, started, res.exit_code, &res.stderr_redacted);
-            self.spawn_log_reload_async();
-            let label_text = tr(label);
-            self.async_git.pending_notices.push_back(tr_args(
-                "git-op-conflict-count",
-                &[
-                    ("label", ArgValue::Str(&label_text)),
-                    ("count", ArgValue::Int(1)),
-                ],
-            ));
-            return AsyncGitPollResult {
-                changed: true,
-                refresh_panel: true,
-            };
+            let stdout_lossy = String::from_utf8_lossy(&res.stdout);
+            let conflict_paths = kode_git::GitCliRepo::open(&repo_root)
+                .ok()
+                .map(|repo| kode_git::unmerged_conflict_paths(&repo))
+                .unwrap_or_default();
+            if !conflict_paths.is_empty()
+                || output_mentions_conflict(&res.stderr_redacted, &stdout_lossy)
+            {
+                self.record_console(label, started, res.exit_code, &res.stderr_redacted);
+                self.async_git.pending_buffer_reload = true;
+                self.spawn_log_reload_async();
+                let label_text = tr(label);
+                let notice = if conflict_paths.is_empty() {
+                    tr_args(
+                        "git-op-conflict-count",
+                        &[
+                            ("label", ArgValue::Str(&label_text)),
+                            ("count", ArgValue::Int(1)),
+                        ],
+                    )
+                } else {
+                    let preview = conflict_paths
+                        .iter()
+                        .take(3)
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    tr_args(
+                        "git-op-conflict-detail",
+                        &[
+                            ("label", ArgValue::Str(&label_text)),
+                            ("count", ArgValue::Int(conflict_paths.len() as i64)),
+                            ("paths", ArgValue::Str(&preview)),
+                        ],
+                    )
+                };
+                self.async_git.pending_notices.push_back(notice);
+                return AsyncGitPollResult {
+                    changed: true,
+                    refresh_panel: true,
+                };
+            }
+        }
+        if can_enter_conflict && result.as_ref().is_ok_and(|res| res.success) {
+            self.async_git.pending_buffer_reload = true;
         }
         self.finish_simple_git_op(
             label,
@@ -289,7 +307,7 @@ impl GitLogController {
                         )
                     };
                     self.async_git.pending_notices.push_back(msg);
-                } else if stderr_mentions_conflict(&res.stderr_redacted) {
+                } else if output_mentions_conflict(&res.stderr_redacted, &String::from_utf8_lossy(&res.stdout)) {
                     self.async_git.pending_notices.push_back(tr_args(
                         "git-merge-conflicts",
                         &[("count", ArgValue::Int(1))],
@@ -324,7 +342,10 @@ impl GitLogController {
     }
 }
 
-fn stderr_mentions_conflict(stderr: &str) -> bool {
-    let upper = stderr.to_ascii_uppercase();
-    upper.contains("CONFLICT") || upper.contains("MERGE") && upper.contains("UNMERGED")
+fn output_mentions_conflict(stderr: &str, stdout: &str) -> bool {
+    let mentions = |text: &str| {
+        let upper = text.to_ascii_uppercase();
+        upper.contains("CONFLICT") || (upper.contains("MERGE") && upper.contains("UNMERGED"))
+    };
+    mentions(stderr) || mentions(stdout)
 }

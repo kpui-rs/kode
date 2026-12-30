@@ -71,6 +71,7 @@ impl GitLogController {
         self.w9.destructive_guard = None;
         self.w9.reset_modal = None;
         self.w9.reword_prompt = None;
+        self.w9.stash_modal = None;
         self.graph_scroll_offset = 0;
         self.details_scroll_offset = 0;
         self.last_error = None;
@@ -106,6 +107,7 @@ impl GitLogController {
         self.w9.commit_menu = None;
         self.w9.reset_modal = None;
         self.w9.reword_prompt = None;
+        self.w9.stash_modal = None;
         self.graph_scroll_offset = 0;
         self.details_scroll_offset = 0;
         self.last_error = None;
@@ -284,6 +286,9 @@ impl GitLogController {
 
     fn handle_ref_range_sentinel(&mut self, raw: u64) -> bool {
         use super::super::p9w4_helpers as h;
+        if self.handle_stash_sentinel_payload(raw) {
+            return true;
+        }
         if let Some(mode) = super::super::w25_helpers::ref_select_reset_mode_from_payload(raw) {
             self.select_reset_mode(mode);
             return true;

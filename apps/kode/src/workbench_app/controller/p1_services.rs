@@ -200,6 +200,9 @@ impl KodeWorkbench {
         let mut git_watcher_changed = self.git.poll_async_refresh();
         git_watcher_changed |= self.poll_git_multi_repo();
         let async_git = self.git_log.poll_async_git();
+        if self.git_log.take_pending_buffer_reload() {
+            let _ = self.reload_open_buffers_after_checkout();
+        }
         if async_git.refresh_panel {
             self.request_git_async_refresh();
             if self.git_multi.repos.len() > 1 {
