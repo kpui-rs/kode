@@ -238,3 +238,218 @@ fn external_json_lsp_coexists_without_builtin_overwrite() {
     lsp.stop_external_server();
     server.stop();
 }
+
+fn setup_json_session(
+    tag: &str,
+    filename: &str,
+    content: &str,
+) -> (PathBuf, crate::fixture::WorkbenchSession<kpui::prelude::HeadlessHost>) {
+    let dir = std::env::temp_dir().join(format!(
+        "kode-w41-jqf-{tag}-{}-{}",
+        std::process::id(),
+        NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    let root = std::fs::canonicalize(&dir).unwrap_or(dir);
+    std::fs::write(root.join(filename), content).unwrap_or_else(|e| panic!("write: {e}"));
+    let mut session = crate::fixture::create_workbench_runtime_with_settings(
+        &kode_core::WorkbenchSettings::new(),
+        crate::workbench_app::shell_state::SettingsState::default(),
+        kpui::prelude::HeadlessHost::new(kpui::prelude::Size::new(
+            kpui::prelude::Px(1280.0),
+            kpui::prelude::Px(820.0),
+        )),
+        &root,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime failed: {e}"));
+    let file_id = session
+        .runtime
+        .state()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0
+        .paths
+        .borrow_mut()
+        .intern(filename);
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::OpenFile(file_id))
+        .unwrap_or_else(|e| panic!("open failed: {e}"));
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::FocusEditor)
+        .unwrap_or_else(|e| panic!("focus failed: {e}"));
+    (root, session)
+}
+
+#[test]
+fn problems_quick_fix_and_undo_fix_trailing_comma_in_bad_json() {
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use crate::workbench_app::messages::git_log_lsp::W9Msg;
+    use crate::workbench_app::services::notifications::ToastSeverity;
+
+    let broken = "{\n  \"name\": \"kode\",\n}\n";
+    let (root, mut session) = setup_json_session("problems-comma", "bad.json", broken);
+    let loc_id = {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        let fanout = st.0.controller.borrow().diagnostics_fanout();
+        assert_eq!((fanout.statusbar_errors, fanout.statusbar_warnings), (1, 0));
+        st.0.paths.borrow_mut().intern_location("bad.json", 2, 17)
+    };
+
+    session
+        .dispatch_message(WorkbenchMsg::W9(W9Msg::ProblemsQuickFix(loc_id)))
+        .unwrap_or_else(|e| panic!("quick fix failed: {e}"));
+
+    {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        let (text, _) = st
+            .0
+            .controller
+            .borrow()
+            .active_document_snapshot()
+            .unwrap_or_else(|| panic!("missing doc"));
+        assert_eq!(text, "{\n  \"name\": \"kode\"\n}\n");
+        let fanout = st.0.controller.borrow().diagnostics_fanout();
+        assert_eq!((fanout.statusbar_errors, fanout.statusbar_warnings), (0, 0));
+        assert!(st.0.controller.borrow().problems_projection(true).is_empty());
+        assert!(st.0.shell.notifications.visible_toasts().0.iter().any(|t| {
+            t.severity == ToastSeverity::Success
+                && t.body.contains("Applied Quick Fix: Remove trailing comma")
+        }));
+        let undone = st
+            .0
+            .controller
+            .borrow_mut()
+            .undo_active()
+            .unwrap_or_else(|e| panic!("undo failed: {e}"));
+        assert!(undone);
+        let (restored, _) = st
+            .0
+            .controller
+            .borrow()
+            .active_document_snapshot()
+            .unwrap_or_else(|| panic!("missing doc after undo"));
+        assert_eq!(restored, broken);
+        assert_eq!(st.0.controller.borrow().diagnostics_fanout().statusbar_errors, 1);
+    }
+
+    drop(session);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn alt_enter_and_hover_card_quick_fix_remove_trailing_comma_and_clear_hover() {
+    use crate::workbench_app::input::handle_platform_event;
+    use crate::workbench_app::lsp_bridge::HoverAnchor;
+    use crate::workbench_app::services::notifications::ToastSeverity;
+    use kpui::platform::PlatformEvent;
+
+    let broken = "{\n  \"name\": \"kode\",\n  \"count\": 1,\n}\n";
+    let (root, mut state) = setup_json_state("alt-enter", "bad.json", broken);
+    state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Editor;
+    // 1. Move caret to line 3 (trailing comma) and press Alt+Enter.
+    let line3_start = state
+        .controller
+        .borrow()
+        .line_byte_range_for_view(3)
+        .map_or(0, |(s, _)| s);
+    state.controller.borrow_mut().set_active_cursor_offset(line3_start + 2);
+    assert_eq!(state.controller.borrow().diagnostics_fanout().statusbar_errors, 1);
+    let alt_enter = PlatformEvent::KeyInput {
+        window: WindowId::INVALID,
+        virtual_key: 0x0D,
+        modifiers: 4,
+        pressed: true,
+    };
+    assert!(handle_platform_event(&mut state, &alt_enter));
+    let (fixed, _) = state
+        .controller
+        .borrow()
+        .active_document_snapshot()
+        .unwrap_or_else(|| panic!("missing doc"));
+    assert_eq!(fixed, "{\n  \"name\": \"kode\",\n  \"count\": 1\n}\n");
+    assert_eq!(state.controller.borrow().diagnostics_fanout().statusbar_errors, 0);
+    assert!(state.shell.notifications.visible_toasts().0.iter().any(|t| {
+        t.severity == ToastSeverity::Success
+            && t.body.contains("Applied Quick Fix: Remove trailing comma")
+    }));
+
+    // 2. Undo restores trailing comma and syntax-error returns immediately.
+    assert!(state.controller.borrow_mut().undo_active().unwrap_or(false));
+    assert_eq!(state.controller.borrow().diagnostics_fanout().statusbar_errors, 1);
+
+    // 3. Hover Diagnostic Card Quick Fix works even when the caret sits on line 1.
+    state.controller.borrow_mut().set_active_cursor_offset(0);
+    let comma_col = "  \"count\": 1,".find(',').unwrap_or(0) as u64;
+    let hits = state.controller.borrow().diagnostics_at_position(3, comma_col);
+    assert_eq!(hits.len(), 1);
+    let card = build_diagnostic_hover_card(&hits);
+    state
+        .lsp_bridge
+        .trigger_quick_doc_card(card, HoverAnchor::Pixel(120, 80));
+    assert!(state.lsp_bridge.active_hover().is_some());
+    assert!(super::quick_fix::try_apply_at_cursor_or_hover(&mut state, None));
+    assert!(state.lsp_bridge.active_hover().is_none());
+    assert_eq!(state.controller.borrow().diagnostics_fanout().statusbar_errors, 0);
+
+    drop(state);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn duplicate_key_quick_fix_removes_single_line_property_and_selects_multiline_property() {
+    use crate::workbench_app::services::notifications::ToastSeverity;
+
+    // Case 1: duplicate last property with trailing comma before '}' cleans both warning and error.
+    let both = "{\n  \"name\": \"kode\",\n  \"name\": \"dup\",\n}\n";
+    let (root1, mut st1) = setup_json_state("dup-last", "dup.json", both);
+    let dup_col = "  \"name\": \"dup\",".find("\"name\"").unwrap_or(0) as u64;
+    let line3_start = st1.controller.borrow().line_byte_range_for_view(3).map_or(0, |(s, _)| s);
+    st1.controller
+        .borrow_mut()
+        .set_active_cursor_offset(line3_start + dup_col + 1);
+    assert!(super::quick_fix::try_apply_at_cursor_or_hover(&mut st1, None));
+    let (after1, _) = st1
+        .controller
+        .borrow()
+        .active_document_snapshot()
+        .unwrap_or_else(|| panic!("missing doc"));
+    assert_eq!(after1, "{\n  \"name\": \"kode\"\n}\n");
+    assert_eq!(st1.controller.borrow().diagnostics_fanout().statusbar_errors, 0);
+    assert_eq!(st1.controller.borrow().diagnostics_fanout().statusbar_warnings, 0);
+    assert!(st1.controller.borrow_mut().undo_active().unwrap_or(false));
+    let (undone1, _) = st1
+        .controller
+        .borrow()
+        .active_document_snapshot()
+        .unwrap_or_else(|| panic!("missing doc"));
+    assert_eq!(undone1, both);
+    drop(st1);
+    let _ = std::fs::remove_dir_all(&root1);
+
+    // Case 2: multi-line duplicate property is NOT deleted; its duplicate key range is selected.
+    let multi = "{\n  \"cfg\": {\n    \"a\": 1\n  },\n  \"cfg\": {\n    \"b\": 2\n  }\n}\n";
+    let (root2, mut st2) = setup_json_state("dup-multi", "multi.json", multi);
+    let line5_start = st2.controller.borrow().line_byte_range_for_view(5).map_or(0, |(s, _)| s);
+    st2.controller
+        .borrow_mut()
+        .set_active_cursor_offset(line5_start + 3);
+    assert!(super::quick_fix::try_apply_at_cursor_or_hover(&mut st2, None));
+    let (after2, _) = st2
+        .controller
+        .borrow()
+        .active_document_snapshot()
+        .unwrap_or_else(|| panic!("missing doc"));
+    assert_eq!(after2, multi);
+    let sel = st2
+        .controller
+        .borrow()
+        .active_view_state()
+        .selection_range()
+        .unwrap_or_else(|| panic!("expected duplicate key selection"));
+    assert_eq!(&multi[sel.0 as usize..sel.1 as usize], "\"cfg\"");
+    assert!(st2.shell.notifications.visible_toasts().0.iter().any(|t| {
+        t.severity == ToastSeverity::Info && t.body.contains("Select duplicate key")
+    }));
+    drop(st2);
+    let _ = std::fs::remove_dir_all(&root2);
+}

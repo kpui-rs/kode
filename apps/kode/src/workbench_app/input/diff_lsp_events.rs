@@ -257,9 +257,15 @@ fn handle_editor_lsp_key(
     if virtual_key == VK_P && exact_mods == MOD_CONTROL {
         return Some(handle_signature_help(state));
     }
-    if virtual_key == VK_OEM_PERIOD && exact_mods == MOD_CONTROL
-        || virtual_key == VK_RETURN && exact_mods == MOD_ALT
-    {
+    if virtual_key == VK_RETURN && exact_mods == MOD_ALT {
+        if crate::workbench_app::lsp::sync::json_diag::quick_fix::try_apply_at_cursor_or_hover(
+            state, None,
+        ) {
+            return Some(true);
+        }
+        return Some(handle_code_actions(state));
+    }
+    if virtual_key == VK_OEM_PERIOD && exact_mods == MOD_CONTROL {
         return Some(handle_code_actions(state));
     }
     if exact_mods == MOD_ALT

@@ -10,6 +10,8 @@
 
 #[path = "json_diag_parser.rs"]
 mod parser;
+#[path = "json_quick_fix.rs"]
+pub(crate) mod quick_fix;
 
 use kode_lsp::{
     DiagnosticInput, DiagnosticsParams, DocumentId as LspDocId, LspPosition, LspRange,
