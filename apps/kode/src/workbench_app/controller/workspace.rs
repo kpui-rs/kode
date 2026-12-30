@@ -262,8 +262,7 @@ impl KodeWorkbench {
         self.search.poll_changed()
     }
 
-    /// Returns the current global search panel lifecycle state for tests.
-    #[cfg(test)]
+    /// Returns the current global search panel lifecycle state.
     pub(crate) const fn search_state(&self) -> crate::search_panel::SearchPanelState {
         self.search.state()
     }

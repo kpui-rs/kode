@@ -159,7 +159,10 @@ pub(crate) fn emit_with_state(
             filtered: !filter.is_empty(),
         });
         writer.text_styled(node.child(60), context.styles.text.dim, &summary);
-        let results_style = if state.view_state.refreshing || state.view_state.modal.results_stale {
+        let results_style = if (state.view_state.refreshing
+            && context.view.search.state == PanelState::Searching)
+            || state.view_state.modal.results_stale
+        {
             panel_styles.dimmed_results
         } else {
             context.styles.shell.dock.body

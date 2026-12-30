@@ -216,6 +216,8 @@ fn emit_context_menu(writer: &mut SlotWriter, context: &RenderContext<'_>) {
                         .terminal_g1
                         .bind(RAW_ACTION_BASE + idx as u64),
                 );
+            } else {
+                writer.set_disabled(true);
             }
             let (icon_ink, label_ink, shortcut_ink) = if !enabled {
                 (
