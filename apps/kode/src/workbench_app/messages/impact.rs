@@ -9,6 +9,9 @@
 
 #[path = "impact_table.rs"]
 mod impact_table;
+#[cfg(test)]
+#[path = "impact_tests.rs"]
+mod tests;
 
 use kpui::prelude::{Px, Size};
 
@@ -210,10 +213,15 @@ impl ImpactSnapshot {
                 ^ (u64::from(shell.git_filter_bar_open) << 1)
                 ^ (u64::from(shell.git_options_open) << 2),
             terminal_menu_open: terminal_menu,
+            // Mirror `emit/editor.rs` modal suppression so closing Settings/Quick Open re-emits Find Bar.
             find_bar_sig: hash_bytes(shell.w6.find_replace.query.as_bytes())
                 ^ hash_bytes(shell.w6.find_replace.replacement.as_bytes()).rotate_left(11)
                 ^ (u64::from(shell.w6.find_replace.open) << 40)
-                ^ (u64::from(shell.w6.find_replace.replace_open) << 41),
+                ^ (u64::from(shell.w6.find_replace.replace_open) << 41)
+                ^ (u64::from(
+                    (shell.w6.find_replace.open || shell.w6.find_open)
+                        && !(shell.w6.quick_open.open || shell.settings_open),
+                ) << 42),
             inlay_sig,
         }
     }
