@@ -61,6 +61,12 @@ pub(super) fn try_handle_workbench_shortcut(
     if exact == (MOD_CONTROL | MOD_SHIFT) {
         return handle_ctrl_shift_shortcut(state, virtual_key);
     }
+    if exact == (MOD_CONTROL | MOD_SHIFT | MOD_ALT)
+        && virtual_key == VK_J
+        && super::filter::editor_owns_input(state)
+    {
+        return super::editor::p7_keys::handle_select_all_occurrences_with_suppress(state, 'j');
+    }
     if exact == MOD_SHIFT && virtual_key == VK_ESCAPE {
         return Some(hide_active_tool_window(state));
     }
@@ -352,6 +358,99 @@ mod tests {
         assert!(state.controller.borrow().evaluate_close().dirty_documents().is_empty());
         assert_eq!(std::fs::read_to_string(&lib_path).unwrap_or_default(), "pub fn b() {}\n");
         assert_eq!(std::fs::read_to_string(&main_path).unwrap_or_default(), "fn main() { b(); }\n");
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_editor_state(tag: &str, content: &str) -> (WorkbenchState, std::path::PathBuf) {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("kode-{tag}-{}-{nonce}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        std::fs::write(dir.join("main.rs"), content).unwrap_or_else(|e| panic!("write: {e}"));
+        let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+        wb.open_file("main.rs").unwrap_or_else(|e| panic!("open: {e}"));
+        let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
+        state.shell.active_input = ActiveInput::Editor;
+        state.shell.w6.explorer_tree_focused = false;
+        (state, dir)
+    }
+
+    fn key_down(vk: u32, mods: u16) -> PlatformEvent {
+        PlatformEvent::KeyInput { window: WindowId::INVALID, virtual_key: vk, pressed: true, modifiers: mods }
+    }
+
+    #[test]
+    fn alt_j_steps_and_wraps_and_ctrl_shift_alt_j_selects_all_occurrences() {
+        use crate::workbench_app::input::MOD_ALT;
+        let text = "let foo = 1;\nlet bar = foo;\nlet baz = foo;\n";
+        let (mut state, dir) = temp_editor_state("mc-alt-j", text);
+        // Place caret on the second `foo` so Alt+J wraps back to the first `foo`.
+        let second_foo = text.find("bar = foo").unwrap_or(0) + 6;
+        state.controller.borrow_mut().place_cursor_at_byte(second_foo as u64, false);
+
+        assert!(handle_platform_event(&mut state, &key_down(super::VK_J, MOD_ALT)));
+        assert_eq!(state.shell.w6.multi_cursor_count, 1);
+        assert!(handle_platform_event(&mut state, &key_down(super::VK_J, MOD_ALT)));
+        assert_eq!(state.shell.w6.multi_cursor_count, 2);
+        assert!(handle_platform_event(&mut state, &key_down(super::VK_J, MOD_ALT)));
+        assert_eq!(state.shell.w6.multi_cursor_count, 3);
+        // No more occurrences left: stays at 3.
+        assert!(handle_platform_event(&mut state, &key_down(super::VK_J, MOD_ALT)));
+        assert_eq!(state.shell.w6.multi_cursor_count, 3);
+
+        // Collapse and test Ctrl+Shift+Alt+J select-all.
+        let first_foo = text.find("foo").unwrap_or(0);
+        let proj = state.controller.borrow_mut().collapse_multicursor_mc().into_tuple();
+        crate::workbench_app::input::editor::edit_entry::sync_mc_projection(&mut state, proj);
+        state.controller.borrow_mut().place_cursor_at_byte(first_foo as u64, false);
+        assert!(handle_platform_event(&mut state, &key_down(super::VK_J, MOD_CONTROL | MOD_SHIFT | MOD_ALT)));
+        assert_eq!(state.shell.w6.multi_cursor_count, 3);
+        assert_eq!(state.shell.w6.editor_extra_selections.len(), 2);
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn multicursor_ctrl_d_duplicates_inline_and_lines_with_single_step_undo() {
+        use crate::workbench_app::input::MOD_ALT;
+        use crate::workbench_app::messages::impact::ImpactSnapshot;
+        let text = "let a = foo + foo;\nlet b = foo;\n";
+        let (mut state, dir) = temp_editor_state("mc-ctrl-d", text);
+        let first_foo = text.find("foo").unwrap_or(0);
+        state.controller.borrow_mut().place_cursor_at_byte(first_foo as u64, false);
+        assert!(handle_platform_event(&mut state, &key_down(super::VK_J, MOD_CONTROL | MOD_SHIFT | MOD_ALT)));
+        let before_sig = ImpactSnapshot::capture(&state).multicursor_sig;
+        assert_eq!(state.shell.w6.multi_cursor_count, 3);
+
+        // Ctrl+D duplicates all 3 inline `foo` selections and keeps 3 carets active.
+        assert!(handle_platform_event(&mut state, &key_down(0x44, MOD_CONTROL)));
+        let after_sig = ImpactSnapshot::capture(&state).multicursor_sig;
+        assert_ne!(before_sig, after_sig);
+        assert_eq!(state.shell.w6.multi_cursor_count, 3);
+        let doc = state.controller.borrow().active_tab().and_then(|t| t.buffer().read_text().ok()).unwrap_or_default();
+        assert_eq!(doc, "let a = foofoo + foofoo;\nlet b = foofoo;\n");
+
+        // Single-step Undo restores original text and all 3 selections cleanly.
+        assert!(handle_platform_event(&mut state, &key_down(0x5A, MOD_CONTROL)));
+        let undone = state.controller.borrow().active_tab().and_then(|t| t.buffer().read_text().ok()).unwrap_or_default();
+        assert_eq!(undone, text);
+        assert_eq!(state.shell.w6.multi_cursor_count, 3);
+        assert_eq!(state.shell.w6.editor_extra_selections.len(), 2);
+
+        // Now test collapsed carets on two lines + Ctrl+D duplicates both lines.
+        let proj = state.controller.borrow_mut().collapse_multicursor_mc().into_tuple();
+        crate::workbench_app::input::editor::edit_entry::sync_mc_projection(&mut state, proj);
+        state.controller.borrow_mut().place_cursor_at_byte(0, false);
+        assert!(handle_platform_event(&mut state, &key_down(0x28, MOD_CONTROL | MOD_ALT)));
+        assert_eq!(state.shell.w6.multi_cursor_count, 2);
+        assert!(handle_platform_event(&mut state, &key_down(0x44, MOD_CONTROL)));
+        let dup_lines = state.controller.borrow().active_tab().and_then(|t| t.buffer().read_text().ok()).unwrap_or_default();
+        assert_eq!(dup_lines, "let a = foo + foo;\nlet a = foo + foo;\nlet b = foo;\nlet b = foo;\n");
+        assert_eq!(state.shell.w6.multi_cursor_count, 2);
+        assert!(handle_platform_event(&mut state, &key_down(0x5A, MOD_CONTROL)));
+        let restored = state.controller.borrow().active_tab().and_then(|t| t.buffer().read_text().ok()).unwrap_or_default();
+        assert_eq!(restored, text);
+        assert_eq!(state.shell.w6.multi_cursor_count, 2);
         drop(state);
         let _ = std::fs::remove_dir_all(&dir);
     }

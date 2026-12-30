@@ -130,7 +130,7 @@ fn handle_ctrl_shift_chord(state: &mut WorkbenchState, virtual_key: u32) -> Opti
                 c.jump_to_matching_bracket_active().map(|_| ())
             }))
         }
-        VK_L => handle_select_all_occurrences(state),
+        VK_L => handle_select_all_occurrences_with_suppress(state, 'l'),
         _ => None,
     }
 }
@@ -148,8 +148,11 @@ fn fold_cmd(
     }))
 }
 
-fn handle_select_all_occurrences(state: &mut WorkbenchState) -> Option<bool> {
-    state.shell.suppress_ctrl_char = Some('l');
+pub(in crate::workbench_app::input) fn handle_select_all_occurrences_with_suppress(
+    state: &mut WorkbenchState,
+    suppress_ch: char,
+) -> Option<bool> {
+    state.shell.suppress_ctrl_char = Some(suppress_ch);
     let extra_c = state.shell.w6.editor_extra_carets.clone();
     let extra_s = state.shell.w6.editor_extra_selections.clone();
     let res = state
@@ -218,7 +221,15 @@ pub(super) fn handle_ctrl_d(state: &mut WorkbenchState) -> bool {
         "Ctrl+D",
     ) {
         Some(ResolvedKeyAction::DuplicateLine) => {
-            with_notice(state, |c| c.duplicate_active_line().map(|_| ()))
+            if edit_entry::has_multi_cursors(state) {
+                edit_entry::dispatch_multicursor_command(
+                    state,
+                    kode_editor::multicursor::MultiCursorCommand::Duplicate,
+                    edit_entry::McDispatchFlags::LITERAL_ATOMIC,
+                )
+            } else {
+                with_notice(state, |c| c.duplicate_active_line().map(|_| ()))
+            }
         }
         Some(ResolvedKeyAction::DeleteLine) => {
             with_notice(state, |c| c.delete_active_lines().map(|_| ()))

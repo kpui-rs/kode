@@ -208,6 +208,7 @@ pub(crate) struct EditorRowTierStyles {
     pub(crate) row_active: StyleId,
     pub(crate) gutter: StyleId,
     pub(crate) code_layer: StyleId,
+    pub(crate) code_layer_link: StyleId,
     pub(crate) fold_slot: StyleId,
     pub(crate) caret: StyleId,
     pub(crate) sticky_root: StyleId,
@@ -260,20 +261,15 @@ pub(crate) fn register_row_tier(
         font_px,
         CursorIcon::Default,
     )?;
-    let code_layer = surface_sized(
-        setup,
-        row(
-            grow_min_zero(),
-            fixed(row_h),
-            Edges::new(Px(0.0), Px(0.0), Px(0.0), sp.s6()),
-            AlignItems::Center,
-        )
-        .with_overflow(clip),
-        Color::TRANSPARENT,
-        colors.text_body,
-        font_px,
-        CursorIcon::Text,
-    )?;
+    let code_layout = row(
+        grow_min_zero(),
+        fixed(row_h),
+        Edges::new(Px(0.0), Px(0.0), Px(0.0), sp.s6()),
+        AlignItems::Center,
+    )
+    .with_overflow(clip);
+    let code_layer = surface_sized(setup, code_layout, Color::TRANSPARENT, colors.text_body, font_px, CursorIcon::Text)?;
+    let code_layer_link = surface_sized(setup, code_layout, Color::TRANSPARENT, colors.text_body, font_px, CursorIcon::Pointer)?;
     let fold_slot = container(
         setup,
         row(fixed(16.0), fixed(row_h), no_padding(), AlignItems::Center)
@@ -302,6 +298,7 @@ pub(crate) fn register_row_tier(
         row_active,
         gutter,
         code_layer,
+        code_layer_link,
         fold_slot,
         caret,
         sticky_root: sticky.root,

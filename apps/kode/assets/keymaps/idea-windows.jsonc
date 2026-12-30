@@ -46,6 +46,7 @@
     { "key": "ctrl+y", "command": "editor.delete_line", "when": "editorFocus", "label": "Ctrl+Y" },
     { "key": "ctrl+w", "command": "editor.extend_selection", "when": "editorFocus", "label": "Ctrl+W" },
     { "key": "alt+j", "command": "editor.add_next_occurrence", "when": "editorFocus", "label": "Alt+J" },
+    { "key": "ctrl+shift+alt+j", "command": "editor.select_all_occurrences", "when": "editorFocus", "label": "Ctrl+Shift+Alt+J" },
     { "key": "ctrl+f", "command": "editor.find", "when": "editorFocus", "label": "Ctrl+F" },
     { "key": "ctrl+r", "command": "editor.replace", "when": "editorFocus", "label": "Ctrl+R" },
     { "key": "ctrl+z", "command": "editor.undo", "when": "editorFocus", "label": "Ctrl+Z" },

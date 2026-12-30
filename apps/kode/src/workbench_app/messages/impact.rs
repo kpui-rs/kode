@@ -75,8 +75,7 @@ pub(crate) struct ImpactSnapshot {
     pub(crate) settings_cat: usize,
     pub(crate) git_ui_sig: u64,
     pub(crate) terminal_menu_open: bool,
-    pub(crate) find_bar_sig: u64,
-    pub(crate) inlay_sig: u64,
+    pub(crate) find_bar_sig: u64, pub(crate) inlay_sig: u64, pub(crate) hover_link_sig: u64,
     pub(crate) multicursor_sig: u64,
     pub(crate) git_gutter_sig: u64, pub(crate) gutter_popup_sig: u64,
     pub(crate) outline_ui_sig: u64, pub(crate) missing_on_disk_sig: u64,
@@ -204,6 +203,7 @@ impl ImpactSnapshot {
             // Mirror `emit/editor.rs` modal suppression so closing Settings/Quick Open re-emits Find Bar.
             find_bar_sig: impact_table::find_bar_signature(shell),
             inlay_sig, multicursor_sig: hash_multicursor(shell),
+            hover_link_sig: state.lsp_bridge.pointer_hover().map_or(0, |h| (h.start.wrapping_mul(31) ^ h.end) | 1),
             git_gutter_sig: impact_table::git_gutter_signature(shell) ^ crate::workbench_app::emit::editor::gutter_diff::blame_gutter_impact_hash(shell).rotate_left(17),
             gutter_popup_sig: impact_table::gutter_popup_signature(shell), outline_ui_sig: crate::workbench_app::emit::project::outline::outline_ui_signature(state),
             missing_on_disk_sig,
@@ -325,7 +325,7 @@ pub(crate) fn diff_impact_snapshots(before: &ImpactSnapshot, after: &ImpactSnaps
         || before.diff_options_open != after.diff_options_open
         || before.tab_ui_sig != after.tab_ui_sig
         || before.find_bar_sig != after.find_bar_sig
-        || before.inlay_sig != after.inlay_sig
+        || before.inlay_sig != after.inlay_sig || before.hover_link_sig != after.hover_link_sig
         || before.multicursor_sig != after.multicursor_sig
         || before.git_gutter_sig != after.git_gutter_sig
         || before.gutter_popup_sig != after.gutter_popup_sig

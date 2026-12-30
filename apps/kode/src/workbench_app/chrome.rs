@@ -34,6 +34,7 @@ pub(crate) struct EditorFontTier {
     pub(crate) row_active: StyleId,
     pub(crate) gutter: StyleId,
     pub(crate) code_layer: StyleId,
+    pub(crate) code_layer_link: StyleId,
     pub(crate) fold_slot: StyleId,
     pub(crate) caret: StyleId,
     pub(crate) sticky_root: StyleId,

@@ -307,6 +307,7 @@ fn emit_line(
                 fold_chevron: (seg_idx == 0).then_some(fold_chevron).flatten(),
                 indent_guides: if seg_idx == 0 { indent_guides } else { &[] }, scroll_col: 0, cell_w,
                 conflict_row_style, diag_dot: (seg_idx == 0).then_some(diag_dot).flatten(),
+                hover_link: line_overlays.hover_link,
             });
         }
         return count;
@@ -324,6 +325,7 @@ fn emit_line(
         slice_start_doc: line.slice_start_byte.saturating_add(byte_start as u64),
         spans: &visible_spans, highlights: &row_highlights, local_cursor, git_status, hl_styles, fold_chevron,
         indent_guides, scroll_col, cell_w, conflict_row_style, diag_dot,
+        hover_link: line_overlays.hover_link,
     });
     1
 }
@@ -349,6 +351,7 @@ struct RowEmission<'a> {
     cell_w: f32,
     conflict_row_style: Option<kpui::prelude::StyleId>,
     diag_dot: Option<crate::workbench_app::lsp::sync::DiagnosticSeverityKind>,
+    hover_link: Option<(u64, u64)>,
 }
 
 /// Resolves the caret byte offset relative to `[byte_start, byte_end]` when inside that window.
@@ -411,7 +414,13 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
         row.hl_styles,
     );
     writer.end();
-    writer.container(row.node.child(3), context.editor_font_tier.code_layer, |writer| {
+    let slice_end_doc = row.slice_start_doc.saturating_add(row.text.len() as u64);
+    let code_style = if row.hover_link.is_some_and(|(s, e)| s < slice_end_doc && e > row.slice_start_doc) {
+        context.editor_font_tier.code_layer_link
+    } else {
+        context.editor_font_tier.code_layer
+    };
+    writer.container(row.node.child(3), code_style, |writer| {
         emit_row_code_layer(writer, context, &row);
     });
     writer.end();
@@ -441,6 +450,9 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
             (&disp_owned, &spans_owned, &hl_owned, &sel_owned)
         } else { (row.text, row.spans, row.highlights, &sel_ranges) };
         let syntax = context.editor_font_tier.syntax.with_italic_comments(context.shell.settings.v5.italic_comments);
+        let hover_local = base_hl.iter().find(|h| h.style() == row.hl_styles.hover_link && h.kind() == kpui::prelude::TextHighlightKind::Underline).map(|h| (h.start_byte() as usize, h.end_byte() as usize));
+        let tinted_spans = helpers::with_hover_link_tint(disp_spans, disp_text.len(), hover_local);
+        let disp_spans = tinted_spans.as_deref().unwrap_or(disp_spans);
         let emitted_inlay = inlay_hints::try_emit_row_for_context(writer, context, inlay_hints::InlineInlayRow {
             row_node: row.node, line_number: row.line_number, full_line_text: row.full_line_text,
             slice_byte_start: row.slice_byte_start, raw_slice_text: row.text, display_text: disp_text,

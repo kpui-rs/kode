@@ -223,3 +223,32 @@ fn idea_editing_ops_join_delete_sort_trim_semantic_select_and_wrap() {
     let dup = duplicate_lines("a\nb", 0, 0).unwrap();
     assert_eq!(dup.text, "a\na\nb");
 }
+
+#[test]
+fn duplicate_command_handles_inline_selections_and_merged_line_blocks() {
+    use crate::multicursor::{MultiCursorCommand, MultiCursorEditOptions, SelectionSet};
+    let opts = MultiCursorEditOptions::default();
+
+    // Two inline partial selections on one line duplicate right after themselves.
+    let mut inline = SelectionSet::from_ranges(vec![(0, 3), (6, 9)], 0);
+    let out = inline.edit_each("foo + foo\n", &MultiCursorCommand::Duplicate, &opts);
+    assert_eq!(out.text, "foofoo + foofoo\n");
+    assert_eq!(inline.len(), 2);
+    assert_eq!((inline.selections()[0].start(), inline.selections()[0].end()), (3, 6));
+    assert_eq!((inline.selections()[1].start(), inline.selections()[1].end()), (12, 15));
+
+    // Two collapsed carets on the same line merge so the line duplicates exactly once.
+    let mut same_line = SelectionSet::from_ranges(vec![(1, 1), (4, 4)], 1);
+    let out_same = same_line.edit_each("alpha\nbeta\n", &MultiCursorCommand::Duplicate, &opts);
+    assert_eq!(out_same.text, "alpha\nalpha\nbeta\n");
+    assert_eq!(same_line.len(), 1);
+    assert_eq!(same_line.primary().head, 10);
+
+    // Two collapsed carets on separate lines duplicate both lines and keep both carets.
+    let mut two_lines = SelectionSet::from_ranges(vec![(2, 2), (8, 8)], 0);
+    let out_two = two_lines.edit_each("alpha\nbeta\n", &MultiCursorCommand::Duplicate, &opts);
+    assert_eq!(out_two.text, "alpha\nalpha\nbeta\nbeta\n");
+    assert_eq!(two_lines.len(), 2);
+    assert_eq!(two_lines.selections()[0].head, 8);
+    assert_eq!(two_lines.selections()[1].head, 19);
+}

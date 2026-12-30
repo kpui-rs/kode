@@ -332,4 +332,116 @@ mod tests {
         ));
         let _ = fs::remove_dir_all(&root);
     }
+
+    fn run_hover_sequence(
+        root: &std::path::Path,
+        events: Vec<PlatformEvent>,
+        code_key: kpui::prelude::NodeKey,
+        text_key: kpui::prelude::NodeKey,
+    ) -> (u64, Option<CursorIcon>, bool, bool) {
+        let viewport = Size::new(Px(1280.0), Px(820.0));
+        let mut platform = MockPlatformHost::new();
+        let win = platform.create_window(WindowConfig::new("hover-seq", viewport)).unwrap_or_else(|e| panic!("{e}"));
+        let host = HoverTestHost { window_id: win, viewport, platform: platform.clone() };
+        let mut session = create_workbench_runtime_with_settings(
+            &crate::workbench_app::WorkbenchSettings::new(),
+            SettingsState::default(),
+            host,
+            root,
+            win,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        session.controller.borrow_mut().open_file("main.rs").unwrap_or_else(|e| panic!("{e}"));
+        session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+        for ev in events {
+            let rewritten = match ev {
+                PlatformEvent::PointerMoved { position, .. } => PlatformEvent::PointerMoved { window: win, position },
+                PlatformEvent::KeyInput { virtual_key, pressed, modifiers, .. } => {
+                    PlatformEvent::KeyInput { window: win, virtual_key, pressed, modifiers }
+                }
+                other => other,
+            };
+            platform.push_event(rewritten);
+        }
+        platform.push_event(PlatformEvent::WindowDestroyed { window: win });
+        let _ = session.runtime.run_until_close();
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        let sig = crate::workbench_app::messages::impact::ImpactSnapshot::capture(&st.0).hover_link_sig;
+        let has_ptr = st.0.lsp_bridge.pointer_hover().is_some();
+        let slots = session.runtime.kernel().committed_scope_slots(session.scopes.editor).unwrap_or_else(|| panic!("editor slots"));
+        let cursor = slots.iter().find(|s| s.key == code_key)
+            .and_then(|s| session.runtime.style_table().get(s.style).ok())
+            .and_then(|e| e.cursor());
+        let has_ul = slots.iter().position(|s| s.key == text_key).is_some_and(|idx| {
+            session.runtime.kernel().committed_text_highlights(session.scopes.editor, idx as u32).unwrap_or(&[])
+                .iter().any(|h| h.kind() == kpui::prelude::TextHighlightKind::Underline && h.start_byte() == 4 && h.end_byte() == 17)
+        });
+        (sig, cursor, has_ptr, has_ul)
+    }
+
+    #[test]
+    fn ctrl_press_and_release_toggle_hover_underline_cursor_and_editor_invalidation() {
+        use crate::workbench_app::messages::impact::{ImpactSnapshot, diff_impact_snapshots};
+        use crate::workbench_app::regions::RegionMask;
+        use kpui::prelude::NodeKey;
+        reset_local_hover_state();
+        let seq = TEST_SEQ.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("kode_hover_ctrl_toggle_{}_{seq}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
+        fs::write(root.join("main.rs"), "fn helper_target() {}\nfn caller() {\n    helper_target();\n}\n")
+            .unwrap_or_else(|e| panic!("write failed: {e}"));
+
+        let viewport = Size::new(Px(1280.0), Px(820.0));
+        let mut platform = MockPlatformHost::new();
+        let win = platform.create_window(WindowConfig::new("hover-geom", viewport)).unwrap_or_else(|e| panic!("{e}"));
+        let host = HoverTestHost { window_id: win, viewport, platform: platform.clone() };
+        let mut session = create_workbench_runtime_with_settings(
+            &crate::workbench_app::WorkbenchSettings::new(),
+            SettingsState::default(),
+            host,
+            &root,
+            win,
+        )
+        .unwrap_or_else(|e| panic!("{e}"));
+        session.controller.borrow_mut().open_file("main.rs").unwrap_or_else(|e| panic!("{e}"));
+        session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+        let row3 = kode_editor::visual_row_node_key(NodeKey::from_str("kode/editor/surface").child(10), 3, 0);
+        let (code_key, text_key) = (row3.child(3), row3.child(4));
+        let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        let (scopes, palette) = (session.scopes.all(), state.0.shell.theme.palette());
+        let input = kpui::runtime::CommittedFrameInput::new(
+            session.runtime.kernel(), &scopes, session.runtime.style_table(), &palette, viewport, ScaleFactor::STANDARD_1X,
+        );
+        let snap = kpui::runtime::FramePipeline::default().project_snapshot(&input).unwrap_or_else(|e| panic!("{e}"));
+        let slots = session.runtime.kernel().committed_scope_slots(session.scopes.editor).unwrap_or_else(|| panic!("slots"));
+        let idx = slots.iter().position(|s| s.key == code_key).unwrap_or_else(|| panic!("row3 code_layer"));
+        let nid = session.runtime.kernel().committed_scope_node_id(session.scopes.editor, idx).unwrap_or_else(|| panic!("nid"));
+        let rect = snap.snapped_bounds().iter().find(|(id, _)| *id == nid).map(|(_, r)| *r).unwrap_or_else(|| panic!("rect"));
+        let cell_w = crate::workbench_app::font_metrics::TextMetrics::for_font_size(f32::from(SettingsState::default().font_size.max(8))).cell_width_px();
+        let target_pt = Point::new(Px(rect.origin.x.0 as f32 + 6.0 + cell_w * 7.0), Px(rect.origin.y.0 as f32 + rect.size.height.0 as f32 * 0.5));
+        let base_snap = ImpactSnapshot::capture(&state.0);
+
+        let moved = PlatformEvent::PointerMoved { window: WindowId::INVALID, position: target_pt };
+        let ctrl_down = PlatformEvent::KeyInput { window: WindowId::INVALID, virtual_key: 0x11, pressed: true, modifiers: 2 };
+        let ctrl_up = PlatformEvent::KeyInput { window: WindowId::INVALID, virtual_key: 0x11, pressed: false, modifiers: 0 };
+
+        let (plain_sig, plain_cur, plain_ptr, plain_ul) = run_hover_sequence(&root, vec![moved.clone()], code_key, text_key);
+        assert_eq!((plain_sig, plain_cur, plain_ptr, plain_ul), (0, Some(CursorIcon::Text), false, false));
+        assert_eq!(LOCAL_PROBE_COUNT.with(|c| c.get()), 0);
+
+        let (down_sig, down_cur, down_ptr, down_ul) = run_hover_sequence(&root, vec![moved.clone(), ctrl_down.clone()], code_key, text_key);
+        assert_ne!(down_sig, 0);
+        assert_eq!((down_cur, down_ptr, down_ul), (Some(CursorIcon::Pointer), true, true));
+        let mut down_snap = base_snap.clone();
+        down_snap.hover_link_sig = down_sig;
+        assert!(diff_impact_snapshots(&base_snap, &down_snap).contains(RegionMask::EDITOR));
+
+        let (up_sig, up_cur, up_ptr, up_ul) = run_hover_sequence(&root, vec![moved, ctrl_down, ctrl_up], code_key, text_key);
+        assert_eq!((up_sig, up_cur, up_ptr, up_ul), (0, Some(CursorIcon::Text), false, false));
+        let mut up_snap = down_snap.clone();
+        up_snap.hover_link_sig = up_sig;
+        assert!(diff_impact_snapshots(&down_snap, &up_snap).contains(RegionMask::EDITOR));
+        let _ = fs::remove_dir_all(&root);
+    }
 }
