@@ -6,13 +6,25 @@
 
 use kpui::kit::Anchored;
 use kpui::prelude::SlotWriter;
+use kpui::types::{LayoutOverride, LayoutOverrideFlags};
 
+use crate::icons::KodeIcon;
+use crate::icons::file_icons::EntryKind;
+use crate::workbench_app::chrome::tokens::{FILE_ICON_GRID_PX, UI_FONT};
 use crate::workbench_app::emit::common::{RenderContext, key};
 use crate::workbench_app::emit::statusbar::actions::StatusbarMsg;
 use crate::workbench_app::emit::statusbar::actions::dd11;
 use crate::workbench_app::emit::statusbar::breadcrumbs::BreadcrumbDropdownState;
-use crate::icons::KodeIcon;
 use crate::workbench_app::messages::WorkbenchState;
+use crate::workbench_app::theme::UiTheme;
+
+/// Returns the uniform square pixel box for breadcrumb popup file/folder icons.
+///
+/// Matches Explorer's `14..=16px` icon sizing (`16px` at default `13px` UI font).
+fn popup_entry_icon_px(ui_font_size: u8) -> f32 {
+    let clamped = f32::from(ui_font_size.clamp(12, 16));
+    (FILE_ICON_GRID_PX * clamped / UI_FONT).round().max(14.0)
+}
 
 const POPUP_WIDTH_PX: f32 = 240.0;
 const ROW_HEIGHT_PX: f32 = 24.0;
@@ -87,43 +99,87 @@ pub(crate) fn emit_with_state(
             .take(MAX_VISIBLE_ROWS)
             .enumerate()
         {
-            let row = card.child(10 + slot as u64);
-            let is_selected = idx == state.selected;
-            let row_style = if is_selected {
-                context.styles.shell.dock.tree_row_selected
-            } else {
-                styles.picker_row
-            };
-            let label_style = if is_selected {
-                styles.text_body
-            } else {
-                styles.text_muted
-            };
-            let icon_style = if is_selected {
-                styles.text_body
-            } else {
-                styles.text_dim
-            };
-            let icon = if entry.is_dir {
-                KodeIcon::Folder
-            } else if entry.line.is_some() {
-                KodeIcon::Code
-            } else {
-                KodeIcon::File
-            };
-            writer.begin_container(row, row_style);
-            writer.on_click(sb.bind(StatusbarMsg::BreadcrumbAccept(idx).encode()));
-            writer.icon_source(row.child(1), icon.source(), icon_style);
-            writer.text_styled(row.child(2), label_style, &entry.label);
-            if let Some(line) = entry.line {
-                let suffix = format!(":{line}");
-                writer.text_styled(row.child(3), styles.text_tnum_dim, &suffix);
-            }
-            writer.end();
+            emit_entry_row(
+                writer,
+                context,
+                card.child(10 + slot as u64),
+                idx,
+                entry,
+                idx == state.selected,
+            );
         }
     }
 
     writer.end();
+    writer.end();
+}
+
+/// Emits one breadcrumb popup row with Explorer-matched themed icon and polarity-aware blue selection.
+fn emit_entry_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row: kpui::prelude::NodeKey,
+    idx: usize,
+    entry: &crate::workbench_app::emit::statusbar::breadcrumbs::BreadcrumbDropdownEntry,
+    is_selected: bool,
+) {
+    let styles = &context.styles.statusbar;
+    let icon_px = popup_entry_icon_px(context.shell.settings.v5.ui_font_size);
+    let selected_fg = if context.shell.theme == UiTheme::Dark {
+        context.styles.text.white
+    } else {
+        context.styles.text.body
+    };
+    // Reuse Explorer's blue active row (`#2E436E` Dark / sky-blue Light) and `tree_row`
+    // so selected and unselected rows share the exact 24px geometry without jitter.
+    let row_style = if is_selected {
+        context.styles.shell.dock.explorer_row_selected
+    } else {
+        context.styles.shell.dock.tree_row
+    };
+    let label_style = if is_selected {
+        selected_fg
+    } else {
+        context.styles.text.body
+    };
+    let suffix_style = if is_selected {
+        selected_fg
+    } else {
+        styles.text_tnum_dim
+    };
+    let (icon_source, icon_style) = if entry.line.is_some() {
+        let fg = if is_selected { selected_fg } else { styles.text_dim };
+        (KodeIcon::Code.source(), fg)
+    } else {
+        let entry_kind = if entry.is_dir {
+            EntryKind::FolderCollapsed
+        } else {
+            EntryKind::File
+        };
+        crate::icons::theme::resolve_entry_icon(
+            context.shell.settings.v5.icon_theme.as_str(),
+            context.styles,
+            &entry.label,
+            entry_kind,
+        )
+    };
+    writer.begin_container(row, row_style);
+    writer.on_click(context.routes.statusbar.bind(StatusbarMsg::BreadcrumbAccept(idx).encode()));
+    writer.icon_source(row.child(1), icon_source, icon_style);
+    if let Ok(ov) = LayoutOverride::new_checked(
+        icon_px,
+        icon_px,
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    writer.text_styled(row.child(2), label_style, &entry.label);
+    if let Some(line) = entry.line {
+        let suffix = format!(":{line}");
+        writer.text_styled(row.child(3), suffix_style, &suffix);
+    }
     writer.end();
 }
 
