@@ -16,8 +16,60 @@ use self::publish::{
     read_handle_exact_with_identity,
 };
 use super::super::KodeWorkbench;
+use super::GitLogController;
+
+impl GitLogController {
+    /// Stages (`IndexVsWorktree`) or unstages (`HeadVsIndex`) the targeted visible hunk.
+    ///
+    /// Records the exact Git command outcome in `Git -> Console` and reopens the diff view so
+    /// remaining hunks and line numbers stay synchronized with the index.
+    pub(crate) fn stage_hunk(&mut self, target_hunk_id: Option<HunkId>) -> Result<(), String> {
+        let started = std::time::Instant::now();
+        let (path, mode, prev_hunk, is_unstage, result) = {
+            self.ensure_repo()?;
+            let repo = self
+                .repo
+                .as_ref()
+                .ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
+            let Some(doc) = self.diff_doc.as_ref() else {
+                return Err("no active diff view".to_owned());
+            };
+            let path = doc.path().to_owned();
+            let mode = doc.mode().clone();
+            let hunk_id = target_hunk_id.or(self.diff_active_hunk_id);
+            let is_unstage = matches!(mode, DiffCompareMode::HeadVsIndex);
+            let res = if is_unstage {
+                unstage_index_hunk(repo, doc, hunk_id)
+            } else {
+                execute_stage_hunk(repo, doc, hunk_id)
+            };
+            (path, mode, self.diff_active_hunk, is_unstage, res)
+        };
+        let label = if is_unstage { "git unstage hunk" } else { "git stage hunk" };
+        match result {
+            Ok(()) => {
+                self.record_console(label, started, Some(0), "");
+                self.reopen_after_hunk_mutation(&path, mode, prev_hunk)
+            }
+            Err(msg) => {
+                self.record_console(label, started, Some(1), &msg);
+                Err(msg)
+            }
+        }
+    }
+}
 
 impl KodeWorkbench {
+    /// Stages (`IndexVsWorktree`) or unstages (`HeadVsIndex`) the specified visible hunk and
+    /// refreshes Git status so both Diff and Commit staged/unstaged trees update live.
+    pub(crate) fn stage_diff_hunk(
+        &mut self,
+        target_hunk_id: Option<HunkId>,
+    ) -> Result<(), String> {
+        self.git_log.stage_hunk(target_hunk_id)?;
+        self.refresh_git_state();
+        Ok(())
+    }
     /// Refuses worktree hunk revert when a matching open editor tab has unsaved edits.
     ///
     /// Always refreshes Git state after publication, returning any retained-backup notice.
@@ -297,32 +349,50 @@ fn read_worktree_text_exact(repo: &GitCliRepo, rel_path: &str) -> Result<String,
 pub(crate) fn reduce_diff_stage_active_hunk(
     state: &mut crate::workbench_app::messages::WorkbenchState,
 ) -> Result<(), String> {
+    reduce_diff_stage_target(state, None, true)
+}
+
+/// Stages (`IndexVsWorktree`) or unstages (`HeadVsIndex`) the targeted diff hunk and toasts.
+pub(crate) fn reduce_diff_stage_hunk(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+    hunk_id: HunkId,
+) -> Result<(), String> {
+    reduce_diff_stage_target(state, Some(hunk_id), false)
+}
+
+fn reduce_diff_stage_target(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+    target_hunk_id: Option<HunkId>,
+    require_stage_only: bool,
+) -> Result<(), String> {
     use kode_core::i18n::ArgValue;
     use crate::workbench_app::services::notifications::ToastSeverity;
 
     let mut path = String::new();
+    let mut is_unstage = false;
     let res = state
         .controller
         .try_borrow_mut()
         .map_err(|_| crate::workbench_app::i18n::tr("dialog-lsp-controller-busy"))
         .and_then(|mut c| {
-            path = c
-                .git_log()
-                .active_diff_target()
-                .map(|(p, _)| p)
-                .unwrap_or_default();
-            c.git_log().validate_stage_active_hunk()?;
-            c.git_log_mut().stage_active_hunk()?;
-            c.refresh_git_state();
-            Ok(())
+            if let Some((p, mode)) = c.git_log().active_diff_target() {
+                path = p;
+                is_unstage = matches!(mode, DiffCompareMode::HeadVsIndex);
+            }
+            if require_stage_only {
+                c.git_log().validate_stage_active_hunk()?;
+            }
+            c.stage_diff_hunk(target_hunk_id)
         });
     match res {
         Ok(()) => {
             invalidate_gutter_diff_cache(state);
-            let msg = crate::workbench_app::i18n::tr_args(
-                "git-diff-hunk-staged",
-                &[("path", ArgValue::Str(&path))],
-            );
+            let key = if is_unstage {
+                "git-diff-hunk-unstaged"
+            } else {
+                "git-diff-hunk-staged"
+            };
+            let msg = crate::workbench_app::i18n::tr_args(key, &[("path", ArgValue::Str(&path))]);
             push_hunk_toast(state, ToastSeverity::Success, &msg);
             Ok(())
         }

@@ -171,9 +171,8 @@ pub(super) fn reduce_g3(
         WorkbenchMsg::G3(cmd) => reduce_g3_command(state, cmd),
         WorkbenchMsg::DiffToggleFold(fold_id) => super::reduce::with_controller(state, |c| { c.git_log_mut().toggle_diff_fold(fold_id); Ok(()) }),
         WorkbenchMsg::DiffJumpToHunk(idx) => super::reduce::with_controller(state, |c| { c.git_log_mut().scroll_to_hunk(idx as usize); Ok(()) }),
-        WorkbenchMsg::DiffRevertHunk(raw) => {
-            crate::workbench_app::controller::git_log::hunk_ops::reduce_diff_revert_hunk(state, kode_git::HunkId::new(raw))
-        }
+        WorkbenchMsg::DiffRevertHunk(raw) => crate::workbench_app::controller::git_log::hunk_ops::reduce_diff_revert_hunk(state, kode_git::HunkId::new(raw)),
+        WorkbenchMsg::DiffStageHunk(raw) => crate::workbench_app::controller::git_log::hunk_ops::reduce_diff_stage_hunk(state, kode_git::HunkId::new(raw)),
         WorkbenchMsg::GitLogSelectCommit(raw_handle) => {
             state.shell.panel_focus = Some(crate::workbench_app::shell_state::PanelId::Git);
             state.shell.w6.explorer_tree_focused = false;

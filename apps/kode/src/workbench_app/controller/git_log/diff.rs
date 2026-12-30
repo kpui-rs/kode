@@ -20,7 +20,7 @@ pub(crate) use self::view_ext::DIFF_HORIZONTAL_SCROLL_COLS;
 pub(super) use self::view_ext::DiffViewViewportState;
 use self::view_ext::localized_diff_sides_for;
 
-use super::hunk_ops::{WorktreePublishOutcome, execute_revert_hunk, execute_stage_hunk};
+use super::hunk_ops::WorktreePublishOutcome;
 use super::{DiffViewData, GitLogController};
 use crate::theme::metrics::TOP_BAR;
 use crate::workbench_app::emit::diff::unified::{visual_row_count_wrapped, visual_row_offset};
@@ -325,29 +325,10 @@ impl GitLogController {
     }
 
     /// Stages the active exact hunk via a revision-checked transaction and refreshes the diff.
+    #[cfg(test)]
     pub(crate) fn stage_active_hunk(&mut self) -> Result<(), String> {
-        let started = Instant::now();
-        let (path, mode, prev_hunk, result) = {
-            self.ensure_repo()?;
-        let repo = self.repo.as_ref().ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
-            let Some(doc) = self.diff_doc.as_ref() else {
-                return Err("no active diff view".to_owned());
-            };
-            let path = doc.path().to_owned();
-            let mode = doc.mode().clone();
-            let res = execute_stage_hunk(repo, doc, self.diff_active_hunk_id);
-            (path, mode, self.diff_active_hunk, res)
-        };
-        match result {
-            Ok(()) => {
-                self.record_console("git stage hunk", started, Some(0), "");
-                self.reopen_after_hunk_mutation(&path, mode, prev_hunk)
-            }
-            Err(msg) => {
-                self.record_console("git stage hunk", started, Some(1), &msg);
-                Err(msg)
-            }
-        }
+        self.validate_stage_active_hunk()?;
+        self.stage_hunk(None)
     }
 
     /// Reverts the active exact hunk (`IndexVsWorktree` worktree restore or `HeadVsIndex` unstage).
@@ -372,7 +353,7 @@ impl GitLogController {
             let path = doc.path().to_owned();
             let mode = doc.mode().clone();
             let hunk_id = target_hunk_id.or(self.diff_active_hunk_id);
-            let res = execute_revert_hunk(repo, doc, hunk_id);
+            let res = super::hunk_ops::execute_revert_hunk(repo, doc, hunk_id);
             (path, mode, self.diff_active_hunk, res)
         };
         match result {
@@ -405,7 +386,7 @@ impl GitLogController {
         }
     }
 
-    fn reopen_after_hunk_mutation(
+    pub(super) fn reopen_after_hunk_mutation(
         &mut self,
         path: &str,
         mode: DiffCompareMode,

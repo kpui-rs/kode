@@ -389,6 +389,7 @@ git-diff-readonly = Read-Only
 git-diff-mode-worktree = Worktree
 git-diff-mode-index = Staged
 git-diff-stage-hunk = Stage Hunk
+git-diff-stage-hunk-n = Stage Hunk #{ $index }
 git-diff-revert-hunk = Revert Hunk
 git-diff-revert-hunk-n = Revert Hunk #{ $index }
 git-diff-unstage-hunk-n = Unstage Hunk #{ $index }

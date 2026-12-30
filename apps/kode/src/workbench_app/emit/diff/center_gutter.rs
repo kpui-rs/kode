@@ -8,8 +8,8 @@ use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 use kpui::types::{Color, Point, Px, VectorCommand};
 
 use super::gutter_widgets::{
-    HUNK_ARROW_BTN_H_PX, HUNK_ARROW_BTN_W_PX, emit_hunk_arrow_btn, emit_positioned_checkbox,
-    fixed_box,
+    HUNK_ARROW_BTN_H_PX, HUNK_ARROW_BTN_W_PX, emit_hunk_arrow_btn, emit_hunk_stage_checkbox,
+    emit_positioned_checkbox, fixed_box,
 };
 use super::overview_marks::{moved_accent_color, moved_fill_color};
 use super::ribbons::HunkGutterActions;
@@ -304,15 +304,10 @@ pub(super) fn emit_dual_ln_center_gutter(
     }
 
     if let Some(stage) = item.actions.stage_left {
-        let checked = item.line_checkbox.is_some_and(|cb| cb.checked);
-        emit_positioned_checkbox(
-            writer,
-            context,
-            node.child(3),
-            (CHECKBOX_SLOT_X_PX, 0.0),
-            checked,
-            Some(stage),
-            &tr("git-diff-stage-hunk"),
+        let label = format_hunk_stage_label(item.actions.stage_hunk_ordinal, item.actions.stage_is_unstage);
+        emit_hunk_stage_checkbox(
+            writer, context, node.child(3), (CHECKBOX_SLOT_X_PX, 0.0),
+            item.actions.stage_is_unstage, hunk_stage_checkbox_colors(colors), stage, &label,
         );
     } else if let Some(cb) = item.line_checkbox
         && cb.action.is_some()
@@ -413,68 +408,72 @@ pub(super) const fn hunk_arrow_color(colors: ThemeColors) -> Color {
     colors.text_body
 }
 
-/// Formats the localized accessible name for a center-gutter `>>` hunk-revert/unstage button.
-pub(super) fn format_hunk_revert_label(ordinal: usize, is_unstage: bool) -> String {
-    if ordinal > 0 {
-        let key = if is_unstage {
-            "git-diff-unstage-hunk-n"
-        } else {
-            "git-diff-revert-hunk-n"
-        };
-        crate::workbench_app::i18n::tr_args(
-            key,
-            &[("index", kode_core::i18n::ArgValue::Int(ordinal as i64))],
-        )
-    } else if is_unstage {
-        tr("git-diff-unstage-hunk")
+/// Returns `(checked_fill, unchecked_border, checkmark_fg)` for per-hunk staging checkboxes.
+#[must_use]
+pub(super) const fn hunk_stage_checkbox_colors(colors: ThemeColors) -> (Color, Color, Color) {
+    (colors.accent_fill, colors.text_body, Color::WHITE)
+}
+
+/// Formats the localized accessible name for a center-gutter per-hunk stage/unstage checkbox.
+pub(super) fn format_hunk_stage_label(ordinal: usize, is_unstage: bool) -> String {
+    let (key_n, key_plain) = if is_unstage {
+        ("git-diff-unstage-hunk-n", "git-diff-unstage-hunk")
     } else {
-        tr("git-diff-revert-hunk")
+        ("git-diff-stage-hunk-n", "git-diff-stage-hunk")
+    };
+    if ordinal > 0 {
+        crate::workbench_app::i18n::tr_args(key_n, &[("index", kode_core::i18n::ArgValue::Int(ordinal as i64))])
+    } else {
+        tr(key_plain)
     }
 }
 
-/// Resolves hovered center-gutter `>>` hunk-revert button bounds into a localized tooltip.
+/// Formats the localized accessible name for a center-gutter `>>` hunk-revert/unstage button.
+pub(super) fn format_hunk_revert_label(ordinal: usize, is_unstage: bool) -> String {
+    let (key_n, key_plain) = if is_unstage {
+        ("git-diff-unstage-hunk-n", "git-diff-unstage-hunk")
+    } else {
+        ("git-diff-revert-hunk-n", "git-diff-revert-hunk")
+    };
+    if ordinal > 0 {
+        crate::workbench_app::i18n::tr_args(key_n, &[("index", kode_core::i18n::ArgValue::Int(ordinal as i64))])
+    } else {
+        tr(key_plain)
+    }
+}
+
+/// Resolves hovered center-gutter `>>` or `☐`/`☑` controls into localized tooltips.
 pub(crate) fn hit_test_diff_hunk_tooltip(
     state: &crate::workbench_app::messages::WorkbenchState,
     ctx: &kpui::prelude::EventCtx<'_>,
     pos: Point<Px>,
-) -> Option<(
-    crate::workbench_app::emit::overlays::tooltip::TooltipTargetId,
-    kpui::types::Rect<Px>,
-    Option<String>,
-)> {
+) -> Option<(crate::workbench_app::emit::overlays::tooltip::TooltipTargetId, kpui::types::Rect<Px>, Option<String>)> {
     use kode_git::DiffViewLayout;
     use kpui::prelude::LocalNodeKey;
     use crate::workbench_app::emit::overlays::tooltip::TooltipTargetId;
-
     let controller = state.controller.try_borrow().ok()?;
     let diff = controller.git_log().diff_projection()?;
     if diff.layout != DiffViewLayout::SideBySide || !diff.allows_revert || diff.is_commit_diff {
         return None;
     }
     let body = NodeKey::from_str("kode/diff/root").child(4).child(20);
-    let label_key = if diff.allows_stage {
-        "git-diff-revert-hunk"
+    let (arrow_key, cb_key) = if diff.allows_stage {
+        ("git-diff-revert-hunk", "git-diff-stage-hunk")
     } else {
-        "git-diff-unstage-hunk"
+        ("git-diff-unstage-hunk", "git-diff-unstage-hunk")
+    };
+    let in_rect = |rect: kpui::types::Rect<Px>| {
+        pos.x.0 >= rect.origin.x.0 && pos.x.0 < rect.origin.x.0 + rect.size.width.0
+            && pos.y.0 >= rect.origin.y.0 && pos.y.0 < rect.origin.y.0 + rect.size.height.0
     };
     for (row_idx, (hunk_id, _ordinal)) in super::panes::hunk_first_rows(&diff.rows) {
-        let Some(row) = diff.rows.get(row_idx) else {
-            continue;
-        };
-        let btn_key = body.child(row.id().raw()).child(2).child(2);
-        let Some(rect) = ctx.node_bounds(LocalNodeKey::semantic(btn_key)) else {
-            continue;
-        };
-        if pos.x.0 >= rect.origin.x.0
-            && pos.x.0 < rect.origin.x.0 + rect.size.width.0
-            && pos.y.0 >= rect.origin.y.0
-            && pos.y.0 < rect.origin.y.0 + rect.size.height.0
-        {
-            return Some((
-                TooltipTargetId::DiffRevertHunkArrow(hunk_id.raw()),
-                rect,
-                Some(tr(label_key)),
-            ));
+        let Some(row) = diff.rows.get(row_idx) else { continue; };
+        let gutter = body.child(row.id().raw()).child(2);
+        if let Some(rect) = ctx.node_bounds(LocalNodeKey::semantic(gutter.child(2))) && in_rect(rect) {
+            return Some((TooltipTargetId::DiffRevertHunkArrow(hunk_id.raw()), rect, Some(tr(arrow_key))));
+        }
+        if let Some(rect) = ctx.node_bounds(LocalNodeKey::semantic(gutter.child(3))) && in_rect(rect) {
+            return Some((TooltipTargetId::DiffStageHunkCheckbox(hunk_id.raw()), rect, Some(tr(cb_key))));
         }
     }
     None

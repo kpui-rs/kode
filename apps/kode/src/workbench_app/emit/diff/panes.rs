@@ -388,6 +388,7 @@ pub(super) fn hunk_first_rows(
 ///
 /// Matches `kode_git::DiffDocument::hunk_row_positions` so gutter `>>`/`<<` buttons target only
 /// the exact hunk acted on by `DiffRevertActiveHunk` / `DiffStageActiveHunk`.
+#[cfg(test)]
 pub(super) fn active_hunk_first_row(
     rows: &[kode_git::DiffViewRow],
     active_hunk: usize,
