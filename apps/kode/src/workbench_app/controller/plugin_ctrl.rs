@@ -4,6 +4,8 @@
 //! Controller facade delegating plugin lifecycle, discovery, and live proxy sync.
 
 use std::path::PathBuf;
+#[cfg(test)]
+use std::sync::Arc;
 
 use kode_core::plugins::PluginLifecycleEvent;
 
@@ -12,10 +14,23 @@ use crate::workbench_app::services::plugin_service::{PluginFilterTab, PluginServ
 use crate::workbench_app::shell_state::plugins_config::PluginSettingsConfig;
 
 impl KodeWorkbench {
-    /// Returns the latest non-blocking plugin service snapshot for UI projection.
+    /// Returns the latest non-blocking plugin service snapshot reference for UI projection.
     #[must_use]
-    pub(crate) const fn plugin_snapshot(&self) -> &PluginServiceSnapshot {
+    pub(crate) fn plugin_snapshot(&self) -> &PluginServiceSnapshot {
         self.plugin_service.snapshot()
+    }
+
+    /// Returns a zero-copy `Arc` handle to the immutable plugin snapshot.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn plugin_snapshot_arc(&self) -> Arc<PluginServiceSnapshot> {
+        self.plugin_service.snapshot_arc()
+    }
+
+    /// Returns the monotonic plugin registry publication generation for statusbar gating.
+    #[must_use]
+    pub(crate) fn plugin_generation(&self) -> u64 {
+        self.plugin_service.generation()
     }
 
     /// Synchronizes plugin enable/disable preferences from `settings.jsonc` and rescans if needed.

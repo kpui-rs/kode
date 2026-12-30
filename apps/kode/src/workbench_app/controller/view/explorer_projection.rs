@@ -87,6 +87,12 @@ impl KodeWorkbench {
         self.explorer.contains_path(path)
     }
 
+    /// Returns cumulative Explorer projection cache `(hits, rebuilds)` for steady-state tests.
+    #[cfg(test)]
+    pub(crate) fn explorer_cache_stats(&self) -> (u64, u64) {
+        self.explorer_cache.borrow().stats()
+    }
+
     /// Borrows the cached full projection so steady-state view slicing stays viewport-bounded.
     pub(crate) fn with_explorer_projected_rows<R>(
         &self,

@@ -69,10 +69,10 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             }
             if let Some(plugin_snap) = context.plugin_snapshot {
                 for (idx, item) in plugin_snap.contributions.status_bar_items.iter().enumerate() {
-                    let a11y_label = if item.tooltip.is_empty() {
-                        item.text.clone()
+                    let a11y_label: std::borrow::Cow<'_, str> = if item.tooltip.is_empty() {
+                        std::borrow::Cow::Borrowed(item.text.as_str())
                     } else {
-                        format!("{} — {}", item.text, item.tooltip)
+                        std::borrow::Cow::Owned(format!("{} — {}", item.text, item.tooltip))
                     };
                     right_pills::emit_clickable_pill(
                         writer,

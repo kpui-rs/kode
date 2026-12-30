@@ -258,6 +258,7 @@ impl KodeWorkbench {
             diff_seq,
             grammar_gen: self.editor.grammar_generation() ^ self.editor.language_override_gen(),
             outline_gen: self.outline_version(),
+            plugin_gen: self.plugin_generation(),
         }
     }
 
@@ -340,6 +341,74 @@ mod tests {
         let _ = wb.open_file("b.rs").unwrap_or_else(|e| panic!("open b: {e}"));
         let after_switch = wb.region_versions(&shell, docks, DrawerMode::Split);
         assert_ne!(after_switch.left.outline_gen, after_key.left.outline_gen);
+
+        drop(wb);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn typing_scroll_and_hover_keep_plugin_arc_and_explorer_cache_invariant() {
+        use std::sync::Arc;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "kode-w26b-hotpath-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::create_dir_all(&dir);
+        let body = (0..120)
+            .map(|i| format!("fn f_{i}() {{}}\n"))
+            .collect::<String>();
+        let _ = std::fs::write(dir.join("main.rs"), body);
+
+        let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+        let _ = wb.open_file("main.rs").unwrap_or_else(|e| panic!("open: {e}"));
+        let shell = ShellState::default();
+        let docks = SideDockVisibility {
+            left: true,
+            right: true,
+        };
+
+        // Prime Explorer projection cache once before entering steady-state interactions.
+        let _ = wb.explorer_total_rows("");
+        let (base_hits, base_rebuilds) = wb.explorer_cache_stats();
+        let (base_scans, base_snap_rebuilds) = wb.plugin_service.stats();
+        let base_arc = wb.plugin_snapshot_arc();
+        let base_versions = wb.region_versions(&shell, docks, DrawerMode::Split);
+
+        // Simulate repeated editor typing + scrolling + Explorer hover projection reads.
+        for _ in 0..20_u64 {
+            let _ = wb.insert_text_at_cursor("x");
+            let _ = wb.scroll_active_vertical(1);
+            let _ = wb.poll_plugins();
+            let _ = wb.explorer_total_rows("");
+            let _ = wb.with_explorer_projected_rows("", <[crate::explorer::ExplorerRow]>::len);
+            assert!(Arc::ptr_eq(&base_arc, &wb.plugin_snapshot_arc()));
+        }
+
+        let after_hot = wb.region_versions(&shell, docks, DrawerMode::Split);
+        assert_eq!(wb.plugin_service.stats(), (base_scans, base_snap_rebuilds));
+        let (after_hits, after_rebuilds) = wb.explorer_cache_stats();
+        assert_eq!(after_rebuilds, base_rebuilds);
+        assert_eq!(after_hits, base_hits + 40);
+        assert_eq!(after_hot.left, base_versions.left);
+        assert_eq!(after_hot.status.plugin_gen, base_versions.status.plugin_gen);
+
+        // Pure Explorer projection/hover reads leave StatusVersion untouched.
+        let before_hover_status = wb.status_version();
+        for _ in 0..10 {
+            let _ = wb.with_explorer_projected_rows("", <[crate::explorer::ExplorerRow]>::len);
+        }
+        assert_eq!(wb.status_version(), before_hover_status);
+
+        // Plugin filter and selection changes keep plugin_gen invariant; toggling bumps it.
+        wb.set_plugins_filter(crate::workbench_app::services::plugin_service::PluginFilterTab::Builtin);
+        wb.select_plugin("kode.git".to_owned());
+        assert_eq!(wb.status_version().plugin_gen, base_versions.status.plugin_gen);
+        assert!(wb.set_plugin_enabled("kode.git", false).is_ok());
+        assert_ne!(wb.status_version().plugin_gen, base_versions.status.plugin_gen);
 
         drop(wb);
         let _ = std::fs::remove_dir_all(&dir);
