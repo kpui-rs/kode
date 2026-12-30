@@ -6,7 +6,10 @@
 use kode_core::i18n::ArgValue;
 use kode_git::diff_engine::MovedLineMask;
 use kode_git::{DiffRow, DiffViewLayout, DiffViewRow, HunkId};
-use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
+#[cfg(test)]
+use kpui::kit::compute_band_geometry;
+use kpui::kit::{OverviewMark, OverviewRuler, OverviewRulerStyles, OverviewViewport};
+use kpui::prelude::{NodeKey, Route, SlotWriter};
 use kpui::types::{Color, Point, Px, Rect, VectorCommand};
 
 use super::gutter_widgets::fixed_box;
@@ -23,6 +26,7 @@ pub(super) const OVERVIEW_RULER_WIDTH_PX: f32 = 10.0;
 /// Minimum tick height keeping single-line changes visible at any file length.
 pub(super) const MIN_OVERVIEW_TICK_H_PX: f32 = 3.0;
 /// Horizontal inset inside the `10px` ruler track so ticks frame cleanly.
+#[cfg(test)]
 const OVERVIEW_TICK_INSET_X_PX: f32 = 2.0;
 /// Maximum clickable tick elements emitted so massive files stay bounded.
 const MAX_CLICKABLE_OVERVIEW_TICKS: usize = 64;
@@ -59,6 +63,7 @@ pub(super) struct OverviewTick {
 }
 
 /// Positioned overview tick rectangle inside the `10px` right-edge ruler.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct OverviewTickRect {
     pub(super) x_px: f32,
@@ -276,7 +281,8 @@ pub(super) fn collect_overview_ticks(
     (ticks, cursor)
 }
 
-/// Scales overview ticks proportionally across `track_height_px` inside the `10px` ruler.
+/// Scales overview ticks proportionally across `track_height_px` via `kpui::kit::compute_band_geometry`.
+#[cfg(test)]
 #[must_use]
 pub(super) fn layout_overview_ticks(
     ticks: &[OverviewTick],
@@ -290,25 +296,28 @@ pub(super) fn layout_overview_ticks(
     let w_px = (OVERVIEW_RULER_WIDTH_PX - OVERVIEW_TICK_INSET_X_PX * 2.0).max(2.0);
     ticks
         .iter()
-        .map(|tick| {
-            let y0 = (tick.start_visual as f32 / denom) * track_height_px;
-            let y1 = (tick.end_visual as f32 / denom) * track_height_px;
-            let h_px = (y1 - y0).max(MIN_OVERVIEW_TICK_H_PX).min(track_height_px);
-            let y_px = y0.clamp(0.0, (track_height_px - h_px).max(0.0));
-            OverviewTickRect {
+        .filter_map(|tick| {
+            let geom = compute_band_geometry(
+                tick.start_visual as f32 / denom,
+                tick.end_visual as f32 / denom,
+                track_height_px,
+                MIN_OVERVIEW_TICK_H_PX,
+            )?;
+            Some(OverviewTickRect {
                 x_px: OVERVIEW_TICK_INSET_X_PX,
-                y_px,
+                y_px: geom.y_px(),
                 w_px,
-                h_px,
+                h_px: geom.height_px(),
                 kind: tick.kind,
                 start_visual: tick.start_visual,
                 hunk_ordinal: tick.hunk_ordinal,
-            }
+            })
         })
         .collect()
 }
 
-/// Computes `(top_px, height_px)` for the translucent viewport thumb overlaid on the ruler.
+/// Computes `(top_px, height_px)` for the translucent viewport thumb via `kpui::kit::compute_band_geometry`.
+#[cfg(test)]
 #[must_use]
 pub(super) fn compute_viewport_thumb(
     scroll_row: usize,
@@ -320,12 +329,13 @@ pub(super) fn compute_viewport_thumb(
         return (0.0, 0.0);
     }
     let denom = total_visual as f32;
-    let raw_y = (scroll_row.min(total_visual) as f32 / denom) * track_height_px;
-    let raw_h = ((visible_rows.max(1) as f32 / denom) * track_height_px)
-        .max(14.0)
-        .min(track_height_px);
-    let y = raw_y.clamp(0.0, (track_height_px - raw_h).max(0.0));
-    (y, raw_h)
+    let start_frac = scroll_row.min(total_visual) as f32 / denom;
+    let end_frac = scroll_row
+        .saturating_add(visible_rows.max(1))
+        .min(total_visual) as f32
+        / denom;
+    compute_band_geometry(start_frac, end_frac, track_height_px, 14.0)
+        .map_or((0.0, 0.0), |geom| (geom.y_px(), geom.height_px()))
 }
 
 /// Maps an overview ruler tick directly to the exact hunk ordinal jump message.
@@ -346,6 +356,7 @@ pub(super) fn overview_mark_color(kind: OverviewMarkKind, colors: ThemeColors) -
 }
 
 /// Builds vector draw commands for the `10px` overview ruler background, ticks, and thumb.
+#[cfg(test)]
 #[must_use]
 pub(super) fn build_overview_ruler_commands(
     rects: &[OverviewTickRect],
@@ -380,7 +391,60 @@ pub(super) fn build_overview_ruler_commands(
     cmds
 }
 
-/// Emits the sleek `10px` right-edge overview change marks ruler with clickable hunk jump targets.
+/// Builds the `kpui::kit::OverviewRuler` model for the diff strip preserving exact hunk ordinals.
+#[must_use]
+pub(super) fn build_overview_ruler(
+    ticks: &[OverviewTick],
+    total_visual: usize,
+    scroll_row: usize,
+    visible_rows: usize,
+    colors: ThemeColors,
+    jump_route: Route<u64>,
+) -> OverviewRuler {
+    let denom = total_visual.max(1) as f32;
+    let marks = ticks
+        .iter()
+        .take(MAX_CLICKABLE_OVERVIEW_TICKS)
+        .filter_map(|tick| {
+            let WorkbenchMsg::DiffJumpToHunk(target_ordinal) =
+                resolve_tick_jump_msg(tick.hunk_ordinal)
+            else {
+                return None;
+            };
+            let label = tr_args(
+                "git-diff-overview-mark-a11y",
+                &[("index", ArgValue::Int(tick.hunk_ordinal as i64 + 1))],
+            );
+            Some(
+                OverviewMark::new(
+                    tick.start_visual as f32 / denom,
+                    tick.end_visual as f32 / denom,
+                    overview_mark_color(tick.kind, colors),
+                )
+                .with_a11y_label(label)
+                .with_action(jump_route.bind(target_ordinal)),
+            )
+        })
+        .collect();
+    let vp_start = (scroll_row.min(total_visual) as f32 / denom).clamp(0.0, 1.0);
+    let vp_end = (scroll_row
+        .saturating_add(visible_rows.max(1))
+        .min(total_visual) as f32
+        / denom)
+        .clamp(vp_start, 1.0);
+    OverviewRuler::new(marks)
+        .with_a11y_label(tr("git-diff-overview-ruler-a11y"))
+        .with_width_px(OVERVIEW_RULER_WIDTH_PX)
+        .with_min_mark_height_px(MIN_OVERVIEW_TICK_H_PX)
+        .with_min_viewport_height_px(14.0)
+        .with_viewport(OverviewViewport::new(
+            vp_start,
+            vp_end,
+            kpui::kit::with_alpha(colors.text_muted, 0.16),
+        ))
+}
+
+/// Emits the sleek `10px` right-edge overview change marks ruler via `kpui::kit::OverviewRuler`.
 pub(super) fn emit_overview_ruler(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -394,44 +458,42 @@ pub(super) fn emit_overview_ruler(
     if ticks.is_empty() && total_visual <= visible_rows {
         return;
     }
-    let track_h = (visible_rows.max(1) as f32 * GitLogController::DIFF_ROW_HEIGHT_PX as f32).max(24.0);
-    let rects = layout_overview_ticks(&ticks, total_visual, track_h);
-    let thumb = compute_viewport_thumb(diff.scroll_row, visible_rows, total_visual, track_h);
+    let track_h =
+        (visible_rows.max(1) as f32 * GitLogController::DIFF_ROW_HEIGHT_PX as f32).max(24.0);
     let colors = context.shell.theme.colors();
-    let style = context.styles.shell.git_diff.diff_center_gutter;
+    let ruler = build_overview_ruler(
+        &ticks,
+        total_visual,
+        diff.scroll_row,
+        visible_rows,
+        colors,
+        context.routes.diff_jump_to_hunk,
+    );
+    let fit_style = context.styles.shell.frame.fit_row;
+    let bg_cmds = vec![
+        VectorCommand::FillRect {
+            rect: Rect::from_xywh(0.0, 0.0, OVERVIEW_RULER_WIDTH_PX, track_h),
+            color: kpui::kit::with_alpha(colors.card, 0.65),
+        },
+        VectorCommand::Line {
+            from: Point::new(Px(0.5), Px(0.0)),
+            to: Point::new(Px(0.5), Px(track_h)),
+            stroke_width: Px(1.0),
+            color: kpui::kit::with_alpha(colors.divider, 0.65),
+        },
+    ];
+    let ruler_styles = OverviewRulerStyles::uniform(fit_style)
+        .with_container(fit_style)
+        .with_mark_hit(fit_style)
+        .with_mark_canvas(fit_style)
+        .with_viewport_canvas(fit_style);
 
-    writer.begin_container(parent, style);
+    writer.begin_container(parent, fit_style);
     if let Some(ov) = fixed_box(OVERVIEW_RULER_WIDTH_PX, track_h) {
         writer.set_layout_override(ov);
     }
-    writer.a11y(SemanticRole::Region, &tr("git-diff-overview-ruler-a11y"));
-
-    let cmds = build_overview_ruler_commands(&rects, thumb, track_h, colors);
-    writer.canvas(parent.child(1), style, cmds);
-    if let Some(ov) = fixed_box(OVERVIEW_RULER_WIDTH_PX, track_h) {
-        writer.set_layout_override(ov);
-    }
-
-    for (idx, tick) in rects.iter().take(MAX_CLICKABLE_OVERVIEW_TICKS).enumerate() {
-        let WorkbenchMsg::DiffJumpToHunk(target_ordinal) = resolve_tick_jump_msg(tick.hunk_ordinal) else {
-            continue;
-        };
-        let label = tr_args(
-            "git-diff-overview-mark-a11y",
-            &[("index", ArgValue::Int(tick.hunk_ordinal as i64 + 1))],
-        );
-        let hit_node = parent.child(100 + idx as u64);
-        writer.begin_container(hit_node, context.styles.shell.git_diff.diff_gutter);
-        kpui::kit::LocalOffset::apply_box(
-            writer,
-            0.0,
-            tick.y_px,
-            OVERVIEW_RULER_WIDTH_PX,
-            tick.h_px.max(6.0),
-        );
-        writer.on_click(context.routes.diff_jump_to_hunk.bind(target_ordinal));
-        writer.a11y(SemanticRole::Button, &label);
-        writer.end();
-    }
+    writer.canvas(parent.child(1), fit_style, bg_cmds);
+    let _ = kpui::kit::LocalOffset::apply_box(writer, 0.0, 0.0, OVERVIEW_RULER_WIDTH_PX, track_h);
+    ruler.emit(writer, parent.child(2), track_h, ruler_styles);
     writer.end();
 }

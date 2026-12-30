@@ -6,7 +6,10 @@
 
 use kode_core::i18n::ArgValue;
 use kode_git::StashEntry;
-use kpui::prelude::{NodeKey, SlotWriter};
+use kpui::kit::{
+    ActionBanner, ActionBannerButton, ActionBannerConfig, ActionBannerStyles, ActionBannerTone,
+};
+use kpui::prelude::{IconId, NodeKey, Route, SlotWriter};
 
 use super::actions::CommitE2Msg;
 use super::menus::CommitMenuKind;
@@ -188,8 +191,8 @@ fn emit_discard_confirm_banner(
 }
 
 /// Emits a calm conditional banner only when a merge, rebase, cherry-pick, revert, bisect, or
-/// mailbox operation is active, exposing `Continue`, `Skip` (rebase/am), `Abort`, and per-file
-/// `Mark as Resolved` actions with zero clutter during normal editing.
+/// mailbox operation is active, rendering its header and `Continue` / `Skip` / `Abort` controls
+/// via `kpui::kit::ActionBanner` while keeping per-file `Mark as Resolved` rows directly below.
 fn emit_active_op_banner_if_active(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -214,10 +217,41 @@ fn emit_active_op_banner_if_active(
         _ => return,
     };
     let title = tr(title_key);
+    let has_conflicts = !op.unmerged_paths.is_empty();
     let route = context.routes.extra_w9.branch_toggle_menu;
+    let continue_lbl = tr("git-w23-op-continue");
+    let skip_lbl = tr("git-w23-op-skip");
+    let abort_lbl = tr("git-w23-op-abort");
+    let banner_config = build_active_op_banner_config(
+        &title,
+        op,
+        route,
+        (&continue_lbl, &skip_lbl, &abort_lbl),
+    );
+    let controls = &context.styles.shell.controls;
+    let banner_styles = ActionBannerStyles::uniform(context.styles.shell.dock.banner_bar)
+        .with_container(context.styles.shell.dock.banner_bar)
+        .with_leading_icon(if has_conflicts {
+            context.styles.text.error
+        } else {
+            context.styles.text.warn
+        })
+        .with_message(if has_conflicts {
+            context.styles.text.error
+        } else {
+            context.styles.text.warn
+        })
+        .with_actions_row(context.styles.shell.frame.fit_row)
+        .with_primary_button(controls.button_for(&continue_lbl, true))
+        .with_primary_label(context.styles.text.white)
+        .with_secondary_button(controls.button_for(&skip_lbl, false))
+        .with_secondary_label(context.styles.text.body)
+        .with_dismiss_button(controls.button_for(&abort_lbl, false))
+        .with_dismiss_label(context.styles.text.error);
+
     writer.container(node, context.styles.shell.dock.commit_footer, |writer| {
-        writer.text_styled(node.child(1), context.styles.text.warn, &title);
-        if !op.unmerged_paths.is_empty() {
+        ActionBanner::new(banner_config).emit(writer, node.child(1), banner_styles);
+        if has_conflicts {
             let count_lbl = tr_args(
                 "git-w23-op-conflicts-count",
                 &[("count", ArgValue::Int(op.unmerged_paths.len() as i64))],
@@ -232,7 +266,7 @@ fn emit_active_op_banner_if_active(
                     text_button(
                         writer,
                         row.child(2),
-                        context.styles.shell.controls.button_for(&resolve_lbl, false),
+                        controls.button_for(&resolve_lbl, false),
                         &resolve_lbl,
                         context.styles.text.accent,
                         route.bind(encode_w23_action(ACTION_W23_MARK_RESOLVED, path_id)),
@@ -240,53 +274,117 @@ fn emit_active_op_banner_if_active(
                 });
             }
         }
-        emit_active_op_actions(writer, context, node, op);
     });
 }
 
-fn emit_active_op_actions(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
+/// Builds the declarative `ActionBannerConfig` for an active Git repository operation.
+fn build_active_op_banner_config(
+    title: &str,
     op: &kode_git::commit_flow::safety::ActiveGitOp,
-) {
+    route: Route<u64>,
+    labels: (&str, &str, &str),
+) -> ActionBannerConfig {
     use crate::workbench_app::controller::git_commit::branch_ops::w23_safety::{
         ACTION_W23_OP_ABORT, ACTION_W23_OP_CONTINUE, ACTION_W23_OP_SKIP, encode_w23_action,
     };
-    let route = context.routes.extra_w9.branch_toggle_menu;
-    writer.container(node.child(3), context.styles.shell.frame.fit_row, |writer| {
-        if op.can_continue {
-            let lbl = tr("git-w23-op-continue");
-            text_button(
-                writer,
-                node.child(4),
-                context.styles.shell.controls.button_for(&lbl, true),
-                &lbl,
-                context.styles.text.white,
-                route.bind(encode_w23_action(ACTION_W23_OP_CONTINUE, 0)),
-            );
-        }
-        if op.can_skip {
-            let lbl = tr("git-w23-op-skip");
-            text_button(
-                writer,
-                node.child(5),
-                context.styles.shell.controls.button_for(&lbl, false),
-                &lbl,
-                context.styles.text.body,
-                route.bind(encode_w23_action(ACTION_W23_OP_SKIP, 0)),
-            );
-        }
-        if op.can_abort {
-            let lbl = tr("git-w23-op-abort");
-            text_button(
-                writer,
-                node.child(6),
-                context.styles.shell.controls.button_for(&lbl, false),
-                &lbl,
-                context.styles.text.error,
-                route.bind(encode_w23_action(ACTION_W23_OP_ABORT, 0)),
-            );
-        }
-    });
+    let (continue_lbl, skip_lbl, abort_lbl) = labels;
+    let tone = if op.unmerged_paths.is_empty() {
+        ActionBannerTone::Warning
+    } else {
+        ActionBannerTone::Danger
+    };
+    let mut config = ActionBannerConfig::new(title)
+        .with_tone(tone)
+        .with_a11y_label(title)
+        .with_leading_icon(IconId::WarningTriangle);
+    if op.can_skip {
+        config = config.with_secondary(ActionBannerButton::new(
+            skip_lbl,
+            route.bind(encode_w23_action(ACTION_W23_OP_SKIP, 0)),
+        ));
+    }
+    if op.can_continue {
+        config = config.with_primary(ActionBannerButton::new(
+            continue_lbl,
+            route.bind(encode_w23_action(ACTION_W23_OP_CONTINUE, 0)),
+        ));
+    }
+    if op.can_abort {
+        config = config.with_dismiss(ActionBannerButton::new(
+            abort_lbl,
+            route.bind(encode_w23_action(ACTION_W23_OP_ABORT, 0)),
+        ));
+    }
+    config
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::workbench_app::controller::git_commit::branch_ops::w23_safety::{
+        ACTION_W23_OP_ABORT, ACTION_W23_OP_CONTINUE, ACTION_W23_OP_SKIP, encode_w23_action,
+    };
+    use kode_git::RepoOpState;
+    use kode_git::commit_flow::safety::ActiveGitOp;
+
+    fn noop(_: &mut kpui::kernel::ValueState<u64>, _: u64, _: &mut kpui::kernel::Tx) -> Result<(), kpui::kernel::ReduceError> {
+        Ok(())
+    }
+
+    #[test]
+    fn active_op_banner_config_maps_tone_and_actions() {
+        let mut registry = kpui::kernel::Registry::new();
+        let domain = registry
+            .domain(
+                kpui::kernel::ValueState(0_u64),
+                noop as kpui::kernel::Reducer<kpui::kernel::ValueState<u64>, u64>,
+            )
+            .unwrap_or_else(|e| panic!("domain: {e:?}"));
+        let route = registry
+            .route(domain.mailbox(), |v: u64| v)
+            .unwrap_or_else(|e| panic!("route: {e:?}"));
+        let op = ActiveGitOp {
+            kind: RepoOpState::Rebase,
+            unmerged_paths: vec!["src/lib.rs".to_owned()],
+            can_continue: true,
+            can_skip: true,
+            can_abort: true,
+        };
+        let cfg = build_active_op_banner_config(
+            "Rebase in progress",
+            &op,
+            route,
+            ("Continue", "Skip", "Abort"),
+        );
+        assert_eq!(cfg.tone(), ActionBannerTone::Danger);
+        assert_eq!(cfg.leading_icon(), Some(IconId::WarningTriangle));
+        assert_eq!(cfg.effective_a11y_label(), "Rebase in progress");
+        assert_eq!(
+            cfg.primary().map(|b| (b.label(), b.action())),
+            Some(("Continue", route.bind(encode_w23_action(ACTION_W23_OP_CONTINUE, 0))))
+        );
+        assert_eq!(
+            cfg.secondary().map(|b| (b.label(), b.action())),
+            Some(("Skip", route.bind(encode_w23_action(ACTION_W23_OP_SKIP, 0))))
+        );
+        assert_eq!(
+            cfg.dismiss().map(|b| (b.label(), b.action())),
+            Some(("Abort", route.bind(encode_w23_action(ACTION_W23_OP_ABORT, 0))))
+        );
+
+        let clean_merge = ActiveGitOp {
+            kind: RepoOpState::Merge,
+            can_continue: true,
+            can_abort: true,
+            ..ActiveGitOp::default()
+        };
+        let clean_cfg = build_active_op_banner_config(
+            "Merge in progress",
+            &clean_merge,
+            route,
+            ("Continue", "Skip", "Abort"),
+        );
+        assert_eq!(clean_cfg.tone(), ActionBannerTone::Warning);
+        assert!(clean_cfg.secondary().is_none());
+    }
 }

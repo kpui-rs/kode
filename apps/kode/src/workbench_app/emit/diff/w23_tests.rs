@@ -180,6 +180,28 @@ fn overview_ticks_map_ordinals_identically_to_visible_hunks() {
     assert_eq!(ticks.len(), 3);
     let ordinals: Vec<usize> = ticks.iter().map(|t| t.hunk_ordinal).collect();
     assert_eq!(ordinals, vec![0, 1, 2]);
+
+    let mut registry = kpui::kernel::Registry::new();
+    let domain = registry
+        .domain(
+            kpui::kernel::ValueState(0_u64),
+            (|_: &mut kpui::kernel::ValueState<u64>, _: u64, _: &mut kpui::kernel::Tx| Ok(()))
+                as kpui::kernel::Reducer<kpui::kernel::ValueState<u64>, u64>,
+        )
+        .unwrap_or_else(|e| panic!("domain: {e:?}"));
+    let route = registry
+        .route(domain.mailbox(), |v: u64| v)
+        .unwrap_or_else(|e| panic!("route: {e:?}"));
+    let dark = UiTheme::Dark.colors();
+    let ruler = super::overview_marks::build_overview_ruler(&ticks, 45, 5, 10, dark, route);
+    assert_eq!(ruler.width_px(), OVERVIEW_RULER_WIDTH_PX);
+    assert_eq!(ruler.marks().len(), 3);
+    assert_eq!(
+        ruler.marks().iter().map(|m| m.action()).collect::<Vec<_>>(),
+        vec![Some(route.bind(0)), Some(route.bind(1)), Some(route.bind(2))]
+    );
+    assert!(ruler.marks().iter().all(|m| m.color() == dark.git_m));
+    assert!(ruler.viewport().is_some());
 }
 
 #[test]

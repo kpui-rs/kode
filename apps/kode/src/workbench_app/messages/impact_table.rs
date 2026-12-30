@@ -355,3 +355,22 @@ pub(super) fn gutter_popup_signature(shell: &ShellState) -> u64 {
     }
     sig
 }
+
+/// Computes an `O(1)` editor-region signature for the Find Bar and its overview ruler matches.
+pub(super) fn find_bar_signature(shell: &ShellState) -> u64 {
+    let find = &shell.w6.find_replace;
+    let first = find.match_lines.first().copied().unwrap_or(0);
+    let last = find.match_lines.last().copied().unwrap_or(0);
+    let view = find.match_view_raw.unwrap_or(0);
+    let visible = (find.open || shell.w6.find_open)
+        && !(shell.w6.quick_open.open || shell.settings_open);
+    super::hash_bytes(find.query.as_bytes())
+        ^ super::hash_bytes(find.replacement.as_bytes()).rotate_left(11)
+        ^ (find.match_lines.len() as u64).rotate_left(23)
+        ^ first.rotate_left(31)
+        ^ last.rotate_left(47)
+        ^ view.rotate_left(53)
+        ^ (u64::from(find.open) << 40)
+        ^ (u64::from(find.replace_open) << 41)
+        ^ (u64::from(visible) << 42)
+}
