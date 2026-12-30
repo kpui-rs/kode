@@ -355,7 +355,13 @@ impl GitLogController {
     /// Always reopens the diff projection on publication, returning any retained-backup notice.
     /// If refreshing fails after publication, the returned notice preserves both the backup path
     /// and the refresh error so callers can still refresh Git state.
+    #[cfg(test)]
     pub(crate) fn revert_active_hunk(&mut self) -> Result<Option<String>, String> {
+        self.revert_hunk(None)
+    }
+
+    /// Reverts the specified visible hunk (or the active hunk when `target_hunk_id` is `None`).
+    pub(crate) fn revert_hunk(&mut self, target_hunk_id: Option<HunkId>) -> Result<Option<String>, String> {
         let started = Instant::now();
         let (path, mode, prev_hunk, result) = {
             self.ensure_repo()?;
@@ -365,7 +371,8 @@ impl GitLogController {
             };
             let path = doc.path().to_owned();
             let mode = doc.mode().clone();
-            let res = execute_revert_hunk(repo, doc, self.diff_active_hunk_id);
+            let hunk_id = target_hunk_id.or(self.diff_active_hunk_id);
+            let res = execute_revert_hunk(repo, doc, hunk_id);
             (path, mode, self.diff_active_hunk, res)
         };
         match result {

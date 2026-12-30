@@ -347,14 +347,14 @@ fn runtime_diff_hunk_arrows_commit_local_offset_only_on_active_hunk() {
 
     let revert_btn = active_gutter.child(2);
     let stage_btn = active_gutter.child(3);
-    for btn in [revert_btn, stage_btn] {
+    let inactive_revert_btn = inactive_gutter.child(2);
+    for btn in [revert_btn, stage_btn, inactive_revert_btn] {
         let ov = kernel.committed_layout_override(session.scopes.editor, LocalNodeKey::semantic(btn))
             .unwrap_or_else(|| panic!("expected LocalOffset on arrow button {btn:?}"));
         assert!(ov.has_local_offset() && !ov.is_overlay(), "arrow button must use LOCAL_OFFSET, not OVERLAY_OFFSET");
         assert!((0.0..=108.0).contains(&ov.offset_x_px()));
         assert!((0.0..=22.0).contains(&ov.offset_y_px()));
     }
-    assert!(!slots.iter().any(|s| s.key == inactive_gutter.child(2)), "non-active hunk must not emit revert arrow");
     assert!(!slots.iter().any(|s| s.key == inactive_gutter.child(3)), "non-active hunk must not emit stage arrow");
     let _ = std::fs::remove_dir_all(&dir);
 }

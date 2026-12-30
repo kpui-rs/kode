@@ -4,7 +4,10 @@
 //! Pure 1:1 Side-by-Side Diff viewer with a compact `28px` toolbar and aligned `24px` sub-header.
 
 mod center_gutter;
+pub(crate) use self::center_gutter::hit_test_diff_hunk_tooltip;
 pub(crate) mod combined;
+#[cfg(test)]
+mod gutter_revert_tests;
 pub(crate) mod gutter_widgets;
 pub(crate) mod header;
 mod highlight;

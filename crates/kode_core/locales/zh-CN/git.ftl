@@ -387,6 +387,8 @@ git-diff-mode-worktree = 工作区
 git-diff-mode-index = 暂存区
 git-diff-stage-hunk = 暂存块
 git-diff-revert-hunk = 还原块
+git-diff-revert-hunk-n = 还原块 #{ $index }
+git-diff-unstage-hunk-n = 取消暂存块 #{ $index }
 git-diff-word-wrap = 换行
 
 git-err-empty-path = 文件路径不能为空

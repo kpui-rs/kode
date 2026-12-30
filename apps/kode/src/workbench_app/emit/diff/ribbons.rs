@@ -149,6 +149,8 @@ pub(crate) struct DiffRulerRect {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct HunkGutterActions {
     pub(crate) revert_right: Option<BoundAction>,
+    pub(crate) revert_hunk_ordinal: usize,
+    pub(crate) revert_is_unstage: bool,
     pub(crate) stage_left: Option<BoundAction>,
 }
 

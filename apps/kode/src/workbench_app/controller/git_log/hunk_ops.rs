@@ -21,7 +21,17 @@ impl KodeWorkbench {
     /// Refuses worktree hunk revert when a matching open editor tab has unsaved edits.
     ///
     /// Always refreshes Git state after publication, returning any retained-backup notice.
+    #[cfg(test)]
     pub(crate) fn revert_active_diff_hunk(&mut self) -> Result<Option<String>, String> {
+        self.revert_diff_hunk(None)
+    }
+
+    /// Reverts the specified visible hunk (or active hunk when `None`), reloads clean open
+    /// editor tabs for worktree reverts, and refreshes Git state.
+    pub(crate) fn revert_diff_hunk(
+        &mut self,
+        target_hunk_id: Option<HunkId>,
+    ) -> Result<Option<String>, String> {
         let is_worktree_revert = matches!(
             self.git_log.active_diff_target(),
             Some((_, DiffCompareMode::IndexVsWorktree))
@@ -31,7 +41,7 @@ impl KodeWorkbench {
         {
             self.ensure_no_dirty_tab_for_path(&rel_path)?;
         }
-        let notice = self.git_log.revert_active_hunk()?;
+        let notice = self.git_log.revert_hunk(target_hunk_id)?;
         if is_worktree_revert {
             let _ = self.reload_open_buffers_after_checkout();
         }
@@ -327,6 +337,21 @@ pub(crate) fn reduce_diff_stage_active_hunk(
 pub(crate) fn reduce_diff_revert_active_hunk(
     state: &mut crate::workbench_app::messages::WorkbenchState,
 ) -> Result<(), String> {
+    reduce_diff_revert_target(state, None)
+}
+
+/// Reverts (or unstages in `HeadVsIndex`) the targeted diff hunk by `HunkId` and pushes a toast.
+pub(crate) fn reduce_diff_revert_hunk(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+    hunk_id: HunkId,
+) -> Result<(), String> {
+    reduce_diff_revert_target(state, Some(hunk_id))
+}
+
+fn reduce_diff_revert_target(
+    state: &mut crate::workbench_app::messages::WorkbenchState,
+    target_hunk_id: Option<HunkId>,
+) -> Result<(), String> {
     use kode_core::i18n::ArgValue;
     use crate::workbench_app::services::notifications::ToastSeverity;
 
@@ -341,7 +366,7 @@ pub(crate) fn reduce_diff_revert_active_hunk(
                 path = p;
                 is_unstage = matches!(mode, DiffCompareMode::HeadVsIndex);
             }
-            c.revert_active_diff_hunk()
+            c.revert_diff_hunk(target_hunk_id)
         });
     match res {
         Ok(Some(warning)) => {
