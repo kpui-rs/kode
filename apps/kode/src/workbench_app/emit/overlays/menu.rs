@@ -216,7 +216,7 @@ fn emit_project_switcher(writer: &mut SlotWriter, context: &RenderContext<'_>, m
     );
 }
 
-/// Emits the Explorer header `⋮` popup with filter, sort, dotfiles, ignored-file, collapse, and refresh.
+/// Emits the Explorer header `⋮` popup with filter, create, sort, dotfiles, ignored-file, and refresh.
 fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
     use crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode;
     use crate::workbench_app::messages::explorer_drag::{
@@ -224,6 +224,8 @@ fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, men
     };
     let view_options = context.shell.w6.explorer_view_options;
     let filter_label = tr("explorer-menu-filter-files");
+    let new_file_label = tr("explorer-menu-new-file");
+    let new_folder_label = tr("explorer-menu-new-folder");
     let sort_label = tr(match view_options.sort_mode {
         ExplorerSortMode::Name => "explorer-menu-sort-type",
         ExplorerSortMode::Type => "explorer-menu-sort-name",
@@ -238,7 +240,6 @@ fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, men
     } else {
         "explorer-menu-show-ignored"
     });
-    let collapse_label = tr("explorer-header-collapse-all");
     let refresh_label = tr("common-refresh");
     let items = [
         ContextMenuItem::new(
@@ -246,6 +247,18 @@ fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, men
             &filter_label,
             "Ctrl+Shift+E",
             context.routes.explorer_drag.bind(encode_filter_toggle()),
+        ),
+        ContextMenuItem::new(
+            KodeIcon::NewFile,
+            &new_file_label,
+            "Ctrl+N",
+            command_action(context, Command::NewFile),
+        ),
+        ContextMenuItem::new(
+            KodeIcon::NewFolder,
+            &new_folder_label,
+            "",
+            command_action(context, Command::NewFolder),
         ),
         ContextMenuItem::new(
             KodeIcon::ListFlat,
@@ -264,12 +277,6 @@ fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, men
             &ignored_label,
             "",
             command_action(context, Command::ToggleIgnoredFiles),
-        ),
-        ContextMenuItem::new(
-            KodeIcon::CollapseAll,
-            &collapse_label,
-            "",
-            command_action(context, Command::CollapseAllDirs),
         ),
         ContextMenuItem::new(
             KodeIcon::Refresh,

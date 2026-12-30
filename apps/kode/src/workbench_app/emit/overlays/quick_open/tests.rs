@@ -225,3 +225,93 @@ fn ctrl_shift_p_opens_command_palette_across_focus_states_and_exposes_textbox() 
     assert_palette_textbox_a11y(&dir);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn quick_open_selected_row_uses_solid_accent_fill_and_flush_search_input() {
+    use kpui::prelude::{Px, Size, WindowId};
+
+    let dir = std::env::temp_dir().join(format!("kode-w28-qo-sel-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("main.rs"), "fn main() {}\n");
+    let host = kpui::prelude::HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        host,
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    let cmd_idx = QuickOpenMode::ALL
+        .iter()
+        .position(|&m| m == QuickOpenMode::Commands)
+        .unwrap_or(0) as u64;
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::OpenQuickOpen(cmd_idx))
+        .unwrap_or_else(|e| panic!("open quick open: {e}"));
+    let _ = session.runtime.rebuild_frame();
+    let overlay = session.scopes.overlay;
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(overlay)
+        .unwrap_or_else(|| panic!("missing overlay slots"));
+    let card_key = key("kode/quick_open/card");
+    let expected_inner_w = QUICK_OPEN_WIDTH_PX - DIALOG_INNER_PAD_TOTAL_PX;
+    let input_ov = session
+        .runtime
+        .kernel()
+        .committed_layout_override(overlay, kpui::types::LocalNodeKey::semantic(card_key.child(2)))
+        .unwrap_or_else(|| panic!("missing quick open input layout override"));
+    assert!((input_ov.width_px() - expected_inner_w).abs() < 0.01);
+    assert!((input_ov.height_px() - QUICK_OPEN_INPUT_HEIGHT_PX).abs() < 0.01);
+
+    let active_row_key = card_key.child(3).child(10);
+    let active_slot = slots
+        .iter()
+        .find(|slot| slot.key == active_row_key)
+        .unwrap_or_else(|| panic!("missing selected command palette row"));
+    let active_style = session
+        .runtime
+        .style_table()
+        .get(active_slot.style)
+        .unwrap_or_else(|e| panic!("missing row style: {e}"));
+    let dark = crate::workbench_app::theme::UiTheme::Dark.colors();
+    let palette = crate::workbench_app::theme::UiTheme::Dark.palette();
+    let bg = active_style
+        .paint()
+        .background()
+        .resolve(&palette)
+        .unwrap_or_else(|e| panic!("bg resolve failed: {e}"));
+    let fg = active_style
+        .paint()
+        .foreground()
+        .resolve(&palette)
+        .unwrap_or_else(|e| panic!("fg resolve failed: {e}"));
+    assert_eq!(bg, dark.accent_fill, "selected row must use solid accent_fill");
+    assert_eq!(fg, kpui::types::Color::WHITE, "selected row ink must be white");
+    drop(session);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn quick_open_accent_selection_clears_wcag_aa_in_dark_and_light() {
+    let luminance = |color: kpui::types::Color| {
+        let [r, g, b, _] = color.to_rgba8_premul();
+        let lin = |ch: u8| {
+            let v = f32::from(ch) / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    };
+    for theme in [
+        crate::workbench_app::theme::UiTheme::Dark,
+        crate::workbench_app::theme::UiTheme::Light,
+    ] {
+        let bg = theme.colors().accent_fill;
+        let l1 = luminance(kpui::types::Color::WHITE);
+        let l2 = luminance(bg);
+        let ratio = (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05);
+        assert!(ratio >= 4.5, "{theme:?} accent_fill vs white contrast {ratio:.2}:1 < 4.5");
+    }
+}

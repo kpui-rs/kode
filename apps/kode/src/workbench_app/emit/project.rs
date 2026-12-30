@@ -78,7 +78,39 @@ fn emit_dock(writer: &mut SlotWriter, context: &RenderContext<'_>, area: DockAre
     writer.end();
 }
 
-/// Emits a panel title and its tool set, including the exact five Project actions.
+/// Emits the dock title, adding a compact chevron next to the Project label.
+fn emit_header_title(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: kpui::prelude::NodeKey,
+    panel: PanelId,
+    title: &str,
+) {
+    if panel != PanelId::Project {
+        writer.text_styled(node.child(1), context.styles.text.title, title);
+        return;
+    }
+    // Minimal Project header matching commercial IDE chrome: title plus compact chevron.
+    writer.container(node.child(1), context.styles.shell.frame.fit_row, |writer| {
+        writer.text_styled(node.child(1).child(1), context.styles.text.title, title);
+        writer.icon_source(
+            node.child(1).child(2),
+            KodeIcon::ChevronDown.source(),
+            context.styles.text.muted,
+        );
+        if let Ok(ov) = kpui::types::LayoutOverride::new_checked(
+            12.0,
+            12.0,
+            0.0,
+            0.0,
+            kpui::types::LayoutOverrideFlags::FIXED_W | kpui::types::LayoutOverrideFlags::FIXED_H,
+        ) {
+            writer.set_layout_override(ov);
+        }
+    });
+}
+
+/// Emits a panel title and its tool set, with a minimal 4-icon header for Project.
 fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelId) {
     let node = key("kode/dock/header");
     let title = panel.label();
@@ -89,86 +121,87 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
         &[("title", kode_core::i18n::ArgValue::Str(title))],
     );
     writer.a11y(SemanticRole::Toolbar, &toolbar_a11y);
-    {
-        // Match Winc's exact 5 action icons plus horizontal overflow menu (`⋯`) without
-        // crowding the header with an extra filter magnifying glass.
-        writer.text_styled(node.child(1), context.styles.text.title, title);
-        writer.container(
-            node.child(2),
-            context.styles.shell.frame.topbar_group,
-            |writer| {
-                if panel == PanelId::Project {
-                    emit_explorer_header_buttons(writer, context, node);
-                }
-                let (more_icon, more_label_key, more_action) = if panel == PanelId::Project {
-                    (
-                        KodeIcon::MoreHorizontal,
-                        "common-dock-more-files",
-                        command_action(context, Command::ToggleExplorerMenu),
-                    )
-                } else if panel == PanelId::Commit {
-                    (
-                        KodeIcon::MoreVertical,
-                        "git-commit-options-a11y",
-                        context
-                            .routes
-                            .commit_e2
-                            .bind(commit::actions::CommitE2Msg::ToggleMoreMenu.encode()),
-                    )
+    emit_header_title(writer, context, node, panel, title);
+    writer.container(
+        node.child(2),
+        context.styles.shell.frame.topbar_group,
+        |writer| {
+            if panel == PanelId::Project {
+                emit_explorer_header_buttons(writer, context, node);
+            }
+            let (more_icon, more_label_key, more_action) = if panel == PanelId::Project {
+                (
+                    KodeIcon::MoreVertical,
+                    "common-dock-more-files",
+                    command_action(context, Command::ToggleExplorerMenu),
+                )
+            } else if panel == PanelId::Commit {
+                (
+                    KodeIcon::MoreVertical,
+                    "git-commit-options-a11y",
+                    context
+                        .routes
+                        .commit_e2
+                        .bind(commit::actions::CommitE2Msg::ToggleMoreMenu.encode()),
+                )
+            } else {
+                let zone = context.shell.placement(panel).zone;
+                (
+                    KodeIcon::MoreVertical,
+                    "common-dock-more-panels",
+                    context.routes.toggle_overflow.bind(zone_raw(zone)),
+                )
+            };
+            let more_label = crate::workbench_app::i18n::tr(more_label_key);
+            icon_button_a11y(
+                writer,
+                node.child(30),
+                context.styles.shell.controls.header_icon_button,
+                more_icon,
+                context.styles.text.muted,
+                more_action,
+                (SemanticRole::Button, &more_label),
+            );
+            if matches!(panel, PanelId::Project | PanelId::Commit) {
+                // Place a collapse/hide dash right beside the vertical options icon.
+                let hide_label = crate::workbench_app::i18n::tr(if panel == PanelId::Project {
+                    "common-hide"
                 } else {
-                    let zone = context.shell.placement(panel).zone;
-                    (
-                        KodeIcon::MoreVertical,
-                        "common-dock-more-panels",
-                        context.routes.toggle_overflow.bind(zone_raw(zone)),
-                    )
-                };
-                let more_label = crate::workbench_app::i18n::tr(more_label_key);
+                    "git-w21-minimize"
+                });
                 icon_button_a11y(
                     writer,
-                    node.child(30),
+                    node.child(31),
                     context.styles.shell.controls.header_icon_button,
-                    more_icon,
+                    KodeIcon::Minus,
                     context.styles.text.muted,
-                    more_action,
-                    (SemanticRole::Button, &more_label),
+                    dock_hide_action(context, panel),
+                    (SemanticRole::Button, &hide_label),
                 );
-                if panel == PanelId::Commit {
-                    // Match ref-1 Commit header: place a collapse/hide dash right beside the overflow icon.
-                    let hide_label = crate::workbench_app::i18n::tr("git-w21-minimize");
-                    let hide_action = match context.shell.placement(panel).zone.dock_area() {
-                        DockArea::Left => command_action(context, Command::ToggleLeftDock),
-                        DockArea::Right => context.routes.toggle_right.bind(panel.raw()),
-                        DockArea::Bottom => command_action(context, Command::ToggleBottomDock),
-                    };
-                    icon_button_a11y(
-                        writer,
-                        node.child(31),
-                        context.styles.shell.controls.header_icon_button,
-                        KodeIcon::Minus,
-                        context.styles.text.muted,
-                        hide_action,
-                        (SemanticRole::Button, &hide_label),
-                    );
-                }
-            },
-        );
-    }
+            }
+        },
+    );
     writer.end();
 }
 
-/// Emits Winc's exact five Project header actions: New File, New Folder, Refresh, Collapse All, Locate.
+/// Resolves the collapse/hide action for the dock currently hosting `panel`.
+fn dock_hide_action(context: &RenderContext<'_>, panel: PanelId) -> kpui::prelude::BoundAction {
+    match context.shell.placement(panel).zone.dock_area() {
+        DockArea::Left => command_action(context, Command::ToggleLeftDock),
+        DockArea::Right => context.routes.toggle_right.bind(panel.raw()),
+        DockArea::Bottom => command_action(context, Command::ToggleBottomDock),
+    }
+}
+
+/// Emits the compact Project header actions: Locate and Collapse All (Options and Hide follow).
 fn emit_explorer_header_buttons(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: kpui::prelude::NodeKey,
 ) {
     for (index, (icon, label_key, command)) in [
-        (KodeIcon::NewFile, "explorer-header-new-file", Command::NewFile),
-        (KodeIcon::NewFolder, "explorer-header-new-folder", Command::NewFolder),
-        (KodeIcon::Refresh, "explorer-header-refresh", Command::RefreshExplorer),
-        (KodeIcon::CollapseAll, "explorer-header-collapse-all", Command::CollapseAllDirs),
         (KodeIcon::Locate, "explorer-header-locate", Command::LocateActiveFile),
+        (KodeIcon::CollapseAll, "explorer-header-collapse-all", Command::CollapseAllDirs),
     ]
     .into_iter()
     .enumerate()

@@ -5,7 +5,7 @@
 //! Single-child directory chains are shown on one row as `a / b / c`. When the joined text is
 //! wider than the available space the middle segments fold into `…` (`\u{2026}`), always keeping
 //! the head and tail segments so a name is never hard-clipped mid-word. Non-leaf segments and `/`
-//! separators dim subtly to match Winc's `chain.rs` hierarchy. The untouched full path is returned
+//! separators dim subtly to preserve visual hierarchy. The untouched full path is returned
 //! for the row's accessibility/tooltip name.
 
 use kpui::prelude::{NodeKey, SlotWriter, StyleId, TextPaintSpan};
@@ -20,11 +20,11 @@ use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::emit::scrollbar;
 use crate::workbench_app::font_metrics::ui_char_width_px;
 
-/// Unicode ellipsis used to collapse middle segments in compact folder chains (Winc `CHAIN_FOLD`).
+/// Unicode ellipsis used to collapse middle segments in compact folder chains.
 const CHAIN_FOLD: &str = "\u{2026}";
 /// Joined separator around compact folder chain segments.
 const CHAIN_SEP: &str = " / ";
-/// Horizontal pill inset on each side of an Explorer row (matches Winc `x+8, w-16`).
+/// Horizontal pill inset on each side of an Explorer row.
 pub(super) const ROW_PILL_INSET_X_PX: f32 = 8.0;
 /// Maximum indentation levels rendered before the guide rail clamps to keep rows compact.
 const MAX_INDENT_DEPTH: u16 = 12;
@@ -86,7 +86,7 @@ pub(crate) fn fit_chain_label(
 }
 
 /// Builds contiguous UTF-8 paint spans for compact folder chains: dimmed `/` separators,
-/// dimmed non-leaf segments, and full-strength leaf segment (matching Winc `chain.rs`).
+/// dimmed non-leaf segments, and full-strength leaf segment.
 pub(super) fn build_chain_text_spans(
     text: &str,
     leaf_style: StyleId,
@@ -125,14 +125,20 @@ pub(super) fn build_chain_text_spans(
 /// Emits an Explorer row label, dimming separators and non-leaf segments on compact folder chains.
 ///
 /// Uses `explorer_git_ignored` (`base` size) for dimmed `/` and `…` spans so every glyph in the
-/// chain sits on the exact same font size and vertical baseline as clean filenames.
+/// chain sits on the exact same font size and vertical baseline as clean filenames. On dark
+/// selected rows, all spans stay crisp white so contrast never dips below WCAG AA.
 pub(super) fn emit_row_label(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     text: &str,
     leaf_style: StyleId,
+    selected_dark: bool,
 ) {
+    if selected_dark {
+        writer.text_styled(node, leaf_style, text);
+        return;
+    }
     let spans = build_chain_text_spans(
         text,
         leaf_style,
@@ -260,7 +266,7 @@ fn row_label_budget_for_width(dock_width_px: f32, row: &crate::explorer::Explore
     (dock_width_px - fixed).max(24.0)
 }
 
-/// Emits always-visible subtle 1px indent-guide rails at every depth (matching Winc).
+/// Emits always-visible subtle 1px indent-guide rails at every depth.
 ///
 /// Unselected levels use the faint low-alpha `editor.indent_guide` hairline; the active selected
 /// row elevates slightly to `editor.indent_guide_active` for clear visual anchoring.
