@@ -49,7 +49,7 @@ mod scrim_a11y_tests;
 /// synthesizes a UIA Button whose accessible name concatenates descendant overlay text.
 pub(crate) fn mark_scrim_a11y(writer: &mut SlotWriter) {
     let label = crate::workbench_app::i18n::tr("common-settings-sc-dismiss");
-    writer.a11y(kpui::prelude::SemanticRole::Region, &label);
+    kpui::kit::mark_overlay_scrim_a11y(writer, &label);
 }
 
 /// Emits overlays after the base shell so their interactive nodes paint last.

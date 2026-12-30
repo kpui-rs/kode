@@ -7,7 +7,10 @@ mod editor_menu;
 pub(crate) use self::editor_menu::{EditorContextAction, emit_editor_menu};
 
 use crate::icons::KodeIcon;
-use kpui::kit::Anchored;
+use kpui::kit::{
+    Anchored, DEFAULT_POPOVER_MARGIN_PX, PopoverAnchorRect, PopoverPlacement,
+    clamp_popover_origin, clamp_popover_origin_with_gap,
+};
 use kpui::platform::{MonitorWorkArea, solve_popup_placement};
 use kpui::prelude::{
     BoundAction, DevicePx, NodeKey, Point, Px, Rect, ScaleFactor, SemanticRole, Size, SlotWriter,
@@ -161,7 +164,7 @@ const STRIPE_POPUP_SIZE: Size<Px> =
 /// Gap in logical pixels between a trigger button and its drop-down popup.
 const POPUP_TRIGGER_GAP: f32 = 4.0;
 /// Minimum viewport margin kept clear so the card never touches the window edge.
-const POPUP_VIEWPORT_MARGIN: f32 = 8.0;
+const POPUP_VIEWPORT_MARGIN: f32 = DEFAULT_POPOVER_MARGIN_PX;
 
 /// Selects the quantized pre-registered anchor style for a topbar or Explorer popup.
 #[must_use]
@@ -296,11 +299,25 @@ pub(crate) fn emit_anchored_popup(
     }
 }
 
-/// Computes a trigger-aligned drop-down origin: left edge matches the button, a 4px gap sits
-/// below it, and the card is clamped (with an above-flip) so it never clips the viewport.
+/// Computes a viewport-clamped placement using `kpui::kit::clamp_popover_origin`.
 ///
-/// `size` should carry the widest plausible card content so narrow windows still clamp fully
-/// inside the viewport even before the final layout pass measures the real card.
+/// Returns `None` when the anchor, content size, or viewport contains invalid dimensions.
+#[must_use]
+pub(crate) fn clamp_menu_placement(
+    anchor: Rect<Px>,
+    content_size: Size<Px>,
+    viewport: Size<Px>,
+    margin: Px,
+) -> Option<PopoverPlacement> {
+    let anchor_rect = PopoverAnchorRect::from_rect(anchor)?;
+    clamp_popover_origin(anchor_rect, content_size, viewport, margin)
+}
+
+/// Computes a trigger-aligned drop-down origin via `kpui::kit::clamp_popover_origin_with_gap`.
+///
+/// Left-aligns to the trigger with a gap below it, right-aligns when overflowing the right
+/// margin, and flips above the trigger when bottom space is insufficient. `size` should carry
+/// the widest plausible card content so narrow windows clamp before final layout measurement.
 #[must_use]
 pub(crate) fn popup_origin_below(
     trigger: Rect<Px>,
@@ -308,8 +325,16 @@ pub(crate) fn popup_origin_below(
     viewport: Size<Px>,
     gap: f32,
 ) -> Point<Px> {
-    let size_w = size.width.0.max(0.0);
-    let size_h = size.height.0.max(0.0);
+    let size_w = if size.width.0.is_finite() {
+        size.width.0.max(0.0)
+    } else {
+        0.0
+    };
+    let size_h = if size.height.0.is_finite() {
+        size.height.0.max(0.0)
+    } else {
+        0.0
+    };
     let view_w = if viewport.width.0.is_finite() && viewport.width.0 > 0.0 {
         viewport.width.0
     } else {
@@ -320,19 +345,41 @@ pub(crate) fn popup_origin_below(
     } else {
         size_h + POPUP_VIEWPORT_MARGIN * 2.0
     };
-    let max_x = (view_w - size_w - POPUP_VIEWPORT_MARGIN).max(POPUP_VIEWPORT_MARGIN);
-    let x = trigger.origin.x.0.clamp(POPUP_VIEWPORT_MARGIN, max_x);
-    let max_y = (view_h - size_h - POPUP_VIEWPORT_MARGIN).max(POPUP_VIEWPORT_MARGIN);
-    let below = trigger.origin.y.0 + trigger.size.height.0 + gap;
-    let above = trigger.origin.y.0 - size_h - gap;
-    let y = if below <= max_y {
-        below
-    } else if above >= POPUP_VIEWPORT_MARGIN {
-        above
-    } else {
-        below
-    };
-    Point::new(Px(x), Px(y.clamp(POPUP_VIEWPORT_MARGIN, max_y)))
+    let safe_gap = if gap.is_finite() { gap.max(0.0) } else { 0.0 };
+    let safe_anchor = PopoverAnchorRect::new(
+        if trigger.origin.x.0.is_finite() {
+            trigger.origin.x.0
+        } else {
+            0.0
+        },
+        if trigger.origin.y.0.is_finite() {
+            trigger.origin.y.0
+        } else {
+            0.0
+        },
+        if trigger.size.width.0.is_finite() {
+            trigger.size.width.0.max(0.0)
+        } else {
+            0.0
+        },
+        if trigger.size.height.0.is_finite() {
+            trigger.size.height.0.max(0.0)
+        } else {
+            0.0
+        },
+    );
+    safe_anchor
+        .and_then(|anchor| {
+            clamp_popover_origin_with_gap(
+                anchor,
+                Size::new(Px(size_w), Px(size_h)),
+                Rect::from_xywh(0.0, 0.0, view_w, view_h),
+                Px(safe_gap),
+                Px(POPUP_VIEWPORT_MARGIN),
+            )
+        })
+        .map(PopoverPlacement::origin)
+        .unwrap_or_else(|| Point::new(Px(POPUP_VIEWPORT_MARGIN), Px(POPUP_VIEWPORT_MARGIN)))
 }
 
 /// Emits a list of clickable menu rows with optional right-aligned shortcut hints.
@@ -368,17 +415,16 @@ const fn trigger_rect(x: f32, y: f32, width: f32, height: f32) -> Rect<Px> {
     }
 }
 
+/// Clamps a logical origin inside a zero-origin viewport via `kpui::kit::clamp_popover_origin`.
 fn clamp_logical_origin(
     origin: Point<Px>,
     content_size: Size<Px>,
     viewport: Size<Px>,
 ) -> Point<Px> {
-    let max_x = (viewport.width.0 - content_size.width.0).max(0.0);
-    let max_y = (viewport.height.0 - content_size.height.0).max(0.0);
-    Point::new(
-        Px(origin.x.0.clamp(0.0, max_x)),
-        Px(origin.y.0.clamp(0.0, max_y)),
-    )
+    PopoverAnchorRect::from_point(origin)
+        .and_then(|anchor| clamp_popover_origin(anchor, content_size, viewport, Px(0.0)))
+        .map(PopoverPlacement::origin)
+        .unwrap_or_else(|| Point::new(Px(0.0), Px(0.0)))
 }
 
 #[cfg(test)]
