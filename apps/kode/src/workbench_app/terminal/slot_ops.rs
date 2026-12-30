@@ -24,9 +24,44 @@ impl TerminalSlot {
         let Some(active) = self.manager.active_session_id() else {
             return false;
         };
-        self.mirrors
+        let changed = self
+            .mirrors
             .get_mut(&active)
-            .is_some_and(TermScreenMirror::snap_to_bottom)
+            .is_some_and(TermScreenMirror::snap_to_bottom);
+        if changed {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+        }
+        changed
+    }
+
+    /// Scrolls the active session up by one viewport page height, clamped to max scrollback.
+    pub(crate) fn scroll_active_page_up(&mut self) -> bool {
+        let visible = self.active_mirror().map_or(1, |m| m.screen_rows().max(1));
+        self.scroll_active(-(visible as i64), visible)
+    }
+
+    /// Scrolls the active session down by one viewport page height, clamped to bottom `0`.
+    pub(crate) fn scroll_active_page_down(&mut self) -> bool {
+        let visible = self.active_mirror().map_or(1, |m| m.screen_rows().max(1));
+        self.scroll_active(visible as i64, visible)
+    }
+
+    /// Jumps the active session mirror to the oldest retained scrollback line.
+    pub(crate) fn scroll_active_to_top(&mut self) -> bool {
+        let snapped = self.flush_pending_snap();
+        let Some(active) = self.manager.active_session_id() else {
+            return snapped;
+        };
+        let scrolled = self.mirrors.get_mut(&active).is_some_and(|mirror| {
+            let visible = mirror.screen_rows().max(1);
+            mirror.scroll_to_top(visible)
+        });
+        if snapped || scrolled {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+            true
+        } else {
+            false
+        }
     }
 
     /// Clears retained scrollback and any active mouse selection on the active session.
@@ -42,7 +77,12 @@ impl TerminalSlot {
             .mirrors
             .get_mut(&active)
             .is_some_and(TermScreenMirror::clear_scrollback);
-        mirror_cleared || sel_cleared
+        if mirror_cleared || sel_cleared {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+            true
+        } else {
+            false
+        }
     }
 
     /// Returns the active selection only when it belongs to the currently selected session.
@@ -178,7 +218,12 @@ impl TerminalSlot {
             .mirrors
             .get_mut(&active)
             .is_some_and(|mirror| mirror.scroll_by(delta, visible));
-        snapped || scrolled
+        if snapped || scrolled {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+            true
+        } else {
+            false
+        }
     }
 
     /// Builds a bounded screen projection ready for `emit/bottom/terminal.rs`.
@@ -190,9 +235,9 @@ impl TerminalSlot {
             Self::summarize_active_lifecycle(&summaries, active_id);
         let pending_snap = active_id
             .is_some_and(|id| self.snap_pending_session.load(Ordering::Acquire) == id.raw());
-        let (first_abs_row, lines, style_runs, cursor) =
+        let (first_abs_row, scroll_offset, lines, style_runs, cursor) =
             self.active_mirror()
-                .map_or((0, Vec::new(), Vec::new(), None), |mirror| {
+                .map_or((0, 0, Vec::new(), Vec::new(), None), |mirror| {
                     let offset = if pending_snap {
                         0
                     } else {
@@ -201,6 +246,7 @@ impl TerminalSlot {
                     let win = mirror.visible_window(offset, max_rows);
                     (
                         win.first_abs_row,
+                        offset,
                         win.lines.to_vec(),
                         win.style_runs.to_vec(),
                         win.cursor,
@@ -226,6 +272,7 @@ impl TerminalSlot {
             lines,
             style_runs,
             first_abs_row,
+            scroll_offset,
             cursor,
             is_starting,
             is_exited,

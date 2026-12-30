@@ -88,7 +88,8 @@ pub(super) fn handle_terminal_chord(
     match outcome {
         super::terminal::TerminalKeyOutcome::Unhandled => None,
         super::terminal::TerminalKeyOutcome::SentBytes
-        | super::terminal::TerminalKeyOutcome::ClearedScrollback => Some(true),
+        | super::terminal::TerminalKeyOutcome::ClearedScrollback
+        | super::terminal::TerminalKeyOutcome::ScrolledScrollback => Some(true),
         super::terminal::TerminalKeyOutcome::Copy(Some(text)) => {
             state
                 .pending_commands

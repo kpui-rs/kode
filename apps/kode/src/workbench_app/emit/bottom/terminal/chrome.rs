@@ -6,14 +6,100 @@
 use crate::icons::KodeIcon;
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
-use crate::workbench_app::emit::common::{RenderContext, icon_button_a11y, text_button};
+use crate::workbench_app::emit::common::{
+    RenderContext, command_action, icon_button_a11y, text_button,
+};
 use crate::workbench_app::i18n::tr;
+use crate::workbench_app::messages::Command;
 use crate::workbench_app::messages::terminal_g1::{
-    RAW_FIND_CLOSE, RAW_FIND_NEXT, RAW_FIND_PREV, RAW_FIND_TOGGLE_CASE, RAW_FIND_TOGGLE_REGEX,
-    RAW_PROFILE_BASE,
+    RAW_CLEAR_SCROLLBACK, RAW_FIND_OPEN, RAW_FIND_CLOSE, RAW_FIND_NEXT, RAW_FIND_PREV,
+    RAW_FIND_TOGGLE_CASE, RAW_FIND_TOGGLE_REGEX, RAW_PROFILE_BASE, RAW_RESTART_SESSION,
+    RAW_SCROLL_TO_BOTTOM, RAW_SPLIT_HORIZONTAL, RAW_SPLIT_VERTICAL, RAW_TOGGLE_PROFILE_MENU,
 };
 use crate::workbench_app::terminal::TerminalScreenView;
 use crate::workbench_app::terminal::dialogs::clamp_char_boundary;
+
+/// Emits UIA-labeled lifecycle, scrollback, profile, split, and find controls in the header.
+pub(crate) fn emit_header_tools(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    parent: NodeKey,
+) {
+    if context.view.terminal.scroll_offset > 0 {
+        icon_button_a11y(
+            writer,
+            parent.child(16),
+            context.styles.shell.controls.icon_button,
+            KodeIcon::ArrowDown,
+            context.styles.text.accent,
+            context.routes.terminal_g1.bind(RAW_SCROLL_TO_BOTTOM),
+            (SemanticRole::Button, &tr("terminal-scroll-to-bottom")),
+        );
+    }
+    icon_button_a11y(
+        writer,
+        parent.child(7),
+        context.styles.shell.controls.icon_button,
+        KodeIcon::Plus,
+        context.styles.text.muted,
+        command_action(context, Command::NewTerminal),
+        (SemanticRole::Button, &tr("terminal-new-tab")),
+    );
+    icon_button_a11y(
+        writer,
+        parent.child(13),
+        context.styles.shell.controls.icon_button,
+        KodeIcon::ChevronDown,
+        context.styles.text.muted,
+        context.routes.terminal_g1.bind(RAW_TOGGLE_PROFILE_MENU),
+        (SemanticRole::Button, &tr("terminal-profile-picker")),
+    );
+    icon_button_a11y(
+        writer,
+        parent.child(10),
+        context.styles.shell.controls.icon_button,
+        KodeIcon::DiffSideBySide,
+        context.styles.text.muted,
+        context.routes.terminal_g1.bind(RAW_SPLIT_VERTICAL),
+        (SemanticRole::Button, &tr("terminal-split-right")),
+    );
+    icon_button_a11y(
+        writer,
+        parent.child(11),
+        context.styles.shell.controls.icon_button,
+        KodeIcon::DiffTopBottom,
+        context.styles.text.muted,
+        context.routes.terminal_g1.bind(RAW_SPLIT_HORIZONTAL),
+        (SemanticRole::Button, &tr("terminal-split-down")),
+    );
+    icon_button_a11y(
+        writer,
+        parent.child(12),
+        context.styles.shell.controls.icon_button,
+        KodeIcon::Search,
+        context.styles.text.muted,
+        context.routes.terminal_g1.bind(RAW_FIND_OPEN),
+        (SemanticRole::Button, &tr("terminal-find-button")),
+    );
+    icon_button_a11y(
+        writer,
+        parent.child(17),
+        context.styles.shell.controls.icon_button,
+        KodeIcon::Trash,
+        context.styles.text.muted,
+        context.routes.terminal_g1.bind(RAW_CLEAR_SCROLLBACK),
+        (SemanticRole::Button, &tr("terminal-clear-scrollback")),
+    );
+    icon_button_a11y(
+        writer,
+        parent.child(18),
+        context.styles.shell.controls.icon_button,
+        KodeIcon::Refresh,
+        context.styles.text.muted,
+        context.routes.terminal_g1.bind(RAW_RESTART_SESSION),
+        (SemanticRole::Button, &tr("terminal-restart")),
+    );
+}
 
 /// Emits the interactive terminal find bar with caret-aware query, `Aa`/`.*` toggles, and nav.
 pub(super) fn emit_find_bar(

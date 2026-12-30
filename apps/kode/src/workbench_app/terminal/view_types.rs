@@ -62,6 +62,7 @@ pub(crate) struct TerminalScreenView {
     pub(crate) lines: Vec<String>,
     pub(crate) style_runs: Vec<Vec<AnsiStyleRun>>,
     pub(crate) first_abs_row: usize,
+    pub(crate) scroll_offset: usize,
     pub(crate) cursor: Option<(usize, usize)>,
     pub(crate) is_starting: bool,
     pub(crate) is_exited: bool,

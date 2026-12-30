@@ -8,6 +8,7 @@ mod projection;
 mod split;
 mod tabs;
 
+pub(crate) use self::chrome::emit_header_tools;
 pub(crate) use self::tabs::emit_session_tabs_inline;
 
 use kpui::prelude::{

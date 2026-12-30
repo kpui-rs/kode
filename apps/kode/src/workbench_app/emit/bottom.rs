@@ -127,7 +127,7 @@ fn emit_header_tools(
         context.styles.shell.frame.topbar_group,
         |writer| {
             if panel == PanelId::Terminal {
-                emit_terminal_header_tools(writer, context, parent);
+                terminal::emit_header_tools(writer, context, parent);
             }
             let zone = context.shell.placement(panel).zone;
             icon_button(
@@ -150,62 +150,6 @@ fn emit_header_tools(
                 );
             }
         },
-    );
-}
-
-/// Emits UIA-labeled lifecycle, profile, split, and find controls in the terminal header.
-fn emit_terminal_header_tools(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    parent: kpui::prelude::NodeKey,
-) {
-    use crate::workbench_app::messages::terminal_g1::{
-        RAW_FIND_OPEN, RAW_SPLIT_HORIZONTAL, RAW_SPLIT_VERTICAL, RAW_TOGGLE_PROFILE_MENU,
-    };
-    icon_button_a11y(
-        writer,
-        parent.child(7),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::Plus,
-        context.styles.text.muted,
-        command_action(context, Command::NewTerminal),
-        (SemanticRole::Button, &tr("terminal-new-tab")),
-    );
-    icon_button_a11y(
-        writer,
-        parent.child(13),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::ChevronDown,
-        context.styles.text.muted,
-        context.routes.terminal_g1.bind(RAW_TOGGLE_PROFILE_MENU),
-        (SemanticRole::Button, &tr("terminal-profile-picker")),
-    );
-    icon_button_a11y(
-        writer,
-        parent.child(10),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::DiffSideBySide,
-        context.styles.text.muted,
-        context.routes.terminal_g1.bind(RAW_SPLIT_VERTICAL),
-        (SemanticRole::Button, &tr("terminal-split-right")),
-    );
-    icon_button_a11y(
-        writer,
-        parent.child(11),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::DiffTopBottom,
-        context.styles.text.muted,
-        context.routes.terminal_g1.bind(RAW_SPLIT_HORIZONTAL),
-        (SemanticRole::Button, &tr("terminal-split-down")),
-    );
-    icon_button_a11y(
-        writer,
-        parent.child(12),
-        context.styles.shell.controls.icon_button,
-        KodeIcon::Search,
-        context.styles.text.muted,
-        context.routes.terminal_g1.bind(RAW_FIND_OPEN),
-        (SemanticRole::Button, &tr("terminal-find-button")),
     );
 }
 

@@ -91,6 +91,17 @@ impl TerminalSplitTree {
         Some(self.active_leaf)
     }
 
+    /// Replaces `old` with `new` in place, preserving split axes and ratios on session restart.
+    pub(crate) fn replace_leaf(&mut self, old: TerminalSessionId, new: TerminalSessionId) -> bool {
+        if !replace_node_leaf(&mut self.root, old, new) {
+            return false;
+        }
+        if self.active_leaf == old {
+            self.active_leaf = new;
+        }
+        true
+    }
+
     /// Returns all live session leaves in left-to-right / top-to-bottom visual order.
     #[must_use]
     pub(crate) fn leaves(&self) -> Vec<TerminalSessionId> {
@@ -274,6 +285,23 @@ fn remove_node(node: SplitNode, target: TerminalSessionId) -> (Option<SplitNode>
                 (None, None) => None,
             };
             (rebuilt, removed)
+        }
+    }
+}
+
+fn replace_node_leaf(
+    node: &mut SplitNode,
+    old: TerminalSessionId,
+    new: TerminalSessionId,
+) -> bool {
+    match node {
+        SplitNode::Leaf(id) if *id == old => {
+            *id = new;
+            true
+        }
+        SplitNode::Leaf(_) => false,
+        SplitNode::Branch { first, second, .. } => {
+            replace_node_leaf(first, old, new) || replace_node_leaf(second, old, new)
         }
     }
 }

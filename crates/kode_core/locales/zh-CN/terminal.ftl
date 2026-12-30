@@ -64,3 +64,8 @@ terminal-find-next = 下一个匹配
 terminal-find-close = 关闭查找
 terminal-find-button = 查找
 terminal-profile-picker = Shell 配置
+
+# Wave 24 Terminal
+terminal-menu-restart = 重启会话
+terminal-scroll-to-bottom = 回到底部
+terminal-clear-scrollback = 清空回滚
