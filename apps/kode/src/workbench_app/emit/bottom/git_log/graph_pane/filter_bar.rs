@@ -3,6 +3,7 @@
 //! Single-row `28px` Git Log filter bar matching the reference layout:
 //! `[Search Text or hash  .*  Cc]  [Branch v] [User v] [Date v] [Paths v] [sort] ... [Refresh] [Cherry-Pick] [Options]`.
 
+use kpui::kit::{FilterChip, FilterChipBar, FilterChipBarConfig, FilterChipBarStyles};
 use kpui::prelude::{NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
 
 use super::super::super::super::common::{RenderContext, command_action, g3_action, spacer};
@@ -175,7 +176,7 @@ pub(crate) fn estimate_filter_chip_rect(
 
 fn format_live_count_text(data: &crate::workbench_app::controller::GitLogViewData) -> String {
     if data.commits.is_empty() {
-        if data.available && data.active_filter_count > 0 {
+        if data.available && !data.loading && data.active_filter_count > 0 {
             winc_palette::format_commit_count(0, false)
         } else {
             String::new()
@@ -183,6 +184,15 @@ fn format_live_count_text(data: &crate::workbench_app::controller::GitLogViewDat
     } else {
         winc_palette::format_commit_count(data.commits.len(), data.has_more)
     }
+}
+
+/// Formats one chip label without the trailing Unicode chevron when `FilterChipBar` draws the icon.
+pub(super) fn format_chip_text(name: &str, value: Option<&str>, compact: bool) -> String {
+    let with_chevron = format_filter_chip_label(name, value, compact);
+    with_chevron
+        .strip_suffix(" \u{25be}")
+        .unwrap_or(&with_chevron)
+        .to_owned()
 }
 
 /// Emits the single `28px` filter bar matching the workbench layout.
@@ -207,7 +217,7 @@ pub(super) fn emit_filter_bar(
     apply_fixed_h(writer, LOG_HEADER_HEIGHT_PX);
 
     emit_filter_search_box(writer, context, node.child(2), bar.search_w);
-    emit_filter_dropdown_chips(writer, context, node, routes, bar.compact);
+    emit_filter_chip_bar(writer, context, node.child(5), routes, bar.compact);
 
     let sort_btn = node.child(11);
     let sort_oldest = data.sort_order.is_oldest_first();
@@ -230,15 +240,6 @@ pub(super) fn emit_filter_bar(
         if sort_oldest { palette.text } else { palette.text_muted },
     );
     writer.end();
-
-    if data.active_filter_count > 0 {
-        let clear = node.child(9);
-        writer.begin_container(clear, styles.log_chip);
-        writer.a11y(SemanticRole::Button, &tr("git-log-clear-filter"));
-        writer.on_click(g3_action(context, G3Command::GitLogClearFilters));
-        writer.text_styled(clear.child(1), context.styles.text.accent, &tr("git-log-clear-short"));
-        writer.end();
-    }
 
     spacer(writer, context, node.child(10));
     emit_right_utility_controls(writer, context, node, routes, bar.show_count, &count_text);
@@ -378,7 +379,8 @@ fn emit_right_icon(
     writer.end();
 }
 
-fn emit_filter_dropdown_chips(
+/// Emits the 4 dropdown filter chips and optional `Clear` action via `kpui_kit::FilterChipBar`.
+fn emit_filter_chip_bar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
@@ -388,58 +390,58 @@ fn emit_filter_dropdown_chips(
     let data = &context.view.git_log;
     let filter = &data.filter;
     let items = [
-        (5_u64, tr("git-filter-branch"), GitLogFilterDropdown::Branch),
-        (6, tr("git-filter-user"), GitLogFilterDropdown::Author),
-        (7, tr("git-filter-date"), GitLogFilterDropdown::Date),
-        (8, tr("git-w21-paths"), GitLogFilterDropdown::Path),
+        (tr("git-filter-branch"), GitLogFilterDropdown::Branch),
+        (tr("git-filter-user"), GitLogFilterDropdown::Author),
+        (tr("git-filter-date"), GitLogFilterDropdown::Date),
+        (tr("git-w21-paths"), GitLogFilterDropdown::Path),
     ];
-    for (child_id, name, dropdown) in items {
-        let value = chip_display_value(
-            filter.branch.as_deref(),
-            filter.author.as_deref(),
-            data.active_date_preset,
-            filter.date_from.as_deref(),
-            filter.path.as_deref(),
-            dropdown,
-        );
-        let active = value.is_some() || data.active_dropdown == dropdown;
-        dropdown_chip(
-            writer,
-            context,
-            node.child(child_id),
-            FilterChipProps { name: &name, value: value.as_deref(), active, dropdown, compact },
-            routes,
-        );
+    let chips: Vec<FilterChip> = items
+        .into_iter()
+        .map(|(name, dropdown)| {
+            let value = chip_display_value(
+                filter.branch.as_deref(),
+                filter.author.as_deref(),
+                data.active_date_preset,
+                filter.date_from.as_deref(),
+                filter.path.as_deref(),
+                dropdown,
+            );
+            let active = value.is_some() || data.active_dropdown == dropdown;
+            let text = format_chip_text(&name, value.as_deref(), compact);
+            let a11y = format_filter_chip_label(&name, value.as_deref(), false);
+            let mut chip = FilterChip::new(text)
+                .with_active(active)
+                .with_dropdown(true)
+                .with_a11y_label(a11y);
+            if let Some(route) = routes.toggle_dropdown {
+                chip = chip.with_action(route.bind(dropdown.raw()));
+            }
+            chip
+        })
+        .collect();
+    let mut config = FilterChipBarConfig::new(chips).with_a11y_label(tr("git-filter-query-hint"));
+    if data.active_filter_count > 0 {
+        config = config
+            .with_clear_action(
+                tr("git-log-clear-short"),
+                g3_action(context, G3Command::GitLogClearFilters),
+            )
+            .with_clear_a11y_label(tr("git-log-clear-filter"));
     }
-}
-
-struct FilterChipProps<'a> {
-    name: &'a str,
-    value: Option<&'a str>,
-    active: bool,
-    dropdown: GitLogFilterDropdown,
-    compact: bool,
-}
-
-fn dropdown_chip(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    props: FilterChipProps<'_>,
-    routes: GitLogW9Routes,
-) {
     let styles = &context.styles.shell.git_diff;
-    let label = format_filter_chip_label(props.name, props.value, props.compact);
-    writer.begin_container(node, if props.active { styles.log_chip_active } else { styles.log_chip });
-    apply_fixed_h(writer, CHIP_HEIGHT_PX);
-    writer.a11y(SemanticRole::Button, &label);
-    writer.a11y_value(if props.active { "active" } else { "inactive" });
-    if let Some(route) = routes.toggle_dropdown {
-        writer.on_click(route.bind(props.dropdown.raw()));
-    }
-    let fg = if props.active { context.styles.text.accent } else { context.styles.text.muted };
-    writer.text_styled(node.child(1), fg, &label);
-    writer.end();
+    let chip_styles = FilterChipBarStyles::uniform(context.styles.shell.frame.fit_row)
+        .with_chip(styles.log_chip)
+        .with_active_chip(styles.log_chip_active)
+        .with_disabled_chip(styles.log_chip)
+        .with_label(context.styles.text.muted)
+        .with_active_label(context.styles.text.accent)
+        .with_count(context.styles.text.dim)
+        .with_active_count(context.styles.text.accent)
+        .with_icon(context.styles.text.muted)
+        .with_active_icon(context.styles.text.accent)
+        .with_clear_button(styles.log_chip)
+        .with_clear_label(context.styles.text.accent);
+    FilterChipBar::new(config).emit(writer, node, chip_styles);
 }
 
 #[cfg(test)]

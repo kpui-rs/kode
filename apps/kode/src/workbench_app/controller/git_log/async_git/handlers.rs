@@ -17,6 +17,7 @@ impl GitLogController {
         match event {
             AsyncGitEvent::InitialLoad(payload) => self.finish_initial_load(*payload),
             AsyncGitEvent::BranchLogReload(payload) => self.finish_branch_log_reload(*payload),
+            AsyncGitEvent::LogJobCancelled => AsyncGitPollResult::default(),
             AsyncGitEvent::CommitDetails(payload) => self.finish_commit_details(*payload),
             AsyncGitEvent::MenuOp {
                 label,
@@ -85,6 +86,7 @@ impl GitLogController {
             return AsyncGitPollResult::default();
         }
         self.async_git.initial_load_in_flight = false;
+        self.async_git.pending_filter = None;
         if let Some(repo) = payload.repo {
             self.repo = Some(repo);
         }

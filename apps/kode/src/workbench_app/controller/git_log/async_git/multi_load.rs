@@ -255,7 +255,7 @@ impl GitLogController {
             fence_root: self.root.clone(),
             workspace_root: self.e4.workspace_root.clone(),
             repo_filter_root: self.e4.repo_filter_root.clone(),
-            filter: self.paginator.filter().clone(),
+            filter: self.active_filter().clone(),
             base_paginator: self.paginator.clone(),
             cancel_gen: Arc::clone(&self.async_git.log_cancel_gen),
             is_initial,
@@ -272,14 +272,16 @@ impl GitLogController {
         let spawn = std::thread::Builder::new()
             .name(thread_name.to_owned())
             .spawn(move || {
-                if let Some(payload) = execute_log_load(req) {
-                    let event = if is_initial {
+                let event = if let Some(payload) = execute_log_load(req) {
+                    if is_initial {
                         AsyncGitEvent::InitialLoad(Box::new(payload))
                     } else {
                         AsyncGitEvent::BranchLogReload(Box::new(payload))
-                    };
-                    AsyncGitState::send_and_wake(&tx, wake.as_ref(), event);
-                }
+                    }
+                } else {
+                    AsyncGitEvent::LogJobCancelled
+                };
+                AsyncGitState::send_and_wake(&tx, wake.as_ref(), event);
             });
         if spawn.is_err() {
             self.async_git.initial_load_in_flight = false;

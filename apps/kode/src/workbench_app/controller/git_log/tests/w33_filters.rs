@@ -285,3 +285,168 @@ fn all_four_filter_popovers_render_and_dismiss_via_escape_in_headless_runtime() 
         DatePreset::All
     );
 }
+
+#[test]
+fn async_date_preset_reload_preserves_rows_while_loading_and_filters_accurately() {
+    use std::time::Duration;
+    let now = current_epoch_secs();
+    let temp = TempRepo::new("w34-async-date-reload");
+    temp.write("src/old.rs", "pub fn old() {}\n");
+    commit_as(&temp, "Alice", "alice@example.invalid", now - 60 * 86_400, "sixty days ago");
+    temp.write("src/mid.rs", "pub fn mid() {}\n");
+    commit_as(&temp, "Bob", "bob@example.invalid", now - 15 * 86_400, "fifteen days ago");
+    temp.write("src/week.rs", "pub fn week() {}\n");
+    commit_as(&temp, "Alice", "alice@example.invalid", now - 3 * 86_400, "three days ago");
+    temp.write("src/fresh.rs", "pub fn fresh() {}\n");
+    commit_as(&temp, "Carol", "carol@example.invalid", now - 2, "two seconds ago");
+
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        host,
+        &temp.dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    session
+        .dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Git))
+        .unwrap_or_else(|e| panic!("open Git panel failed: {e}"));
+    {
+        let mut wb = session.controller.borrow_mut();
+        wb.git_log_mut().refresh().unwrap_or_else(|e| panic!("refresh failed: {e}"));
+        assert_eq!(wb.git_log().git_log_projection().commits.len(), 4);
+    }
+
+    for (preset, expected_len) in [
+        (DatePreset::Last24Hours, 1),
+        (DatePreset::Last7Days, 2),
+        (DatePreset::Last30Days, 3),
+        (DatePreset::All, 4),
+    ] {
+        let prev_len = session.controller.borrow().git_log().git_log_projection().commits.len();
+        session
+            .dispatch_message(WorkbenchMsg::W9(
+                crate::workbench_app::messages::git_log_lsp::W9Msg::GitLogSelectDatePreset(
+                    preset.raw(),
+                ),
+            ))
+            .unwrap_or_else(|e| panic!("select {preset:?} failed: {e}"));
+        // Must NOT flash an empty list while the async reload is in flight.
+        let in_flight = session.controller.borrow().git_log().git_log_projection();
+        assert_eq!(
+            in_flight.commits.len(),
+            prev_len,
+            "selecting {preset:?} must keep prior commits visible while reloading"
+        );
+        assert_eq!(in_flight.active_date_preset, preset);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            let changed = session.controller.borrow_mut().poll_async_services();
+            let proj = session.controller.borrow().git_log().git_log_projection();
+            if !proj.loading && changed {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let after = session.controller.borrow().git_log().git_log_projection();
+        assert!(!after.loading, "{preset:?} reload still loading");
+        assert_eq!(
+            after.commits.len(),
+            expected_len,
+            "expected {expected_len} commits for {preset:?}, filter={:?}, error={:?}",
+            after.filter,
+            after.last_error,
+        );
+        assert_eq!(after.active_date_preset, preset);
+    }
+}
+
+#[test]
+fn typing_inside_user_and_paths_popovers_applies_on_enter_and_esc_closes() {
+    use kpui::platform::PlatformEvent;
+    use std::rc::Rc;
+    use std::time::Duration;
+    use crate::workbench_app::input::handle_platform_event;
+    use crate::workbench_app::messages::WorkbenchState;
+
+    let now = current_epoch_secs();
+    let temp = TempRepo::new("w34-popover-typing");
+    temp.write("crates/alpha.rs", "pub fn a() {}\n");
+    commit_as(&temp, "Alice Wonderland", "alice@example.invalid", now - 200, "alice change");
+    temp.write("apps/beta.rs", "pub fn b() {}\n");
+    commit_as(&temp, "Bob Builder", "bob@example.invalid", now - 100, "bob change");
+
+    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
+    let session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        host,
+        &temp.dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    session.controller.borrow_mut().git_log_mut().refresh().unwrap_or_else(|e| panic!("{e}"));
+    let mut state = WorkbenchState::new(Rc::clone(&session.controller), WindowId::INVALID);
+
+    let type_str = |st: &mut WorkbenchState, s: &str| {
+        for ch in s.chars() {
+            assert!(handle_platform_event(
+                st,
+                &PlatformEvent::TextInput {
+                    window: WindowId::INVALID,
+                    text: ch.to_string(),
+                    from_ime: false,
+                },
+            ));
+        }
+    };
+    let wait_reload = |st: &mut WorkbenchState| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            let changed = st.controller.borrow_mut().poll_async_services();
+            if !st.controller.borrow().git_log().git_log_projection().loading && changed {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+
+    // Open User popover, type arbitrary substring "wonder", press Enter.
+    state.controller.borrow_mut().git_log_mut().toggle_filter_dropdown(GitLogFilterDropdown::Author);
+    type_str(&mut state, "wonder");
+    assert_eq!(state.controller.borrow().git_log().filter_popover_query(), "wonder");
+    assert!(handle_platform_event(
+        &mut state,
+        &PlatformEvent::KeyInput { window: WindowId::INVALID, virtual_key: 0x0D, pressed: true, modifiers: 0 },
+    ));
+    wait_reload(&mut state);
+    let by_author = state.controller.borrow().git_log().git_log_projection();
+    assert_eq!(by_author.active_dropdown, GitLogFilterDropdown::None);
+    assert_eq!(by_author.commits.len(), 1);
+    assert_eq!(by_author.commits[0].subject, "alice change");
+
+    // Clear, open Paths popover, type "apps", press Enter.
+    state.controller.borrow_mut().git_log_mut().clear_filters_async();
+    wait_reload(&mut state);
+    state.controller.borrow_mut().git_log_mut().toggle_filter_dropdown(GitLogFilterDropdown::Path);
+    type_str(&mut state, "apps");
+    assert_eq!(state.controller.borrow().git_log().filter_popover_query(), "apps");
+    assert!(handle_platform_event(
+        &mut state,
+        &PlatformEvent::KeyInput { window: WindowId::INVALID, virtual_key: 0x0D, pressed: true, modifiers: 0 },
+    ));
+    wait_reload(&mut state);
+    let by_path = state.controller.borrow().git_log().git_log_projection();
+    assert_eq!(by_path.commits.len(), 1);
+    assert_eq!(by_path.commits[0].subject, "bob change");
+
+    // Open Paths popover again, type partial text, verify Escape closes and clears draft.
+    state.controller.borrow_mut().git_log_mut().toggle_filter_dropdown(GitLogFilterDropdown::Path);
+    type_str(&mut state, "tmp");
+    assert!(handle_platform_event(
+        &mut state,
+        &PlatformEvent::KeyInput { window: WindowId::INVALID, virtual_key: 0x1B, pressed: true, modifiers: 0 },
+    ));
+    assert_eq!(state.controller.borrow().git_log().active_filter_dropdown(), GitLogFilterDropdown::None);
+    assert_eq!(state.controller.borrow().git_log().filter_popover_query(), "");
+}

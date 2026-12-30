@@ -487,6 +487,7 @@ fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
     if let Some(dir) = bc.target_dir.as_ref() { bc_hash = bc_hash.rotate_left(5) ^ hash_bytes(dir.to_string_lossy().as_bytes()); }
     if let Some(err) = bc.error.as_deref() { bc_hash = bc_hash.rotate_left(3) ^ hash_bytes(err.as_bytes()); }
     h = h.rotate_left(7) ^ bc_hash;
+    if let Ok(c) = state.controller.try_borrow() { h = h.rotate_left(3) ^ hash_bytes(c.git_log().filter_popover_query().as_bytes()); }
     h = h.rotate_left(3) ^ hash_bytes(s.branch_filter.as_bytes());
     h = h.rotate_left(3) ^ hash_bytes(s.new_branch_name.as_bytes());
     h = h.rotate_left(3) ^ hash_bytes(s.w6.quick_open.query.as_bytes());

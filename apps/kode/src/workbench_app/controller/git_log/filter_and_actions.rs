@@ -32,6 +32,7 @@ pub(super) struct Wave9GitLogState {
     pub(super) virtual_row_selected: bool,
     pub(super) active_dropdown: GitLogFilterDropdown,
     pub(super) active_date_preset: DatePreset,
+    pub(super) filter_popover_query: String,
     pub(super) known_authors: BTreeSet<String>,
     pub(super) known_paths: BTreeSet<String>,
     pub(super) repo_op_state: RepoOpState,
@@ -56,6 +57,7 @@ impl Default for Wave9GitLogState {
             virtual_row_selected: false,
             active_dropdown: GitLogFilterDropdown::None,
             active_date_preset: DatePreset::All,
+            filter_popover_query: String::new(),
             known_authors: BTreeSet::new(),
             known_paths: BTreeSet::new(),
             repo_op_state: RepoOpState::Normal,
@@ -184,6 +186,7 @@ impl GitLogController {
 
     /// Toggles one of the 4 filter dropdown popovers (`Branch`, `Author`, `Date`, `Path`).
     pub(crate) fn toggle_filter_dropdown(&mut self, target: GitLogFilterDropdown) {
+        self.w9.filter_popover_query.clear();
         if self.w9.active_dropdown == target {
             self.w9.active_dropdown = GitLogFilterDropdown::None;
         } else {
@@ -191,9 +194,10 @@ impl GitLogController {
         }
     }
 
-    /// Closes any open filter dropdown popover.
+    /// Closes any open filter dropdown popover and resets its draft query.
     pub(crate) fn close_filter_dropdown(&mut self) {
         self.w9.active_dropdown = GitLogFilterDropdown::None;
+        self.w9.filter_popover_query.clear();
     }
 
     /// Returns recorded console entry count for wheel clamping.
@@ -244,7 +248,7 @@ impl GitLogController {
 
     /// Counts active filter dimensions on the current Git Log filter.
     pub(crate) fn active_filter_count(&self) -> usize {
-        count_active_filters(self.paginator.filter())
+        count_active_filters(self.active_filter())
     }
 
     /// Builds deduplicated candidates for all 4 interactive filter dropdowns.
@@ -459,6 +463,7 @@ impl GitLogController {
     pub(super) fn reset_w9_filters(&mut self) {
         self.w9.active_dropdown = GitLogFilterDropdown::None;
         self.w9.active_date_preset = DatePreset::All;
+        self.w9.filter_popover_query.clear();
         self.w9.virtual_row_selected = false;
     }
 

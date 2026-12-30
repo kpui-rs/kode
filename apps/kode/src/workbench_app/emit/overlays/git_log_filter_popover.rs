@@ -206,7 +206,15 @@ fn emit_user_body(
 ) {
     let data = &context.view.git_log;
     let selected = data.filter.author.as_deref();
-    emit_hint_box(writer, context, card.child(2), &tr("git-filter-search-users"));
+    let typed = data.filter_popover_query.trim();
+    let needle = typed.to_lowercase();
+    emit_query_input_box(
+        writer,
+        context,
+        card.child(2),
+        &data.filter_popover_query,
+        &tr("git-filter-search-users"),
+    );
     let clear_action = clear_action_for(context, routes, GitLogFilterDropdown::Author);
     emit_option_row(
         writer,
@@ -217,13 +225,24 @@ fn emit_user_body(
         None,
         clear_action,
     );
+    if !typed.is_empty() {
+        let label = tr_args("git-filter-apply-query", &[("query", ArgValue::Str(typed))]);
+        let action = bind_interned(context, routes.select_author_filter, typed);
+        emit_option_row(writer, context, card.child(4), &label, false, None, action);
+    }
     emit_separator(writer, context, card.child(9));
-    let authors = &data.filter_candidates.authors;
+    let authors: Vec<&String> = data
+        .filter_candidates
+        .authors
+        .iter()
+        .filter(|a| needle.is_empty() || a.to_lowercase().contains(&needle))
+        .take(POPOVER_MAX_ITEMS)
+        .collect();
     if authors.is_empty() {
         writer.text_styled(card.child(10), context.styles.text.dim, &tr("git-filter-no-options"));
         return;
     }
-    for (idx, author) in authors.iter().take(POPOVER_MAX_ITEMS).enumerate() {
+    for (idx, author) in authors.into_iter().enumerate() {
         let action = bind_interned(context, routes.select_author_filter, author);
         emit_option_row(
             writer,
@@ -269,7 +288,15 @@ fn emit_paths_body(
 ) {
     let data = &context.view.git_log;
     let selected = data.filter.path.as_deref();
-    emit_hint_box(writer, context, card.child(2), &tr("git-filter-path-hint"));
+    let typed = data.filter_popover_query.trim();
+    let needle = typed.to_lowercase();
+    emit_query_input_box(
+        writer,
+        context,
+        card.child(2),
+        &data.filter_popover_query,
+        &tr("git-filter-path-hint"),
+    );
     let clear_action = clear_action_for(context, routes, GitLogFilterDropdown::Path);
     emit_option_row(
         writer,
@@ -280,16 +307,27 @@ fn emit_paths_body(
         Some(KodeIcon::Folder),
         clear_action,
     );
-    let typed_query = context.shell.w6.git_log_query.trim();
-    if !typed_query.is_empty() && (typed_query.contains('/') || typed_query.contains('\\') || typed_query.contains('.')) {
-        let label = tr_args("git-filter-apply-query", &[("query", ArgValue::Str(typed_query))]);
-        let action = bind_interned(context, routes.select_path_filter, typed_query);
+    let apply_value = if !typed.is_empty() {
+        Some(typed)
+    } else {
+        let q = context.shell.w6.git_log_query.trim();
+        (q.contains('/') || q.contains('\\') || q.contains('.')).then_some(q)
+    };
+    if let Some(val) = apply_value {
+        let label = tr_args("git-filter-apply-query", &[("query", ArgValue::Str(val))]);
+        let action = bind_interned(context, routes.select_path_filter, val);
         emit_option_row(writer, context, card.child(4), &label, false, Some(KodeIcon::File), action);
     }
     let c = &data.filter_candidates;
-    if !c.repo_paths.is_empty() {
+    let repos: Vec<&String> = c
+        .repo_paths
+        .iter()
+        .filter(|p| needle.is_empty() || p.to_lowercase().contains(&needle))
+        .take(6)
+        .collect();
+    if !repos.is_empty() {
         emit_section_divider(writer, context, card.child(10), &tr("git-filter-section-repos"));
-        for (idx, folder) in c.repo_paths.iter().take(6).enumerate() {
+        for (idx, folder) in repos.iter().enumerate() {
             let action = bind_interned(context, routes.select_path_filter, folder);
             emit_option_row(
                 writer,
@@ -302,9 +340,15 @@ fn emit_paths_body(
             );
         }
     }
-    if !c.paths.is_empty() {
+    let files: Vec<&String> = c
+        .paths
+        .iter()
+        .filter(|p| needle.is_empty() || p.to_lowercase().contains(&needle))
+        .take(6)
+        .collect();
+    if !files.is_empty() {
         emit_section_divider(writer, context, card.child(50), &tr("git-filter-section-files"));
-        for (idx, path) in c.paths.iter().take(6).enumerate() {
+        for (idx, path) in files.iter().enumerate() {
             let action = bind_interned(context, routes.select_path_filter, path);
             emit_option_row(
                 writer,
@@ -317,15 +361,29 @@ fn emit_paths_body(
             );
         }
     }
-    if c.repo_paths.is_empty() && c.paths.is_empty() {
+    if repos.is_empty() && files.is_empty() {
         writer.text_styled(card.child(80), context.styles.text.dim, &tr("git-filter-no-options"));
     }
 }
 
-fn emit_hint_box(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey, text: &str) {
+fn emit_query_input_box(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    query: &str,
+    placeholder: &str,
+) {
+    let styles = &context.styles.shell.git_diff;
+    let (shown, text_style) = if query.is_empty() {
+        (placeholder, styles.log_filter_placeholder)
+    } else {
+        (query, styles.log_filter_text)
+    };
     writer.container(node, context.styles.shell.dock.input, |writer| {
+        writer.a11y(SemanticRole::TextBox, placeholder);
+        writer.a11y_value(query);
         writer.icon_source(node.child(1), KodeIcon::Search.source(), context.styles.text.dim);
-        writer.text_styled(node.child(2), context.styles.text.dim, text);
+        writer.text_styled(node.child(2), text_style, shown);
     });
 }
 
