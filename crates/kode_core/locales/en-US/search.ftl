@@ -52,6 +52,7 @@ search-status-filtered = { $hits } matches ({ $files } files filtered) · { $cou
 search-status-complete = { $hits } matches · { $count } files{ $reason }
 search-err-replace-all-cancelled = Document changed; replace all cancelled
 search-err-regex-invalid = Invalid regex or document exceeds limit: { $err }
+search-err-regex-syntax = Invalid regex: { $err }
 
 search-editor-header = { $count ->
     [one] # Search: { $query } ({ $count } match)

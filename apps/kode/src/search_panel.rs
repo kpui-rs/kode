@@ -250,6 +250,7 @@ impl SearchPanelController {
         let subscription = match self.engine.start_search(query) {
             Ok(subscription) => subscription,
             Err(error) => {
+                let prev = (self.regex_error.clone(), self.results_stale, self.replace_enabled);
                 if let SearchError::InvalidPattern { pattern } = &error {
                     let detail = replace_regex::validate_regex_syntax_detail(pattern)
                         .unwrap_or_else(|| format!("invalid regular-expression pattern: {pattern}"));
@@ -257,6 +258,9 @@ impl SearchPanelController {
                     self.results_stale = !self.hits.is_empty();
                 }
                 self.replace_enabled = false;
+                if prev != (self.regex_error.clone(), self.results_stale, self.replace_enabled) {
+                    self.result_gen = self.result_gen.saturating_add(1);
+                }
                 return Err(SearchPanelError::Search(error));
             }
         };
@@ -269,7 +273,8 @@ impl SearchPanelController {
         self.state = SearchPanelState::Closed;
 
         if let Some(overlay) = &self.dirty_overlay
-            && query_for_untitled.include_globs.is_empty()
+            && !kode_core::search::GlobFilter::new(&query_for_untitled.include_globs, &[])
+                .has_includes()
         {
             let untitled_hits = overlay.search_untitled_hits(&query_for_untitled);
             if !untitled_hits.is_empty() {

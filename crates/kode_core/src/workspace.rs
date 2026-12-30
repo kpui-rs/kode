@@ -32,7 +32,6 @@ pub use file_ops::{
     validate_relative_path,
 };
 pub use generations::{DirectoryGeneration, DirectoryGenerationError, DirectoryGenerationTracker};
-pub(crate) use gitignore::glob_matches;
 pub use gitignore::{GitignoreMatcher, IgnoreTraversal};
 pub use identity::{FileIdentity, FileKind, PhysicalFileId, TargetIdentitySnapshot};
 pub use io::{DirectoryExpansionRequest, PreparedDirectory, WorkspaceIoContext};

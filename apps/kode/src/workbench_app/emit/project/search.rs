@@ -25,6 +25,8 @@ mod w35_tests;
 mod w36_tests;
 #[cfg(test)]
 mod w37_tests;
+#[cfg(test)]
+mod w48_tests;
 
 use std::collections::BTreeMap;
 
@@ -107,21 +109,30 @@ pub(crate) fn emit_with_state(
         state.view_state.modal.scope,
         Some(context.view.active_path.as_str()),
     );
-    let summary = format_metadata(SearchMetadataSummary {
-        state: context.view.search.state,
-        total_hits: if filter.is_empty()
-            && state.view_state.dismissed_hits.is_empty()
-            && state.view_state.dismissed_files.is_empty()
-        {
-            context.view.search.total_hits
-        } else {
-            stats.visible_matches
-        },
-        files_scanned: context.view.search.files_scanned,
-        truncated: context.view.search.truncated,
-        visible_files: stats.visible_files,
-        filtered: !filter.is_empty(),
-    });
+    let active_regex_error = if context.shell.search_regex {
+        state.view_state.modal.regex_error.as_deref()
+    } else {
+        None
+    };
+    let summary = if active_regex_error.is_some() && visible_hits.is_empty() {
+        String::new()
+    } else {
+        format_metadata(SearchMetadataSummary {
+            state: context.view.search.state,
+            total_hits: if filter.is_empty()
+                && state.view_state.dismissed_hits.is_empty()
+                && state.view_state.dismissed_files.is_empty()
+            {
+                context.view.search.total_hits
+            } else {
+                stats.visible_matches
+            },
+            files_scanned: context.view.search.files_scanned,
+            truncated: context.view.search.truncated,
+            visible_files: stats.visible_files,
+            filtered: !filter.is_empty(),
+        })
+    };
     let wide_toolbar = matches!(
         context
             .shell
@@ -130,10 +141,11 @@ pub(crate) fn emit_with_state(
             .dock_area(),
         crate::workbench_app::shell_state::DockArea::Bottom
     );
-    let inline_summary = wide_toolbar.then_some(summary.as_str());
+    let inline_summary = (wide_toolbar && !summary.is_empty()).then_some(summary.as_str());
     let header_overhead = compute_header_overhead_px(state.view_state)
         + if scope_hint.is_some() { 20.0 } else { 0.0 }
-        + if wide_toolbar { 0.0 } else { 18.0 + SUMMARY_TOP_GAP_PX };
+        + if active_regex_error.is_some() { 20.0 } else { 0.0 }
+        + if wide_toolbar || summary.is_empty() { 0.0 } else { 18.0 + SUMMARY_TOP_GAP_PX };
 
     writer.container(node, context.styles.shell.dock.body, |writer| {
         emit_query_row(
@@ -146,7 +158,7 @@ pub(crate) fn emit_with_state(
             &state.actions,
             inline_summary,
         );
-        if !wide_toolbar {
+        if !wide_toolbar && !summary.is_empty() {
             writer.begin_container(node.child(62), context.styles.shell.dock.body);
             if let Ok(gap) = LayoutOverride::new_checked(
                 0.0,
@@ -160,10 +172,9 @@ pub(crate) fn emit_with_state(
             writer.end();
             writer.text_styled(node.child(60), context.styles.text.dim, &summary);
         }
-        if context.shell.search_regex
-            && let Some(error) = state.view_state.modal.regex_error.as_deref()
-        {
-            writer.text_styled(node.child(59), context.styles.text.warn, error);
+        if let Some(error) = active_regex_error {
+            let banner = format_regex_error_banner(error);
+            writer.text_styled(node.child(59), context.styles.text.error, &banner);
         }
         if let Some(hint) = scope_hint.as_deref() {
             writer.text_styled(node.child(57), context.styles.text.warn, hint);
@@ -221,6 +232,21 @@ pub(crate) fn emit_with_state(
             );
         });
     });
+}
+
+/// Formats a localized regex error banner without duplicating English diagnostic prefixes.
+#[must_use]
+pub(crate) fn format_regex_error_banner(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let detail = if lower.starts_with("invalid regular-expression pattern:") {
+        trimmed["invalid regular-expression pattern:".len()..].trim()
+    } else if lower.starts_with("invalid regex:") {
+        trimmed["invalid regex:".len()..].trim()
+    } else {
+        trimmed
+    };
+    tr_args("search-err-regex-syntax", &[("err", ArgValue::Str(detail))])
 }
 
 /// Returns the localized accessible label for the per-file replace button without adding `.ftl` keys.
