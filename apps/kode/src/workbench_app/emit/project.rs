@@ -316,6 +316,7 @@ pub(super) fn emit_search_panel(writer: &mut SlotWriter, context: &RenderContext
         focus_replace: Some(command_action(context, Command::SearchFocusReplace)),
         replace_current,
         replace_current_route: Some(context.routes.search_replace_current),
+        replace_file_route: Some(context.routes.search_replace_file),
         replace_all: Some(command_action(context, Command::SearchReplaceAll)),
         confirm_replace_all: Some(command_action(
             context,

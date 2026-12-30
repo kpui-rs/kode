@@ -21,6 +21,8 @@ mod w24_tests;
 mod w26_tests;
 #[cfg(test)]
 mod w35_tests;
+#[cfg(test)]
+mod w36_tests;
 
 use std::collections::BTreeMap;
 
@@ -46,6 +48,7 @@ pub(crate) struct SearchPanelActions {
     pub(crate) focus_replace: Option<BoundAction>,
     pub(crate) replace_current: Option<BoundAction>,
     pub(crate) replace_current_route: Option<Route<u64>>,
+    pub(crate) replace_file_route: Option<Route<u64>>,
     pub(crate) replace_all: Option<BoundAction>,
     pub(crate) confirm_replace_all: Option<BoundAction>,
     pub(crate) cancel_replace_all: Option<BoundAction>,
@@ -192,10 +195,32 @@ pub(crate) fn emit_with_state(
                 state.snippets,
                 &state.actions,
                 state.view_state.view_mode,
+                tree::FileHeaderReplaceMode {
+                    expanded: state.view_state.replace.expanded,
+                    allowed: !(context.shell.search_regex
+                        && state.view_state.modal.regex_error.is_some()),
+                },
                 header_overhead,
             );
         });
     });
+}
+
+/// Returns the localized accessible label for the per-file replace button without adding `.ftl` keys.
+fn replace_in_file_a11y() -> String {
+    let key = "search-replace-file-a11y";
+    let resolved = tr(key);
+    if resolved != key {
+        return resolved;
+    }
+    if matches!(
+        crate::workbench_app::i18n::app_locale(),
+        kode_core::i18n::LocaleId::ZhCn
+    ) {
+        "替换此文件全部匹配".to_owned()
+    } else {
+        "Replace all in file".to_owned()
+    }
 }
 
 /// Estimates vertical chrome consumed by visible toolbar, filter, and replace rows.

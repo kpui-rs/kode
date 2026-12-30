@@ -192,8 +192,9 @@ fn register_chip_style(
 }
 
 use crate::workbench_app::chrome::tokens::{
-    CONTROL_GAP as BADGE_PAD_X, FONT_SUB_XS as BADGE_FONT, HEADER_TITLE_MIN_W as LINE_NUM_COL_W,
+    CONTROL_GAP as BADGE_PAD_X, FONT_SUB_XS as BADGE_FONT,
 };
+const LINE_NUM_COL_W: Px = Px(28.0);
 
 /// Registers the rounded pill badge displaying a file group's hit count.
 fn register_count_badge(

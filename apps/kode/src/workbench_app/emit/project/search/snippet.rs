@@ -31,11 +31,13 @@ pub(crate) fn compute_snippet_max_chars(
     let font_px = f32::from(
         crate::workbench_app::chrome::tokens::ui_scale_metrics(ui_font_size).ui_font_px,
     );
-    let char_w = (font_px * 0.56).max(6.0);
-    let prefix_px = if layout.flat { 124.0 } else { 52.0 };
+    // Match average advance width of proportional sans-serif UI text (~0.48 em) so short lines
+    // are not truncated prematurely inside the default 268 px left dock.
+    let char_w = (font_px * 0.48).max(5.5);
+    let prefix_px = if layout.flat { 124.0 } else { 40.0 };
     let buttons_px = (if layout.has_replace { 24.0 } else { 0.0 })
         + (if layout.has_dismiss { 24.0 } else { 0.0 });
-    let available = (width - prefix_px - buttons_px - 16.0).max(0.0);
+    let available = (width - prefix_px - buttons_px - 10.0).max(0.0);
     let chars = (available / char_w).floor() as usize;
     chars.clamp(MIN_SNIPPET_MAX_CHARS, MAX_SNIPPET_MAX_CHARS)
 }
@@ -103,10 +105,18 @@ fn window_snippet_around_match(
                 .saturating_sub(1);
             let match_end_c = bounds.partition_point(|&b| b < raw_end).min(total_clusters);
             let match_len_c = match_end_c.saturating_sub(match_start_c);
-            let context_before = max_len.saturating_sub(match_len_c) / 3;
-            let start_c = match_start_c
-                .saturating_sub(context_before)
-                .min(total_clusters.saturating_sub(max_len));
+            let min_suffix = 4_usize.min(total_clusters.saturating_sub(match_end_c));
+            let max_start = total_clusters.saturating_sub(max_len);
+            let start_c = if match_end_c.saturating_add(min_suffix) <= max_len {
+                // Anchor at column 0 whenever the match fits with trailing context so short
+                // prefixes like `pub fn ` are never cut off behind a spurious leading ellipsis.
+                0
+            } else {
+                let context_before = max_len.saturating_sub(match_len_c) / 3;
+                match_start_c
+                    .saturating_sub(context_before)
+                    .min(max_start)
+            };
             let end_c = start_c.saturating_add(max_len).min(total_clusters);
             let bs = bounds[start_c];
             let be = bounds[end_c];
