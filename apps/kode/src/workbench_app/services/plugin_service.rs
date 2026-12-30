@@ -148,20 +148,15 @@ pub(crate) struct PluginServiceSnapshot {
 
 impl Default for PluginServiceSnapshot {
     fn default() -> Self {
-        let registry = PluginRegistry::new();
-        let descriptors = registry.descriptors().to_vec();
-        let selected_id = descriptors
-            .first()
-            .map(|d| d.manifest.id.as_str().to_owned());
         Self {
-            generation: registry.generation(),
-            descriptors,
-            contributions: registry.active_contributions(),
+            generation: 0,
+            descriptors: Vec::new(),
+            contributions: Arc::new(PluginContributionSnapshot::default()),
             diagnostics: Vec::new(),
             user_plugins_dir: None,
             workspace_plugins_dir: None,
             scanning: false,
-            selected_id,
+            selected_id: None,
             filter: PluginFilterTab::All,
             last_message: None,
         }
@@ -226,11 +221,15 @@ pub(crate) struct PluginService {
     registry: PluginRegistry,
     contributions_hub: WorkbenchContributions,
     proxy: WorkbenchPluginProxy,
-    snapshot: PluginServiceSnapshot,
+    snapshot: Arc<PluginServiceSnapshot>,
     user_plugins_dir: Option<PathBuf>,
     workspace_plugins_dir: Option<PathBuf>,
     safe_mode: bool,
     pending_reload: Option<Receiver<ReloadOutcome>>,
+    #[cfg(test)]
+    scan_count: u64,
+    #[cfg(test)]
+    snapshot_rebuild_count: u64,
 }
 
 impl PluginService {
@@ -258,47 +257,58 @@ impl PluginService {
             registry: PluginRegistry::new(),
             contributions_hub: WorkbenchContributions::with_builtins(),
             proxy: WorkbenchPluginProxy::default(),
-            snapshot: PluginServiceSnapshot::default(),
+            snapshot: Arc::new(PluginServiceSnapshot::default()),
             user_plugins_dir,
             workspace_plugins_dir,
             safe_mode,
             pending_reload: None,
+            #[cfg(test)]
+            scan_count: 0,
+            #[cfg(test)]
+            snapshot_rebuild_count: 0,
         };
         let _ = service.reload_sync(config);
         service
     }
 
-    /// Returns the latest non-blocking snapshot for UI emission.
+    /// Returns the latest non-blocking snapshot reference for UI emission.
     #[must_use]
-    pub(crate) const fn snapshot(&self) -> &PluginServiceSnapshot {
+    pub(crate) fn snapshot(&self) -> &PluginServiceSnapshot {
         &self.snapshot
+    }
+
+    /// Shares the immutable snapshot via `Arc::clone` without copying descriptors or vectors.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn snapshot_arc(&self) -> Arc<PluginServiceSnapshot> {
+        Arc::clone(&self.snapshot)
+    }
+
+    /// Returns the registry publication generation, unchanged by UI filter or selection edits.
+    #[must_use]
+    pub(crate) fn generation(&self) -> u64 {
+        self.snapshot.generation
+    }
+
+    /// Returns cumulative filesystem scans and snapshot rebuilds for hot-path tests.
+    #[cfg(test)]
+    pub(crate) const fn stats(&self) -> (u64, u64) {
+        (self.scan_count, self.snapshot_rebuild_count)
     }
 
     /// Performs a synchronous confined scan and atomically updates all host proxies.
     pub(crate) fn reload_sync(&mut self, config: &PluginConfigState) -> PluginReloadReport {
+        #[cfg(test)]
+        {
+            self.scan_count = self.scan_count.saturating_add(1);
+        }
         let report = self.registry.reload(
             self.user_plugins_dir.as_deref(),
             self.workspace_plugins_dir.as_deref(),
             config,
             self.safe_mode,
         );
-        self.sync_outputs(report.diagnostics.clone());
-        let theme_count = self.proxy.themes.len();
-        let tool_count = self.proxy.tools.lsp_servers.len() + self.proxy.tools.formatters.len();
-        let msg = if report.diagnostics.is_empty() {
-            format!(
-                "Loaded {} plugins ({} active, {} themes, {} tools)",
-                report.total_plugins, report.active_plugins, theme_count, tool_count
-            )
-        } else {
-            format!(
-                "Loaded {} plugins with {} warnings",
-                report.total_plugins,
-                report.diagnostics.len()
-            )
-        };
-        self.snapshot.last_message = Some(msg);
-        self.snapshot.scanning = false;
+        self.sync_outputs(report.diagnostics.clone(), None, false, Some(&report));
         report
     }
 
@@ -311,18 +321,17 @@ impl PluginService {
             Ok((next_registry, report)) => {
                 self.pending_reload = None;
                 self.registry = next_registry;
-                self.snapshot.scanning = false;
-                self.sync_outputs(report.diagnostics);
-                self.snapshot.last_message = Some(format!(
+                let msg = format!(
                     "Reloaded {} plugins ({} active)",
                     report.total_plugins, report.active_plugins
-                ));
+                );
+                self.sync_outputs(report.diagnostics, Some(msg), false, None);
                 true
             }
             Err(TryRecvError::Empty) => false,
             Err(TryRecvError::Disconnected) => {
                 self.pending_reload = None;
-                self.snapshot.scanning = false;
+                Arc::make_mut(&mut self.snapshot).scanning = false;
                 false
             }
         }
@@ -339,23 +348,34 @@ impl PluginService {
             .registry
             .set_enabled(&parsed, enabled)
             .map_err(|err| err.to_string())?;
-        self.sync_outputs(self.snapshot.diagnostics.clone());
-        self.snapshot.last_message = Some(if enabled {
+        let msg = if enabled {
             format!("Enabled plugin `{id}`")
         } else {
             format!("Disabled plugin `{id}`")
-        });
+        };
+        self.sync_outputs(
+            self.snapshot.diagnostics.clone(),
+            Some(msg),
+            self.snapshot.scanning,
+            None,
+        );
         Ok(event)
     }
 
-    /// Updates the active filter chip in Settings -> Plugins.
+    /// Updates the active filter chip in Settings -> Plugins without bumping `generation`.
     pub(crate) fn set_filter(&mut self, filter: PluginFilterTab) {
-        self.snapshot.filter = filter;
+        if self.snapshot.filter == filter {
+            return;
+        }
+        Arc::make_mut(&mut self.snapshot).filter = filter;
     }
 
-    /// Updates the active detail-pane selection in Settings -> Plugins.
+    /// Updates the active detail-pane selection in Settings -> Plugins without bumping `generation`.
     pub(crate) fn select_plugin(&mut self, id: String) {
-        self.snapshot.selected_id = Some(id);
+        if self.snapshot.selected_id.as_deref() == Some(id.as_str()) {
+            return;
+        }
+        Arc::make_mut(&mut self.snapshot).selected_id = Some(id);
     }
 
     /// Ensures `<user_data_dir>/plugins/` exists and opens it in the host file manager.
@@ -370,11 +390,23 @@ impl PluginService {
         Ok(dir)
     }
 
-    fn sync_outputs(&mut self, diagnostics: Vec<String>) {
+    fn sync_outputs(
+        &mut self,
+        diagnostics: Vec<String>,
+        explicit_message: Option<String>,
+        scanning: bool,
+        reload_report: Option<&PluginReloadReport>,
+    ) {
+        #[cfg(test)]
+        {
+            self.snapshot_rebuild_count = self.snapshot_rebuild_count.saturating_add(1);
+        }
         self.registry.sync_to_proxy(&mut self.proxy);
         let _ = self
             .registry
             .sync_to_workbench_contributions(&self.contributions_hub);
+        let last_message = explicit_message
+            .or_else(|| reload_report.map(|report| format_reload_message(report, &self.proxy)));
         let descriptors = self.registry.descriptors().to_vec();
         let selected_id = self
             .snapshot
@@ -388,18 +420,35 @@ impl PluginService {
                     .or_else(|| descriptors.first())
                     .map(|d| d.manifest.id.as_str().to_owned())
             });
-        self.snapshot = PluginServiceSnapshot {
+        self.snapshot = Arc::new(PluginServiceSnapshot {
             generation: self.registry.generation(),
             descriptors,
             contributions: self.registry.active_contributions(),
             diagnostics,
             user_plugins_dir: self.user_plugins_dir.clone(),
             workspace_plugins_dir: self.workspace_plugins_dir.clone(),
-            scanning: self.snapshot.scanning,
+            scanning,
             selected_id,
             filter: self.snapshot.filter,
-            last_message: self.snapshot.last_message.clone(),
-        };
+            last_message,
+        });
+    }
+}
+
+fn format_reload_message(report: &PluginReloadReport, proxy: &WorkbenchPluginProxy) -> String {
+    let theme_count = proxy.themes.len();
+    let tool_count = proxy.tools.lsp_servers.len() + proxy.tools.formatters.len();
+    if report.diagnostics.is_empty() {
+        format!(
+            "Loaded {} plugins ({} active, {} themes, {} tools)",
+            report.total_plugins, report.active_plugins, theme_count, tool_count
+        )
+    } else {
+        format!(
+            "Loaded {} plugins with {} warnings",
+            report.total_plugins,
+            report.diagnostics.len()
+        )
     }
 }
 
