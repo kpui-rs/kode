@@ -51,9 +51,9 @@ pub(crate) const MAX_AI_DIFF_CONTEXT_BYTES: usize = 64 * 1024;
 /// Tall multi-line commit message box height matching the reference panel (~38-42% of dock).
 pub(crate) const COMPOSER_BOX_HEIGHT_PX: f32 = 196.0;
 /// Composer mini-toolbar height (`28px`).
-const COMPOSER_TOOLBAR_HEIGHT_PX: f32 = 28.0;
+pub(crate) const COMPOSER_TOOLBAR_HEIGHT_PX: f32 = 28.0;
 /// Bottom action bar height (`36px`).
-const COMPOSER_ACTION_BAR_HEIGHT_PX: f32 = 36.0;
+pub(crate) const COMPOSER_ACTION_BAR_HEIGHT_PX: f32 = 36.0;
 
 /// Cancellable handle for an in-flight AI commit-message task (cancelled on any typing).
 #[derive(Clone, Debug)]
@@ -265,35 +265,26 @@ fn emit_composer_toolbar(
     };
     writer.begin_container(node, context.styles.shell.frame.fit_row);
     apply_fixed_size(writer, effective_commit_panel_width(context), COMPOSER_TOOLBAR_HEIGHT_PX);
-    emit_gap_box(writer, context, node.child(1), 8.0);
-    // Amend checkbox + label
-    writer.begin_container(node.child(2), context.styles.shell.frame.fit_row);
+    // `fit_row` and `topbar_group` already apply a 4px gap; avoid extra gap boxes that clip EN controls at 268px.
+    emit_gap_box(writer, context, node.child(1), 4.0);
+    writer.begin_container(node.child(2), context.styles.shell.frame.topbar_group);
     writer.on_click(command_action(context, Command::ToggleAmend));
     emit_checkbox(writer, context, node.child(3), check_state, Some(command_action(context, Command::ToggleAmend)), &amend_label);
-    emit_gap_box(writer, context, node.child(4), 4.0);
     writer.text_styled(node.child(5), context.styles.text.body, &amend_label);
     writer.end();
-
-    emit_gap_box(writer, context, node.child(6), 8.0);
-    // Blue clickable `Last commit v` link
     writer.begin_container(node.child(7), context.styles.shell.frame.topbar_group);
     writer.on_click(e2.bind(CommitE2Msg::RecallLastCommit.encode()));
     writer.a11y(SemanticRole::Button, &last_label);
     writer.text_styled(node.child(8), context.styles.text.accent, &last_label);
     emit_fixed_icon(writer, context, node.child(9), KodeIcon::ChevronDown.source(), context.styles.text.accent, MINI_CHEVRON_PX);
     writer.end();
-
-    emit_gap_box(writer, context, node.child(10), 6.0);
-    // Clock history button
     writer.begin_container(node.child(11), context.styles.shell.controls.header_icon_button);
+    apply_fixed_size(writer, 20.0, 22.0);
     writer.on_click(e2.bind(CommitE2Msg::CycleMessageHistory.encode()));
     writer.a11y(SemanticRole::Button, &history_a11y);
     writer.canvas(node.child(12), context.styles.shell.frame.topbar_group, history_clock_commands(colors.text_muted));
     apply_fixed_size(writer, FIXED_ICON_PX, FIXED_ICON_PX);
     writer.end();
-
-    emit_gap_box(writer, context, node.child(13), 4.0);
-    // Pre-commit checks / reformat button + mini chevron
     writer.begin_container(node.child(14), context.styles.shell.frame.topbar_group);
     writer.on_click(e2.bind(CommitE2Msg::ToggleReformatChecks.encode()));
     writer.a11y(SemanticRole::ToggleButton, &checks_a11y);
@@ -304,7 +295,7 @@ fn emit_composer_toolbar(
     writer.end();
 }
 
-/// Emits the tall 1:1 bottom Commit Composer (`28px` mini-toolbar, `196px` message box, `36px` actions).
+/// Emits the responsive 1:1 bottom Commit Composer pinned flush below the tree.
 pub(crate) fn emit_composer(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -313,35 +304,57 @@ pub(crate) fn emit_composer(
 ) {
     let composer = &context.shell.commit_composer;
     let is_focused = context.shell.active_input == ActiveInput::Commit;
-    writer.container(node, context.styles.shell.dock.body, |writer| {
-        emit_composer_toolbar(writer, context, node.child(1), composer);
-        emit_tall_message_box(writer, context, node.child(10), composer, is_focused);
-        emit_critical_warning_if_any(writer, context, node.child(15));
-        emit_action_bar(writer, context, node.child(12));
-    });
+    let has_head = composer
+        .undo_snapshot
+        .as_ref()
+        .map_or_else(|| context.view.branches.local().iter().any(|b| b.is_current()), |s| !s.is_unborn);
+    let warning = match evaluate_commit_blocker(CommitBlockerInput {
+        entries: &context.view.commit_entries,
+        message: composer.text(),
+        amend: composer.amend,
+        has_head,
+        first_dirty_staged_path: None,
+    }) {
+        Some(reason @ (CommitBlocker::UnresolvedConflicts { .. } | CommitBlocker::DirtyStagedFiles { .. })) => {
+            let hint = format_blocker_hint(&reason);
+            (!hint.is_empty()).then_some((reason, hint))
+        }
+        _ => None,
+    };
+    let bottom_h = if context.drawer == crate::workbench_app::shell_state::DrawerMode::Split {
+        context.w10.map_or(crate::workbench_app::geometry::TERMINAL_DEFAULT, |w| {
+            w.layout_prefs.effective_bottom_height(context.viewport.height.0, context.diff_toolbar)
+        })
+    } else {
+        0.0
+    };
+    let s = context.shell;
+    let extra_banners_h = hints::extra_banners_height(s);
+    let (box_h, total_h) = hints::compute_composer_layout_heights(
+        context.viewport.height.0, bottom_h, s.settings.v5.ui_font_size, warning.is_some(), extra_banners_h,
+    );
+    writer.begin_container(node, context.styles.shell.dock.body);
+    if let Ok(ov) = LayoutOverride::new_checked(0.0, total_h, 0.0, 0.0, LayoutOverrideFlags::FIXED_H) {
+        writer.set_layout_override(ov);
+    }
+    emit_composer_toolbar(writer, context, node.child(1), composer);
+    emit_tall_message_box(writer, context, node.child(10), composer, is_focused, box_h);
+    emit_critical_warning(writer, context, node.child(15), warning.as_ref());
+    emit_action_bar(writer, context, node.child(12));
+    writer.end();
 }
 
 /// Emits the tall dark rounded multi-line message box (`#1E1F22`, 1px border, radius `4px`).
 fn emit_tall_message_box(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    composer: &CommitComposerState,
-    is_focused: bool,
+    writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey,
+    composer: &CommitComposerState, is_focused: bool, box_h: f32,
 ) {
     let colors = context.shell.theme.colors();
     let dark = context.shell.theme == UiTheme::Dark;
     let bg = if dark { COMMIT_COMPOSER_BG_DARK } else { colors.input_bg };
-    let border = if is_focused {
-        COMMIT_FOCUS_BLUE
-    } else if dark {
-        COMMIT_DIVIDER_DARK
-    } else {
-        colors.input_border
-    };
+    let border = if is_focused { COMMIT_FOCUS_BLUE } else if dark { COMMIT_DIVIDER_DARK } else { colors.input_border };
     let panel_w = effective_commit_panel_width(context);
     let box_w = (panel_w - 16.0).max(120.0);
-    let box_h = COMPOSER_BOX_HEIGHT_PX;
 
     // Outer row provides `margin: 4px 8px 8px 8px` around the bordered box.
     writer.begin_container(node.child(90), context.styles.shell.frame.fit_row);
@@ -402,52 +415,40 @@ fn emit_tall_message_box(
 }
 
 /// Surfaces only actionable conflict or dirty-file blockers (never redundant empty-state text).
-fn emit_critical_warning_if_any(
+fn emit_critical_warning(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
+    warning: Option<&(CommitBlocker, String)>,
 ) {
-    let composer = &context.shell.commit_composer;
-    let has_head = composer
-        .undo_snapshot
-        .as_ref()
-        .map_or_else(|| context.view.branches.local().iter().any(|b| b.is_current()), |s| !s.is_unborn);
-    let blocker = evaluate_commit_blocker(CommitBlockerInput {
-        entries: &context.view.commit_entries,
-        message: composer.text(),
-        amend: composer.amend,
-        has_head,
-        first_dirty_staged_path: None,
-    });
-    if let Some(reason @ (CommitBlocker::UnresolvedConflicts { .. } | CommitBlocker::DirtyStagedFiles { .. })) = blocker {
-        let hint = format_blocker_hint(&reason);
-        if !hint.is_empty() {
-            let style = match reason {
-                CommitBlocker::UnresolvedConflicts { .. } => context.styles.text.error,
-                _ => context.styles.text.warn,
-            };
-            writer.begin_container(node, context.styles.shell.frame.fit_row);
-            emit_gap_box(writer, context, node.child(1), 8.0);
-            writer.text_styled(node.child(2), style, &hint);
-            writer.end();
-        }
+    if let Some((reason, hint)) = warning {
+        let style = match reason {
+            CommitBlocker::UnresolvedConflicts { .. } => context.styles.text.error,
+            _ => context.styles.text.warn,
+        };
+        writer.begin_container(node, context.styles.shell.frame.fit_row);
+        apply_fixed_size(writer, effective_commit_panel_width(context), hints::COMPOSER_WARNING_HEIGHT_PX);
+        emit_gap_box(writer, context, node.child(1), 4.0);
+        writer.text_styled(node.child(2), style, hint);
+        writer.end();
     }
 }
 
-/// Emits the `36px` bottom action bar: left-aligned `Commit`, `8px` gap, `Commit and Push...`, far-right gear.
+/// Emits the `36px` bottom action bar: left-aligned `Commit`, `Commit and Push...`, far-right gear.
 fn emit_action_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let commit_label = tr("git-commit-submit-label");
     let push_label = tr("git-commit-submit-and-push-label");
     let gear_label = tr("git-commit-options-a11y");
-    let commit_w = (estimate_label_width(&commit_label, 12.0) + 28.0).clamp(64.0, 108.0);
-    let push_w = (estimate_label_width(&push_label, 12.0) + 24.0).clamp(112.0, 176.0);
+    let panel_w = effective_commit_panel_width(context);
+    let commit_w = (estimate_label_width(&commit_label, 12.0) + 24.0).clamp(62.0, 96.0);
+    let max_push_w = (panel_w - commit_w - 50.0).max(112.0);
+    let push_w = (estimate_label_width(&push_label, 12.0) + 32.0).clamp(112.0, max_push_w);
     let e2 = &context.routes.commit_e2;
 
     writer.begin_container(node, context.styles.shell.frame.fit_row);
-    apply_fixed_size(writer, effective_commit_panel_width(context), COMPOSER_ACTION_BAR_HEIGHT_PX);
-    emit_gap_box(writer, context, node.child(1), 8.0);
-
-    // Primary blue Commit button (no count inside label).
+    apply_fixed_size(writer, panel_w, COMPOSER_ACTION_BAR_HEIGHT_PX);
+    // `fit_row` supplies 4px gaps; 4px outer boxes yield 8px left/right margins aligned with the box.
+    emit_gap_box(writer, context, node.child(1), 4.0);
     writer.begin_container(node.child(13), context.styles.shell.controls.button_for(&commit_label, true));
     apply_fixed_size(writer, commit_w, 26.0);
     writer.on_click(command_action(context, Command::CommitSelected));
@@ -455,10 +456,8 @@ fn emit_action_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
     writer.text_styled(node.child(13).child(1), context.styles.text.white, &commit_label);
     writer.end();
 
-    emit_gap_box(writer, context, node.child(16), 8.0);
-
-    // Secondary bordered Commit and Push... button.
-    let push_style = context.styles.shell.controls.button;
+    // Secondary bordered tier gives symmetric 12px horizontal padding and centered label.
+    let push_style = context.styles.shell.controls.button_tiers[5];
     writer.begin_container(node.child(14), push_style);
     if let Ok(ov) = LayoutOverride::new_checked(push_w, 26.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H) {
         writer.set_layout_override(ov);
@@ -478,7 +477,7 @@ fn emit_action_bar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
         e2.bind(CommitE2Msg::ToggleCommitOptions.encode()),
         (SemanticRole::Button, &gear_label),
     );
-    emit_gap_box(writer, context, node.child(19), 8.0);
+    emit_gap_box(writer, context, node.child(19), 4.0);
     writer.end();
 }
 

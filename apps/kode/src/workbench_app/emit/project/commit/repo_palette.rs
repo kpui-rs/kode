@@ -14,13 +14,16 @@ use crate::workbench_app::emit::common::RenderContext;
 
 /// Shared 10-color repository badge palette kept identical across Commit, Branch Popup, and Git Log.
 pub(crate) const GIT_REPO_BADGE_PALETTE: [u32; 10] = [
-    0xFF3F8E85, 0xFF6E63B5, 0xFF8C539E, 0xFF4D8A5A, 0xFF8D5E46,
+    0xFF4D8A5A, 0xFF6E63B5, 0xFF3F8E85, 0xFF8C539E, 0xFF8D5E46,
     0xFF8A7643, 0xFF8A566B, 0xFF2B8C5B, 0xFF4C7BBF, 0xFF7D6E5D,
 ];
 
 /// Exact 1:1 dark surface colors matching the reference Commit panel.
 pub(crate) const COMMIT_COMPOSER_BG_DARK: Color = Color::from_rgba8_unpremultiplied(0x1E, 0x1F, 0x22, 0xFF);
 pub(crate) const COMMIT_DIVIDER_DARK: Color = Color::from_rgba8_unpremultiplied(0x39, 0x3B, 0x40, 0xFF);
+/// Higher-contrast vertical separator inside the Commit toolbar matching ref-1.
+pub(crate) const COMMIT_TOOLBAR_DIVIDER_DARK: Color =
+    Color::from_rgba8_unpremultiplied(0x52, 0x55, 0x5C, 0xFF);
 pub(crate) const COMMIT_FOCUS_BLUE: Color = Color::from_rgba8_unpremultiplied(0x35, 0x74, 0xF0, 0xFF);
 pub(crate) const COMMIT_SELECTED_UNFOCUSED_BLUE: Color =
     Color::from_rgba8_unpremultiplied(0x2E, 0x43, 0x6E, 0xFF);
@@ -51,10 +54,38 @@ pub(crate) fn repo_badge_color_u32(repo_name: &str) -> u32 {
     GIT_REPO_BADGE_PALETTE[(h as usize) % GIT_REPO_BADGE_PALETTE.len()]
 }
 
-/// Returns the deterministic `Color` badge for `repo_name`.
+/// Computes a deterministic zero-collision repository badge color by indexing the sorted,
+/// deduplicated lowercase workspace repository list (falling back to FNV-1a only when empty
+/// or when `repo_name` is absent).
 #[must_use]
-pub(crate) fn repo_badge_color(repo_name: &str) -> Color {
-    color_from_argb(repo_badge_color_u32(repo_name))
+pub(crate) fn repo_badge_color_for_names_u32(repo_name: &str, workspace_repos: &[&str]) -> u32 {
+    if !workspace_repos.is_empty() {
+        let mut names: Vec<String> = workspace_repos
+            .iter()
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
+        names.sort();
+        names.dedup();
+        let target = repo_name.to_ascii_lowercase();
+        if let Ok(idx) = names.binary_search(&target) {
+            return GIT_REPO_BADGE_PALETTE[idx % GIT_REPO_BADGE_PALETTE.len()];
+        }
+    }
+    repo_badge_color_u32(repo_name)
+}
+
+/// Returns the workspace-indexed `Color` badge for `repo_name` using all discovered repos.
+#[must_use]
+pub(crate) fn repo_badge_color_for_context(context: &RenderContext<'_>, repo_name: &str) -> Color {
+    let repo_names: Vec<&str> = context
+        .shell
+        .w6
+        .git_multi
+        .repos
+        .iter()
+        .map(|repo| repo.name.as_str())
+        .collect();
+    color_from_argb(repo_badge_color_for_names_u32(repo_name, &repo_names))
 }
 
 /// Returns the active live left-dock width in logical pixels (defaults to `LEFT_DOCK = 268px`).
@@ -131,14 +162,15 @@ pub(crate) fn rounded_rect_ring(
     ring
 }
 
-/// Emits a crisp `12x12` rounded color square (`radius: 2px`) uniquely keyed by `repo_name`.
+/// Emits a crisp `12x12` rounded color square (`radius: 2px`) uniquely keyed by `repo_name`
+/// against the full sorted workspace repository list.
 pub(crate) fn emit_repo_color_square(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     repo_name: &str,
 ) {
-    let fill = repo_badge_color(repo_name);
+    let fill = repo_badge_color_for_context(context, repo_name);
     let cmds = vec![VectorCommand::FillPolygon {
         points: rounded_rect_poly(0.0, 0.0, 12.0, 12.0, 2.0, false),
         color: fill,
@@ -185,26 +217,26 @@ pub(crate) fn emit_hairline_divider(
     apply_fixed_size(writer, w, 1.0);
 }
 
-/// Emits a crisp `1px` vertical divider (`14px` tall) between Commit toolbar button groups.
+/// Emits a crisp `1px` vertical divider (`16px` tall) between Commit toolbar button groups.
 pub(crate) fn emit_toolbar_v_divider(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
 ) {
     let color = if context.shell.theme == crate::workbench_app::theme::UiTheme::Dark {
-        COMMIT_DIVIDER_DARK
+        COMMIT_TOOLBAR_DIVIDER_DARK
     } else {
-        context.shell.theme.colors().divider
+        context.shell.theme.colors().border_hover
     };
     writer.canvas(
         node,
         context.styles.shell.frame.topbar_group,
         vec![VectorCommand::FillRect {
-            rect: kpui::types::Rect::from_xywh(3.0, 0.0, 1.0, 14.0),
+            rect: kpui::types::Rect::from_xywh(3.0, 0.0, 1.0, 16.0),
             color,
         }],
     );
-    apply_fixed_size(writer, 7.0, 14.0);
+    apply_fixed_size(writer, 7.0, 16.0);
 }
 
 /// Returns crisp `16x16` tray-with-down-arrow Shelve/Stash icon strokes matching the reference toolbar.
@@ -352,9 +384,28 @@ mod tests {
         assert_eq!(kode_c, repo_badge_color_u32("Kode"));
         assert!(GIT_REPO_BADGE_PALETTE.contains(&kpui_c));
         assert!(GIT_REPO_BADGE_PALETTE.contains(&kode_c));
+        assert_eq!(repo_badge_color_for_names_u32("kpui", &[]), kpui_c);
         assert_eq!(
             format_compacted_dir_display("src/main/java/io/github"),
             "src\\main\\java\\io\\github"
+        );
+    }
+
+    #[test]
+    fn repo_badge_palette_assigns_zero_collision_sorted_workspace_colors() {
+        let repos = ["kpui-docs", "Kode", ".GITHUB", "kpui", "kode"];
+        let c_dot_github = repo_badge_color_for_names_u32(".github", &repos);
+        let c_kode = repo_badge_color_for_names_u32("kode", &repos);
+        let c_kpui = repo_badge_color_for_names_u32("kpui", &repos);
+        let c_docs = repo_badge_color_for_names_u32("kpui-docs", &repos);
+        assert_eq!(c_dot_github, 0xFF4D8A5A);
+        assert_eq!(c_kode, 0xFF6E63B5);
+        assert_eq!(c_kpui, 0xFF3F8E85);
+        assert_eq!(c_docs, 0xFF8C539E);
+        assert_eq!(repo_badge_color_for_names_u32("KODE", &repos), c_kode);
+        assert_eq!(
+            repo_badge_color_for_names_u32("missing-repo", &repos),
+            repo_badge_color_u32("missing-repo")
         );
     }
 }
