@@ -290,3 +290,200 @@ fn editor_button_labels(session: &crate::fixture::WorkbenchSession<HeadlessHost>
         })
         .collect()
 }
+
+#[derive(Debug, Default)]
+struct LiveGutterState {
+    step: u8,
+    pending_click: Option<Point<Px>>,
+    gutter_rclick_invalidated_overlay: bool,
+    fold_rclick_opened_gutter_menu: bool,
+    blame_wake_invalidated_editor: bool,
+    blame_cell_width: f32,
+    saw_annotate_item: bool,
+    saw_close_item: bool,
+    blame_labels_seen: Vec<String>,
+    polls: u32,
+    primary_click_hit_kept: bool,
+}
+
+struct LiveGutterApp {
+    inner: crate::workbench_app::WorkbenchApp,
+    probe: Rc<RefCell<LiveGutterState>>,
+}
+
+impl kpui::prelude::Application for LiveGutterApp {
+    type State = kpui::prelude::ValueState<WorkbenchState>;
+    type Message = crate::workbench_app::messages::WorkbenchMsg;
+    type Routes = crate::workbench_app::messages::WorkbenchRoutes;
+    fn initial_state(&self) -> Self::State { self.inner.initial_state() }
+    fn register(&mut self, setup: &mut kpui::prelude::AppSetup<'_, Self::State, Self::Message>) -> Result<Self::Routes, kpui::kernel::RegisterError> { self.inner.register(setup) }
+    fn emit(&self, state: &Self::State, routes: &Self::Routes, scope: kpui::types::ScopeId, writer: &mut SlotWriter) { self.inner.emit(state, routes, scope, writer); }
+    fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> { crate::workbench_app::WorkbenchApp::reducer() }
+    fn on_platform_event_with_ctx(
+        &mut self, state: &mut Self::State, event: &PlatformEvent, ctx: &EventCtx<'_>,
+    ) -> kpui::Invalidation {
+        use kpui::platform::PointerButton;
+        use kpui::prelude::LocalNodeKey;
+        use crate::workbench_app::emit::overlays::gutter_menu::GUTTER_MENU_CARD_KEY;
+        use crate::workbench_app::regions::{REGION_EDITOR, REGION_OVERLAY};
+        if matches!(event, PlatformEvent::IdleTimeout) {
+            let step = self.probe.borrow().step;
+            let surface_key = LocalNodeKey::semantic(NodeKey::from_str("kode/editor/surface"));
+            let row1 = kode_editor::visual_row_node_key(NodeKey::from_str("kode/editor/surface").child(10), 1, 0);
+            let rdown = |position| PlatformEvent::PointerButton { window: WindowId::INVALID, button: PointerButton::Secondary, pressed: true, position };
+            match step {
+                0 => {
+                    let s = ctx.node_bounds(surface_key).unwrap_or_else(|| panic!("surface bounds"));
+                    let r = ctx.node_bounds(LocalNodeKey::semantic(row1)).unwrap_or_else(|| panic!("row1 bounds"));
+                    let pos = Point::new(Px(s.origin.x.0 + 18.0), Px(r.origin.y.0 + r.size.height.0 * 0.5));
+                    let inv = self.inner.on_platform_event_with_ctx(state, &rdown(pos), ctx);
+                    let mut p = self.probe.borrow_mut();
+                    p.gutter_rclick_invalidated_overlay = inv.work_for(REGION_OVERLAY).is_some();
+                    p.step = 1;
+                    return inv;
+                }
+                1 => {
+                    let fold = ctx.node_bounds(LocalNodeKey::semantic(row1.child(8))).unwrap_or_else(|| panic!("fold bounds"));
+                    let fold_pt = Point::new(Px(fold.origin.x.0 + fold.size.width.0 * 0.5), Px(fold.origin.y.0 + fold.size.height.0 * 0.5));
+                    let inv = self.inner.on_platform_event_with_ctx(state, &rdown(fold_pt), ctx);
+                    let mut p = self.probe.borrow_mut();
+                    p.fold_rclick_opened_gutter_menu = state.0.shell.w6.git_gutter_sync.gutter_menu().is_some()
+                        && state.0.shell.w6.editor_context_menu.is_none();
+                    p.step = 2;
+                    return inv;
+                }
+                2 | 5 => {
+                    let item = ctx.node_bounds(LocalNodeKey::semantic(GUTTER_MENU_CARD_KEY.child(10))).unwrap_or_else(|| panic!("menu item bounds"));
+                    let pt = Point::new(Px(item.origin.x.0 + item.size.width.0 * 0.5), Px(item.origin.y.0 + item.size.height.0 * 0.5));
+                    let mut p = self.probe.borrow_mut();
+                    if step == 2 { p.saw_annotate_item = true; } else { p.saw_close_item = true; }
+                    p.pending_click = Some(pt);
+                    p.step = step + 1;
+                    return kpui::Invalidation::none();
+                }
+                4 => {
+                    let cell = ctx.node_bounds(LocalNodeKey::semantic(row1.child(BLAME_CELL_CHILD_INDEX))).unwrap_or_else(|| panic!("blame cell bounds"));
+                    let pt = Point::new(Px(cell.origin.x.0 + cell.size.width.0 * 0.5), Px(cell.origin.y.0 + cell.size.height.0 * 0.5));
+                    let inv = self.inner.on_platform_event_with_ctx(state, &rdown(pt), ctx);
+                    let mut p = self.probe.borrow_mut();
+                    p.blame_cell_width = cell.size.width.0;
+                    p.blame_labels_seen = state.0.shell.w6.blame_lines.iter().map(|(_, i, _)| format_blame_gutter_label(i, false)).collect();
+                    p.step = 5;
+                    return inv;
+                }
+                _ => return kpui::Invalidation::none(),
+            }
+        }
+        if matches!(event, PlatformEvent::PointerButton { button: PointerButton::Primary, .. }) && self.probe.borrow().step == 3 {
+            let inv = self.inner.on_platform_event_with_ctx(state, event, ctx);
+            if matches!(event, PlatformEvent::PointerButton { pressed: true, .. }) {
+                self.probe.borrow_mut().primary_click_hit_kept = state.0.shell.w6.git_gutter_sync.gutter_menu().is_some();
+            }
+            return inv;
+        }
+        let had_blame = !state.0.shell.w6.blame_lines.is_empty();
+        let inv = self.inner.on_platform_event_with_ctx(state, event, ctx);
+        if matches!(event, PlatformEvent::WakeRequested) {
+            let mut p = self.probe.borrow_mut();
+            if p.step == 3 && !had_blame && !state.0.shell.w6.blame_lines.is_empty() {
+                p.blame_wake_invalidated_editor = inv.work_for(REGION_EDITOR).is_some();
+                p.step = 4;
+            }
+        }
+        inv
+    }
+}
+
+#[derive(Debug)]
+struct LiveGutterHost {
+    probe: Rc<RefCell<LiveGutterState>>,
+    click_phase: u8,
+}
+
+impl kpui::host::RuntimeHost for LiveGutterHost {
+    fn window_id(&self) -> Option<WindowId> { Some(WindowId::INVALID) }
+    fn viewport(&self) -> Size<Px> { Size::new(Px(1280.0), Px(820.0)) }
+    fn scale_factor(&self) -> kpui::prelude::ScaleFactor { kpui::prelude::ScaleFactor::STANDARD_1X }
+    fn present(&mut self, _plan: &kpui::prelude::FramePlan) -> Result<(), kpui::host::HostError> { Ok(()) }
+    fn capabilities(&self) -> kpui::prelude::HostCapabilities {
+        kpui::prelude::HostCapabilities { platform_events: true, text_shaping: false, frame_presentation: false }
+    }
+    fn next_event(&mut self) -> Result<Option<PlatformEvent>, kpui::host::HostError> {
+        let (step, pending) = { let p = self.probe.borrow(); (p.step, p.pending_click) };
+        if let Some(pos) = pending {
+            let pressed = self.click_phase == 0;
+            self.click_phase = if pressed { 1 } else { self.probe.borrow_mut().pending_click = None; 0 };
+            return Ok(Some(PlatformEvent::PointerButton {
+                window: WindowId::INVALID, button: kpui::platform::PointerButton::Primary, pressed, position: pos,
+            }));
+        }
+        match step {
+            0..=2 | 4 | 5 => Ok(Some(PlatformEvent::IdleTimeout)),
+            3 => {
+                let polls = { let mut p = self.probe.borrow_mut(); p.polls += 1; p.polls };
+                if polls > 200 { return Ok(Some(PlatformEvent::WindowDestroyed { window: WindowId::INVALID })); }
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                Ok(Some(PlatformEvent::WakeRequested))
+            }
+            _ => Ok(Some(PlatformEvent::WindowDestroyed { window: WindowId::INVALID })),
+        }
+    }
+}
+
+#[test]
+fn live_app_runtime_gutter_right_click_opens_menu_fetches_blame_and_closes() {
+    use crate::workbench_app::regions::{
+        REGION_BOTTOM, REGION_EDITOR, REGION_LEFT, REGION_OVERLAY, REGION_RIGHT, REGION_ROOT,
+        REGION_STATUS, REGION_TOPBAR, RegionEmitCounters, RegionScopes,
+    };
+    let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+    let root = std::env::temp_dir().join(format!("kode-w38b-e2e-{}-{id}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    let git = |args: &[&str], author: &str, email: &str| {
+        let out = std::process::Command::new("git").current_dir(&root).args(args).env("GIT_AUTHOR_NAME", author).env("GIT_AUTHOR_EMAIL", email).env("GIT_COMMITTER_NAME", author).env("GIT_COMMITTER_EMAIL", email).output().unwrap_or_else(|e| panic!("git: {e}"));
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    git(&["init", "-b", "main"], "Alice Dev", "alice@example.com");
+    fs::write(root.join("demo.rs"), "pub fn alpha() {\n    let x = 1;\n}\n").unwrap_or_else(|e| panic!("w1: {e}"));
+    git(&["add", "demo.rs"], "Alice Dev", "alice@example.com");
+    git(&["commit", "--quiet", "-m", "feat: alpha"], "Alice Dev", "alice@example.com");
+    fs::write(root.join("demo.rs"), "pub fn alpha() {\n    let x = 1;\n}\npub fn beta() {}\n").unwrap_or_else(|e| panic!("w2: {e}"));
+    git(&["add", "demo.rs"], "Bob Eng", "bob@example.com");
+    git(&["commit", "--quiet", "-m", "feat: beta"], "Bob Eng", "bob@example.com");
+
+    let mut wb = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb: {e}"));
+    wb.open_file("demo.rs").unwrap_or_else(|e| panic!("open: {e}"));
+    let scopes_cell = Rc::new(std::cell::Cell::new(None));
+    let inner = crate::workbench_app::WorkbenchApp::new(Rc::new(RefCell::new(wb)), &kode_core::WorkbenchSettings::default())
+        .with_regions(Rc::clone(&scopes_cell), std::sync::Arc::new(RegionEmitCounters::default()));
+    let probe = Rc::new(RefCell::new(LiveGutterState::default()));
+    let mut rt = kpui::prelude::AppRuntime::new(
+        LiveGutterApp { inner, probe: Rc::clone(&probe) },
+        LiveGutterHost { probe: Rc::clone(&probe), click_phase: 0 },
+    ).unwrap_or_else(|e| panic!("rt: {e}"));
+    let mk = |rt: &mut kpui::prelude::AppRuntime<LiveGutterApp, LiveGutterHost>, r| { let s = rt.create_scope().unwrap_or_else(|e| panic!("scope: {e}")); rt.bind_region(r, s).unwrap_or_else(|e| panic!("bind: {e}")); s };
+    let scopes = RegionScopes {
+        root: mk(&mut rt, REGION_ROOT), topbar: mk(&mut rt, REGION_TOPBAR), left: mk(&mut rt, REGION_LEFT), editor: mk(&mut rt, REGION_EDITOR),
+        bottom: mk(&mut rt, REGION_BOTTOM), right: mk(&mut rt, REGION_RIGHT), status: mk(&mut rt, REGION_STATUS), overlay: mk(&mut rt, REGION_OVERLAY),
+    };
+    scopes_cell.set(Some(scopes));
+    rt.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::Noop).unwrap_or_else(|e| panic!("noop: {e}"));
+    rt.rebuild_frame().unwrap_or_else(|e| panic!("init frame: {e}"));
+    let _ = rt.run_until_close();
+    rt.rebuild_frame().unwrap_or_else(|e| panic!("final frame: {e}"));
+    let p = probe.borrow();
+    assert!(p.primary_click_hit_kept, "primary press inside gutter menu must keep card mounted until pointer-up");
+    assert!(p.gutter_rclick_invalidated_overlay, "right-clicking gutter dx=18 must invalidate REGION_OVERLAY");
+    assert!(p.fold_rclick_opened_gutter_menu, "right-clicking fold slot must open gutter menu");
+    assert!(p.saw_annotate_item, "gutter menu must emit Annotate with Git Blame");
+    assert!(p.blame_wake_invalidated_editor, "async blame completion must invalidate REGION_EDITOR: {p:?}");
+    assert!((p.blame_cell_width - BLAME_GUTTER_WIDTH_PX).abs() < 1.0, "got {}", p.blame_cell_width);
+    assert!(p.blame_labels_seen.iter().any(|l| l.contains("Alice Dev")) && p.blame_labels_seen.iter().any(|l| l.contains("Bob Eng")), "blame: {:?}", p.blame_labels_seen);
+    assert!(p.saw_close_item, "right-clicking blame gutter must emit Close Annotations");
+    let st = rt.state().unwrap_or_else(|e| panic!("state: {e}"));
+    assert!(!st.0.shell.w6.blame_visible && st.0.shell.w6.blame_lines.is_empty(), "Close Annotations must clear blame");
+    let slots = rt.kernel().committed_scope_slots(scopes.editor).unwrap_or(&[]);
+    assert!(!slots.iter().enumerate().any(|(i, _)| rt.kernel().committed_a11y(scopes.editor, i as u32).is_some_and(|(r, n)| r == SemanticRole::Button && n.starts_with("Blame "))));
+    drop(p); let _ = st; drop(rt); let _ = fs::remove_dir_all(&root);
+}

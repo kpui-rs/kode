@@ -118,6 +118,50 @@ pub(crate) fn is_gutter_menu_open(state: &WorkbenchState) -> bool {
     state.shell.w6.git_gutter_sync.gutter_menu().is_some()
 }
 
+/// Returns `true` when a primary press lands inside the open gutter menu card so the card
+/// stays mounted until pointer-up dispatches its `MenuItem` `on_click` route.
+#[must_use]
+pub(crate) fn keep_open_on_primary_down(
+    state: &WorkbenchState,
+    ctx: &kpui::prelude::EventCtx<'_>,
+    pos: Point<Px>,
+) -> bool {
+    if !is_gutter_menu_open(state) {
+        return false;
+    }
+    let card_key = kpui::prelude::LocalNodeKey::semantic(GUTTER_MENU_CARD_KEY);
+    if ctx.node_bounds(card_key).is_some_and(|r| {
+        pos.x.0 >= r.origin.x.0
+            && pos.x.0 < r.origin.x.0 + r.size.width.0
+            && pos.y.0 >= r.origin.y.0
+            && pos.y.0 < r.origin.y.0 + r.size.height.0
+    }) {
+        return true;
+    }
+    ctx.hit_test(pos).is_some_and(|hit| {
+        hit.local_key() == card_key || ctx.ancestors(hit).any(|a| a.local_key() == card_key)
+    })
+}
+
+/// Computes an `O(1)` overlay-region signature for the external `GutterContextMenuState`.
+#[must_use]
+pub(crate) fn gutter_menu_impact_hash(shell: &crate::workbench_app::shell_state::ShellState) -> u64 {
+    let Some(menu) = shell.w6.git_gutter_sync.gutter_menu() else {
+        return 0;
+    };
+    let mut h = 0xcbf2_9ce4_8422_2325_u64 ^ 1;
+    h = h.rotate_left(7) ^ menu.line_number;
+    h = h.rotate_left(13) ^ u64::from(menu.anchor_pos.0.to_bits());
+    h = h.rotate_left(17) ^ u64::from(menu.anchor_pos.1.to_bits());
+    h ^= u64::from(shell.w6.blame_visible) << 31;
+    if let Some(oid) = menu.commit_oid.as_deref() {
+        for &b in oid.as_bytes() {
+            h = (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3_u64);
+        }
+    }
+    if h == 0 { 1 } else { h }
+}
+
 /// Handles `gutter_popup_op` codes owned by the gutter menu or blame row click.
 ///
 /// Returns `true` when `op` belonged to this module (`2000..=2006` or `>= BLAME_REVEAL_LINE_BASE`).
@@ -267,9 +311,12 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         return;
     };
     let blame_visible = context.shell.w6.blame_visible;
+    let has_active_doc = context.view.has_active_document
+        || context.view.editor_total_lines > 0
+        || context.view.tabs.iter().any(|t| t.active);
     let popup = build_gutter_menu_popup(GutterMenuContext {
         blame_visible,
-        has_active_doc: context.view.has_active_document,
+        has_active_doc,
         has_committed_oid: menu_state.commit_oid.is_some(),
     });
     let menu_h = if blame_visible {

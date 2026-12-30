@@ -9,6 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -77,6 +78,7 @@ pub(crate) struct GutterContextMenuState {
 pub(crate) struct GutterAsyncState {
     inner: Arc<Mutex<GutterChannel>>,
     blame: super::blame_ui::BlameCacheState,
+    blame_active_rev: Arc<AtomicU64>,
     gutter_menu: Arc<Mutex<Option<GutterContextMenuState>>>,
 }
 
@@ -86,6 +88,13 @@ impl GutterAsyncState {
     pub(crate) fn blame_matches_active(&self, active_path: &str) -> bool {
         self.blame.matches_active_path(active_path)
     }
+
+    /// Bumps the monotonic revision whenever active blame lines or ownership change.
+    pub(crate) fn bump_blame_rev(&self) { self.blame_active_rev.fetch_add(1, Ordering::Relaxed); }
+
+    /// Returns the monotonic revision for active blame data (used by impact hashing).
+    #[must_use]
+    pub(crate) fn blame_rev(&self) -> u64 { self.blame_active_rev.load(Ordering::Relaxed) }
 
     /// Returns the open gutter context menu snapshot, if any.
     #[must_use]
@@ -142,10 +151,24 @@ pub(crate) fn ensure_head_blob_requested(state: &mut WorkbenchState, wake: Optio
     });
 }
 
-/// Toggles inline Git Blame cleanly: clears visible annotations immediately when disabled,
-/// or serves cached/async blame for the active `(path, doc_rev)` when enabled.
+/// Computes an `O(1)` editor-region signature for visible Git Blame annotations.
+#[must_use]
+pub(crate) fn blame_gutter_impact_hash(shell: &crate::workbench_app::shell_state::ShellState) -> u64 {
+    if !shell.w6.blame_visible && shell.w6.blame_lines.is_empty() { return 0; }
+    let mut h = 0xcbf2_9ce4_8422_2325_u64 ^ u64::from(shell.w6.blame_visible);
+    h = h.rotate_left(7) ^ shell.w6.git_gutter_sync.blame_rev();
+    h = h.rotate_left(11) ^ (shell.w6.blame_lines.len() as u64);
+    for entry in [shell.w6.blame_lines.first(), shell.w6.blame_lines.last()].into_iter().flatten() {
+        h = h.rotate_left(5) ^ entry.0 ^ (entry.1.author_time_secs as u64);
+        for &b in entry.1.oid.as_str().as_bytes() { h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3); }
+    }
+    if h == 0 { 1 } else { h }
+}
+
+/// Toggles inline Git Blame cleanly: clears when disabled or fetches cached/async blame when enabled.
 pub(crate) fn set_blame_visible(state: &mut WorkbenchState, visible: bool) {
     state.shell.w6.blame_visible = visible;
+    state.shell.w6.git_gutter_sync.bump_blame_rev();
     if !visible {
         state.shell.w6.blame_lines.clear();
         state.shell.w6.git_gutter_sync.blame.clear_active();
@@ -160,7 +183,7 @@ pub(crate) fn request_blame_async(state: &mut WorkbenchState, wake: Option<Async
     let Some((root, rel_path, doc_rev)) = active_repo_rel_path_and_rev(state) else { return; };
     let blame_cache = state.shell.w6.git_gutter_sync.blame.clone();
     if let Some(lines) = blame_cache.lookup_cached(&rel_path, doc_rev) {
-        if state.shell.w6.blame_lines != lines { state.shell.w6.blame_lines = lines; }
+        if state.shell.w6.blame_lines != lines { state.shell.w6.blame_lines = lines; state.shell.w6.git_gutter_sync.bump_blame_rev(); }
         return;
     }
     let Some(req_gen) = blame_cache.begin_in_flight(&rel_path, doc_rev) else { return; };
@@ -212,6 +235,7 @@ pub(crate) fn poll_gutter_async(state: &mut WorkbenchState) -> bool {
                     state.shell.w6.git_gutter_sync.blame.store_with_activation(&rel_path, doc_rev, lines.clone(), is_current);
                     if is_current {
                         state.shell.w6.blame_lines = lines;
+                        state.shell.w6.git_gutter_sync.bump_blame_rev();
                         changed = true;
                     }
                 }
@@ -447,10 +471,7 @@ fn diff_lines_linear(base: &[&str], cur: &[&str]) -> (BTreeMap<u64, GitLineStatu
         if base[idx] != cur[idx] {
             let line = (idx + 1) as u64;
             statuses.insert(line, GitLineStatus::Modified);
-            hunks.push(GitHunkInfo {
-                start_line: line, end_line: line, status: GitLineStatus::Modified,
-                removed_lines: vec![base[idx].to_owned()], added_lines: vec![cur[idx].to_owned()],
-            });
+            hunks.push(GitHunkInfo { start_line: line, end_line: line, status: GitLineStatus::Modified, removed_lines: vec![base[idx].to_owned()], added_lines: vec![cur[idx].to_owned()] });
         }
     }
     if cur.len() > base.len() { push_hunk(&[], &cur[common..], common, &mut statuses, &mut hunks); }
@@ -459,19 +480,11 @@ fn diff_lines_linear(base: &[&str], cur: &[&str]) -> (BTreeMap<u64, GitLineStatu
 }
 
 fn push_hunk(removed: &[&str], added: &[&str], cur_start_0: usize, statuses: &mut BTreeMap<u64, GitLineStatus>, hunks: &mut Vec<GitHunkInfo>) {
-    let status = match (removed.is_empty(), added.is_empty()) {
-        (true, false) => GitLineStatus::Added,
-        (false, true) => GitLineStatus::Deleted,
-        _ => GitLineStatus::Modified,
-    };
+    let status = match (removed.is_empty(), added.is_empty()) { (true, false) => GitLineStatus::Added, (false, true) => GitLineStatus::Deleted, _ => GitLineStatus::Modified };
     let start_line = (cur_start_0 + 1) as u64;
     let end_line = if added.is_empty() { start_line } else { (cur_start_0 + added.len()) as u64 };
     for line in start_line..=end_line { statuses.insert(line, status); }
-    hunks.push(GitHunkInfo {
-        start_line, end_line, status,
-        removed_lines: removed.iter().map(|s| (*s).to_owned()).collect(),
-        added_lines: added.iter().map(|s| (*s).to_owned()).collect(),
-    });
+    hunks.push(GitHunkInfo { start_line, end_line, status, removed_lines: removed.iter().map(|s| (*s).to_owned()).collect(), added_lines: added.iter().map(|s| (*s).to_owned()).collect() });
 }
 
 #[cfg(test)]
