@@ -2,9 +2,9 @@
 
 //! Branch/Tag filter tree model builders for grouped (`ref-2`) and per-repo (`ref-3`) modes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use kode_git::{GitRefEntry, GitRefKind};
+use kode_git::{CommitHandle, GitLogCommit, GitRefEntry, GitRefKind};
 
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::controller::git_multi_repo::GitRepoUiEntry;
@@ -14,17 +14,8 @@ use crate::workbench_app::i18n::tr;
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum RefRow<'a> {
     HeadCurrent,
-    Header {
-        title: String,
-        id: u64,
-        count: usize,
-        kind: GitRefKind,
-        collapsed: bool,
-    },
-    RemoteOriginFolder {
-        label: String,
-        collapsed: bool,
-    },
+    Header { title: String, id: u64, count: usize, kind: GitRefKind, collapsed: bool },
+    RemoteOriginFolder { label: String, collapsed: bool },
     GroupedEntry {
         id: u64,
         name: String,
@@ -35,38 +26,32 @@ pub(super) enum RefRow<'a> {
         depth: usize,
         first_ref_index: Option<usize>,
     },
-    RepoHeader {
-        repo_index: usize,
-        name: String,
-        expanded: bool,
-        section: GitRefKind,
-        is_selected: bool,
-    },
-    Entry {
-        index: usize,
-        entry: &'a GitRefEntry,
-        label: String,
-        depth: usize,
-    },
-    RepoBranchEntry {
-        repo_index: usize,
-        branch_name: String,
-        is_current: bool,
-        depth: usize,
-        id: u64,
-    },
+    RepoHeader { repo_index: usize, name: String, expanded: bool, section: GitRefKind, is_selected: bool },
+    Entry { index: usize, entry: &'a GitRefEntry, label: String, depth: usize },
+    RepoBranchEntry { repo_index: usize, branch_name: String, is_current: bool, depth: usize, id: u64 },
 }
 
 /// Arguments controlling how `collect_ref_rows` flattens the branch/tag filter tree.
 pub(super) struct CollectRefRowsArgs<'a> {
     pub(super) refs: &'a [GitRefEntry],
     pub(super) repos: &'a [GitRepoUiEntry],
+    pub(super) active_repo_name: Option<&'a str>,
+    pub(super) commits: &'a [GitLogCommit],
+    pub(super) commit_repo_names: &'a HashMap<CommitHandle, String>,
     pub(super) query: &'a str,
     pub(super) collapsed_mask: u8,
     pub(super) group_by_repo: bool,
     pub(super) origin_collapsed: bool,
     pub(super) expanded_repos: &'a std::collections::BTreeSet<usize>,
     pub(super) selected_repo_section: Option<(usize, GitRefKind)>,
+}
+
+/// Tag ownership resolution inputs for displaying exact owning repository labels.
+#[derive(Clone, Copy)]
+struct TagOwnerCtx<'a> {
+    active_repo_name: Option<&'a str>,
+    commits: &'a [GitLogCommit],
+    commit_repo_names: &'a HashMap<CommitHandle, String>,
 }
 
 /// Collects visible branch/tag rows for either grouped (`ref-2`) or per-repo (`ref-3`) mode.
@@ -82,12 +67,18 @@ pub(super) fn collect_ref_rows<'a>(args: CollectRefRowsArgs<'a>) -> Vec<RefRow<'
         args.collapsed_mask & GitLogController::ref_group_bit(GitRefKind::Remote) != 0;
     let tag_collapsed =
         args.collapsed_mask & GitLogController::ref_group_bit(GitRefKind::Tag) != 0;
+    let tag_ctx = TagOwnerCtx {
+        active_repo_name: args.active_repo_name.filter(|s| !s.is_empty()),
+        commits: args.commits,
+        commit_repo_names: args.commit_repo_names,
+    };
 
     if args.repos.len() > 1 && !args.group_by_repo {
         push_per_repo_sections(
             &mut rows,
             args.refs,
             args.repos,
+            tag_ctx,
             &needle,
             (local_collapsed, remote_collapsed, tag_collapsed),
             args.expanded_repos,
@@ -98,15 +89,22 @@ pub(super) fn collect_ref_rows<'a>(args: CollectRefRowsArgs<'a>) -> Vec<RefRow<'
             &mut rows,
             args.refs,
             args.repos,
+            tag_ctx,
             &needle,
             (local_collapsed, remote_collapsed, tag_collapsed),
             args.origin_collapsed,
         );
     } else {
+        let single_owner = tag_ctx
+            .active_repo_name
+            .or_else(|| args.repos.first().map(|r| r.name.as_str()));
         push_single_repo_sections(
             &mut rows,
             args.refs,
-            args.repos.first().map(|r| r.name.as_str()),
+            TagOwnerCtx {
+                active_repo_name: single_owner,
+                ..tag_ctx
+            },
             &needle,
             (local_collapsed, remote_collapsed, tag_collapsed),
             args.origin_collapsed,
@@ -119,6 +117,7 @@ fn push_grouped_multi_repo_sections<'a>(
     rows: &mut Vec<RefRow<'a>>,
     refs: &'a [GitRefEntry],
     repos: &[GitRepoUiEntry],
+    tag_ctx: TagOwnerCtx<'_>,
     needle: &str,
     (local_collapsed, remote_collapsed, tag_collapsed): (bool, bool, bool),
     origin_collapsed: bool,
@@ -171,7 +170,7 @@ fn push_grouped_multi_repo_sections<'a>(
     }
 
     push_grouped_remote_section(rows, refs, repos, needle, (remote_collapsed, origin_collapsed));
-    push_tag_section(rows, refs, repos.first().map(|r| r.name.as_str()), needle, tag_collapsed);
+    push_tag_section(rows, refs, tag_ctx, needle, tag_collapsed);
 }
 
 fn push_grouped_remote_section<'a>(
@@ -250,10 +249,12 @@ fn push_grouped_remote_section<'a>(
     }
 }
 
+#[allow(clippy::too_many_arguments, reason = "Internal section builder params")]
 fn push_per_repo_sections<'a>(
     rows: &mut Vec<RefRow<'a>>,
     refs: &'a [GitRefEntry],
     repos: &[GitRepoUiEntry],
+    tag_ctx: TagOwnerCtx<'_>,
     needle: &str,
     (local_collapsed, remote_collapsed, tag_collapsed): (bool, bool, bool),
     expanded_repos: &std::collections::BTreeSet<usize>,
@@ -319,13 +320,13 @@ fn push_per_repo_sections<'a>(
             }
         }
     }
-    push_tag_section(rows, refs, repos.first().map(|r| r.name.as_str()), needle, tag_collapsed);
+    push_tag_section(rows, refs, tag_ctx, needle, tag_collapsed);
 }
 
 fn push_single_repo_sections<'a>(
     rows: &mut Vec<RefRow<'a>>,
     refs: &'a [GitRefEntry],
-    repo_name: Option<&str>,
+    tag_ctx: TagOwnerCtx<'_>,
     needle: &str,
     (local_collapsed, remote_collapsed, tag_collapsed): (bool, bool, bool),
     origin_collapsed: bool,
@@ -389,13 +390,13 @@ fn push_single_repo_sections<'a>(
             }
         }
     }
-    push_tag_section(rows, refs, repo_name, needle, tag_collapsed);
+    push_tag_section(rows, refs, tag_ctx, needle, tag_collapsed);
 }
 
 fn push_tag_section<'a>(
     rows: &mut Vec<RefRow<'a>>,
     refs: &'a [GitRefEntry],
-    repo_name: Option<&str>,
+    tag_ctx: TagOwnerCtx<'_>,
     needle: &str,
     tag_collapsed: bool,
 ) {
@@ -415,16 +416,56 @@ fn push_tag_section<'a>(
         collapsed: tag_collapsed,
     });
     if !tag_collapsed {
-        let suffix = repo_name.map(|n| format!(" ({n})")).unwrap_or_default();
         for (index, entry) in tags {
+            let label = match resolve_tag_repo_label(entry, tag_ctx) {
+                Some(owner) => format!("{} ({owner})", entry.name),
+                None => entry.name.clone(),
+            };
             rows.push(RefRow::Entry {
                 index,
                 entry,
-                label: format!("{}{suffix}", entry.name),
+                label,
                 depth: 0,
             });
         }
     }
+}
+
+/// Resolves the exact owning repo label(s) for a tag without defaulting blindly to `repos[0]`.
+fn resolve_tag_repo_label(entry: &GitRefEntry, tag_ctx: TagOwnerCtx<'_>) -> Option<String> {
+    let mut owners: Vec<&str> = Vec::new();
+    // Match by target OID first so identical tag names across repos resolve accurately.
+    if let Some(target_oid) = entry.target.as_ref() {
+        for commit in tag_ctx.commits {
+            if &commit.oid == target_oid
+                && let Some(name) = tag_ctx.commit_repo_names.get(&commit.handle)
+                && !owners.contains(&name.as_str())
+            {
+                owners.push(name.as_str());
+            }
+        }
+    }
+    // Annotated tags may carry a tag-object OID instead of the peeled commit OID; match decorations.
+    if owners.is_empty() {
+        let tag_colon_space = format!("tag: {}", entry.name);
+        let tag_colon = format!("tag:{}", entry.name);
+        for commit in tag_ctx.commits {
+            let has_tag = commit.refs.iter().any(|r| {
+                let trimmed = r.trim();
+                trimmed == entry.name || trimmed == tag_colon_space || trimmed == tag_colon
+            });
+            if has_tag
+                && let Some(name) = tag_ctx.commit_repo_names.get(&commit.handle)
+                && !owners.contains(&name.as_str())
+            {
+                owners.push(name.as_str());
+            }
+        }
+    }
+    if !owners.is_empty() {
+        return Some(owners.join(", "));
+    }
+    tag_ctx.active_repo_name.map(str::to_owned)
 }
 
 fn is_symbolic_remote_head(entry: &GitRefEntry) -> bool {

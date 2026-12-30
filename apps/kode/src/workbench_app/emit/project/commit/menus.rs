@@ -4,6 +4,7 @@
 //! Compact inline dropdown and context menus for the IDEA Commit panel toolbar, rows, and stashes.
 
 use kode_git::StageCheckState;
+use kpui::kit::Anchored;
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
 use super::actions::CommitE2Msg;
@@ -34,32 +35,68 @@ pub(crate) enum CommitMenuKind {
     },
 }
 
-/// Emits the active toolbar menu directly below the Commit toolbar without adding permanent chrome.
+/// Emits the active toolbar menu as a floating overlay so the tree and composer never shift.
 pub(crate) fn emit_toolbar_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let menu_w = (super::repo_palette::effective_commit_panel_width(context) - 16.0).clamp(190.0, 260.0);
+    let menu_y = 32.0;
     match &context.shell.commit_drawers.active_menu {
-        CommitMenuKind::GroupBy => emit_group_by_menu(writer, context, node),
-        CommitMenuKind::More => emit_more_menu(writer, context, node),
-        CommitMenuKind::StashList => super::w22_menus::emit_stash_list_menu(writer, context, node),
-        CommitMenuKind::PreCommitChecks => {
-            super::w22_menus::emit_pre_commit_checks_menu(writer, context, node);
+        CommitMenuKind::GroupBy => emit_floating_menu_box(writer, context, node, (8.0, menu_y, menu_w, 96.0), |w| {
+            emit_group_by_menu(w, context, node.child(100));
+        }),
+        CommitMenuKind::More => emit_floating_menu_box(writer, context, node, (8.0, menu_y, menu_w, 224.0), |w| {
+            emit_more_menu(w, context, node.child(100));
+        }),
+        CommitMenuKind::StashList => {
+            let extra = (context.shell.commit_drawers.stash_items.len().min(12) as f32) * 24.0;
+            emit_floating_menu_box(writer, context, node, (8.0, menu_y, menu_w, (96.0 + extra).min(280.0)), |w| {
+                super::w22_menus::emit_stash_list_menu(w, context, node.child(100));
+            });
         }
-        CommitMenuKind::FileHistory { path } => {
-            super::w22_menus::emit_file_history_menu(writer, context, node, path);
-        }
+        CommitMenuKind::PreCommitChecks => emit_floating_menu_box(writer, context, node, (8.0, menu_y, menu_w, 132.0), |w| {
+            super::w22_menus::emit_pre_commit_checks_menu(w, context, node.child(100));
+        }),
+        CommitMenuKind::FileHistory { path } => emit_floating_menu_box(writer, context, node, (8.0, menu_y, menu_w, 220.0), |w| {
+            super::w22_menus::emit_file_history_menu(w, context, node.child(100), path);
+        }),
         _ => {}
     }
 }
 
-/// Emits the active row context menu (`Row` or `StashRow`) cleanly inside the panel.
+/// Emits the active row context menu (`Row` or `StashRow`) as a floating overlay inside the panel.
 pub(crate) fn emit_context_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     if context.shell.commit_drawers.pending_discard_path.is_some() {
         return;
     }
+    let menu_w = (super::repo_palette::effective_commit_panel_width(context) - 24.0).clamp(190.0, 250.0);
+    let max_y = (context.viewport.height.0 - 260.0).max(60.0);
+    let menu_y = context
+        .shell
+        .w6
+        .last_pointer_pos
+        .map_or(72.0, |p| p.y.0.clamp(36.0, max_y));
     match &context.shell.commit_drawers.active_menu {
-        CommitMenuKind::Row { path } => emit_file_row_menu(writer, context, node, path),
-        CommitMenuKind::StashRow { index } => emit_stash_row_menu(writer, context, node, *index),
+        CommitMenuKind::Row { path } => emit_floating_menu_box(writer, context, node, (12.0, menu_y, menu_w, 240.0), |w| {
+            emit_file_row_menu(w, context, node.child(100), path);
+        }),
+        CommitMenuKind::StashRow { index } => emit_floating_menu_box(writer, context, node, (12.0, menu_y, menu_w, 152.0), |w| {
+            emit_stash_row_menu(w, context, node.child(100), *index);
+        }),
         _ => {}
     }
+}
+
+fn emit_floating_menu_box(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    rect: (f32, f32, f32, f32),
+    body: impl FnOnce(&mut SlotWriter),
+) {
+    let (x, y, w, h) = rect;
+    writer.begin_container(node, context.styles.shell.controls.popup_scrim);
+    let _ = Anchored::apply_box(writer, x, y, w, h);
+    body(writer);
+    writer.end();
 }
 
 /// Visual emphasis state for a menu row without colliding boolean parameters.
@@ -139,6 +176,16 @@ fn emit_file_row_menu(
         .commit_entries
         .iter()
         .find(|item| item.path() == path)
+        .or_else(|| {
+            context
+                .shell
+                .w6
+                .git_multi
+                .commit_groups
+                .iter()
+                .flat_map(|g| g.entries.iter())
+                .find(|item| item.path() == path)
+        })
     else {
         return;
     };

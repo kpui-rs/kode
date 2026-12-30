@@ -200,6 +200,44 @@ pub(super) fn switch_and_toggle_stage_repo(
     Ok(())
 }
 
+/// Switches to `repo_index` and opens the right-click context menu for one secondary repo file.
+pub(super) fn switch_and_open_row_context_menu(
+    state: &mut WorkbenchState,
+    raw: u64,
+) -> Result<(), String> {
+    let (repo_index, path_id) = unpack_repo_path(raw);
+    let Some(rel_path) = state
+        .paths
+        .try_borrow()
+        .ok()
+        .and_then(|p| p.get(path_id).map(str::to_owned))
+    else {
+        return Ok(());
+    };
+    let target = CommitMenuKind::Row {
+        path: rel_path.clone(),
+    };
+    if state.shell.commit_drawers.active_menu == target {
+        state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+        return Ok(());
+    }
+    crate::workbench_app::messages::menu_bar::dismiss_competing_popups(state);
+    {
+        let mut controller = state
+            .controller
+            .try_borrow_mut()
+            .map_err(|_| "workbench controller is already borrowed".to_owned())?;
+        if controller.multi_repo_root_at(repo_index).is_none() {
+            return Ok(());
+        }
+        let _ = controller.switch_active_git_repo(repo_index);
+    }
+    state.shell.commit_drawers.tree_nav.select_path(&rel_path);
+    state.shell.commit_drawers.active_menu = target;
+    force_sync_git_multi_ui(state);
+    Ok(())
+}
+
 /// Synchronously mirrors freshly mutated repo entries into `git_multi` before the async open lands.
 fn refresh_active_multi_cache(
     controller: &mut crate::workbench_app::controller::KodeWorkbench,

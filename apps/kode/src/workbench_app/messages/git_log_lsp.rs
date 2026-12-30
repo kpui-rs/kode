@@ -227,6 +227,13 @@ fn reduce_git_log_w9(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), Strin
     match msg {
         W9Msg::GitLogToggleDropdown(raw) => {
             if let Some(dropdown) = GitLogFilterDropdown::from_raw(raw) {
+                if dropdown.is_open() {
+                    super::menu_bar::dismiss_commit_popups(state);
+                    state.shell.diff_options_open = false;
+                    if state.shell.open_popup.is_some() {
+                        state.shell.close_popup();
+                    }
+                }
                 super::reduce::with_controller(state, |c| { c.git_log_mut().toggle_filter_dropdown(dropdown); Ok(()) })?;
             }
         }
@@ -248,6 +255,7 @@ fn reduce_git_log_w9(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), Strin
         }
         W9Msg::GitLogClearFilterDim(raw) => reduce_clear_filter_dim(state, raw)?,
         W9Msg::GitLogOpenCommitMenu(raw) => {
+            super::menu_bar::dismiss_competing_popups(state);
             super::reduce::with_controller(state, |c| c.git_log_mut().open_commit_menu(CommitHandle::new(raw)))?;
         }
         W9Msg::GitLogCommitMenuAction(raw) => reduce_commit_menu_action(state, raw)?,

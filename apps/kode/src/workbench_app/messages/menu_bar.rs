@@ -31,9 +31,35 @@ pub(super) fn sync_for_message(state: &mut WorkbenchState, message: &WorkbenchMs
     }
 }
 
+/// Closes Commit-panel transient dropdowns/menus so they never linger behind competing popups.
+pub(crate) fn dismiss_commit_popups(state: &mut WorkbenchState) {
+    state.shell.commit_drawers.active_menu =
+        crate::workbench_app::emit::project::commit::menus::CommitMenuKind::None;
+}
+
+/// Closes transient popup menus that compete with a newly opened popup overlay.
+pub(crate) fn dismiss_competing_popups(state: &mut WorkbenchState) {
+    dismiss_commit_popups(state);
+    state.shell.diff_options_open = false;
+    state.shell.git_options_open = false;
+    state.shell.menu_bar.close();
+    state.shell.overflow_zone = None;
+    if state.shell.open_popup.is_some() {
+        state.shell.close_popup();
+    }
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        let log = controller.git_log_mut();
+        log.close_commit_menu();
+        log.close_filter_dropdown();
+        log.close_branch_menu();
+    }
+}
+
 /// Toggles a topbar/chrome popup, hydrating the branch inventory on its first open.
 pub(super) fn toggle_popup(state: &mut WorkbenchState, popup: PopupKind) -> Result<(), String> {
     if popup == PopupKind::Menu {
+        dismiss_commit_popups(state);
+        state.shell.diff_options_open = false;
         state.shell.close_popup();
         state.shell.overflow_zone = None;
         state.shell.menu_bar.toggle();
@@ -42,11 +68,15 @@ pub(super) fn toggle_popup(state: &mut WorkbenchState, popup: PopupKind) -> Resu
         }
         return Ok(());
     }
-    let opening_branch_popup = popup == PopupKind::Branch && state.shell.open_popup != Some(popup);
+    let opening_popup = state.shell.open_popup != Some(popup);
+    let opening_branch_popup = popup == PopupKind::Branch && opening_popup;
+    if opening_popup {
+        dismiss_competing_popups(state);
+    }
     state.shell.menu_bar.close();
     state.shell.overflow_zone = None;
     state.shell.tab_overflow_page = 0;
-    state.shell.open_popup = (state.shell.open_popup != Some(popup)).then_some(popup);
+    state.shell.open_popup = opening_popup.then_some(popup);
     if opening_branch_popup {
         reduce::with_controller(state, |controller| {
             controller.ensure_branch_inventory_loaded();
@@ -225,5 +255,57 @@ mod tests {
                 .iter()
                 .any(|name| name == &branch)
         );
+    }
+
+    #[test]
+    fn opening_branch_diff_or_commit_menu_dismisses_commit_active_menu() {
+        use crate::workbench_app::emit::project::commit::menus::CommitMenuKind;
+        use crate::workbench_app::messages::G3Command;
+
+        let repo = TempRepo::unborn();
+        repo.commit();
+        let controller =
+            KodeWorkbench::new(&repo.0).unwrap_or_else(|error| panic!("open workbench: {error}"));
+        let mut state = WorkbenchState::new(
+            Rc::new(RefCell::new(controller)),
+            kpui::types::WindowId::INVALID,
+        );
+
+        // 1. Opening Branch Popup clears Commit More menu.
+        state.shell.commit_drawers.active_menu = CommitMenuKind::More;
+        toggle_popup(&mut state, PopupKind::Branch)
+            .unwrap_or_else(|e| panic!("open branch popup: {e}"));
+        assert_eq!(state.shell.open_popup, Some(PopupKind::Branch));
+        assert_eq!(state.shell.commit_drawers.active_menu, CommitMenuKind::None);
+
+        // 2. Opening Diff Options clears Commit More menu and Branch Popup.
+        state.shell.commit_drawers.active_menu = CommitMenuKind::More;
+        super::super::g3::reduce_g3(
+            &mut state,
+            crate::workbench_app::messages::WorkbenchMsg::G3(G3Command::DiffToggleOptions),
+        )
+        .unwrap_or_else(|e| panic!("toggle diff options: {e}"));
+        assert!(state.shell.diff_options_open);
+        assert_eq!(state.shell.open_popup, None);
+        assert_eq!(state.shell.commit_drawers.active_menu, CommitMenuKind::None);
+
+        // 3. Opening Git Log Commit Menu clears Commit More menu and Diff Options.
+        state.shell.commit_drawers.active_menu = CommitMenuKind::More;
+        super::dismiss_competing_popups(&mut state);
+        assert!(!state.shell.diff_options_open);
+        assert_eq!(state.shell.commit_drawers.active_menu, CommitMenuKind::None);
+
+        // 4. Escape clears Commit active menu when no higher modal is open.
+        state.shell.commit_drawers.active_menu = CommitMenuKind::More;
+        assert!(crate::workbench_app::input::routing::handle_platform_input(
+            &mut state,
+            &kpui::platform::PlatformEvent::KeyInput {
+                window: kpui::types::WindowId::INVALID,
+                virtual_key: 0x1B,
+                pressed: true,
+                modifiers: 0,
+            },
+        ));
+        assert_eq!(state.shell.commit_drawers.active_menu, CommitMenuKind::None);
     }
 }

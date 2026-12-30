@@ -33,12 +33,12 @@ pub(super) fn try_reduce_w21_msg(
             Some(Ok(()))
         }
         CommitE2Msg::ToggleChecksMenu => {
-            state.shell.commit_drawers.active_menu =
-                if state.shell.commit_drawers.active_menu == CommitMenuKind::PreCommitChecks {
-                    CommitMenuKind::None
-                } else {
-                    CommitMenuKind::PreCommitChecks
-                };
+            if state.shell.commit_drawers.active_menu == CommitMenuKind::PreCommitChecks {
+                state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            } else {
+                crate::workbench_app::messages::menu_bar::dismiss_competing_popups(state);
+                state.shell.commit_drawers.active_menu = CommitMenuKind::PreCommitChecks;
+            }
             Some(Ok(()))
         }
         CommitE2Msg::RunPreCommitChecksNow => Some(run_pre_commit_checks_now(state)),
@@ -46,6 +46,7 @@ pub(super) fn try_reduce_w21_msg(
             if state.shell.commit_drawers.active_menu == CommitMenuKind::More {
                 state.shell.commit_drawers.active_menu = CommitMenuKind::None;
             } else {
+                crate::workbench_app::messages::menu_bar::dismiss_competing_popups(state);
                 super::stash_history::refresh_stash_entries(state);
                 state.shell.commit_drawers.active_menu = CommitMenuKind::More;
             }

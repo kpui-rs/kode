@@ -278,10 +278,7 @@ pub(super) fn emit_commit_context_menu(
     writer.on_click(command_action(context, Command::Noop));
     let header = tr_args(
         "git-commit-gen-header",
-        &[
-            ("short", ArgValue::Str(&menu_state.short_oid)),
-            ("gen", ArgValue::Int(menu_state.repo_gen as i64)),
-        ],
+        &[("short", ArgValue::Str(&menu_state.short_oid))],
     );
     writer.text_styled(menu.child(1), context.styles.text.dim, &header);
     for (idx, action) in CommitMenuAction::ALL.into_iter().enumerate() {

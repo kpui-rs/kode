@@ -316,9 +316,7 @@ pub(crate) const FIND_INPUT_BASE_H: f32 = 24.0;
 pub(crate) const FIND_CHIP_PX: f32 = 22.0;
 pub(crate) const FIND_INPUT_MIN_W: Px = Px(80.0);
 pub(crate) const FIND_COUNTER_W: Px = Px(56.0);
-#[cfg(test)]
 pub(crate) const GUTTER_POPUP_MIN_WIDTH_PX: f32 = 360.0;
-#[cfg(test)]
 pub(crate) const GUTTER_POPUP_MAX_WIDTH_PX: f32 = 540.0;
 pub(crate) const SPLIT_DIVIDER_WIDTH_PX: f32 = SPLITTER_LINE_PX;
 pub(crate) const TAB_MENU_WIDTH_PX: f32 = 236.0;

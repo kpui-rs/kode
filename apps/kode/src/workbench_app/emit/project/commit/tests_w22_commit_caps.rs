@@ -404,3 +404,46 @@ fn pre_commit_checks_format_staged_files_and_skip_partial_and_binary() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(state.shell.notice.is_some());
 }
+
+#[test]
+fn secondary_sub_repo_row_context_menu_switches_repo_and_opens_row_menu() {
+    let ws = TempDir::new("secondary-ctx-menu");
+    let alpha = ws.0.join("repo-alpha");
+    let beta = ws.0.join("repo-beta");
+    init_repo(&alpha, "alpha.rs", "fn alpha() {}\n");
+    init_repo(&beta, "beta.rs", "fn beta() {}\n");
+    std::fs::write(alpha.join("alpha.rs"), "fn alpha() { 1; }\n").unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(beta.join("beta.rs"), "fn beta() { 2; }\n").unwrap_or_else(|e| panic!("{e}"));
+
+    let mut state = make_state(&ws.0);
+    let repos = discover_workspace_repos(&ws.0, DEFAULT_REPO_SCAN_DEPTH);
+    state
+        .controller
+        .borrow_mut()
+        .apply_discovered_repos(repos, Some(0), None, None);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline && state.controller.borrow().git_multi_status_rev() == 0 {
+        let _ = state.controller.borrow_mut().poll_async_services();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let beta_id = state.paths.borrow_mut().intern("beta.rs");
+    let packed = pack_repo_path(1, beta_id);
+    assert_eq!(
+        CommitE2Msg::decode(CommitE2Msg::SwitchAndOpenRowContextMenu(packed).encode()),
+        CommitE2Msg::SwitchAndOpenRowContextMenu(packed)
+    );
+    state.shell.diff_options_open = true;
+    reduce_commit_e2(&mut state, CommitE2Msg::SwitchAndOpenRowContextMenu(packed))
+        .unwrap_or_else(|e| panic!("open secondary row menu failed: {e}"));
+    assert_eq!(state.shell.w6.git_multi.active_index, Some(1));
+    assert!(!state.shell.diff_options_open);
+    assert_eq!(
+        state.shell.commit_drawers.active_menu,
+        CommitMenuKind::Row {
+            path: "beta.rs".to_owned()
+        }
+    );
+    let active_root = super::actions_ops::active_repo_root(&state).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(active_root.file_name().and_then(|n| n.to_str()), Some("repo-beta"));
+}
