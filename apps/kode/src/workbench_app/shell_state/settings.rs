@@ -89,6 +89,8 @@ pub(crate) struct SettingsState {
     pub(crate) search_focused: bool,
     /// True after `Ctrl+A` selects all text inside the Settings search input.
     pub(crate) search_select_all: bool,
+    /// Isolated filter state for the Settings -> Keymap inline shortcut filter box.
+    pub(crate) keymap_filter: settings_v5::KeymapFilterState,
     /// True while the editor font-size text field owns the shared text input slot.
     pub(crate) font_size_editing: bool,
     /// Search text preserved while the numeric field temporarily reuses the input buffer.
@@ -129,6 +131,7 @@ impl Default for SettingsState {
             search_query: String::new(),
             search_focused: false,
             search_select_all: false,
+            keymap_filter: settings_v5::KeymapFilterState::default(),
             font_size_editing: false,
             font_size_saved_query: String::new(),
             font_size_show_range: false,

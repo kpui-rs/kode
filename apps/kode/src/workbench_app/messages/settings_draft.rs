@@ -37,6 +37,8 @@ pub(crate) const FOCUS_FONT_SIZE: u64 = 0x2300;
 pub(crate) const FOCUS_CUSTOM_FONT: u64 = 0x2330;
 pub(crate) const FOCUS_SEARCH: u64 = 0x2310;
 pub(crate) const CLEAR_SEARCH: u64 = 0x2320;
+pub(crate) const FOCUS_KEYMAP_FILTER: u64 = 0x2340;
+pub(crate) const CLEAR_KEYMAP_FILTER: u64 = 0x2350;
 pub(crate) const CLEAR_KEYMAP_BINDING: u64 = 0x2400;
 pub(crate) const CLEAR_RECORDER_BINDING: u64 = 0x2500;
 pub(crate) const TOGGLE_DROPDOWN: u64 = 0x2600;
@@ -50,13 +52,11 @@ pub(crate) fn open(state: &mut WorkbenchState) {
     state.shell.settings_open = true;
     state.shell.settings_category = 0;
     state.shell.w6.explorer_filter_focused = false;
-    state.shell.settings.search_query.clear();
-    state.shell.settings.search_focused = false;
-    state.shell.settings.search_select_all = false;
-    state.shell.settings.font_size_editing = false;
-    state.shell.settings.font_size_saved_query.clear();
-    state.shell.settings.font_size_show_range = false;
-    state.shell.settings.open_dropdown = None;
+    let s = &mut state.shell.settings;
+    s.search_query.clear(); s.search_focused = false; s.search_select_all = false;
+    s.keymap_filter.reset();
+    s.font_size_editing = false; s.font_size_saved_query.clear(); s.font_size_show_range = false;
+    s.open_dropdown = None;
     state.shell.w6.settings_body_scroll = 0;
     state.shell.w6.settings_tree_scroll = 0;
     if let Ok(controller) = state.controller.try_borrow() {
@@ -90,13 +90,11 @@ pub(crate) fn cancel(state: &mut WorkbenchState) {
         );
         state.shell.commit_composer.refresh_placeholder();
     }
-    state.shell.settings.search_query.clear();
-    state.shell.settings.search_focused = false;
-    state.shell.settings.search_select_all = false;
-    state.shell.settings.font_size_editing = false;
-    state.shell.settings.font_size_saved_query.clear();
-    state.shell.settings.font_size_show_range = false;
-    state.shell.settings.open_dropdown = None;
+    let s = &mut state.shell.settings;
+    s.search_query.clear(); s.search_focused = false; s.search_select_all = false;
+    s.keymap_filter.reset();
+    s.font_size_editing = false; s.font_size_saved_query.clear(); s.font_size_show_range = false;
+    s.open_dropdown = None;
     state.shell.settings_open = false;
 }
 
@@ -182,14 +180,14 @@ fn handle_text_field_action(state: &mut WorkbenchState, raw: u64) -> bool {
     match raw {
         FOCUS_FONT_SIZE => {
             fields::blur_custom_font_input(&mut state.shell.settings);
+            state.shell.settings.keymap_filter.blur();
             if !state.shell.settings.font_size_editing {
-                let current = state.shell.settings.settings_view().font_size.to_string();
-                let saved = std::mem::take(&mut state.shell.settings.search_query);
-                state.shell.settings.font_size_saved_query = saved;
-                state.shell.settings.search_query = current;
-                state.shell.settings.font_size_editing = true;
-                state.shell.settings.font_size_show_range = false;
-                state.shell.settings.search_focused = true;
+                let cur = state.shell.settings.settings_view().font_size.to_string();
+                let s = &mut state.shell.settings;
+                s.font_size_saved_query = std::mem::replace(&mut s.search_query, cur);
+                s.font_size_editing = true;
+                s.font_size_show_range = false;
+                s.search_focused = true;
             }
             true
         }
@@ -197,21 +195,27 @@ fn handle_text_field_action(state: &mut WorkbenchState, raw: u64) -> bool {
             if state.shell.settings.font_size_editing && !is_custom_font_editing(&state.shell.settings) {
                 blur_font_size_field(state);
             }
+            state.shell.settings.keymap_filter.blur();
             enter_custom_font_input(&mut state.shell.settings);
             true
         }
         FOCUS_SEARCH => {
             blur_font_size_field(state);
+            state.shell.settings.keymap_filter.blur();
             state.shell.settings.search_focused = true;
             true
         }
         CLEAR_SEARCH => {
             blur_font_size_field(state);
-            state.shell.settings.search_query.clear();
-            state.shell.settings.search_select_all = false;
-            state.shell.settings.search_focused = true;
+            state.shell.settings.keymap_filter.blur();
+            let s = &mut state.shell.settings;
+            s.search_query.clear();
+            s.search_select_all = false;
+            s.search_focused = true;
             true
         }
+        FOCUS_KEYMAP_FILTER => { blur_font_size_field(state); keymap::focus_filter(state); true }
+        CLEAR_KEYMAP_FILTER => { blur_font_size_field(state); keymap::clear_filter(state); true }
         CLEAR_RECORDER_BINDING => {
             blur_font_size_field(state);
             let action = state.shell.w6.floating_picker.recorder.action_id.clone();
@@ -273,9 +277,8 @@ fn reduce_dialog_action(state: &mut WorkbenchState, raw: u64) -> bool {
         OK => apply(state, SaveMode::Ok),
         CANCEL => cancel(state),
         BACK | FORWARD => {
-            if let Some(session) = state.shell.settings.draft_session.as_mut() {
-                session.navigation.step(raw == FORWARD);
-            }
+            if let Some(s) = state.shell.settings.draft_session.as_mut() { s.navigation.step(raw == FORWARD); }
+            keymap::blur_filter_if_off_page(state);
         }
         RELOAD => reload(state),
         OVERWRITE => apply(state, SaveMode::Overwrite),
@@ -329,6 +332,7 @@ fn reduce_navigation_action(state: &mut WorkbenchState, raw: u64) -> bool {
                 lsp_actions::trigger_catalog_probes(state);
             }
         }
+        keymap::blur_filter_if_off_page(state);
         state.shell.w6.settings_body_scroll = 0;
         return true;
     }
@@ -366,10 +370,9 @@ fn apply(state: &mut WorkbenchState, mode: SaveMode) {
     if succeeded {
         let hooks_allowed = session.persisted_baseline.git_allow_repository_hooks;
         let mut committed = session.persisted_baseline.clone_without_session();
-        committed
-            .search_query
-            .clone_from(&state.shell.settings.search_query);
+        committed.search_query.clone_from(&state.shell.settings.search_query);
         committed.search_focused = state.shell.settings.search_focused;
+        committed.keymap_filter = state.shell.settings.keymap_filter.clone();
         state.shell.settings = committed;
         state.shell.settings.font_size_editing = false;
         state.shell.settings.font_size_saved_query.clear();
@@ -404,10 +407,9 @@ fn reload(state: &mut WorkbenchState) {
         }
         keymap::publish(state, &session.keymap_baseline);
         let mut baseline = session.persisted_baseline.clone_without_session();
-        baseline
-            .search_query
-            .clone_from(&state.shell.settings.search_query);
+        baseline.search_query.clone_from(&state.shell.settings.search_query);
         baseline.search_focused = state.shell.settings.search_focused;
+        baseline.keymap_filter = state.shell.settings.keymap_filter.clone();
         state.shell.settings = baseline;
         state.shell.settings.font_size_editing = false;
         state.shell.settings.font_size_saved_query.clear();

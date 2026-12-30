@@ -15,6 +15,62 @@ pub(crate) const UI_FONT_SIZE_PRESETS: [u8; 5] = [12, 13, 14, 15, 16];
 /// Default workbench UI font size (px), matching `FontScale::default().base()`.
 pub(crate) const DEFAULT_UI_FONT_SIZE_PX: u8 = 13;
 
+/// Isolated state for the Settings -> Keymap inline shortcut filter input.
+///
+/// Kept separate from the sidebar `search_query`/`search_focused` fields so clicking the Keymap
+/// filter box never highlights or mutates the sidebar search input or hides sidebar categories.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct KeymapFilterState {
+    pub(crate) query: String,
+    pub(crate) focused: bool,
+    pub(crate) select_all: bool,
+}
+
+impl KeymapFilterState {
+    /// Drops focus and selection while preserving any typed filter text.
+    pub(crate) fn blur(&mut self) {
+        self.focused = false;
+        self.select_all = false;
+    }
+
+    /// Clears query text, selection, and focus (used on Settings open/cancel).
+    pub(crate) fn reset(&mut self) {
+        self.query.clear();
+        self.focused = false;
+        self.select_all = false;
+    }
+
+    /// Clears the filter text and select-all flag while keeping focus inside the input.
+    pub(crate) fn clear_keeping_focus(&mut self) {
+        self.query.clear();
+        self.select_all = false;
+        self.focused = true;
+    }
+}
+
+impl super::SettingsState {
+    /// Computes a lightweight hash of both Settings text inputs so typing, focus changes,
+    /// selection toggles, and clears immediately invalidate `REGION_OVERLAY`.
+    pub(crate) fn search_impact_hash(&self) -> u64 {
+        let mut h = 0xcbf2_9ce4_8422_2325_u64;
+        for byte in self.search_query.as_bytes() {
+            h ^= u64::from(*byte);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        h ^= u64::from(self.search_focused)
+            | (u64::from(self.search_select_all) << 1)
+            | (u64::from(self.font_size_editing) << 2)
+            | (u64::from(self.keymap_filter.focused) << 3)
+            | (u64::from(self.keymap_filter.select_all) << 4);
+        h = h.rotate_left(17) ^ 0x9e37_79b9_7f4a_7c15_u64;
+        for byte in self.keymap_filter.query.as_bytes() {
+            h ^= u64::from(*byte);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        h
+    }
+}
+
 /// Extended 16-category Settings Center state attached to [`super::SettingsState`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SettingsV5State {

@@ -127,12 +127,25 @@ fn dismiss_transient_overlay(state: &mut WorkbenchState, overlay: TopmostOverlay
             if state.shell.settings.open_dropdown.take().is_some() {
                 return true;
             }
+            if state.shell.settings.keymap_filter.focused
+                && !state.shell.settings.keymap_filter.query.is_empty()
+            {
+                state.shell.settings.keymap_filter.clear_keeping_focus();
+                state.shell.w6.settings_body_scroll = 0;
+                return true;
+            }
             if !state.shell.settings.font_size_editing
                 && !state.shell.settings.search_query.is_empty()
             {
                 // First Esc clears the live search filter without discarding draft edits.
                 state.shell.settings.search_query.clear();
                 state.shell.settings.search_select_all = false;
+                return true;
+            }
+            if !state.shell.settings.keymap_filter.query.is_empty() {
+                state.shell.settings.keymap_filter.query.clear();
+                state.shell.settings.keymap_filter.select_all = false;
+                state.shell.w6.settings_body_scroll = 0;
                 return true;
             }
             crate::workbench_app::messages::settings_h3::settings_draft::cancel(state);
