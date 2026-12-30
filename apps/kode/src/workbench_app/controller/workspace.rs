@@ -238,24 +238,14 @@ impl KodeWorkbench {
 
     /// Starts a generation with the panel's current case, word-boundary, and regex options.
     pub(crate) fn search_with_options(&mut self, query: SearchQuery) -> Result<(), String> {
-        if query.pattern.trim().is_empty() {
-            self.search
-                .close_panel()
-                .map_err(|error| format!("workspace search could not close: {error}"))?;
+        if self.start_live_search(query)? {
             return Ok(());
         }
-        let extra = if self.multi_root_folders().len() >= 2 {
-            self.search_multi_root_sync(&query.pattern, query.case_sensitive, 1)
-        } else {
-            Vec::new()
-        };
-        self.sync_dirty_search_overlay();
-        self.search
-            .update_query(query)
-            .map(|_| ())
-            .map_err(|error| format!("workspace search could not start: {error}"))?;
-        self.search.append_extra_hits(extra);
-        Ok(())
+        let detail = self
+            .search
+            .regex_error()
+            .unwrap_or("invalid regular-expression pattern");
+        Err(format!("workspace search could not start: {detail}"))
     }
 
     /// Polls only ready search batches and returns the newly accepted result count.

@@ -391,8 +391,8 @@ pub(super) fn with_controller(
 
 fn run_search(state: &mut WorkbenchState) -> Result<(), String> {
     super::explorer_tabs_ops::reset_search_replace_state(state);
-    let query = crate::workbench_app::input::build_live_search_query(state);
-    with_controller(state, |controller| controller.search_with_options(query))
+    crate::workbench_app::input::restart_search(state);
+    Ok(())
 }
 
 /// Negotiates a normal close request and queues destruction only after explicit approval.

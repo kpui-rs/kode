@@ -17,9 +17,14 @@ pub(crate) fn build_live_search_query(
     super::dialog_events::search_modal::apply_modal_scope_filter(state, query)
 }
 /// Starts or clears the workspace search generation from the live shell fields.
+///
+/// Invalid regex syntax while typing is tracked inline on `SearchPanelController::regex_error`
+/// and intentionally does not emit a global error toast.
 pub(crate) fn restart_search(state: &mut super::WorkbenchState) {
     let query = build_live_search_query(state);
-    if let Ok(mut controller) = state.controller.try_borrow_mut() && let Err(error) = controller.search_with_options(query) {
+    if let Ok(mut controller) = state.controller.try_borrow_mut()
+        && let Err(error) = controller.start_live_search(query)
+    {
         state.shell.notice = Some(error);
     }
     super::dialog_events::search_modal::sync_validation_and_preview(state);

@@ -6,6 +6,7 @@ mod branch;
 mod cursor_nav;
 pub(crate) mod editor;
 pub(crate) mod esc_double_shift;
+#[cfg(test)]
 pub(crate) use self::filter::build_live_search_query;
 mod chrome_shortcuts;
 mod dialog_events;

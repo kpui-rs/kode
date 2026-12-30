@@ -318,3 +318,130 @@ fn toast_action_reducer_executes_command_and_dismisses_card() {
     assert!(state.shell.notice.is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn severity_icons_reserve_error_circle_exclusively_for_errors() {
+    use crate::icons::KodeIcon;
+    use super::history::severity_icon;
+
+    assert_eq!(severity_icon(ToastSeverity::Info), KodeIcon::Info);
+    assert_eq!(severity_icon(ToastSeverity::Success), KodeIcon::Check);
+    assert_eq!(severity_icon(ToastSeverity::Warning), KodeIcon::WarningTriangle);
+    assert_eq!(severity_icon(ToastSeverity::Error), KodeIcon::ErrorCircle);
+    assert_ne!(severity_icon(ToastSeverity::Info), KodeIcon::ErrorCircle);
+    assert_ne!(severity_icon(ToastSeverity::Success), KodeIcon::ErrorCircle);
+    assert_ne!(severity_icon(ToastSeverity::Warning), KodeIcon::ErrorCircle);
+}
+
+#[test]
+fn legacy_notice_classifier_never_marks_clean_replace_or_error_filenames_as_errors() {
+    use crate::workbench_app::services::notification_classify::classify_legacy_notice;
+
+    assert_eq!(
+        classify_legacy_notice("Replaced 1 file / 2 matches (reloaded 0, conflicts 0, skipped 0, failed 0)"),
+        ToastSeverity::Success
+    );
+    assert_eq!(
+        classify_legacy_notice("Replaced 1 file (2 matches)"),
+        ToastSeverity::Success
+    );
+    assert_eq!(
+        classify_legacy_notice("Duplicated to: error_handler.rs"),
+        ToastSeverity::Success
+    );
+    assert_eq!(
+        classify_legacy_notice("Copied: conflict_notes.md"),
+        ToastSeverity::Info
+    );
+    assert_eq!(
+        classify_legacy_notice("Moved to Trash: failed_case.rs"),
+        ToastSeverity::Info
+    );
+    assert_eq!(
+        classify_legacy_notice("No matches to replace"),
+        ToastSeverity::Info
+    );
+    assert_eq!(
+        classify_legacy_notice("Warning: skipped 1 file"),
+        ToastSeverity::Warning
+    );
+    assert_eq!(
+        classify_legacy_notice("Replaced 1 file / 2 matches (reloaded 0, conflicts 0, skipped 0, failed 1)"),
+        ToastSeverity::Error
+    );
+    assert_eq!(
+        classify_legacy_notice("Replaced 1 file / 2 matches (reloaded 0, conflicts 10, skipped 0, failed 0)"),
+        ToastSeverity::Error
+    );
+    assert_eq!(
+        classify_legacy_notice("Replace failed for a.rs: permission denied"),
+        ToastSeverity::Error
+    );
+    assert_eq!(
+        classify_legacy_notice("workspace search could not start: thread failed"),
+        ToastSeverity::Error
+    );
+}
+
+#[test]
+fn push_bridged_notice_deduplicates_against_legacy_bridge_and_preserves_severity() {
+    let mut store = NotificationStore::new();
+    let msg = "Replaced 1 file (2 matches)";
+    store.push_bridged_notice(ToastSeverity::Success, msg, "Search", 100);
+    store.bridge_legacy_notice(Some(msg), 120);
+    let (visible, _) = store.visible_toasts();
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].severity, ToastSeverity::Success);
+    assert_eq!(visible[0].source, "Search");
+}
+
+#[test]
+fn replace_summary_pluralizes_files_and_matches_in_english() {
+    use kode_core::i18n::{ArgValue, LocaleId};
+    use crate::workbench_app::i18n::tr_args_in;
+
+    let clean_1_1 = tr_args_in(
+        LocaleId::EnUs,
+        "search-summary-clean",
+        &[("files", ArgValue::Int(1)), ("hits", ArgValue::Int(1))],
+    );
+    let clean_1_2 = tr_args_in(
+        LocaleId::EnUs,
+        "search-summary-clean",
+        &[("files", ArgValue::Int(1)), ("hits", ArgValue::Int(2))],
+    );
+    let clean_2_3 = tr_args_in(
+        LocaleId::EnUs,
+        "search-summary-clean",
+        &[("files", ArgValue::Int(2)), ("hits", ArgValue::Int(3))],
+    );
+    let dialog_1_2 = tr_args_in(
+        LocaleId::EnUs,
+        "dialog-replace-all-summary",
+        &[
+            ("files", ArgValue::Int(1)),
+            ("hits", ArgValue::Int(2)),
+            ("reloaded", ArgValue::Int(0)),
+            ("conflicts", ArgValue::Int(0)),
+            ("skipped", ArgValue::Int(0)),
+            ("failed", ArgValue::Int(0)),
+        ],
+    );
+    let dialog_2_5 = tr_args_in(
+        LocaleId::EnUs,
+        "dialog-replace-all-summary",
+        &[
+            ("files", ArgValue::Int(2)),
+            ("hits", ArgValue::Int(5)),
+            ("reloaded", ArgValue::Int(1)),
+            ("conflicts", ArgValue::Int(1)),
+            ("skipped", ArgValue::Int(0)),
+            ("failed", ArgValue::Int(0)),
+        ],
+    );
+    assert_eq!(clean_1_1, "Replaced 1 file (1 match)");
+    assert_eq!(clean_1_2, "Replaced 1 file (2 matches)");
+    assert_eq!(clean_2_3, "Replaced 2 files (3 matches)");
+    assert!(dialog_1_2.starts_with("Replaced 1 file / 2 matches "), "{dialog_1_2}");
+    assert!(dialog_2_5.starts_with("Replaced 2 files / 5 matches "), "{dialog_2_5}");
+}

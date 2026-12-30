@@ -8,6 +8,7 @@ pub(crate) mod keymap_io;
 pub(crate) mod lsp_manager;
 #[cfg(test)]
 mod lsp_settings_ui;
+pub(crate) mod notification_classify;
 pub(crate) mod notifications;
 pub(crate) mod ops_bridge;
 pub(crate) mod output;

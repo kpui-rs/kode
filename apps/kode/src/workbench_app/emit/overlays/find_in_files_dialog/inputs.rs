@@ -139,7 +139,7 @@ pub(super) fn emit_query_bar(
     if let Some(err) = state.regex_error {
         writer.begin_container(node.child(60), context.styles.shell.dock.header);
         apply_fixed_h(writer, 22.0);
-        writer.text_styled(node.child(61), context.styles.text.error, err);
+        writer.text_styled(node.child(61), context.styles.text.warn, err);
         writer.end();
     }
     if let Some(hint) = crate::workbench_app::emit::project::search::scope::empty_active_scope_hint(
@@ -153,7 +153,8 @@ pub(super) fn emit_query_bar(
     }
 }
 
-/// Emits Include/Exclude glob filter inputs and the built-in Replace input when `replace_mode` is active.
+/// Emits the built-in Replace input directly below Find when `replace_mode` is active,
+/// followed by the Include/Exclude glob filter row.
 pub(super) fn emit_filter_and_replace_bars(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -164,6 +165,33 @@ pub(super) fn emit_filter_and_replace_bars(
     replace_action: Option<BoundAction>,
 ) {
     let modal = &state.view_state.modal;
+    if state.replace_mode {
+        writer.begin_container(node.child(80), context.styles.shell.dock.header);
+        apply_fixed_h(writer, 34.0);
+        let replace_label = crate::workbench_app::i18n::tr("search-label-replace");
+        let replace_hint = crate::workbench_app::i18n::tr("search-replace-regex-hint");
+        emit_labeled_field(
+            writer,
+            context,
+            node.child(81),
+            &replace_label,
+            &state.view_state.replace.replacement,
+            &modal.replace_input,
+            modal.focused_field == SearchModalField::Replace,
+            &replace_hint,
+            replace_action,
+        );
+        let pc_active = state.view_state.replace.preserve_case;
+        let pc_style = if pc_active { context.styles.search_panel.chip_active } else { context.styles.search_panel.chip_idle };
+        let pc_fg = if pc_active { context.styles.text.white } else { context.styles.text.muted };
+        writer.begin_container(node.child(85), pc_style);
+        writer.on_click(command_action(context, Command::SearchTogglePreserveCase));
+        writer.a11y(SemanticRole::Button, &crate::workbench_app::i18n::tr("search-preserve-case-a11y"));
+        writer.text_styled(node.child(85).child(1), pc_fg, "AB");
+        writer.end();
+        writer.end();
+    }
+
     if modal.show_filters
         || !state.view_state.filters.include_spec.is_empty()
         || !state.view_state.filters.exclude_spec.is_empty()
@@ -194,33 +222,6 @@ pub(super) fn emit_filter_and_replace_bars(
             "target/**, *.lock",
             exclude_action,
         );
-        writer.end();
-    }
-
-    if state.replace_mode {
-        writer.begin_container(node.child(80), context.styles.shell.dock.header);
-        apply_fixed_h(writer, 34.0);
-        let replace_label = crate::workbench_app::i18n::tr("search-label-replace");
-        let replace_hint = crate::workbench_app::i18n::tr("search-replace-regex-hint");
-        emit_labeled_field(
-            writer,
-            context,
-            node.child(81),
-            &replace_label,
-            &state.view_state.replace.replacement,
-            &modal.replace_input,
-            modal.focused_field == SearchModalField::Replace,
-            &replace_hint,
-            replace_action,
-        );
-        let pc_active = state.view_state.replace.preserve_case;
-        let pc_style = if pc_active { context.styles.search_panel.chip_active } else { context.styles.search_panel.chip_idle };
-        let pc_fg = if pc_active { context.styles.text.white } else { context.styles.text.muted };
-        writer.begin_container(node.child(85), pc_style);
-        writer.on_click(command_action(context, Command::SearchTogglePreserveCase));
-        writer.a11y(SemanticRole::Button, &crate::workbench_app::i18n::tr("search-preserve-case-a11y"));
-        writer.text_styled(node.child(85).child(1), pc_fg, "AB");
-        writer.end();
         writer.end();
     }
 }

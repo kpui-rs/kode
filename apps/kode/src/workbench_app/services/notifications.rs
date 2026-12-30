@@ -204,6 +204,33 @@ impl NotificationStore {
         );
     }
 
+    /// Publishes a notice with an explicit severity and marks it bridged so `reduce.rs` does not duplicate it.
+    pub(crate) fn push_bridged_notice(
+        &mut self,
+        severity: ToastSeverity,
+        text: &str,
+        source: &'static str,
+        now_ms: u64,
+    ) {
+        if text.is_empty() {
+            return;
+        }
+        self.last_bridged_notice = Some(text.to_owned());
+        let body = elide_notice_body(text, 96);
+        let _ = self.push(
+            NotificationRequest {
+                progress_key: None,
+                severity,
+                title: crate::workbench_app::i18n::tr("common-notice-title"),
+                body,
+                progress: None,
+                actions: Vec::new(),
+                source,
+            },
+            now_ms,
+        );
+    }
+
     /// Records which Toast is currently hovered and pauses/resumes its expiry clock.
     ///
     /// Returns `true` when the hovered identity changed so the caller can schedule a wake or
@@ -359,25 +386,7 @@ impl Default for NotificationStore {
     }
 }
 
-/// Classifies legacy single-string notices so failures stay sticky while routine updates expire.
-fn classify_legacy_notice(text: &str) -> ToastSeverity {
-    let lower = text.to_ascii_lowercase();
-    if lower.contains("failed")
-        || lower.contains("error")
-        || lower.contains("aborted")
-        || lower.contains("cannot")
-        || lower.contains("unable")
-        || lower.contains("conflict")
-    {
-        ToastSeverity::Error
-    } else if lower.contains("warning") || lower.contains("warn") {
-        ToastSeverity::Warning
-    } else if lower.contains("success") || lower.contains("saved") || lower.contains("committed") {
-        ToastSeverity::Success
-    } else {
-        ToastSeverity::Info
-    }
-}
+use super::notification_classify::classify_legacy_notice;
 
 /// Elides long legacy notice strings cleanly on a UTF-8 char boundary so toasts never clip.
 fn elide_notice_body(text: &str, max_chars: usize) -> String {
