@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 
+use kode_git::diff_engine::MovedLineMask;
 use kode_git::{ConnectorKind, DiffLine, DiffRow};
 use kpui::prelude::{NodeKey, SlotWriter, StyleId, TextHighlight};
 
@@ -35,6 +36,7 @@ pub(super) struct PaneEmit<'a> {
     pub(super) show_checkbox_col: bool,
     pub(super) select_line: Option<kode_git::StageLine>,
     pub(super) selected: bool,
+    pub(super) is_moved: bool,
 }
 
 /// Derives a collision-free child key for wrapped continuation rows inside one logical diff row.
@@ -131,6 +133,9 @@ fn emit_sbs_code_pane(
     let styles = &context.styles.shell.git_diff;
     let clipped_hl = clip_highlights_to_slice(&item.slice, item.highlights);
     writer.container(node, item.bg_style, |writer| {
+        if item.is_moved {
+            emit_moved_accent_strip(writer, context, node.child(3));
+        }
         writer.container(node.child(2), styles.diff_pane, |writer| {
             highlight::emit_highlighted_code_with_highlights(
                 writer,
@@ -145,6 +150,18 @@ fn emit_sbs_code_pane(
     });
 }
 
+/// Emits a non-shifting `3px` soft violet accent bar + subtle tint marking a relocated row.
+pub(super) fn emit_moved_accent_strip(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+) {
+    let row_h = GitLogController::DIFF_ROW_HEIGHT_PX as f32;
+    let cmds = super::overview_marks::moved_marker_commands(row_h, context.shell.theme.colors());
+    writer.canvas(node, context.styles.shell.git_diff.diff_gutter, cmds);
+    kpui::kit::LocalOffset::apply_box(writer, 0.0, 0.0, 9.0, row_h);
+}
+
 pub(super) fn emit_pane(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -155,6 +172,9 @@ pub(super) fn emit_pane(
     let styles = &context.styles.shell.git_diff;
     let clipped_hl = clip_highlights_to_slice(&item.slice, item.highlights);
     writer.container(node, item.bg_style, |writer| {
+        if item.is_moved {
+            emit_moved_accent_strip(writer, context, node.child(4));
+        }
         if item.show_checkbox_col {
             let toggle_action = if item.show_number {
                 item.select_line.map(|line| {
@@ -288,12 +308,20 @@ pub(super) fn split_row_panes<'a>(
 }
 
 /// Returns the connector kind for a single content diff row when whitespace is active.
+#[allow(
+    clippy::fn_params_excessive_bools,
+    reason = "Internal row classification helper taking two independent row flags"
+)]
 pub(super) const fn row_connector_kind(
     row: &DiffRow,
     whitespace_ignored: bool,
+    is_moved: bool,
 ) -> Option<ConnectorKind> {
     if whitespace_ignored {
         return None;
+    }
+    if is_moved && !matches!(row, DiffRow::Equal(_) | DiffRow::Gap) {
+        return Some(ConnectorKind::Moved);
     }
     match row {
         DiffRow::Added(_) => Some(ConnectorKind::Added),
@@ -306,12 +334,13 @@ pub(super) const fn row_connector_kind(
 /// Computes `(kind, row_in_hunk, hunk_len)` for `row_idx` inside its contiguous changed band.
 pub(super) fn row_hunk_band(
     rows: &[kode_git::DiffViewRow],
+    moved: &MovedLineMask,
     row_idx: usize,
 ) -> Option<(ConnectorKind, usize, usize)> {
     let kind_at = |idx: usize| -> Option<ConnectorKind> {
         match rows.get(idx)? {
             kode_git::DiffViewRow::Content { row, whitespace_ignored, .. } => {
-                row_connector_kind(row, *whitespace_ignored)
+                row_connector_kind(row, *whitespace_ignored, moved.is_row_moved(idx))
             }
             kode_git::DiffViewRow::UnchangedFold { .. } => None,
         }
@@ -359,6 +388,6 @@ pub(super) const fn connector_kind_style(styles: &GitDiffStyles, kind: Connector
     match kind {
         ConnectorKind::Added => styles.diff_connector_add,
         ConnectorKind::Removed => styles.diff_connector_del,
-        ConnectorKind::Modified => styles.diff_connector_mod,
+        ConnectorKind::Modified | ConnectorKind::Moved => styles.diff_connector_mod,
     }
 }

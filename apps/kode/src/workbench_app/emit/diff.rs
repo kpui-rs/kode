@@ -14,12 +14,15 @@ pub(crate) mod merge_3pane;
 mod options_popover;
 #[cfg(test)]
 mod options_popover_tests;
+mod overview_marks;
 mod panes;
 pub(crate) mod ribbons;
 mod rows;
 mod toolbar;
 pub(crate) mod unified;
 mod viewport;
+#[cfg(test)]
+mod w23_tests;
 #[cfg(test)]
 mod wp_e3_tests;
 

@@ -11,6 +11,7 @@ use super::gutter_widgets::{
     HUNK_ARROW_BTN_H_PX, HUNK_ARROW_BTN_W_PX, emit_hunk_arrow_btn, emit_positioned_checkbox,
     fixed_box,
 };
+use super::overview_marks::{moved_accent_color, moved_fill_color};
 use super::ribbons::HunkGutterActions;
 use crate::workbench_app::chrome::tokens::{
     DIFF_CENTER_BEZIER_WIDTH_PX, DIFF_CENTER_COLUMN_WIDTH_PX, DIFF_CHECKBOX_SLOT_WIDTH_PX,
@@ -57,10 +58,14 @@ pub(super) struct LineCheckboxSpec<'a> {
     pub(super) a11y_label: &'a str,
 }
 
-/// Builds translucent band fill and edge-border commands matching `git_diff.rs` pane tints.
+/// Number of cubic Bezier subdivisions per center-gutter ribbon slice.
+const BEZIER_STEPS: usize = 12;
+
+/// Builds translucent band fill, smooth cubic Bezier ribbon polygon, and subtle edge strokes.
 ///
-/// Reuses the exact `34/255` (add/del) and `28/255` (mod) tint alphas so the center dual-gutter
-/// band connects seamlessly into the adjacent code panes with zero vertical seam across all themes.
+/// Connects left/right changed hunks across the `108px` center dual-line-number gutter using
+/// smooth cubic Bezier curves while preserving crisp horizontal anchor lines so `>>`/`<<`
+/// chevrons and the `[ ]` stage checkbox layer cleanly on top with zero visual seams.
 #[must_use]
 pub(super) fn build_center_band_commands(
     band: Option<(ConnectorKind, usize, usize)>,
@@ -75,25 +80,27 @@ pub(super) fn build_center_band_commands(
             color: kpui::kit::with_alpha(colors.divider, 0.72),
         }];
     };
-    let (base, fill_alpha, x0, x1) = match kind {
-        ConnectorKind::Added => (colors.git_a, 34.0 / 255.0, ARROW_SLOT_X_PX, DIFF_CENTER_COLUMN_WIDTH_PX),
-        ConnectorKind::Removed => (colors.git_d, 34.0 / 255.0, 0.0, RIGHT_LN_X_PX),
-        ConnectorKind::Modified => (colors.git_m, 28.0 / 255.0, 0.0, DIFF_CENTER_COLUMN_WIDTH_PX),
+    let (base, stroke_base, fill_alpha) = match kind {
+        ConnectorKind::Added => (colors.git_a, colors.git_a, 34.0 / 255.0),
+        ConnectorKind::Removed => (colors.git_d, colors.git_d, 34.0 / 255.0),
+        ConnectorKind::Modified => (colors.git_m, colors.git_m, 28.0 / 255.0),
+        ConnectorKind::Moved => (
+            moved_fill_color(colors),
+            moved_accent_color(colors),
+            0.78,
+        ),
     };
     let fill = kpui::kit::with_alpha(base, fill_alpha);
-    let border = kpui::kit::with_alpha(base, 0.56);
+    let border = kpui::kit::with_alpha(stroke_base, 0.62);
     let is_top = row_in_hunk == 0;
     let is_bot = row_in_hunk + 1 >= hunk_len.max(1);
-    let mut cmds = Vec::with_capacity(4);
-    cmds.push(VectorCommand::FillPolygon {
-        points: vec![
-            Point::new(Px(x0), Px(0.0)),
-            Point::new(Px(x1), Px(0.0)),
-            Point::new(Px(x1), Px(row_height_px)),
-            Point::new(Px(x0), Px(row_height_px)),
-        ],
-        color: fill,
-    });
+
+    let mut cmds = build_center_bezier_slice(kind, row_in_hunk, hunk_len, row_height_px, fill, border);
+    let (x0, x1) = match kind {
+        ConnectorKind::Added => (ARROW_SLOT_X_PX, DIFF_CENTER_COLUMN_WIDTH_PX),
+        ConnectorKind::Removed => (0.0, RIGHT_LN_X_PX),
+        ConnectorKind::Modified | ConnectorKind::Moved => (0.0, DIFF_CENTER_COLUMN_WIDTH_PX),
+    };
     if is_top {
         cmds.push(VectorCommand::Line {
             from: Point::new(Px(x0), Px(0.5)),
@@ -124,6 +131,107 @@ pub(super) fn build_center_band_commands(
         cmds.push(VectorCommand::Line {
             from: Point::new(Px(x1), Px(mid_y)),
             to: Point::new(Px(DIFF_CENTER_COLUMN_WIDTH_PX), Px(mid_y)),
+            stroke_width: Px(1.0),
+            color: border,
+        });
+    }
+    cmds
+}
+
+/// Evaluates the full-hunk cubic Bezier polygon endpoints across the `108px` center gutter.
+#[must_use]
+pub(super) fn center_bezier_ribbon_span(
+    kind: ConnectorKind,
+    hunk_len: usize,
+    row_height_px: f32,
+) -> (f32, f32, f32, f32) {
+    let total_h = hunk_len.max(1) as f32 * row_height_px;
+    let mid = total_h * 0.5;
+    let pinch_half = 1.5_f32.min(total_h * 0.25);
+    match kind {
+        ConnectorKind::Added => (mid - pinch_half, mid + pinch_half, 0.0, total_h),
+        ConnectorKind::Removed => (0.0, total_h, mid - pinch_half, mid + pinch_half),
+        ConnectorKind::Modified | ConnectorKind::Moved => (0.0, total_h, 0.0, total_h),
+    }
+}
+
+fn eval_cubic(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t: f32) -> (f32, f32) {
+    let u = 1.0 - t;
+    let b0 = u * u * u;
+    let b1 = 3.0 * u * u * t;
+    let b2 = 3.0 * u * t * t;
+    let b3 = t * t * t;
+    (
+        b0 * p0.0 + b1 * p1.0 + b2 * p2.0 + b3 * p3.0,
+        b0 * p0.1 + b1 * p1.1 + b2 * p2.1 + b3 * p3.1,
+    )
+}
+
+fn build_center_bezier_slice(
+    kind: ConnectorKind,
+    row_in_hunk: usize,
+    hunk_len: usize,
+    row_height_px: f32,
+    fill: Color,
+    border: Color,
+) -> Vec<VectorCommand> {
+    let (lt, lb, rt, rb) = center_bezier_ribbon_span(kind, hunk_len, row_height_px);
+    let y0 = row_in_hunk as f32 * row_height_px;
+    let y1 = y0 + row_height_px;
+    let x_left = 0.0_f32;
+    let x_right = DIFF_CENTER_COLUMN_WIDTH_PX;
+    let mid_x = x_right * 0.5;
+    let mut top_pts = Vec::with_capacity(BEZIER_STEPS + 1);
+    let mut bot_pts = Vec::with_capacity(BEZIER_STEPS + 1);
+    let mut top_stroke = Vec::with_capacity(BEZIER_STEPS + 1);
+    let mut bot_stroke = Vec::with_capacity(BEZIER_STEPS + 1);
+    for step in 0..=BEZIER_STEPS {
+        let t = step as f32 / BEZIER_STEPS as f32;
+        let (tx, ty) = eval_cubic((x_left, lt), (mid_x, lt), (mid_x, rt), (x_right, rt), t);
+        let (bx, by) = eval_cubic((x_left, lb), (mid_x, lb), (mid_x, rb), (x_right, rb), t);
+        if by < y0 || ty > y1 {
+            continue;
+        }
+        top_pts.push(Point::new(Px(tx), Px(ty.clamp(y0, y1) - y0)));
+        bot_pts.push(Point::new(Px(bx), Px(by.clamp(y0, y1) - y0)));
+        if ty >= y0 - 0.5 && ty <= y1 + 0.5 {
+            top_stroke.push(Point::new(Px(tx), Px((ty - y0).clamp(0.0, row_height_px))));
+        }
+        if by >= y0 - 0.5 && by <= y1 + 0.5 {
+            bot_stroke.push(Point::new(Px(bx), Px((by - y0).clamp(0.0, row_height_px))));
+        }
+    }
+    let mut cmds = Vec::with_capacity(6);
+    if top_pts.len() >= 2 && bot_pts.len() >= 2 {
+        let mut poly = top_pts;
+        poly.extend(bot_pts.into_iter().rev());
+        cmds.push(VectorCommand::FillPolygon { points: poly, color: fill });
+    } else {
+        let (fx0, fx1) = match kind {
+            ConnectorKind::Added => (ARROW_SLOT_X_PX, x_right),
+            ConnectorKind::Removed => (0.0, RIGHT_LN_X_PX),
+            ConnectorKind::Modified | ConnectorKind::Moved => (0.0, x_right),
+        };
+        cmds.push(VectorCommand::FillPolygon {
+            points: vec![
+                Point::new(Px(fx0), Px(0.0)),
+                Point::new(Px(fx1), Px(0.0)),
+                Point::new(Px(fx1), Px(row_height_px)),
+                Point::new(Px(fx0), Px(row_height_px)),
+            ],
+            color: fill,
+        });
+    }
+    if top_stroke.len() >= 2 {
+        cmds.push(VectorCommand::StrokePolyline {
+            points: top_stroke,
+            stroke_width: Px(1.0),
+            color: border,
+        });
+    }
+    if bot_stroke.len() >= 2 {
+        cmds.push(VectorCommand::StrokePolyline {
+            points: bot_stroke,
             stroke_width: Px(1.0),
             color: border,
         });

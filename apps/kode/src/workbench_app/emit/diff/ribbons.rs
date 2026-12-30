@@ -19,6 +19,7 @@ use crate::workbench_app::i18n::{tr, tr_args};
 #[cfg_attr(not(test), allow(dead_code, reason = "Retained for WP-E3 Bezier ribbon geometry tests"))]
 pub(crate) const CONNECTOR_WIDTH_PX: f32 = 24.0;
 /// Maximum ruler tick slots emitted per overview lane after merging and bucketing.
+#[cfg(test)]
 pub(crate) const MAX_RULER_TICKS_PER_LANE: usize = 64;
 /// Number of horizontal curve subdivisions per Bezier ribbon slice.
 #[cfg_attr(not(test), allow(dead_code, reason = "Retained for WP-E3 Bezier ribbon geometry tests"))]
@@ -123,6 +124,7 @@ impl HunkRevertAnim {
 }
 
 /// Lane classification for Diff dual-lane overview ruler marks inside `0..12px`.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DiffRulerKind {
     Deleted,
@@ -133,6 +135,7 @@ pub(crate) enum DiffRulerKind {
 }
 
 /// Positioned overview ruler rectangle strictly contained inside `0..12.0px`.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct DiffRulerRect {
     pub(crate) x_px: f32,
@@ -150,6 +153,8 @@ pub(crate) struct HunkGutterActions {
 }
 
 /// Collects dual-lane overview ruler marks from aligned `DiffViewRow` entries.
+#[cfg(test)]
+#[allow(dead_code, reason = "Legacy dual-lane ruler helper retained for WP-E3 tests")]
 #[must_use]
 pub(crate) fn collect_diff_ruler_marks(rows: &[kode_git::DiffViewRow]) -> Vec<(usize, DiffRulerKind)> {
     rows.iter()
@@ -170,6 +175,7 @@ pub(crate) fn collect_diff_ruler_marks(rows: &[kode_git::DiffViewRow]) -> Vec<(u
 }
 
 /// Projects Diff markers strictly into `x=1..5` (del/conflict) and `x=6..10` (add/mod).
+#[cfg(test)]
 #[must_use]
 pub(crate) fn layout_diff_ruler_marks(
     marks: &[(usize, DiffRulerKind)],
@@ -198,6 +204,7 @@ pub(crate) fn layout_diff_ruler_marks(
 }
 
 /// Merges overlapping ruler marks and uniformly buckets each lane so tail changes never vanish.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn bucket_ruler_rects(rects: &[DiffRulerRect], max_per_lane: usize) -> Vec<DiffRulerRect> {
     let cap = max_per_lane.max(1);
@@ -214,6 +221,7 @@ pub(crate) fn bucket_ruler_rects(rects: &[DiffRulerRect], max_per_lane: usize) -
     out
 }
 
+#[cfg(test)]
 fn merge_and_bucket_lane(mut lane: Vec<DiffRulerRect>, max_ticks: usize) -> Vec<DiffRulerRect> {
     if lane.is_empty() {
         return lane;
@@ -263,6 +271,8 @@ fn merge_and_bucket_lane(mut lane: Vec<DiffRulerRect>, max_ticks: usize) -> Vec<
 }
 
 /// Emits dual-lane overview ruler tick nodes positioned strictly inside `0..12px` track bounds.
+#[cfg(test)]
+#[allow(dead_code, reason = "Legacy dual-lane ruler emitter replaced by overview_marks ruler")]
 pub(crate) fn emit_ruler_ticks(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -329,7 +339,7 @@ pub(crate) fn hunk_bezier_ribbon(kind: ConnectorKind, hunk_len: usize, row_heigh
         ConnectorKind::Removed => {
             BezierRibbon::new(0.0, CONNECTOR_WIDTH_PX, 0.0, total_h, mid - pinch_half, mid + pinch_half)
         }
-        ConnectorKind::Modified => {
+        ConnectorKind::Modified | ConnectorKind::Moved => {
             BezierRibbon::new(0.0, CONNECTOR_WIDTH_PX, 0.0, total_h, 0.0, total_h)
         }
     }
@@ -433,6 +443,7 @@ pub(crate) fn emit_sbs_center_gutter(
                 ConnectorKind::Added => colors.git_a,
                 ConnectorKind::Removed => colors.git_d,
                 ConnectorKind::Modified => colors.git_m,
+                ConnectorKind::Moved => super::overview_marks::moved_accent_color(colors),
             };
             build_hunk_ribbon_commands(kind, row_in_hunk, hunk_len, row_height_px, base)
         }

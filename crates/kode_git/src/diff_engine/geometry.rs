@@ -76,6 +76,8 @@ pub enum ConnectorKind {
     Added,
     Removed,
     Modified,
+    /// Relocated code block paired across removed and added hunks.
+    Moved,
 }
 
 /// Visible-clipped vertical connector band linking corresponding left and right changed spans.
@@ -155,15 +157,18 @@ pub fn compute_visible_connectors(
     {
         return Err(DiffEngineError::InvalidViewport);
     }
+    let moved = super::moved::detect_moved_blocks(visible_rows);
     let mut bands = Vec::new();
     let mut index = 0_usize;
     while index < visible_rows.len() {
-        let Some(kind) = row_connector_kind(&visible_rows[index]) else {
+        let Some(kind) = row_connector_kind(&visible_rows[index], moved.is_row_moved(index)) else {
             index += 1;
             continue;
         };
         let start = index;
-        while index < visible_rows.len() && row_connector_kind(&visible_rows[index]) == Some(kind) {
+        while index < visible_rows.len()
+            && row_connector_kind(&visible_rows[index], moved.is_row_moved(index)) == Some(kind)
+        {
             index += 1;
         }
         let raw_top = start as f64 * row_height;
@@ -184,7 +189,7 @@ pub fn compute_visible_connectors(
     Ok(bands)
 }
 
-fn row_connector_kind(row: &DiffViewRow) -> Option<ConnectorKind> {
+fn row_connector_kind(row: &DiffViewRow, is_moved: bool) -> Option<ConnectorKind> {
     let DiffViewRow::Content {
         row: content,
         whitespace_ignored: false,
@@ -193,6 +198,9 @@ fn row_connector_kind(row: &DiffViewRow) -> Option<ConnectorKind> {
     else {
         return None;
     };
+    if is_moved {
+        return Some(ConnectorKind::Moved);
+    }
     match content {
         DiffRow::Added(_) => Some(ConnectorKind::Added),
         DiffRow::Removed(_) => Some(ConnectorKind::Removed),
