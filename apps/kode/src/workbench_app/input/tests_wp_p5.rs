@@ -273,8 +273,8 @@ fn assert_find_modal_geometry(recorded: &[Vec<QuadInstance>]) {
         .collect();
     buttons.sort_by(|a, b| a[0].total_cmp(&b[0]));
     assert!(
-        buttons.len() >= 2,
-        "expected >=2 footer pill buttons (open + close), got {buttons:?}"
+        !buttons.is_empty(),
+        "expected >=1 footer pill button (Open in Find Window), got {buttons:?}"
     );
     for pair in buttons.windows(2) {
         assert!(
