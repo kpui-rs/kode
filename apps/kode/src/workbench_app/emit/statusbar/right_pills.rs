@@ -58,21 +58,7 @@ pub(super) fn emit_right_pill(
             super::lsp_badge::emit_lsp_badge(writer, context, node, snapshot.lsp_state);
         }
         StatusItemId::CodeFontSize => {
-            let label = format!("{}px", snapshot.code_font_size_px);
-            // E0-022: clicking the font-size pill opens the full picker instead of silently
-            // stepping the size (which previously jumped 13px -> 14px on a single click).
-            emit_clickable_pill(
-                writer,
-                node,
-                styles.font_size_pill,
-                styles.text_tnum,
-                &label,
-                &tr_args(
-                    "statusbar-a11y-font-size",
-                    &[("label", ArgValue::Str(&label))],
-                ),
-                sb.bind(StatusbarMsg::TogglePicker(StatusbarPickerKind::CodeFontSize).encode()),
-            );
+            // Editor font size is configured in Settings -> Editor and omitted from the status bar.
         }
         StatusItemId::Language => emit_language_pill(writer, context, node, snapshot.language, sb),
         StatusItemId::Encoding => emit_picker_pill(

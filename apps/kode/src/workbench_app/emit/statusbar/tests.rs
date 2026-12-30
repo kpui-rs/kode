@@ -300,21 +300,47 @@ fn statusbar_right_pills_sit_inside_700_to_1280_at_1280x820() {
     let root = NodeKey::from_str("kode/statusbar");
     assert_statusbar_rect(&session, slots, &snapshot, root.child(4), "right_group");
     assert_statusbar_rect(&session, slots, &snapshot, root.child(2), "diagnostics");
-    for item in [
-        StatusItemId::CodeFontSize,
-        StatusItemId::Language,
-        StatusItemId::Encoding,
-        StatusItemId::Eol,
-        StatusItemId::Indent,
+    assert_right_pill_order(&session, slots, &snapshot, root);
+}
+
+/// Verifies `CodeFontSize` is omitted and right-side pills sit left-to-right in clean order.
+fn assert_right_pill_order(
+    session: &crate::fixture::WorkbenchSession<kpui::prelude::HeadlessHost>,
+    slots: &[kpui::prelude::Slot],
+    snapshot: &kpui::runtime::DerivedFrameSnapshot,
+    root: kpui::prelude::NodeKey,
+) {
+    assert!(
+        !slots
+            .iter()
+            .any(|s| s.key == root.child(10 + StatusItemId::CodeFontSize as u64)),
+        "CodeFontSize pill must not be emitted on the status bar"
+    );
+    let ordered = [
         StatusItemId::CursorPos,
-    ] {
-        assert_statusbar_rect(
-            &session,
+        StatusItemId::Eol,
+        StatusItemId::Encoding,
+        StatusItemId::Indent,
+        StatusItemId::Language,
+    ];
+    let mut prev_right: Option<i32> = None;
+    for item in ordered {
+        let rect = assert_statusbar_rect(
+            session,
             slots,
-            &snapshot,
+            snapshot,
             root.child(10 + item as u64),
             item.label(),
         );
+        if let Some(prev_r) = prev_right {
+            assert!(
+                rect.origin.x.0 >= prev_r,
+                "{} (x={}) must sit cleanly after previous pill (right={prev_r})",
+                item.label(),
+                rect.origin.x.0
+            );
+        }
+        prev_right = Some(rect.origin.x.0 + rect.size.width.0);
     }
 }
 
@@ -325,7 +351,7 @@ fn assert_statusbar_rect(
     snapshot: &kpui::runtime::DerivedFrameSnapshot,
     target: kpui::prelude::NodeKey,
     label: &str,
-) {
+) -> kpui::types::Rect<kpui::types::DevicePx> {
     let slot_idx = slots
         .iter()
         .position(|s| s.key == target)
@@ -365,6 +391,7 @@ fn assert_statusbar_rect(
             && rect.size.height.0 > 0,
         "{label} out of [700..1280, 794..820]: {rect:?}"
     );
+    rect
 }
 
 #[test]

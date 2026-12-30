@@ -16,6 +16,19 @@ fn cursor_pill_width_is_compact_and_right_anchored_across_digits() {
         .collect::<Vec<_>>();
 
     for layout in &layouts {
+        let order: Vec<StatusItemId> = layout.right_pills.iter().map(|p| p.item).collect();
+        assert_eq!(
+            order,
+            vec![
+                StatusItemId::CursorPos,
+                StatusItemId::Eol,
+                StatusItemId::Encoding,
+                StatusItemId::Indent,
+                StatusItemId::Language,
+                StatusItemId::LspStatus,
+            ],
+            "right-side pills must follow clean reference order without CodeFontSize"
+        );
         let cursor = layout
             .right_pills
             .iter()
@@ -26,9 +39,13 @@ fn cursor_pill_width_is_compact_and_right_anchored_across_digits() {
             "cursor pill width must stay compact, got {}",
             cursor.width
         );
+        let rightmost = layout
+            .right_pills
+            .last()
+            .unwrap_or_else(|| panic!("missing rightmost pill"));
         assert!(
-            (cursor.origin_x + cursor.width - 1272.0).abs() < f32::EPSILON,
-            "cursor pill must remain anchored at the right statusbar inset"
+            (rightmost.origin_x + rightmost.width - 1272.0).abs() < f32::EPSILON,
+            "rightmost pill must remain anchored at the right statusbar inset"
         );
     }
     let wide_cursor = layouts[3]
@@ -49,7 +66,7 @@ fn cursor_pill_width_is_compact_and_right_anchored_across_digits() {
 fn compact_pill_width_estimates_follow_rendered_content() {
     let snapshot = sample_snapshot(12, 4, 16);
     assert!(reserved_pill_width(StatusItemId::Diagnostics, &snapshot) < 68.0);
-    assert!(reserved_pill_width(StatusItemId::CodeFontSize, &snapshot) < 44.0);
+    assert_eq!(reserved_pill_width(StatusItemId::CodeFontSize, &snapshot), 0.0);
     assert!(reserved_pill_width(StatusItemId::Indent, &snapshot) < 74.0);
     assert!(reserved_pill_width(StatusItemId::Encoding, &snapshot) < 56.0);
     assert!(reserved_pill_width(StatusItemId::Eol, &snapshot) < 38.0);
@@ -130,9 +147,9 @@ fn min_window_420px_statusbar_clusters_never_overlap() {
     );
 }
 
-/// Confirms the narrow-window hide order and keeps the three longest status values visible.
+/// Confirms the narrow-window hide order drops Indent, Encoding, then EOL without `CodeFontSize`.
 #[test]
-fn narrow_window_drops_font_indent_encoding_then_eol() {
+fn narrow_window_drops_indent_encoding_then_eol_without_font_pill() {
     let visibility = StatusbarVisibility::all_visible();
     let snapshot = sample_snapshot(12, 4, 16);
     let at_520 = compute_statusbar_layout(520.0, visibility, &snapshot);
@@ -140,26 +157,24 @@ fn narrow_window_drops_font_indent_encoding_then_eol() {
     let at_380 = compute_statusbar_layout(380.0, visibility, &snapshot);
     let at_350 = compute_statusbar_layout(350.0, visibility, &snapshot);
 
-    assert_eq!(
-        at_520.dropped_items.as_slice(),
-        &[StatusItemId::CodeFontSize]
-    );
-    assert_eq!(
-        at_480.dropped_items.as_slice(),
-        &[StatusItemId::CodeFontSize, StatusItemId::Indent]
-    );
+    for layout in [&at_520, &at_480, &at_380, &at_350] {
+        assert!(
+            !layout
+                .right_pills
+                .iter()
+                .any(|p| p.item == StatusItemId::CodeFontSize)
+                && !layout.dropped_items.contains(&StatusItemId::CodeFontSize)
+        );
+    }
+    assert_eq!(at_520.dropped_items.as_slice(), &[]);
+    assert_eq!(at_480.dropped_items.as_slice(), &[StatusItemId::Indent]);
     assert_eq!(
         at_380.dropped_items.as_slice(),
-        &[
-            StatusItemId::CodeFontSize,
-            StatusItemId::Indent,
-            StatusItemId::Encoding,
-        ]
+        &[StatusItemId::Indent, StatusItemId::Encoding]
     );
     assert_eq!(
         at_350.dropped_items.as_slice(),
         &[
-            StatusItemId::CodeFontSize,
             StatusItemId::Indent,
             StatusItemId::Encoding,
             StatusItemId::Eol,

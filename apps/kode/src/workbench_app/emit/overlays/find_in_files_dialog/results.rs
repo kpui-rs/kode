@@ -8,7 +8,7 @@
 //! and a full-width solid accent selection bar on the active row.
 
 use kode_core::search::SearchHit;
-use kpui::prelude::{NodeKey, SlotWriter, TextHighlight, TextHighlightKind};
+use kpui::prelude::{NodeKey, SlotWriter, TextHighlight, TextHighlightKind, TextPaintSpan};
 
 use crate::search_panel::replace::preview::{
     ReplacePreviewOptions, build_modal_row_replace_preview,
@@ -226,13 +226,43 @@ fn emit_hit_row(
         display_snippet.push_str("  → ");
         display_snippet.push_str(&preview.new_text);
     }
-    // Keep child(2) as the clipped, ellipsized, nowrap growing snippet node.
-    let snippet_style = context.styles.search_panel.find_result_snippet;
+    emit_snippet_text(writer, context, row_node.child(2), &display_snippet, match_span, selected);
+    let short_path = shorten_relative_path(&hit.path, MAX_RIGHT_PATH_CHARS);
+    let loc_label = format!("{short_path}  {}", hit.line);
     writer.text_styled(
-        row_node.child(2),
-        if selected { context.styles.text.white } else { snippet_style },
-        &display_snippet,
+        row_node.child(1),
+        if selected {
+            context.styles.text.white
+        } else {
+            context.styles.text.dim
+        },
+        &loc_label,
     );
+    writer.end();
+}
+
+/// Emits the growing, clipped snippet node with an optional white override and match highlight.
+fn emit_snippet_text(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    display_snippet: &str,
+    match_span: Option<(usize, usize)>,
+    selected: bool,
+) {
+    // Keep child(2) on `find_result_snippet` for both selected and unselected rows so the
+    // snippet always grows, clips, and ellipsizes identically, pinning `path  line` right.
+    let snippet_style = context.styles.search_panel.find_result_snippet;
+    if selected && !display_snippet.is_empty() {
+        if let Ok(end) = u32::try_from(display_snippet.len()) {
+            let white_span = [TextPaintSpan::new(0, end, context.styles.text.white)];
+            writer.text_spans(node, display_snippet, &white_span, snippet_style);
+        } else {
+            writer.text_styled(node, snippet_style, display_snippet);
+        }
+    } else {
+        writer.text_styled(node, snippet_style, display_snippet);
+    }
     if let Some((ms, me)) = match_span
         && me <= display_snippet.len()
         && display_snippet.is_char_boundary(ms)
@@ -251,18 +281,6 @@ fn emit_hit_row(
     {
         writer.text_highlights(&[hl]);
     }
-    let short_path = shorten_relative_path(&hit.path, MAX_RIGHT_PATH_CHARS);
-    let loc_label = format!("{short_path}  {}", hit.line);
-    writer.text_styled(
-        row_node.child(1),
-        if selected {
-            context.styles.text.white
-        } else {
-            context.styles.text.dim
-        },
-        &loc_label,
-    );
-    writer.end();
 }
 
 /// Emits a non-clipping vertical padding spacer inside the match-list column.
