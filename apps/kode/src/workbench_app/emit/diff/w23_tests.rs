@@ -16,9 +16,9 @@ use super::overview_marks::{
     MIN_OVERVIEW_TICK_H_PX, MOVED_FILL_DARK, MOVED_FILL_LIGHT, OVERVIEW_RULER_WIDTH_PX,
     OverviewMarkKind, build_overview_ruler_commands, collect_overview_ticks,
     compute_viewport_thumb, layout_overview_ticks, moved_accent_color, moved_fill_color,
-    overview_mark_color, project_layout_folds, resolve_tick_jump_command,
+    overview_mark_color, project_layout_folds, resolve_tick_jump_msg,
 };
-use crate::workbench_app::messages::G3Command;
+use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::theme::UiTheme;
 
 #[test]
@@ -146,13 +146,40 @@ fn bottom() {}
         _ => true,
     }));
 
-    assert_eq!(resolve_tick_jump_command(1, 10), G3Command::DiffPrevHunk);
-    assert_eq!(resolve_tick_jump_command(15, 10), G3Command::DiffNextHunk);
-    assert_eq!(resolve_tick_jump_command(10, 10), G3Command::DiffNextHunk);
+    assert_eq!(resolve_tick_jump_msg(0), WorkbenchMsg::DiffJumpToHunk(0));
+    assert_eq!(resolve_tick_jump_msg(2), WorkbenchMsg::DiffJumpToHunk(2));
+    assert_eq!(resolve_tick_jump_msg(7), WorkbenchMsg::DiffJumpToHunk(7));
 
     // Ensure Unified mode projects larger total visual length when Modified rows exist.
     let (_, uni_total) = collect_overview_ticks(&rows, &moved, DiffViewLayout::Unified, false);
     assert!(uni_total >= total_visual);
+}
+
+#[test]
+fn overview_ticks_map_ordinals_identically_to_visible_hunks() {
+    let old: String = (1..=45).map(|i| format!("let line_{i} = {i};\n")).collect();
+    let new = old
+        .replace("let line_2 = 2;\n", "let line_2 = 200;\n")
+        .replace("let line_22 = 22;\n", "let line_22 = 220;\n")
+        .replace("let line_43 = 43;\n", "let line_43 = 430;\n");
+    let doc = DiffDocument::compute(
+        12,
+        "ordinals.rs",
+        DiffCompareMode::IndexVsWorktree,
+        &old,
+        &new,
+        RepositoryRevision::new(1),
+        DocumentRevision::new(1),
+    )
+    .unwrap_or_else(|e| panic!("diff failed: {e}"));
+    let rows = doc.visible_rows();
+    let moved = detect_moved_blocks(&rows);
+    let (ticks, _) = collect_overview_ticks(&rows, &moved, DiffViewLayout::SideBySide, false);
+    let expected_hunk_count = doc.visible_hunk_ids().len();
+    assert_eq!(expected_hunk_count, 3);
+    assert_eq!(ticks.len(), 3);
+    let ordinals: Vec<usize> = ticks.iter().map(|t| t.hunk_ordinal).collect();
+    assert_eq!(ordinals, vec![0, 1, 2]);
 }
 
 #[test]

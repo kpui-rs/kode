@@ -5,7 +5,7 @@
 
 use kode_core::i18n::ArgValue;
 use kode_git::diff_engine::MovedLineMask;
-use kode_git::{DiffRow, DiffViewLayout, DiffViewRow};
+use kode_git::{DiffRow, DiffViewLayout, DiffViewRow, HunkId};
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 use kpui::types::{Color, Point, Px, Rect, VectorCommand};
 
@@ -13,9 +13,9 @@ use super::gutter_widgets::fixed_box;
 use super::rows::rows_wrap::{WrapPaneSide, sbs_visual_span, single_side_visual_span};
 use super::viewport::wrap_line_segments;
 use crate::workbench_app::controller::{DiffViewData, GitLogController};
-use crate::workbench_app::emit::common::{RenderContext, g3_action};
+use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::{tr, tr_args};
-use crate::workbench_app::messages::G3Command;
+use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::theme::ThemeColors;
 
 /// Fixed width of the sleek right-edge overview change marks ruler in logical pixels.
@@ -204,12 +204,11 @@ pub(super) fn collect_overview_ticks(
 ) -> (Vec<OverviewTick>, usize) {
     let mut ticks: Vec<OverviewTick> = Vec::new();
     let mut cursor = 0_usize;
-    let mut next_hunk = 0_usize;
-    let mut last_hunk_id = None;
+    let mut seen_hunks: Vec<HunkId> = Vec::new();
 
     for (row_idx, row) in rows.iter().enumerate() {
         let span = layout_row_visual_span(row, layout, word_wrap);
-        let kind = match row {
+        let (kind, hunk_ordinal) = match row {
             DiffViewRow::Content {
                 row: inner,
                 whitespace_ignored: false,
@@ -226,18 +225,30 @@ pub(super) fn collect_overview_ticks(
                         DiffRow::Equal(_) | DiffRow::Gap => None,
                     }
                 };
-                if row_kind.is_some() && *hunk_id != last_hunk_id {
-                    last_hunk_id = *hunk_id;
-                    if let Some(prev) = ticks.last() {
-                        next_hunk = prev.hunk_ordinal.saturating_add(1);
+                let ordinal = if row_kind.is_some() && span > 0 {
+                    // Match `DiffDocument::visible_hunk_ids()` order even if a hunk splits across
+                    // moved/modified ticks or equal context rows.
+                    match *hunk_id {
+                        Some(id) if seen_hunks.last().copied() == Some(id) => {
+                            seen_hunks.len().saturating_sub(1)
+                        }
+                        Some(id) => {
+                            if let Some(pos) = seen_hunks.iter().position(|existing| *existing == id) {
+                                pos
+                            } else {
+                                let pos = seen_hunks.len();
+                                seen_hunks.push(id);
+                                pos
+                            }
+                        }
+                        None => seen_hunks.len(),
                     }
-                }
-                row_kind
+                } else {
+                    0
+                };
+                (row_kind, ordinal)
             }
-            _ => {
-                last_hunk_id = None;
-                None
-            }
+            _ => (None, 0),
         };
         if let Some(mark_kind) = kind
             && span > 0
@@ -247,6 +258,7 @@ pub(super) fn collect_overview_ticks(
             if let Some(prev) = ticks.last_mut()
                 && prev.kind == mark_kind
                 && prev.end_visual == start
+                && prev.hunk_ordinal == hunk_ordinal
             {
                 prev.end_visual = end;
             } else {
@@ -254,7 +266,7 @@ pub(super) fn collect_overview_ticks(
                     start_visual: start,
                     end_visual: end,
                     kind: mark_kind,
-                    hunk_ordinal: next_hunk,
+                    hunk_ordinal,
                 });
             }
         }
@@ -316,17 +328,10 @@ pub(super) fn compute_viewport_thumb(
     (y, raw_h)
 }
 
-/// Selects the directional hunk-jump command matching a click relative to `scroll_row`.
+/// Maps an overview ruler tick directly to the exact hunk ordinal jump message.
 #[must_use]
-pub(super) const fn resolve_tick_jump_command(
-    tick_start_visual: usize,
-    scroll_row: usize,
-) -> G3Command {
-    if tick_start_visual < scroll_row {
-        G3Command::DiffPrevHunk
-    } else {
-        G3Command::DiffNextHunk
-    }
+pub(super) const fn resolve_tick_jump_msg(hunk_ordinal: usize) -> WorkbenchMsg {
+    WorkbenchMsg::DiffJumpToHunk(hunk_ordinal as u64)
 }
 
 /// Resolves the theme-matched color for one overview ruler tick mark.
@@ -408,7 +413,9 @@ pub(super) fn emit_overview_ruler(
     }
 
     for (idx, tick) in rects.iter().take(MAX_CLICKABLE_OVERVIEW_TICKS).enumerate() {
-        let cmd = resolve_tick_jump_command(tick.start_visual, diff.scroll_row);
+        let WorkbenchMsg::DiffJumpToHunk(target_ordinal) = resolve_tick_jump_msg(tick.hunk_ordinal) else {
+            continue;
+        };
         let label = tr_args(
             "git-diff-overview-mark-a11y",
             &[("index", ArgValue::Int(tick.hunk_ordinal as i64 + 1))],
@@ -422,7 +429,7 @@ pub(super) fn emit_overview_ruler(
             OVERVIEW_RULER_WIDTH_PX,
             tick.h_px.max(6.0),
         );
-        writer.on_click(g3_action(context, cmd));
+        writer.on_click(context.routes.diff_jump_to_hunk.bind(target_ordinal));
         writer.a11y(SemanticRole::Button, &label);
         writer.end();
     }

@@ -23,6 +23,9 @@ use crate::workbench_app::i18n::tr_args;
 pub(super) const PILL_HEIGHT_PX: f32 = 18.0;
 pub(super) const PILL_RADIUS_PX: f32 = 4.0;
 pub(super) const PILL_GAP_PX: f32 = 4.0;
+/// Extra horizontal breathing room inside hollow 1px-outlined remote pills so trailing glyphs
+/// never graze the right border stroke (matching the visual padding of filled pills).
+pub(super) const HOLLOW_PILL_EXTRA_PAD_PX: f32 = 6.0;
 pub(super) const STASH_COLOR_DARK: Color = Color::from_rgba8_unpremultiplied(0xA4, 0x85, 0xE0, 0xFF);
 pub(super) const STASH_COLOR_LIGHT: Color = Color::from_rgba8_unpremultiplied(0x6E, 0x4A, 0xB8, 0xFF);
 const REMOTE_BORDER_DARK: Color = Color::from_rgba8_unpremultiplied(0x63, 0x8A, 0x99, 0xFF);
@@ -298,6 +301,16 @@ pub(super) fn measure_chip_width(label: &str, has_mark: bool) -> f32 {
     pad_l + mark_w + text_w + 7.0
 }
 
+/// Computes the rendered pill width, adding extra breathing room inside hollow remote outlines.
+pub(super) fn measure_chip_width_for_shape(label: &str, has_mark: bool, shape: RefChipShape) -> f32 {
+    let base = measure_chip_width(label, has_mark);
+    if shape == RefChipShape::Hollow {
+        base + HOLLOW_PILL_EXTRA_PAD_PX
+    } else {
+        base
+    }
+}
+
 /// Estimates total horizontal space reserved for inline right-aligned ref chips.
 pub(super) fn estimate_chips_width(chips: &[RefChipSpec]) -> f32 {
     if chips.is_empty() {
@@ -307,8 +320,13 @@ pub(super) fn estimate_chips_width(chips: &[RefChipSpec]) -> f32 {
         .iter()
         .map(|chip| {
             let shown = truncate_width(&chip.label, 20);
-            measure_chip_width(&shown, chip.visual != RefChipVisual::Overflow)
-                .max(display_width(&shown) as f32 * 6.5 + 14.0)
+            let extra = if chip.shape == RefChipShape::Hollow {
+                HOLLOW_PILL_EXTRA_PAD_PX
+            } else {
+                0.0
+            };
+            measure_chip_width_for_shape(&shown, chip.visual != RefChipVisual::Overflow, chip.shape)
+                .max(display_width(&shown) as f32 * 6.5 + 14.0 + extra)
         })
         .sum();
     items + PILL_GAP_PX * chips.len().saturating_sub(1) as f32

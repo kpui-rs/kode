@@ -282,6 +282,38 @@ impl GitLogController {
         Some(expanded_now)
     }
 
+    /// Jumps directly to the exact visible hunk ordinal `hunk_idx` (clamped) with leading context.
+    pub(crate) fn scroll_to_hunk(&mut self, hunk_idx: usize) {
+        let Some(doc) = &self.diff_doc else {
+            return;
+        };
+        let visible_ids = doc.visible_hunk_ids();
+        if visible_ids.is_empty() {
+            self.diff_active_hunk = 0;
+            self.diff_active_hunk_id = None;
+            self.diff_scroll_row = 0;
+            return;
+        }
+        let target = hunk_idx.min(visible_ids.len() - 1);
+        let target_id = visible_ids[target];
+        self.diff_active_hunk = target;
+        self.diff_active_hunk_id = Some(target_id);
+        let rows = doc.visible_rows();
+        let logical_row = doc.visible_hunk_row_position(target_id).unwrap_or(0);
+        let target_row = visual_row_offset(&rows, logical_row, self.diff_layout);
+        let total = crate::workbench_app::emit::diff::unified::visual_row_count_wrapped(
+            &rows,
+            self.diff_layout,
+            self.diff_viewport.word_wrap,
+        );
+        self.diff_scroll_row = hunk_scroll_row_with_context(
+            target_row,
+            total,
+            self.diff_visible_rows,
+            DIFF_HUNK_SCROLL_CONTEXT_ROWS,
+        );
+    }
+
     /// Navigates to the next visible hunk (`F7`) and scrolls it into view with context.
     pub(crate) fn next_hunk(&mut self) {
         self.step_hunk(1);

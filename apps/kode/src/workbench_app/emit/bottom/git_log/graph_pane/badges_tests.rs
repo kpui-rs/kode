@@ -103,3 +103,26 @@ fn stash_markers_attach_inline_and_deduplicate_with_raw_refs() {
     assert!(!is_stash_full_ref("refs/heads/main"));
     assert!(!is_stash_full_ref("refs/tags/v1.0.0"));
 }
+
+#[test]
+fn hollow_remote_pill_adds_horizontal_padding_inside_outline() {
+    let filled_w = measure_chip_width_for_shape("origin/main", true, RefChipShape::Filled);
+    let hollow_w = measure_chip_width_for_shape("origin/main", true, RefChipShape::Hollow);
+    assert!((hollow_w - (filled_w + HOLLOW_PILL_EXTRA_PAD_PX)).abs() < f32::EPSILON);
+
+    let remote = build_commit_ref_chips(&["origin/main".to_owned()], &[], Some("main"));
+    let local = build_commit_ref_chips(&["origin/main".to_owned()], &[], None);
+    let remote_est = estimate_chips_width(&remote.visible);
+    assert!(
+        remote_est >= hollow_w,
+        "reserved width {remote_est} must cover padded hollow pill width {hollow_w}"
+    );
+    let mut as_filled = remote.visible;
+    as_filled[0].shape = RefChipShape::Filled;
+    let filled_est = estimate_chips_width(&as_filled);
+    assert!(
+        (remote_est - (filled_est + HOLLOW_PILL_EXTRA_PAD_PX)).abs() < f32::EPSILON,
+        "expected hollow estimate ({remote_est}) to exceed filled estimate ({filled_est}) by {HOLLOW_PILL_EXTRA_PAD_PX}px"
+    );
+    assert_eq!(local.visible[0].shape, RefChipShape::Hollow);
+}

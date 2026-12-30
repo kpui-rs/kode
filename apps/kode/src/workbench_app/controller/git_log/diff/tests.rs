@@ -313,6 +313,50 @@ fn hunk_navigation_wraps_with_context_and_f4_jump_returns_exact_location() {
 }
 
 #[test]
+fn scroll_to_hunk_jumps_directly_to_exact_ordinal_and_clamps() {
+    let temp = init_multi_hunk_repo("direct-hunk");
+    let mut controller = GitLogController::new(temp.0.clone());
+    controller
+        .open_commit_file_by_index(0)
+        .unwrap_or_else(|e| panic!("open failed: {e}"));
+    controller.set_diff_viewport_rows(12);
+
+    // Jump straight from hunk 0 to hunk 2 without stepping through hunk 1.
+    controller.scroll_to_hunk(2);
+    let p2 = controller
+        .diff_projection()
+        .unwrap_or_else(|| panic!("missing projection"));
+    assert_eq!(p2.active_hunk, 2);
+    assert_eq!(
+        controller.jump_to_source_location(),
+        Some(("multi.rs".to_owned(), 78, 1))
+    );
+
+    // Jump directly back to hunk 0, then to middle hunk 1.
+    controller.scroll_to_hunk(0);
+    assert_eq!(
+        controller.jump_to_source_location(),
+        Some(("multi.rs".to_owned(), 2, 1))
+    );
+    controller.scroll_to_hunk(1);
+    assert_eq!(
+        controller.jump_to_source_location(),
+        Some(("multi.rs".to_owned(), 40, 1))
+    );
+
+    // Out-of-bounds ordinal clamps cleanly to the last visible hunk.
+    controller.scroll_to_hunk(99);
+    let p_clamped = controller
+        .diff_projection()
+        .unwrap_or_else(|| panic!("missing projection"));
+    assert_eq!(p_clamped.active_hunk, 2);
+    assert_eq!(
+        controller.jump_to_source_location(),
+        Some(("multi.rs".to_owned(), 78, 1))
+    );
+}
+
+#[test]
 fn show_diff_action_opens_side_by_side_diff_for_selected_commit_first_file() {
     let temp = init_multi_hunk_repo("show-diff-eye");
     let secondary = init_multi_hunk_repo("show-diff-secondary");
