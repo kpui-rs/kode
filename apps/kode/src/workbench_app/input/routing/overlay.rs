@@ -60,6 +60,9 @@ pub(super) fn route_overlay_key(
             super::super::file_structure::handle_file_structure_key(state, virtual_key, modifiers)
         }
         TopmostOverlay::FindInFiles => route_find_in_files_key(state, virtual_key, exact, modifiers),
+        TopmostOverlay::CompareBranch => {
+            crate::workbench_app::emit::overlays::compare_branch::handle_key(state, virtual_key)
+        }
         TopmostOverlay::BranchPopup => {
             super::super::branch::handle_branch_popup_key(state, virtual_key)
         }
@@ -178,6 +181,9 @@ pub(super) fn route_overlay_text(
         }
         TopmostOverlay::FindInFiles => {
             super::super::dialog_events::search_modal::handle_find_in_files_modal_text(state, text)
+        }
+        TopmostOverlay::CompareBranch => {
+            crate::workbench_app::emit::overlays::compare_branch::handle_text(state, text)
         }
         TopmostOverlay::BranchPopup => super::super::branch::handle_branch_popup_text(state, text),
         TopmostOverlay::KeyRecorder | TopmostOverlay::ShortcutsModal => {

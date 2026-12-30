@@ -11,6 +11,7 @@ use crate::workbench_app::emit::diff::unified::{visual_row_count, visual_row_off
 use crate::workbench_app::i18n::tr;
 
 /// Leading context rows preserved above a navigated hunk so surrounding code stays visible.
+#[allow(dead_code, reason = "Retained alongside centered hunk scroll helper")]
 pub(crate) const DIFF_HUNK_SCROLL_CONTEXT_ROWS: usize = 3;
 
 /// Default horizontal step used by Shift+Wheel scrolling when callers pass line increments.
@@ -102,6 +103,15 @@ pub(super) fn localized_diff_sides(
                 .map_or_else(|| tr("git-diff-side-empty"), |oid| oid.as_str().chars().take(7).collect());
             (tr("git-diff-side-parent"), tr("git-diff-side-current"), left, right)
         }
+        DiffCompareMode::RefVsWorktree { git_ref } => {
+            let short = crate::workbench_app::emit::overlays::compare_branch::short_branch_label(git_ref);
+            (
+                short.to_owned(),
+                tr("git-diff-side-worktree"),
+                short.to_owned(),
+                tr("git-diff-side-worktree-full"),
+            )
+        }
         _ => {
             let (left, right) = mode.side_badges();
             (left.to_owned(), right.to_owned(), left.to_owned(), right.to_owned())
@@ -110,6 +120,10 @@ pub(super) fn localized_diff_sides(
 }
 
 /// Computes the vertical scroll offset placing `target_row` into view with leading context.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Retained alongside centered hunk scroll helper for unit coverage")
+)]
 pub(crate) fn hunk_scroll_row_with_context(
     target_row: usize,
     total_rows: usize,
@@ -118,6 +132,18 @@ pub(crate) fn hunk_scroll_row_with_context(
 ) -> usize {
     let desired = target_row.saturating_sub(context_rows);
     desired.min(max_diff_scroll_row(total_rows, visible_rows))
+}
+
+/// Computes the vertical scroll offset that centers `target_row` in the visible Diff viewport.
+pub(crate) fn hunk_scroll_row_centered(
+    target_row: usize,
+    total_rows: usize,
+    visible_rows: usize,
+) -> usize {
+    let half = visible_rows.max(1) / 2;
+    target_row
+        .saturating_sub(half)
+        .min(max_diff_scroll_row(total_rows, visible_rows))
 }
 
 /// Preserves viewport position cleanly when a fold block expands above or below the top row.
@@ -306,11 +332,10 @@ impl GitLogController {
             self.diff_layout,
             self.diff_viewport.word_wrap,
         );
-        self.diff_scroll_row = hunk_scroll_row_with_context(
+        self.diff_scroll_row = hunk_scroll_row_centered(
             target_row,
             total,
             self.diff_visible_rows,
-            DIFF_HUNK_SCROLL_CONTEXT_ROWS,
         );
     }
 

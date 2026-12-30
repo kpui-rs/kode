@@ -182,6 +182,20 @@ pub(crate) fn reduce_push_current(state: &mut WorkbenchState) -> Result<(), Stri
 
 /// Focuses the live branch filter input inside the Branch popup.
 pub(crate) fn reduce_focus_branch_filter(state: &mut WorkbenchState) -> Result<(), String> {
+    if state.shell.open_popup != Some(PopupKind::Branch) {
+        if !state.shell.focus_overlay_open {
+            state.shell.focus_origin = Some(
+                crate::workbench_app::input::focus::capture_shell_focus(&state.shell),
+            );
+            state.shell.focus_overlay_open = true;
+        }
+        if !matches!(
+            state.shell.active_input,
+            ActiveInput::BranchFilter | ActiveInput::NewBranch
+        ) {
+            state.shell.w6.branch_prev_input = Some(state.shell.active_input);
+        }
+    }
     state.shell.open_popup = Some(PopupKind::Branch);
     state.shell.active_input = ActiveInput::BranchFilter;
     Ok(())

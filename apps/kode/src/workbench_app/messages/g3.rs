@@ -265,17 +265,11 @@ fn reduce_g3_command(state: &mut super::WorkbenchState, cmd: G3Command) -> Resul
         | G3Command::DiffScrollDown
         | G3Command::DiffPageUp
         | G3Command::DiffPageDown => reduce_diff_scroll_command(state, cmd),
-        G3Command::DiffStageActiveHunk => super::reduce::with_controller(state, |c| {
-            c.git_log().validate_stage_active_hunk()?;
-            c.git_log_mut().stage_active_hunk()?;
-            c.refresh_git_state();
-            Ok(())
-        }),
+        G3Command::DiffStageActiveHunk => {
+            crate::workbench_app::controller::git_log::hunk_ops::reduce_diff_stage_active_hunk(state)
+        }
         G3Command::DiffRevertActiveHunk => {
-            let mut warning = None;
-            super::reduce::with_controller(state, |c| { warning = c.revert_active_diff_hunk()?; Ok(()) })?;
-            if let Some(warning) = warning { state.shell.notice = Some(warning); }
-            Ok(())
+            crate::workbench_app::controller::git_log::hunk_ops::reduce_diff_revert_active_hunk(state)
         }
         G3Command::DiffToggleWordWrap => super::reduce::with_controller(state, |c| {
             c.git_log_mut().toggle_word_wrap();

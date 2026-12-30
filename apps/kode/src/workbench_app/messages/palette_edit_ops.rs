@@ -209,12 +209,13 @@ fn apply_secondary_palette_action(state: &mut WorkbenchState, action: QuickOpenA
         QuickOpenAction::PrevDiagnostic => {
             let _ = crate::workbench_app::input::editor::p7_keys::jump_diagnostic(state, false);
         }
-        QuickOpenAction::GitStashChanges => {
-            if let Ok(mut c) = state.controller.try_borrow_mut() {
-                let root = c.active_git_repo_root();
-                c.git_log_mut().open_stash_push_modal(root);
-            }
+        QuickOpenAction::GitCompareWithBranch => {
+            crate::workbench_app::emit::overlays::compare_branch::open_for_active_file(state);
         }
+        QuickOpenAction::GitStashChanges => if let Ok(mut c) = state.controller.try_borrow_mut() {
+            let root = c.active_git_repo_root();
+            c.git_log_mut().open_stash_push_modal(root);
+        },
         QuickOpenAction::GitPopLatestStash => {
             let notice = state
                 .controller

@@ -144,7 +144,9 @@ fn handle_key_down(state: &mut WorkbenchState, virtual_key: u32, modifiers: u16)
     }
     if let Some(handled) = super::git_log_keys::handle_git_log_modal_key(state, virtual_key) { return handled; }
     if let Some(handled) = super::overlay_dispatch::handle_git_log_tag_prompt_key(state, virtual_key) { return handled; }
-    if state.shell.w6.git_log_refs_filter_focused {
+    if state.shell.w6.git_log_refs_filter_focused
+        && !matches!(resolve_input_target(state), InputTarget::Overlay(_))
+    {
         return route_git_refs_filter_key(state, virtual_key);
     }
     if state.shell.breadcrumb_dropdown.open

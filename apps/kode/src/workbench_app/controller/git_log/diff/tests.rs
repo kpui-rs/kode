@@ -8,8 +8,8 @@ use std::process::Command;
 use kode_git::{DiffCompareMode, DiffViewLayout};
 
 use super::view_ext::{
-    DIFF_HUNK_SCROLL_CONTEXT_ROWS, DiffViewViewportState, fold_expansion_scroll_row,
-    hunk_scroll_row_with_context, localized_diff_sides,
+    DiffViewViewportState, fold_expansion_scroll_row,
+    hunk_scroll_row_centered, hunk_scroll_row_with_context, localized_diff_sides,
 };
 use super::{
     DIFF_HEADER_HEIGHT_PX, DIFF_ROW_HEIGHT_PX, GitLogController, max_diff_scroll_row,
@@ -256,6 +256,9 @@ fn hunk_navigation_wraps_with_context_and_f4_jump_returns_exact_location() {
     assert_eq!(hunk_scroll_row_with_context(10, 50, 20, 3), 7);
     assert_eq!(hunk_scroll_row_with_context(1, 50, 20, 3), 0);
     assert_eq!(hunk_scroll_row_with_context(48, 50, 20, 3), 30);
+    assert_eq!(hunk_scroll_row_centered(20, 50, 12), 14);
+    assert_eq!(hunk_scroll_row_centered(2, 50, 12), 0);
+    assert_eq!(hunk_scroll_row_centered(48, 50, 12), 38);
 
     let temp = init_multi_hunk_repo("nav");
     let mut controller = GitLogController::new(temp.0.clone());
@@ -291,7 +294,11 @@ fn hunk_navigation_wraps_with_context_and_f4_jump_returns_exact_location() {
         .and_then(|(doc, id)| doc.visible_hunk_row_position(id))
         .unwrap_or(0);
     assert!(p1.scroll_row <= target_logical);
-    assert!(target_logical.saturating_sub(p1.scroll_row) <= DIFF_HUNK_SCROLL_CONTEXT_ROWS);
+    let expected_center = target_logical.saturating_sub(12 / 2);
+    assert_eq!(
+        p1.scroll_row, expected_center,
+        "F7 hunk navigation must vertically center the active hunk"
+    );
 
     controller.next_hunk();
     assert_eq!(

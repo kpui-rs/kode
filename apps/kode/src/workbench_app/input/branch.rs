@@ -55,9 +55,10 @@ pub(super) fn handle_branch_popup_key(state: &mut WorkbenchState, virtual_key: u
                 state.shell.new_branch_name.pop().is_some()
             }
             _ => {
-                state.shell.branch_flow.selected_row = None;
                 set_branch_scroll(&mut state.shell, 0);
-                state.shell.branch_filter.pop().is_some()
+                let popped = state.shell.branch_filter.pop().is_some();
+                sync_selection_to_filter(state);
+                popped
             }
         },
         VK_UP => {
@@ -228,9 +229,9 @@ pub(super) fn handle_branch_popup_text(state: &mut WorkbenchState, text: &str) -
         }
         _ => {
             state.shell.active_input = ActiveInput::BranchFilter;
-            state.shell.branch_flow.selected_row = None;
             set_branch_scroll(&mut state.shell, 0);
             state.shell.branch_filter.push_str(&filtered);
+            sync_selection_to_filter(state);
         }
     }
     true
@@ -302,11 +303,23 @@ fn clamp_selected_after_page(state: &mut WorkbenchState, delta: isize) {
     state.shell.branch_flow.selected_row = Some(next);
 }
 
+/// Auto-highlights the first matching target while a filter query is active so Enter acts immediately.
+fn sync_selection_to_filter(state: &mut WorkbenchState) {
+    if state.shell.branch_filter.trim().is_empty() {
+        state.shell.branch_flow.selected_row = None;
+        return;
+    }
+    let targets = current_nav_targets(state);
+    state.shell.branch_flow.selected_row = (!targets.is_empty()).then_some(0);
+}
+
 /// Executes the currently highlighted row when `Enter` is pressed with no inline form open.
 fn activate_selected_row(state: &mut WorkbenchState) {
     let targets = current_nav_targets(state);
-    let Some(idx) = state.shell.branch_flow.selected_row else {
-        return;
+    let idx = match state.shell.branch_flow.selected_row {
+        Some(idx) => idx,
+        None if !state.shell.branch_filter.trim().is_empty() && !targets.is_empty() => 0,
+        None => return,
     };
     let Some(target) = targets.get(idx).cloned() else {
         return;

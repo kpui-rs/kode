@@ -19,6 +19,7 @@ pub(crate) enum ExplorerMenuAction {
     OpenInTerminal,
     RevealInFileManager,
     ShowFileHistory,
+    CompareWithBranch,
 }
 
 /// Declarative descriptor for one Explorer right-click context menu item.
@@ -129,6 +130,13 @@ pub(crate) const EXPLORER_CONTEXT_MENU: &[ExplorerMenuDescriptor] = &[
         label: "git-show-file-history",
         shortcut: "",
         requires_non_root: false,
+        requires_clipboard: false,
+    },
+    ExplorerMenuDescriptor {
+        action: ExplorerMenuAction::CompareWithBranch,
+        label: "git-compare-with-branch",
+        shortcut: "",
+        requires_non_root: true,
         requires_clipboard: false,
     },
 ];

@@ -210,51 +210,47 @@ fn emit_right_summary_and_actions(
     node: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let diff_count_label = tr_args(
-        "git-diff-differences-count",
-        &[("count", ArgValue::Int(diff.hunk_count as i64))],
-    );
+    let diff_count_label = if diff.hunk_count > 0 {
+        let current = diff.active_hunk.min(diff.hunk_count - 1) + 1;
+        tr_args(
+            "git-diff-hunk-indicator",
+            &[
+                ("current", ArgValue::Int(current as i64)),
+                ("total", ArgValue::Int(diff.hunk_count as i64)),
+            ],
+        )
+    } else {
+        tr_args(
+            "git-diff-differences-count",
+            &[("count", ArgValue::Int(0))],
+        )
+    };
+    let idx_lbl = tr("git-diff-side-index");
+    let wt_lbl = tr("git-diff-side-worktree");
+    let wt_active = diff.left_badge == idx_lbl && diff.right_badge == wt_lbl;
+    let idx_active = diff.left_badge == "HEAD" && diff.right_badge == idx_lbl;
     writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
         if !diff.is_commit_diff {
-            let idx_lbl = tr("git-diff-side-index");
-            let wt_lbl = tr("git-diff-side-worktree");
-            let wt_active = diff.left_badge == idx_lbl && diff.right_badge == wt_lbl;
-            let idx_active = diff.left_badge == "HEAD" && diff.right_badge == idx_lbl;
             ghost_link(
-                writer,
-                context,
-                key("kode/diff/mode_worktree"),
-                &tr("git-diff-mode-worktree"),
-                wt_active,
-                g3_action(context, G3Command::DiffModeIndexVsWorktree),
+                writer, context, key("kode/diff/mode_worktree"), &tr("git-diff-mode-worktree"),
+                wt_active, g3_action(context, G3Command::DiffModeIndexVsWorktree),
             );
             ghost_link(
-                writer,
-                context,
-                key("kode/diff/mode_index"),
-                &tr("git-diff-mode-index"),
-                idx_active,
-                g3_action(context, G3Command::DiffModeHeadVsIndex),
+                writer, context, key("kode/diff/mode_index"), &tr("git-diff-mode-index"),
+                idx_active, g3_action(context, G3Command::DiffModeHeadVsIndex),
             );
         }
         if diff.allows_stage {
             ghost_link(
-                writer,
-                context,
-                key("kode/diff/stage_hunk"),
-                &tr("git-diff-stage-hunk"),
-                false,
-                g3_action(context, G3Command::DiffStageActiveHunk),
+                writer, context, key("kode/diff/stage_hunk"), &tr("git-diff-stage-hunk"),
+                false, g3_action(context, G3Command::DiffStageActiveHunk),
             );
         }
         if diff.allows_revert {
+            let revert_key = if idx_active { "git-diff-unstage-hunk" } else { "git-diff-revert-hunk" };
             ghost_link(
-                writer,
-                context,
-                key("kode/diff/revert_hunk"),
-                &tr("git-diff-revert-hunk"),
-                false,
-                g3_action(context, G3Command::DiffRevertActiveHunk),
+                writer, context, key("kode/diff/revert_hunk"), &tr(revert_key),
+                false, g3_action(context, G3Command::DiffRevertActiveHunk),
             );
         }
         emit_selected_line_actions(writer, context, diff, node.child(2));

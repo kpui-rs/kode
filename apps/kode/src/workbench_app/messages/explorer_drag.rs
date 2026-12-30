@@ -487,9 +487,8 @@ fn apply_explorer_dispatch(
             });
         }
         ExplorerMenuDispatch::PlatformCommand(cmd) => state.pending_commands.push(cmd),
-        ExplorerMenuDispatch::ShowFileHistory(path) => {
-            super::palette_edit_ops::show_file_history_in_git_log(state, &path);
-        }
+        ExplorerMenuDispatch::ShowFileHistory(p) => super::palette_edit_ops::show_file_history_in_git_log(state, &p),
+        ExplorerMenuDispatch::CompareWithBranch(p) => crate::workbench_app::emit::overlays::compare_branch::open_for_path(state, &p),
     }
     Ok(())
 }

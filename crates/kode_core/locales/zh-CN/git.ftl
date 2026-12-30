@@ -799,6 +799,22 @@ git-stash-apply-failed = 应用 { $selector } 失败：{ $err }
 git-stash-pop-failed = 弹出 { $selector } 失败：{ $err }
 git-stash-drop-failed = 删除 { $selector } 失败：{ $err }
 
+# Wave 40 Diff Hunks & Compare with Branch
+git-diff-unstage-hunk = 取消暂存块
+git-diff-hunk-indicator = 差异块 { $current } / { $total }
+git-diff-hunk-staged = 已暂存 { $path } 中的差异块
+git-diff-hunk-unstaged = 已取消暂存 { $path } 中的差异块
+git-diff-hunk-reverted = 已还原 { $path } 中的差异块
+git-compare-with-branch = 与分支比较…
+git-compare-branch-title = 与分支比较
+git-compare-branch-placeholder = 筛选分支…
+git-compare-branch-empty = 没有匹配的分支
+git-compare-branch-no-repo = 文件不在 Git 仓库中
+git-compare-branch-no-active-file = 请先打开一个文件以与分支比较
+git-compare-branch-opened = 正在将 { $path } 与 { $branch } 比较
+git-compare-branch-local = 本地
+git-compare-branch-remote = 远程
+
 # Wave 37 File History
 git-show-file-history = 显示文件历史
 git-file-history-no-repo = 文件不在 Git 仓库中

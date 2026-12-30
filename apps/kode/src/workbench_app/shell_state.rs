@@ -255,11 +255,9 @@ impl ShellState {
         self.new_branch_open = false;
         self.new_branch_error = None;
         self.branch_flow.prompt = None;
-        if matches!(
-            self.active_input,
-            ActiveInput::BranchFilter | ActiveInput::NewBranch
-        ) {
-            self.active_input = ActiveInput::Editor;
+        let saved_input = self.w6.branch_prev_input.take();
+        if matches!(self.active_input, ActiveInput::BranchFilter | ActiveInput::NewBranch) {
+            self.active_input = saved_input.unwrap_or(ActiveInput::Editor);
         }
     }
 

@@ -39,6 +39,7 @@ pub(crate) enum ExplorerMenuDispatch {
     OpenTerminalAt(PathBuf),
     PlatformCommand(PlatformCommand),
     ShowFileHistory(String),
+    CompareWithBranch(String),
 }
 
 /// Controller-scoped wrapper coordinating `ExplorerOpsState`, drag, inline input, and recent.
@@ -333,6 +334,11 @@ impl ExplorerOpsController {
                 let path = target.path;
                 self.state.close_context_menu();
                 Ok(ExplorerMenuDispatch::ShowFileHistory(path))
+            }
+            ExplorerMenuAction::CompareWithBranch => {
+                let path = target.path;
+                self.state.close_context_menu();
+                Ok(ExplorerMenuDispatch::CompareWithBranch(path))
             }
         }
     }
