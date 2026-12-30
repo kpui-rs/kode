@@ -354,3 +354,6 @@ fn empty_filter_and_zero_match_search_hide_stale_detail_card() {
     assert!(visible.is_empty());
     assert!(super::pages_plugins::resolve_selected(snap, &visible).is_none());
 }
+
+#[path = "tests_plugins_ecosystem.rs"]
+mod ecosystem;

@@ -59,6 +59,28 @@ fn preserve_builtin_stripe_tokens(id: KodeThemeId, mut palette: KodePalette) -> 
     KodePalette::build(palette.raw)
 }
 
+/// Borrowed descriptor for a plugin-contributed JSON/JSONC theme file.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PluginThemeSource<'a> {
+    pub(crate) plugin_id: &'a str,
+    pub(crate) theme_id: &'a str,
+    pub(crate) label: &'a str,
+    pub(crate) plugin_root: &'a Path,
+    pub(crate) theme_path: &'a Path,
+}
+
+/// Prefix used to keep plugin-contributed theme keys isolated from built-in presets.
+pub(crate) const PLUGIN_THEME_KEY_PREFIX: &str = "plugin:";
+
+/// Returns the collision-free catalog identifier for a plugin-contributed theme.
+pub(crate) fn plugin_theme_catalog_id(plugin_id: &str, theme_id: &str) -> String {
+    format!(
+        "{PLUGIN_THEME_KEY_PREFIX}{}:{}",
+        plugin_id.trim().to_ascii_lowercase(),
+        theme_id.trim().to_ascii_lowercase()
+    )
+}
+
 /// One loaded theme entry from the catalog (built-in or user override directory).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CatalogThemeEntry {
@@ -134,6 +156,81 @@ impl ThemeCatalogSnapshot {
             load_user_themes_dir(dir, &mut snapshot);
         }
         snapshot
+    }
+
+    /// Loads one plugin-contributed `.json`/`.jsonc` theme under strict `plugin_root` confinement.
+    ///
+    /// Rejects non-JSON/JSONC extensions, symlink or `..` escapes, include cycles, nesting beyond
+    /// `MAX_INCLUDE_DEPTH`, and files exceeding the shared `MAX_THEME_BYTES` (`1 MiB`) budget.
+    pub(crate) fn apply_plugin_theme(
+        &mut self,
+        source: PluginThemeSource<'_>,
+    ) -> Result<String, ThemeJsonError> {
+        if !is_theme_extension(source.theme_path) {
+            let err = ThemeJsonError::new(format!(
+                "plugin theme '{}' must use .json or .jsonc extension",
+                source.theme_path.display()
+            ));
+            self.problems.push(format!(
+                "plugin theme '{}:{}' rejected: {err}",
+                source.plugin_id, source.theme_id
+            ));
+            return Err(err);
+        }
+        let fallback = KodePalette::build(KodeThemeId::KodeDark.tokens());
+        match load_theme_file_with_includes(source.theme_path, source.plugin_root, &fallback) {
+            Ok(parsed) => {
+                let id = plugin_theme_catalog_id(source.plugin_id, source.theme_id);
+                let name = if source.label.trim().is_empty() {
+                    parsed
+                        .name
+                        .unwrap_or_else(|| source.theme_id.trim().to_owned())
+                } else {
+                    source.label.trim().to_owned()
+                };
+                self.entries.insert(
+                    id.clone(),
+                    CatalogThemeEntry {
+                        id: id.clone(),
+                        name,
+                        is_user: true,
+                        palette: parsed.palette,
+                        warnings: parsed.warnings,
+                    },
+                );
+                Ok(id)
+            }
+            Err(err) => {
+                self.problems.push(format!(
+                    "plugin theme '{}:{}' rejected: {err}",
+                    source.plugin_id, source.theme_id
+                ));
+                Err(err)
+            }
+        }
+    }
+
+    /// Overlays a slice of plugin-contributed themes, collecting any rejections into `problems`.
+    #[cfg(test)]
+    pub(crate) fn overlay_plugin_themes(&mut self, themes: &[PluginThemeSource<'_>]) {
+        for theme in themes {
+            let _ = self.apply_plugin_theme(*theme);
+        }
+    }
+
+    /// Removes all plugin-contributed themes while preserving built-in and user directory themes.
+    #[cfg(test)]
+    pub(crate) fn remove_plugin_themes(&mut self) {
+        self.entries
+            .retain(|key, _| !key.starts_with(PLUGIN_THEME_KEY_PREFIX));
+    }
+
+    /// Iterates over active plugin-contributed theme entries in deterministic sorted order.
+    pub(crate) fn plugin_entries(&self) -> impl Iterator<Item = &CatalogThemeEntry> {
+        self.entries
+            .iter()
+            .filter(|(key, _)| key.starts_with(PLUGIN_THEME_KEY_PREFIX))
+            .map(|(_, entry)| entry)
     }
 }
 

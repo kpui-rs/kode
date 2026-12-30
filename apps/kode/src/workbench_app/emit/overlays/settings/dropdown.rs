@@ -315,18 +315,33 @@ fn build_options(context: &RenderContext<'_>, id: SettingsDropdownId) -> Vec<Dro
     let h3 = |act: SettingsH3Action| super::widgets::h3_action(context, act);
     match id {
         SettingsDropdownId::Theme => {
-            let active_family =
+            let active_plugin = context
+                .plugin_snapshot
+                .and_then(|snap| snap.find_plugin_theme(settings.v5.selected_theme_id.as_str()));
+            let active_family = active_plugin.is_none().then(|| {
                 crate::theme::KodeThemeFamily::from_id(settings.v5.selected_theme_id.as_str())
-                    .unwrap_or_default();
-            crate::theme::KodeThemeFamily::ALL
+                    .unwrap_or_default()
+            });
+            let mut opts: Vec<DropdownOption> = crate::theme::KodeThemeFamily::ALL
                 .into_iter()
                 .enumerate()
                 .map(|(idx, family)| DropdownOption {
                     label: family.display_name().to_owned(),
-                    active: family == active_family,
+                    active: active_family == Some(family),
                     action: h3(SettingsH3Action::SetThemeFamily(idx as u8)),
                 })
-                .collect()
+                .collect();
+            if let Some(snap) = context.plugin_snapshot {
+                let base = crate::workbench_app::messages::settings_draft_plugins::PLUGIN_THEME_BASE;
+                opts.extend(snap.plugin_themes().into_iter().enumerate().map(|(idx, entry)| {
+                    DropdownOption {
+                        label: entry.name.clone(),
+                        active: settings.v5.selected_theme_id == entry.id,
+                        action: context.routes.settings_h3.bind(base + idx as u64),
+                    }
+                }));
+            }
+            opts
         }
         SettingsDropdownId::UiZoom => EXTENDED_UI_ZOOM_PRESETS
             .into_iter()

@@ -42,6 +42,11 @@ pub(super) fn appearance(
     let mode = AppearanceMode::from_flags(settings.v5.follow_system_theme, settings.theme);
     let active_family =
         KodeThemeFamily::from_id(&settings.v5.selected_theme_id).unwrap_or_default();
+    let active_theme_label = context
+        .plugin_snapshot
+        .and_then(|snap| snap.find_plugin_theme(&settings.v5.selected_theme_id))
+        .map(|entry| entry.name.as_str())
+        .unwrap_or_else(|| active_family.display_name());
     section_card(
         writer,
         context,
@@ -58,7 +63,7 @@ pub(super) fn appearance(
                     (node.child(23), node.child(24)),
                     ("settings-theme-title", "settings-theme-desc"),
                     SettingsDropdownId::Theme,
-                    active_family.display_name(),
+                    active_theme_label,
                 );
             }
             if skip <= 2 && show(2) {
