@@ -21,8 +21,8 @@ pub(crate) struct FindScanMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TerminalFindMatch {
     pub(crate) abs_row: u64,
-    pub(crate) start_col: usize,
-    pub(crate) end_col: usize,
+    pub(crate) start_byte: usize,
+    pub(crate) end_byte: usize,
 }
 
 /// Generation-fenced search overlay state for the active terminal session.
@@ -161,6 +161,15 @@ impl TerminalFindState {
         self.matches.get(self.active_idx).copied()
     }
 
+    /// Returns the currently selected match while the find overlay is open.
+    #[must_use]
+    pub(crate) fn active_match(&self) -> Option<TerminalFindMatch> {
+        if !self.open {
+            return None;
+        }
+        self.matches.get(self.active_idx).copied()
+    }
+
     /// Returns visible matches intersecting `[first_abs_row, first_abs_row + row_count)` paired
     /// with whether each entry is the active match.
     #[must_use]
@@ -181,7 +190,11 @@ impl TerminalFindState {
             .collect()
     }
 
-    /// Runs a literal (case-sensitive or ASCII-insensitive) scan across indexed rows.
+    /// Runs a literal (case-sensitive or Unicode case-folded) scan across indexed rows.
+    ///
+    /// Case-insensitive matching maps each lowercased span back to exact UTF-8 byte boundaries
+    /// in the original row so multi-byte expansions (such as `'İ'` -> `"i\u{0307}"`) never shift
+    /// or invalidate highlight slices.
     #[must_use]
     pub(crate) fn scan_lines(
         query: &str,
@@ -191,28 +204,52 @@ impl TerminalFindState {
         if query.is_empty() {
             return Vec::new();
         }
-        let needle = if case_sensitive {
-            query.to_owned()
-        } else {
-            query.to_ascii_lowercase()
-        };
+        if case_sensitive {
+            let mut out = Vec::new();
+            for &(abs_row, line) in lines {
+                let mut offset = 0_usize;
+                while let Some(pos) = line[offset..].find(query) {
+                    let start_byte = offset + pos;
+                    let end_byte = start_byte + query.len();
+                    out.push(TerminalFindMatch {
+                        abs_row,
+                        start_byte,
+                        end_byte,
+                    });
+                    offset = end_byte.max(
+                        next_char_boundary(line, start_byte).unwrap_or(line.len()),
+                    );
+                }
+            }
+            return out;
+        }
+        let needle = query.to_lowercase();
         let mut out = Vec::new();
         for &(abs_row, line) in lines {
-            let haystack = if case_sensitive {
-                line.to_owned()
-            } else {
-                line.to_ascii_lowercase()
-            };
+            let (folded, span_map) = fold_line_with_byte_map(line);
             let mut offset = 0_usize;
-            while let Some(pos) = haystack[offset..].find(&needle) {
-                let start_col = offset + pos;
-                let end_col = start_col + needle.len();
-                out.push(TerminalFindMatch {
-                    abs_row,
-                    start_col,
-                    end_col,
-                });
-                offset = end_col.max(start_col + 1);
+            while offset <= folded.len() {
+                let Some(pos) = folded[offset..].find(&needle) else {
+                    break;
+                };
+                let f_start = offset + pos;
+                let f_end = f_start + needle.len();
+                if let Some((start_byte, end_byte)) = map_folded_span(&span_map, f_start, f_end)
+                    && out.last().is_none_or(|prev: &TerminalFindMatch| {
+                        prev.abs_row != abs_row || start_byte >= prev.end_byte
+                    })
+                {
+                    out.push(TerminalFindMatch {
+                        abs_row,
+                        start_byte,
+                        end_byte,
+                    });
+                }
+                let next_min = next_char_boundary(&folded, f_start).unwrap_or(folded.len());
+                offset = f_end.max(next_min);
+                if offset == f_start {
+                    break;
+                }
             }
         }
         out
@@ -233,14 +270,123 @@ impl TerminalFindState {
         let mut out = Vec::new();
         for &(abs_row, line) in lines {
             let spans = find_regex_matches(query, mode.case_sensitive, line)?;
-            for (start_col, end_col) in spans {
+            for (start_byte, end_byte) in spans {
                 out.push(TerminalFindMatch {
                     abs_row,
-                    start_col,
-                    end_col,
+                    start_byte,
+                    end_byte,
                 });
             }
         }
         Ok(out)
+    }
+}
+
+/// Maps one source character's lowercased UTF-8 byte range back to its original byte range.
+#[derive(Clone, Copy)]
+struct FoldSpan {
+    folded_start: usize,
+    folded_end: usize,
+    orig_start: usize,
+    orig_end: usize,
+}
+
+/// Lowercases `line` via Unicode case-folding while recording original UTF-8 byte boundaries.
+fn fold_line_with_byte_map(line: &str) -> (String, Vec<FoldSpan>) {
+    let mut folded = String::with_capacity(line.len());
+    let mut spans = Vec::with_capacity(line.chars().count());
+    for (orig_start, ch) in line.char_indices() {
+        let orig_end = orig_start + ch.len_utf8();
+        let folded_start = folded.len();
+        for lower in ch.to_lowercase() {
+            folded.push(lower);
+        }
+        let folded_end = folded.len();
+        spans.push(FoldSpan {
+            folded_start,
+            folded_end,
+            orig_start,
+            orig_end,
+        });
+    }
+    (folded, spans)
+}
+
+/// Projects a non-empty byte span `[f_start, f_end)` inside the folded buffer back to `line`.
+fn map_folded_span(spans: &[FoldSpan], f_start: usize, f_end: usize) -> Option<(usize, usize)> {
+    if f_start >= f_end || spans.is_empty() {
+        return None;
+    }
+    let start_idx = spans
+        .binary_search_by(|s| {
+            if s.folded_end <= f_start {
+                std::cmp::Ordering::Less
+            } else if s.folded_start > f_start {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .ok()?;
+    let last_byte = f_end - 1;
+    let end_idx = spans
+        .binary_search_by(|s| {
+            if s.folded_end <= last_byte {
+                std::cmp::Ordering::Less
+            } else if s.folded_start > last_byte {
+                std::cmp::Ordering::Greater
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .ok()?;
+    let orig_start = spans[start_idx].orig_start;
+    let orig_end = spans[end_idx].orig_end;
+    (orig_start < orig_end).then_some((orig_start, orig_end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn literal_find_performs_unicode_case_folding_with_exact_orig_byte_spans() {
+        let lines = [
+            (0_u64, "CAF\u{00C9} and caf\u{00E9}"),
+            (1_u64, "\u{00DC}ber \u{00FC}ber \u{03A9}mega"),
+            (2_u64, "\u{0130}stanbul test"),
+            (3_u64, "\u{212A}elvin kelvin"),
+        ];
+        let cafe = TerminalFindState::scan_lines("caf\u{00E9}", false, &lines);
+        assert_eq!(cafe.len(), 2);
+        assert_eq!(&lines[0].1[cafe[0].start_byte..cafe[0].end_byte], "CAF\u{00C9}");
+        assert_eq!(&lines[0].1[cafe[1].start_byte..cafe[1].end_byte], "caf\u{00E9}");
+
+        let uber = TerminalFindState::scan_lines("\u{00FC}ber", false, &lines);
+        assert_eq!(uber.len(), 2);
+        assert_eq!(&lines[1].1[uber[0].start_byte..uber[0].end_byte], "\u{00DC}ber");
+        assert_eq!(&lines[1].1[uber[1].start_byte..uber[1].end_byte], "\u{00FC}ber");
+
+        let omega = TerminalFindState::scan_lines("\u{03C9}mega", false, &lines);
+        assert_eq!(omega.len(), 1);
+        assert_eq!(&lines[1].1[omega[0].start_byte..omega[0].end_byte], "\u{03A9}mega");
+
+        let istanbul = TerminalFindState::scan_lines("\u{0130}stanbul", false, &lines);
+        assert_eq!(istanbul.len(), 1);
+        assert_eq!(
+            &lines[2].1[istanbul[0].start_byte..istanbul[0].end_byte],
+            "\u{0130}stanbul"
+        );
+
+        let kelvin = TerminalFindState::scan_lines("kelvin", false, &lines);
+        assert_eq!(kelvin.len(), 2);
+        assert_eq!(
+            &lines[3].1[kelvin[0].start_byte..kelvin[0].end_byte],
+            "\u{212A}elvin"
+        );
+        assert_eq!(
+            &lines[3].1[kelvin[1].start_byte..kelvin[1].end_byte],
+            "kelvin"
+        );
     }
 }

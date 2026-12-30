@@ -33,6 +33,21 @@ impl TerminalSlot {
         self.extras.profile_menu_open = !self.extras.profile_menu_open;
     }
 
+    /// Returns whether the inline shell profile picker bar is currently expanded.
+    pub(crate) const fn is_profile_menu_open(&self) -> bool {
+        self.extras.profile_menu_open
+    }
+
+    /// Dismisses the inline shell profile picker bar if open.
+    pub(crate) fn close_profile_menu(&mut self) -> bool {
+        if self.extras.profile_menu_open {
+            self.extras.profile_menu_open = false;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Spawns a new native terminal session for the discovered shell profile at `index`.
     pub(crate) fn open_shell_profile(&mut self, index: usize) -> Result<TerminalSessionId, String> {
         self.extras.profile_menu_open = false;
@@ -157,6 +172,11 @@ impl TerminalSlot {
                 let selection = (self.selection_session == Some(id) && self.selection.is_active())
                     .then(|| self.selection.clone());
                 let find_matches = self.pane_visible_find_matches(id, win.first_abs_row, win.lines.len());
+                let command_blocks = if active_id == Some(id) {
+                    self.visible_command_blocks(win.first_abs_row as u64, win.lines.len())
+                } else {
+                    Vec::new()
+                };
                 Some(TerminalSplitPaneView {
                     id,
                     label,
@@ -167,6 +187,7 @@ impl TerminalSlot {
                     cursor: win.cursor,
                     selection,
                     find_matches,
+                    command_blocks,
                 })
             })
             .collect();

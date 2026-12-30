@@ -80,6 +80,10 @@ pub(super) fn handle_terminal_modal_or_rename_key(
             _ => false,
         });
     }
+    if slot.is_profile_menu_open() && virtual_key == super::super::VK_ESCAPE && exact == 0 {
+        let _ = slot.close_profile_menu();
+        return Some(true);
+    }
     None
 }
 
@@ -224,6 +228,59 @@ mod tests {
                 .terminal_slot()
                 .pending_close()
                 .is_none()
+        );
+        dir.push("done");
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap_or(&dir));
+    }
+
+    #[test]
+    fn escape_dismisses_open_profile_picker_without_leaking_to_pty() {
+        let mut dir = std::env::temp_dir().join(format!(
+            "kode-term-profile-esc-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let session = crate::fixture::create_workbench_runtime_with_settings(
+            &kode_core::WorkbenchSettings::new(),
+            crate::workbench_app::shell_state::SettingsState::default(),
+            kpui::prelude::HeadlessHost::new(kpui::prelude::Size::new(
+                kpui::prelude::Px(1280.0),
+                kpui::prelude::Px(820.0),
+            )),
+            &dir,
+            kpui::prelude::WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime failed: {e}"));
+        let mut state = session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .0
+            .clone();
+        {
+            let mut controller = state.controller.borrow_mut();
+            let slot = controller.terminal_slot_mut();
+            slot.toggle_profile_menu();
+            assert!(slot.is_profile_menu_open());
+        }
+        assert_eq!(
+            handle_terminal_modal_or_rename_key(&mut state, crate::workbench_app::input::VK_ESCAPE, 0),
+            Some(true)
+        );
+        assert!(
+            !state
+                .controller
+                .borrow()
+                .terminal_slot()
+                .is_profile_menu_open()
+        );
+        // When already closed, Escape must fall through to find/PTY handling.
+        assert_eq!(
+            handle_terminal_modal_or_rename_key(&mut state, crate::workbench_app::input::VK_ESCAPE, 0),
+            None
         );
         dir.push("done");
         let _ = std::fs::remove_dir_all(dir.parent().unwrap_or(&dir));

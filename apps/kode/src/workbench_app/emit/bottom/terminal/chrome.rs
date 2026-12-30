@@ -209,11 +209,12 @@ fn emit_find_toggles(
     );
 }
 
-/// Emits clickable shell profile chips (`PowerShell`, `CMD`, `Git Bash`, `WSL`) when expanded.
+/// Emits clickable shell profile chips highlighting the active/default profile with a checkmark.
 pub(super) fn emit_profile_picker_bar(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     profiles: &[String],
+    active_profile_idx: Option<usize>,
     node: NodeKey,
 ) {
     if profiles.is_empty() {
@@ -221,17 +222,39 @@ pub(super) fn emit_profile_picker_bar(
     }
     writer.container(node, context.styles.shell.dock.commit_bar, |writer| {
         for (idx, label) in profiles.iter().enumerate() {
-            text_button(
-                writer,
-                node.child(10 + idx as u64),
-                context.styles.shell.controls.button_for(label, false),
-                label,
-                context.styles.text.body,
+            let is_active = active_profile_idx == Some(idx);
+            let chip = node.child(10 + idx as u64);
+            let pill_style = if is_active {
                 context
-                    .routes
-                    .terminal_g1
-                    .bind(RAW_PROFILE_BASE + idx as u64),
-            );
+                    .styles
+                    .shell
+                    .controls
+                    .button_for(&format!("  {label}"), true)
+            } else {
+                context.styles.shell.controls.button_for(label, false)
+            };
+            let fg = if is_active {
+                context.styles.text.white
+            } else {
+                context.styles.text.body
+            };
+            writer.container(chip, pill_style, |writer| {
+                writer.on_click(
+                    context
+                        .routes
+                        .terminal_g1
+                        .bind(RAW_PROFILE_BASE + idx as u64),
+                );
+                writer.a11y(SemanticRole::Button, label);
+                if is_active {
+                    writer.icon_source(
+                        chip.child(1),
+                        KodeIcon::Check.source(),
+                        context.styles.text.white,
+                    );
+                }
+                writer.text_styled(chip.child(2), fg, label);
+            });
         }
     });
 }

@@ -52,6 +52,8 @@ pub(crate) struct TerminalSplitPaneView {
     pub(crate) selection: Option<TerminalSelection>,
     /// Per-pane visible search matches intersecting this leaf's viewport.
     pub(crate) find_matches: Vec<(TerminalFindMatch, bool)>,
+    /// Per-pane OSC-133 command blocks intersecting this leaf's viewport.
+    pub(crate) command_blocks: Vec<super::layout_state::CommandBlockRowView>,
 }
 
 /// Bounded terminal screen projection consumed by `emit/bottom/terminal.rs`.
@@ -71,6 +73,7 @@ pub(crate) struct TerminalScreenView {
     pub(crate) menu_open: bool,
     pub(crate) profile_menu_open: bool,
     pub(crate) available_profiles: Vec<String>,
+    pub(crate) active_profile_idx: Option<usize>,
     pub(crate) find_open: bool,
     pub(crate) find_query: String,
     pub(crate) find_cursor_byte: usize,

@@ -5,28 +5,23 @@
 
 mod chrome;
 mod projection;
+mod row_emit;
 mod split;
+#[cfg(test)]
+mod split_tests;
 mod tabs;
 
 pub(crate) use self::chrome::emit_header_tools;
 pub(crate) use self::tabs::emit_session_tabs_inline;
 
-use kpui::prelude::{
-    BoundAction, NodeKey, Route, SemanticRole, SlotWriter, StyleId, TextHighlight, TextPaintSpan,
-};
+use kpui::prelude::{BoundAction, NodeKey, Route, SemanticRole, SlotWriter};
 
-use self::chrome::{emit_command_block_gutter, emit_find_bar, emit_profile_picker_bar};
-
-use self::projection::{
-    RowOverlays, format_line_with_cursor, project_row_decorations_with_overlays,
-};
+use self::chrome::{emit_find_bar, emit_profile_picker_bar};
+use self::row_emit::{TerminalRowSpec, emit_terminal_row};
 use super::super::common::{RenderContext, command_action, key, text_button};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
-use crate::workbench_app::terminal::links::visible_link_ranges;
-use crate::workbench_app::terminal::{
-    AnsiPalette, AnsiStyleRun, TerminalScreenView, TerminalSelection,
-};
+use crate::workbench_app::terminal::{AnsiPalette, TerminalScreenView, TerminalSelection};
 use kode_core::i18n::ArgValue;
 
 /// Hard ceiling on terminal grid rows emitted per frame to bound shaping and layout cost.
@@ -62,7 +57,13 @@ pub(crate) fn emit_with_extras(
     // Session tabs are merged into the single-row bottom header (see `emit/bottom.rs`);
     // the body only carries transient find/profile bars and the terminal grid.
     if screen.profile_menu_open {
-        emit_profile_picker_bar(writer, context, &screen.available_profiles, node.child(5));
+        emit_profile_picker_bar(
+            writer,
+            context,
+            &screen.available_profiles,
+            screen.active_profile_idx,
+            node.child(5),
+        );
     }
     if screen.find_open {
         emit_find_bar(writer, context, screen, node.child(4));
@@ -80,6 +81,15 @@ pub(crate) fn emit_with_extras(
             context.diff_toolbar,
             area,
         );
+        let bar_overhead_px = if screen.find_open {
+            crate::workbench_app::chrome::tokens::TERMINAL_FIND_HEIGHT_PX
+        } else {
+            0.0
+        } + if screen.profile_menu_open {
+            crate::workbench_app::chrome::tokens::TERMINAL_FIND_HEIGHT_PX
+        } else {
+            0.0
+        };
         split::emit_split_grid(
             writer,
             context,
@@ -87,6 +97,7 @@ pub(crate) fn emit_with_extras(
             screen.split_axis,
             screen.split_ratio,
             focused,
+            bar_overhead_px,
             budget,
             switch_session_route,
             &extras,
@@ -189,6 +200,9 @@ fn emit_grid_body(
             area,
         );
         let visible = screen.lines.len().min(budget.max(1));
+        let base_style = extras
+            .palette
+            .map_or(context.styles.syntax.body, |p| p.fg[0]);
         for (row_idx, line) in screen.lines.iter().take(visible).enumerate() {
             let row_node = node.child(100 + row_idx as u64);
             let runs = screen
@@ -203,151 +217,19 @@ fn emit_grid_body(
                 .command_blocks
                 .iter()
                 .find(|b| b.abs_row == abs_row as u64);
-            let row_spec = RowSpec {
+            let row_spec = TerminalRowSpec {
                 line,
                 runs,
                 abs_row,
                 cursor_col,
                 cursor_style,
+                base_style,
                 block,
+                selection: extras.selection,
                 find_matches: &screen.find_matches,
+                allow_ime_preedit: true,
             };
             emit_terminal_row(writer, context, row_spec, extras, row_node);
         }
     });
-}
-
-/// Per-row emission inputs packed to keep internal helper signatures concise.
-struct RowSpec<'a> {
-    line: &'a str,
-    runs: &'a [AnsiStyleRun],
-    abs_row: usize,
-    cursor_col: Option<usize>,
-    cursor_style: StyleId,
-    block: Option<&'a crate::workbench_app::terminal::layout_state::CommandBlockRowView>,
-    find_matches: &'a [(
-        crate::workbench_app::terminal::find::TerminalFindMatch,
-        bool,
-    )],
-}
-
-/// Emits one fixed-height monospace terminal row with command-block gutter, ANSI spans, and cursor.
-#[allow(
-    clippy::too_many_lines,
-    reason = "single row covers gutter, ANSI spans, cursor, and IME preedit paths"
-)]
-fn emit_terminal_row(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    row: RowSpec<'_>,
-    extras: &TerminalEmitExtras<'_>,
-    node: NodeKey,
-) {
-    let base_style = extras
-        .palette
-        .map_or(context.styles.syntax.body, |p| p.fg[0]);
-    let link_ranges = visible_link_ranges(row.line);
-    let overlays = RowOverlays {
-        find_matches: row.find_matches,
-        link_ranges: &link_ranges,
-    };
-    writer.container(node, context.styles.shell.editor.row, |writer| {
-        if let Some(block) = row.block {
-            emit_command_block_gutter(writer, context, block, node.child(10));
-        }
-        writer.container(
-            node.child(1),
-            context.styles.shell.editor.code_layer,
-            |writer| {
-                if let Some(col) = row.cursor_col {
-                    let (rendered, cursor_range) = format_line_with_cursor(row.line, col);
-                    let (spans, highlights) = project_row_decorations_with_overlays(
-                        &rendered,
-                        row.runs,
-                        row.abs_row,
-                        Some((cursor_range, row.cursor_style)),
-                        extras.palette,
-                        extras.selection,
-                        overlays,
-                    );
-                    if context.shell.active_input
-                        == crate::workbench_app::shell_state::ActiveInput::Terminal
-                        && let Some(ime) = context.ime_composition.filter(|c| !c.is_empty())
-                    {
-                        use crate::workbench_app::emit::editor::ime_preedit::{
-                            ImePreeditStyles, splice_terminal_preedit,
-                        };
-                        let styles = ImePreeditStyles::from_context(
-                            context,
-                            &context.styles.editor_highlights,
-                        );
-                        let (display, shifted, merged) = splice_terminal_preedit(
-                            &rendered,
-                            &spans,
-                            &highlights,
-                            cursor_range.0,
-                            ime,
-                            styles,
-                        );
-                        emit_styled_text(
-                            writer,
-                            node.child(2),
-                            &display,
-                            base_style,
-                            &shifted,
-                            &merged,
-                        );
-                    } else {
-                        emit_styled_text(
-                            writer,
-                            node.child(2),
-                            &rendered,
-                            base_style,
-                            &spans,
-                            &highlights,
-                        );
-                    }
-                } else if row.line.is_empty() {
-                    writer.text_static(node.child(2), base_style, "");
-                } else {
-                    let (spans, highlights) = project_row_decorations_with_overlays(
-                        row.line,
-                        row.runs,
-                        row.abs_row,
-                        None,
-                        extras.palette,
-                        extras.selection,
-                        overlays,
-                    );
-                    emit_styled_text(
-                        writer,
-                        node.child(2),
-                        row.line,
-                        base_style,
-                        &spans,
-                        &highlights,
-                    );
-                }
-            },
-        );
-    });
-}
-
-/// Emits text with validated foreground spans and optional background highlights.
-fn emit_styled_text(
-    writer: &mut SlotWriter,
-    node: NodeKey,
-    text: &str,
-    base_style: StyleId,
-    spans: &[TextPaintSpan],
-    highlights: &[TextHighlight],
-) {
-    if !spans.is_empty() {
-        writer.text_spans(node, text, spans, base_style);
-    } else {
-        writer.text_styled(node, base_style, text);
-    }
-    if !highlights.is_empty() {
-        writer.text_highlights(highlights);
-    }
 }
