@@ -149,3 +149,132 @@ pub(super) fn cycle_message_history(state: &mut WorkbenchState) -> Result<(), St
     }
     recall_last_commit_message(state)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::num::NonZeroU32;
+    use std::path::Path;
+    use std::process::Command;
+    use std::rc::Rc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use kode_git::{DEFAULT_REPO_SCAN_DEPTH, DiffCompareMode, discover_workspace_repos};
+    use kpui::prelude::WindowId;
+
+    use super::open_selected_file_source;
+    use crate::workbench_app::controller::KodeWorkbench;
+    use crate::workbench_app::controller::git_multi_repo::{GitMultiRepoUi, GitRepoUiEntry};
+    use crate::workbench_app::emit::project::commit::tree_rows::workspace_open_path;
+    use crate::workbench_app::messages::WorkbenchState;
+    use crate::workbench_app::messages::git_log_lsp::jump_diff_to_source;
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+    fn init_repo(dir: &Path, file: &str, body: &str) {
+        std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        for args in [
+            &["init", "--quiet", "-b", "main"][..],
+            &["config", "user.name", "Kode Test"][..],
+            &["config", "user.email", "test@kode.local"][..],
+            &["config", "core.autocrlf", "false"][..],
+        ] {
+            let out = Command::new("git")
+                .current_dir(dir)
+                .args(args)
+                .output()
+                .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+            assert!(out.status.success(), "git {args:?} failed");
+        }
+        std::fs::write(dir.join(file), body).unwrap_or_else(|e| panic!("write: {e}"));
+        for args in [&["add", file][..], &["commit", "--quiet", "-m", "init"][..]] {
+            let out = Command::new("git")
+                .current_dir(dir)
+                .args(args)
+                .output()
+                .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+            assert!(out.status.success(), "git {args:?} failed");
+        }
+    }
+
+    #[test]
+    fn workspace_open_path_prefixes_only_active_sub_repo_entries() {
+        let mut multi = GitMultiRepoUi::default();
+        assert_eq!(workspace_open_path(&multi, "main.rs"), "main.rs");
+
+        multi.active_index = Some(0);
+        multi.repos.push(GitRepoUiEntry {
+            index: 0,
+            name: "repo-beta".to_owned(),
+            relative_path: "./repo-beta/".to_owned(),
+            branch: "main".to_owned(),
+            color_slot: 0,
+            is_active: true,
+            expanded: true,
+            branches: Vec::new(),
+            change_count: 1,
+        });
+        assert_eq!(workspace_open_path(&multi, "beta.rs"), "repo-beta/beta.rs");
+        assert_eq!(workspace_open_path(&multi, "src\\lib.rs"), "repo-beta/src/lib.rs");
+        assert_eq!(
+            workspace_open_path(&multi, "repo-beta/beta.rs"),
+            "repo-beta/beta.rs"
+        );
+    }
+
+    #[test]
+    fn secondary_sub_repo_source_and_diff_jump_resolve_without_not_found() {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!(
+            "kode-w23-multirepo-open-{}-{id}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let alpha = root.join("repo-alpha");
+        let beta = root.join("repo-beta");
+        init_repo(&alpha, "alpha.rs", "pub fn alpha() -> i32 { 1 }\n");
+        init_repo(&beta, "beta.rs", "pub fn beta() -> i32 { 2 }\n");
+        std::fs::write(beta.join("beta.rs"), "pub fn beta() -> i32 { 999 }\n")
+            .unwrap_or_else(|e| panic!("write beta: {e}"));
+
+        let wb = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb: {e}"));
+        let mut state = WorkbenchState::new(
+            Rc::new(RefCell::new(wb)),
+            WindowId::new(1, NonZeroU32::MIN),
+        );
+        let repos = discover_workspace_repos(&root, DEFAULT_REPO_SCAN_DEPTH);
+        assert_eq!(repos.len(), 2);
+        let beta_idx = repos
+            .iter()
+            .position(|r| r.dirs.worktree_root.ends_with("repo-beta"))
+            .unwrap_or_else(|| panic!("missing repo-beta"));
+        {
+            let mut c = state.controller.borrow_mut();
+            c.apply_discovered_repos(repos, Some(beta_idx), None, None);
+            let _ = c.switch_active_git_repo(beta_idx);
+            let repo_beta = kode_git::GitCliRepo::open(&beta)
+                .unwrap_or_else(|e| panic!("open beta repo: {e}"));
+            c.sync_multi_cache_from_repo(&repo_beta);
+            c.git_log_mut()
+                .open_diff_path("beta.rs", DiffCompareMode::IndexVsWorktree)
+                .unwrap_or_else(|e| panic!("open beta diff: {e}"));
+            c.sync_diff_active();
+        }
+        state.shell.commit_drawers.tree_nav.select_path("beta.rs");
+        open_selected_file_source(&mut state).unwrap_or_else(|e| panic!("open source: {e}"));
+        assert_eq!(
+            state.controller.borrow().active_relative_path(),
+            "repo-beta/beta.rs"
+        );
+        assert!(state.shell.notice.is_none());
+
+        jump_diff_to_source(&mut state).unwrap_or_else(|e| panic!("jump diff: {e}"));
+        assert_eq!(
+            state.controller.borrow().active_relative_path(),
+            "repo-beta/beta.rs"
+        );
+        assert!(state.shell.notice.is_none());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

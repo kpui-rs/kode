@@ -372,9 +372,10 @@ pub(crate) fn jump_diff_to_source(state: &mut WorkbenchState) -> Result<(), Stri
         return Ok(());
     };
     super::reduce::with_controller(state, |c| {
+        let ws_rel = crate::workbench_app::emit::project::commit::actions_ops::repo_rel_to_workspace_rel(c, &rel_path);
         c.git_log_mut().close_diff();
         c.sync_diff_active();
-        c.open_file_at(&rel_path, line, col).map(|_| ())
+        c.open_file_at(&ws_rel, line, col).map(|_| ())
     })?;
     state.shell.preview_active = false;
     state.shell.active_input = ActiveInput::Editor;
