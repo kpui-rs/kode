@@ -575,3 +575,22 @@ git-w21-minimize = Minimize
 git-w21-close-tab = Close Tab
 git-w21-new-console = New Console
 git-w21-paths = Paths
+
+# Wave 22 Commit Caps
+git-commit-copy-path = Copy Path
+git-commit-copied-path = Copied path: { $path }
+git-commit-show-history = Show History
+git-commit-stash-file = Stash
+git-commit-stash-file-saved = Stashed { $path }
+git-commit-stashes-menu = Stashes ({ $count })
+git-commit-stashes-empty = No stash entries
+git-commit-stash-drop-confirm = Drop { $selector }? This cannot be undone.
+git-commit-stash-drop-btn = Drop Stash
+git-commit-stash-diff-title = Stash Diff: { $selector }
+git-commit-checks-trim-ws = Trim trailing whitespace
+git-commit-checks-final-nl = Ensure final newline
+git-commit-checks-run-now = Run pre-commit checks now
+git-commit-checks-summary = Pre-commit checks: checked { $checked } file(s), formatted { $modified } file(s)
+git-commit-checks-none = No staged text files to check
+git-commit-history-title = History: { $path }
+git-commit-back = Back

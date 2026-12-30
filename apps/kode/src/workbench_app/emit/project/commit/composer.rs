@@ -96,6 +96,7 @@ pub(crate) struct CommitComposerState {
     pub(crate) mode: CommitPanelMode,
     pub(crate) amend: bool,
     pub(crate) reformat_changed: bool,
+    pub(crate) ensure_final_newline: bool,
     pub(crate) input: MultilineTextInput,
     pub(crate) stashed_new_draft: Option<String>,
     pub(crate) repo_drafts: RepoDraftStore,
@@ -120,6 +121,7 @@ impl CommitComposerState {
             mode: CommitPanelMode::Changelist,
             amend: false,
             reformat_changed: false,
+            ensure_final_newline: false,
             input: MultilineTextInput::new("")
                 .with_placeholder(tr("git-commit-placeholder"))
                 .with_min_height(COMPOSER_MIN_HEIGHT_PX),
@@ -258,11 +260,7 @@ fn emit_composer_toolbar(
     let history_a11y = tr("git-commit-history-a11y");
     let checks_a11y = tr("git-commit-checks-a11y");
     let colors = context.shell.theme.colors();
-    let checks_color = if composer.reformat_changed {
-        colors.accent
-    } else {
-        colors.text_muted
-    };
+    let checks_color = if composer.reformat_changed || composer.ensure_final_newline { colors.accent } else { colors.text_muted };
     writer.begin_container(node, context.styles.shell.frame.fit_row);
     apply_fixed_size(writer, effective_commit_panel_width(context), COMPOSER_TOOLBAR_HEIGHT_PX);
     // `fit_row` and `topbar_group` already apply a 4px gap; avoid extra gap boxes that clip EN controls at 268px.
@@ -286,7 +284,7 @@ fn emit_composer_toolbar(
     apply_fixed_size(writer, FIXED_ICON_PX, FIXED_ICON_PX);
     writer.end();
     writer.begin_container(node.child(14), context.styles.shell.frame.topbar_group);
-    writer.on_click(e2.bind(CommitE2Msg::ToggleReformatChecks.encode()));
+    writer.on_click(e2.bind(CommitE2Msg::ToggleChecksMenu.encode()));
     writer.a11y(SemanticRole::ToggleButton, &checks_a11y);
     writer.canvas(node.child(15), context.styles.shell.frame.topbar_group, checks_icon_commands(checks_color));
     apply_fixed_size(writer, FIXED_ICON_PX, FIXED_ICON_PX);

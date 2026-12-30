@@ -3,8 +3,6 @@
 
 //! DD-14 action executors for 3-way merge, line staging, discard confirmation, stash rows, and rebase.
 
-use std::path::Path;
-
 use kode_core::i18n::ArgValue;
 use kode_git::{
     GitCliRepo, MergeConflictAction, StageLine, StashPopOutcome, apply_stash, drop_stash,
@@ -12,7 +10,7 @@ use kode_git::{
 };
 
 use super::super::stash_history::refresh_stash_entries;
-use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::i18n::tr_args;
 use crate::workbench_app::messages::WorkbenchState;
 
 /// Encodes a selectable diff line into a compact `u64` payload (`bit 0 = is_new`, `bit 1 = shift`).
@@ -40,14 +38,10 @@ pub(crate) const fn decode_stage_line(raw: u64) -> (StageLine, bool) {
     (line, shift)
 }
 
-/// Opens a repository handle at the active workspace root.
+/// Opens a repository handle at the active sub-repository root (fallback workspace root).
 fn open_repo(state: &WorkbenchState) -> Result<GitCliRepo, String> {
-    let root = state
-        .controller
-        .try_borrow()
-        .map_err(|_| tr("git-repo-unavailable"))?
-        .workspace_root_str();
-    GitCliRepo::open(Path::new(&root)).map_err(|err| err.to_string())
+    let root = super::super::actions_ops::active_repo_root(state)?;
+    GitCliRepo::open(&root).map_err(|err| err.to_string())
 }
 
 fn lookup_path(state: &WorkbenchState, path_id: u64) -> Option<String> {

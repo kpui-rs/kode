@@ -106,6 +106,15 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
                         "common-dock-more-files",
                         command_action(context, Command::ToggleExplorerMenu),
                     )
+                } else if panel == PanelId::Commit {
+                    (
+                        KodeIcon::MoreVertical,
+                        "git-commit-options-a11y",
+                        context
+                            .routes
+                            .commit_e2
+                            .bind(commit::actions::CommitE2Msg::ToggleMoreMenu.encode()),
+                    )
                 } else {
                     let zone = context.shell.placement(panel).zone;
                     (

@@ -7,18 +7,23 @@ pub(crate) mod actions_ops;
 mod actions_ops_w21;
 pub(crate) mod composer;
 pub(crate) mod drawers;
+mod file_actions;
 pub(crate) mod menus;
+mod multi_repo_actions;
 mod multi_repo_tree;
 pub(crate) mod repo_palette;
 pub(crate) mod stash_history;
 pub(crate) mod tree;
 mod tree_rows;
+mod w22_menus;
 pub(crate) mod widgets;
 
 #[cfg(test)]
 mod tests_b9;
 #[cfg(test)]
 mod tests_w6_commit_idea;
+#[cfg(test)]
+mod tests_w22_commit_caps;
 #[cfg(test)]
 mod tests_wp_e2;
 #[cfg(test)]
@@ -56,6 +61,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         menus::emit_context_menu(writer, context, node.child(12));
         emit_prompt(writer, context, node.child(15));
         drawers::emit_discard_confirm_if_pending(writer, context, node.child(18));
+        drawers::emit_stash_banners_if_pending(writer, context, node.child(25));
         emit_hairline_divider(writer, context, node.child(19));
         let staged_count = staged_commit_count(&context.view.commit_entries);
         composer::emit_composer(writer, context, node.child(20), staged_count);

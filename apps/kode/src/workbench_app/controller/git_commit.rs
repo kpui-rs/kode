@@ -5,6 +5,7 @@
 mod apply;
 pub(crate) mod branch_ops;
 mod commit_worker;
+pub(crate) mod pre_commit;
 pub(crate) mod quick_ops;
 mod reduce;
 #[cfg(test)]

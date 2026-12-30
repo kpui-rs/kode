@@ -119,7 +119,7 @@ fn emit_dirty_repo_subtree(
     let stage_action = if is_active {
         e2.bind(CommitE2Msg::ToggleStageChangesRoot.encode())
     } else {
-        e2.bind(CommitE2Msg::SwitchGitRepo(group.repo_index as u64).encode())
+        e2.bind(CommitE2Msg::SwitchAndToggleStageRepo(group.repo_index as u64).encode())
     };
     emit_repo_row(
         writer, context, group_node,
@@ -185,7 +185,10 @@ fn emit_inactive_repo_file_row(
     repo_index: usize,
 ) {
     let e2 = &context.routes.commit_e2;
-    let switch_action = e2.bind(CommitE2Msg::SwitchGitRepo(repo_index as u64).encode());
+    let path_id = context.intern(entry.path());
+    let packed = super::multi_repo_actions::pack_repo_path(repo_index, path_id);
+    let diff_action = e2.bind(CommitE2Msg::SwitchAndOpenDiff(packed).encode());
+    let stage_action = e2.bind(CommitE2Msg::SwitchAndToggleStageFile(packed).encode());
     let status_fg = git_style(context, entry_file_status(entry));
     let stage_lbl = tr("git-tree-stage-toggle");
     let (file_icon_src, file_icon_style) = crate::icons::theme::resolve_entry_icon(
@@ -195,10 +198,10 @@ fn emit_inactive_repo_file_row(
         EntryKind::File,
     );
     writer.begin_container(row, context.styles.shell.dock.tree_row);
-    writer.on_click(switch_action);
+    writer.on_click(diff_action);
     writer.a11y(SemanticRole::TreeItem, entry.path());
     emit_indent_spacer(writer, context, row.child(4), indent_px);
-    emit_checkbox(writer, context, row.child(1), entry.stage_state(), Some(switch_action), &stage_lbl);
+    emit_checkbox(writer, context, row.child(1), entry.stage_state(), Some(stage_action), &stage_lbl);
     emit_fixed_icon(writer, context, row.child(2), file_icon_src, file_icon_style, FIXED_ICON_PX);
     writer.text_styled(row.child(3), status_fg, display_name);
     writer.end();

@@ -3,6 +3,8 @@
 
 //! Multiplexed Wave E Commit panel messages, route registration, and reducer dispatch.
 
+#[path = "actions_codec.rs"]
+mod codec;
 #[path = "dd14_actions.rs"]
 pub(crate) mod dd14_actions;
 
@@ -100,169 +102,18 @@ pub(crate) enum CommitE2Msg {
     CycleMessageHistory,
     ToggleReformatChecks,
     ToggleCommitOptions,
+    SwitchAndOpenDiff(u64),
+    SwitchAndToggleStageFile(u64),
+    SwitchAndToggleStageRepo(u64),
+    OpenStashListMenu,
+    CloseStashDiffPreview,
+    CopyFilePath(u64),
+    ShowFileHistory(u64),
+    StashFile(u64),
+    ToggleChecksMenu,
+    ToggleEnsureFinalNewline,
+    RunPreCommitChecksNow,
     Noop,
-}
-
-impl CommitE2Msg {
-    /// Losslessly packs a Commit WP-E2 / DD-14 message into a `u64` route payload.
-    pub(crate) const fn encode(self) -> u64 {
-        match self {
-            Self::OpenDiff(id) => 1 | (id << 8),
-            Self::ToggleMode => 2,
-            Self::DivergedRebase => 3,
-            Self::DivergedMerge => 4,
-            Self::DivergedForceConfirm => 5,
-            Self::DivergedCancel => 6,
-            Self::CommitStagedOnly => 7,
-            Self::SwitchToStagingAndCommit => 8,
-            Self::UndoLastCommit => 9,
-            Self::ConfirmUndoRootCommit => 10,
-            Self::OpenPushPreview => 11,
-            Self::ClosePushPreview => 12,
-            Self::ConfirmPushPreview => 13,
-            Self::AddToGitignore(id) => 14 | (id << 8),
-            Self::ToggleStashesDrawer => 15,
-            Self::ToggleWorktreesDrawer => 16,
-            Self::ToggleRecentDrawer => 17,
-            Self::StashSave => 18,
-            Self::StashPop => 19,
-            Self::FileHistory => 20,
-            Self::ToggleBlame => 21,
-            Self::CherryPickLatest => 22,
-            Self::RevertLatest => 23,
-            Self::CompareBranches => 24,
-            Self::DiscardConfirm(id) => 25 | (id << 8),
-            Self::DiscardCancel => 26,
-            Self::StashApply(i) => 27 | (i << 8),
-            Self::StashPopAt(i) => 28 | (i << 8),
-            Self::StashDropPrompt(i) => 29 | (i << 8),
-            Self::StashDropConfirm(i) => 30 | (i << 8),
-            Self::StashDropCancel => 31,
-            Self::StashDiff(i) => 32 | (i << 8),
-            Self::MergeAcceptCurrent(id) => 33 | (id << 8),
-            Self::MergeAcceptIncoming(id) => 34 | (id << 8),
-            Self::MergeAcceptBoth(id) => 35 | (id << 8),
-            Self::MergeUndo(id) => 36 | (id << 8),
-            Self::MergePrevConflict => 37,
-            Self::MergeNextConflict => 38,
-            Self::MergeAcceptAllCurrent => 39,
-            Self::MergeAcceptAllIncoming => 40,
-            Self::MergeOpen3Pane => 41,
-            Self::MergeApplyResolved => 42,
-            Self::DiffToggleLine(raw) => 43 | (raw << 8),
-            Self::DiffStageSelectedLines => 44,
-            Self::DiffUnstageSelectedLines => 45,
-            Self::DiffRevertSelectedLines => 46,
-            Self::DiffClearLineSelection => 47,
-            Self::CommitTreeSelect(id) => 48 | (id << 8),
-            Self::BranchRebase(id) => 49 | (id << 8),
-            Self::ToggleGroupMenu => 50,
-            Self::ToggleMoreMenu => 51,
-            Self::CloseMenu => 52,
-            Self::SetGroupBy(mode) => 53 | (mode << 8),
-            Self::OpenRowContextMenu(id) => 54 | (id << 8),
-            Self::OpenStashContextMenu(idx) => 55 | (idx << 8),
-            Self::RequestDiscardPath(id) => 56 | (id << 8),
-            Self::RollbackSelected => 57,
-            Self::OpenSelectedDiff => 58,
-            Self::ToggleChangesRoot => 59,
-            Self::ToggleUnversionedRoot => 60,
-            Self::ToggleStageChangesRoot => 61,
-            Self::ToggleStageUnversionedRoot => 62,
-            Self::SwitchGitRepo(idx) => 63 | (idx << 8),
-            Self::ToggleBranchRepoExpand(idx) => 64 | (idx << 8),
-            Self::ToggleCommitRepoCollapse(idx) => 65 | (idx << 8),
-            Self::SelectGitLogRepo(idx) => 66 | (idx << 8),
-            Self::InitWorkspaceRepo => 67,
-            Self::OpenSelectedSource => 68,
-            Self::RecallLastCommit => 69,
-            Self::CycleMessageHistory => 70,
-            Self::ToggleReformatChecks => 71,
-            Self::ToggleCommitOptions => 72,
-            Self::Noop => 0,
-        }
-    }
-
-    /// Decodes a `u64` route payload back into a typed `CommitE2Msg`.
-    pub(crate) const fn decode(raw: u64) -> Self {
-        let tag = raw & 0xff;
-        let arg = raw >> 8;
-        match tag {
-            1 => Self::OpenDiff(arg),
-            2 => Self::ToggleMode,
-            3 => Self::DivergedRebase,
-            4 => Self::DivergedMerge,
-            5 => Self::DivergedForceConfirm,
-            6 => Self::DivergedCancel,
-            7 => Self::CommitStagedOnly,
-            8 => Self::SwitchToStagingAndCommit,
-            9 => Self::UndoLastCommit,
-            10 => Self::ConfirmUndoRootCommit,
-            11 => Self::OpenPushPreview,
-            12 => Self::ClosePushPreview,
-            13 => Self::ConfirmPushPreview,
-            14 => Self::AddToGitignore(arg),
-            15 => Self::ToggleStashesDrawer,
-            16 => Self::ToggleWorktreesDrawer,
-            17 => Self::ToggleRecentDrawer,
-            18 => Self::StashSave,
-            19 => Self::StashPop,
-            20 => Self::FileHistory,
-            21 => Self::ToggleBlame,
-            22 => Self::CherryPickLatest,
-            23 => Self::RevertLatest,
-            24 => Self::CompareBranches,
-            25 => Self::DiscardConfirm(arg),
-            26 => Self::DiscardCancel,
-            27 => Self::StashApply(arg),
-            28 => Self::StashPopAt(arg),
-            29 => Self::StashDropPrompt(arg),
-            30 => Self::StashDropConfirm(arg),
-            31 => Self::StashDropCancel,
-            32 => Self::StashDiff(arg),
-            33 => Self::MergeAcceptCurrent(arg),
-            34 => Self::MergeAcceptIncoming(arg),
-            35 => Self::MergeAcceptBoth(arg),
-            36 => Self::MergeUndo(arg),
-            37 => Self::MergePrevConflict,
-            38 => Self::MergeNextConflict,
-            39 => Self::MergeAcceptAllCurrent,
-            40 => Self::MergeAcceptAllIncoming,
-            41 => Self::MergeOpen3Pane,
-            42 => Self::MergeApplyResolved,
-            43 => Self::DiffToggleLine(arg),
-            44 => Self::DiffStageSelectedLines,
-            45 => Self::DiffUnstageSelectedLines,
-            46 => Self::DiffRevertSelectedLines,
-            47 => Self::DiffClearLineSelection,
-            48 => Self::CommitTreeSelect(arg),
-            49 => Self::BranchRebase(arg),
-            50 => Self::ToggleGroupMenu,
-            51 => Self::ToggleMoreMenu,
-            52 => Self::CloseMenu,
-            53 => Self::SetGroupBy(arg),
-            54 => Self::OpenRowContextMenu(arg),
-            55 => Self::OpenStashContextMenu(arg),
-            56 => Self::RequestDiscardPath(arg),
-            57 => Self::RollbackSelected,
-            58 => Self::OpenSelectedDiff,
-            59 => Self::ToggleChangesRoot,
-            60 => Self::ToggleUnversionedRoot,
-            61 => Self::ToggleStageChangesRoot,
-            62 => Self::ToggleStageUnversionedRoot,
-            63 => Self::SwitchGitRepo(arg),
-            64 => Self::ToggleBranchRepoExpand(arg),
-            65 => Self::ToggleCommitRepoCollapse(arg),
-            66 => Self::SelectGitLogRepo(arg),
-            67 => Self::InitWorkspaceRepo,
-            68 => Self::OpenSelectedSource,
-            69 => Self::RecallLastCommit,
-            70 => Self::CycleMessageHistory,
-            71 => Self::ToggleReformatChecks,
-            72 => Self::ToggleCommitOptions,
-            _ => Self::Noop,
-        }
-    }
 }
 
 /// Registers the single multiplexed WP-E2 Commit route into `AppSetup`.
@@ -412,9 +263,26 @@ fn reduce_w6_menu_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Result<()
         }
         CommitE2Msg::ToggleMoreMenu => {
             let open = state.shell.commit_drawers.active_menu == CommitMenuKind::More;
-            state.shell.commit_drawers.active_menu = if open { CommitMenuKind::None } else { CommitMenuKind::More };
+            if open {
+                state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+            } else {
+                super::stash_history::refresh_stash_entries(state);
+                state.shell.commit_drawers.active_menu = CommitMenuKind::More;
+            }
             Ok(())
         }
+        CommitE2Msg::OpenStashListMenu => {
+            super::stash_history::refresh_stash_entries(state);
+            state.shell.commit_drawers.active_menu = CommitMenuKind::StashList;
+            Ok(())
+        }
+        CommitE2Msg::CloseStashDiffPreview => {
+            state.shell.commit_drawers.stash_diff_preview = None;
+            Ok(())
+        }
+        CommitE2Msg::CopyFilePath(id) => super::file_actions::copy_commit_file_path(state, id),
+        CommitE2Msg::ShowFileHistory(id) => super::file_actions::show_file_history_for_path(state, id),
+        CommitE2Msg::StashFile(id) => super::file_actions::stash_single_file(state, id),
         CommitE2Msg::CloseMenu => { state.shell.commit_drawers.active_menu = CommitMenuKind::None; Ok(()) }
         CommitE2Msg::SetGroupBy(raw) => {
             state.shell.commit_group = commit_group_for_raw(raw);
@@ -462,6 +330,15 @@ fn commit_group_for_raw(raw: u64) -> crate::workbench_app::shell_state::CommitGr
 fn try_reduce_multi_repo_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Option<Result<(), String>> {
     if let Some(res) = super::actions_ops_w21::try_reduce_w21_msg(state, msg) { return Some(res); }
     match msg {
+        CommitE2Msg::SwitchAndOpenDiff(raw) => {
+            Some(super::multi_repo_actions::switch_and_open_diff(state, raw))
+        }
+        CommitE2Msg::SwitchAndToggleStageFile(raw) => {
+            Some(super::multi_repo_actions::switch_and_toggle_stage_file(state, raw))
+        }
+        CommitE2Msg::SwitchAndToggleStageRepo(idx) => {
+            Some(super::multi_repo_actions::switch_and_toggle_stage_repo(state, idx as usize))
+        }
         CommitE2Msg::SwitchGitRepo(idx) | CommitE2Msg::ToggleBranchRepoExpand(idx)
         | CommitE2Msg::ToggleCommitRepoCollapse(idx) | CommitE2Msg::SelectGitLogRepo(idx) => {
             crate::workbench_app::controller::git_multi_repo::dispatch_multi_repo_action(state, msg, idx as usize);

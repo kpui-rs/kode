@@ -273,13 +273,32 @@ fn run_commit(state: &mut WorkbenchState, push_mode: CommitPushMode) -> Result<(
         state.shell.commit_message.clone()
     };
     let amend = state.shell.commit_composer.amend || state.shell.commit_amend;
+    let opts = super::pre_commit::PreCommitOptions {
+        trim_trailing_ws: state.shell.commit_composer.reformat_changed,
+        ensure_final_newline: state.shell.commit_composer.ensure_final_newline,
+    };
+    let mut checks_notice = None;
+    if !message.trim().is_empty() && opts.any_enabled() {
+        let root = state
+            .controller
+            .try_borrow()
+            .map_err(|_| "workbench controller is already borrowed".to_owned())?
+            .active_git_repo_root();
+        let summary = super::pre_commit::apply_pre_commit_checks(&root, opts)?;
+        if summary.modified_files > 0 {
+            if let Ok(mut controller) = state.controller.try_borrow_mut() {
+                controller.refresh_git_state();
+            }
+            checks_notice = Some(super::pre_commit::format_pre_commit_notice(&summary));
+        }
+    }
     // Kick off the full verified commit on a worker so the UI thread never blocks on Git.
     state
         .controller
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_owned())?
         .begin_commit_async(message, amend, push_mode)?;
-    state.shell.notice = Some(tr("git-committing"));
+    state.shell.notice = Some(checks_notice.unwrap_or_else(|| tr("git-committing")));
     Ok(())
 }
 
