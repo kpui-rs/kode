@@ -18,6 +18,7 @@ const VK_PRIOR: u32 = 0x21;
 const VK_NEXT: u32 = 0x22;
 const VK_UP: u32 = 0x26;
 const VK_DOWN: u32 = 0x28;
+const VK_F: u32 = 0x46;
 const VK_K: u32 = 0x4B;
 const VK_S: u32 = 0x53;
 const VK_0: u32 = 0x30;
@@ -235,6 +236,9 @@ pub(super) fn handle_w10_key(
     if super::idea_shortcuts::handle_settings_chord(state, virtual_key, modifiers) {
         return Some((true, CaptureRequest::Keep));
     }
+    if handle_shift_alt_format_shortcut(state, virtual_key, modifiers, exact) {
+        return Some((true, CaptureRequest::Keep));
+    }
     if state.w10.chord_k_armed {
         state.w10.chord_k_armed = false;
         if virtual_key == VK_S && exact == MOD_CONTROL {
@@ -262,6 +266,33 @@ pub(super) fn handle_w10_key(
         }
     }
     None
+}
+
+/// Dispatches `Shift+Alt+F` globally for the active editable document even while the Explorer
+/// tree holds keyboard focus (for example after single-clicking a file row or blank editor tail).
+fn handle_shift_alt_format_shortcut(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    modifiers: u16,
+    exact: u16,
+) -> bool {
+    if virtual_key != VK_F
+        || exact != (MOD_SHIFT | MOD_ALT)
+        || (modifiers & 8) != 0
+        || super::has_blocking_overlay(state)
+        || state.shell.active_input != crate::workbench_app::shell_state::ActiveInput::Editor
+    {
+        return false;
+    }
+    let has_editable_doc = state.controller.try_borrow().is_ok_and(|c| {
+        c.active_document_snapshot().is_some()
+            && !c.is_diff_toolbar_active()
+            && !c.has_preview_snapshot()
+    });
+    if !has_editable_doc {
+        return false;
+    }
+    crate::workbench_app::messages::reduce_tools::format_save::format_selection_or_document(state)
 }
 
 /// Applies `Ctrl+=` / `Ctrl+-` / `Ctrl+0` global UI zoom without cumulative rounding drift.
