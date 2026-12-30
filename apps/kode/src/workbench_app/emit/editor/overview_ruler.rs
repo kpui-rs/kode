@@ -323,7 +323,9 @@ pub(super) fn emit_editor_overview_ruler(
     ) {
         writer.set_layout_override(ov);
     }
-    ruler.emit(writer, parent.child(2), track_h, ruler_styles);
+    if !ruler.marks().is_empty() || ruler.viewport().is_some() {
+        ruler.emit(writer, parent.child(2), track_h, ruler_styles);
+    }
     writer.end();
 }
 

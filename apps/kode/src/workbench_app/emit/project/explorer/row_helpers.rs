@@ -5,23 +5,14 @@
 
 use kode_core::workspace::GitFileStatus;
 use kpui::prelude::{NodeKey, Point, Px, SlotWriter, StyleId};
-use kpui::types::{Color, LayoutOverride, LayoutOverrideFlags, VectorCommand};
 
 use crate::explorer::is_dirty_status;
-use crate::theme::metrics::{TREE_INDENT, TREE_ROW as ROW_HEIGHT_PX};
+use crate::theme::metrics::TREE_INDENT;
 use crate::workbench_app::chrome::tokens::{
-    CONTROL_GAP, FILE_ICON_GRID_PX, RADIUS_ROW, font_scale, spacing,
+    CONTROL_GAP, FILE_ICON_GRID_PX, font_scale, spacing,
 };
 use crate::workbench_app::emit::common::{RenderContext, git_style};
 use crate::workbench_app::font_metrics::{text_width_px, truncate_prefix_with_ellipsis};
-
-/// Diameter of the centered filled directory Git dirty dot (logical pixels).
-pub(super) const GIT_DOT_PX: f32 = 6.0;
-/// Slot width housing the centered directory Git dirty dot (logical pixels).
-const GIT_DOT_SLOT_PX: f32 = 12.0;
-/// Crisp focused blue selection fill for Explorer rows in Dark mode (`9.9:1` vs white ink).
-pub(super) const DARK_EXPLORER_SELECTED_BG: Color =
-    Color::from_rgba8_unpremultiplied(0x2E, 0x43, 0x6E, 0xFF);
 
 /// Returns whether an Explorer row matches the active editor tab path (separator-normalized).
 pub(super) fn is_active_editor_file(active_path: &str, row_path: &str, directory: bool) -> bool {
@@ -58,72 +49,6 @@ pub(super) fn rounded_rect_points(w: f32, h: f32, radius: f32) -> Vec<Point<Px>>
         }
     }
     pts
-}
-
-/// Returns the crisp blue active selection background for an Explorer row in either theme.
-///
-/// Dark mode uses `#2E436E` for high-contrast white text (`>9.9:1`), while Light mode uses the
-/// active theme's sky-blue `selection_bg` paired with dark body ink (`>11:1` in default light).
-pub(super) const fn explorer_selected_row_bg(
-    theme: crate::workbench_app::theme::UiTheme,
-    colors: crate::workbench_app::theme::ThemeColors,
-) -> Color {
-    match theme {
-        crate::workbench_app::theme::UiTheme::Dark => DARK_EXPLORER_SELECTED_BG,
-        crate::workbench_app::theme::UiTheme::Light => colors.selection_bg,
-    }
-}
-
-/// Emits a subtle rounded-pill tint behind an unselected active editor row.
-pub(super) fn emit_current_file_backdrop(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    pill_w: f32,
-    pill_h: f32,
-) {
-    let dark = context.shell.theme == crate::workbench_app::theme::UiTheme::Dark;
-    let ink = if dark { Color::WHITE } else { Color::BLACK };
-    let tint = kpui::kit::with_alpha(ink, if dark { 0.08 } else { 0.07 });
-    emit_row_pill_backdrop(writer, context, node, pill_w, pill_h, tint);
-}
-
-/// Emits the crisp blue rounded selection highlight behind the active Explorer row.
-pub(super) fn emit_selected_row_backdrop(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    pill_w: f32,
-    pill_h: f32,
-) {
-    let fill = explorer_selected_row_bg(context.shell.theme, context.shell.theme.colors());
-    emit_row_pill_backdrop(writer, context, node, pill_w, pill_h, fill);
-}
-
-/// Paints a rounded pill polygon anchored at `(0, 0)` without consuming row flex space.
-fn emit_row_pill_backdrop(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    pill_w: f32,
-    pill_h: f32,
-    color: Color,
-) {
-    let points = rounded_rect_points(pill_w, pill_h, RADIUS_ROW);
-    writer.canvas(
-        node,
-        context.styles.shell.dock.body,
-        vec![VectorCommand::FillPolygon { points, color }],
-    );
-    if let Ok(ov) = LayoutOverride::new_checked(
-        pill_w,
-        pill_h,
-        0.0,
-        0.0,
-        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H | LayoutOverrideFlags::LOCAL_OFFSET,
-    ) {
-        writer.set_layout_override(ov);
-    }
 }
 
 /// Returns the cleaned, dimmed workspace path rendered beside a depth-0 root folder row.
@@ -189,30 +114,16 @@ pub(super) fn emit_row_git_indicator(
             || is_dirty_status(row.status)
             || has_dirty_git_descendant(context, &row.path))
     {
-        let dot_color = if selected_dark {
-            Color::WHITE
+        let dot_style = if selected_dark {
+            context.styles.shell.dock.explorer_dirty_dot_white
         } else {
-            context.shell.theme.colors().accent
+            context.styles.shell.dock.explorer_dirty_dot
         };
-        let slot_h = ROW_HEIGHT_PX - 2.0;
-        writer.canvas(
-            parent.child(5),
-            context.styles.shell.dock.body,
-            vec![VectorCommand::FillCircle {
-                center: Point::new(Px(GIT_DOT_SLOT_PX * 0.5), Px(slot_h * 0.5)),
-                radius: Px(GIT_DOT_PX * 0.5),
-                color: dot_color,
-            }],
-        );
-        if let Ok(ov) = LayoutOverride::new_checked(
-            GIT_DOT_SLOT_PX,
-            slot_h,
-            0.0,
-            0.0,
-            LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
-        ) {
-            writer.set_layout_override(ov);
-        }
+        let slot = parent.child(5);
+        writer.begin_container(slot, context.styles.shell.dock.explorer_dirty_dot_slot);
+        writer.begin_container(slot.child(1), dot_style);
+        writer.end();
+        writer.end();
     }
 }
 

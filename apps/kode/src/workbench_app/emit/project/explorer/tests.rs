@@ -298,10 +298,10 @@ fn assert_explorer_options_menu_items(
 }
 
 #[test]
-fn explorer_selected_row_emits_blue_canvas_backdrop_in_committed_frame() {
-    use kpui::prelude::{Px, Size, WindowId};
+fn explorer_selected_row_uses_pure_blue_quad_with_zero_canvas_primitives() {
+    use kpui::prelude::{Px, Size, StateMask, WindowId};
 
-    let dir = std::env::temp_dir().join(format!("kode-w28-explorer-sel-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("kode-w29-explorer-quad-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::create_dir_all(&dir);
     let _ = std::fs::write(dir.join("main.rs"), "fn main() {}\n");
@@ -314,6 +314,22 @@ fn explorer_selected_row_emits_blue_canvas_backdrop_in_committed_frame() {
     )
     .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
     let _ = session.runtime.rebuild_frame();
+    let kernel = session.runtime.kernel();
+    let left_slots = kernel
+        .committed_scope_slots(session.scopes.left)
+        .unwrap_or(&[]);
+    assert!(
+        left_slots
+            .iter()
+            .all(|s| kernel.committed_canvas_commands(session.scopes.left, s).is_none()),
+        "Explorer must emit zero Canvas slots (pure styled quads only)"
+    );
+    assert!(
+        session.runtime.frame_plan().canvas_primitives().is_empty(),
+        "clean workbench frame must emit zero CanvasPrimitives from Explorer"
+    );
+    let palette =
+        crate::workbench_app::theme::palette_for_preset(crate::theme::KodeThemeId::KodeDark);
     let first_row_key = session
         .controller
         .borrow_mut()
@@ -323,17 +339,91 @@ fn explorer_selected_row_emits_blue_canvas_backdrop_in_committed_frame() {
         .find(|r| r.selected)
         .map(|r| r.key);
     if let Some(row_key) = first_row_key {
-        let backdrop_key = kpui::prelude::NodeKey::from_row(row_key).child(9);
-        let left_slots = session
-            .runtime
-            .kernel()
-            .committed_scope_slots(session.scopes.left)
-            .unwrap_or(&[]);
+        let rk = kpui::prelude::NodeKey::from_row(row_key);
         assert!(
-            left_slots.iter().any(|s| s.key == backdrop_key),
-            "selected explorer row must emit blue backdrop canvas at child(9)"
+            !left_slots.iter().any(|s| s.key == rk.child(9)),
+            "selected explorer row must not emit legacy child(9) canvas backdrop"
         );
+        let row_slot = left_slots
+            .iter()
+            .find(|s| s.key == rk)
+            .unwrap_or_else(|| panic!("missing selected explorer row slot"));
+        let resolved = session
+            .runtime
+            .style_table()
+            .resolve(row_slot.style, StateMask::NONE, &palette)
+            .unwrap_or_else(|e| panic!("resolve row style: {e:?}"));
+        assert_eq!(resolved.background(), DARK_EXPLORER_SELECTED_BG);
+        assert!((resolved.corner_radii().top_left.0 - 6.0).abs() <= f32::EPSILON);
     }
+    drop(session);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn clean_perf_20000_frame_emits_zero_canvas_primitives_and_keeps_14px_track() {
+    use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("kode-w29-clean-canvas-{}-{nonce}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let mut src = String::with_capacity(64_000);
+    for i in 0..4_000 {
+        src.push_str(&format!("pub fn item_{i:05}(x: u32) -> u32 {{\n    let y = x + {i};\n    y\n}}\n\n"));
+    }
+    std::fs::write(dir.join("perf_20000.rs"), src).unwrap_or_else(|e| panic!("write: {e}"));
+    let mut session = crate::fixture::create_workbench_runtime_with_settings(
+        &kode_core::WorkbenchSettings::new(),
+        crate::workbench_app::shell_state::SettingsState::default(),
+        HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let id = session
+        .runtime
+        .state()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0
+        .paths
+        .borrow_mut()
+        .intern("perf_20000.rs");
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::OpenFile(id))
+        .unwrap_or_else(|e| panic!("{e}"));
+    session
+        .runtime
+        .state()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0
+        .controller
+        .borrow_mut()
+        .scroll_active_vertical(2);
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::FocusEditor)
+        .unwrap_or_else(|e| panic!("{e}"));
+    let _ = session.runtime.rebuild_frame();
+    assert!(
+        session.runtime.frame_plan().canvas_primitives().is_empty(),
+        "clean perf_20000 frame must emit zero CanvasPrimitives (Explorer + overview ruler)"
+    );
+    let ruler_key = kpui::prelude::NodeKey::from_str("kode/editor/surface").child(31);
+    let editor_slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.editor)
+        .unwrap_or(&[]);
+    assert!(
+        editor_slots.iter().any(|s| s.key == ruler_key),
+        "unified 14px overview_ruler_track quad must remain emitted"
+    );
+    assert!(
+        !editor_slots.iter().any(|s| s.key == ruler_key.child(2)),
+        "clean frame with zero marks must skip empty OverviewRuler subtree"
+    );
     drop(session);
     let _ = std::fs::remove_dir_all(&dir);
 }

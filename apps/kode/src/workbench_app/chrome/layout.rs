@@ -95,6 +95,16 @@ pub(crate) struct DockStyles {
     pub(crate) tool_tab_active: StyleId,
     pub(crate) tree_row: StyleId,
     pub(crate) tree_row_selected: StyleId,
+    /// Rounded pill style for the active selected Explorer row (pure quad, zero canvas).
+    pub(crate) explorer_row_selected: StyleId,
+    /// Rounded pill style for an unselected Explorer row matching the open editor tab.
+    pub(crate) explorer_row_current: StyleId,
+    /// Fixed centered slot housing the `6x6` dirty-directory dot.
+    pub(crate) explorer_dirty_dot_slot: StyleId,
+    /// Pure SDF-rounded `6x6` accent circle for dirty directories (zero canvas barrier).
+    pub(crate) explorer_dirty_dot: StyleId,
+    /// High-contrast white `6x6` dirty-directory dot on dark blue selected rows.
+    pub(crate) explorer_dirty_dot_white: StyleId,
     pub(crate) scrollbar_track: StyleId,
     pub(crate) scrollbar_thumb: StyleId,
 }

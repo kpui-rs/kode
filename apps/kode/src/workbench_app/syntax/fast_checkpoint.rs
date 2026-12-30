@@ -19,13 +19,13 @@ use super::{MAX_LINE_SLICE_BYTES, read_line_slice};
 use crate::workbench_app::model::{SyntaxKind, SyntaxSpanView};
 
 /// Physical lines between consecutive stored `LexerState` checkpoints.
-pub(crate) const CHECKPOINT_STRIDE: u64 = 128;
+pub(crate) const CHECKPOINT_STRIDE: u64 = 16;
 /// Maximum number of documents kept hot in the thread-local checkpoint LRU.
 const MAX_CACHED_DOCS: usize = 8;
 /// Maximum bytes scanned in one cold-build step to bound pathological files.
 const MAX_BUILD_BYTES: usize = 2 * 1024 * 1024;
-/// Maximum checkpoints retained per document (128 * 4096 = 524,288 lines).
-const MAX_CHECKPOINTS_PER_DOC: usize = 4096;
+/// Maximum checkpoints retained per document (16 * 32768 = 524,288 lines).
+const MAX_CHECKPOINTS_PER_DOC: usize = 32_768;
 
 /// Lightweight cache key identifying one document buffer and resolved language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +43,9 @@ pub(crate) struct FastCheckpointTable {
     line_count: u64,
     /// `checkpoints[k]` is the `LexerState` entering physical line `k * CHECKPOINT_STRIDE`.
     checkpoints: Vec<LexerState>,
+    /// Single-slot rolling cursor enabling `O(delta)` forward scrolling within a bucket.
+    cursor_line: u64,
+    cursor_state: LexerState,
     /// Start byte offset of the last anchored line to detect prefix shifts in O(log N).
     last_anchor_line: u64,
     last_anchor_byte: u64,
@@ -59,6 +62,8 @@ impl FastCheckpointTable {
             doc_rev,
             line_count,
             checkpoints: vec![LexerState::INITIAL],
+            cursor_line: 0,
+            cursor_state: LexerState::INITIAL,
             last_anchor_line: 0,
             last_anchor_byte: 0,
             last_scanned_lines: 0,
@@ -90,10 +95,14 @@ impl FastCheckpointTable {
         if keep < self.checkpoints.len() {
             self.checkpoints.truncate(keep.max(1));
         }
+        if self.cursor_line >= from_line {
+            self.cursor_line = 0;
+            self.cursor_state = LexerState::INITIAL;
+        }
     }
 
-    /// Recovers the `LexerState` entering `target_line`, filling missing 128-line
-    /// checkpoints forward from the nearest cached boundary.
+    /// Recovers the `LexerState` entering `target_line`, filling missing checkpoints
+    /// forward and advancing in `O(delta)` from the rolling cursor during steady scroll.
     pub(crate) fn recover_state(
         &mut self,
         buffer: &TextBuffer,
@@ -103,14 +112,18 @@ impl FastCheckpointTable {
         self.last_scanned_lines = 0;
         self.last_repair_converged = false;
         if target_line == 0 {
+            self.cursor_line = 0;
+            self.cursor_state = LexerState::INITIAL;
             return LexerState::INITIAL;
+        }
+        if target_line == self.cursor_line {
+            return self.cursor_state;
         }
         let target_bucket = ((target_line / CHECKPOINT_STRIDE) as usize)
             .min(MAX_CHECKPOINTS_PER_DOC.saturating_sub(1));
         let mut sink = Vec::new();
         let mut consumed = 0_usize;
 
-        // Fill any missing 128-line checkpoints up to `target_bucket`.
         while self.checkpoints.len() <= target_bucket {
             let bucket = self.checkpoints.len() - 1;
             let start = (bucket as u64) * CHECKPOINT_STRIDE;
@@ -138,14 +151,20 @@ impl FastCheckpointTable {
             self.checkpoints.push(state);
         }
 
-        // Advance within the single 128-line bucket holding `target_line` (0..127 lines max).
         let bucket_start = (target_bucket as u64) * CHECKPOINT_STRIDE;
-        let mut state = self
-            .checkpoints
-            .get(target_bucket)
-            .copied()
-            .unwrap_or(LexerState::INITIAL);
-        for line_idx in bucket_start..target_line {
+        let (scan_start, mut state) =
+            if self.cursor_line >= bucket_start && self.cursor_line < target_line {
+                (self.cursor_line, self.cursor_state)
+            } else {
+                let base = self
+                    .checkpoints
+                    .get(target_bucket)
+                    .copied()
+                    .unwrap_or(LexerState::INITIAL);
+                (bucket_start, base)
+            };
+        let mut reached = scan_start;
+        for line_idx in scan_start..target_line {
             let Ok(slice) = read_line_slice(buffer, line_idx, 0, MAX_LINE_SLICE_BYTES, None) else {
                 break;
             };
@@ -155,7 +174,10 @@ impl FastCheckpointTable {
             sink.clear();
             state = lexer.tokenize_line_capped(&slice.text, state, &mut sink);
             self.last_scanned_lines = self.last_scanned_lines.saturating_add(1);
+            reached = line_idx.saturating_add(1);
         }
+        self.cursor_line = reached;
+        self.cursor_state = state;
         state
     }
 
@@ -177,6 +199,8 @@ impl FastCheckpointTable {
         let lines_shifted = new_line_count != self.line_count;
         self.doc_rev = new_doc_rev;
         self.line_count = new_line_count;
+        self.cursor_line = 0;
+        self.cursor_state = LexerState::INITIAL;
 
         let start_bucket = (edited_line / CHECKPOINT_STRIDE) as usize;
         if start_bucket >= self.checkpoints.len() {
@@ -233,19 +257,12 @@ impl FastCheckpointTable {
     }
 
     fn anchor_matches(&self, buffer: &TextBuffer, line: u64) -> bool {
-        self.last_anchor_line == line
-            && buffer
-                .line_to_offset(line)
-                .is_ok_and(|off| off.0 == self.last_anchor_byte)
+        self.last_anchor_line == line && buffer.line_to_offset(line).is_ok_and(|off| off.0 == self.last_anchor_byte)
     }
 }
-
-/// Bounded LRU holding 128-line checkpoint tables for recently viewed documents.
+/// Bounded LRU holding checkpoint tables for recently viewed documents.
 #[derive(Default)]
-struct CheckpointLru {
-    entries: Vec<FastCheckpointTable>,
-}
-
+struct CheckpointLru { entries: Vec<FastCheckpointTable> }
 impl CheckpointLru {
     fn get_or_create(&mut self, key: DocCacheKey, doc_rev: u64, line_count: u64) -> &mut FastCheckpointTable {
         if let Some(pos) = self.entries.iter().position(|e| e.key == key) {
@@ -256,11 +273,8 @@ impl CheckpointLru {
             }
             return &mut self.entries[last];
         }
-        if self.entries.len() >= MAX_CACHED_DOCS {
-            self.entries.remove(0);
-        }
-        self.entries
-            .push(FastCheckpointTable::new(key, doc_rev, line_count));
+        if self.entries.len() >= MAX_CACHED_DOCS { self.entries.remove(0); }
+        self.entries.push(FastCheckpointTable::new(key, doc_rev, line_count));
         let last = self.entries.len() - 1;
         &mut self.entries[last]
     }
@@ -385,11 +399,7 @@ pub(crate) fn normalize_ascii_spans(
             last.end_byte = end as u32;
             continue;
         }
-        spans.push(SyntaxSpanView {
-            start_byte: start as u32,
-            end_byte: end as u32,
-            kind,
-        });
+        spans.push(SyntaxSpanView { start_byte: start as u32, end_byte: end as u32, kind });
     }
     Ok(spans)
 }
@@ -402,16 +412,12 @@ mod tests {
     fn build_multiline_rust(lines: usize) -> String {
         let mut out = String::new();
         for i in 0..lines {
-            if i == 100 {
-                out.push_str("/* block comment across 128-line boundary\n");
-            } else if i == 150 {
-                out.push_str("end block comment */\n");
-            } else if i == 250 {
-                out.push_str("let raw = \"multiline\n");
-            } else if i == 270 {
-                out.push_str("string end\";\n");
-            } else {
-                out.push_str(&format!("let v_{i} = {i}; // line {i}\n"));
+            match i {
+                100 => out.push_str("/* block comment across boundary\n"),
+                150 => out.push_str("end block comment */\n"),
+                250 => out.push_str("let raw = \"multiline\n"),
+                270 => out.push_str("string end\";\n"),
+                _ => out.push_str(&format!("let v_{i} = {i}; // line {i}\n")),
             }
         }
         out
@@ -423,19 +429,10 @@ mod tests {
         let src = build_multiline_rust(520);
         let buffer = TextBuffer::new(&src).unwrap_or_else(|e| panic!("buffer: {e}"));
         let mut expected_state = LexerState::INITIAL;
-        let expected: Vec<Vec<SyntaxSpanView>> = src
-            .lines()
-            .map(|line| {
-                syntax_line("main.rs", line, &mut expected_state)
-                    .unwrap_or_else(|e| panic!("lex: {e}"))
-            })
-            .collect();
+        let expected: Vec<Vec<SyntaxSpanView>> = src.lines().map(|line| syntax_line("main.rs", line, &mut expected_state).unwrap_or_else(|e| panic!("lex: {e}"))).collect();
         for start in [130_u64, 260, 400, 128, 130, 512] {
-            let got = visible_editor_lines_from(&buffer, "main.rs", start, 8)
-                .unwrap_or_else(|e| panic!("visible: {e}"));
-            for view in got {
-                let idx = view.number.saturating_sub(1) as usize;
-                assert_eq!(view.spans, expected[idx], "line {} start={start}", view.number);
+            for view in visible_editor_lines_from(&buffer, "main.rs", start, 8).unwrap_or_else(|e| panic!("visible: {e}")) {
+                assert_eq!(view.spans, expected[view.number.saturating_sub(1) as usize], "line {} start={start}", view.number);
             }
         }
     }
@@ -445,11 +442,7 @@ mod tests {
         let src: String = (0..1024).map(|i| format!("let value_{i} = {i};\n")).collect();
         let mut buffer = TextBuffer::new(&src).unwrap_or_else(|e| panic!("buffer: {e}"));
         let lexer = FastLexer::new(Language::Rust);
-        let key = DocCacheKey {
-            doc_id: buffer.id().raw(),
-            source_gen: buffer.source_generation().raw(),
-            language: Language::Rust,
-        };
+        let key = DocCacheKey { doc_id: buffer.id().raw(), source_gen: buffer.source_generation().raw(), language: Language::Rust };
         let mut table = FastCheckpointTable::new(key, buffer.revision().raw(), buffer.line_count());
         let _ = table.recover_state(&buffer, &lexer, 900);
         assert!(table.checkpoint_count() >= 8);
@@ -457,22 +450,37 @@ mod tests {
         let line_131 = buffer.line_to_offset(131).unwrap_or_else(|e| panic!("{e}"));
         let old_len = (line_131.0 - line_130.0) as usize;
         let replacement = format!("{}{}\n", "let value_130 = 9;", " ".repeat(old_len.saturating_sub(19)));
-        buffer
-            .apply_edit(line_130, line_131, &replacement)
-            .unwrap_or_else(|e| panic!("edit: {e}"));
+        buffer.apply_edit(line_130, line_131, &replacement).unwrap_or_else(|e| panic!("edit: {e}"));
         assert_eq!(buffer.line_count(), 1025);
         table.repair_from_edit(&buffer, &lexer, 130, buffer.revision().raw());
-        assert!(table.last_repair_converged(), "expected early convergence at line 256 boundary");
+        assert!(table.last_repair_converged(), "expected early convergence at next boundary");
         assert_eq!(table.last_scanned_lines(), CHECKPOINT_STRIDE);
+    }
+
+    #[test]
+    fn rolling_cursor_scans_delta_lines_on_forward_scroll() {
+        let src: String = (0..256).map(|i| format!("fn f_{i}() {{ let x = {i}; }}\n")).collect();
+        let buffer = TextBuffer::new(&src).unwrap_or_else(|e| panic!("buffer: {e}"));
+        let lexer = FastLexer::new(Language::Rust);
+        let key = DocCacheKey { doc_id: buffer.id().raw(), source_gen: buffer.source_generation().raw(), language: Language::Rust };
+        let mut table = FastCheckpointTable::new(key, buffer.revision().raw(), buffer.line_count());
+        let mut prev = 0_u64;
+        for step in (3..=200_u64).step_by(3) {
+            let _ = table.recover_state(&buffer, &lexer, step);
+            assert!(table.last_scanned_lines() <= CHECKPOINT_STRIDE + (step - prev), "step={step} scanned={}", table.last_scanned_lines());
+            prev = step;
+        }
+        // Revisiting exact line is O(0) and backward scroll stays capped at < CHECKPOINT_STRIDE.
+        let _ = table.recover_state(&buffer, &lexer, 198);
+        assert_eq!(table.last_scanned_lines(), 0);
+        let _ = table.recover_state(&buffer, &lexer, 195);
+        assert!(table.last_scanned_lines() < CHECKPOINT_STRIDE);
     }
 
     #[test]
     fn ascii_fast_path_matches_grapheme_path_for_ascii_lines() {
         let text = "fn demo() { let n = 42; } // ok";
-        assert!(is_ascii_grapheme_fast(text));
-        assert!(!is_ascii_grapheme_fast("let s = \"e\u{301}\";"));
-        assert!(!is_ascii_grapheme_fast("a\r\nb"));
-
+        assert!(is_ascii_grapheme_fast(text) && !is_ascii_grapheme_fast("let s = \"e\u{301}\";") && !is_ascii_grapheme_fast("a\r\nb"));
         let mut s_ascii = vec![
             SemanticSpan { start: 0, end: 2, kind: SyntaxKind::Keyword, priority: 0 },
             SemanticSpan { start: 3, end: 7, kind: SyntaxKind::Function, priority: 1 },
@@ -480,8 +488,6 @@ mod tests {
             SemanticSpan { start: 26, end: 31, kind: SyntaxKind::Comment, priority: 0 },
         ];
         s_ascii.sort_by_key(|s| (s.start, s.priority));
-        let fast = normalize_ascii_spans(text, &s_ascii).unwrap_or_else(|e| panic!("{e}"));
-        let full = normalize_clusters(text, &mut s_ascii.clone()).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!(fast, full);
+        assert_eq!(normalize_ascii_spans(text, &s_ascii).unwrap_or_else(|e| panic!("{e}")), normalize_clusters(text, &mut s_ascii.clone()).unwrap_or_else(|e| panic!("{e}")));
     }
 }
