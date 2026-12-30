@@ -344,6 +344,11 @@ pub(super) fn handle_aux_text_input(state: &mut WorkbenchState, text: &str) -> O
             if filtered.is_empty() {
                 return Some(false);
             }
+            if state.shell.branch_flow.w23.reflog_active {
+                state.shell.branch_flow.w23.reflog_filter.push_str(&filtered);
+                state.shell.branch_flow.w23.bump_rev();
+                return Some(true);
+            }
             state.shell.w6.git_log_query.push_str(&filtered);
             let query = state.shell.w6.git_log_query.clone();
             // Debounce keystrokes for 300ms instead of running synchronous `git log` per char.
@@ -382,6 +387,13 @@ pub(super) fn handle_git_log_filter_key(state: &mut WorkbenchState, virtual_key:
             true
         }
         VK_BACK => {
+            if state.shell.branch_flow.w23.reflog_active {
+                let popped = state.shell.branch_flow.w23.reflog_filter.pop().is_some();
+                if popped {
+                    state.shell.branch_flow.w23.bump_rev();
+                }
+                return popped;
+            }
             let popped = state.shell.w6.git_log_query.pop().is_some();
             if popped {
                 let query = state.shell.w6.git_log_query.clone();

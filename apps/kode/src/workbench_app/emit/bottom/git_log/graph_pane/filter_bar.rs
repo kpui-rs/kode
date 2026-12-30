@@ -160,6 +160,7 @@ fn emit_right_utility_controls(
     // Right-aligned muted total commit counter (localized via `git-log-commit-count`).
     if show_count {
         writer.text_styled(node.child(15), context.styles.text.dim, count_text);
+        writer.a11y(SemanticRole::Region, count_text);
         let gap = node.child(16);
         writer.begin_container(gap, context.styles.shell.frame.fit_row);
         apply_fixed_w(writer, 6.0);

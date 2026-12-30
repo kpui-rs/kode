@@ -11,7 +11,7 @@ mod files_tree;
 
 use kode_core::i18n::ArgValue;
 use kode_git::{CommitDetails, merge_commit_refs};
-use kpui::prelude::{NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use self::files::emit_files_pane;
 use super::super::super::common::{RenderContext, spacer};
@@ -214,6 +214,7 @@ fn emit_commit_details_content(
                 format_in_branches_summary(&details.containing_branches, is_head)
             {
                 writer.text_styled(box_node.child(3), styles.log_author_email, &in_branches_line);
+                writer.a11y(SemanticRole::Region, &in_branches_line);
             }
 
             // Row 4: Deduplicated ref tags row (`HEAD`, `main`, `origin/main` — zero duplicate HEAD).

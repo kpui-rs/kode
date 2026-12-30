@@ -50,11 +50,11 @@ pub(crate) fn emit_reset_branch_modal(
     writer.on_click(sel(GitLogController::ref_cancel_reset_modal_payload()));
 
     let dialog = node.child(1);
+    let title = tr("git-w25-reset-modal-title");
     writer.begin_container(dialog, controls.dialog);
-    writer.a11y(SemanticRole::Dialog, &tr("git-w25-reset-modal-title"));
+    writer.a11y(SemanticRole::Dialog, &title);
     writer.on_click(command_action(context, Command::Noop));
 
-    let title = tr("git-w25-reset-modal-title");
     writer.text_styled(dialog.child(1), context.styles.text.title, &title);
 
     let branch_note = tr_args(
@@ -169,14 +169,8 @@ fn emit_reset_mode_radio(
     let label = mode.label();
     let desc = mode.description();
     let is_hard = mode.is_destructive();
-    writer.begin_container(
-        row,
-        if selected {
-            controls.menu_item
-        } else {
-            context.styles.shell.frame.fit_row
-        },
-    );
+    // Keep identical horizontal padding for selected and unselected rows so all radio circles align.
+    writer.begin_container(row, controls.menu_item);
     writer.a11y(SemanticRole::Button, &format!("{label}: {desc}"));
     writer.a11y_value(if selected { "checked" } else { "unchecked" });
     writer.on_click(action);
@@ -296,5 +290,12 @@ mod tests {
             assert!(!mode.label().is_empty());
             assert!(!mode.description().is_empty());
         }
+    }
+
+    #[test]
+    fn reset_modal_title_resolves_for_dialog_a11y() {
+        let title = tr("git-w25-reset-modal-title");
+        assert!(!title.trim().is_empty());
+        assert!(!title.contains("[[MISSING:"));
     }
 }

@@ -761,3 +761,31 @@ git-w25-files-changed-header = { $count ->
     [one] { $count } file changed
    *[other] { $count } files changed
 }
+
+# Wave 26 Git Polish
+git-w26-branch-err-empty = Branch name cannot be empty
+git-w26-branch-err-leading-dash = Branch name cannot start with '-'
+git-w26-branch-err-reserved-head = HEAD is not a valid branch name
+git-w26-branch-err-leading-slash = Branch name cannot start with '/'
+git-w26-branch-err-trailing-slash = Branch name cannot end with '/'
+git-w26-branch-err-consecutive-slash = Branch name cannot contain '//'
+git-w26-branch-err-dot-component = A path component cannot start with '.'
+git-w26-branch-err-lock-component = A path component cannot end with '.lock'
+git-w26-branch-err-trailing-dot = Branch name cannot end with '.'
+git-w26-branch-err-control-or-space = Branch name cannot contain spaces or control characters
+git-w26-branch-err-reserved-char = Branch name contains a character reserved by Git
+git-w26-branch-err-double-dot = Branch name cannot contain '..'
+git-w26-branch-err-at-brace = Branch name cannot contain '@\{'
+git-w26-reflog-filter-placeholder = Filter reflog (HEAD@\{N\}, SHA, message)
+git-w26-reflog-filter-a11y = Filter reflog entries
+git-w26-reflog-clear-filter = Clear
+git-w26-reflog-copy-oid = Copy OID
+git-w26-reflog-copy-oid-a11y = Copy full OID for { $short }
+git-w26-reflog-show-more = Show More
+git-w26-reflog-page-count = Showing { $count } of { $total }
+git-w26-reflog-page-count-more = Showing { $count } of { $total }+
+git-w26-reflog-no-matches = No reflog entries match current filter
+git-w26-reflog-repo-a11y = Active reflog repository: { $repo }
+git-w26-reflog-count-filtered = ({ $count }/{ $total })
+git-w26-reflog-count-more = ({ $count }+)
+git-w26-diffstat-a11y = Diffstat: +{ $added } -{ $removed } lines

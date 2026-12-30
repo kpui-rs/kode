@@ -3,14 +3,15 @@
 
 //! Compact right-aligned `+N -M` colored diffstat counters and 5-block proportional micro bars.
 
+use kode_core::i18n::ArgValue;
 use kode_git::{CommitChangedFile, DiffstatBlock};
-use kpui::prelude::{NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 use kpui::types::{Color, Point, Px, Rect, Size, VectorCommand};
 
 use super::super::super::super::common::RenderContext;
 use super::super::winc_icons::{apply_fixed_w, emit_canvas};
 use super::super::winc_palette;
-use crate::workbench_app::i18n::tr;
+use crate::workbench_app::i18n::{tr, tr_args};
 
 const MICRO_BLOCK_W_PX: f32 = 4.5;
 const MICRO_BLOCK_H_PX: f32 = 5.0;
@@ -46,16 +47,24 @@ pub(in crate::workbench_app::emit::bottom::git_log) fn emit_header_diffstat(
     if totals.added == 0 && totals.removed == 0 {
         return;
     }
-    writer.container(node, context.styles.shell.frame.fit_row, |writer| {
-        if totals.added > 0 {
-            let add_txt = format!(" +{}", totals.added);
-            writer.text_styled(node.child(1), context.styles.text.git_a, &add_txt);
-        }
-        if totals.removed > 0 {
-            let del_txt = format!(" -{}", totals.removed);
-            writer.text_styled(node.child(2), context.styles.text.git_d, &del_txt);
-        }
-    });
+    let summary_a11y = tr_args(
+        "git-w26-diffstat-a11y",
+        &[
+            ("added", ArgValue::Int(totals.added as i64)),
+            ("removed", ArgValue::Int(totals.removed as i64)),
+        ],
+    );
+    writer.begin_container(node, context.styles.shell.frame.fit_row);
+    writer.a11y(SemanticRole::Region, &summary_a11y);
+    if totals.added > 0 {
+        let add_txt = format!(" +{}", totals.added);
+        writer.text_styled(node.child(1), context.styles.text.git_a, &add_txt);
+    }
+    if totals.removed > 0 {
+        let del_txt = format!(" -{}", totals.removed);
+        writer.text_styled(node.child(2), context.styles.text.git_d, &del_txt);
+    }
+    writer.end();
 }
 
 /// Emits right-aligned `+N -M` counters (or `binary`) plus the 5-block micro bar for one file row.

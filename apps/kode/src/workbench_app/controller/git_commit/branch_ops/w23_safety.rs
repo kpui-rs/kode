@@ -23,7 +23,7 @@ use super::w22_actions::{encode_branch_action, open_new_branch_from_here};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::WorkbenchState;
 
-/// High-bit tag namespace multiplexed onto `extra_w9.branch_toggle_menu` (`0x10..=0x19`).
+/// High-bit tag namespace multiplexed onto `extra_w9.branch_toggle_menu` (`0x10..=0x1D`).
 pub(crate) const ACTION_W23_LOG_TAB: u64 = 0x10 << 56;
 pub(crate) const ACTION_W23_CONSOLE_TAB: u64 = 0x11 << 56;
 pub(crate) const ACTION_W23_REFLOG_TAB: u64 = 0x12 << 56;
@@ -34,6 +34,15 @@ pub(crate) const ACTION_W23_OP_CONTINUE: u64 = 0x16 << 56;
 pub(crate) const ACTION_W23_OP_SKIP: u64 = 0x17 << 56;
 pub(crate) const ACTION_W23_OP_ABORT: u64 = 0x18 << 56;
 pub(crate) const ACTION_W23_MARK_RESOLVED: u64 = 0x19 << 56;
+pub(crate) const ACTION_W23_REFLOG_SHOW_MORE: u64 = 0x1A << 56;
+pub(crate) const ACTION_W23_REFLOG_COPY_OID: u64 = 0x1B << 56;
+pub(crate) const ACTION_W23_REFLOG_FOCUS_FILTER: u64 = 0x1C << 56;
+pub(crate) const ACTION_W23_REFLOG_CLEAR_FILTER: u64 = 0x1D << 56;
+
+/// Page step for incremental reflog loading, matching `load_reflog`'s bounded default.
+pub(crate) const REFLOG_PAGE_STEP: usize = 50;
+/// Hard ceiling for reflog entries requested from Git (`load_reflog` clamps to `1..=500`).
+pub(crate) const REFLOG_MAX_LIMIT: usize = 500;
 
 /// Packs a Wave 23 tag and optional interned string ID for `extra_w9.branch_toggle_menu`.
 #[must_use]
@@ -113,6 +122,9 @@ pub(crate) struct W23GitSafetyUi {
     pub(crate) reflog_loading: bool,
     pub(crate) reflog_entries: Vec<ReflogEntry>,
     pub(crate) reflog_error: Option<String>,
+    pub(crate) reflog_filter: String,
+    pub(crate) reflog_fetch_limit: usize,
+    pub(crate) reflog_has_more: bool,
     pub(crate) op_gate: SnapshotGate,
     pub(crate) reflog_gate: SnapshotGate,
     pub(crate) drafts: CommitDraftMap,
@@ -127,6 +139,42 @@ impl W23GitSafetyUi {
         self.ui_rev = self.ui_rev.saturating_add(1);
     }
 
+    /// Returns the active bounded reflog page limit (`50..=500`).
+    #[must_use]
+    pub(crate) fn effective_reflog_limit(&self) -> usize {
+        if self.reflog_fetch_limit == 0 {
+            REFLOG_PAGE_STEP
+        } else {
+            self.reflog_fetch_limit.clamp(REFLOG_PAGE_STEP, REFLOG_MAX_LIMIT)
+        }
+    }
+
+    /// Expands the reflog page limit by one step up to `REFLOG_MAX_LIMIT`.
+    pub(crate) fn grow_reflog_limit(&mut self) -> Option<usize> {
+        let current = self.effective_reflog_limit();
+        let next = current.saturating_add(REFLOG_PAGE_STEP).min(REFLOG_MAX_LIMIT);
+        if next == current {
+            return None;
+        }
+        self.reflog_fetch_limit = next;
+        self.bump_rev();
+        Some(next)
+    }
+
+    /// Matches a reflog row against a case-insensitive selector, SHA, action, or subject query.
+    #[must_use]
+    pub(crate) fn reflog_matches(entry: &ReflogEntry, query: &str) -> bool {
+        let needle = query.trim().to_ascii_lowercase();
+        if needle.is_empty() {
+            return true;
+        }
+        entry.selector.to_ascii_lowercase().contains(&needle)
+            || entry.short_oid.to_ascii_lowercase().contains(&needle)
+            || entry.oid.to_ascii_lowercase().contains(&needle)
+            || entry.action.to_ascii_lowercase().contains(&needle)
+            || entry.subject.to_ascii_lowercase().contains(&needle)
+    }
+
     /// Accepts an async active-op snapshot only if its `(repo_id, generation)` is latest.
     pub(crate) fn apply_op_snapshot(&mut self, stamp: SnapshotStamp, op: ActiveGitOp) -> bool {
         if !self.op_gate.accept(stamp) {
@@ -139,10 +187,11 @@ impl W23GitSafetyUi {
         true
     }
 
-    /// Accepts an async reflog snapshot only if its `(repo_id, generation)` is latest.
-    pub(crate) fn apply_reflog_snapshot(
+    /// Accepts an async reflog snapshot and records whether another page may exist in Git.
+    pub(crate) fn apply_reflog_snapshot_with_limit(
         &mut self,
         stamp: SnapshotStamp,
+        requested_limit: usize,
         result: Result<Vec<ReflogEntry>, String>,
     ) -> bool {
         if !self.reflog_gate.accept(stamp) {
@@ -151,6 +200,8 @@ impl W23GitSafetyUi {
         self.reflog_loading = false;
         match result {
             Ok(entries) => {
+                self.reflog_has_more =
+                    entries.len() >= requested_limit && requested_limit < REFLOG_MAX_LIMIT;
                 self.reflog_entries = entries;
                 self.reflog_error = None;
             }
@@ -172,6 +223,8 @@ pub(crate) fn poll_w23_safety(state: &mut WorkbenchState) -> bool {
         if state.shell.branch_flow.w23.last_polled_repo_id != repo_id {
             sync_repo_draft_for_switch(state, root.clone());
             state.shell.branch_flow.w23.last_polled_repo_id = repo_id;
+            state.shell.branch_flow.w23.reflog_fetch_limit = REFLOG_PAGE_STEP;
+            state.shell.branch_flow.w23.reflog_has_more = false;
             state.shell.branch_flow.w23.op_gate.set_active_repo(&root);
             state
                 .shell
@@ -193,12 +246,16 @@ pub(crate) fn poll_w23_safety(state: &mut WorkbenchState) -> bool {
             W23AsyncPayload::ActiveOp { stamp, op } => {
                 changed |= state.shell.branch_flow.w23.apply_op_snapshot(stamp, op);
             }
-            W23AsyncPayload::Reflog { stamp, result } => {
-                changed |= state
-                    .shell
-                    .branch_flow
-                    .w23
-                    .apply_reflog_snapshot(stamp, result);
+            W23AsyncPayload::Reflog {
+                stamp,
+                requested_limit,
+                result,
+            } => {
+                changed |= state.shell.branch_flow.w23.apply_reflog_snapshot_with_limit(
+                    stamp,
+                    requested_limit,
+                    result,
+                );
             }
             W23AsyncPayload::OpActionDone {
                 notice,
@@ -291,6 +348,33 @@ pub(crate) fn dispatch_w23_action(
                     Some(crate::workbench_app::shell_state::PopupKind::Branch);
                 open_new_branch_from_here(state, &oid);
             }
+        }
+        ACTION_W23_REFLOG_SHOW_MORE => {
+            if state.shell.branch_flow.w23.grow_reflog_limit().is_some()
+                && let Some(root) = active_repo_root(state)
+            {
+                request_reflog_refresh(state, root);
+            }
+        }
+        ACTION_W23_REFLOG_COPY_OID => {
+            if let Some(oid) = lookup_interned(state, payload) {
+                state
+                    .pending_commands
+                    .push(kpui::platform::PlatformCommand::SetClipboardText { text: oid });
+                let item = tr("git-copy-hash-label");
+                state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+                    "git-copied-item",
+                    &[("label", kode_core::i18n::ArgValue::Str(&item))],
+                ));
+            }
+        }
+        ACTION_W23_REFLOG_FOCUS_FILTER => {
+            state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::GitLogFilter;
+            state.shell.branch_flow.w23.bump_rev();
+        }
+        ACTION_W23_REFLOG_CLEAR_FILTER => {
+            state.shell.branch_flow.w23.reflog_filter.clear();
+            state.shell.branch_flow.w23.bump_rev();
         }
         ACTION_W23_OP_CONTINUE => spawn_op_action(state, OpActionKind::Continue),
         ACTION_W23_OP_SKIP => spawn_op_action(state, OpActionKind::Skip),
