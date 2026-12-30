@@ -7,6 +7,8 @@
 mod detail;
 #[path = "pages_plugins/popover.rs"]
 pub(crate) mod popover;
+#[path = "pages_plugins/settings_tab.rs"]
+pub(crate) mod settings_tab;
 #[path = "pages_plugins/state.rs"]
 pub(crate) mod state;
 

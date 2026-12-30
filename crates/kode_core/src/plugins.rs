@@ -6,6 +6,7 @@
 
 pub mod discovery;
 pub mod manifest;
+mod manifest_settings;
 pub mod proxy;
 pub mod registry;
 mod snapshot;

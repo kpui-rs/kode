@@ -411,6 +411,16 @@ fn active_label(active: &ActiveTooltip, context: &RenderContext<'_>) -> String {
                     })
             })
             .unwrap_or_default(),
+        TooltipTargetId::PluginStatusItem(idx) => active
+            .dynamic_text
+            .clone()
+            .or_else(|| {
+                context
+                    .plugin_snapshot
+                    .and_then(|snap| snap.contributions.status_bar_items.get(idx))
+                    .map(|item| item.tooltip.clone())
+            })
+            .unwrap_or_default(),
         _ => crate::workbench_app::i18n::tr(active.label_key),
     }
 }

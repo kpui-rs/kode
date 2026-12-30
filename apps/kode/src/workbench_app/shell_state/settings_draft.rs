@@ -376,6 +376,16 @@ fn same_preferences(a: &SettingsState, b: &SettingsState) -> bool {
         && locale_value(a) == locale_value(b)
         && lsp_disabled_languages(a) == lsp_disabled_languages(b)
         && format_on_save_value(a) == format_on_save_value(b)
+        && plugin_settings_value(a) == plugin_settings_value(b)
+}
+
+/// Extracts typed `"pluginSettings"` overrides so Apply persists plugin preference edits.
+fn plugin_settings_value(
+    settings: &SettingsState,
+) -> crate::workbench_app::shell_state::plugins_config::PluginSettingsValues {
+    crate::workbench_app::shell_state::plugins_config::PluginSettingsValues::hydrate_from_jsonc(
+        &settings.jsonc_source,
+    )
 }
 
 /// Extracts normalized per-language LSP opt-outs so Apply persists JSONC-only toggles.

@@ -233,3 +233,137 @@ fn registry_discovers_user_plugin_rejects_duplicates_and_toggles_proxy_live() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn parses_settings_sections_and_contributes_settings_with_scalar_defaults() {
+    let toml_manifest = r#"
+schema_version = 1
+id = "prefs-demo"
+name = "Prefs Demo"
+capabilities = ["settings.section", "ui.contribution"]
+
+[[status_bar]]
+id = "prefs.badge"
+text = "PREFS"
+tooltip = "Open prefs"
+alignment = "left"
+priority = 5
+command = "prefs.open"
+
+[[contributes.settings]]
+key = "auto_lint"
+title = "Auto Lint"
+description = "Run lint automatically on save."
+type = "boolean"
+default = true
+
+[[contributes.settings]]
+key = "endpoint"
+title = "API Endpoint"
+type = "string"
+default = "https://example.invalid"
+
+[[contributes.settings]]
+key = "mode"
+title = "Mode"
+type = "enum"
+options = ["fast", "balanced", "strict"]
+default = "balanced"
+
+[[contributes.settings]]
+key = "retries"
+title = "Max Retries"
+type = "integer"
+default = 3
+"#;
+    let parsed = parse_plugin_toml(toml_manifest).unwrap_or_else(|e| panic!("parse failed: {e}"));
+    let sb = parsed.contributions.iter().find_map(|c| match c {
+        PluginContribution::StatusBarItem {
+            id, alignment, priority, command_id, ..
+        } => Some((id, alignment, priority, command_id)),
+        _ => None,
+    });
+    assert_eq!(
+        sb.map(|(id, a, p, cmd)| (id.as_str(), *a, *p, cmd.as_deref())),
+        Some(("prefs.badge", crate::contributions::StatusbarAlignment::Left, 5, Some("prefs.open")))
+    );
+
+    let fields = parsed.contributions.iter().find_map(|c| match c {
+        PluginContribution::SettingsSection { fields, .. } => Some(fields),
+        _ => None,
+    });
+    let fields = fields.unwrap_or_else(|| panic!("settings section missing"));
+    assert_eq!(fields.len(), 4);
+    assert_eq!(fields[0].kind, PluginSettingFieldKind::Bool);
+    assert_eq!(fields[0].default_value, "true");
+    assert_eq!(fields[1].kind, PluginSettingFieldKind::String);
+    assert_eq!(fields[1].default_value, "https://example.invalid");
+    assert_eq!(
+        fields[2].kind,
+        PluginSettingFieldKind::Choice(vec!["fast".into(), "balanced".into(), "strict".into()])
+    );
+    assert_eq!(fields[2].default_value, "balanced");
+    assert_eq!(fields[3].kind, PluginSettingFieldKind::Int);
+    assert_eq!(fields[3].default_value, "3");
+}
+
+#[test]
+fn rejects_duplicate_plugin_setting_keys_within_section() {
+    let dup_key_toml = r#"
+schema_version = 1
+id = "dup-prefs"
+name = "Dup Prefs"
+[[settings_sections]]
+id = "general"
+title = "General"
+fields = []
+[[contributes.settings]]
+key = "flag"
+title = "One"
+type = "boolean"
+[[contributes.settings]]
+key = "flag"
+title = "Two"
+type = "boolean"
+"#;
+    assert!(matches!(
+        parse_plugin_toml(dup_key_toml),
+        Err(PluginManifestError::DuplicateContribution(_))
+    ));
+}
+
+#[test]
+fn disabling_last_plugin_removes_status_bar_item_from_workbench_contributions() {
+    let root = temp_dir("sb-cleanup");
+    let user_dir = root.join("user-plugins");
+    let p1 = user_dir.join("sb-ext");
+    fs::create_dir_all(&p1).unwrap_or_else(|e| panic!("{e}"));
+    let toml_body = "schema_version = 1\nid = \"sb-ext\"\nname = \"SB Ext\"\ncapabilities = [\"ui.contribution\"]\n[[status_bar_items]]\nid = \"sb-ext.item\"\ntext = \"SB:LIVE\"\n";
+    fs::write(p1.join("plugin.toml"), toml_body).unwrap_or_else(|e| panic!("{e}"));
+
+    let mut reg = PluginRegistry::new();
+    let hub = crate::contributions::WorkbenchContributions::with_builtins();
+    let cfg = PluginConfigState::default();
+    let _ = reg.reload(Some(&user_dir), None, &cfg, false);
+    reg.sync_to_workbench_contributions(&hub)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(
+        hub.statusbar_snapshot()
+            .contributions()
+            .iter()
+            .any(|c| c.key() == "plugin.sb-ext.status.sb-ext.item")
+    );
+
+    let pid = PluginId::parse("sb-ext").unwrap_or_else(|e| panic!("{e}"));
+    let _ = reg.set_enabled(&pid, false);
+    reg.sync_to_workbench_contributions(&hub)
+        .unwrap_or_else(|e| panic!("{e:?}"));
+    assert!(
+        !hub.statusbar_snapshot()
+            .contributions()
+            .iter()
+            .any(|c| c.key().starts_with("plugin."))
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}

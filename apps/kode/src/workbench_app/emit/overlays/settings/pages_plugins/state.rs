@@ -14,6 +14,7 @@ use crate::workbench_app::services::plugin_service::{PluginFilterTab, PluginServ
 pub(crate) enum PluginDetailTab {
     #[default]
     Overview,
+    Settings,
     AdditionalInfo,
 }
 

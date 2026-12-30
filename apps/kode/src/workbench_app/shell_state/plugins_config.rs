@@ -5,6 +5,10 @@
 
 use std::collections::BTreeSet;
 
+#[path = "plugins_values.rs"]
+mod values;
+pub(crate) use values::{PluginSettingValue, PluginSettingsValues};
+
 use kode_core::plugins::PluginConfigState;
 use kode_core::workbench::{JsonValue, JsoncParser};
 
