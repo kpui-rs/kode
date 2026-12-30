@@ -389,17 +389,15 @@ fn apply_navigation(
         match result {
             Ok(next_scroll) => {
                 state.shell.editor_scroll_line = next_scroll;
+                let back_before = state.lsp_bridge.navigation_checkpoint().back_len();
                 state
                     .lsp_bridge
                     .remember_origin_scroll(origin.clone(), scroll);
-                crate::workbench_app::input::tabs::nav::record_nav_origin_entry(
-                    state,
-                    origin.path.clone(),
-                    origin.line,
-                    origin.col,
-                    scroll,
-                );
                 let _ = state.lsp_bridge.record_navigation_jump(origin, target);
+                // Keep the unified LIFO order strictly 1:1 with `lsp_bridge.nav`.
+                if state.lsp_bridge.navigation_checkpoint().back_len() > back_before {
+                    crate::workbench_app::input::tabs::nav::record_lsp_nav_source();
+                }
                 clear_hover(state);
             }
             Err(error) => state.shell.notice = Some(error),

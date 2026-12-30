@@ -356,3 +356,74 @@ fn zero_lsp_f12_and_ctrl_click_round_trip_nav_history() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Multi-hop `A -> B -> C` local jumps use a single nav stack with no stale bounce-back on `Alt+Left`.
+#[test]
+fn multi_hop_local_goto_def_back_forward_has_no_duplicate_stack_entries() {
+    let root = temp_workspace("multi-hop-nav");
+    std::fs::create_dir_all(root.join("src")).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    let mut main_src = String::from("fn entry() {\n    mid_fn();\n}\n");
+    for idx in 4..=40 {
+        main_src.push_str(&format!("// spacer {idx}\n"));
+    }
+    main_src.push_str("fn mid_fn() {\n    leaf_fn();\n}\n");
+    for idx in 44..=80 {
+        main_src.push_str(&format!("// tail {idx}\n"));
+    }
+    main_src.push_str("fn leaf_fn() {}\n");
+    std::fs::write(root.join("src/main.rs"), &main_src).unwrap_or_else(|e| panic!("write: {e}"));
+
+    let mut state = open_state(&root, "src/main.rs");
+    nav::reset_nav_order_for_test();
+    assert!(!state.controller.borrow().lsp_is_running());
+
+    // Hop 1: A (line 2: `mid_fn()`) -> B (line 41: `fn mid_fn()`).
+    let mid_call_off = main_src.find("mid_fn()").unwrap_or(0) as u64;
+    state
+        .controller
+        .borrow_mut()
+        .place_cursor_at_byte(mid_call_off, false);
+    assert!(handle_go_to_definition(&mut state));
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 41);
+
+    // Hop 2: B (line 42: `leaf_fn()`) -> C (line 81: `fn leaf_fn()`).
+    let leaf_call_off = main_src.find("leaf_fn()").unwrap_or(0) as u64;
+    state
+        .controller
+        .borrow_mut()
+        .place_cursor_at_byte(leaf_call_off, false);
+    assert!(handle_go_to_definition(&mut state));
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 81);
+
+    // Single-stack invariant: tabs_ui.nav_history stayed empty; lsp_bridge holds exactly 2 entries.
+    assert_eq!(state.shell.w6.tabs_ui.nav_history.back_len(), 0);
+    assert_eq!(state.lsp_bridge.navigation_checkpoint().back_len(), 2);
+
+    // Alt+Left #1 -> B (line 42), Alt+Left #2 -> A (line 2), Alt+Left #3 stays at A (no bounce to B!).
+    assert!(nav::navigate_unified_history(&mut state, false));
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 42);
+    assert!(nav::navigate_unified_history(&mut state, false));
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 2);
+    state.shell.notice = None;
+    assert!(!nav::navigate_unified_history(&mut state, false));
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 2);
+    assert_eq!(
+        state.shell.notice.as_deref(),
+        Some(crate::workbench_app::i18n::tr("editor-nav-history-oldest").as_str())
+    );
+
+    // Alt+Right #1 -> B (line 42), Alt+Right #2 -> C (line 81), Alt+Right #3 stays at C.
+    assert!(nav::navigate_unified_history(&mut state, true));
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 42);
+    assert!(nav::navigate_unified_history(&mut state, true));
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 81);
+    state.shell.notice = None;
+    assert!(!nav::navigate_unified_history(&mut state, true));
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 81);
+    assert_eq!(
+        state.shell.notice.as_deref(),
+        Some(crate::workbench_app::i18n::tr("editor-nav-history-newest").as_str())
+    );
+
+    let _ = std::fs::remove_dir_all(&root);
+}

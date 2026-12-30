@@ -142,30 +142,10 @@ pub(super) fn capture_current_nav_entry(state: &WorkbenchState) -> Option<Unifie
     Some(UnifiedNavEntry::new(path, line, col, scroll_line))
 }
 
-/// Records an explicit 1-based `(path, line, col)` origin and viewport scroll offset.
-pub(crate) fn record_nav_origin_entry(
-    state: &mut WorkbenchState,
-    path: impl Into<PathBuf>,
-    line: u64,
-    col: u64,
-    scroll_line: u64,
-) {
-    let path = path.into();
-    let scroll_key = kode_lsp::NavLocation {
-        path: path.to_string_lossy().replace('\\', "/"),
-        line: line.max(1),
-        col: col.max(1),
-    };
-    state
-        .lsp_bridge
-        .remember_origin_scroll(scroll_key, scroll_line);
-    state
-        .shell
-        .w6
-        .tabs_ui
-        .nav_history
-        .record(path, (line.max(1) as u32, col.max(1) as u32));
-    NAV_BACK_ORDER.with(|s| s.borrow_mut().push(NavSource::Tab));
+/// Records one LSP-stack jump onto the unified LIFO source order and clears stale forward marks.
+pub(crate) fn record_lsp_nav_source() {
+    NAV_BACK_ORDER.with(|s| s.borrow_mut().push(NavSource::Lsp));
+    NAV_FORWARD_ORDER.with(|s| s.borrow_mut().clear());
 }
 
 /// Records the active editor's exact 1-based `(path, line, col)` location and scroll offset.
@@ -173,7 +153,22 @@ pub(crate) fn record_nav_location(state: &mut WorkbenchState) {
     let Some(cur) = capture_current_nav_entry(state) else {
         return;
     };
-    record_nav_origin_entry(state, cur.path, cur.line, cur.col, cur.scroll_line);
+    let scroll_key = kode_lsp::NavLocation {
+        path: cur.path.to_string_lossy().replace('\\', "/"),
+        line: cur.line,
+        col: cur.col,
+    };
+    state
+        .lsp_bridge
+        .remember_origin_scroll(scroll_key, cur.scroll_line);
+    state
+        .shell
+        .w6
+        .tabs_ui
+        .nav_history
+        .record(cur.path, (cur.line as u32, cur.col as u32));
+    NAV_BACK_ORDER.with(|s| s.borrow_mut().push(NavSource::Tab));
+    NAV_FORWARD_ORDER.with(|s| s.borrow_mut().clear());
 }
 
 fn is_near_lsp(a: &kode_lsp::NavLocation, b: &UnifiedNavEntry) -> bool {
