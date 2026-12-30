@@ -1,29 +1,43 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Word-Diff preview popover (`360..540px`, `RADIUS_ISLAND = 10px`) triggered by clicking
-//! a `3.0px` / `7.0px` Git gutter change bar or pressing `F7` / `Shift+F7`.
+//! Inline change preview popover (`360..540px`, `Elevation::Medium`) triggered by clicking
+//! a Git gutter change bar (`3.0px` visual / `7.0px` hit target).
 
 use kpui::kit::Anchored;
-use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{BoundAction, EventCtx, LocalNodeKey, NodeKey, Point, Px, SemanticRole, SlotWriter};
 
 use super::gutter_bars::GitHunkInfo;
 use crate::icons::KodeIcon;
-use crate::workbench_app::emit::common::{RenderContext, icon_button_a11y, spacer, text_button};
+use crate::workbench_app::emit::common::{
+    RenderContext, command_action, icon_button_a11y, spacer, text_button,
+};
 use crate::workbench_app::i18n::tr;
+use crate::workbench_app::messages::{Command, WorkbenchState};
 
 pub(crate) use crate::workbench_app::chrome::tokens::{
     GUTTER_POPUP_MAX_WIDTH_PX, GUTTER_POPUP_MIN_WIDTH_PX,
 };
 
-const POPUP_HEADER_HEIGHT_PX: f32 = 30.0;
-const POPUP_LINE_HEIGHT_PX: f32 = 18.0;
-const POPUP_CHROME_PADDING_PX: f32 = 20.0;
+/// Stable semantic key for the click-outside scrim covering the editor surface.
+pub(crate) const GUTTER_DIFF_POPUP_SCRIM_KEY: NodeKey =
+    NodeKey::from_str("kode/editor/gutter-diff-popup/scrim");
+/// Stable semantic key for the floating inline change preview card.
+pub(crate) const GUTTER_DIFF_POPUP_CARD_KEY: NodeKey =
+    NodeKey::from_str("kode/editor/gutter-diff-popup/card");
+
+const POPUP_HEADER_HEIGHT_PX: f32 = 34.0;
+const POPUP_PREVIEW_ROW_HEIGHT_PX: f32 = 21.0;
+const POPUP_OVERFLOW_ROW_HEIGHT_PX: f32 = 18.0;
+const POPUP_ROW_GAP_PX: f32 = 2.0;
+/// Vertical padding and top/bottom border contributed by `preview.toc_floating` (`2*(8+1)`).
+const POPUP_CARD_CHROME_V_PX: f32 = 18.0;
 const POPUP_RIGHT_MARGIN_PX: f32 = 16.0;
 const POPUP_VERTICAL_MARGIN_PX: f32 = 8.0;
-const POPUP_MAX_DIFF_LINES: usize = 12;
+/// Maximum original HEAD lines rendered before collapsing the remainder into `+N more lines`.
+pub(crate) const POPUP_MAX_DIFF_LINES: usize = 12;
 
-/// Clamped floating geometry for the Gutter Word-Diff popover inside the editor viewport.
+/// Clamped floating geometry for the inline Git change preview popover inside the editor viewport.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GutterPopupRect {
     pub(crate) x: f32,
@@ -32,13 +46,14 @@ pub(crate) struct GutterPopupRect {
     pub(crate) height: f32,
 }
 
-/// Toolbar actions bound inside the Gutter Word-Diff popover header.
+/// Toolbar actions bound inside the inline Git change preview popover header.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct GutterPopupActions {
     pub(crate) prev_hunk: Option<BoundAction>,
     pub(crate) next_hunk: Option<BoundAction>,
     pub(crate) stage_hunk: Option<BoundAction>,
     pub(crate) revert_hunk: Option<BoundAction>,
+    pub(crate) copy_old_text: Option<BoundAction>,
     pub(crate) show_full_diff: Option<BoundAction>,
     pub(crate) close_popup: Option<BoundAction>,
 }
@@ -49,7 +64,7 @@ pub(crate) fn compute_popup_width_px(editor_width_px: f32) -> f32 {
     (editor_width_px - 48.0).clamp(GUTTER_POPUP_MIN_WIDTH_PX, GUTTER_POPUP_MAX_WIDTH_PX)
 }
 
-/// Computes a floating popover rect anchored beside/below the hunk without squeezing editor rows.
+/// Computes the floating popover rect anchored beside the hunk without squeezing editor rows.
 #[must_use]
 pub(crate) fn compute_popup_rect(
     editor_width_px: f32,
@@ -61,9 +76,17 @@ pub(crate) fn compute_popup_rect(
     let safe_w = editor_width_px.max(GUTTER_POPUP_MIN_WIDTH_PX + POPUP_RIGHT_MARGIN_PX);
     let max_fit_w = (safe_w - POPUP_RIGHT_MARGIN_PX - 8.0).max(280.0);
     let width = compute_popup_width_px(safe_w).min(max_fit_w);
-    let diff_rows = hunk.removed_lines.len().min(POPUP_MAX_DIFF_LINES)
-        + hunk.added_lines.len().min(POPUP_MAX_DIFF_LINES);
-    let raw_h = POPUP_HEADER_HEIGHT_PX + POPUP_CHROME_PADDING_PX + diff_rows as f32 * POPUP_LINE_HEIGHT_PX;
+    let body_rows = if hunk.removed_lines.is_empty() {
+        1
+    } else {
+        hunk.removed_lines.len().min(POPUP_MAX_DIFF_LINES)
+    };
+    let has_more = hunk.removed_lines.len() > POPUP_MAX_DIFF_LINES;
+    let total_children = 1 + body_rows + usize::from(has_more);
+    let gaps_h = total_children.saturating_sub(1) as f32 * POPUP_ROW_GAP_PX;
+    let body_h = body_rows as f32 * POPUP_PREVIEW_ROW_HEIGHT_PX
+        + if has_more { POPUP_OVERFLOW_ROW_HEIGHT_PX } else { 0.0 };
+    let raw_h = POPUP_CARD_CHROME_V_PX + POPUP_HEADER_HEIGHT_PX + gaps_h + body_h;
     let safe_h = editor_height_px.max(POPUP_HEADER_HEIGHT_PX + POPUP_VERTICAL_MARGIN_PX * 2.0);
     let max_fit_h = (safe_h - POPUP_VERTICAL_MARGIN_PX * 2.0).max(POPUP_HEADER_HEIGHT_PX);
     let height = raw_h.min(max_fit_h);
@@ -74,11 +97,37 @@ pub(crate) fn compute_popup_rect(
     GutterPopupRect { x, y, width, height }
 }
 
-/// Emits the Gutter Word-Diff popover as a floating overlay anchored to the active hunk line.
+/// Returns `true` when a primary press lands inside the open gutter diff popover card so the card
+/// stays mounted until pointer-up dispatches its toolbar button `on_click` route.
+#[allow(dead_code, reason = "Shared guard ready for centralized pointer_bridge popup handling")]
+#[must_use]
+pub(crate) fn keep_open_on_primary_down(
+    state: &WorkbenchState,
+    ctx: &EventCtx<'_>,
+    pos: Point<Px>,
+) -> bool {
+    if state.shell.w6.gutter_popup_hunk.is_none() {
+        return false;
+    }
+    let card_key = LocalNodeKey::semantic(GUTTER_DIFF_POPUP_CARD_KEY);
+    if ctx.node_bounds(card_key).is_some_and(|r| {
+        pos.x.0 >= r.origin.x.0
+            && pos.x.0 < r.origin.x.0 + r.size.width.0
+            && pos.y.0 >= r.origin.y.0
+            && pos.y.0 < r.origin.y.0 + r.size.height.0
+    }) {
+        return true;
+    }
+    ctx.hit_test(pos).is_some_and(|hit| {
+        hit.local_key() == card_key || ctx.ancestors(hit).any(|a| a.local_key() == card_key)
+    })
+}
+
+/// Emits the floating inline Git change preview popover anchored to the active hunk line.
 pub(crate) fn emit(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    node: NodeKey,
+    _node: NodeKey,
     hunk: &GitHunkInfo,
     hunk_index: usize,
     total_hunks: usize,
@@ -101,26 +150,66 @@ pub(crate) fn emit(
     let anchor_y = (rel_line + 1.0) * row_h + 4.0;
     let rect = compute_popup_rect(editor_w, editor_h, gutter_w + 8.0, anchor_y, hunk);
     let counter = format!("{}/{}", hunk_index.saturating_add(1), total_hunks.max(1));
-    writer.begin_container(node, context.styles.shell.dock.commit_footer);
-    // Floating overlay placement prevents the popover from squeezing editor lines horizontally.
+
+    // Transparent scrim covers the editor surface so clicking outside dismisses the popover.
+    writer.begin_container(GUTTER_DIFF_POPUP_SCRIM_KEY, context.styles.shell.controls.popup_scrim);
+    let _ = Anchored::apply_box(writer, 0.0, 0.0, editor_w.max(1.0), editor_h.max(1.0));
+    if let Some(close_act) = actions.close_popup {
+        writer.on_click(close_act);
+    }
+
+    // Reuse `preview.toc_floating` for opaque `colors.popup`, `1px` border, and `Elevation::Medium`
+    // without inheriting the `296px` max-width cap from `controls.menu`.
+    let card = GUTTER_DIFF_POPUP_CARD_KEY;
+    writer.begin_container(card, context.styles.shell.preview.toc_floating);
     let _ = Anchored::apply_box(writer, rect.x, rect.y, rect.width, rect.height);
-    writer.container(node.child(1), context.styles.shell.dock.banner_bar, |hw| {
-        hw.text_styled(node.child(2), context.styles.text.dim, &counter);
-        // Use compact chip pills so every localized action and Close fit cleanly inside `<=540px`.
+    let dialog_label = tr("git-hunk-label");
+    writer.a11y(SemanticRole::Dialog, &dialog_label);
+    writer.on_click(command_action(context, Command::Noop));
+
+    emit_header_bar(writer, context, card.child(1), &counter, actions);
+    emit_preview_body(writer, context, card, hunk);
+
+    writer.end();
+    writer.end();
+}
+
+fn emit_header_bar(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    header_node: NodeKey,
+    counter: &str,
+    actions: GutterPopupActions,
+) {
+    writer.container(header_node, context.styles.shell.dock.banner_bar, |hw| {
+        hw.text_styled(header_node.child(2), context.styles.text.dim, counter);
         let chip_normal = context.styles.shell.git_diff.log_chip;
         let chip_primary = context.styles.shell.git_diff.log_chip_active;
-        for (idx, (label_key, act, primary)) in [
-            ("git-hunk-prev", actions.prev_hunk, false),
-            ("git-hunk-next", actions.next_hunk, false),
-            ("git-diff-stage-hunk", actions.stage_hunk, true),
-            ("git-diff-revert-hunk", actions.revert_hunk, false),
-            ("git-hunk-show-full-diff", actions.show_full_diff, false),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        // Compact arrow glyphs keep every toolbar control inside the 540px card budget.
+        for (slot, glyph, label_key, act) in [
+            (10, "↑", "git-hunk-prev", actions.prev_hunk),
+            (11, "↓", "git-hunk-next", actions.next_hunk),
+        ] {
             if let Some(bound) = act {
-                let btn = node.child(10 + idx as u64);
+                let label = tr(label_key);
+                compact_glyph_button(
+                    hw,
+                    header_node.child(slot),
+                    chip_normal,
+                    glyph,
+                    context.styles.text.body,
+                    bound,
+                    &label,
+                );
+            }
+        }
+        for (slot, label_key, act, primary) in [
+            (12, "git-diff-stage-hunk", actions.stage_hunk, true),
+            (13, "git-diff-revert-hunk", actions.revert_hunk, false),
+            (14, "common-copy", actions.copy_old_text, false),
+            (15, "git-hunk-show-full-diff", actions.show_full_diff, false),
+        ] {
+            if let Some(bound) = act {
                 let label = tr(label_key);
                 let container_style = if primary { chip_primary } else { chip_normal };
                 let label_style = if primary {
@@ -128,15 +217,15 @@ pub(crate) fn emit(
                 } else {
                     context.styles.text.body
                 };
-                text_button(hw, btn, container_style, &label, label_style, bound);
+                text_button(hw, header_node.child(slot), container_style, &label, label_style, bound);
             }
         }
-        spacer(hw, context, node.child(19));
+        spacer(hw, context, header_node.child(19));
         if let Some(close_act) = actions.close_popup {
             let close_label = tr("common-close");
             icon_button_a11y(
                 hw,
-                node.child(20),
+                header_node.child(20),
                 context.styles.shell.controls.header_icon_button,
                 KodeIcon::Close,
                 context.styles.text.muted,
@@ -145,192 +234,151 @@ pub(crate) fn emit(
             );
         }
     });
-    for (idx, removed) in hunk.removed_lines.iter().take(POPUP_MAX_DIFF_LINES).enumerate() {
-        let line = format!("- {removed}");
-        writer.text_styled(node.child(100 + idx as u64), context.styles.text.git_d, &line);
-    }
-    for (idx, added) in hunk.added_lines.iter().take(POPUP_MAX_DIFF_LINES).enumerate() {
-        let line = format!("+ {added}");
-        writer.text_styled(node.child(200 + idx as u64), context.styles.text.git_a, &line);
-    }
+}
+
+fn compact_glyph_button(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    container_style: kpui::prelude::StyleId,
+    glyph: &str,
+    label_style: kpui::prelude::StyleId,
+    action: BoundAction,
+    a11y_label: &str,
+) {
+    writer.begin_container(node, container_style);
+    writer.on_click(action);
+    writer.a11y(SemanticRole::Button, a11y_label);
+    writer.text_styled(node.child(1), label_style, glyph);
     writer.end();
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::workbench_app::i18n::{set_app_locale, tr};
-
-    #[test]
-    fn gutter_popup_width_clamps_to_blueprint_bounds() {
-        assert_eq!(compute_popup_width_px(300.0), GUTTER_POPUP_MIN_WIDTH_PX);
-        assert_eq!(compute_popup_width_px(1200.0), GUTTER_POPUP_MAX_WIDTH_PX);
-        assert!((compute_popup_width_px(500.0) - 452.0).abs() < f32::EPSILON);
+fn emit_preview_body(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    card: NodeKey,
+    hunk: &GitHunkInfo,
+) {
+    if hunk.removed_lines.is_empty() {
+        let count = hunk.added_lines.len().max(1);
+        let summary = format!("Added {count} line{}", if count == 1 { "" } else { "s" });
+        let row_node = card.child(100);
+        writer.container(row_node, context.styles.shell.git_diff.diff_row_add, |rw| {
+            rw.text_styled(row_node.child(1), context.styles.text.git_a, &summary);
+        });
+        return;
     }
-
-    #[test]
-    fn gutter_popup_rect_stays_clamped_inside_editor_viewport() {
-        let hunk = GitHunkInfo {
-            start_line: 3,
-            end_line: 5,
-            status: super::super::gutter_bars::GitLineStatus::Modified,
-            removed_lines: vec!["old".to_owned()],
-            added_lines: vec!["new".to_owned()],
-        };
-        let wide = compute_popup_rect(960.0, 480.0, 56.0, 90.0, &hunk);
-        assert!(wide.x >= 8.0);
-        assert!(wide.x + wide.width <= 960.0 - POPUP_RIGHT_MARGIN_PX + 0.01);
-        assert!(wide.y + wide.height <= 480.0 - POPUP_VERTICAL_MARGIN_PX + 0.01);
-        assert_eq!(wide.width, GUTTER_POPUP_MAX_WIDTH_PX);
-
-        let narrow = compute_popup_rect(420.0, 120.0, 200.0, 110.0, &hunk);
-        assert!(narrow.x >= 8.0);
-        assert!(narrow.x + narrow.width <= 420.0 - POPUP_RIGHT_MARGIN_PX + 0.01);
-        assert!(narrow.y + narrow.height <= 120.0 - POPUP_VERTICAL_MARGIN_PX + 0.01);
+    for (idx, removed) in hunk.removed_lines.iter().take(POPUP_MAX_DIFF_LINES).enumerate() {
+        let row_node = card.child(100 + idx as u64);
+        writer.container(row_node, context.styles.shell.git_diff.diff_row_del, |rw| {
+            rw.text_styled(row_node.child(1), context.styles.text.git_d, "-");
+            rw.text_styled(row_node.child(2), context.styles.text.body, removed);
+        });
     }
-
-    #[derive(Debug)]
-    struct TestQueueHost {
-        inner: kpui::prelude::HeadlessHost,
-        events: std::collections::VecDeque<kpui::platform::PlatformEvent>,
-    }
-
-    impl kpui::host::RuntimeHost for TestQueueHost {
-        fn window_id(&self) -> Option<kpui::prelude::WindowId> {
-            self.inner.window_id()
-        }
-        fn viewport(&self) -> kpui::prelude::Size<kpui::prelude::Px> {
-            self.inner.viewport()
-        }
-        fn scale_factor(&self) -> kpui::prelude::ScaleFactor {
-            self.inner.scale_factor()
-        }
-        fn capabilities(&self) -> kpui::host::HostCapabilities {
-            self.inner.capabilities()
-        }
-        fn next_event(
-            &mut self,
-        ) -> Result<Option<kpui::platform::PlatformEvent>, kpui::host::HostError> {
-            Ok(self.events.pop_front())
-        }
-    }
-
-    impl crate::fixture::host::HitTestHostExt for TestQueueHost {}
-
-    fn open_gutter_a11y_session(
-        dir: &std::path::Path,
-    ) -> crate::fixture::WorkbenchSession<TestQueueHost> {
-        use std::collections::VecDeque;
-
-        use kpui::platform::PlatformEvent;
-        use kpui::prelude::{HeadlessHost, Point, Px, Size, WindowId};
-
-        use crate::workbench_app::messages::WorkbenchMsg;
-
-        let _ = std::fs::remove_dir_all(dir);
-        std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        let init = std::process::Command::new("git")
-            .current_dir(dir)
-            .args(["init"])
-            .output()
-            .unwrap_or_else(|e| panic!("git init: {e}"));
-        assert!(init.status.success(), "git init failed");
-        std::fs::write(dir.join("main.rs"), "fn main() {}\n")
-            .unwrap_or_else(|e| panic!("write: {e}"));
-        let settings = kode_core::WorkbenchSettings::new().with_font_size_px(14.0);
-        let host = TestQueueHost {
-            inner: HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-            events: VecDeque::from([
-                PlatformEvent::PointerMoved {
-                    window: WindowId::INVALID,
-                    position: Point::new(Px(640.0), Px(20.0)),
-                },
-                PlatformEvent::WindowDestroyed {
-                    window: WindowId::INVALID,
-                },
-            ]),
-        };
-        let mut session =
-            crate::fixture::create_workbench_runtime(&settings, host, dir, WindowId::INVALID)
-                .unwrap_or_else(|e| panic!("init: {e}"));
-        set_app_locale(kode_core::i18n::LocaleId::EnUs);
-        let file_id = {
-            let st = session.runtime.state().unwrap_or_else(|e| panic!("st: {e}"));
-            super::super::gutter_diff::enqueue_head_blob_for_test(&st.0, "main.rs", "fn old() {}\n");
-            st.0.paths.borrow_mut().intern("main.rs")
-        };
-        session
-            .dispatch_message(WorkbenchMsg::OpenFile(file_id))
-            .unwrap_or_else(|e| panic!("open: {e}"));
-        // Pump one `PointerMoved` through the event loop so `poll_gutter_async` builds the snapshot.
-        session
-            .runtime
-            .run_until_close()
-            .unwrap_or_else(|e| panic!("pump: {e}"));
-        session
-    }
-
-    #[test]
-    fn gutter_popup_emits_button_a11y_for_all_actions() {
-        use crate::workbench_app::messages::{WorkbenchMsg, chrome_layout::W10Msg};
-
-        let dir = std::env::temp_dir().join(format!("kode-w20-gutter-a11y-{}", std::process::id()));
-        let mut session = open_gutter_a11y_session(&dir);
-        session
-            .dispatch_message(WorkbenchMsg::W10(W10Msg::GutterPopupOp(1000)))
-            .unwrap_or_else(|e| panic!("open popup: {e}"));
-        session
-            .runtime
-            .rebuild_frame()
-            .unwrap_or_else(|e| panic!("rebuild failed: {e}"));
-
-        let button_names = collect_editor_button_labels(&session);
-        for key in [
-            "git-hunk-prev",
-            "git-hunk-next",
-            "git-diff-stage-hunk",
-            "git-diff-revert-hunk",
-            "git-hunk-show-full-diff",
-            "common-close",
-        ] {
-            let expected = tr(key);
-            assert!(
-                button_names.contains(&expected),
-                "missing button a11y label `{expected}` (key `{key}`); got: {button_names:?}"
-            );
-        }
-
-        // Closing via op 5 removes the popover buttons from REGION_EDITOR on the very next frame.
-        session
-            .dispatch_message(WorkbenchMsg::W10(W10Msg::GutterPopupOp(5)))
-            .unwrap_or_else(|e| panic!("close popup: {e}"));
-        session
-            .runtime
-            .rebuild_frame()
-            .unwrap_or_else(|e| panic!("rebuild after close failed: {e}"));
-        let after_close = collect_editor_button_labels(&session);
-        assert!(
-            !after_close.contains(&tr("git-diff-stage-hunk")),
-            "popover buttons must disappear after close; got: {after_close:?}"
-        );
-        drop(session);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    fn collect_editor_button_labels<H: crate::fixture::host::HitTestHostExt>(
-        session: &crate::fixture::WorkbenchSession<H>,
-    ) -> Vec<String> {
-        let kernel = session.runtime.kernel();
-        let slots = kernel
-            .committed_scope_slots(session.scopes.editor)
-            .unwrap_or_else(|| panic!("missing editor scope slots"));
-        slots
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, _)| {
-                let (role, name) = kernel.committed_a11y(session.scopes.editor, idx as u32)?;
-                (role == SemanticRole::Button).then_some(name.to_owned())
-            })
-            .collect()
+    if hunk.removed_lines.len() > POPUP_MAX_DIFF_LINES {
+        let extra = hunk.removed_lines.len() - POPUP_MAX_DIFF_LINES;
+        let more_text = format!("+{extra} more line{}", if extra == 1 { "" } else { "s" });
+        writer.text_styled(card.child(199), context.styles.text.dim, &more_text);
     }
 }
+
+/// Restores the active gutter hunk's original HEAD lines as one atomic undoable edit.
+pub(crate) fn rollback_active_gutter_hunk(state: &mut WorkbenchState) {
+    let target = active_hunk_snapshot(state).map(|(_, h)| h);
+    state.shell.w6.gutter_popup_hunk = None;
+    let Some(hunk) = target else { return; };
+    // Pure deletions leave `added_lines` empty while `end_line == start_line` marks the anchor
+    // wedge; pass `start_line - 1` so revert restores removed lines without deleting the anchor.
+    let end_line = if hunk.added_lines.is_empty() {
+        hunk.start_line.saturating_sub(1)
+    } else {
+        hunk.end_line
+    };
+    let reverted = state.controller.try_borrow_mut().ok().is_some_and(|mut c| {
+        c.revert_line_hunk_active(
+            hunk.start_line,
+            end_line,
+            &hunk.removed_lines,
+            hunk.added_lines.len(),
+        )
+        .unwrap_or(false)
+    });
+    if reverted {
+        let _ = super::gutter_diff::recompute_active_gutter(state);
+    }
+}
+
+/// Copies the active gutter hunk's removed HEAD lines to the clipboard with a crisp toast notice.
+pub(crate) fn copy_active_gutter_old_text(state: &mut WorkbenchState) {
+    let Some((_, hunk)) = active_hunk_snapshot(state) else { return; };
+    if hunk.removed_lines.is_empty() { return; }
+    let count = hunk.removed_lines.len();
+    state.pending_commands.push(kpui::platform::PlatformCommand::SetClipboardText {
+        text: hunk.removed_lines.join("\n"),
+    });
+    state.shell.notice = Some(format!("Copied {count} line{}", if count == 1 { "" } else { "s" }));
+}
+
+/// Opens the Side-by-Side `HEAD vs Worktree` diff focused on the active gutter hunk's line.
+pub(crate) fn open_active_gutter_hunk_diff(state: &mut WorkbenchState) {
+    let target = active_hunk_snapshot(state);
+    let (hunk_idx, start_line) = target.map_or((0, 0), |(i, h)| (i, h.start_line));
+    state.shell.w6.gutter_popup_hunk = None;
+    let res = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| tr("dialog-lsp-controller-busy"))
+        .and_then(|mut c| {
+            let rel = c.active_display_path().ok_or_else(|| tr("git-repo-unavailable"))?;
+            c.git_log_mut().open_diff_path(&rel, kode_git::DiffCompareMode::HeadVsWorktree)?;
+            c.git_log_mut().set_diff_layout(kode_git::DiffViewLayout::SideBySide);
+            let resolved = c
+                .git_log()
+                .diff_projection()
+                .and_then(|p| find_diff_hunk_ordinal_for_line(&p.rows, start_line))
+                .unwrap_or(hunk_idx);
+            c.git_log_mut().scroll_to_hunk(resolved);
+            Ok(())
+        });
+    if let Err(err) = res {
+        state.shell.notice = Some(err);
+    }
+}
+
+fn active_hunk_snapshot(state: &WorkbenchState) -> Option<(usize, GitHunkInfo)> {
+    let idx = state.shell.w6.gutter_popup_hunk?;
+    let hunk = state.shell.w6.git_gutter.as_ref()?.hunks().get(idx)?.clone();
+    Some((idx, hunk))
+}
+
+/// Maps a 1-based worktree line number to its owning visible diff hunk ordinal (since `-U3` may
+/// merge nearby gutter hunks into a single unified hunk).
+fn find_diff_hunk_ordinal_for_line(rows: &[kode_git::DiffViewRow], target_line: u64) -> Option<usize> {
+    if target_line == 0 { return None; }
+    let mut seen: Vec<kode_git::HunkId> = Vec::new();
+    for entry in rows {
+        let kode_git::DiffViewRow::Content { row, hunk_id: Some(hid), .. } = entry else {
+            continue;
+        };
+        let ord = match seen.iter().position(|h| h == hid) {
+            Some(pos) => pos,
+            None => {
+                seen.push(*hid);
+                seen.len() - 1
+            }
+        };
+        let matches = match row {
+            kode_git::DiffRow::Added(l) => l.new_line_number() == target_line,
+            kode_git::DiffRow::Modified { new, .. } => new.new_line_number() == target_line,
+            kode_git::DiffRow::Removed(l) => l.line_number() == target_line,
+            kode_git::DiffRow::Equal(_) | kode_git::DiffRow::Gap => false,
+        };
+        if matches {
+            return Some(ord);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+#[path = "gutter_diff_popup_tests.rs"]
+mod tests;

@@ -22,7 +22,7 @@ use super::gutter_diff_popup::{GutterPopupActions, emit as emit_gutter_popup};
 use crate::fixture::host::AsyncWakeHandle;
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::git::exec_worker::spawn_git_async;
-use crate::workbench_app::messages::{Command, WorkbenchState};
+use crate::workbench_app::messages::WorkbenchState;
 
 /// Maximum line count compared with the exact LCS matrix before falling back to linear diffing.
 const MAX_LCS_LINES: usize = 512;
@@ -387,17 +387,15 @@ pub(crate) fn active_git_gutter_for_path<'a>(context: &'a RenderContext<'_>, pat
     context.shell.w6.git_gutter.as_ref()
 }
 
-/// Emits the Gutter Word-Diff popover with live Prev/Next/Close/Show Full Diff routes.
+/// Emits the Gutter inline change preview popover with live hunk toolbar routes.
 pub(crate) fn emit_gutter_diff_popup_if_open(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey, snap: Option<&GitGutterSnapshot>) {
     let (Some(hunk_idx), Some(snap)) = (context.shell.w6.gutter_popup_hunk, snap) else { return; };
     let Some(hunk) = snap.hunks().get(hunk_idx) else { return; };
+    let op = context.routes.w10.gutter_popup_op;
     let actions = GutterPopupActions {
-        prev_hunk: Some(context.routes.w10.gutter_popup_op.bind(0)),
-        next_hunk: Some(context.routes.w10.gutter_popup_op.bind(1)),
-        stage_hunk: Some(context.routes.w10.gutter_popup_op.bind(4)),
-        revert_hunk: Some(context.routes.w10.gutter_popup_op.bind(2)),
-        show_full_diff: Some(context.routes.command.bind(Command::OpenGitLog.raw())),
-        close_popup: Some(context.routes.w10.gutter_popup_op.bind(5)),
+        prev_hunk: Some(op.bind(0)), next_hunk: Some(op.bind(1)), stage_hunk: Some(op.bind(4)),
+        revert_hunk: Some(op.bind(2)), copy_old_text: (!hunk.removed_lines.is_empty()).then(|| op.bind(6)),
+        show_full_diff: Some(op.bind(7)), close_popup: Some(op.bind(5)),
     };
     emit_gutter_popup(writer, context, node, hunk, hunk_idx, snap.hunks().len(), actions);
 }
