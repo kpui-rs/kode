@@ -28,6 +28,7 @@ pub(crate) mod settings;
 pub(crate) mod shortcuts_modal;
 pub(crate) mod stripe_menu;
 pub(crate) mod terminal_menu;
+pub(crate) mod terminal_profile_popover;
 pub(crate) mod toasts;
 pub(crate) mod tooltip;
 
@@ -39,10 +40,7 @@ use super::editor::ime_preedit::display_row_offset;
 /// Emits overlays after the base shell so their interactive nodes paint last.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let _emit_guard = crate::workbench_app::telemetry::EmitPhaseGuard::enter();
-    menu::emit(writer, context);
-    terminal_menu::emit(writer, context);
-    explorer_menu::emit(writer, context);
-    context_menu::emit_editor_menu(writer, context);
+    emit_shell_menus(writer, context);
     if context.shell.w6.tab_menu.is_open() {
         let bindings = super::editor::tab_menu::TabContextMenuBindings {
             dismiss: Some(super::common::command_action(
@@ -118,6 +116,15 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     prompt::emit(writer, context);
     close::emit(writer, context);
     perf_hud::emit_perf_hud(writer, context, &context.shell.w6.telemetry);
+}
+
+/// Emits dock overflow, terminal menus/profile popover, Explorer menu, and editor context menu.
+fn emit_shell_menus(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    menu::emit(writer, context);
+    terminal_menu::emit(writer, context);
+    terminal_profile_popover::emit(writer, context);
+    explorer_menu::emit(writer, context);
+    context_menu::emit_editor_menu(writer, context);
 }
 
 /// Paints recorder and status pickers after Settings so their actions remain reachable.

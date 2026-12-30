@@ -5,7 +5,9 @@
 pub(crate) mod git_log;
 pub(crate) mod problems;
 mod terminal;
-pub(crate) use self::terminal::MAX_TERMINAL_VISIBLE_ROWS;
+pub(crate) use self::terminal::{
+    MAX_TERMINAL_VISIBLE_ROWS, estimate_chip_width_px, visible_terminal_tabs_for_width,
+};
 
 use crate::icons::KodeIcon;
 use kode_core::i18n::ArgValue;
@@ -100,7 +102,7 @@ fn emit_header_leading(
                     );
                 }
                 PanelId::Terminal => {
-                    // Single-row header: title, session tabs, then the action tools on the right.
+                    // Single-row header: title, session tabs, new-tab (+), and profile dropdown (v).
                     terminal::emit_session_tabs_inline(
                         writer,
                         context,
@@ -108,6 +110,7 @@ fn emit_header_leading(
                         Some(context.routes.switch_terminal_session),
                         parent.child(6),
                     );
+                    terminal::emit_header_leading_actions(writer, context, parent);
                 }
                 _ => {}
             }
@@ -130,15 +133,35 @@ fn emit_header_tools(
                 terminal::emit_header_tools(writer, context, parent);
             }
             let zone = context.shell.placement(panel).zone;
-            icon_button(
-                writer,
-                parent.child(9),
-                context.styles.shell.controls.icon_button,
-                KodeIcon::MoreVertical,
-                context.styles.text.muted,
-                context.routes.toggle_overflow.bind(zone_raw(zone)),
-            );
-            if panel == PanelId::Git {
+            if panel == PanelId::Terminal {
+                icon_button_a11y(
+                    writer,
+                    parent.child(9),
+                    context.styles.shell.controls.icon_button,
+                    KodeIcon::MoreVertical,
+                    context.styles.text.muted,
+                    context
+                        .routes
+                        .terminal_g1
+                        .bind(crate::workbench_app::messages::terminal_g1::RAW_TOGGLE_MENU),
+                    (SemanticRole::Button, &tr("terminal-more-options")),
+                );
+            } else {
+                icon_button(
+                    writer,
+                    parent.child(9),
+                    context.styles.shell.controls.icon_button,
+                    KodeIcon::MoreVertical,
+                    context.styles.text.muted,
+                    context.routes.toggle_overflow.bind(zone_raw(zone)),
+                );
+            }
+            if panel == PanelId::Git || panel == PanelId::Terminal {
+                let hide_label = if panel == PanelId::Terminal {
+                    tr("terminal-hide-panel")
+                } else {
+                    tr("git-w21-minimize")
+                };
                 icon_button_a11y(
                     writer,
                     parent.child(14),
@@ -146,7 +169,7 @@ fn emit_header_tools(
                     KodeIcon::Minus,
                     context.styles.text.muted,
                     command_action(context, Command::ToggleBottomDock),
-                    (SemanticRole::Button, &tr("git-w21-minimize")),
+                    (SemanticRole::Button, &hide_label),
                 );
             }
         },

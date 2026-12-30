@@ -17,44 +17,56 @@ use crate::workbench_app::geometry::WIN_BTN;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
-type StyleTuple3 = (StyleId, StyleId, StyleId);
-type StyleTuple5 = (StyleId, StyleId, StyleId, StyleId, StyleId);
-type StyleTuple8 = (
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-);
+pub(super) struct RegisteredButtons {
+    pub(super) button: StyleId,
+    pub(super) icon_button: StyleId,
+    pub(super) icon_button_active: StyleId,
+    pub(super) header_icon_button: StyleId,
+    pub(super) window_button_min: StyleId,
+    pub(super) window_button_max: StyleId,
+    pub(super) window_close_button: StyleId,
+    pub(super) menu_item: StyleId,
+    pub(super) menu_item_active: StyleId,
+    pub(super) badge: StyleId,
+}
+
+type StyleTuple4 = (StyleId, StyleId, StyleId, StyleId);
+type StyleTuple6 = (StyleId, StyleId, StyleId, StyleId, StyleId, StyleId);
 
 /// Registers secondary, icon, window (28x28 rounded, theme close hover), menu, and badge controls.
 pub(super) fn register_buttons(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<StyleTuple8, RegisterError> {
-    let (button, icon_button, header_icon_button) = register_action_buttons(setup, colors)?;
-    let (window_button_min, window_button_max, window_close_button, menu_item, badge) =
-        register_chrome_buttons(setup, colors)?;
-    Ok((
+) -> Result<RegisteredButtons, RegisterError> {
+    let (button, icon_button, icon_button_active, header_icon_button) =
+        register_action_buttons(setup, colors)?;
+    let (
+        window_button_min,
+        window_button_max,
+        window_close_button,
+        menu_item,
+        menu_item_active,
+        badge,
+    ) = register_chrome_buttons(setup, colors)?;
+    Ok(RegisteredButtons {
         button,
         icon_button,
+        icon_button_active,
         header_icon_button,
         window_button_min,
         window_button_max,
         window_close_button,
         menu_item,
+        menu_item_active,
         badge,
-    ))
+    })
 }
 
 /// Registers standard text buttons and compact icon buttons with hover and press feedback.
 fn register_action_buttons(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<StyleTuple3, RegisterError> {
+) -> Result<StyleTuple4, RegisterError> {
     let sp = tokens::spacing();
     Ok((
         secondary_pill(
@@ -67,8 +79,9 @@ fn register_action_buttons(
             ),
             colors,
         )?,
-        hover_icon_style(setup, 26.0, 6.0, 13.0, colors)?,
-        hover_icon_style(setup, 22.0, 5.0, 12.0, colors)?,
+        hover_icon_style(setup, 26.0, 6.0, 13.0, colors, Color::TRANSPARENT, colors.text_muted)?,
+        hover_icon_style(setup, 26.0, 6.0, 13.0, colors, colors.active_surface, colors.text_body)?,
+        hover_icon_style(setup, 22.0, 5.0, 12.0, colors, Color::TRANSPARENT, colors.text_muted)?,
     ))
 }
 
@@ -184,7 +197,7 @@ const CAPTION_BUTTON_HEIGHT_PX: f32 = crate::theme::metrics::TOP_BAR;
 fn register_chrome_buttons(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<StyleTuple5, RegisterError> {
+) -> Result<StyleTuple6, RegisterError> {
     let close_variants = VariantSet::new()
         .with_rule(
             StateMask::HOVER,
@@ -243,7 +256,8 @@ fn register_chrome_buttons(
                 .with_cursor(CursorIcon::Pointer)
                 .with_transition(TransitionSpec::micro()),
         )?,
-        menu_item_style(setup, colors)?,
+        menu_item_style(setup, colors, false)?,
+        menu_item_style(setup, colors, true)?,
         card(
             setup,
             row(fixed(22.0), fixed(18.0), no_padding(), AlignItems::Center)
@@ -257,14 +271,32 @@ fn register_chrome_buttons(
     ))
 }
 
-/// Builds a popup menu row with crisp hover and press tint feedback.
+/// Builds a popup menu row with crisp hover feedback and optional solid accent selection fill.
 fn menu_item_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    active: bool,
 ) -> Result<StyleId, RegisterError> {
     let sp = tokens::spacing();
     let rad = tokens::radii();
     let fs = tokens::font_scale();
+    let (base_bg, base_fg, hover_bg, hover_fg, active_bg) = if active {
+        (
+            colors.accent_fill,
+            Color::WHITE,
+            colors.accent_hover,
+            Color::WHITE,
+            colors.accent_active,
+        )
+    } else {
+        (
+            Color::TRANSPARENT,
+            colors.text_body,
+            colors.active_row,
+            colors.text_body,
+            colors.accent_soft,
+        )
+    };
     intern(
         setup,
         StyleEntry::new()
@@ -279,8 +311,8 @@ fn menu_item_style(
             )
             .with_paint(
                 PaintStyle::new()
-                    .with_background(ColorVal::literal(Color::TRANSPARENT))
-                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_background(ColorVal::literal(base_bg))
+                    .with_foreground(ColorVal::literal(base_fg))
                     .with_corner_radii(Corners::all(rad.md()))
                     .with_font_size(fs.sm()),
             )
@@ -289,20 +321,20 @@ fn menu_item_style(
                     .with_rule(
                         StateMask::HOVER,
                         PaintOverride::new()
-                            .with_background(ColorVal::literal(colors.active_row))
-                            .with_foreground(ColorVal::literal(colors.text_body)),
+                            .with_background(ColorVal::literal(hover_bg))
+                            .with_foreground(ColorVal::literal(hover_fg)),
                     )
                     .with_rule(
                         StateMask::ACTIVE,
                         PaintOverride::new()
-                            .with_background(ColorVal::literal(colors.accent_soft))
-                            .with_foreground(ColorVal::literal(colors.text_body)),
+                            .with_background(ColorVal::literal(active_bg))
+                            .with_foreground(ColorVal::literal(hover_fg)),
                     )
                     .with_rule(
                         StateMask::FOCUS_VISIBLE,
                         PaintOverride::new()
-                            .with_background(ColorVal::literal(colors.active_row))
-                            .with_foreground(ColorVal::literal(colors.text_body)),
+                            .with_background(ColorVal::literal(hover_bg))
+                            .with_foreground(ColorVal::literal(hover_fg)),
                     )
                     .with_rule(StateMask::DISABLED, PaintOverride::new().with_opacity(0.45)),
             )
@@ -311,13 +343,15 @@ fn menu_item_style(
     )
 }
 
-/// Builds a square icon button style with smooth hover fill, press tint, and brightened ink.
+/// Builds a square icon button style with optional resting active pill fill and hover feedback.
 fn hover_icon_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     side: f32,
     radius: f32,
     font_size: f32,
     colors: ThemeColors,
+    base_bg: Color,
+    base_fg: Color,
 ) -> Result<StyleId, RegisterError> {
     intern(
         setup,
@@ -328,8 +362,8 @@ fn hover_icon_style(
             )
             .with_paint(
                 PaintStyle::new()
-                    .with_background(ColorVal::literal(Color::TRANSPARENT))
-                    .with_foreground(ColorVal::literal(colors.text_muted))
+                    .with_background(ColorVal::literal(base_bg))
+                    .with_foreground(ColorVal::literal(base_fg))
                     .with_corner_radii(Corners::all(Px(radius)))
                     .with_font_size(Px(font_size)),
             )
