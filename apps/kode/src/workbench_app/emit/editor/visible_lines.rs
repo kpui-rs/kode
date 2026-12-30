@@ -48,12 +48,8 @@ pub(crate) fn emit_visible_lines(
     let first_phys = lines.first().map_or(0, |l| l.number.saturating_sub(1));
     let last_phys = lines.last().map_or(first_phys, |l| l.number.saturating_sub(1));
     let visible_regions = folding.regions_in_line_range(first_phys..last_phys.saturating_add(1));
-    let conflict_roles =
-        crate::workbench_app::emit::diff::inline_conflict::classify_visible_conflict_lines(lines);
-    let conflict_remaining =
-        crate::workbench_app::emit::diff::inline_conflict::count_visible_conflict_headers(
-            &conflict_roles,
-        );
+    let conflict_roles = super::conflict_bar::classify_visible_conflict_lines(lines);
+    let conflict_remaining = super::conflict_bar::count_visible_conflict_headers(&conflict_roles);
     let mut region_cursor = 0_usize;
     let mut remaining_word_hits = super::word_highlight::MAX_MATCHES_PER_VIEWPORT;
     let (mut emitted_rows, mut vis_idx) = (0_usize, 0_usize);
@@ -67,10 +63,20 @@ pub(crate) fn emit_visible_lines(
         }
         let conflict_info = conflict_roles.get(line_idx).copied().flatten();
         if let Some(block_idx) = conflict_info.and_then(|c| c.header_block_index) {
-            emit_inline_conflict_header(writer, context, lines_node, block_idx, conflict_remaining);
+            let start_line = conflict_info
+                .and_then(|c| c.header_start_line)
+                .unwrap_or(phys as usize);
+            super::conflict_bar::emit_conflict_action_bar(
+                writer,
+                context,
+                lines_node.child(2_000_000 + block_idx as u64),
+                block_idx,
+                start_line,
+                conflict_remaining,
+            );
             emitted_rows = emitted_rows.saturating_add(1);
         }
-        let conflict_tint = conflict_tint_style(context, conflict_info);
+        let conflict_tint = super::conflict_bar::conflict_tint_style(context, conflict_info);
         let remaining = if row_budget > 0 {
             row_budget.saturating_sub(emitted_rows)
         } else {
@@ -94,43 +100,4 @@ pub(crate) fn emit_visible_lines(
         emitted_rows = emitted_rows.saturating_add(emitted);
         vis_idx += 1;
     }
-}
-
-/// Emits the 4-button inline Git conflict action strip above a `<<<<<<<` marker line.
-fn emit_inline_conflict_header(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    lines_node: NodeKey,
-    block_idx: usize,
-    remaining: usize,
-) {
-    use crate::workbench_app::emit::diff::inline_conflict::{
-        emit_editor_inline_conflict_bar, pack_inline_conflict_action,
-    };
-    let route = context.routes.lsp_w9.inline_conflict_action;
-    emit_editor_inline_conflict_bar(
-        writer,
-        context,
-        lines_node.child(2_000_000 + block_idx as u64),
-        remaining,
-        [
-            Some(route.bind(pack_inline_conflict_action(block_idx, 0))),
-            Some(route.bind(pack_inline_conflict_action(block_idx, 1))),
-            Some(route.bind(pack_inline_conflict_action(block_idx, 2))),
-            Some(route.bind(pack_inline_conflict_action(block_idx, 3))),
-        ],
-    );
-}
-
-/// Resolves the background tint style for a line inside a Current or Incoming conflict hunk.
-fn conflict_tint_style(
-    context: &RenderContext<'_>,
-    info: Option<crate::workbench_app::emit::diff::inline_conflict::VisibleConflictRow>,
-) -> Option<kpui::prelude::StyleId> {
-    use crate::workbench_app::emit::diff::inline_conflict::InlineConflictLineRole;
-    info.and_then(|c| match c.role {
-        InlineConflictLineRole::Current => Some(context.styles.shell.git_diff.diff_half_pane_del),
-        InlineConflictLineRole::Incoming => Some(context.styles.shell.git_diff.diff_half_pane_add),
-        InlineConflictLineRole::Marker => None,
-    })
 }

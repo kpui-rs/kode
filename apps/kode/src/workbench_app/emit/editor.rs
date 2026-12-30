@@ -4,6 +4,7 @@
 
 pub(crate) mod blame_gutter;
 pub(crate) mod blame_ui;
+pub(crate) mod conflict_bar;
 pub(crate) mod decorations;
 mod editor_a11y;
 mod find_bar;

@@ -405,11 +405,10 @@ fn reduce_tool_view_message(
             state.shell.problems_project = true;
             state.shell.w6.problems_panel.scope = crate::workbench_app::emit::bottom::problems::ProblemsScope::Workspace;
         }
-        WorkbenchMsg::FindToggleCase | WorkbenchMsg::FindToggleWholeWord
-        | WorkbenchMsg::FindToggleRegex | WorkbenchMsg::FindToggleInSelection
-        | WorkbenchMsg::FindFocusQuery | WorkbenchMsg::FindPrev
-        | WorkbenchMsg::FindNext | WorkbenchMsg::FindReplaceOne
-        | WorkbenchMsg::FindReplaceAll | WorkbenchMsg::FindClose => reduce_find_replace(state, message),
+        WorkbenchMsg::ResolveMergeConflict(packed) => return crate::workbench_app::controller::git_commit::conflict::reduce_resolve_merge_conflict(state, packed),
+        WorkbenchMsg::FindToggleCase | WorkbenchMsg::FindToggleWholeWord | WorkbenchMsg::FindToggleRegex
+        | WorkbenchMsg::FindToggleInSelection | WorkbenchMsg::FindFocusQuery | WorkbenchMsg::FindPrev
+        | WorkbenchMsg::FindNext | WorkbenchMsg::FindReplaceOne | WorkbenchMsg::FindReplaceAll | WorkbenchMsg::FindClose => reduce_find_replace(state, message),
         other @ (WorkbenchMsg::G3(_)
         | WorkbenchMsg::DiffToggleFold(_)
         | WorkbenchMsg::DiffJumpToHunk(_)

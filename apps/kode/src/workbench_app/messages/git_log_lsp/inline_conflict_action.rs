@@ -3,13 +3,11 @@
 
 //! Action handler resolving inline Git merge conflict blocks atomically through `UndoTree`.
 
-use kode_buffer::ByteOffset;
-use kode_git::MergeConflictAction;
-
 use super::super::WorkbenchState;
-use crate::workbench_app::emit::diff::inline_conflict::{
-    resolve_inline_conflict_edit, unpack_inline_conflict_action,
+use crate::workbench_app::controller::git_commit::conflict::{
+    ConflictChoice, MergeConflictTarget, pack_resolve_target, reduce_resolve_merge_conflict,
 };
+use crate::workbench_app::emit::diff::inline_conflict::unpack_inline_conflict_action;
 use crate::workbench_app::emit::project::commit::actions::{CommitE2Msg, reduce_commit_e2};
 
 /// Dispatches an inline conflict action button (`0=Current, 1=Incoming, 2=Both, 3=Compare`).
@@ -21,28 +19,12 @@ pub(super) fn reduce_inline_conflict_action(
     if action_code == 3 {
         return reduce_commit_e2(state, CommitE2Msg::MergeOpen3Pane);
     }
-    let action = match action_code {
-        0 => MergeConflictAction::AcceptCurrent,
-        1 => MergeConflictAction::AcceptIncoming,
-        2 => MergeConflictAction::AcceptBoth {
-            current_first: true,
-        },
-        _ => return Ok(()),
-    };
-    let mut controller = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())?;
-    let Some((source, _rev)) = controller.active_document_snapshot() else {
+    let Some(choice) = ConflictChoice::from_code(action_code) else {
         return Ok(());
     };
-    let Some(edit) = resolve_inline_conflict_edit(&source, block_index, action) else {
-        return Ok(());
-    };
-    controller.apply_active_atomic_undo_edit(
-        ByteOffset(edit.start_byte as u64),
-        ByteOffset(edit.end_byte as u64),
-        &edit.replacement,
+    reduce_resolve_merge_conflict(
+        state,
+        pack_resolve_target(MergeConflictTarget::BlockId(block_index), choice),
     )
 }
 
