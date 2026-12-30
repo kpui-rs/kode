@@ -424,8 +424,8 @@ fn git_log_truncates_long_subjects_uses_ref_count_and_clamps_visible_rows() {
         "long commit subject must be truncated with an ellipsis"
     );
     assert!(
-        texts.iter().any(|t| t.contains("commits")),
-        "unfiltered filter bar right end must show Winc 'N commits' count"
+        texts.iter().any(|t| t == ".*") && texts.iter().any(|t| t == "Cc"),
+        "single-row 28px filter bar must expose inline .* and Cc toggles"
     );
 
     // Ensure load_commit_details still loads full untruncated subject in the Details pane.

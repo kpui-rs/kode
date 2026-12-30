@@ -1,6 +1,7 @@
 // @author kongweiguang
 
-//! 1:1 Winc bottom Git Log (34px 3-group 10-icon rail + branches + graph + details) and Console.
+//! 1:1 bottom Git Log workbench (28px icon rail + collapsible 230px branch tree +
+//! dense 22px commit graph + simultaneous top/bottom Changed Files & Commit Details split).
 
 pub(crate) mod canvas_graph;
 mod details_pane;
@@ -9,136 +10,138 @@ mod graph_pane;
 pub(crate) mod log_models;
 mod popups;
 mod refs_pane;
+mod repo_visuals;
 mod winc_icons;
 mod winc_palette;
 
-/// Uniform commit-row pitch shared by the graph canvas, row styles, and hit-testing.
-pub(crate) const GIT_LOG_COMMIT_ROW_HEIGHT_PX: f32 = 24.0;
-/// Fixed top header height shared across branches, commit list, and details panes.
-pub(crate) const LOG_HEADER_HEIGHT_PX: f32 = 36.0;
-/// Fixed far-left vertical utility rail width matching Winc `LOG_RAIL_W`.
-pub(crate) const LOG_RAIL_WIDTH_PX: f32 = 34.0;
-/// Default left branches panel width matching Winc `BRANCHES_W`.
-pub(crate) const LOG_BRANCHES_WIDTH_PX: f32 = 200.0;
-/// Changed-file row height inside commit details matching Winc `LOG_FILE_ROW`.
-pub(crate) const LOG_FILE_ROW_HEIGHT_PX: f32 = 26.0;
-/// Details bottom shortcut-hints footer height pinned cleanly above the bottom edge.
-pub(crate) const DETAILS_FOOTER_HEIGHT_PX: f32 = 24.0;
+/// Uniform dense commit-row pitch shared by the graph canvas, row styles, and hit-testing.
+pub(crate) const GIT_LOG_COMMIT_ROW_HEIGHT_PX: f32 = 22.0;
+/// Fixed single-row filter bar height for the center commit table.
+pub(crate) const LOG_HEADER_HEIGHT_PX: f32 = 28.0;
+/// Fixed mini toolbar height for the branch search box and changed-files toolbar.
+pub(crate) const LOG_MINI_TOOLBAR_HEIGHT_PX: f32 = 26.0;
+/// Fixed far-left vertical icon rail width.
+pub(crate) const LOG_RAIL_WIDTH_PX: f32 = 28.0;
+/// Default left branch/tag filter tree width (collapsible via `<`).
+pub(crate) const LOG_BRANCHES_WIDTH_PX: f32 = 230.0;
+/// Changed-file row height inside the right-pane top tree.
+pub(crate) const LOG_FILE_ROW_HEIGHT_PX: f32 = 22.0;
+/// Retained footer height constant for compatibility.
+#[allow(dead_code, reason = "Retained for layout calculations when footer bar is hidden")]
+pub(crate) const DETAILS_FOOTER_HEIGHT_PX: f32 = 0.0;
 
 pub(crate) use self::refs_pane::refs_row_count;
 
 #[cfg(test)]
 pub(crate) use self::graph_lanes_ui::{LaneCellKind, lane_cells_for_row};
 
-use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
+use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
 
 pub(crate) use self::popups::GitLogW9Routes;
 use self::popups::{
     emit_commit_context_menu, emit_destructive_reset_dialog, emit_filter_dropdown_popup,
 };
-use self::winc_icons::{
-    WincRailGlyph, apply_fixed_size, emit_rail_divider, emit_rail_glyph,
-};
+use self::repo_visuals::{CompactGlyph, emit_compact_glyph};
+use self::winc_icons::{apply_fixed_size, apply_fixed_w};
 use self::winc_palette::WincLogPalette;
-use super::super::common::{
-    RenderContext, command_action, g3_action, icon_button, key, spacer,
-};
+use super::super::common::{RenderContext, command_action, g3_action, icon_button, key, spacer};
 use crate::icons::KodeIcon;
+use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::input::splitters::SplitterId;
 use crate::workbench_app::messages::{Command, G3Command};
 
-/// Typed action descriptor for each slot of the 10-icon Winc vertical utility rail.
+/// Typed action descriptor for each slot of the 11-icon vertical utility rail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RailActionTarget {
-    G3(G3Command),
-    CompareWorktree,
-    CherryPick,
-    DetailsToggle,
+    CollapseTree,
+    NewBranch,
+    Fetch,
+    Delete,
+    Compare,
+    SearchBranches,
+    GroupByRepo,
+    Favorites,
+    LocateHead,
+    Settings,
+    ExpandCollapseAll,
 }
 
 /// Complete specification of one vertical rail icon button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RailIconSpec {
-    pub(crate) group: u8,
-    pub(crate) glyph: WincRailGlyph,
+    pub(crate) glyph: CompactGlyph,
     pub(crate) target: RailActionTarget,
-    pub(crate) tooltip: &'static str,
+    pub(crate) tooltip_key: &'static str,
 }
 
-/// Canonical 3-group, 10-icon Winc vertical rail table (`Refresh`, `Fetch`, `CompareWorktree`,
-/// `CherryPick`, `Columns` | `BranchesToggle`, `DetailsToggle` | `LocateHead`, `ExpandAll`, `CollapseAll`).
-pub(crate) const fn rail_icon_specs() -> [RailIconSpec; 10] {
+/// Canonical 11-icon vertical rail table matching the reference bottom Git Log layout.
+pub(crate) const fn rail_icon_specs() -> [RailIconSpec; 11] {
     [
         RailIconSpec {
-            group: 0,
-            glyph: WincRailGlyph::Refresh,
-            target: RailActionTarget::G3(G3Command::GitLogRefresh),
-            tooltip: "Refresh",
+            glyph: CompactGlyph::CollapseLeft,
+            target: RailActionTarget::CollapseTree,
+            tooltip_key: "git-log-rail-toggle-tree",
         },
         RailIconSpec {
-            group: 0,
-            glyph: WincRailGlyph::Fetch,
-            target: RailActionTarget::G3(G3Command::GitLogFetch),
-            tooltip: "Fetch",
+            glyph: CompactGlyph::Plus,
+            target: RailActionTarget::NewBranch,
+            tooltip_key: "git-log-rail-new-branch",
         },
         RailIconSpec {
-            group: 0,
-            glyph: WincRailGlyph::CompareWorktree,
-            target: RailActionTarget::CompareWorktree,
-            tooltip: "Compare with Worktree",
+            glyph: CompactGlyph::Fetch,
+            target: RailActionTarget::Fetch,
+            tooltip_key: "git-log-rail-fetch",
         },
         RailIconSpec {
-            group: 0,
-            glyph: WincRailGlyph::CherryPick,
-            target: RailActionTarget::CherryPick,
-            tooltip: "Cherry-Pick Commit",
+            glyph: CompactGlyph::Trash,
+            target: RailActionTarget::Delete,
+            tooltip_key: "git-w21-rail-delete",
         },
         RailIconSpec {
-            group: 0,
-            glyph: WincRailGlyph::Columns,
-            target: RailActionTarget::G3(G3Command::GitLogToggleOptions),
-            tooltip: "Columns and View Options",
+            glyph: CompactGlyph::Compare,
+            target: RailActionTarget::Compare,
+            tooltip_key: "git-w21-rail-compare",
         },
         RailIconSpec {
-            group: 1,
-            glyph: WincRailGlyph::BranchesToggle { active: true },
-            target: RailActionTarget::G3(G3Command::GitLogToggleTreeCollapse),
-            tooltip: "Toggle Branches Panel",
+            glyph: CompactGlyph::Search,
+            target: RailActionTarget::SearchBranches,
+            tooltip_key: "git-w21-rail-search",
         },
         RailIconSpec {
-            group: 1,
-            glyph: WincRailGlyph::DetailsToggle { active: true },
-            target: RailActionTarget::DetailsToggle,
-            tooltip: "Toggle Details Panel",
+            glyph: CompactGlyph::GroupByRepo { active: true },
+            target: RailActionTarget::GroupByRepo,
+            tooltip_key: "git-w21-group-by-repo",
         },
         RailIconSpec {
-            group: 2,
-            glyph: WincRailGlyph::LocateHead,
-            target: RailActionTarget::G3(G3Command::GitLogLocateHead),
-            tooltip: "Locate HEAD",
+            glyph: CompactGlyph::Favorites,
+            target: RailActionTarget::Favorites,
+            tooltip_key: "git-w21-rail-favorites",
         },
         RailIconSpec {
-            group: 2,
-            glyph: WincRailGlyph::ExpandAll,
-            target: RailActionTarget::G3(G3Command::GitLogExpandAll),
-            tooltip: "Expand All Directories",
+            glyph: CompactGlyph::Locate,
+            target: RailActionTarget::LocateHead,
+            tooltip_key: "git-log-rail-locate-head",
         },
         RailIconSpec {
-            group: 2,
-            glyph: WincRailGlyph::CollapseAll,
-            target: RailActionTarget::G3(G3Command::GitLogCollapseAll),
-            tooltip: "Collapse All Directories",
+            glyph: CompactGlyph::Settings,
+            target: RailActionTarget::Settings,
+            tooltip_key: "git-w21-rail-settings",
+        },
+        RailIconSpec {
+            glyph: CompactGlyph::ExpandCollapse,
+            target: RailActionTarget::ExpandCollapseAll,
+            tooltip_key: "git-w21-expand-collapse-all",
         },
     ]
 }
 
-/// Emits the complete 3-pane Winc Git Log workbench inside the bottom `Git` tool body.
+/// Emits the complete 3-pane Git Log workbench inside the bottom `Git` tool body.
 pub(super) fn emit_log(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     emit_log_with_routes(writer, context, context.routes.git_log_w9);
 }
 
-/// Emits the 3-pane Winc Git Log workbench with optional Wave 9 popup/menu route bindings.
+/// Emits the 3-pane Git Log workbench with optional Wave 9 popup/menu route bindings.
 pub(crate) fn emit_log_with_routes(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -150,7 +153,7 @@ pub(crate) fn emit_log_with_routes(
     let combined_empty = data.commits.is_empty() && !show_virtual;
     let root = key("kode/git_log/root");
     writer.container(root, styles.log_root, |writer| {
-        emit_vertical_rail(writer, context, root.child(1), w9_routes);
+        emit_vertical_rail(writer, context, root.child(1));
         writer.begin_container(root.child(2), styles.diff_divider_v);
         writer.end();
         if !context.shell.git_tree_collapsed {
@@ -243,7 +246,6 @@ pub(super) fn emit_console(writer: &mut SlotWriter, context: &RenderContext<'_>)
             );
             return;
         }
-        // Expose full 2,000-entry redacted ring buffer.
         for entry in entries
             .iter()
             .rev()
@@ -276,7 +278,7 @@ pub(super) fn emit_console(writer: &mut SlotWriter, context: &RenderContext<'_>)
     });
 }
 
-/// Resolves the Winc palette for the active theme polarity.
+/// Resolves the Git Log palette for the active theme polarity.
 pub(crate) fn winc_palette(context: &RenderContext<'_>) -> WincLogPalette {
     let is_dark = matches!(
         context.shell.theme,
@@ -285,137 +287,99 @@ pub(crate) fn winc_palette(context: &RenderContext<'_>) -> WincLogPalette {
     WincLogPalette::from_theme(context.shell.theme.colors(), is_dark)
 }
 
-/// Emits Winc's far-left `34px` 3-group, 10-icon vertical utility rail (`24x24` buttons,
-/// `4px` gap, `1px` horizontal dividers separating groups).
+/// Emits the far-left `28px` vertical utility rail with compact `24x24` icon buttons.
 fn emit_vertical_rail(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    w9_routes: GitLogW9Routes,
 ) {
     let styles = &context.styles.shell.git_diff;
     let palette = winc_palette(context);
     let data = &context.view.git_log;
-    let branches_on = !context.shell.git_tree_collapsed;
-    let details_on = !context.shell.git_details_collapsed;
-    let selected_commit = data
-        .selected_handle
-        .filter(|_| !data.virtual_row_selected)
-        .and_then(|h| data.commits.iter().find(|c| c.handle == h));
-    let can_compare = selected_commit.is_some()
+    let can_compare = data.selected_handle.is_some()
+        && !data.virtual_row_selected
         && data
             .selected_details
             .as_ref()
             .is_some_and(|d| !d.files.is_empty());
-    let selected_is_head = selected_commit.is_some_and(|c| {
-        data.head_branch.as_deref().is_some_and(|head| {
-            c.refs
-                .iter()
-                .any(|r| r.contains(&format!("HEAD -> {head}")) || r == "HEAD")
-        })
-    });
-    let can_cherry_pick = selected_commit.is_some() && !selected_is_head && w9_routes.open_commit_menu.is_some();
+    let any_collapsed = data.collapsed_ref_groups != 0;
     let specs = rail_icon_specs();
-    writer.container(node, styles.log_rail, |writer| {
-        let mut prev_group = 0_u8;
-        for (idx, spec) in specs.into_iter().enumerate() {
-            if spec.group != prev_group {
-                emit_rail_divider(
-                    writer,
-                    node.child(100 + u64::from(spec.group)),
-                    context.styles.shell.frame.fit_row,
-                    palette.separator,
-                );
-                prev_group = spec.group;
-            }
-            let (enabled, active, glyph, action) = resolve_rail_slot(
-                context,
-                spec,
-                RailCapabilities {
-                    branches_on,
-                    details_on,
-                    can_compare,
-                    can_cherry_pick,
-                },
-                w9_routes,
-            );
-            let btn_style = if active {
-                styles.diff_icon_btn_active
-            } else {
-                styles.diff_icon_btn
-            };
-            let ink = if !enabled {
-                kpui::kit::with_alpha(palette.text_dim, 0.5)
-            } else if active {
-                palette.text
-            } else {
-                palette.text_muted
-            };
-            let btn = node.child(idx as u64 + 1);
-            writer.begin_container(btn, btn_style);
-            apply_fixed_size(writer, 24.0, 24.0);
-            writer.a11y(kpui::prelude::SemanticRole::Button, spec.tooltip);
-            writer.on_click(action);
-            emit_rail_glyph(writer, btn.child(1), context.styles.shell.frame.fit_row, glyph, ink);
-            writer.end();
-        }
-    });
+    writer.begin_container(node, styles.log_rail);
+    apply_fixed_w(writer, LOG_RAIL_WIDTH_PX);
+    let rail_state = RailState {
+        can_compare,
+        any_collapsed,
+    };
+    for (idx, spec) in specs.into_iter().enumerate() {
+        let (enabled, active, glyph, action) = resolve_rail_slot(context, spec, rail_state);
+        let btn_style = if active {
+            styles.diff_icon_btn_active
+        } else {
+            styles.diff_icon_btn
+        };
+        let ink = if !enabled {
+            kpui::kit::with_alpha(palette.text_dim, 0.5)
+        } else if active {
+            palette.text
+        } else {
+            palette.text_muted
+        };
+        let btn = node.child(idx as u64 + 1);
+        writer.begin_container(btn, btn_style);
+        apply_fixed_size(writer, 24.0, 24.0);
+        writer.a11y(SemanticRole::Button, &tr(spec.tooltip_key));
+        writer.on_click(action);
+        emit_compact_glyph(writer, btn.child(1), context.styles.shell.frame.fit_row, glyph, ink);
+        writer.end();
+    }
+    writer.end();
 }
 
-struct RailCapabilities {
-    branches_on: bool,
-    details_on: bool,
+#[derive(Clone, Copy)]
+struct RailState {
     can_compare: bool,
-    can_cherry_pick: bool,
+    any_collapsed: bool,
 }
 
 fn resolve_rail_slot(
     context: &RenderContext<'_>,
     spec: RailIconSpec,
-    caps: RailCapabilities,
-    w9_routes: GitLogW9Routes,
-) -> (bool, bool, WincRailGlyph, BoundAction) {
+    state: RailState,
+) -> (bool, bool, CompactGlyph, BoundAction) {
     let data = &context.view.git_log;
+    let g3 = |cmd| g3_action(context, cmd);
+    let sel = |raw| context.routes.git_log_select_branch.bind(raw);
     match spec.target {
-        RailActionTarget::G3(G3Command::GitLogToggleTreeCollapse) => (
+        RailActionTarget::CollapseTree => (true, false, spec.glyph, g3(G3Command::GitLogToggleTreeCollapse)),
+        RailActionTarget::NewBranch => (true, false, spec.glyph, command_action(context, Command::ToggleBranchPopup)),
+        RailActionTarget::Fetch => (true, false, spec.glyph, g3(G3Command::GitLogFetch)),
+        RailActionTarget::Delete => (data.filter.branch.is_some(), false, spec.glyph, g3(G3Command::GitLogClearFilters)),
+        RailActionTarget::Compare => {
+            let act = if state.can_compare { context.routes.git_log_open_file.bind(0) } else { command_action(context, Command::Noop) };
+            (state.can_compare, false, spec.glyph, act)
+        }
+        RailActionTarget::SearchBranches => (true, false, spec.glyph, command_action(context, Command::FocusGitLogFilter)),
+        RailActionTarget::GroupByRepo => (
             true,
-            caps.branches_on,
-            WincRailGlyph::BranchesToggle { active: caps.branches_on },
-            g3_action(context, G3Command::GitLogToggleTreeCollapse),
+            !data.group_by_repo,
+            CompactGlyph::GroupByRepo { active: !data.group_by_repo },
+            sel(GitLogController::ref_toggle_group_by_repo_payload()),
         ),
-        RailActionTarget::DetailsToggle => (
+        RailActionTarget::Favorites => (
             true,
-            caps.details_on,
-            WincRailGlyph::DetailsToggle { active: caps.details_on },
-            g3_action(context, G3Command::GitLogToggleDetails),
-        ),
-        RailActionTarget::G3(G3Command::GitLogToggleOptions) => (
-            true,
-            context.shell.git_options_open,
+            false,
             spec.glyph,
-            g3_action(context, G3Command::GitLogToggleOptions),
+            sel(GitLogController::ref_group_collapse_payload(kode_git::GitRefKind::Head)),
         ),
-        RailActionTarget::CompareWorktree => {
-            let action = if caps.can_compare {
-                context.routes.git_log_open_file.bind(0)
+        RailActionTarget::LocateHead => (true, false, spec.glyph, g3(G3Command::GitLogLocateHead)),
+        RailActionTarget::Settings => (true, context.shell.git_options_open, spec.glyph, g3(G3Command::GitLogToggleOptions)),
+        RailActionTarget::ExpandCollapseAll => {
+            let payload = if state.any_collapsed {
+                GitLogController::ref_expand_all_groups_payload()
             } else {
-                command_action(context, Command::Noop)
+                GitLogController::ref_collapse_all_groups_payload()
             };
-            (caps.can_compare, false, spec.glyph, action)
-        }
-        RailActionTarget::CherryPick => {
-            let action = match (caps.can_cherry_pick, data.selected_handle, w9_routes.open_commit_menu) {
-                (true, Some(handle), Some(route)) => route.bind(handle.raw()),
-                _ => command_action(context, Command::Noop),
-            };
-            (caps.can_cherry_pick, false, spec.glyph, action)
-        }
-        RailActionTarget::G3(cmd) => {
-            let enabled = match cmd {
-                G3Command::GitLogExpandAll | G3Command::GitLogCollapseAll => caps.branches_on,
-                _ => true,
-            };
-            (enabled, false, spec.glyph, g3_action(context, cmd))
+            (!context.shell.git_tree_collapsed, false, spec.glyph, sel(payload))
         }
     }
 }

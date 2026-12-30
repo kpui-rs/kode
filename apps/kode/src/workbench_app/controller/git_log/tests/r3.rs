@@ -293,19 +293,19 @@ fn diff_toolbar_and_rows_truncate_long_text_and_flat_details_separates_status_ba
         "expected unified line truncated to 108 chars with ellipsis"
     );
 
-    // Winc details pane emits metadata above files and omits boxed A/M/D status badges.
+    // Wave 21 simultaneous right split: top Changed Files (child(3)) and bottom Details (child(5)).
     let slots = session
         .runtime
         .kernel()
         .committed_scope_slots(session.scopes.bottom)
         .unwrap_or(&[]);
     let details_root = NodeKey::from_str("kode/git_log/root").child(7);
-    assert!(slots.iter().any(|s| s.key == details_root.child(3)), "metadata must emit at top");
-    assert!(slots.iter().any(|s| s.key == details_root.child(5)), "files must emit below metadata");
+    assert!(slots.iter().any(|s| s.key == details_root.child(3)), "top files pane must emit");
+    assert!(slots.iter().any(|s| s.key == details_root.child(5)), "bottom details pane must emit");
     let boxed_status = slots
         .iter()
-        .find(|s| s.key == details_root.child(5).child(100).child(3));
-    assert!(boxed_status.is_none(), "Winc file rows must omit boxed A/M/D status badges");
+        .find(|s| s.key == details_root.child(3).child(6).child(1).child(100).child(3));
+    assert!(boxed_status.is_none(), "file rows must omit boxed A/M/D status badges");
 }
 
 #[cfg(unix)]

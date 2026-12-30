@@ -1,38 +1,31 @@
 // @author kongweiguang
 
-//! 1:1 Winc right Git Log details pane (fixed top -> bottom order):
-//! Header (`Commit [short_oid + copy]`) -> Subject -> Body -> Ref badges -> Author avatar+name+email
-//! -> Local timestamp + relative -> Aligned Parents/Children/Branches -> `1px` separator
-//! -> changed-files section -> `30px` shortcut hints bar.
+//! Right Git Log details pane with simultaneous top/bottom split (NO `Details | Files` tabs!):
+//! - Top half (~62%): Changed Files tree with `26px` mini toolbar (`Show Diff`, `Group by Dir`, `Expand/Collapse`, `Options`).
+//! - Crisp `1px` horizontal splitter.
+//! - Bottom half (~38%): Commit Details (`bold title`, `[12x12 repo square] <hash> Author <name> <<email>>, <YYYY-MM-DD HH:mm>`, ref tags).
 
 mod files;
-
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use kode_core::i18n::ArgValue;
 use kode_git::{CommitDetails, merge_commit_refs};
 use kpui::prelude::{NodeKey, SlotWriter};
 
-use self::files::emit_files_section;
-use super::super::super::common::{RenderContext, g3_action, spacer};
-use super::graph_lanes_ui::truncate_width;
-use super::graph_pane::emit_winc_ref_badges;
+use self::files::emit_files_pane;
+use super::super::super::common::{RenderContext, spacer};
 use super::log_models::VirtualUncommittedRow;
-use super::winc_icons::{apply_fixed_h, apply_fixed_w, emit_author_avatar};
-use super::winc_palette::relative_time_hint;
-use super::{DETAILS_FOOTER_HEIGHT_PX, LOG_HEADER_HEIGHT_PX, winc_palette};
-use crate::icons::KodeIcon;
-use crate::workbench_app::controller::GitDetailsTab;
+use super::repo_visuals::{emit_filled_tag, emit_repo_square};
+use super::winc_icons::{apply_fixed_h, apply_fixed_w};
+use super::winc_palette::{AMBER_TAG_COLOR, format_full_timestamp, repo_badge_color};
+use super::winc_palette;
 use crate::workbench_app::i18n::{tr, tr_args};
-use crate::workbench_app::messages::G3Command;
+use crate::workbench_app::shell_state::{DrawerMode, split_bottom_height};
 
-const META_MAX_COLS: usize = 46;
-const LABEL_COL_W_PX: f32 = 72.0;
-
-/// Emits Winc's exact top-to-bottom details pane with fixed header and `30px` footer hints.
+/// Emits the simultaneous top Changed Files (~62%) + bottom Commit Details (~38%) pane.
 pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
+    let repo_name = active_repo_name(context);
     writer.begin_container(node, styles.log_details_pane);
     if let Some(w10) = context.w10 {
         let panes = crate::workbench_app::layout_prefs::GitPaneVisibility {
@@ -48,181 +41,89 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
         }
     }
 
-    if data.virtual_row_selected
-        && let Some(uncommitted) = data.virtual_uncommitted.as_ref()
-    {
-        emit_details_header(writer, context, None, true, uncommitted.total_files, node.child(1));
-        writer.begin_container(node.child(2), styles.diff_divider_h);
-        writer.end();
-        emit_details_scroll_body(writer, context, None, Some(uncommitted), uncommitted.total_files, node);
-        emit_details_footer(writer, context, node.child(6));
-        writer.end();
-        return;
-    }
+    let total_h = context
+        .view
+        .pane_heights
+        .git_log_px
+        .filter(|h| h.is_finite() && *h > 80.0)
+        .unwrap_or_else(|| match context.drawer {
+            DrawerMode::Hidden => 280.0,
+            DrawerMode::Split => split_bottom_height(context.viewport.height.0, context.diff_toolbar) - 31.0,
+        })
+        .max(120.0);
+    let top_h = ((total_h - 1.0) * 0.62).round().max(64.0);
+    let bottom_h = (total_h - 1.0 - top_h).max(48.0);
 
-    let Some(details) = &data.selected_details else {
-        emit_details_header(writer, context, None, false, 0, node.child(1));
-        writer.begin_container(node.child(2), styles.diff_divider_h);
-        writer.end();
-        let empty_wrap = node.child(3);
-        writer.begin_container(empty_wrap, context.styles.shell.frame.spacer);
-        writer.end();
-        let center_row = node.child(4);
-        writer.container(center_row, context.styles.shell.frame.fit_row, |writer| {
-            spacer(writer, context, center_row.child(1));
-            writer.text_styled(
-                center_row.child(2),
-                context.styles.text.dim,
-                &tr("git-details-empty"),
-            );
-            spacer(writer, context, center_row.child(3));
-        });
-        writer.begin_container(node.child(5), context.styles.shell.frame.spacer);
-        writer.end();
-        writer.end();
-        return;
+    let (details, uncommitted, file_count) = if data.virtual_row_selected
+        && let Some(row) = data.virtual_uncommitted.as_ref()
+    {
+        (None, Some(row), row.total_files)
+    } else if let Some(d) = data.selected_details.as_ref() {
+        (Some(d), None, d.files.len())
+    } else {
+        (None, None, 0)
     };
 
-    emit_details_header(writer, context, Some(details), false, details.files.len(), node.child(1));
-    writer.begin_container(node.child(2), styles.diff_divider_h);
+    // TOP HALF (~62%): Changed Files Tree (or centered empty prompt).
+    let top_node = node.child(3);
+    writer.begin_container(top_node, styles.log_center_pane);
+    apply_fixed_h(writer, top_h);
+    emit_files_pane(writer, context, details, uncommitted, file_count, repo_name, top_node);
     writer.end();
-    emit_details_scroll_body(writer, context, Some(details), None, details.files.len(), node);
-    emit_details_footer(writer, context, node.child(6));
+
+    // Crisp 1px horizontal splitter.
+    writer.begin_container(node.child(4), styles.diff_divider_h);
     writer.end();
-}
 
-/// Emits either the pinned `Files` view or the scrollable combined `Details` view.
-fn emit_details_scroll_body(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    details: Option<&CommitDetails>,
-    uncommitted: Option<&VirtualUncommittedRow>,
-    file_count: usize,
-    node: NodeKey,
-) {
-    let styles = &context.styles.shell.git_diff;
-    let show_files_only = context.view.git_log.details_tab == GitDetailsTab::Files;
-    writer.container(node.child(8), styles.log_details_scroll, |writer| {
-        if !show_files_only {
-            if let Some(d) = details {
-                emit_metadata_top(writer, context, d, node.child(3));
-            } else if let Some(u) = uncommitted {
-                emit_virtual_uncommitted_top(writer, context, u, node.child(3));
-            }
-            writer.begin_container(node.child(4), styles.diff_divider_h);
-            writer.end();
-        }
-        emit_files_section(writer, context, details, file_count, node.child(5));
-    });
-}
-
-/// Emits the aligned `36px` details header with `Details | Files (N)` tabs and commit hash pill.
-fn emit_details_header(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    details: Option<&CommitDetails>,
-    is_virtual: bool,
-    file_count: usize,
-    node: NodeKey,
-) {
-    let styles = &context.styles.shell.git_diff;
-    writer.begin_container(node, styles.log_filter_bar);
-    apply_fixed_h(writer, LOG_HEADER_HEIGHT_PX);
-    if !is_virtual && details.is_none() {
-        writer.end();
-        return;
-    }
-    let active_tab = context.view.git_log.details_tab;
-    let details_lbl = tr("git-details-tab-details");
-    let files_lbl = tr_args(
-        "git-details-tab-files",
-        &[("count", ArgValue::Int(file_count as i64))],
-    );
-    emit_details_tab_button(
-        writer,
-        context,
-        node.child(10),
-        &details_lbl,
-        active_tab == GitDetailsTab::Details,
-        G3Command::GitLogDetailsTabDetails,
-    );
-    emit_details_tab_button(
-        writer,
-        context,
-        node.child(11),
-        &files_lbl,
-        active_tab == GitDetailsTab::Files,
-        G3Command::GitLogDetailsTabFiles,
-    );
-    spacer(writer, context, node.child(3));
-    if let Some(details) = details {
-        let pill = node.child(2);
-        writer.begin_container(pill, styles.log_chip);
-        apply_fixed_h(writer, 22.0);
-        if let (Some(menu_route), Some(handle)) = (
-            context.routes.git_log_w9.open_commit_menu,
-            context.view.git_log.selected_handle,
-        ) {
-            writer.on_click(menu_route.bind(handle.raw()));
-        }
-        writer.a11y(kpui::prelude::SemanticRole::Button, &tr("git-details-copy-hash-a11y"));
-        writer.text_styled(pill.child(1), context.styles.text.accent, &details.short_oid);
-        writer.icon_source(
-            pill.child(2),
-            KodeIcon::Copy.source(),
-            context.styles.text.dim,
-        );
-        writer.end();
+    // BOTTOM HALF (~38%): Commit Details (or centered empty prompt).
+    let bottom_node = node.child(5);
+    writer.begin_container(bottom_node, styles.log_center_pane);
+    apply_fixed_h(writer, bottom_h);
+    if let Some(d) = details {
+        emit_commit_details_content(writer, context, d, repo_name, bottom_node);
+    } else if let Some(u) = uncommitted {
+        emit_virtual_details_content(writer, context, u, repo_name, bottom_node);
+    } else {
+        emit_centered_empty(writer, context, bottom_node, &tr("git-w21-commit-details-empty"));
     }
     writer.end();
+
+    writer.end();
 }
 
-/// Emits one header mode tab using the shared `theme.accent` bottom underline style.
-fn emit_details_tab_button(
+fn emit_centered_empty(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
     label: &str,
-    active: bool,
-    command: G3Command,
 ) {
-    let styles = &context.styles.shell.git_diff;
-    let style = if active {
-        styles.log_header_tab_active
-    } else {
-        styles.log_header_tab
-    };
-    let fg = if active {
-        context.styles.text.body
-    } else {
-        context.styles.text.muted
-    };
-    writer.begin_container(node, style);
-    apply_fixed_h(writer, LOG_HEADER_HEIGHT_PX);
-    writer.on_click(g3_action(context, command));
-    writer.a11y(kpui::prelude::SemanticRole::Tab, label);
-    writer.text_styled(node.child(1), fg, label);
+    writer.begin_container(node.child(1), context.styles.shell.frame.spacer);
+    writer.end();
+    let row = node.child(2);
+    writer.container(row, context.styles.shell.frame.fit_row, |writer| {
+        spacer(writer, context, row.child(1));
+        writer.text_styled(row.child(2), context.styles.text.dim, label);
+        spacer(writer, context, row.child(3));
+    });
+    writer.begin_container(node.child(3), context.styles.shell.frame.spacer);
     writer.end();
 }
 
-/// Emits Virtual Row 0 (uncommitted changes) summary metadata.
-fn emit_virtual_uncommitted_top(
+fn emit_virtual_details_content(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     row: &VirtualUncommittedRow,
+    repo_name: &str,
     node: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    writer.container(node, styles.log_meta_box, |writer| {
+    writer.container(node.child(1), styles.log_meta_box, |writer| {
         let label = row.summary_label();
         let title = tr_args(
             "git-details-vrow-title",
-            &[
-                ("label", ArgValue::Str(&label)),
-                ("count", ArgValue::Int(row.total_files as i64)),
-            ],
+            &[("label", ArgValue::Str(&label)), ("count", ArgValue::Int(row.total_files as i64))],
         );
-        writer.text_styled(node.child(1), styles.log_details_subject, &title);
+        writer.text_styled(node.child(1).child(1), styles.log_details_subject, &title);
         let summary = tr_args(
             "git-details-vrow-summary",
             &[
@@ -231,138 +132,122 @@ fn emit_virtual_uncommitted_top(
                 ("untracked", ArgValue::Int(row.untracked_count as i64)),
             ],
         );
-        writer.text_styled(node.child(2), styles.log_details_body, &summary);
-        if row.conflict_count > 0 {
-            let conflict = tr_args(
-                "git-details-vrow-conflicts",
-                &[("count", ArgValue::Int(row.conflict_count as i64))],
-            );
-            writer.text_styled(node.child(3), context.styles.text.error, &conflict);
-        }
+        let meta = node.child(1).child(2);
+        writer.container(meta, context.styles.shell.frame.fit_row, |writer| {
+            emit_repo_square(writer, meta.child(1), context.styles.shell.frame.fit_row, 12.0, repo_badge_color(repo_name));
+            let gap = meta.child(2);
+            writer.begin_container(gap, context.styles.shell.frame.fit_row);
+            apply_fixed_w(writer, 6.0);
+            writer.end();
+            writer.text_styled(meta.child(3), context.styles.text.muted, &summary);
+        });
     });
 }
 
-/// Emits Subject -> Body -> Ref badges -> Author avatar+name+email -> Timestamp+relative ->
-/// Aligned Parents / Children / Branches metadata grid.
-fn emit_metadata_top(
+fn emit_commit_details_content(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     details: &CommitDetails,
+    repo_name: &str,
     node: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
     let palette = winc_palette(context);
     let data = &context.view.git_log;
-    let now_secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    let children = find_child_oids(data, details);
-    writer.container(node, styles.log_meta_box, |writer| {
-        writer.text_styled(node.child(1), styles.log_details_subject, &details.subject);
-        let body = details.body.trim();
-        if !body.is_empty() {
-            let compact = compact_commit_body(body);
-            writer.text_styled(node.child(2), styles.log_details_body, &compact);
-        }
-        let commit_refs = data
-            .commits
-            .iter()
-            .find(|c| c.oid == details.oid)
-            .map(|c| merge_commit_refs(&c.refs, data.head_branch.as_deref()));
-        if let Some(summary) = commit_refs
-            && !summary.visible.is_empty()
-        {
-            emit_winc_ref_badges(writer, context, &summary.visible, &palette, node.child(3));
-        }
-        let author_row = node.child(4);
-        writer.container(author_row, styles.log_author_row, |writer| {
-            emit_author_avatar(
-                writer,
-                author_row.child(1),
-                context.styles.shell.frame.fit_row,
-                &details.author,
-                &details.author_email,
-                &palette,
-            );
-            let gap = author_row.child(2);
-            writer.begin_container(gap, context.styles.shell.frame.fit_row);
-            apply_fixed_w(writer, 6.0);
-            writer.end();
-            writer.text_styled(author_row.child(3), context.styles.text.body, &details.author);
-            if !details.author_email.is_empty() {
-                let email = format!(" {}", details.author_email);
-                writer.text_styled(author_row.child(4), styles.log_author_email, &email);
+    let scroll = node.child(1);
+    writer.container(scroll, styles.log_details_scroll, |writer| {
+        let box_node = scroll.child(1);
+        writer.container(box_node, styles.log_meta_box, |writer| {
+            // Bold commit title (`13-14px`, crisp primary text, wraps cleanly).
+            writer.text_styled(box_node.child(1), styles.log_details_subject, &details.subject);
+
+            // Metadata row: `[12x12 color square] <short-hash> Author <name> <<email>>, <YYYY-MM-DD HH:mm>`.
+            let meta_row = box_node.child(2);
+            writer.container(meta_row, styles.log_author_row, |writer| {
+                emit_repo_square(
+                    writer,
+                    meta_row.child(1),
+                    context.styles.shell.frame.fit_row,
+                    12.0,
+                    repo_badge_color(repo_name),
+                );
+                let gap = meta_row.child(2);
+                writer.begin_container(gap, context.styles.shell.frame.fit_row);
+                apply_fixed_w(writer, 6.0);
+                writer.end();
+                let ts = format_full_timestamp(&details.author_date);
+                let author_prefix = tr("git-w21-author-prefix");
+                let head_line = format!("{} {author_prefix} {}", details.short_oid, details.author);
+                writer.text_styled(meta_row.child(3), styles.log_details_body, &head_line);
+                if !details.author_email.is_empty() {
+                    let email_ts = format!(" <{}>, {ts}", details.author_email);
+                    writer.text_styled(meta_row.child(4), styles.log_author_email, &email_ts);
+                } else {
+                    let only_ts = format!(", {ts}");
+                    writer.text_styled(meta_row.child(4), styles.log_author_email, &only_ts);
+                }
+            });
+
+            // Ref tags row: amber tag for HEAD, clean muted/colored tags for refs.
+            let ref_row = box_node.child(3);
+            let commit_refs = data
+                .commits
+                .iter()
+                .find(|c| c.oid == details.oid)
+                .map(|c| merge_commit_refs(&c.refs, data.head_branch.as_deref()));
+            writer.container(ref_row, context.styles.shell.frame.fit_row, |writer| {
+                let mut slot_idx = 1_u64;
+                let has_head = commit_refs
+                    .as_ref()
+                    .is_some_and(|s| s.visible.iter().any(|b| b.is_head));
+                if has_head {
+                    emit_ref_tag_chip(writer, context, ref_row.child(slot_idx), "HEAD", AMBER_TAG_COLOR, palette.bg);
+                    slot_idx += 1;
+                }
+                if let Some(summary) = commit_refs {
+                    for badge in &summary.visible {
+                        let color = if badge.is_head {
+                            AMBER_TAG_COLOR
+                        } else {
+                            palette.text_muted
+                        };
+                        emit_ref_tag_chip(writer, context, ref_row.child(slot_idx), &badge.label, color, palette.bg);
+                        slot_idx += 1;
+                    }
+                }
+            });
+
+            // Optional clickable parent commit links.
+            if !details.parents.is_empty() {
+                emit_parent_links_row(writer, context, details, box_node.child(5));
+            }
+
+            let body = details.body.trim();
+            if !body.is_empty() {
+                writer.text_styled(box_node.child(4), styles.log_details_body, body);
             }
         });
-        let time_row = node.child(5);
-        writer.container(time_row, context.styles.shell.frame.fit_row, |writer| {
-            let date_shown = details
-                .author_date
-                .get(0..16)
-                .unwrap_or(&details.author_date);
-            writer.text_styled(time_row.child(1), context.styles.text.muted, date_shown);
-            if let Some(rel) = relative_time_hint(&details.author_date, now_secs) {
-                let rel_text = format!("  {rel}");
-                writer.text_styled(time_row.child(2), context.styles.text.dim, &rel_text);
-            }
-        });
-        if !details.parents.is_empty() {
-            emit_aligned_parent_row(writer, context, details, node.child(6));
-        }
-        if !children.is_empty() {
-            emit_aligned_children_row(writer, context, &children, node.child(7));
-        }
-        if !details.containing_branches.is_empty() {
-            emit_aligned_branches_row(writer, context, &details.containing_branches, node.child(8));
-        }
     });
 }
 
-fn find_child_oids(
-    data: &crate::workbench_app::controller::GitLogViewData,
-    details: &CommitDetails,
-) -> Vec<String> {
-    data.commits
-        .iter()
-        .filter(|c| c.parents.iter().any(|p| p == &details.oid))
-        .take(4)
-        .map(|c| c.short_oid.clone())
-        .collect()
-}
-
-fn emit_aligned_label(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey, text: &str) {
-    writer.begin_container(node, context.styles.shell.frame.fit_row);
-    apply_fixed_w(writer, LABEL_COL_W_PX);
-    writer.text_styled(node.child(1), context.styles.text.dim, text);
-    writer.end();
-}
-
-fn emit_aligned_parent_row(
+fn emit_parent_links_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     details: &CommitDetails,
-    node: NodeKey,
+    parent_row: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let label = if details.parents.len() > 1 {
-        tr_args(
-            "git-details-parents-count",
-            &[("count", ArgValue::Int(details.parents.len() as i64))],
-        )
-    } else {
-        tr("git-details-parent")
-    };
-    writer.container(node, context.styles.shell.frame.fit_row, |writer| {
-        emit_aligned_label(writer, context, node.child(1), &label);
-        for (index, parent) in details.parents.iter().take(4).enumerate() {
-            let link = node.child(10 + index as u64);
-            let active = index == details.selected_parent_index;
+    writer.container(parent_row, context.styles.shell.frame.fit_row, |writer| {
+        let lbl = tr("git-details-parent");
+        writer.text_styled(parent_row.child(1), context.styles.text.dim, &lbl);
+        for (idx, parent) in details.parents.iter().take(4).enumerate() {
+            let link = parent_row.child(10 + idx as u64);
             let short: String = parent.as_str().chars().take(7).collect();
             writer.begin_container(link, styles.log_parent_link);
-            writer.on_click(context.routes.git_log_select_parent.bind(index as u64));
+            writer.on_click(context.routes.git_log_select_parent.bind(idx as u64));
             writer.text_styled(
                 link.child(1),
-                if active {
+                if idx == details.selected_parent_index {
                     context.styles.text.accent
                 } else {
                     context.styles.text.muted
@@ -374,85 +259,39 @@ fn emit_aligned_parent_row(
     });
 }
 
-fn emit_aligned_children_row(
+fn emit_ref_tag_chip(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
-    children: &[String],
     node: NodeKey,
+    label: &str,
+    tag_color: kpui::types::Color,
+    cutout_bg: kpui::types::Color,
 ) {
-    let label = if children.len() > 1 {
-        tr_args(
-            "git-details-children-count",
-            &[("count", ArgValue::Int(children.len() as i64))],
-        )
-    } else {
-        tr("git-details-child")
-    };
     writer.container(node, context.styles.shell.frame.fit_row, |writer| {
-        emit_aligned_label(writer, context, node.child(1), &label);
-        let joined = children.join("  ");
-        writer.text_styled(node.child(2), context.styles.text.accent, &joined);
+        emit_filled_tag(
+            writer,
+            node.child(1),
+            context.styles.shell.frame.fit_row,
+            tag_color,
+            cutout_bg,
+        );
+        writer.text_styled(node.child(2), context.styles.text.muted, label);
+        let pad = node.child(3);
+        writer.begin_container(pad, context.styles.shell.frame.fit_row);
+        apply_fixed_w(writer, 10.0);
+        writer.end();
     });
 }
 
-fn emit_aligned_branches_row(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    branches: &[String],
-    node: NodeKey,
-) {
-    writer.container(node, context.styles.shell.frame.fit_row, |writer| {
-        emit_aligned_label(writer, context, node.child(1), &tr("git-details-branches"));
-        let shown: Vec<&str> = branches.iter().take(4).map(String::as_str).collect();
-        let mut text = shown.join("  ");
-        if branches.len() > 4 {
-            text.push_str(&format!("  +{}", branches.len() - 4));
-        }
-        let clipped = truncate_width(&text, 34);
-        writer.text_styled(node.child(2), context.styles.text.muted, &clipped);
-    });
-}
-
-/// Emits Winc's pinned `24px` bottom shortcut-hints footer bar with concise non-clipping copy.
-fn emit_details_footer(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let styles = &context.styles.shell.git_diff;
-    writer.begin_container(node, styles.log_center_pane);
-    apply_fixed_h(writer, DETAILS_FOOTER_HEIGHT_PX);
-    writer.begin_container(node.child(1), styles.diff_divider_h);
-    writer.end();
-    let bar = node.child(2);
-    writer.begin_container(bar, styles.log_details_footer);
-    let hints = [
-        (tr("git-details-hint-click"), tr("git-details-hint-diff")),
-        (tr("git-details-hint-rclick"), tr("git-details-hint-menu")),
-        (tr("git-details-hint-tab"), tr("git-details-hint-files")),
-    ];
-    for (idx, (keycap, action)) in hints.into_iter().enumerate() {
-        let base = 10 + idx as u64 * 4;
-        let cap = bar.child(base);
-        writer.container(cap, styles.log_ref_pill_overflow, |writer| {
-            writer.text_styled(cap.child(1), context.styles.text.muted, &keycap);
-        });
-        writer.text_styled(bar.child(base + 1), context.styles.text.dim, &action);
+fn active_repo_name<'a>(context: &'a RenderContext<'_>) -> &'a str {
+    let multi = &context.shell.w6.git_multi;
+    if let Some(idx) = multi.log_filter_repo_index.or(multi.active_index)
+        && let Some(repo) = multi.repos.get(idx)
+    {
+        return repo.name.as_str();
     }
-    spacer(writer, context, bar.child(99));
-    writer.end();
-    writer.end();
-}
-
-fn compact_commit_body(raw: &str) -> String {
-    let mut lines = raw.lines().map(str::trim).filter(|line| !line.is_empty());
-    let first = lines.next().unwrap_or_default();
-    let second = lines.next();
-    let has_more = lines.next().is_some();
-    let combined = match second {
-        Some(line) => format!("{first} {line}"),
-        None => first.to_owned(),
-    };
-    let max_cols = META_MAX_COLS * 2;
-    if has_more && combined.chars().count() < max_cols {
-        format!("{}\u{2026}", truncate_width(&combined, max_cols.saturating_sub(1)))
-    } else {
-        truncate_width(&combined, max_cols)
+    if !context.view.git_log.repo_name.is_empty() {
+        return context.view.git_log.repo_name.as_str();
     }
+    "kode"
 }

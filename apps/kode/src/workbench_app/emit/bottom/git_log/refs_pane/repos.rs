@@ -1,91 +1,80 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Winc-style multi-repository selector section rendered at the top of the Git Log Branches pane.
+//! Per-repository row renderer using deterministic `12x12` rounded color squares.
 
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
-use super::super::super::super::common::{RenderContext, spacer};
-use super::super::winc_icons::{apply_fixed_h, apply_fixed_size, apply_fixed_w, emit_check_mark};
-use super::super::{GIT_LOG_COMMIT_ROW_HEIGHT_PX, winc_palette};
+use super::super::super::super::common::RenderContext;
+use super::super::repo_visuals::emit_repo_square;
+use super::super::winc_icons::{apply_fixed_h, apply_fixed_w};
+use super::super::winc_palette::repo_badge_color;
+use super::super::GIT_LOG_COMMIT_ROW_HEIGHT_PX;
+use crate::icons::KodeIcon;
+use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
-use crate::workbench_app::i18n::tr;
 
-/// Emits a compact `Repositories` group listing every discovered repo for instant async switching.
-pub(super) fn emit_repo_selector(
+/// Props for one per-repository branch tree header row.
+pub(super) struct RepoHeaderProps<'a> {
+    pub(super) repo_index: usize,
+    pub(super) name: &'a str,
+    pub(super) expanded: bool,
+    pub(super) is_selected: bool,
+}
+
+/// Emits one per-repo tree header row: `> [12x12 rounded color square] <repo-name>`.
+pub(super) fn emit_repo_header_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
+    props: RepoHeaderProps<'_>,
 ) {
-    let multi = &context.shell.w6.git_multi;
-    if !multi.is_multi_repo() {
-        return;
-    }
     let styles = &context.styles.shell.git_diff;
-    let palette = winc_palette(context);
-    let badge_styles = &context.styles.shell.project_badges;
-    let selected_idx = multi.log_filter_repo_index.or(multi.active_index);
+    let color = repo_badge_color(props.name);
+    writer.begin_container(
+        node,
+        if props.is_selected { styles.log_row_selected } else { styles.log_row },
+    );
+    apply_fixed_h(writer, GIT_LOG_COMMIT_ROW_HEIGHT_PX);
+    writer.a11y(SemanticRole::ListItem, props.name);
 
-    writer.begin_container(node, styles.log_group_header);
-    writer.text_styled(node.child(1), context.styles.text.dim, &tr("git-log-ref-repositories"));
-    spacer(writer, context, node.child(2));
-    let count_str = multi.repos.len().to_string();
-    writer.container(node.child(3), styles.log_ref_pill_overflow, |writer| {
-        writer.text_styled(node.child(3).child(1), context.styles.text.muted, &count_str);
-    });
+    let indent = node.child(1);
+    writer.begin_container(indent, context.styles.shell.frame.fit_row);
+    apply_fixed_w(writer, 10.0);
     writer.end();
 
-    for repo in &multi.repos {
-        let row = node.child(10 + repo.index as u64);
-        let is_selected = selected_idx == Some(repo.index);
-        writer.begin_container(
-            row,
-            if is_selected {
-                styles.log_row_selected
-            } else {
-                styles.log_row
-            },
-        );
-        apply_fixed_h(writer, GIT_LOG_COMMIT_ROW_HEIGHT_PX);
-        writer.on_click(
-            context
-                .routes
-                .commit_e2
-                .bind(CommitE2Msg::SelectGitLogRepo(repo.index as u64).encode()),
-        );
-        writer.a11y(SemanticRole::ListItem, &repo.name);
+    let chev_btn = node.child(2);
+    writer.begin_container(chev_btn, context.styles.shell.frame.fit_row);
+    writer.on_click(
+        context
+            .routes
+            .git_log_select_branch
+            .bind(GitLogController::ref_repo_expand_payload(props.repo_index)),
+    );
+    let chev = if props.expanded {
+        KodeIcon::ChevronDown.source()
+    } else {
+        KodeIcon::ChevronRight.source()
+    };
+    writer.icon_source(chev_btn.child(1), chev, context.styles.text.dim);
+    writer.end();
 
-        let pad = row.child(1);
-        writer.begin_container(pad, context.styles.shell.frame.fit_row);
-        apply_fixed_w(writer, 10.0);
-        writer.end();
+    emit_repo_square(writer, node.child(3), context.styles.shell.frame.fit_row, 12.0, color);
 
-        let badge = &badge_styles[usize::from(repo.color_slot) % badge_styles.len()];
-        let swatch = row.child(2);
-        writer.begin_container(swatch, badge.container);
-        apply_fixed_size(writer, 8.0, 8.0);
-        writer.end();
-
-        let name_style = if is_selected {
-            context.styles.text.body
-        } else {
-            context.styles.text.muted
-        };
-        writer.text_styled(row.child(3), name_style, &repo.name);
-        spacer(writer, context, row.child(4));
-        if is_selected {
-            emit_check_mark(
-                writer,
-                row.child(5),
-                context.styles.shell.frame.fit_row,
-                palette.accent,
-            );
-        } else if !repo.branch.is_empty() {
-            writer.text_styled(row.child(5), context.styles.text.dim, &repo.branch);
-        }
-        writer.end();
-    }
-
-    writer.begin_container(node.child(999), styles.diff_divider_h);
+    let label_btn = node.child(4);
+    writer.begin_container(label_btn, context.styles.shell.frame.fit_row);
+    writer.on_click(
+        context
+            .routes
+            .commit_e2
+            .bind(CommitE2Msg::SelectGitLogRepo(props.repo_index as u64).encode()),
+    );
+    let style = if props.is_selected {
+        context.styles.text.body
+    } else {
+        context.styles.text.muted
+    };
+    writer.text_styled(label_btn.child(1), style, props.name);
+    writer.end();
     writer.end();
 }

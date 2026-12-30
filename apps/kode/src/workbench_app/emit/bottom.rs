@@ -34,13 +34,15 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         ),
     );
     emit_header(writer, context, panel, node);
+    writer.begin_container(node.child(3), context.styles.shell.git_diff.diff_divider_h);
+    writer.end();
     writer.container(node.child(1), context.styles.shell.dock.body, |writer| {
         emit_body(writer, context, panel);
     });
     writer.end();
 }
 
-/// Emits a tool's own 32px header, never a shared cross-tool tab strip.
+/// Emits a tool's own compact 30px header, never a shared cross-tool tab strip.
 fn emit_header(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -49,6 +51,15 @@ fn emit_header(
 ) {
     let node = parent.child(2);
     writer.begin_container(node, context.styles.shell.dock.header);
+    if let Ok(ov) = kpui::prelude::LayoutOverride::new_checked(
+        0.0,
+        30.0,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
     writer.a11y(SemanticRole::Toolbar, &tr("terminal-bottom-toolbar"));
     emit_header_leading(writer, context, panel, node);
     emit_header_tools(writer, context, panel, node);
@@ -78,13 +89,20 @@ fn emit_header_leading(
                         !context.shell.git_console,
                         Command::GitLog,
                     );
-                    subtab(
+                    emit_git_console_tab(
                         writer,
                         context,
                         parent.child(4),
-                        &tr("terminal-bottom-console"),
                         context.shell.git_console,
-                        Command::GitConsole,
+                    );
+                    icon_button_a11y(
+                        writer,
+                        parent.child(8),
+                        context.styles.shell.controls.icon_button,
+                        KodeIcon::Plus,
+                        context.styles.text.muted,
+                        command_action(context, Command::GitConsole),
+                        (SemanticRole::Button, &tr("git-w21-new-console")),
                     );
                 }
                 PanelId::Problems => {
@@ -144,6 +162,17 @@ fn emit_header_tools(
                 context.styles.text.muted,
                 context.routes.toggle_overflow.bind(zone_raw(zone)),
             );
+            if panel == PanelId::Git {
+                icon_button_a11y(
+                    writer,
+                    parent.child(14),
+                    context.styles.shell.controls.icon_button,
+                    KodeIcon::Minus,
+                    context.styles.text.muted,
+                    command_action(context, Command::ToggleBottomDock),
+                    (SemanticRole::Button, &tr("git-w21-minimize")),
+                );
+            }
         },
     );
 }
@@ -231,6 +260,36 @@ fn subtab(
         foreground,
         command_action(context, command),
     );
+}
+
+/// Emits the Git `Console` subtab with an inline close glyph returning to `Log`.
+fn emit_git_console_tab(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: kpui::prelude::NodeKey,
+    active: bool,
+) {
+    let style = if active {
+        context.styles.shell.git_diff.log_header_tab_active
+    } else {
+        context.styles.shell.git_diff.log_header_tab
+    };
+    let fg = if active {
+        context.styles.text.body
+    } else {
+        context.styles.text.muted
+    };
+    writer.begin_container(node, style);
+    writer.on_click(command_action(context, Command::GitConsole));
+    writer.a11y(SemanticRole::Tab, &tr("terminal-bottom-console"));
+    writer.text_styled(node.child(1), fg, &tr("terminal-bottom-console"));
+    let close = node.child(2);
+    writer.begin_container(close, context.styles.shell.frame.fit_row);
+    writer.on_click(command_action(context, Command::GitLog));
+    writer.a11y(SemanticRole::Button, &tr("git-w21-close-tab"));
+    writer.text_static(close.child(1), context.styles.text.dim, " \u{00d7}");
+    writer.end();
+    writer.end();
 }
 
 /// Emits the active terminal pane with the pre-registered fixed 49-style ANSI palette.

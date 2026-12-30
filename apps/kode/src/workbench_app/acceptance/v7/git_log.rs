@@ -77,8 +77,8 @@ fn git_log_bottom_panel_renders_three_panes_and_eight_icon_rail() {
         .filter(|slot| slot.binding != kpui::prelude::Slot::NONE_INDEX)
         .count();
     assert_eq!(
-        rail_buttons, 10,
-        "far-left 34px Winc vertical rail must render exactly 10 action buttons, found {rail_buttons}"
+        rail_buttons, 11,
+        "far-left 28px vertical rail must render exactly 11 action buttons, found {rail_buttons}"
     );
 
     let all_text = texts(&session, &root);
@@ -88,22 +88,20 @@ fn git_log_bottom_panel_renders_three_panes_and_eight_icon_rail() {
     );
     let refs_prefix = refs_tpl.split("__N__").next().unwrap_or("");
     assert!(all_text.iter().any(|t| t.starts_with(refs_prefix)));
-    assert!(!all_text.iter().any(|t| t == ".*"), "non-Winc .* chip must be removed");
-    assert!(!all_text.iter().any(|t| t == "Cc"), "non-Winc Cc chip must be removed");
-    assert!(!all_text.iter().any(|t| t.contains("HEAD (Current Branch)")), "HEAD section must be removed");
+    assert!(all_text.iter().any(|t| t == ".*"), "filter bar must expose .* toggle");
+    assert!(all_text.iter().any(|t| t == "Cc"), "filter bar must expose Cc toggle");
+    assert!(
+        all_text.iter().any(|t| t.contains("HEAD (Current Branch)")),
+        "branch tree must render HEAD (Current Branch) row"
+    );
     assert!(all_text.iter().any(|t| t.contains("add diff_sample.rs")));
     assert!(
-        all_text.iter().any(|t| t.contains("file changed") || t.contains("files changed")),
-        "details pane must render Winc changed-files header"
+        all_text.iter().any(|t| t.contains(" files")),
+        "right-pane top changed-files header must render repo file count"
     );
     assert!(
-        all_text.iter().any(|t| t == "Click")
-            && all_text.iter().any(|t| t == "Diff")
-            && all_text.iter().any(|t| t == "R-Click")
-            && all_text.iter().any(|t| t == "Menu")
-            && all_text.iter().any(|t| t == "Tab")
-            && all_text.iter().any(|t| t == "Files"),
-        "details pane must render concise pinned 24px shortcut footer"
+        all_text.iter().any(|t| t.contains("Author")),
+        "right-pane bottom commit details must render Author metadata"
     );
 
     session

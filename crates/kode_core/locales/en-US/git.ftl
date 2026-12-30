@@ -522,3 +522,24 @@ git-branch-actions-for-a11y = Actions for { $branch }
 git-branch-rebase-onto = Rebase onto { $branch }
 git-branch-fav-add = Add to Favorites
 git-branch-fav-remove = Remove from Favorites
+
+# Wave 21 Git Log
+git-w21-select-commit-changes = Select commit to view changes
+git-w21-commit-details-empty = Commit details
+git-w21-author-prefix = Author
+git-w21-files-count = { $count } files
+git-w21-group-by-repo = Group by Repository
+git-w21-rail-favorites = Favorites
+git-w21-rail-delete = Delete Branch
+git-w21-rail-settings = Settings
+git-w21-rail-compare = Compare
+git-w21-rail-search = Search Branches
+git-w21-show-diff = Show Diff
+git-w21-group-by-dir = Group by Directory
+git-w21-expand-collapse-all = Expand / Collapse All
+git-w21-sort-toggle = Toggle Sort
+git-w21-cherry-pick = Cherry-Pick
+git-w21-minimize = Minimize
+git-w21-close-tab = Close Tab
+git-w21-new-console = New Console
+git-w21-paths = Paths

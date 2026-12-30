@@ -12,27 +12,25 @@ use crate::workbench_app::emit::bottom::git_log::log_models::{
     VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedFile, VirtualUncommittedRow,
 };
 use crate::workbench_app::emit::bottom::git_log::{RailActionTarget, rail_icon_specs};
-use crate::workbench_app::messages::G3Command;
 
 #[test]
-fn winc_ten_icon_rail_has_three_groups_and_live_details_toggle() {
+fn w21_eleven_icon_rail_has_expected_targets_and_group_toggle() {
     let specs = rail_icon_specs();
-    assert_eq!(specs.len(), 10);
-    let groups: Vec<u8> = specs.iter().map(|s| s.group).collect();
-    assert_eq!(groups, vec![0, 0, 0, 0, 0, 1, 1, 2, 2, 2]);
+    assert_eq!(specs.len(), 11);
     for (idx, spec) in specs.iter().enumerate() {
-        assert!(!spec.tooltip.is_empty(), "rail slot {idx} needs a tooltip");
+        assert!(!spec.tooltip_key.is_empty(), "rail slot {idx} needs a tooltip key");
     }
-    assert_eq!(specs[0].target, RailActionTarget::G3(G3Command::GitLogRefresh));
-    assert_eq!(specs[1].target, RailActionTarget::G3(G3Command::GitLogFetch));
-    assert_eq!(specs[2].target, RailActionTarget::CompareWorktree);
-    assert_eq!(specs[3].target, RailActionTarget::CherryPick);
-    assert_eq!(specs[4].target, RailActionTarget::G3(G3Command::GitLogToggleOptions));
-    assert_eq!(specs[5].target, RailActionTarget::G3(G3Command::GitLogToggleTreeCollapse));
-    assert_eq!(specs[6].target, RailActionTarget::DetailsToggle);
-    assert_eq!(specs[7].target, RailActionTarget::G3(G3Command::GitLogLocateHead));
-    assert_eq!(specs[8].target, RailActionTarget::G3(G3Command::GitLogExpandAll));
-    assert_eq!(specs[9].target, RailActionTarget::G3(G3Command::GitLogCollapseAll));
+    assert_eq!(specs[0].target, RailActionTarget::CollapseTree);
+    assert_eq!(specs[1].target, RailActionTarget::NewBranch);
+    assert_eq!(specs[2].target, RailActionTarget::Fetch);
+    assert_eq!(specs[3].target, RailActionTarget::Delete);
+    assert_eq!(specs[4].target, RailActionTarget::Compare);
+    assert_eq!(specs[5].target, RailActionTarget::SearchBranches);
+    assert_eq!(specs[6].target, RailActionTarget::GroupByRepo);
+    assert_eq!(specs[7].target, RailActionTarget::Favorites);
+    assert_eq!(specs[8].target, RailActionTarget::LocateHead);
+    assert_eq!(specs[9].target, RailActionTarget::Settings);
+    assert_eq!(specs[10].target, RailActionTarget::ExpandCollapseAll);
 }
 
 #[test]

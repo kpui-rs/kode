@@ -78,8 +78,18 @@ pub(crate) fn project_file_nodes(input: FileNodesInput<'_>) -> Vec<CommitFileTre
     }
 }
 
-/// High-bit sentinel range used by `GitLogSelectBranch` to toggle collapsed ref groups.
+/// High-bit sentinel range used by `GitLogSelectBranch` to toggle collapsed ref groups and modes.
 pub(crate) const REF_GROUP_COLLAPSE_BASE: u64 = 1_u64 << 63;
+/// Sentinel payload toggling grouped (`ref-2`) vs per-repository (`ref-3`) branch tree mode.
+pub(crate) const REF_TOGGLE_GROUP_BY_REPO_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 16;
+/// Sentinel payload toggling the grouped `origin` remote folder.
+pub(crate) const REF_TOGGLE_ORIGIN_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 17;
+/// Sentinel payload expanding all branch tree groups and repository sections.
+pub(crate) const REF_EXPAND_ALL_GROUPS_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 18;
+/// Sentinel payload collapsing all branch tree groups and repository sections.
+pub(crate) const REF_COLLAPSE_ALL_GROUPS_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 19;
+/// Sentinel range encoding per-repo branch expand/collapse toggles (`base + repo_index`).
+pub(crate) const REF_REPO_EXPAND_BASE: u64 = REF_GROUP_COLLAPSE_BASE + 0x100;
 
 /// Stable bit mask for one ref group inside `WpE4State::collapsed_ref_groups`.
 pub(crate) const fn ref_group_bit(kind: GitRefKind) -> u8 {
@@ -96,16 +106,30 @@ pub(crate) const fn ref_group_collapse_payload(kind: GitRefKind) -> u64 {
     REF_GROUP_COLLAPSE_BASE + ref_group_bit(kind) as u64
 }
 
+/// Encodes a per-repo branch expand/collapse toggle payload.
+pub(crate) const fn ref_repo_expand_payload(repo_index: usize) -> u64 {
+    REF_REPO_EXPAND_BASE + repo_index as u64
+}
+
+/// Decodes a per-repo expand/collapse toggle payload if inside the reserved range.
+pub(crate) const fn ref_repo_index_from_expand_payload(raw: u64) -> Option<usize> {
+    if raw >= REF_REPO_EXPAND_BASE {
+        Some((raw - REF_REPO_EXPAND_BASE) as usize)
+    } else {
+        None
+    }
+}
+
 /// Decodes a sentinel route payload back into its ref group.
 pub(crate) const fn ref_group_from_collapse_payload(raw: u64) -> Option<GitRefKind> {
-    if raw < REF_GROUP_COLLAPSE_BASE {
+    if raw < REF_GROUP_COLLAPSE_BASE || raw >= REF_TOGGLE_GROUP_BY_REPO_PAYLOAD {
         return None;
     }
     match raw - REF_GROUP_COLLAPSE_BASE {
-        0 => Some(GitRefKind::Head),
-        1 => Some(GitRefKind::Local),
-        2 => Some(GitRefKind::Remote),
-        3 => Some(GitRefKind::Tag),
+        1 => Some(GitRefKind::Head),
+        2 => Some(GitRefKind::Local),
+        4 => Some(GitRefKind::Remote),
+        8 => Some(GitRefKind::Tag),
         _ => None,
     }
 }
