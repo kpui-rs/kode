@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! End-to-end integration tests for user plugins across Settings, Palette, and Status Bar.
+//! Integration tests for the two-column Plugins master-detail manager and full-bleed Settings tree.
 
 use std::fs;
 use std::path::PathBuf;
@@ -10,14 +10,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use kode_core::plugins::PluginConfigState;
 use kpui::prelude::{HeadlessHost, NodeKey, Px, Size, WindowId};
 
+use super::pages_plugins::state::{self as view_state, PluginDetailTab, PluginFunnelFilter};
 use super::schema::SettingsPageId;
+use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::messages::settings_draft_plugins as plugin_actions;
 use crate::workbench_app::messages::settings_h3::settings_draft as actions;
-use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::quick_open::{QuickOpenItemKind, QuickOpenMode};
 use crate::workbench_app::services::plugin_service::{PluginFilterTab, PluginService};
-use crate::workbench_app::shell_state::plugins_config::PluginSettingsConfig;
 use crate::workbench_app::shell_state::SettingsState;
+use crate::workbench_app::shell_state::plugins_config::PluginSettingsConfig;
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -26,7 +27,8 @@ struct TempDir(PathBuf);
 impl TempDir {
     fn new(tag: &str) -> Self {
         let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("kode-w26-plug-{tag}-{}-{id}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("kode-w27-plug-{tag}-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap_or_else(|e| panic!("mkdir: {e}"));
         Self(path)
@@ -47,6 +49,7 @@ fn write_hello_ext(user_plugins: &std::path::Path) {
 }
 
 fn open_plugins_page(session: &mut crate::fixture::WorkbenchSession<HeadlessHost>) {
+    view_state::reset_for_test();
     session
         .dispatch_message(WorkbenchMsg::ToggleSettings)
         .unwrap_or_else(|e| panic!("open settings: {e}"));
@@ -66,7 +69,27 @@ fn has_hello_command(session: &crate::fixture::WorkbenchSession<HeadlessHost>) -
 }
 
 fn plugins_body_key() -> NodeKey {
-    NodeKey::from_str("kode/settings/card").child(2).child(2).child(3)
+    NodeKey::from_str("kode/settings/card")
+        .child(2)
+        .child(2)
+        .child(3)
+}
+
+fn plugins_header_key() -> NodeKey {
+    NodeKey::from_str("kode/settings/card")
+        .child(2)
+        .child(2)
+        .child(1)
+}
+
+fn has_slot(session: &crate::fixture::WorkbenchSession<HeadlessHost>, key: NodeKey) -> bool {
+    session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or(&[])
+        .iter()
+        .any(|s| s.key == key)
 }
 
 fn committed_slot_text(
@@ -84,7 +107,12 @@ fn committed_slot_text(
 fn make_session_with_user_plugins(
     tag: &str,
     with_hello: bool,
-) -> (TempDir, PathBuf, crate::fixture::WorkbenchSession<HeadlessHost>, Option<usize>) {
+) -> (
+    TempDir,
+    PathBuf,
+    crate::fixture::WorkbenchSession<HeadlessHost>,
+    Option<usize>,
+) {
     let root = TempDir::new(tag);
     let user_plugins = root.0.join("user-plugins");
     if with_hello {
@@ -104,8 +132,12 @@ fn make_session_with_user_plugins(
     let hello_idx = {
         let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
         let mut controller = state.0.controller.borrow_mut();
-        controller.plugin_service =
-            PluginService::with_dirs(Some(user_plugins), None, &PluginConfigState::default(), false);
+        controller.plugin_service = PluginService::with_dirs(
+            Some(user_plugins),
+            None,
+            &PluginConfigState::default(),
+            false,
+        );
         controller
             .plugin_snapshot()
             .descriptors
@@ -122,91 +154,174 @@ fn tempdir_plugin_loads_surfaces_in_palette_and_statusbar_and_persists_toggle() 
 
     open_plugins_page(&mut session);
     let body = plugins_body_key();
-    let slots = session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[]);
-    assert!(slots.iter().any(|s| s.key == body.child(10)), "toolbar card missing");
-    assert!(slots.iter().any(|s| s.key == body.child(20)), "plugin list card missing");
-    assert!(slots.iter().any(|s| s.key == body.child(30)), "detail card missing");
+    assert!(has_slot(&session, body.child(10)), "split row missing");
+    assert!(has_slot(&session, body.child(20)), "master list column missing");
+    assert!(has_slot(&session, body.child(25)), "vertical divider missing");
+    assert!(has_slot(&session, body.child(30)), "detail pane missing");
+    assert!(has_slot(&session, body.child(20).child(10)), "Installed group header missing");
+    assert!(has_slot(&session, body.child(20).child(20)), "Bundled group header missing");
 
-    session.dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_FILTER_USER)).unwrap_or_else(|e| panic!("{e}"));
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_FILTER_USER))
+        .unwrap_or_else(|e| panic!("{e}"));
     {
         let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
         let c = state.0.controller.borrow();
         let snap = c.plugin_snapshot();
         assert_eq!(snap.filter, PluginFilterTab::User);
         assert_eq!(snap.filtered_descriptors("").len(), 1);
-        assert!(snap.contributions.status_bar_items.iter().any(|s| s.text == "EXT:OK"));
+        assert!(
+            snap.contributions
+                .status_bar_items
+                .iter()
+                .any(|s| s.text == "EXT:OK")
+        );
     }
 
-    let commands_idx = QuickOpenMode::ALL.iter().position(|m| *m == QuickOpenMode::Commands).unwrap_or(2) as u64;
-    session.dispatch_message(WorkbenchMsg::OpenQuickOpen(commands_idx)).unwrap_or_else(|e| panic!("{e}"));
+    let commands_idx = QuickOpenMode::ALL
+        .iter()
+        .position(|m| *m == QuickOpenMode::Commands)
+        .unwrap_or(2) as u64;
+    session
+        .dispatch_message(WorkbenchMsg::OpenQuickOpen(commands_idx))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert!(has_hello_command(&session));
 
     open_plugins_page(&mut session);
-    session.dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_TOGGLE_BASE + hello_idx as u64)).unwrap_or_else(|e| panic!("{e}"));
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(
+            plugin_actions::PLUGIN_TOGGLE_BASE + hello_idx as u64,
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert!(!has_hello_command(&session));
     let disk_off = fs::read_to_string(&settings_path).unwrap_or_else(|e| panic!("{e}"));
     assert!(PluginSettingsConfig::hydrate_from_jsonc(&disk_off).disabled.contains("hello-ext"));
 
-    session.dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_TOGGLE_BASE + hello_idx as u64)).unwrap_or_else(|e| panic!("{e}"));
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(
+            plugin_actions::PLUGIN_TOGGLE_BASE + hello_idx as u64,
+        ))
+        .unwrap_or_else(|e| panic!("{e}"));
     assert!(has_hello_command(&session));
     let disk_on = fs::read_to_string(&settings_path).unwrap_or_else(|e| panic!("{e}"));
     assert!(!PluginSettingsConfig::hydrate_from_jsonc(&disk_on).disabled.contains("hello-ext"));
 }
 
 #[test]
-fn switching_filter_to_user_updates_detail_card_and_never_shows_stale_builtin() {
-    let (_root, _settings_path, mut session, _hello_idx) = make_session_with_user_plugins("filter-user", true);
+fn master_detail_tabs_toggle_and_collapsible_groups_stay_in_sync() {
+    let (_root, settings_path, mut session, hello_idx) =
+        make_session_with_user_plugins("master-detail", true);
+    let hello_idx = hello_idx.unwrap_or_else(|| panic!("hello-ext missing"));
     let body = plugins_body_key();
-    let detail_heading = body.child(30).child(1);
+    let detail = body.child(30);
+    let detail_title = detail.child(10).child(1);
+    let overview_body = detail.child(31).child(1);
+    let info_caps = detail.child(32).child(1);
 
     open_plugins_page(&mut session);
-    // Explicitly select built-in File Explorer (kode.explorer) first to reproduce the stale bug.
     session
-        .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_SELECT_BASE))
-        .unwrap_or_else(|e| panic!("select explorer: {e}"));
+        .dispatch_message(WorkbenchMsg::SettingsH3(
+            plugin_actions::PLUGIN_SELECT_BASE + hello_idx as u64,
+        ))
+        .unwrap_or_else(|e| panic!("select hello-ext: {e}"));
     assert_eq!(
-        committed_slot_text(&session, detail_heading).as_deref(),
-        Some("File Explorer (kode.explorer)")
+        committed_slot_text(&session, detail_title).as_deref(),
+        Some("Hello Extension")
     );
+    assert!(has_slot(&session, overview_body), "Overview tab body missing");
 
-    // Switching to User must sync reducer selection AND update the detail card immediately.
+    // Switch to Additional Info tab and verify structured metadata renders.
     session
-        .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_FILTER_USER))
-        .unwrap_or_else(|e| panic!("filter user: {e}"));
-    {
-        let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
-        let c = state.0.controller.borrow();
-        assert_eq!(c.plugin_snapshot().selected_id.as_deref(), Some("hello-ext"));
-    }
-    assert_eq!(
-        committed_slot_text(&session, detail_heading).as_deref(),
-        Some("Hello Extension (hello-ext)")
-    );
+        .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_TAB_INFO))
+        .unwrap_or_else(|e| panic!("switch tab info: {e}"));
+    assert_eq!(view_state::view_state().detail_tab, PluginDetailTab::AdditionalInfo);
+    assert!(has_slot(&session, info_caps), "Additional Info capabilities missing");
+    assert!(has_slot(&session, detail.child(32).child(51)), "Plugin folder path missing");
 
-    // Switching back to All keeps hello-ext valid and allows selecting another plugin cleanly.
+    // Toggle selected plugin via the detail-pane [Disable]/[Enable] button.
     session
-        .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_FILTER_ALL))
-        .unwrap_or_else(|e| panic!("filter all: {e}"));
-    assert_eq!(
-        committed_slot_text(&session, detail_heading).as_deref(),
-        Some("Hello Extension (hello-ext)")
-    );
+        .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_TOGGLE_SELECTED))
+        .unwrap_or_else(|e| panic!("disable selected: {e}"));
+    let disk_off = fs::read_to_string(&settings_path).unwrap_or_else(|e| panic!("{e}"));
+    assert!(PluginSettingsConfig::hydrate_from_jsonc(&disk_off).disabled.contains("hello-ext"));
     session
-        .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_SELECT_BASE + 1))
-        .unwrap_or_else(|e| panic!("select git: {e}"));
+        .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_TOGGLE_SELECTED))
+        .unwrap_or_else(|e| panic!("enable selected: {e}"));
+    let disk_on = fs::read_to_string(&settings_path).unwrap_or_else(|e| panic!("{e}"));
+    assert!(!PluginSettingsConfig::hydrate_from_jsonc(&disk_on).disabled.contains("hello-ext"));
+
+    // Collapse Installed and Bundled groups independently.
+    let installed_row = body.child(20).child(100 + hello_idx as u64);
+    assert!(has_slot(&session, installed_row));
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(
+            plugin_actions::PLUGIN_TOGGLE_INSTALLED_GROUP,
+        ))
+        .unwrap_or_else(|e| panic!("collapse installed: {e}"));
+    assert!(!has_slot(&session, installed_row));
+
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(
+            plugin_actions::PLUGIN_TOGGLE_BUNDLED_GROUP,
+        ))
+        .unwrap_or_else(|e| panic!("collapse bundled: {e}"));
+    assert!(!has_slot(&session, body.child(20).child(100)));
+}
+
+#[test]
+fn gear_popover_and_funnel_filter_and_full_bleed_sidebar_render_cleanly() {
+    let (_root, _settings_path, mut session, _hello_idx) =
+        make_session_with_user_plugins("gear-sidebar", true);
+    let body = plugins_body_key();
+    let header = plugins_header_key();
+
+    open_plugins_page(&mut session);
+    assert!(has_slot(&session, header.child(1).child(2)), "inline search box missing");
+    assert!(has_slot(&session, header.child(2).child(10)), "Reload button missing");
+    assert!(has_slot(&session, header.child(2).child(11)), "gear button missing");
+
+    // Verify full-bleed sidebar: zero horizontal padding on sidebar and 0px radius on active bar.
+    let table = session.runtime.style_table();
+    let sidebar_key = NodeKey::from_str("kode/settings/card").child(2).child(1);
+    let plugins_nav_key = sidebar_key.child(203);
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or(&[]);
+    let sidebar_style = slots
+        .iter()
+        .find(|s| s.key == sidebar_key)
+        .and_then(|s| table.get(s.style).ok())
+        .unwrap_or_else(|| panic!("sidebar style missing"));
+    assert_eq!(sidebar_style.layout().padding().left.0, 0.0);
+    assert_eq!(sidebar_style.layout().padding().right.0, 0.0);
+    let active_nav_style = slots
+        .iter()
+        .find(|s| s.key == plugins_nav_key)
+        .and_then(|s| table.get(s.style).ok())
+        .unwrap_or_else(|| panic!("active plugins nav style missing"));
+    assert_eq!(active_nav_style.paint().corner_radii().top_left.0, 0.0);
+
+    // Gear popover opens cleanly, Reload closes it, and Open Plugins Folder handles path cleanly.
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_TOGGLE_GEAR_MENU))
+        .unwrap_or_else(|e| panic!("open gear menu: {e}"));
+    assert!(view_state::view_state().gear_menu_open);
+    assert!(has_slot(&session, NodeKey::from_str("kode/settings/plugins/gear_menu")));
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_RELOAD))
+        .unwrap_or_else(|e| panic!("reload from gear: {e}"));
+    assert!(!view_state::view_state().gear_menu_open);
+
+    // Funnel button cycles filters cleanly and hides Installed section on Bundled.
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_CYCLE_FILTER))
+        .unwrap_or_else(|e| panic!("cycle filter 1: {e}"));
+    assert_eq!(view_state::view_state().funnel_filter, PluginFunnelFilter::Installed);
     assert_eq!(
-        committed_slot_text(&session, detail_heading).as_deref(),
-        Some("Git Integration (kode.git)")
-    );
-    assert!(
-        session
-            .runtime
-            .kernel()
-            .committed_scope_slots(session.scopes.overlay)
-            .unwrap_or(&[])
-            .iter()
-            .any(|s| s.key == body.child(40)),
-        "bottom clearance spacer missing"
+        committed_slot_text(&session, body.child(30).child(10).child(1)).as_deref(),
+        Some("Hello Extension")
     );
 }
 
@@ -215,127 +330,27 @@ fn empty_filter_and_zero_match_search_hide_stale_detail_card() {
     let (_root, _settings_path, mut session, _hello_idx) =
         make_session_with_user_plugins("filter-empty", false);
     let body = plugins_body_key();
-    let detail_card = body.child(30);
-    let empty_heading = body.child(20).child(1);
-    let empty_hint = body.child(20).child(2);
+    let detail_title = body.child(30).child(10).child(1);
+    let empty_heading = body.child(20).child(2).child(1);
 
     open_plugins_page(&mut session);
-    assert!(
-        committed_slot_text(&session, detail_card.child(1))
-            .is_some_and(|t| t.contains("kode.explorer")),
-        "expected initial built-in detail card"
-    );
+    assert!(committed_slot_text(&session, detail_title).is_some());
 
-    // With no user plugins installed, User filter must render empty state and drop detail card.
     session
         .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_FILTER_USER))
         .unwrap_or_else(|e| panic!("filter user: {e}"));
+    assert!(has_slot(&session, empty_heading), "empty state heading missing");
     assert!(
-        committed_slot_text(&session, empty_heading).is_some(),
-        "expected empty-state heading"
-    );
-    assert!(
-        committed_slot_text(&session, empty_hint).is_some(),
-        "expected empty-state hint"
-    );
-    let slots = session
-        .runtime
-        .kernel()
-        .committed_scope_slots(session.scopes.overlay)
-        .unwrap_or(&[]);
-    assert!(
-        !slots.iter().any(|s| s.key == detail_card),
-        "stale detail card remained visible with 0 matching plugins"
+        committed_slot_text(&session, detail_title).is_none(),
+        "stale detail title remained visible with 0 matching plugins"
     );
 
-    // With a live Settings search query ("plugins") that matches 0 descriptors while a built-in
-    // plugin is still selected, resolve_selected must return None (never a stale detail card).
-    {
-        let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
-        let mut c = state.0.controller.borrow_mut();
-        c.set_plugins_filter(PluginFilterTab::All);
-        c.select_plugin("kode.explorer".to_owned());
-        let snap = c.plugin_snapshot();
-        let visible = snap.filtered_descriptors("plugins");
-        assert!(visible.is_empty());
-        assert!(
-            super::pages_plugins::resolve_selected(snap, &visible).is_none(),
-            "resolve_selected leaked stale plugin when search matched 0 descriptors"
-        );
-    }
-
-    // With User filter active while a built-in plugin was previously selected, resolve_selected
-    // must also never leak the built-in plugin when no user plugins exist.
-    {
-        let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
-        let mut c = state.0.controller.borrow_mut();
-        c.set_plugins_filter(PluginFilterTab::User);
-        c.select_plugin("kode.explorer".to_owned());
-        let snap = c.plugin_snapshot();
-        let visible = snap.filtered_descriptors("");
-        assert!(visible.is_empty());
-        assert!(super::pages_plugins::resolve_selected(snap, &visible).is_none());
-    }
-}
-
-#[test]
-fn visible_window_keeps_selection_visible_and_scrolls_cleanly() {
-    assert_eq!(super::pages_plugins::visible_window(0, 3, 0, None), 0..0);
-    assert_eq!(super::pages_plugins::visible_window(8, 3, 0, Some(0)), 0..3);
-    assert_eq!(super::pages_plugins::visible_window(8, 3, 0, Some(7)), 5..8);
-    assert_eq!(super::pages_plugins::visible_window(8, 3, 2, Some(7)), 2..5);
-    assert_eq!(super::pages_plugins::visible_window(8, 3, 99, Some(0)), 5..8);
-    assert_eq!(super::pages_plugins::visible_window(2, 3, 0, Some(1)), 0..2);
-}
-
-#[test]
-fn plugins_list_window_clamps_visible_rows_and_tracks_selection() {
-    let (_root, _settings_path, mut session, _hello_idx) =
-        make_session_with_user_plugins("window-clamp", true);
-    let body = plugins_body_key();
-    open_plugins_page(&mut session);
-
-    // At 1280x820, dialog height is capped to 640px so All mode slices to a compact window
-    // above the detail card and bottom clearance spacer instead of overflowing the footer.
-    let slots = session
-        .runtime
-        .kernel()
-        .committed_scope_slots(session.scopes.overlay)
-        .unwrap_or(&[]);
-    let visible_rows = (0_u64..8)
-        .filter(|idx| slots.iter().any(|s| s.key == body.child(20).child(100 + idx)))
-        .count();
-    assert!(
-        (1..=3).contains(&visible_rows),
-        "expected compact bounded row window, got {visible_rows}"
-    );
-    assert!(
-        slots.iter().any(|s| s.key == body.child(20).child(100)),
-        "initially selected kode.explorer (idx 0) should be visible inside the initial window"
-    );
-    assert!(
-        slots.iter().any(|s| s.key == body.child(30)),
-        "detail card should remain visible below the bounded row list"
-    );
-    assert!(
-        slots.iter().any(|s| s.key == body.child(40)),
-        "bottom clearance spacer missing"
-    );
-
-    // Selecting hello-ext via User filter and returning to All keeps idx 7 visible in the window.
-    session
-        .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_FILTER_USER))
-        .unwrap_or_else(|e| panic!("filter user: {e}"));
-    session
-        .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_FILTER_ALL))
-        .unwrap_or_else(|e| panic!("filter all: {e}"));
-    let slots_after = session
-        .runtime
-        .kernel()
-        .committed_scope_slots(session.scopes.overlay)
-        .unwrap_or(&[]);
-    assert!(
-        slots_after.iter().any(|s| s.key == body.child(20).child(107)),
-        "selected hello-ext (idx 7) should stay visible inside the window after returning to All"
-    );
+    let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+    let mut c = state.0.controller.borrow_mut();
+    c.set_plugins_filter(PluginFilterTab::All);
+    c.select_plugin("kode.explorer".to_owned());
+    let snap = c.plugin_snapshot();
+    let visible = view_state::visible_plugins(snap, "plugins_no_match_xyz", PluginFunnelFilter::All);
+    assert!(visible.is_empty());
+    assert!(super::pages_plugins::resolve_selected(snap, &visible).is_none());
 }

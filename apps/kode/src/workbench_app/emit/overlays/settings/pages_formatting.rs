@@ -110,17 +110,16 @@ pub(crate) fn emit_formatting_page(
     callbacks: &FormattingPageCallbacks,
 ) {
     let s = &context.styles.shell.settings;
+    let f = &s.form;
     writer.container(node.child(10), s.section_card, |writer| {
-        writer.text_styled(
-            node.child(10).child(1),
-            context.styles.text.title,
-            &tr("fmt-mgr-title"),
-        );
-        writer.container(
-            node.child(10).child(2),
-            context.styles.shell.controls.menu_separator,
-            |_| {},
-        );
+        writer.container(node.child(10).child(1), f.section_header_row, |writer| {
+            writer.text_styled(
+                node.child(10).child(1).child(1),
+                f.section_title,
+                &tr("fmt-mgr-title"),
+            );
+            writer.container(node.child(10).child(1).child(2), f.section_rule, |_| {});
+        });
         emit_format_on_save_row(writer, context, node.child(11), view, callbacks);
         emit_format_document_row(writer, context, node.child(12), callbacks);
     });
@@ -167,30 +166,37 @@ fn emit_format_on_save_row(
     view: &FormattingPageView<'_>,
     callbacks: &FormattingPageCallbacks,
 ) {
-    let s = &context.styles.shell.settings;
-    let row_styles = SettingsRowStyles::uniform(s.setting_row)
-        .with_label_column(s.setting_text_col)
-        .with_title(context.styles.text.body)
-        .with_description(s.setting_desc)
-        .with_control_slot(context.styles.shell.frame.fit_row);
-    SettingsRow::new(tr("fmt-mgr-on-save-title"))
-        .with_description(tr("fmt-mgr-on-save-desc"))
-        .emit(writer, node, row_styles, |writer| {
-            let track_style = if view.snapshot.format_on_save {
-                s.switch_track_on
-            } else {
-                s.switch_track_off
-            };
-            writer.begin_container(node.child(10), track_style);
-            if let Some(action) = callbacks.toggle_format_on_save {
-                writer.on_click(action);
+    let f = &context.styles.shell.settings.form;
+    let title = tr("fmt-mgr-on-save-title");
+    let desc = tr("fmt-mgr-on-save-desc");
+    writer.begin_container(node, context.styles.shell.settings.grid_col);
+    writer.a11y(SemanticRole::Region, &title);
+    let row_key = node.child(10);
+    writer.begin_container(row_key, f.checkbox_row);
+    if let Some(action) = callbacks.toggle_format_on_save {
+        writer.on_click(action);
+    }
+    writer.a11y(SemanticRole::CheckBox, &title);
+    writer.a11y_value(if view.snapshot.format_on_save { "ON" } else { "OFF" });
+    writer.container(
+        row_key.child(1),
+        if view.snapshot.format_on_save { f.checkbox_box_on } else { f.checkbox_box_off },
+        |writer| {
+            if view.snapshot.format_on_save {
+                writer.icon_source(
+                    row_key.child(1).child(1),
+                    crate::icons::KodeIcon::Check.source(),
+                    context.styles.text.white,
+                );
             }
-            writer.a11y(SemanticRole::ToggleButton, &tr("fmt-mgr-on-save-title"));
-            writer.a11y_value(if view.snapshot.format_on_save { "ON" } else { "OFF" });
-            writer.begin_container(node.child(10).child(1), s.switch_knob);
-            writer.end();
-            writer.end();
-        });
+        },
+    );
+    writer.text_styled(row_key.child(2), f.checkbox_label, &title);
+    writer.end();
+    writer.container(node.child(11), f.form_desc_indent, |writer| {
+        writer.text_styled(node.child(11).child(1), f.form_desc, &desc);
+    });
+    writer.end();
 }
 
 fn emit_format_document_row(

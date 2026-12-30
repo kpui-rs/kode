@@ -236,7 +236,7 @@ fn button(
 }
 
 /// Emits one fixed-size 16px vector history arrow while preserving its disabled affordance.
-fn history_button(
+pub(super) fn history_button(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,

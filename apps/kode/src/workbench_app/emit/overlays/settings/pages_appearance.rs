@@ -7,7 +7,7 @@ use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 use super::dropdown::{SettingsDropdownId, emit_trigger};
 use super::pages_idea::{draft_locale, statusbar_row};
-use super::widgets::{self, section_card, segmented_selector, setting_row};
+use super::widgets::{self, form_row, section_card, segmented_selector};
 use crate::theme::KodeThemeFamily;
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::tr;
@@ -113,12 +113,12 @@ fn mode_row(
     node: NodeKey,
     mode: AppearanceMode,
 ) {
-    setting_row(
+    form_row(
         writer,
         context,
         node.child(11),
         &tr("settings-appearance-mode-title"),
-        &tr("settings-appearance-mode-desc"),
+        Some(&tr("settings-appearance-mode-desc")),
         |writer| {
             let sys_lbl = tr("settings-appearance-mode-system");
             let light_lbl = tr("settings-appearance-mode-light");
@@ -151,12 +151,12 @@ fn backend_row(
     node: NodeKey,
     backend: &str,
 ) {
-    setting_row(
+    form_row(
         writer,
         context,
         node.child(12),
         &tr("common-settings-backend-title"),
-        &tr("common-settings-backend-desc"),
+        Some(&tr("common-settings-backend-desc")),
         |writer| {
             let auto = tr("common-settings-backend-auto");
             let options = [
@@ -190,7 +190,7 @@ fn dropdown_row(
     current: &str,
 ) {
     let title = tr(labels.0);
-    setting_row(writer, context, nodes.0, &title, &tr(labels.1), |writer| {
+    form_row(writer, context, nodes.0, &title, Some(&tr(labels.1)), |writer| {
         emit_trigger(writer, context, nodes.1, id, current, &title);
     });
 }

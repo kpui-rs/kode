@@ -80,7 +80,7 @@ pub(super) fn h3_action(context: &RenderContext<'_>, action: SettingsH3Action) -
     context.routes.settings_h3.bind(action.encode())
 }
 
-/// Emits a section heading and separator to align its settings without nested cards.
+/// Emits a section heading with a single horizontal rule stretching right (matching classic forms).
 pub(super) fn section_card(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -88,88 +88,89 @@ pub(super) fn section_card(
     title: &str,
     body: impl FnOnce(&mut SlotWriter),
 ) {
+    let f = &context.styles.shell.settings.form;
     writer.container(node, context.styles.shell.settings.section_card, |writer| {
-        writer.text_styled(node.child(1), context.styles.text.title, title);
-        writer.container(
-            node.child(2),
-            context.styles.shell.controls.menu_separator,
-            |_| {},
-        );
+        writer.container(node.child(1), f.section_header_row, |writer| {
+            writer.text_styled(node.child(1).child(1), f.section_title, title);
+            writer.container(node.child(1).child(2), f.section_rule, |_| {});
+        });
         body(writer);
     });
 }
 
-/// Emits one setting row with title, description, and trailing control.
-pub(super) fn setting_row(
+/// Emits a compact left-aligned `Label: [Control]` row with optional muted description below.
+pub(super) fn form_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    title: &str,
-    description: &str,
+    label: &str,
+    description: Option<&str>,
     control: impl FnOnce(&mut SlotWriter),
 ) {
+    let f = &context.styles.shell.settings.form;
     let query = active_search_query(context);
-    let style = if setting_row_matches(query, title, description, "") {
+    let style = if setting_row_matches(query, label, description.unwrap_or(""), "") {
         context.styles.shell.settings.setting_row_highlighted
     } else {
-        context.styles.shell.settings.setting_row
+        f.form_row
     };
     writer.container(node, style, |writer| {
-        writer.container(
-            node.child(1),
-            context.styles.shell.settings.setting_text_col,
-            |writer| {
-                writer.container(
-                    node.child(2),
-                    context.styles.shell.settings.header_group,
-                    |writer| {
-                        writer.text_styled(node.child(3), context.styles.text.body, title);
-                    },
-                );
-                writer.text_styled(
-                    node.child(5),
-                    context.styles.shell.settings.setting_desc,
-                    description,
-                );
-            },
-        );
-        control(writer);
+        writer.container(node.child(1), f.form_label_col, |writer| {
+            writer.text_styled(node.child(1).child(1), f.form_label, &format!("{label}:"));
+        });
+        writer.container(node.child(2), f.form_control_col, |writer| {
+            control(writer);
+            if let Some(desc) = description.filter(|d| !d.is_empty()) {
+                writer.text_styled(node.child(2).child(2), f.form_desc, desc);
+            }
+        });
     });
 }
 
-/// Visual and interactive state for a pill-shaped toggle switch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SwitchState {
-    Off,
-    On,
-}
-
-impl SwitchState {
-    /// Derives the interactive appearance from the current setting value.
-    pub(super) const fn for_flag(enabled: bool) -> Self {
-        if enabled { Self::On } else { Self::Off }
-    }
-}
-
-/// Emits a pill-shaped on/off toggle switch with a rounded track and circular knob.
-pub(super) fn pill_switch(
+/// Emits a crisp 16x16 checkbox row with inline label and optional indented description.
+pub(super) fn checkbox_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
-    state: SwitchState,
+    label: &str,
+    description: Option<&str>,
+    checked: bool,
     action: BoundAction,
 ) {
-    let enabled = matches!(state, SwitchState::On);
-    let track_style = if enabled {
-        context.styles.shell.settings.switch_track_on
+    let f = &context.styles.shell.settings.form;
+    let query = active_search_query(context);
+    let wrapper = if setting_row_matches(query, label, description.unwrap_or(""), "") {
+        context.styles.shell.settings.setting_row_highlighted
     } else {
-        context.styles.shell.settings.switch_track_off
+        context.styles.shell.settings.grid_col
     };
-    writer.begin_container(node, track_style);
-    writer.on_click(action);
-    writer.begin_container(node.child(1), context.styles.shell.settings.switch_knob);
-    writer.end();
-    writer.end();
+    writer.container(node, wrapper, |writer| {
+        let row_key = node.child(10);
+        writer.begin_container(row_key, f.checkbox_row);
+        writer.on_click(action);
+        writer.a11y(kpui::prelude::SemanticRole::CheckBox, label);
+        writer.a11y_value(if checked { "ON" } else { "OFF" });
+        writer.container(
+            row_key.child(1),
+            if checked { f.checkbox_box_on } else { f.checkbox_box_off },
+            |writer| {
+                if checked {
+                    writer.icon_source(
+                        row_key.child(1).child(1),
+                        crate::icons::KodeIcon::Check.source(),
+                        context.styles.text.white,
+                    );
+                }
+            },
+        );
+        writer.text_styled(row_key.child(2), f.checkbox_label, label);
+        writer.end();
+        if let Some(desc) = description.filter(|d| !d.is_empty()) {
+            writer.container(node.child(11), f.form_desc_indent, |writer| {
+                writer.text_styled(node.child(11).child(1), f.form_desc, desc);
+            });
+        }
+    });
 }
 
 /// Emits a rounded segmented selector group whose buttons never clip CJK labels.

@@ -4,9 +4,7 @@
 //! Git, language server, terminal, and plugin Settings pages.
 
 use super::pages_idea::toggle;
-use super::widgets::{
-    self, SwitchState, info_row, pill_switch, section_card, segmented_selector, setting_row,
-};
+use super::widgets::{self, info_row, section_card, segmented_selector, form_row};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
@@ -68,24 +66,17 @@ pub(super) fn git(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
             if show(2) {
                 let hooks_title = tr("settings-git-hooks-title");
                 let hooks_desc = tr("settings-git-hooks-desc");
-                setting_row(
+                widgets::checkbox_row(
                     writer,
                     context,
                     node.child(13),
                     &hooks_title,
-                    &hooks_desc,
-                    |writer| {
-                        pill_switch(
-                            writer,
-                            context,
-                            node.child(13).child(10),
-                            SwitchState::for_flag(s.git_allow_repository_hooks),
-                            context
-                                .routes
-                                .settings_h3
-                                .bind(draft_actions::TOGGLE_GIT_REPOSITORY_HOOKS),
-                        );
-                    },
+                    Some(&hooks_desc),
+                    s.git_allow_repository_hooks,
+                    context
+                        .routes
+                        .settings_h3
+                        .bind(draft_actions::TOGGLE_GIT_REPOSITORY_HOOKS),
                 );
             }
         },
@@ -107,12 +98,12 @@ pub(super) fn terminal(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
         &tr("common-settings-term-card"),
         |writer| {
             if show(0) {
-                setting_row(
+                form_row(
                     writer,
                     context,
                     node.child(11),
                     &tr("common-settings-term-shell-title"),
-                    &tr("common-settings-term-shell-desc"),
+                    Some(&tr("common-settings-term-shell-desc")),
                     |writer| {
                         let options = [
                             (
@@ -136,12 +127,12 @@ pub(super) fn terminal(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
                 );
             }
             if show(1) {
-                setting_row(
+                form_row(
                     writer,
                     context,
                     node.child(13),
                     &tr("common-settings-term-close-title"),
-                    &tr("common-settings-term-close-desc"),
+                    Some(&tr("common-settings-term-close-desc")),
                     |writer| {
                         let running = ConfirmCloseChoice::Running.label();
                         let always = ConfirmCloseChoice::Always.label();

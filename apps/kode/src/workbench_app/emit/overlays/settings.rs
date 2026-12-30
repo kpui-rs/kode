@@ -96,9 +96,12 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     chrome::footer(writer, context, card.child(3));
     writer.end();
     writer.end();
-    // Emit the active dropdown as a sibling of `scrim` so the scrim's 12px padding
-    // cannot shift the popup away from its committed trigger bounds.
-    dropdown::emit_active_popup(writer, context, current_page(context));
+    // Emit active popovers as siblings of `scrim` so its 12px padding cannot shift bounds.
+    let page = current_page(context);
+    dropdown::emit_active_popup(writer, context, page);
+    if page == SettingsPageId::Plugins {
+        pages_plugins::popover::emit_gear_popover(writer, context);
+    }
 }
 
 /// Resolves selection from the session and falls back to the historical route when necessary.
@@ -109,16 +112,14 @@ fn current_page(context: &RenderContext<'_>) -> SettingsPageId {
     )
 }
 
-/// Emits only categories and pages that match either embedded language's search vocabulary.
-fn sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let query = if context.shell.settings.font_size_editing {
-        ""
-    } else {
-        context.shell.settings.search_query.as_str()
-    };
-    let selected = current_page(context);
+/// Collects visible sidebar category groups and total row count for scrolling.
+fn collect_sidebar_rows(
+    context: &RenderContext<'_>,
+    query: &str,
+    selected: SettingsPageId,
+) -> (usize, Vec<(usize, Vec<SettingsPageId>, bool)>) {
     let mut visible_rows = 0_usize;
-    let mut category_rows: Vec<(usize, Vec<SettingsPageId>, bool)> = Vec::new();
+    let mut category_rows = Vec::new();
     for category in 0..CATEGORY_KEYS.len() {
         let pages: Vec<_> = SettingsPageId::ALL
             .into_iter()
@@ -126,7 +127,9 @@ fn sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) 
                 page.category() == category
                     && (page.matches(query)
                         || (*page == SettingsPageId::KeymapOverview
-                            && pages_idea::keymap_matches(context, query)))
+                            && pages_idea::keymap_matches(context, query))
+                        || (*page == SettingsPageId::Plugins
+                            && selected == SettingsPageId::Plugins))
             })
             .collect();
         if pages.is_empty() {
@@ -145,48 +148,66 @@ fn sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) 
         }
         category_rows.push((category, pages, expanded));
     }
+    (visible_rows, category_rows)
+}
+
+/// Emits only categories and pages that match either embedded language's search vocabulary.
+fn sidebar(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+    let query = if context.shell.settings.font_size_editing {
+        ""
+    } else {
+        context.shell.settings.search_query.as_str()
+    };
+    let selected = current_page(context);
+    let (visible_rows, category_rows) = collect_sidebar_rows(context, query, selected);
     writer.begin_container(node, context.styles.shell.settings.sidebar);
     apply_sidebar_width_override(writer, context.viewport.width.0);
-    search_box(writer, context, node.child(100));
+    writer.container(
+        node.child(99),
+        context.styles.shell.settings.form.search_wrap,
+        |writer| {
+            search_box(writer, context, node.child(100));
+        },
+    );
     scroll::emit_sidebar_tree(writer, context, node, visible_rows, |writer, skip_rows| {
-            if category_rows.is_empty() {
-                writer.text_styled(
-                    node.child(101),
-                    context.styles.text.dim,
-                    &tr("settings-no-match"),
-                );
-                return;
-            }
-            let mut row_idx = 0_usize;
-            for (category, pages, expanded) in &category_rows {
-                let root = node.child(200 + *category as u64);
-                let display = if pages.len() == 1 {
-                    CategoryDisplay::Leaf
-                } else {
-                    CategoryDisplay::Branch {
-                        expanded: *expanded,
-                    }
-                };
-                if row_idx >= skip_rows {
-                    tree_category(writer, context, root, *category, pages[0], display);
+        if category_rows.is_empty() {
+            writer.text_styled(
+                node.child(101),
+                context.styles.text.dim,
+                &tr("settings-no-match"),
+            );
+            return;
+        }
+        let mut row_idx = 0_usize;
+        for (category, pages, expanded) in &category_rows {
+            let root = node.child(200 + *category as u64);
+            let display = if pages.len() == 1 {
+                CategoryDisplay::Leaf
+            } else {
+                CategoryDisplay::Branch {
+                    expanded: *expanded,
                 }
-                row_idx += 1;
-                if matches!(display, CategoryDisplay::Branch { expanded: true }) {
-                    for &page in pages {
-                        if row_idx >= skip_rows {
-                            tree_page(
-                                writer,
-                                context,
-                                node.child(300 + page as u64),
-                                page,
-                                page == selected,
-                            );
-                        }
-                        row_idx += 1;
+            };
+            if row_idx >= skip_rows {
+                tree_category(writer, context, root, *category, pages[0], display);
+            }
+            row_idx += 1;
+            if matches!(display, CategoryDisplay::Branch { expanded: true }) {
+                for &page in pages {
+                    if row_idx >= skip_rows {
+                        tree_page(
+                            writer,
+                            context,
+                            node.child(300 + page as u64),
+                            page,
+                            page == selected,
+                        );
                     }
+                    row_idx += 1;
                 }
             }
-        });
+        }
+    });
     writer.end();
 }
 
@@ -226,10 +247,16 @@ fn tree_category(
     let is_leaf = matches!(display, CategoryDisplay::Leaf);
     let expanded = matches!(display, CategoryDisplay::Branch { expanded: true });
     let label = tr(CATEGORY_KEYS[category]);
-    let style = if is_leaf && current_page(context) == page {
+    let active = is_leaf && current_page(context) == page;
+    let style = if active {
         context.styles.shell.settings.nav_item_active
     } else {
         context.styles.shell.settings.nav_item
+    };
+    let text_style = if active {
+        context.styles.shell.settings.form.nav_cat_text_active
+    } else {
+        context.styles.shell.settings.form.nav_cat_text
     };
     writer.begin_container(node, style);
     let legacy = [0, 3, 1, 8, 5, 6, 2, 7][category];
@@ -265,11 +292,11 @@ fn tree_category(
         );
         writer.end();
     }
-    writer.text_styled(node.child(2), context.styles.text.body, &label);
+    writer.text_styled(node.child(2), text_style, &label);
     writer.end();
 }
 
-/// A page row carries the shared page identity and a neutral rounded selected state.
+/// A page row carries the shared page identity and a full-bleed solid accent selected state.
 fn tree_page(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -282,6 +309,11 @@ fn tree_page(
     } else {
         context.styles.shell.settings.nav_item
     };
+    let text_style = if selected {
+        context.styles.shell.settings.form.nav_page_text_active
+    } else {
+        context.styles.shell.settings.form.nav_page_text
+    };
     writer.begin_container(node, style);
     writer.on_click(route(context, actions::SELECT_PAGE | page as u64));
     writer.a11y(SemanticRole::ListItem, &tr(page.label_key()));
@@ -290,11 +322,7 @@ fn tree_page(
         context.styles.shell.settings.dropdown.child_indent,
     );
     writer.end();
-    writer.text_styled(
-        node.child(2),
-        context.styles.text.body,
-        &tr(page.label_key()),
-    );
+    writer.text_styled(node.child(2), text_style, &tr(page.label_key()));
     writer.end();
 }
 
@@ -351,13 +379,21 @@ fn search_box(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKe
 fn content(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let page = current_page(context);
     writer.container(node, context.styles.shell.settings.right_pane, |writer| {
-        chrome::breadcrumb(writer, context, node.child(1), page);
+        if page == SettingsPageId::Plugins {
+            pages_plugins::emit_header(writer, context, node.child(1));
+        } else {
+            chrome::breadcrumb(writer, context, node.child(1), page);
+        }
         banners(writer, context, node.child(2));
         writer.container(
             node.child(3),
             context.styles.shell.settings.main_col,
             |writer| {
-                scroll::emit_body(writer, context, node.child(3), page);
+                if page == SettingsPageId::Plugins {
+                    pages_plugins::emit_live(writer, context, node.child(3));
+                } else {
+                    scroll::emit_body(writer, context, node.child(3), page);
+                }
             },
         );
     });
