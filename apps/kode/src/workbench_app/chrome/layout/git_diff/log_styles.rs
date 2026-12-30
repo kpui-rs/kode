@@ -37,7 +37,6 @@ pub(super) struct LogStyleGroup {
     pub(super) center_pane: StyleId,
     pub(super) details_pane: StyleId,
     pub(super) details_scroll: StyleId,
-    pub(super) details_footer: StyleId,
     pub(super) filter_bar: StyleId,
     pub(super) filter_text: StyleId,
     pub(super) filter_placeholder: StyleId,
@@ -98,8 +97,6 @@ pub(super) fn register_log_styles(
     .with_display(DisplayMode::Scroll)
     .with_scroll_gutter(ScrollGutterPolicy::Overlay)
     .with_overflow(OverflowAxes::all(Overflow::Clip));
-    let details_footer = pad_row(grow(), 23.0, 8.0, 8.0, 4.0)
-        .with_overflow(OverflowAxes::all(Overflow::Clip));
     let filter = pad_row(grow_min_zero(), WINC_HEADER_H, 8.0, 10.0, 6.0)
         .with_overflow(OverflowAxes::all(Overflow::Clip));
     let filter_text = register_single_line_text(setup, colors.text_body, fs.base())?;
@@ -153,7 +150,6 @@ pub(super) fn register_log_styles(
         center_pane: container(setup, center, colors.card, colors.text_body, fs.sm())?,
         details_pane: container(setup, details, colors.card, colors.text_body, fs.sm())?,
         details_scroll: container(setup, details_scroll, colors.card, colors.text_body, fs.sm())?,
-        details_footer: container(setup, details_footer, colors.card, colors.text_muted, FONT_STATUS)?,
         filter_bar: container(setup, filter, colors.card, colors.text_muted, FONT_STATUS)?,
         filter_text,
         filter_placeholder,
@@ -283,13 +279,19 @@ fn interactive_log_row(
     colors: ThemeColors,
     selected: bool,
 ) -> Result<StyleId, RegisterError> {
-    let base_bg = if selected {
+    let [r, g, b, _] = colors.card.to_rgba8_premul();
+    let selected_bg = if u16::from(r) + u16::from(g) + u16::from(b) < 384 {
+        Color::from_rgba8_unpremultiplied(0x2E, 0x43, 0x6E, 0xFF)
+    } else {
         colors.active_row
+    };
+    let base_bg = if selected {
+        selected_bg
     } else {
         Color::TRANSPARENT
     };
     let hover_bg = if selected {
-        colors.active_row
+        selected_bg
     } else {
         colors.hover_row
     };
