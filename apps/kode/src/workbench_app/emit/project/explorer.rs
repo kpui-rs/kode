@@ -34,13 +34,13 @@ use self::label::{ROW_PILL_INSET_X_PX, emit_indent_guides, emit_row_label, fitte
 #[cfg(test)]
 pub(crate) use self::row_helpers::dir_has_dirty_git_entry;
 use self::row_helpers::{
-    emit_current_file_backdrop, emit_row_git_indicator, emit_selected_row_backdrop,
-    file_label_style, is_active_editor_file, root_row_display_path,
+    emit_row_git_indicator, file_label_style, is_active_editor_file, root_row_display_path,
 };
 #[cfg(test)]
-use self::row_helpers::{
-    DARK_EXPLORER_SELECTED_BG, explorer_selected_row_bg, is_dimmed_filename,
-    root_row_display_path_parts,
+use self::row_helpers::{is_dimmed_filename, root_row_display_path_parts};
+#[cfg(test)]
+use crate::workbench_app::chrome::layout::docks::{
+    DARK_EXPLORER_SELECTED_BG, explorer_selected_row_bg,
 };
 
 /// Returns the uniform square pixel box for every Explorer folder and file icon.
@@ -221,7 +221,9 @@ fn emit_row(
     let is_current = !is_selected
         && is_active_editor_file(&context.view.active_path, &row.path, directory);
     let style = if is_selected {
-        context.styles.shell.dock.tree_row_selected
+        context.styles.shell.dock.explorer_row_selected
+    } else if is_current {
+        context.styles.shell.dock.explorer_row_current
     } else {
         context.styles.shell.dock.tree_row
     };
@@ -270,11 +272,6 @@ fn emit_row(
         bind_row_secondary_click(writer, secondary);
         writer.a11y(SemanticRole::TreeItem, a11y_name);
         writer.a11y_expand_state(expand_state);
-        if is_selected {
-            emit_selected_row_backdrop(writer, context, row_node.child(9), pill_w, pill_h);
-        } else if is_current {
-            emit_current_file_backdrop(writer, context, row_node.child(9), pill_w, pill_h);
-        }
         emit_indent_guides(writer, context, row_node, row.depth, row.selected);
         let selected_dark =
             is_selected && context.shell.theme == crate::workbench_app::theme::UiTheme::Dark;

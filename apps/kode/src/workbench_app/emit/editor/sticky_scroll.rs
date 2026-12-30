@@ -115,6 +115,30 @@ struct MarkdownHeaderCache {
 
 thread_local! {
     static MD_HEADER_CACHE: RefCell<Option<MarkdownHeaderCache>> = const { RefCell::new(None) };
+    static STICKY_SYNTAX_CACHE: RefCell<Vec<(String, String, Vec<crate::workbench_app::model::SyntaxSpanView>)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Tokenizes a sticky header line once and reuses its spans while `(path, text)` stays unchanged.
+fn with_cached_sticky_spans<R>(
+    path: &str,
+    text: &str,
+    f: impl FnOnce(&[crate::workbench_app::model::SyntaxSpanView]) -> R,
+) -> R {
+    const MAX_ENTRIES: usize = 16;
+    STICKY_SYNTAX_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if let Some((_, _, spans)) = cache.iter().find(|(p, t, _)| p == path && t == text) {
+            return f(spans);
+        }
+        let mut state = kode_editor::LexerState::INITIAL;
+        let spans = crate::workbench_app::syntax::syntax_line(path, text, &mut state).unwrap_or_default();
+        if cache.len() >= MAX_ENTRIES {
+            cache.remove(0);
+        }
+        cache.push((path.to_owned(), text.to_owned(), spans));
+        let last = cache.last().map_or(&[][..], |(_, _, s)| s.as_slice());
+        f(last)
+    })
 }
 
 /// Computes enclosing Markdown ATX headings outside fenced code blocks using an incremental cache.
@@ -261,32 +285,28 @@ pub(crate) fn emit_sticky_headers(
             row_node.child(3),
             context.editor_font_tier.code_layer,
             |writer| {
-                let mut lexer_state = kode_editor::LexerState::INITIAL;
-                let source_spans = crate::workbench_app::syntax::syntax_line(
-                    &context.view.active_path,
-                    &header.text,
-                    &mut lexer_state,
-                )
-                .unwrap_or_default();
-                let (visible_text, visible_spans, _, _) = helpers::clip_line_window_with_bounds(
-                    &header.text,
-                    &source_spans,
-                    context.view.editor_scroll_col,
-                    max_cols,
-                );
-                if visible_text.is_empty() {
-                    writer.text_static(row_node.child(4), syntax.body, "");
-                } else {
-                    helpers::emit_styled_text_with_selection(
-                        writer,
-                        row_node.child(4),
-                        visible_text,
-                        &visible_spans,
-                        &syntax,
-                        &[],
-                        &[],
-                    );
-                }
+                with_cached_sticky_spans(&context.view.active_path, &header.text, |source_spans| {
+                    if context.view.editor_scroll_col == 0 && header.text.len() <= max_cols {
+                        if header.text.is_empty() {
+                            writer.text_static(row_node.child(4), syntax.body, "");
+                        } else {
+                            helpers::emit_styled_text_with_selection(
+                                writer, row_node.child(4), &header.text, source_spans, &syntax, &[], &[],
+                            );
+                        }
+                    } else {
+                        let (visible_text, visible_spans, _, _) = helpers::clip_line_window_with_bounds(
+                            &header.text, source_spans, context.view.editor_scroll_col, max_cols,
+                        );
+                        if visible_text.is_empty() {
+                            writer.text_static(row_node.child(4), syntax.body, "");
+                        } else {
+                            helpers::emit_styled_text_with_selection(
+                                writer, row_node.child(4), visible_text, &visible_spans, &syntax, &[], &[],
+                            );
+                        }
+                    }
+                });
             },
         );
         writer.end();

@@ -3,6 +3,8 @@
 //! Side/bottom dock surfaces and content-row style registration.
 
 mod extra;
+#[cfg(test)]
+pub(crate) use self::extra::{DARK_EXPLORER_SELECTED_BG, explorer_selected_row_bg};
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
@@ -159,6 +161,7 @@ pub(crate) fn register_for_ui_font(
     // Flat transparent tool tabs (thin active underline) shared by the terminal session rail.
     let tool_tabs = register_tool_tabs_for_metrics(setup, colors, metrics)?;
     let (centered_body, banner_bar) = extra::register_extra_surfaces(setup, colors)?;
+    let explorer_quads = extra::register_explorer_quad_styles(setup, colors, metrics)?;
     Ok(DockStyles {
         left,
         right,
@@ -175,6 +178,11 @@ pub(crate) fn register_for_ui_font(
         tool_tab_active: tool_tabs.tab_active,
         tree_row,
         tree_row_selected,
+        explorer_row_selected: explorer_quads.row_selected,
+        explorer_row_current: explorer_quads.row_current,
+        explorer_dirty_dot_slot: explorer_quads.dirty_dot_slot,
+        explorer_dirty_dot: explorer_quads.dirty_dot,
+        explorer_dirty_dot_white: explorer_quads.dirty_dot_white,
         scrollbar_track,
         scrollbar_thumb,
     })
