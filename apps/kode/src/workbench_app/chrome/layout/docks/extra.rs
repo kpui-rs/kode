@@ -5,8 +5,8 @@
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, CursorIcon, Edges, PaintOverride, PaintStyle, Px, StyleEntry, StyleId,
-    TransitionSpec, ValueState, VariantSet,
+    AppSetup, ColorVal, CursorIcon, Edges, PaintOverride, PaintStyle, Px, Sizing, StyleEntry,
+    StyleId, TransitionSpec, ValueState, VariantSet,
 };
 use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
 use kpui::types::{Color, Corners, StateMask};
@@ -57,6 +57,8 @@ fn explorer_current_row_bg(dark: bool) -> Color {
 pub(super) struct ExplorerQuadStyles {
     pub(super) row_selected: StyleId,
     pub(super) row_current: StyleId,
+    pub(super) rename_input: StyleId,
+    pub(super) rename_selection: StyleId,
     pub(super) dirty_dot_slot: StyleId,
     pub(super) dirty_dot: StyleId,
     pub(super) dirty_dot_white: StyleId,
@@ -139,13 +141,82 @@ pub(super) fn register_explorer_quad_styles(
     )?;
     let (dirty_dot_slot, dirty_dot, dirty_dot_white) =
         register_explorer_dot_styles(setup, colors)?;
+    let (rename_input, rename_selection) =
+        register_explorer_rename_styles(setup, colors, dark, font_px)?;
     Ok(ExplorerQuadStyles {
         row_selected,
         row_current,
+        rename_input,
+        rename_selection,
         dirty_dot_slot,
         dirty_dot,
         dirty_dot_white,
     })
+}
+
+/// Registers zero-gap Explorer inline rename box and fit-content selection highlight styles.
+///
+/// Keeping `rename_selection` at `Sizing::FitContent` with zero padding/gap prevents the
+/// highlight box from expanding across remaining row width and separating stem from extension.
+fn register_explorer_rename_styles(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    colors: ThemeColors,
+    dark: bool,
+    font_px: Px,
+) -> Result<(StyleId, StyleId), RegisterError> {
+    let rad = tokens::radii();
+    let input_h = (TREE_ROW - 2.0).max(18.0);
+    let sel_h = (input_h - 4.0).max(14.0);
+    let rename_input = intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                row(
+                    grow_min_zero(),
+                    fixed(input_h),
+                    Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(4.0)),
+                    AlignItems::Center,
+                )
+                .with_gap(Px(0.0))
+                .with_overflow(OverflowAxes::all(Overflow::Clip)),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(colors.input_bg))
+                    .with_foreground(ColorVal::literal(colors.text_body))
+                    .with_border_color(ColorVal::literal(colors.accent))
+                    .with_border_widths(Edges::all(Px(1.0)))
+                    .with_corner_radii(Corners::all(rad.sm()))
+                    .with_font_size(font_px),
+            )
+            .with_cursor(CursorIcon::Text),
+    )?;
+    let rename_selection = intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(
+                row(
+                    Sizing::FitContent,
+                    fixed(sel_h),
+                    no_padding(),
+                    AlignItems::Center,
+                )
+                .with_gap(Px(0.0))
+                .with_flex_shrink(0.0),
+            )
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(colors.selection_bg))
+                    .with_foreground(ColorVal::literal(if dark {
+                        Color::WHITE
+                    } else {
+                        colors.text_body
+                    }))
+                    .with_corner_radii(Corners::all(Px(2.0)))
+                    .with_font_size(font_px),
+            ),
+    )?;
+    Ok((rename_input, rename_selection))
 }
 
 /// Registers the centered `12x20` slot and `6x6` SDF-rounded dirty-directory dot styles.

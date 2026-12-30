@@ -180,6 +180,7 @@ pub(crate) fn register_for_ui_font(
         tree_row_selected,
         explorer_row_selected: explorer_quads.row_selected,
         explorer_row_current: explorer_quads.row_current,
+        explorer_rename_input: explorer_quads.rename_input, explorer_rename_selection: explorer_quads.rename_selection,
         explorer_dirty_dot_slot: explorer_quads.dirty_dot_slot,
         explorer_dirty_dot: explorer_quads.dirty_dot,
         explorer_dirty_dot_white: explorer_quads.dirty_dot_white,

@@ -99,6 +99,10 @@ pub(crate) struct DockStyles {
     pub(crate) explorer_row_selected: StyleId,
     /// Rounded pill style for an unselected Explorer row matching the open editor tab.
     pub(crate) explorer_row_current: StyleId,
+    /// Zero-gap recessed inline rename box spanning the Explorer row label region.
+    pub(crate) explorer_rename_input: StyleId,
+    /// Fit-content selection highlight hugging active glyphs inside Explorer inline rename.
+    pub(crate) explorer_rename_selection: StyleId,
     /// Fixed centered slot housing the `6x6` dirty-directory dot.
     pub(crate) explorer_dirty_dot_slot: StyleId,
     /// Pure SDF-rounded `6x6` accent circle for dirty directories (zero canvas barrier).
