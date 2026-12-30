@@ -9,18 +9,20 @@ use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
 use crate::workbench_app::chrome::tokens::{BRANCH_PICKER_MAX_HEIGHT_PX, BRANCH_ROW_HEIGHT_PX};
-use crate::workbench_app::emit::common::{RenderContext, command_action, icon_source_button_a11y};
+use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
 
-/// Deterministic inner content width of the branch popover list, matching the IDEA popup grid.
-pub(crate) const BRANCH_LIST_WIDTH_PX: f32 = 352.0;
+/// Deterministic inner content width of the branch popover list, matching the `340..360px` card.
+pub(crate) const BRANCH_LIST_WIDTH_PX: f32 = 344.0;
+/// Row pitch matching the `26px` compact repo and branch rows in the reference popup.
+pub(crate) const BRANCH_POPUP_ROW_HEIGHT_PX: f32 = BRANCH_ROW_HEIGHT_PX + 2.0;
 const BRANCH_ANCHOR_TOP_PX: f32 = 42.0;
 const BRANCH_BOTTOM_MARGIN_PX: f32 = 12.0;
-const BRANCH_CHROME_PX: f32 = 196.0;
+const BRANCH_CHROME_PX: f32 = 236.0;
 const BRANCH_NEW_FORM_PX: f32 = 132.0;
-const BRANCH_ROW_GAP_PX: f32 = 2.0;
+const BRANCH_ROW_GAP_PX: f32 = 1.0;
 
 /// Returns the label of the primary pull action (`Pull --rebase` while `Alt` is held).
 #[cfg(test)]
@@ -131,7 +133,7 @@ pub(crate) fn branch_visible_rows(viewport_height: f32, new_branch_open: bool) -
         - BRANCH_CHROME_PX
         - form_reserve)
         .max(0.0);
-    let pitch = BRANCH_ROW_HEIGHT_PX + BRANCH_ROW_GAP_PX;
+    let pitch = BRANCH_POPUP_ROW_HEIGHT_PX + BRANCH_ROW_GAP_PX;
     let by_viewport = ((available + BRANCH_ROW_GAP_PX) / pitch).floor() as usize;
     let by_token =
         ((BRANCH_PICKER_MAX_HEIGHT_PX + BRANCH_ROW_GAP_PX) / pitch).floor() as usize;
@@ -145,7 +147,7 @@ pub(crate) fn branch_list_height(rows: usize) -> f32 {
         return 0.0;
     }
     let count = rows as f32;
-    count * BRANCH_ROW_HEIGHT_PX + (count - 1.0) * BRANCH_ROW_GAP_PX
+    count * BRANCH_POPUP_ROW_HEIGHT_PX + (count - 1.0) * BRANCH_ROW_GAP_PX
 }
 
 /// Emits the trailing `>` chevron toggle opening this branch's clean IDEA action submenu.
@@ -166,15 +168,33 @@ pub(super) fn emit_submenu_toggle(
     } else {
         KodeIcon::ChevronRight
     };
-    icon_source_button_a11y(
-        writer,
-        row.child(25),
-        context.styles.shell.git_diff.diff_icon_btn,
+    writer.begin_container(row.child(25), context.styles.shell.git_diff.diff_icon_btn);
+    if let Ok(over) = kpui::prelude::LayoutOverride::new_checked(
+        18.0,
+        18.0,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W | kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(over);
+    }
+    writer.on_click(context.routes.extra_w9.branch_toggle_menu.bind(ref_id));
+    writer.a11y(SemanticRole::Button, &label);
+    writer.icon_source(
+        row.child(25).child(1),
         chevron.source(),
         context.styles.text.muted,
-        context.routes.extra_w9.branch_toggle_menu.bind(ref_id),
-        (SemanticRole::Button, &label),
     );
+    if let Ok(over) = kpui::prelude::LayoutOverride::new_checked(
+        12.0,
+        12.0,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W | kpui::prelude::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(over);
+    }
+    writer.end();
 }
 
 /// Collects the ordered submenu actions for one branch so every git op stays reachable.

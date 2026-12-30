@@ -7,6 +7,7 @@ mod actions_view;
 mod flow_banner;
 mod list_view;
 mod multi_repo;
+mod widgets;
 
 use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
 
@@ -15,7 +16,7 @@ use crate::workbench_app::emit::common::RenderContext;
 #[cfg(test)]
 pub(crate) use self::actions_view::branch_action_matches;
 #[cfg(test)]
-pub(crate) use self::list_view::{
+pub(crate) use self::widgets::{
     BranchRowBudget, branch_name_max_chars, format_detached_head, truncate_branch_name,
 };
 #[cfg(test)]
