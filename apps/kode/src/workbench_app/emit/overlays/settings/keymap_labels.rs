@@ -53,6 +53,7 @@ const ACTION_LABEL_KEYS: &[(&str, &str)] = &[
     ("editor.expandFold", "km-act-expand-fold"),
     ("editor.foldAll", "cmd-edit-fold-all"),
     ("editor.unfoldAll", "cmd-edit-unfold-all"),
+    ("editor.toggleWordWrap", "cmd-view-word-wrap"),
     ("find.open", "cmd-editor-find"),
     ("find.replace", "cmd-editor-replace"),
     ("find.next", "km-act-find-next"),

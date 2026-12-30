@@ -78,6 +78,8 @@ fn all_twelve_kode_themes_meet_wcag_contrast_gates() {
         assert!(contrast_ratio(raw.text, raw.selected) >= 4.5, "{name} text/selected");
         assert!(contrast_ratio(raw.ident, raw.selected) >= 5.0, "{name} ident/selected");
         assert!(contrast_ratio(raw.dim, raw.card) >= 4.5, "{name} dim/card");
+        assert!(contrast_ratio(raw.error, raw.card) >= 4.5, "{name} error/card");
+        assert!(contrast_ratio(raw.git_del, raw.card) >= 4.5, "{name} git_del/card");
         if matches!(id, KodeThemeId::ObsidianDark | KodeThemeId::ObsidianLight) {
             assert!(text_ratio >= 10.0, "{name} Obsidian text/card < 10.0");
             assert!(muted_ratio >= 5.5, "{name} Obsidian muted/card < 5.5");

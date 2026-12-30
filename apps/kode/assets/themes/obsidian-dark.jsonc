@@ -20,7 +20,7 @@
     "dim": "#96969E",
     "accent": "#9684F2",
     "accent_fill": "#6B57D6",
-    "error": "#F75464",
+    "error": "#FA6E7B",
     "close_hover": "#E55055",
     "warning": "#E0BB65",
     "gutter": {
@@ -32,7 +32,7 @@
       "add_bright": "#8ACC91",
       "mod": "#56A8F5",
       "rename": "#70AEFF",
-      "del": "#F75464",
+      "del": "#FA6E7B",
       "conflict": "#E56D6D",
       "merged": "#C77DBB",
       "untracked": "#CF8E6D",

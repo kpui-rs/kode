@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 use kode_core::workbench::{EffectiveKeymap, KeySequence, TargetOsProfile, parse_keymap_jsonc};
 
 /// Embedded canonical default Windows preset JSONC asset.
-const IDEA_WINDOWS_KEYMAP_JSONC: &str = include_str!("../../assets/keymaps/idea-windows.jsonc");
+const DEFAULT_WINDOWS_KEYMAP_JSONC: &str = include_str!("../../assets/keymaps/idea-windows.jsonc");
 
 /// Logical workbench actions bound by the default Windows keymap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -224,7 +224,7 @@ fn chord_from_sequence(sequence: &KeySequence) -> Option<IdeaChord> {
 pub(crate) fn default_effective_keymap() -> &'static EffectiveKeymap {
     static KEYMAP: OnceLock<EffectiveKeymap> = OnceLock::new();
     KEYMAP.get_or_init(|| {
-        let entries = parse_keymap_jsonc(IDEA_WINDOWS_KEYMAP_JSONC).unwrap_or_default();
+        let entries = parse_keymap_jsonc(DEFAULT_WINDOWS_KEYMAP_JSONC).unwrap_or_default();
         EffectiveKeymap::from_layers(&entries, &[], &[], TargetOsProfile::Windows)
             .unwrap_or_else(|_| EffectiveKeymap::empty(TargetOsProfile::Windows))
     })
@@ -314,7 +314,7 @@ mod tests {
 
     /// Verifies the JSONC-loaded default Windows keymap has zero duplicate or prefix conflicts.
     #[test]
-    fn idea_windows_keymap_is_conflict_free_and_preserves_ctrl_w() {
+    fn default_windows_keymap_is_conflict_free_and_preserves_ctrl_w() {
         assert!(default_effective_keymap().conflicts().is_empty());
         assert!(conflicts().is_empty());
         assert_eq!(all_bindings().len(), 30);

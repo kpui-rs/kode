@@ -13,6 +13,8 @@
     { "key": "ctrl+g", "command": "quickopen.goto_line", "when": "", "label": "Ctrl+G" },
     { "key": "ctrl+f12", "command": "quickopen.symbols", "when": "editorFocus", "label": "Ctrl+F12" },
     { "key": "alt+home", "command": "nav.jump_to_bar", "when": "", "label": "Alt+Home" },
+    { "key": "ctrl+alt+left", "command": "nav.back", "when": "", "label": "Ctrl+Alt+Left" },
+    { "key": "ctrl+alt+right", "command": "nav.forward", "when": "", "label": "Ctrl+Alt+Right" },
 
     // --- Tool Windows ---
     { "key": "alt+1", "command": "view.toggle_left_dock", "when": "", "label": "Alt+1" },
@@ -34,6 +36,7 @@
     { "key": "ctrl+k", "command": "git.commit", "when": "", "label": "Ctrl+K" },
     { "key": "ctrl+shift+k", "command": "git.push", "when": "", "label": "Ctrl+Shift+K" },
     { "key": "ctrl+t", "command": "git.update", "when": "", "label": "Ctrl+T" },
+    { "key": "ctrl+alt+shift+a", "command": "git.toggle_blame", "when": "editorFocus", "label": "Ctrl+Alt+Shift+A" },
 
     // --- Editor ---
     { "key": "ctrl+d", "command": "editor.duplicate_line", "when": "editorFocus", "label": "Ctrl+D" },
@@ -50,6 +53,7 @@
     { "key": "ctrl+shift+f", "command": "search.workspace", "when": "", "label": "Ctrl+Shift+F" },
     { "key": "ctrl+shift+r", "command": "search.replace_in_files", "when": "", "label": "Ctrl+Shift+R" },
     { "key": "ctrl+alt+l", "command": "editor.reformat_code", "when": "editorFocus", "label": "Ctrl+Alt+L" },
+    { "key": "alt+z", "command": "view.word_wrap", "when": "editorFocus", "label": "Alt+Z" },
 
     // --- Appearance & Dev ---
     { "key": "ctrl+shift+`", "command": "view.switch_scheme", "when": "", "label": "Ctrl+Shift+`" },
