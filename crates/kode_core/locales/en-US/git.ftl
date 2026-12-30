@@ -522,3 +522,15 @@ git-branch-actions-for-a11y = Actions for { $branch }
 git-branch-rebase-onto = Rebase onto { $branch }
 git-branch-fav-add = Add to Favorites
 git-branch-fav-remove = Remove from Favorites
+
+# Wave 21 Diff
+git-diff-files-count = { $count ->
+    [one] { $count } file
+   *[other] { $count } files
+}
+git-diff-differences-count = { $count ->
+    [one] { $count } difference
+   *[other] { $count } differences
+}
+git-diff-current-label = Current:
+git-diff-options-a11y = Diff options

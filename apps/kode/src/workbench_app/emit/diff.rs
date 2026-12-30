@@ -1,8 +1,9 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Pure 1:1 IDEA Diff viewer with a single-row 34px non-overlapping toolbar and NO left file list.
+//! Pure 1:1 Side-by-Side Diff viewer with a compact `28px` toolbar and aligned `24px` sub-header.
 
+mod center_gutter;
 pub(crate) mod combined;
 pub(crate) mod gutter_widgets;
 pub(crate) mod header;
@@ -13,21 +14,16 @@ pub(crate) mod merge_3pane;
 mod panes;
 pub(crate) mod ribbons;
 mod rows;
+mod toolbar;
 pub(crate) mod unified;
 mod viewport;
 #[cfg(test)]
 mod wp_e3_tests;
 
-use kode_core::i18n::ArgValue;
-use kode_git::DiffViewLayout;
 use kpui::prelude::{NodeKey, SlotWriter};
 
-use crate::icons::KodeIcon;
-use crate::workbench_app::i18n::tr_args;
-use self::viewport::{ToolbarBudgetInput, toolbar_path_max_chars, truncate_path_tail};
-use super::common::{RenderContext, g3_action, icon_button, icon_source_button, key};
+use super::common::{RenderContext, g3_action, key};
 use crate::workbench_app::controller::DiffViewData;
-use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::G3Command;
 
 /// Unused WP-G3 raw command ID reserved for toggling Diff soft word wrap (`140..=179`).
@@ -35,12 +31,12 @@ pub(crate) const DIFF_CMD_TOGGLE_WORD_WRAP: u64 = 170;
 /// Unused WP-G3 raw command ID reserved for `F4` Jump-to-Source from the Diff viewer (`140..=179`).
 pub(crate) const DIFF_CMD_JUMP_TO_SOURCE: u64 = 179;
 
-/// Emits the pure 1:1 IDEA Diff viewer (single 34px toolbar + synchronized diff surface).
+/// Emits the 1:1 Side-by-Side Diff viewer (`28px` toolbar + `24px` sub-header + diff surface).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &DiffViewData) {
     let styles = &context.styles.shell.git_diff;
     let root = key("kode/diff/root");
     writer.container(root, styles.diff_scroll, |writer| {
-        emit_toolbar(writer, context, diff);
+        toolbar::emit_toolbar(writer, context, diff);
         writer.begin_container(root.child(2), styles.diff_divider_h);
         writer.end();
         emit_surface_body(writer, context, diff, root);
@@ -116,327 +112,4 @@ fn emit_surface_body(
     } else {
         rows::emit_rows(writer, context, diff, root.child(4));
     }
-}
-
-/// Emits the single-row 34px toolbar with a flexible `grow_min_zero()` path region preventing overlap.
-fn emit_toolbar(writer: &mut SlotWriter, context: &RenderContext<'_>, diff: &DiffViewData) {
-    let styles = &context.styles.shell.git_diff;
-    let bar = key("kode/diff/toolbar");
-    writer.container(bar, styles.diff_toolbar, |writer| {
-        emit_nav_group(writer, context, diff, bar.child(1));
-        emit_toolbar_divider(writer, context, bar.child(2));
-        emit_badges_group(writer, context, diff, bar.child(3));
-        emit_path_slot(writer, context, diff, bar.child(4));
-        emit_stats_group(writer, context, diff, bar.child(5));
-        if !diff.is_commit_diff || diff.allows_stage || diff.allows_revert {
-            emit_toolbar_divider(writer, context, bar.child(6));
-            emit_actions_group(writer, context, diff, bar.child(7));
-        }
-        emit_toolbar_divider(writer, context, bar.child(8));
-        emit_layout_group(writer, context, diff, bar.child(9));
-    });
-}
-
-fn emit_toolbar_divider(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    writer.begin_container(node, context.styles.shell.git_diff.diff_divider_v);
-    writer.end();
-}
-
-fn emit_nav_group(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    diff: &DiffViewData,
-    node: NodeKey,
-) {
-    let styles = &context.styles.shell.git_diff;
-    writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
-        icon_button(
-            writer,
-            node.child(1),
-            styles.diff_icon_btn,
-            KodeIcon::ArrowUp,
-            context.styles.text.inherit_sm,
-            g3_action(context, G3Command::DiffPrevHunk),
-        );
-        icon_button(
-            writer,
-            node.child(2),
-            styles.diff_icon_btn,
-            KodeIcon::ArrowDown,
-            context.styles.text.inherit_sm,
-            g3_action(context, G3Command::DiffNextHunk),
-        );
-        icon_button(
-            writer,
-            node.child(3),
-            styles.diff_icon_btn,
-            KodeIcon::ArrowLeft,
-            context.styles.text.inherit_sm,
-            g3_action(context, G3Command::DiffPrevFile),
-        );
-        icon_button(
-            writer,
-            node.child(4),
-            styles.diff_icon_btn,
-            KodeIcon::ArrowRight,
-            context.styles.text.inherit_sm,
-            g3_action(context, G3Command::DiffNextFile),
-        );
-        let nav_counter = if diff.hunk_count == 0 {
-            format!("{}/{}", diff.file_index + 1, diff.file_count)
-        } else {
-            format!("{}/{}", diff.active_hunk + 1, diff.hunk_count)
-        };
-        writer.text_styled(node.child(5), context.styles.text.dim, &nav_counter);
-    });
-}
-
-fn emit_badges_group(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    diff: &DiffViewData,
-    node: NodeKey,
-) {
-    let styles = &context.styles.shell.git_diff;
-    writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
-        writer.container(node.child(1), styles.diff_badge, |writer| {
-            writer.text_styled(
-                node.child(1).child(1),
-                context.styles.text.muted,
-                &diff.left_badge,
-            );
-        });
-        writer.text_static(node.child(2), context.styles.text.dim, "↔");
-        writer.container(node.child(3), styles.diff_badge, |writer| {
-            writer.text_styled(
-                node.child(3).child(1),
-                context.styles.text.muted,
-                &diff.right_badge,
-            );
-        });
-    });
-}
-
-/// Emits the flexible `grow_min_zero()` path cell using Unicode-safe left truncation.
-fn emit_path_slot(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    diff: &DiffViewData,
-    node: NodeKey,
-) {
-    let max_chars = toolbar_path_max_chars(ToolbarBudgetInput {
-        viewport_width: context.viewport.width.0,
-        left_visible: context.left_visible,
-        right_visible: context.right_visible,
-        is_commit_diff: diff.is_commit_diff,
-        allows_stage: diff.allows_stage,
-        allows_revert: diff.allows_revert,
-    });
-    let short_path = truncate_path_tail(&diff.path, max_chars);
-    writer.container(node, context.styles.shell.git_diff.diff_path_slot, |writer| {
-        writer.text_styled(node.child(1), context.styles.text.body, &short_path);
-    });
-}
-
-fn emit_stats_group(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    diff: &DiffViewData,
-    node: NodeKey,
-) {
-    let styles = &context.styles.shell.git_diff;
-    writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
-        // Horizontal breathing room (8px = 2px path_slot right pad + 6px toolbar gap) keeps stats separated.
-        let added = format!("+{}", diff.added_lines);
-        let removed = format!("-{}", diff.removed_lines);
-        writer.text_styled(node.child(1), context.styles.text.git_a, &added);
-        writer.text_styled(node.child(2), context.styles.text.git_d, &removed);
-        if !diff.allows_stage && !diff.allows_revert {
-            writer.text_static(node.child(4), context.styles.text.dim, " ");
-            writer.container(node.child(3), styles.diff_badge, |writer| {
-                writer.text_styled(node.child(3).child(1), context.styles.text.dim, &tr("git-diff-readonly"));
-            });
-        }
-    });
-}
-
-/// Emits compare-mode toggles (outside `CommitVsParent`) and Stage/Revert hunk buttons when allowed.
-fn emit_actions_group(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    diff: &DiffViewData,
-    node: NodeKey,
-) {
-    writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
-        if !diff.is_commit_diff {
-            let idx_lbl = tr("git-diff-side-index");
-            let wt_lbl = tr("git-diff-side-worktree");
-            let wt_active = diff.left_badge == idx_lbl && diff.right_badge == wt_lbl;
-            let idx_active = diff.left_badge == "HEAD" && diff.right_badge == idx_lbl;
-            toolbar_chip(
-                writer,
-                context,
-                key("kode/diff/mode_worktree"),
-                &tr("git-diff-mode-worktree"),
-                wt_active,
-                g3_action(context, G3Command::DiffModeIndexVsWorktree),
-            );
-            toolbar_chip(
-                writer,
-                context,
-                key("kode/diff/mode_index"),
-                &tr("git-diff-mode-index"),
-                idx_active,
-                g3_action(context, G3Command::DiffModeHeadVsIndex),
-            );
-        }
-        if diff.allows_stage {
-            toolbar_chip(
-                writer,
-                context,
-                key("kode/diff/stage_hunk"),
-                &tr("git-diff-stage-hunk"),
-                false,
-                g3_action(context, G3Command::DiffStageActiveHunk),
-            );
-        }
-        if diff.allows_revert {
-            toolbar_chip(
-                writer,
-                context,
-                key("kode/diff/revert_hunk"),
-                &tr("git-diff-revert-hunk"),
-                false,
-                g3_action(context, G3Command::DiffRevertActiveHunk),
-            );
-        }
-        if diff.selected_line_count > 0 {
-            use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
-            if diff.can_stage_lines {
-                let lbl = tr_args("git-diff-stage-lines", &[("count", ArgValue::Int(diff.selected_line_count as i64))]);
-                toolbar_chip(writer, context, key("kode/diff/stage_lines"), &lbl, true, context.routes.commit_e2.bind(CommitE2Msg::DiffStageSelectedLines.encode()));
-            }
-            if diff.can_unstage_lines {
-                let lbl = tr_args("git-diff-unstage-lines", &[("count", ArgValue::Int(diff.selected_line_count as i64))]);
-                toolbar_chip(writer, context, key("kode/diff/unstage_lines"), &lbl, false, context.routes.commit_e2.bind(CommitE2Msg::DiffUnstageSelectedLines.encode()));
-            }
-            if diff.can_revert_lines {
-                let lbl = tr_args("git-diff-revert-lines", &[("count", ArgValue::Int(diff.selected_line_count as i64))]);
-                toolbar_chip(writer, context, key("kode/diff/revert_lines"), &lbl, false, context.routes.commit_e2.bind(CommitE2Msg::DiffRevertSelectedLines.encode()));
-            }
-        }
-    });
-}
-
-fn toolbar_chip(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    label: &str,
-    active: bool,
-    action: kpui::prelude::BoundAction,
-) {
-    let styles = &context.styles.shell.git_diff;
-    let style = if active {
-        styles.log_chip_active
-    } else {
-        styles.log_chip
-    };
-    writer.begin_container(node, style);
-    writer.on_click(action);
-    writer.text_styled(node.child(1), context.styles.text.inherit_sm, label);
-    writer.end();
-}
-
-/// Emits layout toggles (`SideBySide | TopBottom | Unified`), whitespace, wrap, jump (`F4`), and close.
-fn emit_layout_group(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    diff: &DiffViewData,
-    node: NodeKey,
-) {
-    let styles = &context.styles.shell.git_diff;
-    let word_wrap = diff.word_wrap;
-    writer.container(node, context.styles.shell.frame.topbar_group, |writer| {
-        layout_icon(
-            writer,
-            context,
-            node.child(1),
-            KodeIcon::DiffSideBySide.source(),
-            diff.layout == DiffViewLayout::SideBySide,
-            G3Command::DiffLayoutSideBySide,
-        );
-        layout_icon(
-            writer,
-            context,
-            node.child(2),
-            KodeIcon::DiffTopBottom.source(),
-            diff.layout == DiffViewLayout::TopBottom,
-            G3Command::DiffLayoutTopBottom,
-        );
-        layout_icon(
-            writer,
-            context,
-            node.child(3),
-            KodeIcon::DiffUnified.source(),
-            diff.layout == DiffViewLayout::Unified,
-            G3Command::DiffLayoutUnified,
-        );
-        layout_icon(
-            writer,
-            context,
-            node.child(4),
-            KodeIcon::IgnoreWhitespace.source(),
-            diff.ignore_whitespace,
-            G3Command::DiffToggleIgnoreWhitespace,
-        );
-        gutter_widgets::emit_word_wrap_button(
-            writer,
-            context,
-            node.child(5),
-            word_wrap,
-            context.routes.command.bind(DIFF_CMD_TOGGLE_WORD_WRAP),
-            &tr("git-diff-word-wrap"),
-        );
-        icon_button(
-            writer,
-            node.child(6),
-            styles.diff_icon_btn,
-            KodeIcon::Code,
-            context.styles.text.inherit_sm,
-            context.routes.command.bind(DIFF_CMD_JUMP_TO_SOURCE),
-        );
-        icon_button(
-            writer,
-            node.child(7),
-            styles.diff_icon_btn,
-            KodeIcon::Close,
-            context.styles.text.inherit_sm,
-            g3_action(context, G3Command::DiffClose),
-        );
-    });
-}
-
-fn layout_icon(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    icon: kpui::render::IconSource,
-    active: bool,
-    command: G3Command,
-) {
-    let styles = &context.styles.shell.git_diff;
-    let container_style = if active {
-        styles.diff_icon_btn_active
-    } else {
-        styles.diff_icon_btn
-    };
-    icon_source_button(
-        writer,
-        node,
-        container_style,
-        icon,
-        context.styles.text.inherit_sm,
-        g3_action(context, command),
-    );
 }

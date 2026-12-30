@@ -501,3 +501,9 @@ git-branch-actions-for-a11y = { $branch } 的操作
 git-branch-rebase-onto = 变基到 { $branch }
 git-branch-fav-add = 添加到收藏
 git-branch-fav-remove = 取消收藏
+
+# Wave 21 Diff
+git-diff-files-count = { $count } 个文件
+git-diff-differences-count = { $count } 个差异
+git-diff-current-label = 当前版本:
+git-diff-options-a11y = 差异选项

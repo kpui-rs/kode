@@ -65,11 +65,6 @@ pub(super) fn emit_rows(
             writer.text_styled(parent.child(1), context.styles.text.dim, &msg);
             return;
         }
-        if diff.layout == DiffViewLayout::SideBySide {
-            emit_side_by_side_header(writer, context, diff, parent.child(18));
-            writer.begin_container(parent.child(17), styles.diff_divider_h);
-            writer.end();
-        }
         emit_body_with_scrollbar(writer, context, diff, stream, parent);
     });
 }
@@ -119,34 +114,6 @@ fn emit_body_with_scrollbar(
     });
 }
 
-/// Emits a pinned 50/50 revision header bar aligned to the `24px` center Bezier gutter.
-fn emit_side_by_side_header(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    diff: &DiffViewData,
-    node: NodeKey,
-) {
-    let styles = &context.styles.shell.git_diff;
-    writer.container(node, styles.diff_header_row, |writer| {
-        writer.container(node.child(1), styles.diff_half_header, |writer| {
-            writer.text_styled(
-                node.child(1).child(1),
-                context.styles.text.muted,
-                &diff.left_header,
-            );
-        });
-        writer.begin_container(node.child(2), styles.diff_center_gutter);
-        writer.end();
-        writer.container(node.child(3), styles.diff_half_header, |writer| {
-            writer.text_styled(
-                node.child(3).child(1),
-                context.styles.text.muted,
-                &diff.right_header,
-            );
-        });
-    });
-}
-
 fn emit_side_by_side(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -167,7 +134,6 @@ fn emit_side_by_side(
         let base_id = row.id().raw();
         let band = row_hunk_band(&diff.rows, row_idx);
         let is_active_hunk_row = active_row == Some(row_idx);
-        let is_active_hunk_second_row = active_row.is_some_and(|first| row_idx == first + 1);
         emitted += match row {
             DiffViewRow::UnchangedFold {
                 fold_id,
@@ -195,7 +161,7 @@ fn emit_side_by_side(
                 diff,
                 parent,
                 base_id,
-                (band, is_active_hunk_row, is_active_hunk_second_row),
+                (band, is_active_hunk_row),
                 content,
                 *whitespace_ignored,
                 stream,
@@ -231,14 +197,14 @@ fn emit_sbs_content_row(
     diff: &DiffViewData,
     parent: NodeKey,
     base_id: u64,
-    gutter: (Option<(kode_git::ConnectorKind, usize, usize)>, bool, bool),
+    gutter: (Option<(kode_git::ConnectorKind, usize, usize)>, bool),
     content: &DiffRow,
     whitespace_ignored: bool,
     stream: StreamViewport,
     seg_skip: usize,
     remaining: usize,
 ) -> usize {
-    let (band, is_active_hunk_row, is_active_hunk_second_row) = gutter;
+    let (band, is_active_hunk_row) = gutter;
     let styles = &context.styles.shell.git_diff;
     let (left, right, left_bg, right_bg) = split_row_panes(styles, content, whitespace_ignored);
     let (left_hl, right_hl) = row_intraline_highlights(styles, content, whitespace_ignored);
@@ -246,25 +212,8 @@ fn emit_sbs_content_row(
     let (left_sel, right_sel) = sbs_select_lines(diff, content);
     let l_on = left_sel.is_some_and(|l| diff.selected_lines.contains(&l));
     let r_on = right_sel.is_some_and(|l| diff.selected_lines.contains(&l));
-    // Stack >> (revert) and << (stage) vertically across multi-row hunks so neither button
-    // crowds the other inside the narrow 24px Bezier connector gutter.
-    let stack_arrows =
-        diff.allows_revert && diff.allows_stage && band.is_some_and(|(_, _, len)| len >= 2);
-    let actions = if stack_arrows {
-        if is_active_hunk_row {
-            HunkGutterActions {
-                revert_right: Some(g3_action(context, G3Command::DiffRevertActiveHunk)),
-                stage_left: None,
-            }
-        } else if is_active_hunk_second_row && band.is_some_and(|(_, idx, _)| idx == 1) {
-            HunkGutterActions {
-                revert_right: None,
-                stage_left: Some(g3_action(context, G3Command::DiffStageActiveHunk)),
-            }
-        } else {
-            HunkGutterActions::default()
-        }
-    } else if is_active_hunk_row {
+    // Inside the 108px center gutter, `>>` (revert at x=39.5) and `[ ]` (stage at x=90) sit well apart.
+    let actions = if is_active_hunk_row {
         HunkGutterActions {
             revert_right: diff.allows_revert.then(|| g3_action(context, G3Command::DiffRevertActiveHunk)),
             stage_left: diff.allows_stage.then(|| g3_action(context, G3Command::DiffStageActiveHunk)),

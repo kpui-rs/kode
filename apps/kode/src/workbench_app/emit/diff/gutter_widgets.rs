@@ -23,7 +23,7 @@ pub(super) const HUNK_ARROW_BTN_W_PX: f32 = 11.0;
 pub(super) const HUNK_ARROW_BTN_H_PX: f32 = 18.0;
 
 /// Returns fixed-size layout override bytes for a vector widget slot.
-fn fixed_box(width: f32, height: f32) -> Option<LayoutOverride> {
+pub(super) fn fixed_box(width: f32, height: f32) -> Option<LayoutOverride> {
     LayoutOverride::new_checked(
         width,
         height,
@@ -32,6 +32,16 @@ fn fixed_box(width: f32, height: f32) -> Option<LayoutOverride> {
         LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
     )
     .ok()
+}
+
+/// Returns a height-only fixed layout override preserving parent-driven flex width.
+pub(super) fn fixed_height(height: f32) -> Option<LayoutOverride> {
+    LayoutOverride::new_checked(0.0, height, 0.0, 0.0, LayoutOverrideFlags::FIXED_H).ok()
+}
+
+/// Returns a width-only fixed layout override preserving parent-driven flex height.
+pub(super) fn fixed_width(width: f32) -> Option<LayoutOverride> {
+    LayoutOverride::new_checked(width, 0.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_W).ok()
 }
 
 /// Builds vector draw commands for a crisp `12x12` staging checkbox centered in `18x22`.
@@ -317,4 +327,90 @@ pub(super) fn strip_fold_unicode_prefix(label: &str) -> &str {
         .strip_prefix("↕ ")
         .or_else(|| label.strip_prefix('↕'))
         .unwrap_or(label)
+}
+
+/// Builds a crisp `12x12` monochrome padlock vector glyph for read-only Diff revision headers.
+#[must_use]
+pub(super) fn build_lock_commands(color: Color) -> Vec<VectorCommand> {
+    let sw = Px(1.15);
+    let t = 1.15_f32;
+    let (bx, by, bw, bh) = (2.2_f32, 5.6_f32, 7.6_f32, 5.0_f32);
+    vec![
+        VectorCommand::StrokePolyline {
+            points: vec![
+                Point::new(Px(3.6), Px(5.6)),
+                Point::new(Px(3.6), Px(3.6)),
+                Point::new(Px(4.4), Px(2.3)),
+                Point::new(Px(6.0), Px(1.9)),
+                Point::new(Px(7.6), Px(2.3)),
+                Point::new(Px(8.4), Px(3.6)),
+                Point::new(Px(8.4), Px(5.6)),
+            ],
+            stroke_width: sw,
+            color,
+        },
+        VectorCommand::FillRect { rect: Rect::from_xywh(bx, by, bw, t), color },
+        VectorCommand::FillRect { rect: Rect::from_xywh(bx, by + bh - t, bw, t), color },
+        VectorCommand::FillRect { rect: Rect::from_xywh(bx, by + t, t, bh - t * 2.0), color },
+        VectorCommand::FillRect { rect: Rect::from_xywh(bx + bw - t, by + t, t, bh - t * 2.0), color },
+        VectorCommand::FillRect {
+            rect: Rect::from_xywh(5.4, 7.3, 1.2, 1.8),
+            color,
+        },
+    ]
+}
+
+/// Emits a crisp `12x12` padlock icon marking the read-only left revision header.
+pub(super) fn emit_lock_icon(
+    writer: &mut SlotWriter,
+    node: NodeKey,
+    style: StyleId,
+    color: Color,
+) {
+    writer.canvas(node, style, build_lock_commands(color));
+    if let Some(ov) = fixed_box(12.0, 12.0) {
+        writer.set_layout_override(ov);
+    }
+}
+
+/// Emits a positioned `12x12` staging checkbox inside a fixed `(x, y, 18, row_h)` gutter slot.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Explicit box coordinates and state avoid per-row wrapper allocations"
+)]
+pub(super) fn emit_positioned_checkbox(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    pos_xy: (f32, f32),
+    checked: bool,
+    action: Option<BoundAction>,
+    a11y_label: &str,
+) {
+    let slot_style = context.styles.shell.git_diff.diff_gutter;
+    let colors = context.shell.theme.colors();
+    writer.begin_container(node, slot_style);
+    kpui::kit::LocalOffset::apply_box(
+        writer,
+        pos_xy.0,
+        pos_xy.1,
+        DIFF_CHECKBOX_SLOT_WIDTH_PX,
+        DIFF_ROW_H_PX,
+    );
+    if let Some(bound) = action {
+        writer.on_click(bound);
+        writer.a11y(SemanticRole::CheckBox, a11y_label);
+    }
+    let border_alpha = if action.is_some() { 0.78 } else { 0.42 };
+    let cmds = build_checkbox_commands(
+        checked,
+        colors.accent,
+        kpui::kit::with_alpha(colors.text_muted, border_alpha),
+        Color::WHITE,
+    );
+    writer.canvas(node.child(1), slot_style, cmds);
+    if let Some(ov) = fixed_box(DIFF_CHECKBOX_SLOT_WIDTH_PX, DIFF_ROW_H_PX) {
+        writer.set_layout_override(ov);
+    }
+    writer.end();
 }

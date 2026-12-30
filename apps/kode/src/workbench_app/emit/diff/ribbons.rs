@@ -16,10 +16,12 @@ use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::{tr, tr_args};
 
 /// Real IDEA center Bezier connector column width matching `sbs_center_gutter_layout()`.
+#[cfg_attr(not(test), allow(dead_code, reason = "Retained for WP-E3 Bezier ribbon geometry tests"))]
 pub(crate) const CONNECTOR_WIDTH_PX: f32 = 24.0;
 /// Maximum ruler tick slots emitted per overview lane after merging and bucketing.
 pub(crate) const MAX_RULER_TICKS_PER_LANE: usize = 64;
 /// Number of horizontal curve subdivisions per Bezier ribbon slice.
+#[cfg_attr(not(test), allow(dead_code, reason = "Retained for WP-E3 Bezier ribbon geometry tests"))]
 const RIBBON_SEGMENTS: usize = 12;
 
 #[cfg_attr(not(test), allow(unused_imports, reason = "Blueprint geometry tokens retained for tests and diff layout"))]
@@ -41,6 +43,7 @@ const _: () = assert!(RULER_ADD_MOD_X + RULER_ADD_MOD_W <= 10.0);
 const _: () = assert!(RULER_ADD_MOD_X + RULER_ADD_MOD_W <= RULER_TRACK_WIDTH_PX);
 
 /// Closed cubic Bezier ribbon polygon linking a left vertical span to a right vertical span.
+#[cfg_attr(not(test), allow(dead_code, reason = "Retained for WP-E3 Bezier ribbon geometry tests"))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BezierRibbon {
     pub(crate) x0: f32,
@@ -52,6 +55,7 @@ pub(crate) struct BezierRibbon {
     pub(crate) ctrl_mid_x: f32,
 }
 
+#[cfg_attr(not(test), allow(dead_code, reason = "Retained for WP-E3 Bezier ribbon geometry tests"))]
 impl BezierRibbon {
     /// Builds a smooth horizontal S-curve ribbon with midpoint cubic control handles.
     #[must_use]
@@ -312,6 +316,7 @@ pub(crate) fn emit_fold_bar_v5(
 }
 
 /// Builds a smooth IDEA-style cubic Bezier connector ribbon for one row inside a multi-row hunk.
+#[cfg_attr(not(test), allow(dead_code, reason = "Retained for WP-E3 Bezier ribbon geometry tests"))]
 #[must_use]
 pub(crate) fn hunk_bezier_ribbon(kind: ConnectorKind, hunk_len: usize, row_height_px: f32) -> BezierRibbon {
     let total_h = hunk_len.max(1) as f32 * row_height_px;
@@ -331,6 +336,7 @@ pub(crate) fn hunk_bezier_ribbon(kind: ConnectorKind, hunk_len: usize, row_heigh
 }
 
 /// Builds fill and edge-stroke commands slicing a multi-row Bezier hunk ribbon onto one `22px` row.
+#[cfg_attr(not(test), allow(dead_code, reason = "Retained for WP-E3 Bezier ribbon geometry tests"))]
 #[must_use]
 pub(crate) fn build_hunk_ribbon_commands(
     kind: ConnectorKind,
@@ -391,6 +397,7 @@ pub(crate) fn build_ribbon_polygon(ribbon: BezierRibbon, color: Color, segments:
 }
 
 /// Builds the fixed `24px` layout override matching `sbs_center_gutter_layout()`.
+#[cfg_attr(not(test), allow(dead_code, reason = "Retained for WP-E3 Bezier ribbon geometry tests"))]
 pub(crate) fn connector_ribbon_override(row_height_px: f32) -> Option<kpui::types::LayoutOverride> {
     let flags = kpui::types::LayoutOverrideFlags::FIXED_W | kpui::types::LayoutOverrideFlags::FIXED_H;
     kpui::types::LayoutOverride::new_checked(CONNECTOR_WIDTH_PX, row_height_px, 0.0, 0.0, flags).ok()
@@ -398,6 +405,7 @@ pub(crate) fn connector_ribbon_override(row_height_px: f32) -> Option<kpui::type
 
 /// Emits the `24px` center gutter with either a subtle hairline (unchanged row) or curved
 /// multi-row Bezier connector ribbon plus interactive `>>` / `<<` arrows on the hunk's top row.
+#[allow(dead_code, reason = "Superseded by dual-line-number center_gutter; retained for compatibility")]
 #[allow(clippy::too_many_arguments, reason = "Passes ribbon geometry and optional hunk actions without allocating per row")]
 pub(crate) fn emit_sbs_center_gutter(
     writer: &mut SlotWriter,
@@ -439,6 +447,7 @@ pub(crate) fn emit_sbs_center_gutter(
     writer.end();
 }
 
+#[allow(dead_code, reason = "Retained alongside emit_sbs_center_gutter")]
 fn emit_hunk_gutter_arrows(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -461,6 +470,7 @@ fn emit_hunk_gutter_arrows(
     }
 }
 
+#[cfg_attr(not(test), allow(dead_code, reason = "Retained for WP-E3 Bezier ribbon geometry tests"))]
 fn eval_cubic_bezier(p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32), t: f32) -> (f32, f32) {
     let u = 1.0 - t;
     let b0 = u * u * u;
