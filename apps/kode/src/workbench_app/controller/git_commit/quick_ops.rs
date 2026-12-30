@@ -170,6 +170,7 @@ impl KodeWorkbench {
         &mut self,
         relative_path: &str,
     ) -> Result<DiscardBackupRecord, String> {
+        self.ensure_head_fresh()?;
         let normalized = validate_relative_path(relative_path)?;
         let entry = self
             .git

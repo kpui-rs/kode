@@ -238,17 +238,27 @@ fn subtab(
     );
 }
 
-/// Emits the Git dock `Log` / `Console` subtabs and the contextual `+` reopen/clear control.
+/// Emits the Git dock `Log` / `Console` / `Reflog` subtabs and the contextual `+` control.
 fn emit_git_header_tabs(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     parent: kpui::prelude::NodeKey,
 ) {
+    use crate::workbench_app::controller::git_commit::branch_ops::w23_safety::{
+        ACTION_W23_CONSOLE_TAB, ACTION_W23_LOG_TAB, ACTION_W23_REFLOG_TAB, encode_w23_action,
+    };
     let console_hidden = context.view.git_log.console_tab_hidden;
-    subtab(writer, context, parent.child(3), &tr("terminal-bottom-log"), !context.shell.git_console, Command::GitLog);
+    let reflog_active = context.shell.branch_flow.w23.reflog_active;
+    let w23_route = context.routes.extra_w9.branch_toggle_menu;
+    let log_active = !context.shell.git_console && !reflog_active;
+    let log_lbl = tr("terminal-bottom-log");
+    let log_action = if reflog_active { w23_route.bind(encode_w23_action(ACTION_W23_LOG_TAB, 0)) } else { command_action(context, Command::GitLog) };
+    text_button(writer, parent.child(3), if log_active { context.styles.shell.git_diff.log_header_tab_active } else { context.styles.shell.git_diff.log_header_tab }, &log_lbl, if log_active { context.styles.text.body } else { context.styles.text.muted }, log_action);
     if !console_hidden || context.shell.git_console {
-        emit_git_console_tab(writer, context, parent.child(4), context.shell.git_console);
+        emit_git_console_tab(writer, context, parent.child(4), context.shell.git_console && !reflog_active, reflog_active.then(|| w23_route.bind(encode_w23_action(ACTION_W23_CONSOLE_TAB, 0))));
     }
+    let reflog_lbl = tr("git-w23-reflog-tab");
+    text_button(writer, parent.child(15), if reflog_active { context.styles.shell.git_diff.log_header_tab_active } else { context.styles.shell.git_diff.log_header_tab }, &reflog_lbl, if reflog_active { context.styles.text.body } else { context.styles.text.muted }, w23_route.bind(encode_w23_action(ACTION_W23_REFLOG_TAB, 0)));
     let plus_action = if console_hidden {
         context.routes.git_log_select_branch.bind(crate::workbench_app::controller::GitLogController::ref_show_console_tab_payload())
     } else {
@@ -264,6 +274,7 @@ fn emit_git_console_tab(
     context: &RenderContext<'_>,
     node: kpui::prelude::NodeKey,
     active: bool,
+    override_action: Option<kpui::prelude::BoundAction>,
 ) {
     let style = if active {
         context.styles.shell.git_diff.log_header_tab_active
@@ -276,7 +287,7 @@ fn emit_git_console_tab(
         context.styles.text.muted
     };
     writer.begin_container(node, style);
-    writer.on_click(command_action(context, Command::GitConsole));
+    writer.on_click(override_action.unwrap_or_else(|| command_action(context, Command::GitConsole)));
     writer.a11y(SemanticRole::Tab, &tr("terminal-bottom-console"));
     writer.text_styled(node.child(1), fg, &tr("terminal-bottom-console"));
     let close = node.child(2);
@@ -324,7 +335,9 @@ fn emit_body(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: PanelI
     let node = key("kode/bottom/body");
     writer.container(node, context.styles.shell.dock.body, |writer| match panel {
         PanelId::Git => {
-            if context.shell.git_console {
+            if context.shell.branch_flow.w23.reflog_active {
+                git_log::emit_reflog(writer, context);
+            } else if context.shell.git_console {
                 git_log::emit_console(writer, context);
             } else {
                 git_log::emit_log(writer, context);

@@ -35,6 +35,7 @@ pub(crate) fn apply_commit_completion(state: &mut WorkbenchState, outcome: Commi
     match outcome.result {
         Ok(CommitJobResult::Committed { oid, pushed }) => {
             let short = oid.get(..7).unwrap_or(oid.as_str()).to_owned();
+            clear_active_repo_draft(state);
             state.shell.commit_composer.clear_after_commit(&message);
             state.shell.commit_message.clear();
             state.shell.commit_amend = false;
@@ -52,6 +53,7 @@ pub(crate) fn apply_commit_completion(state: &mut WorkbenchState, outcome: Commi
         }
         Ok(CommitJobResult::HookModified { oid, warning }) => {
             let short = oid.get(..7).unwrap_or(oid.as_str()).to_owned();
+            clear_active_repo_draft(state);
             state.shell.commit_composer.clear_after_commit(&message);
             state.shell.commit_message.clear();
             state.shell.commit_amend = false;
@@ -71,6 +73,7 @@ pub(crate) fn apply_commit_completion(state: &mut WorkbenchState, outcome: Commi
             rejected,
         }) => {
             let short = oid.get(..7).unwrap_or(oid.as_str()).to_owned();
+            clear_active_repo_draft(state);
             state.shell.commit_composer.clear_after_commit(&message);
             state.shell.commit_message.clear();
             state.shell.commit_amend = false;
@@ -97,4 +100,10 @@ pub(crate) fn apply_commit_completion(state: &mut WorkbenchState, outcome: Commi
         }
     }
     crate::workbench_app::emit::project::commit::actions::refresh_undo_snapshot(state);
+}
+
+fn clear_active_repo_draft(state: &mut WorkbenchState) {
+    if let Some(root) = state.shell.branch_flow.w23.active_draft_repo.clone() {
+        state.shell.branch_flow.w23.drafts.clear(&root);
+    }
 }

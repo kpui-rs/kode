@@ -14,6 +14,7 @@ pub(crate) mod types;
 pub(crate) mod ui;
 pub(crate) mod w22_actions;
 pub(crate) mod w22_exec;
+pub(crate) mod w23_safety;
 
 pub(crate) use self::flow::{
     consume_commit_first_choice, consume_stash_switch_choice, dismiss_branch_error,
