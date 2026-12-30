@@ -8,11 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
 use kode_core::services::DocumentId;
-use kode_editor::{GrammarStatus, Language, TsDocument, TsGrammarRegistry, TsInputEdit, TsPoint};
+use kode_editor::{GrammarStatus, Language, TsDocument, TsGrammarRegistry};
 
 mod chunk;
+mod incremental;
 
 use self::chunk::{LineIndex, build_chunk, query_spans_chunked};
+use self::incremental::{IncrementalPlan, plan_incremental_edits};
 use super::highlight::{HighlightChunk, MAX_SYNTAX_DOCUMENT_BYTES, SyntaxHighlightJob};
 use super::publish_ts_ready;
 
@@ -72,6 +74,14 @@ pub(crate) struct TreeSitterWorker {
     docs: BTreeMap<DocumentId, RetainedDocument>,
     tick: u64,
     total_bytes: usize,
+    #[cfg(test)]
+    incremental_parses: u64,
+    #[cfg(test)]
+    full_parses: u64,
+    #[cfg(test)]
+    last_incremental_edits: usize,
+    #[cfg(test)]
+    last_used_envelope: bool,
 }
 
 impl TreeSitterWorker {
@@ -82,6 +92,14 @@ impl TreeSitterWorker {
             docs: BTreeMap::new(),
             tick: 0,
             total_bytes: 0,
+            #[cfg(test)]
+            incremental_parses: 0,
+            #[cfg(test)]
+            full_parses: 0,
+            #[cfg(test)]
+            last_incremental_edits: 0,
+            #[cfg(test)]
+            last_used_envelope: false,
         }
     }
 
@@ -197,59 +215,26 @@ impl TreeSitterWorker {
         };
         if existing.ts_lang_id != ts_lang_id
             || existing.revision != job.base_revision
-            || job.deltas.len() != 1
+            || job.deltas.is_empty()
         {
             return false;
         }
-        let delta = job.deltas[0];
-        let Ok(start) = usize::try_from(delta.old_start_byte) else {
+        let Some(plan) = plan_incremental_edits(&existing.source, source, &job.deltas) else {
             return false;
         };
-        let Ok(old_end) = usize::try_from(delta.old_end_byte) else {
-            return false;
+        let (edits_applied, used_envelope) = match plan {
+            IncrementalPlan::Sequential(edits) => {
+                let count = edits.len();
+                for edit in edits {
+                    existing.doc.edit(edit);
+                }
+                (count, false)
+            }
+            IncrementalPlan::Envelope(edit) => {
+                existing.doc.edit(edit);
+                (1, true)
+            }
         };
-        let Ok(new_end) = usize::try_from(delta.new_end_byte) else {
-            return false;
-        };
-        let old_source = &existing.source;
-        if start > old_end
-            || old_end > old_source.len()
-            || new_end < start
-            || new_end > source.len()
-        {
-            return false;
-        }
-        if !old_source.is_char_boundary(start)
-            || !old_source.is_char_boundary(old_end)
-            || !source.is_char_boundary(start)
-            || !source.is_char_boundary(new_end)
-        {
-            return false;
-        }
-        let removed = old_end.saturating_sub(start);
-        let inserted = new_end.saturating_sub(start);
-        if source.len()
-            != old_source
-                .len()
-                .saturating_sub(removed)
-                .saturating_add(inserted)
-        {
-            return false;
-        }
-        if old_source.as_bytes()[..start] != source.as_bytes()[..start]
-            || old_source.as_bytes()[old_end..] != source.as_bytes()[new_end..]
-        {
-            return false;
-        }
-        let edit = TsInputEdit {
-            start_byte: delta.old_start_byte as u32,
-            old_end_byte: delta.old_end_byte as u32,
-            new_end_byte: delta.new_end_byte as u32,
-            start_point: byte_to_point(&old_source.as_bytes()[..start]),
-            old_end_point: byte_to_point(&old_source.as_bytes()[..old_end]),
-            new_end_point: byte_to_point(&source.as_bytes()[..new_end]),
-        };
-        existing.doc.edit(edit);
         if !existing.doc.parse(source) {
             return false;
         }
@@ -261,6 +246,14 @@ impl TreeSitterWorker {
             .total_bytes
             .saturating_sub(old_len)
             .saturating_add(source.len());
+        #[cfg(test)]
+        {
+            self.incremental_parses = self.incremental_parses.saturating_add(1);
+            self.last_incremental_edits = edits_applied;
+            self.last_used_envelope = used_envelope;
+        }
+        #[cfg(not(test))]
+        let _ = (edits_applied, used_envelope);
         self.evict_retained(job.document_id);
         true
     }
@@ -296,6 +289,10 @@ impl TreeSitterWorker {
                 last_used: tick,
             },
         );
+        #[cfg(test)]
+        {
+            self.full_parses = self.full_parses.saturating_add(1);
+        }
         self.evict_retained(job.document_id);
         true
     }
@@ -332,6 +329,17 @@ impl TreeSitterWorker {
     pub(crate) fn retained_bytes(&self) -> usize {
         self.total_bytes
     }
+
+    /// Returns parse-path counters proving incremental vs full-parse dispatch in tests.
+    #[cfg(test)]
+    pub(crate) const fn parse_counters(&self) -> (u64, u64, usize, bool) {
+        (
+            self.incremental_parses,
+            self.full_parses,
+            self.last_incremental_edits,
+            self.last_used_envelope,
+        )
+    }
 }
 
 fn is_cancelled(cancel: &AtomicBool) -> bool {
@@ -350,21 +358,6 @@ fn fallback_chunks(job: &SyntaxHighlightJob) -> Vec<HighlightChunk> {
             )
         })
         .collect()
-}
-
-fn byte_to_point(bytes: &[u8]) -> TsPoint {
-    let mut row = 0_u32;
-    let mut last_newline = 0_usize;
-    for (index, byte) in bytes.iter().enumerate() {
-        if *byte == b'\n' {
-            row = row.saturating_add(1);
-            last_newline = index.saturating_add(1);
-        }
-    }
-    TsPoint {
-        row,
-        column: bytes.len().saturating_sub(last_newline) as u32,
-    }
 }
 
 /// Returns the canonical `grammars/<id>.dll` stem for supported external grammars.
