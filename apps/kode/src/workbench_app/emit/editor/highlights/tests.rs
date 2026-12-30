@@ -57,6 +57,30 @@ fn hover_link_underlines_the_symbol_and_clears_with_its_range() {
 }
 
 #[test]
+fn hover_link_tint_splits_syntax_spans_without_overlap() {
+    use super::super::helpers::with_hover_link_tint;
+    let spans = [
+        SyntaxSpanView { start_byte: 0, end_byte: 2, kind: SyntaxKind::Keyword },
+        SyntaxSpanView { start_byte: 3, end_byte: 12, kind: SyntaxKind::Function },
+    ];
+    let tinted = with_hover_link_tint(&spans, 15, Some((5, 9)))
+        .unwrap_or_else(|| panic!("expected tinted spans"));
+    assert_eq!(
+        tinted,
+        vec![
+            SyntaxSpanView { start_byte: 0, end_byte: 2, kind: SyntaxKind::Keyword },
+            SyntaxSpanView { start_byte: 3, end_byte: 5, kind: SyntaxKind::Function },
+            SyntaxSpanView { start_byte: 5, end_byte: 9, kind: SyntaxKind::Attribute },
+            SyntaxSpanView { start_byte: 9, end_byte: 12, kind: SyntaxKind::Function },
+        ]
+    );
+    assert!(with_hover_link_tint(&spans, 15, None).is_none());
+    let from_empty = with_hover_link_tint(&[], 10, Some((2, 6)))
+        .unwrap_or_else(|| panic!("expected empty tint"));
+    assert_eq!(from_empty, vec![SyntaxSpanView { start_byte: 2, end_byte: 6, kind: SyntaxKind::Attribute }]);
+}
+
+#[test]
 fn diagnostic_basename_matches_subdir_path_and_emits_error_squiggle() {
     assert!(paths_match("lib.rs", "src/lib.rs"));
     assert!(paths_match("lib.rs", r"C:\demo\src\lib.rs"));

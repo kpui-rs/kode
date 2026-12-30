@@ -52,6 +52,7 @@ pub(super) struct PaneRowEmission<'a> {
     pub(super) indent_guides: &'a [IndentGuide],
     pub(super) scroll_col: usize,
     pub(super) cell_w: f32,
+    pub(super) hover_link: Option<(u64, u64)>,
 }
 
 /// Emits visible rows for one split pane with full feature parity to the single-pane editor.
@@ -238,6 +239,7 @@ fn emit_split_logical_line(
             indent_guides,
             scroll_col,
             cell_w: args.cell_w,
+            hover_link: overlays.hover_link,
         },
     );
     1
@@ -303,6 +305,7 @@ fn emit_wrapped_segments(
                 indent_guides: if seg_idx == 0 { indent_guides } else { &[] },
                 scroll_col: 0,
                 cell_w: args.cell_w,
+                hover_link: overlays.hover_link,
             },
         );
     }
@@ -366,9 +369,18 @@ fn emit_pane_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Pane
     }
     writer.end();
     writer.end();
+    let slice_end_doc = row.slice_start_doc.saturating_add(row.text.len() as u64);
+    let code_style = if row
+        .hover_link
+        .is_some_and(|(s, e)| s < slice_end_doc && e > row.slice_start_doc)
+    {
+        context.editor_font_tier.code_layer_link
+    } else {
+        context.editor_font_tier.code_layer
+    };
     writer.container(
         row.node.child(3),
-        context.editor_font_tier.code_layer,
+        code_style,
         |writer| emit_pane_code_layer(writer, context, &row),
     );
     writer.end();

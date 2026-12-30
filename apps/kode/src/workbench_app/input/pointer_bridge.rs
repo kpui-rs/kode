@@ -148,17 +148,17 @@ pub(crate) fn handle_event_with_ctx(
         PlatformEvent::KeyInput { .. } | PlatformEvent::TextInput { .. }
             | PlatformEvent::ImeComposition { .. } | PlatformEvent::ImeCompositionUpdate { .. }
     ) {
-        let (rebuild, capture) =
-            super::pointer_input::handle_input_event_routed(state, bridge, event, ctx);
-        let term_hover =
-            super::pointer_terminal::sync_hover_for_event(state, ctx, event, bridge.ctrl_held);
+        let (rebuild, capture) = super::pointer_input::handle_input_event_routed(state, bridge, event, ctx);
+        let ctrl_hover = matches!(event, PlatformEvent::KeyInput { virtual_key: 0x11 | 0xA2 | 0xA3, .. })
+            && super::editor::hover::handle_event(state, bridge.ctrl_held, event, ctx).0;
+        let term_hover = super::pointer_terminal::sync_hover_for_event(state, ctx, event, bridge.ctrl_held);
         let changed_owner = reconcile_capture_owner(state, bridge);
         session::sync_scroll_mirrors(state, &mut bridge.editor);
         if state.window_id.is_defined() {
             super::ime_area::sync_ime_cursor_area(state, ctx, state.window_id, last_ime_area);
         }
         let capture = if changed_owner.is_some() || owner_capture.is_some() { CaptureRequest::Release } else { capture };
-        return (rebuild || term_hover || changed_owner.is_some(), capture);
+        return (rebuild || ctrl_hover || term_hover || changed_owner.is_some(), capture);
     }
     let overlay_changed = super::notification_pointer::sync_notification_overlay_pointer(state, event, ctx);
     let (link_changed, link_consumed) = super::editor::hover::handle_event(state, bridge.ctrl_held, event, ctx);

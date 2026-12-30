@@ -260,6 +260,83 @@ pub(super) fn split_paste_lines(
     (lines.len() == cursor_count).then_some(lines)
 }
 
+pub(super) fn plan_duplicate_units(
+    text: &str,
+    selections: &[CursorRange],
+    primary_idx: usize,
+    options: &MultiCursorEditOptions,
+) -> Vec<PlannedUnit> {
+    let all_partial_inline = !selections.is_empty()
+        && selections.iter().all(|&sel| is_partial_single_line(text, sel));
+    if all_partial_inline {
+        return selections
+            .iter()
+            .enumerate()
+            .map(|(idx, &sel)| {
+                let s = clamp_char_boundary(text, sel.start());
+                let e = clamp_char_boundary(text, sel.end()).max(s);
+                let span = &text[s..e];
+                let mut rep = String::with_capacity(span.len().saturating_mul(2));
+                rep.push_str(span);
+                rep.push_str(span);
+                PlannedUnit {
+                    start: s,
+                    end: e,
+                    replacement: rep,
+                    result_cursor: (span.len(), span.len().saturating_mul(2)),
+                    primary_id: sel.id,
+                    is_primary: idx == primary_idx,
+                }
+            })
+            .collect();
+    }
+    let eol = options.line_ending.as_str();
+    merge_line_groups(text, selections, primary_idx)
+        .into_iter()
+        .map(|(first, last, group_id, is_primary, anchor, head)| {
+            let (block_start, block_end) = lines_byte_span(text, first, last);
+            let block = &text[block_start..block_end];
+            let mut rep = String::with_capacity(block.len().saturating_mul(2) + eol.len());
+            rep.push_str(block);
+            rep.push_str(eol);
+            rep.push_str(block);
+            let copy_start = block.len() + eol.len();
+            let result_cursor = if anchor == head {
+                let rel = head.saturating_sub(block_start).min(block.len());
+                (copy_start + rel, copy_start + rel)
+            } else {
+                (copy_start, copy_start + block.len())
+            };
+            PlannedUnit {
+                start: block_start,
+                end: block_end,
+                replacement: rep,
+                result_cursor,
+                primary_id: group_id,
+                is_primary,
+            }
+        })
+        .collect()
+}
+
+fn is_partial_single_line(text: &str, sel: CursorRange) -> bool {
+    if sel.is_empty() {
+        return false;
+    }
+    let s = clamp_char_boundary(text, sel.start());
+    let e = clamp_char_boundary(text, sel.end()).max(s);
+    if s >= e {
+        return false;
+    }
+    let first = line_index_of(text, s);
+    let last = line_index_of(text, e);
+    if first != last {
+        return false;
+    }
+    let (ls, le) = lines_byte_span(text, first, first);
+    s > ls || e < le
+}
+
 pub(super) fn merge_line_groups(
     text: &str,
     selections: &[CursorRange],

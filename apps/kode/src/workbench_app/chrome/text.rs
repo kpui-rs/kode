@@ -402,6 +402,7 @@ fn register_font_tiers(
             row_active: rows.row_active,
             gutter: rows.gutter,
             code_layer: rows.code_layer,
+            code_layer_link: rows.code_layer_link,
             fold_slot: rows.fold_slot,
             caret: rows.caret,
             sticky_root: rows.sticky_root,

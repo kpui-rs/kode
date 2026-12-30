@@ -149,6 +149,17 @@ pub(super) fn emit_code_text_run(
         .editor_font_tier
         .syntax
         .with_italic_comments(context.shell.settings.v5.italic_comments);
+    let hover_local = row
+        .highlights
+        .iter()
+        .find(|h| {
+            h.style() == row.hl_styles.hover_link
+                && h.kind() == kpui::prelude::TextHighlightKind::Underline
+        })
+        .map(|h| (h.start_byte() as usize, h.end_byte() as usize));
+    let tinted_spans =
+        super::super::helpers::with_hover_link_tint(row.spans, row.text.len(), hover_local);
+    let spans = tinted_spans.as_deref().unwrap_or(row.spans);
     if has_ws {
         emit_ws_dotted_run(writer, row, &syntax, &carets, ws_ranges, &sel_ranges);
     } else if row.text.is_empty() {
@@ -160,9 +171,9 @@ pub(super) fn emit_code_text_run(
         let mut combined = Vec::with_capacity(row.highlights.len() + carets.len());
         combined.extend_from_slice(row.highlights);
         combined.extend_from_slice(&carets);
-        emit_styled_text_with_selection(writer, row.node.child(4), row.text, row.spans, &syntax, &combined, &sel_ranges);
+        emit_styled_text_with_selection(writer, row.node.child(4), row.text, spans, &syntax, &combined, &sel_ranges);
     } else {
-        emit_styled_text_with_selection(writer, row.node.child(4), row.text, row.spans, &syntax, row.highlights, &sel_ranges);
+        emit_styled_text_with_selection(writer, row.node.child(4), row.text, spans, &syntax, row.highlights, &sel_ranges);
     }
 }
 

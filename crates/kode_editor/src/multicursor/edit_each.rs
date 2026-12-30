@@ -52,6 +52,8 @@ pub enum MultiCursorCommand {
     },
     /// Paste clipboard text, distributing one line per cursor when line count matches cursor count.
     Paste(String),
+    /// Duplicate each partial inline selection, or each covered line block when carets are collapsed or full-line.
+    Duplicate,
 }
 
 /// Configuration controlling how [`SelectionSet::edit_each`] formats edits.
@@ -140,7 +142,8 @@ pub fn scope_of(command: &MultiCursorCommand, text: &str, selections: &[CursorRa
     match command {
         MultiCursorCommand::OutdentTab
         | MultiCursorCommand::ToggleLineComment
-        | MultiCursorCommand::ToggleLineCommentWith { .. } => EditScope::Lines,
+        | MultiCursorCommand::ToggleLineCommentWith { .. }
+        | MultiCursorCommand::Duplicate => EditScope::Lines,
         MultiCursorCommand::IndentTab => {
             let any_multiline_or_nonempty = selections.iter().any(|sel| {
                 !sel.is_empty()
@@ -187,10 +190,14 @@ impl SelectionSet {
             }
             _ => None,
         };
-        let planned = match scope {
-            EditScope::Each => self.plan_each(text, command, options, paste_lines.as_deref()),
-            EditScope::Lines => self.plan_lines(text, command, options),
-            EditScope::Once => self.plan_once(text, command, options),
+        let planned = if matches!(command, MultiCursorCommand::Duplicate) {
+            planners::plan_duplicate_units(text, &self.selections, self.primary_idx, options)
+        } else {
+            match scope {
+                EditScope::Each => self.plan_each(text, command, options, paste_lines.as_deref()),
+                EditScope::Lines => self.plan_lines(text, command, options),
+                EditScope::Once => self.plan_once(text, command, options),
+            }
         };
         self.apply_planned(text, before, planned)
     }

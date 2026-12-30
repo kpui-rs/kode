@@ -36,6 +36,7 @@ pub(crate) enum IdeaAction {
     DeleteLine,
     ExtendSelection,
     AddNextOccurrence,
+    SelectAllOccurrences,
     CloseActiveTab,
     ReplaceInFile,
     FindInFiles,
@@ -127,6 +128,7 @@ pub(crate) const fn command_id_for_action(action: IdeaAction) -> &'static str {
         IdeaAction::DeleteLine => "editor.delete_line",
         IdeaAction::ExtendSelection => "editor.extend_selection",
         IdeaAction::AddNextOccurrence => "editor.add_next_occurrence",
+        IdeaAction::SelectAllOccurrences => "editor.select_all_occurrences",
         IdeaAction::CloseActiveTab => "file.close_tab",
         IdeaAction::ReplaceInFile => "editor.replace",
         IdeaAction::FindInFiles => "search.workspace",
@@ -140,7 +142,7 @@ pub(crate) const fn command_id_for_action(action: IdeaAction) -> &'static str {
     }
 }
 
-/// Maps a command identifier back to its typed `IdeaAction`, if part of the canonical 30-entry set.
+/// Maps a command identifier back to its typed `IdeaAction`, if part of the canonical 31-entry set.
 fn action_for_command_id(id: &str) -> Option<IdeaAction> {
     match id {
         "search.everywhere" => Some(IdeaAction::SearchEverywhere),
@@ -163,6 +165,7 @@ fn action_for_command_id(id: &str) -> Option<IdeaAction> {
         "editor.delete_line" => Some(IdeaAction::DeleteLine),
         "editor.extend_selection" => Some(IdeaAction::ExtendSelection),
         "editor.add_next_occurrence" => Some(IdeaAction::AddNextOccurrence),
+        "editor.select_all_occurrences" => Some(IdeaAction::SelectAllOccurrences),
         "file.close_tab" => Some(IdeaAction::CloseActiveTab),
         "editor.replace" => Some(IdeaAction::ReplaceInFile),
         "search.workspace" => Some(IdeaAction::FindInFiles),
@@ -317,7 +320,7 @@ mod tests {
     fn default_windows_keymap_is_conflict_free_and_preserves_ctrl_w() {
         assert!(default_effective_keymap().conflicts().is_empty());
         assert!(conflicts().is_empty());
-        assert_eq!(all_bindings().len(), 30);
+        assert_eq!(all_bindings().len(), 31);
         assert_eq!(
             lookup(IdeaChord::new(IdeaMods::CTRL, IdeaKey::Letter('W'))),
             Some(IdeaAction::ExtendSelection)

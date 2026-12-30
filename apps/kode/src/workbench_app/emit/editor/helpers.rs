@@ -165,6 +165,49 @@ pub(crate) fn emit_styled_text_with_selection(
         writer.text_highlights(highlights);
     }
 }
+
+/// Overlays `SyntaxKind::Attribute` (accent link ink) on `local_hover` so hovered symbols render
+/// with crisp accent foreground alongside their underline rule.
+pub(super) fn with_hover_link_tint(
+    source_spans: &[SyntaxSpanView],
+    text_len: usize,
+    local_hover: Option<(usize, usize)>,
+) -> Option<Vec<SyntaxSpanView>> {
+    let (hs, he) = local_hover?;
+    let (hs, he) = (hs.min(text_len), he.min(text_len));
+    if hs >= he {
+        return None;
+    }
+    let (hs_u32, he_u32) = (u32::try_from(hs).ok()?, u32::try_from(he).ok()?);
+    let mut out = Vec::with_capacity(source_spans.len() + 2);
+    let mut inserted = false;
+    for span in source_spans {
+        if span.end_byte <= hs_u32 {
+            out.push(*span);
+        } else if span.start_byte >= he_u32 {
+            if !inserted {
+                out.push(SyntaxSpanView { start_byte: hs_u32, end_byte: he_u32, kind: SyntaxKind::Attribute });
+                inserted = true;
+            }
+            out.push(*span);
+        } else {
+            if span.start_byte < hs_u32 {
+                out.push(SyntaxSpanView { start_byte: span.start_byte, end_byte: hs_u32, kind: span.kind });
+            }
+            if !inserted {
+                out.push(SyntaxSpanView { start_byte: hs_u32, end_byte: he_u32, kind: SyntaxKind::Attribute });
+                inserted = true;
+            }
+            if span.end_byte > he_u32 {
+                out.push(SyntaxSpanView { start_byte: he_u32, end_byte: span.end_byte, kind: span.kind });
+            }
+        }
+    }
+    if !inserted {
+        out.push(SyntaxSpanView { start_byte: hs_u32, end_byte: he_u32, kind: SyntaxKind::Attribute });
+    }
+    Some(out)
+}
 /// Computes the live editor surface width from viewport and active docks (using v5 metrics).
 pub(crate) fn compute_editor_surface_width(context: &RenderContext<'_>) -> f32 {
     use crate::theme::metrics::{LEFT_DOCK, PANEL_GAP, RIGHT_DOCK, STRIPE_W};
