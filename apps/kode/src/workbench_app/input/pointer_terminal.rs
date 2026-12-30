@@ -9,6 +9,7 @@ use kpui::platform::PlatformCommand;
 use kpui::prelude::{EventCtx, LocalNodeKey, NodeKey, Point, Px};
 
 use self::keys::{handle_terminal_find_key, handle_terminal_modal_or_rename_key};
+pub(super) use self::keys::{cancel_rename_if_outside, record_terminal_secondary_anchor};
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::{ActiveInput, PanelId};
 use crate::workbench_app::terminal::links::{ResolvedLinkAction, open_safe_url};
@@ -27,7 +28,8 @@ pub(super) fn handle_terminal_text_input(state: &mut WorkbenchState, text: &str)
             return true;
         }
         if slot.rename_state().is_some() {
-            return slot.rename_insert_text(text);
+            let _ = slot.rename_insert_text(text);
+            return true;
         }
         if slot.is_find_open() {
             slot.append_find_query(text);

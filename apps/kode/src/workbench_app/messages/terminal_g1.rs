@@ -9,8 +9,8 @@ use kpui::prelude::{AppSetup, Route, ValueState};
 
 use super::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::emit::overlays::terminal_menu::TerminalContextAction;
-use crate::workbench_app::shell_state::{ActiveInput, DockArea, PanelId};
-use crate::workbench_app::terminal::layout_state::{SplitAxis, TerminalDockPlacement};
+use crate::workbench_app::shell_state::{ActiveInput, PanelId};
+use crate::workbench_app::terminal::layout_state::SplitAxis;
 
 /// Raw route tag toggling the terminal context menu overlay open/closed.
 pub(crate) const RAW_TOGGLE_MENU: u64 = 100;
@@ -62,6 +62,8 @@ pub(crate) const RAW_CLOSE_SESSION_BASE: u64 = 400;
 pub(crate) const RAW_RENAME_SESSION_BASE: u64 = 1_000_000;
 /// Base raw tag for resetting split divider `idx` back to `0.5` on double-click.
 pub(crate) const RAW_RESET_SPLIT_BASE: u64 = 2_000_000;
+/// Base raw tag for opening the context menu scoped to a specific split terminal session.
+pub(crate) const RAW_OPEN_MENU_FOR_SESSION_BASE: u64 = 3_000_000;
 
 /// Registers the single multiplexed `Route<u64>` backing terminal context menu actions.
 pub(super) fn register_terminal_g1_route(
@@ -86,19 +88,50 @@ pub(super) fn reduce_terminal_g1(state: &mut WorkbenchState, raw: u64) -> Result
     if reduce_terminal_dialog_action(state, raw)? {
         return Ok(());
     }
+    if reduce_terminal_menu_toggle(state, raw)? {
+        return Ok(());
+    }
+    reduce_terminal_indexed_action(state, raw)
+}
+
+/// Handles opening, closing, and leaf-scoped toggling of the terminal context menu overlay.
+fn reduce_terminal_menu_toggle(state: &mut WorkbenchState, raw: u64) -> Result<bool, String> {
     match raw {
         RAW_TOGGLE_MENU => {
+            let mut opened = false;
             super::reduce::with_controller(state, |c| {
                 let next = !c.terminal_slot_mut().is_menu_open();
                 c.terminal_slot_mut().set_menu_open(next);
+                opened = next;
                 Ok(())
             })?;
-            Ok(())
+            if opened {
+                state.shell.active_input = ActiveInput::Terminal;
+            }
+            Ok(true)
         }
         RAW_CLOSE_MENU => {
             close_menu(state);
-            Ok(())
+            Ok(true)
         }
+        open_raw if open_raw >= RAW_OPEN_MENU_FOR_SESSION_BASE => {
+            let id = kode_terminal::TerminalSessionId::new(open_raw - RAW_OPEN_MENU_FOR_SESSION_BASE);
+            state.shell.active_input = ActiveInput::Terminal;
+            super::reduce::with_controller(state, |c| {
+                let slot = c.terminal_slot_mut();
+                let _ = slot.switch_session(id);
+                slot.set_menu_open(true);
+                Ok(())
+            })?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+/// Dispatches indexed terminal split, rename, close, profile, and context menu actions.
+fn reduce_terminal_indexed_action(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
+    match raw {
         reset_raw if reset_raw >= RAW_RESET_SPLIT_BASE => {
             let idx = (reset_raw - RAW_RESET_SPLIT_BASE) as usize;
             super::reduce::with_controller(state, |c| {
@@ -308,18 +341,13 @@ fn dispatch_context_action(
     match action {
         TerminalContextAction::Copy
         | TerminalContextAction::Paste
-        | TerminalContextAction::SelectAll
         | TerminalContextAction::Find
-        | TerminalContextAction::Clear => dispatch_edit_action(state, action),
-        TerminalContextAction::SplitHorizontal
-        | TerminalContextAction::SplitVertical
-        | TerminalContextAction::SwitchProfile
-        | TerminalContextAction::Rename
-        | TerminalContextAction::MoveToBottom
-        | TerminalContextAction::MoveToRight
-        | TerminalContextAction::MoveToEditor
+        | TerminalContextAction::ClearBuffer => dispatch_edit_action(state, action),
+        TerminalContextAction::SplitRight
+        | TerminalContextAction::SplitDown
+        | TerminalContextAction::RenameSession
         | TerminalContextAction::Restart
-        | TerminalContextAction::KillSession => dispatch_layout_action(state, action),
+        | TerminalContextAction::CloseSession => dispatch_layout_action(state, action),
     }
 }
 
@@ -347,21 +375,19 @@ fn dispatch_edit_action(
                     window: state.window_id,
                 });
         }
-        TerminalContextAction::SelectAll => {
-            super::reduce::with_controller(state, |c| {
-                let _ = c.terminal_slot_mut().select_all_active();
-                Ok(())
-            })?;
-        }
         TerminalContextAction::Find => {
+            state.shell.bottom.open = true;
+            state.shell.bottom.active = PanelId::Terminal;
+            state.shell.active_input = ActiveInput::Terminal;
             super::reduce::with_controller(state, |c| {
-                c.terminal_slot_mut().open_find_with_query(String::new());
+                let query = c.terminal_slot().selected_text().unwrap_or_default();
+                c.terminal_slot_mut().open_find_with_query(query);
                 Ok(())
             })?;
         }
-        TerminalContextAction::Clear => {
+        TerminalContextAction::ClearBuffer => {
             super::reduce::with_controller(state, |c| {
-                let _ = c.terminal_slot_mut().clear_active_scrollback();
+                let _ = c.terminal_slot_mut().clear_active_buffer();
                 Ok(())
             })?;
         }
@@ -376,61 +402,33 @@ fn dispatch_layout_action(
 ) -> Result<(), String> {
     let jsonc = state.shell.settings.jsonc_source.clone();
     match action {
-        TerminalContextAction::SplitHorizontal => {
-            super::reduce::with_controller(state, |c| {
-                c.terminal_slot_mut().apply_env_from_jsonc(&jsonc);
-                c.terminal_slot_mut().split_active(SplitAxis::Horizontal);
-                Ok(())
-            })?;
-        }
-        TerminalContextAction::SplitVertical => {
+        TerminalContextAction::SplitRight => {
+            state.shell.active_input = ActiveInput::Terminal;
             super::reduce::with_controller(state, |c| {
                 c.terminal_slot_mut().apply_env_from_jsonc(&jsonc);
                 c.terminal_slot_mut().split_active(SplitAxis::Vertical);
                 Ok(())
             })?;
         }
-        TerminalContextAction::SwitchProfile => {
+        TerminalContextAction::SplitDown => {
+            state.shell.active_input = ActiveInput::Terminal;
             super::reduce::with_controller(state, |c| {
                 c.terminal_slot_mut().apply_env_from_jsonc(&jsonc);
-                let _ = c.terminal_slot_mut().cycle_shell_profile();
+                c.terminal_slot_mut().split_active(SplitAxis::Horizontal);
                 Ok(())
             })?;
         }
-        TerminalContextAction::Rename => {
+        TerminalContextAction::RenameSession => {
             state.shell.active_input = ActiveInput::Terminal;
             super::reduce::with_controller(state, |c| {
                 let _ = c.terminal_slot_mut().begin_rename_active();
                 Ok(())
             })?;
         }
-        TerminalContextAction::MoveToBottom => {
-            state.shell.move_panel(PanelId::Terminal, DockArea::Bottom);
-            super::reduce::with_controller(state, |c| {
-                c.terminal_slot_mut()
-                    .set_dock_placement(TerminalDockPlacement::Bottom);
-                Ok(())
-            })?;
-        }
-        TerminalContextAction::MoveToRight => {
-            state.shell.move_panel(PanelId::Terminal, DockArea::Right);
-            super::reduce::with_controller(state, |c| {
-                c.terminal_slot_mut()
-                    .set_dock_placement(TerminalDockPlacement::Right);
-                Ok(())
-            })?;
-        }
-        TerminalContextAction::MoveToEditor => {
-            super::reduce::with_controller(state, |c| {
-                c.terminal_slot_mut()
-                    .set_dock_placement(TerminalDockPlacement::EditorTab);
-                Ok(())
-            })?;
-        }
         TerminalContextAction::Restart => {
             restart_active_terminal(state)?;
         }
-        TerminalContextAction::KillSession => {
+        TerminalContextAction::CloseSession => {
             super::reduce::with_controller(state, |c| {
                 let _ = c.terminal_slot_mut().request_close_active();
                 Ok(())

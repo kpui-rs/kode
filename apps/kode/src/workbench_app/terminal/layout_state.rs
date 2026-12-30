@@ -23,6 +23,7 @@ pub(crate) const EDITOR_MIN_W_FOR_TERMINAL: f32 = 320.0;
 pub(crate) use crate::workbench_app::chrome::tokens::TERMINAL_COMMAND_BLOCK_GUTTER_PX as COMMAND_BLOCK_GUTTER_PX;
 
 /// Dock slot hosting a terminal session without recreating its PTY process.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum TerminalDockPlacement {
     #[default]
@@ -172,28 +173,26 @@ pub(crate) struct CommandBlockRowView {
 #[derive(Clone, Debug)]
 pub(crate) struct TerminalExtras {
     pub(crate) menu_open: bool,
+    pub(crate) menu_anchor: Option<(f32, f32)>,
     pub(crate) profile_menu_open: bool,
-    pub(crate) dock_placement: TerminalDockPlacement,
     pub(crate) split_tree: Option<TerminalSplitTree>,
     pub(crate) resize_debouncer: super::shell_escape::TerminalResizeDebouncer,
     pub(crate) find: super::find::TerminalFindState,
     pub(crate) command_blocks: kode_terminal::CommandBlockTracker,
     pub(crate) last_grid_scrollback: u32,
-    pub(crate) profile_cursor: usize,
 }
 
 impl Default for TerminalExtras {
     fn default() -> Self {
         Self {
             menu_open: false,
+            menu_anchor: None,
             profile_menu_open: false,
-            dock_placement: TerminalDockPlacement::Bottom,
             split_tree: None,
             resize_debouncer: super::shell_escape::TerminalResizeDebouncer::default(),
             find: super::find::TerminalFindState::default(),
             command_blocks: kode_terminal::CommandBlockTracker::new(512),
             last_grid_scrollback: 0,
-            profile_cursor: 0,
         }
     }
 }

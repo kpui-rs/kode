@@ -191,14 +191,8 @@ pub(crate) fn handle_event_with_ctx(
             state.shell.w6.editor_context_menu = None;
             handle_primary_down(state, bridge, ctx, now_ms, *position, &mut capture)
         }
-        PlatformEvent::PointerButton {
-            button: PointerButton::Secondary,
-            pressed: true,
-            position,
-            ..
-        } if !super::has_blocking_overlay(state)
-            && !super::notification_pointer::pointer_over_notification_overlay(ctx, *position) =>
-        {
+        PlatformEvent::PointerButton { button: PointerButton::Secondary, pressed: true, position, .. } if !super::has_blocking_overlay(state) && !super::notification_pointer::pointer_over_notification_overlay(ctx, *position) => {
+            super::pointer_terminal::record_terminal_secondary_anchor(state, ctx, *position);
             handle_editor_secondary_down(state, ctx, *position, &visible_editor_line_numbers(state))
         }
         PlatformEvent::PointerMoved { position, .. } => {
@@ -298,10 +292,11 @@ fn handle_primary_down(
     position: Point<Px>,
     capture: &mut CaptureRequest,
 ) -> bool {
+    let canceled_rename = super::pointer_terminal::cancel_rename_if_outside(state, ctx, position);
     if super::routing::focus_find_bar_from_pointer(state, ctx, position) {
         return true;
     }
-    if super::notification_pointer::pointer_over_notification_overlay(ctx, position) { return false; }
+    if super::notification_pointer::pointer_over_notification_overlay(ctx, position) { return canceled_rename; }
     if wheel_route::try_handle_terminal_divider_down(state, bridge, ctx, position) {
         *capture = CaptureRequest::Start; return true;
     }
@@ -335,9 +330,10 @@ fn handle_primary_down(
         }
         let visible = visible_editor_line_numbers(state);
         let target = resolve_pointer_target_with_state(state, ctx, position, &visible);
-        return try_editor_primary_target(state, bridge, now_ms, position, target, capture);
+        return try_editor_primary_target(state, bridge, now_ms, position, target, capture)
+            || canceled_rename;
     }
-    false
+    canceled_rename
 }
 
 /// Applies an already-resolved primary-click target inside the editor after transferring focus.

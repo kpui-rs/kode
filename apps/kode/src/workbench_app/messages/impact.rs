@@ -116,7 +116,9 @@ impl ImpactSnapshot {
                         c.git_log().has_active_popup(),
                         c.pending_close_report().is_some(),
                         c.terminal_slot().is_menu_open()
-                            || c.terminal_slot().is_profile_menu_open(),
+                            || c.terminal_slot().is_profile_menu_open()
+                            || c.terminal_slot().pending_close().is_some()
+                            || c.terminal_slot().pending_paste().is_some(),
                         c.missing_on_disk_signature(),
                     )
                 },

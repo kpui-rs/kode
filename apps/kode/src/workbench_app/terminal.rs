@@ -274,14 +274,6 @@ impl TerminalSlot {
         self.open(native_transport_for_command(command))
     }
 
-    /// Switches the preferred shell profile and opens a fresh session using it.
-    pub(crate) fn switch_shell_profile(
-        &mut self,
-        command: &str,
-    ) -> Result<TerminalSessionId, String> {
-        self.open_shell(command)
-    }
-
     /// Closes the currently active managed session and releases its worker resources.
     pub(crate) fn close_active(&mut self) -> bool {
         let Some(active) = self.manager.active_session_id() else {

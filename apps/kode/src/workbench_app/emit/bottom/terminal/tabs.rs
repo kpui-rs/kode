@@ -3,10 +3,14 @@
 
 //! Single-row terminal session tab rail merged into the shared bottom header.
 
-use kpui::prelude::{NodeKey, Route, SemanticRole, SlotWriter};
+use kpui::prelude::{
+    LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SemanticRole, SlotWriter, TextHighlight,
+    TextHighlightKind, TextPaintSpan,
+};
 
-use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::i18n::tr;
+use crate::workbench_app::messages::Command;
 use crate::workbench_app::terminal::TerminalTabView;
 
 /// Emits the terminal session tabs inline inside the shared single-row bottom header.
@@ -97,22 +101,7 @@ fn emit_tab_chip(
         );
         writer.a11y(SemanticRole::Button, &tab.label);
         if tab.renaming {
-            let display = format_rename_display(
-                &tab.rename_draft,
-                tab.rename_cursor_byte,
-                tab.rename_select_all,
-            );
-            let rename_fg = if tab.rename_select_all {
-                context.styles.text.accent
-            } else {
-                context.styles.text.body
-            };
-            writer.begin_container(
-                chip_node.child(1),
-                context.styles.shell.controls.button_for(&display, true),
-            );
-            writer.text_styled(chip_node.child(3), rename_fg, &display);
-            writer.end();
+            emit_inline_rename_input(writer, context, chip_node, tab);
         } else {
             writer.text_styled(chip_node.child(1), fg, &tab.label);
         }
@@ -129,13 +118,52 @@ fn emit_tab_chip(
     });
 }
 
-/// Formats the inline rename input text showing pre-selection or caret position cleanly.
-fn format_rename_display(draft: &str, cursor_byte: usize, select_all: bool) -> String {
-    if select_all {
-        return format!("[{draft}]");
+/// Emits a recessed inline rename field with native pre-selection highlight or accent caret.
+fn emit_inline_rename_input(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    chip_node: NodeKey,
+    tab: &TerminalTabView,
+) {
+    let input_w = (estimate_chip_width_px(&tab.rename_draft) + 18.0).clamp(92.0, 172.0);
+    writer.begin_container(chip_node.child(1), context.styles.shell.editor.rename_input);
+    if let Ok(ov) = LayoutOverride::new_checked(
+        input_w,
+        20.0,
+        0.0,
+        0.0,
+        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
     }
-    let pos = crate::workbench_app::terminal::dialogs::clamp_char_boundary(draft, cursor_byte);
-    format!("{}|{}", &draft[..pos], &draft[pos..])
+    writer.on_click(command_action(context, Command::Noop));
+    writer.a11y(SemanticRole::TextBox, &tab.rename_draft);
+    if tab.rename_select_all && !tab.rename_draft.is_empty() {
+        writer.text_styled(chip_node.child(3), context.styles.text.body, &tab.rename_draft);
+        if let Ok(len) = u32::try_from(tab.rename_draft.len())
+            && let Ok(hl) = TextHighlight::new_checked(
+                0,
+                len,
+                context.styles.shell.editor.selection_bg,
+                TextHighlightKind::Background,
+            )
+        {
+            writer.text_highlights(&[hl]);
+        }
+    } else {
+        let pos = crate::workbench_app::terminal::dialogs::clamp_char_boundary(
+            &tab.rename_draft,
+            tab.rename_cursor_byte,
+        );
+        let display = format!("{}|{}", &tab.rename_draft[..pos], &tab.rename_draft[pos..]);
+        if let (Ok(cs), Ok(ce)) = (u32::try_from(pos), u32::try_from(pos + 1)) {
+            let span = [TextPaintSpan::new(cs, ce, context.styles.text.accent)];
+            writer.text_spans(chip_node.child(3), &display, &span, context.styles.text.body);
+        } else {
+            writer.text_styled(chip_node.child(3), context.styles.text.body, &display);
+        }
+    }
+    writer.end();
 }
 
 /// Computes the allocated pixel width for the terminal session tab rail.

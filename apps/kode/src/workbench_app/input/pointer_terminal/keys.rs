@@ -4,6 +4,7 @@
 //! Keyboard routing for terminal close/paste confirmation modals, inline tab rename, and find bar.
 
 use kpui::platform::PlatformCommand;
+use kpui::prelude::{EventCtx, LocalNodeKey, NodeKey, Point, Px};
 
 use crate::workbench_app::messages::WorkbenchState;
 
@@ -77,14 +78,60 @@ pub(super) fn handle_terminal_modal_or_rename_key(
             (0, VK_HOME) => slot.rename_move_home(),
             (0, VK_END) => slot.rename_move_end(),
             (super::super::MOD_CONTROL, VK_A) => slot.rename_select_all(),
-            _ => false,
+            _ => true,
         });
+    }
+    if slot.is_menu_open() && virtual_key == super::super::VK_ESCAPE && exact == 0 {
+        slot.set_menu_open(false);
+        return Some(true);
     }
     if slot.is_profile_menu_open() && virtual_key == super::super::VK_ESCAPE && exact == 0 {
         let _ = slot.close_profile_menu();
         return Some(true);
     }
     None
+}
+
+/// Cancels active inline terminal tab rename when a primary click lands outside the renaming chip.
+pub(in crate::workbench_app::input) fn cancel_rename_if_outside(
+    state: &mut WorkbenchState,
+    ctx: &EventCtx<'_>,
+    pt: Point<Px>,
+) -> bool {
+    let Ok(mut controller) = state.controller.try_borrow_mut() else {
+        return false;
+    };
+    let slot = controller.terminal_slot_mut();
+    let Some(rename) = slot.rename_state() else {
+        return false;
+    };
+    let chip_key = NodeKey::from_str("kode/bottom")
+        .child(2)
+        .child(6)
+        .child(100 + rename.session_id.raw());
+    let inside = ctx
+        .node_bounds(LocalNodeKey::semantic(chip_key))
+        .is_some_and(|rect| super::point_in_rect(pt, rect));
+    if inside {
+        return false;
+    }
+    slot.cancel_rename()
+}
+
+/// Stores the right-click viewport position when secondary-clicking inside the terminal canvas.
+pub(in crate::workbench_app::input) fn record_terminal_secondary_anchor(
+    state: &mut WorkbenchState,
+    ctx: &EventCtx<'_>,
+    pt: Point<Px>,
+) {
+    let root_key = NodeKey::from_str("kode/terminal/root");
+    let inside = ctx
+        .node_bounds(LocalNodeKey::semantic(root_key))
+        .is_some_and(|rect| super::point_in_rect(pt, rect));
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        let anchor = inside.then_some((pt.x.0, pt.y.0));
+        controller.terminal_slot_mut().set_menu_anchor(anchor);
+    }
 }
 
 /// Handles navigation, cursor movement, deletion, and clipboard paste in the terminal find bar.
@@ -169,8 +216,8 @@ mod tests {
             &kode_core::WorkbenchSettings::new(),
             crate::workbench_app::shell_state::SettingsState::default(),
             kpui::prelude::HeadlessHost::new(kpui::prelude::Size::new(
-                kpui::prelude::Px(1280.0),
-                kpui::prelude::Px(820.0),
+                Px(1280.0),
+                Px(820.0),
             )),
             &dir,
             kpui::prelude::WindowId::INVALID,
@@ -247,8 +294,8 @@ mod tests {
             &kode_core::WorkbenchSettings::new(),
             crate::workbench_app::shell_state::SettingsState::default(),
             kpui::prelude::HeadlessHost::new(kpui::prelude::Size::new(
-                kpui::prelude::Px(1280.0),
-                kpui::prelude::Px(820.0),
+                Px(1280.0),
+                Px(820.0),
             )),
             &dir,
             kpui::prelude::WindowId::INVALID,
