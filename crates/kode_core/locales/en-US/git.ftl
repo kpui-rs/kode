@@ -703,3 +703,61 @@ git-w23-ref-local-a11y = Local branch: { $name }
 git-w23-ref-remote-a11y = Remote branch: { $name }
 git-w23-ref-tag-a11y = Tag: { $name }
 git-w23-ref-stash-a11y = Stash: { $name }
+
+# Wave 25 Git Log Parity
+git-w25-menu-copy-revision = Copy Revision Number
+git-w25-menu-create-patch = Create Patch…
+git-w25-menu-cherry-pick = Cherry-Pick
+git-w25-menu-checkout-revision = Checkout Revision
+git-w25-menu-compare-local = Compare with Local
+git-w25-menu-reset-branch = Reset Current Branch to Here…
+git-w25-menu-revert = Revert Commit
+git-w25-menu-undo-commit = Undo Commit…
+git-w25-menu-edit-message = Edit Commit Message…
+git-w25-menu-new-branch = New Branch…
+git-w25-menu-new-tag = New Tag…
+git-w25-menu-go-child = Go to Child Commit
+git-w25-menu-go-parent = Go to Parent Commit
+git-w25-reset-modal-title = Reset Current Branch to Here
+git-w25-reset-modal-branch = Branch: { $branch }
+git-w25-reset-mode-soft = Soft
+git-w25-reset-mode-soft-desc = Files do not change, all differences are staged for commit.
+git-w25-reset-mode-mixed = Mixed
+git-w25-reset-mode-mixed-desc = Files do not change, differences are not staged.
+git-w25-reset-mode-hard = Hard
+git-w25-reset-mode-hard-desc = Files revert to selected commit; local changes will be lost.
+git-w25-reset-mode-keep = Keep
+git-w25-reset-mode-keep-desc = Resets HEAD while keeping uncommitted local changes.
+git-w25-reset-btn = Reset
+git-w25-reset-hard-warning = Warning: Hard reset discards uncommitted tracked changes (backup ref created).
+git-w25-reset-keep-label = git reset --keep
+git-w25-reset-keep-bg = Keep resetting to { $short }…
+git-w25-reset-keep-done = Keep reset to { $short }
+git-w25-reset-busy = Cannot reset while { $op } is in progress
+git-w25-patch-created = Created patch: { $path }
+git-w25-patch-failed = Failed to create patch: { $err }
+git-w25-undo-label = git reset --soft HEAD~1
+git-w25-undo-bg = Undoing HEAD commit { $short }…
+git-w25-undo-done = Undid commit { $short } (changes remain staged)
+git-w25-undo-not-head = Undo Commit is only available for HEAD
+git-w25-undo-root = Cannot undo the initial root commit
+git-w25-undo-conflicts = Resolve unmerged conflicts before undoing HEAD
+git-w25-undo-busy = Cannot undo commit while { $op } is in progress
+git-w25-reword-title = Edit Commit Message ({ $short })
+git-w25-reword-placeholder = Enter new commit message
+git-w25-reword-save = Save Message
+git-w25-reword-empty = Commit message cannot be empty
+git-w25-reword-not-head = Edit Commit Message is only available for HEAD
+git-w25-reword-label = git commit --amend
+git-w25-reword-bg = Updating commit message for { $short }…
+git-w25-reword-done = Updated commit message for { $short }
+git-w25-nav-no-child = No child commit in loaded graph
+git-w25-nav-no-parent = No parent commit in loaded graph
+git-log-in-branches = { $count ->
+    [one] In { $count } branch: { $branches }
+   *[other] In { $count } branches: { $branches }
+}
+git-w25-files-changed-header = { $count ->
+    [one] { $count } file changed
+   *[other] { $count } files changed
+}

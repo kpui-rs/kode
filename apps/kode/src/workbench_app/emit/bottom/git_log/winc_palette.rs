@@ -185,7 +185,6 @@ pub(crate) fn format_removed(count: u64) -> String {
 }
 
 /// Formats a commit count with localized singular/plural phrasing.
-#[allow(dead_code, reason = "Retained commit count helper")]
 #[must_use]
 pub(crate) fn format_commit_count(count: usize, has_more: bool) -> String {
     if has_more {

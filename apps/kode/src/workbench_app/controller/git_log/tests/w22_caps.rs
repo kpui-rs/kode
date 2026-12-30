@@ -110,7 +110,7 @@ fn w22_new_tag_and_diff_local_target_secondary_sub_repo() {
 
     controller.open_commit_menu(beta_oldest).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(controller.commit_menu().map(|m| m.repo_root.clone()), Some(beta.dir.clone()));
-    controller.execute_commit_menu_action(CommitMenuAction::CreateTag).unwrap_or_else(|e| panic!("{e}"));
+    controller.execute_commit_menu_action(CommitMenuAction::NewTag).unwrap_or_else(|e| panic!("{e}"));
     assert!(controller.tag_prompt().is_some());
     controller.tag_prompt_push_text("v0.9.0");
     controller.confirm_tag_prompt().unwrap_or_else(|e| panic!("{e}"));
@@ -121,7 +121,7 @@ fn w22_new_tag_and_diff_local_target_secondary_sub_repo() {
     let beta_oldest = install_beta_oldest(&mut controller, &beta, &beta_first_oid);
     beta.write("beta.txt", "beta local edit\n");
     controller.open_commit_menu(beta_oldest).unwrap_or_else(|e| panic!("{e}"));
-    controller.execute_commit_menu_action(CommitMenuAction::ShowDiffWithLocal).unwrap_or_else(|e| panic!("{e}"));
+    controller.execute_commit_menu_action(CommitMenuAction::CompareWithLocal).unwrap_or_else(|e| panic!("{e}"));
     assert!(controller.is_diff_active());
     let diff = controller.diff_projection().unwrap_or_else(|| panic!("expected active diff view"));
     assert_eq!(diff.path, "beta.txt");
@@ -137,7 +137,11 @@ fn w22_reset_soft_and_hard_target_secondary_sub_repo_never_primary() {
 
     let beta_oldest = install_beta_oldest(&mut controller, &beta, &beta_first_oid);
     controller.open_commit_menu(beta_oldest).unwrap_or_else(|e| panic!("{e}"));
-    let soft_out = controller.execute_commit_menu_action(CommitMenuAction::ResetSoft).unwrap_or_else(|e| panic!("{e}"));
+    controller.execute_commit_menu_action(CommitMenuAction::ResetBranch).unwrap_or_else(|e| panic!("{e}"));
+    controller.select_reset_mode(
+        crate::workbench_app::emit::bottom::git_log::log_models::ResetMode::Soft,
+    );
+    let soft_out = controller.confirm_reset_modal().unwrap_or_else(|e| panic!("{e}"));
     assert!(matches!(soft_out, CommitMenuExecution::Completed { .. }));
     let _ = controller.drain_async_git_until_idle(Duration::from_secs(5));
     assert_eq!(beta.git(&["rev-parse", "HEAD"]).trim(), beta_first_oid);
@@ -145,16 +149,19 @@ fn w22_reset_soft_and_hard_target_secondary_sub_repo_never_primary() {
 
     let beta_oldest = install_beta_oldest(&mut controller, &beta, &beta_first_oid);
     controller.open_commit_menu(beta_oldest).unwrap_or_else(|e| panic!("{e}"));
-    let hard_out = controller.execute_commit_menu_action(CommitMenuAction::ResetHard).unwrap_or_else(|e| panic!("{e}"));
-    match hard_out {
-        CommitMenuExecution::NeedsDestructiveConfirm(guard) => {
-            let expected = std::fs::canonicalize(&beta.dir).unwrap_or_else(|_| beta.dir.clone());
-            let actual = std::fs::canonicalize(&guard.repo_root).unwrap_or_else(|_| guard.repo_root.clone());
-            assert_eq!(actual, expected);
-        }
-        other => panic!("expected NeedsDestructiveConfirm, got {other:?}"),
+    controller.execute_commit_menu_action(CommitMenuAction::ResetBranch).unwrap_or_else(|e| panic!("{e}"));
+    {
+        let modal = controller
+            .reset_modal()
+            .unwrap_or_else(|| panic!("expected open reset modal"));
+        let expected = std::fs::canonicalize(&beta.dir).unwrap_or_else(|_| beta.dir.clone());
+        let actual = std::fs::canonicalize(&modal.repo_root).unwrap_or_else(|_| modal.repo_root.clone());
+        assert_eq!(actual, expected);
     }
-    controller.confirm_destructive_reset().unwrap_or_else(|e| panic!("{e}"));
+    controller.select_reset_mode(
+        crate::workbench_app::emit::bottom::git_log::log_models::ResetMode::Hard,
+    );
+    controller.confirm_reset_modal().unwrap_or_else(|e| panic!("{e}"));
     let _ = controller.drain_async_git_until_idle(Duration::from_secs(5));
     assert_eq!(alpha.git(&["rev-parse", "HEAD"]).trim(), alpha_head_before);
     assert!(alpha.git(&["for-each-ref", "refs/kode-backup/"]).trim().is_empty());

@@ -4,6 +4,7 @@
 
 mod w22_overlays;
 
+pub(super) use super::super::super::overlays::git_log_menu::emit_commit_context_menu;
 pub(super) use self::w22_overlays::{
     emit_branch_context_menu, emit_branch_delete_confirm_dialog, emit_tag_prompt_dialog,
 };
@@ -14,10 +15,7 @@ use kpui::prelude::{NodeKey, Point, Px, Rect, Route, Size, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action, spacer};
 use super::super::super::overlays::context_menu::solve_anchor_point;
-use super::log_models::{
-    CommitContextMenuState, CommitMenuAction, DestructiveResetGuard, GitLogFilterDropdown,
-    RepoOpBannerModel,
-};
+use super::log_models::{DestructiveResetGuard, GitLogFilterDropdown, RepoOpBannerModel};
 use crate::workbench_app::chrome::tokens;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
@@ -244,60 +242,6 @@ fn emit_string_candidates(
         writer.text_styled(item.child(1), fg, value);
         writer.end();
     }
-}
-
-/// Emits the typed 8-item commit right-click context menu as a floating anchored menu.
-pub(super) fn emit_commit_context_menu(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    menu_state: &CommitContextMenuState,
-    routes: GitLogW9Routes,
-) {
-    let controls = &context.styles.shell.controls;
-    let origin = context.shell.w6.last_pointer_pos.unwrap_or_else(|| {
-        Point::new(
-            Px((context.viewport.width.0 * 0.45).max(160.0)),
-            Px((context.viewport.height.0 - 240.0).max(80.0)),
-        )
-    });
-    let clamped = solve_anchor_point(
-        Rect {
-            origin,
-            size: Size::new(Px(1.0), Px(1.0)),
-        },
-        Size::new(tokens::GIT_LOG_POPUP_W, tokens::GIT_LOG_POPUP_H),
-        context.viewport,
-        context.shell.scale_factor,
-    );
-    writer.begin_container(node, controls.popup_scrim);
-    writer.on_click(command_action(context, Command::CloseOverlays));
-    let menu = node.child(1);
-    writer.begin_container(menu, controls.menu);
-    apply_overlay_offset(writer, clamped);
-    writer.on_click(command_action(context, Command::Noop));
-    let header = tr_args(
-        "git-commit-gen-header",
-        &[("short", ArgValue::Str(&menu_state.short_oid))],
-    );
-    writer.text_styled(menu.child(1), context.styles.text.dim, &header);
-    for (idx, action) in CommitMenuAction::ALL.into_iter().enumerate() {
-        let item = menu.child(10 + idx as u64);
-        writer.begin_container(item, controls.menu_item);
-        if let Some(route) = routes.commit_menu_action {
-            writer.on_click(route.bind(action.raw()));
-        }
-        let fg = if action.is_destructive() {
-            context.styles.text.error
-        } else {
-            context.styles.text.body
-        };
-        let label = action.label();
-        writer.text_styled(item.child(1), fg, &label);
-        writer.end();
-    }
-    writer.end();
-    writer.end();
 }
 
 /// Emits the preflight destructive `Reset --hard` confirmation dialog as a modal scrim overlay.

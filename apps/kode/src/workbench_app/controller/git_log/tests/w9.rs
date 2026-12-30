@@ -236,26 +236,12 @@ fn commit_context_menu_guards_destructive_reset_with_backup() {
         .open_commit_menu(first_handle)
         .unwrap_or_else(|e| panic!("open menu failed: {e}"));
     let copied = controller
-        .execute_commit_menu_action(CommitMenuAction::CopyHash)
+        .execute_commit_menu_action(CommitMenuAction::CopyRevision)
         .unwrap_or_else(|e| panic!("copy hash failed: {e}"));
     assert!(matches!(
         copied,
         CommitMenuExecution::CopiedToClipboard {
             label: "git-copy-hash-label", ..
-        }
-    ));
-
-    controller
-        .open_commit_menu(first_handle)
-        .unwrap_or_else(|e| panic!("open menu failed: {e}"));
-    let copied_msg = controller
-        .execute_commit_menu_action(CommitMenuAction::CopyMessage)
-        .unwrap_or_else(|e| panic!("copy message failed: {e}"));
-    assert!(matches!(
-        copied_msg,
-        CommitMenuExecution::CopiedToClipboard {
-            label: "git-copy-msg-label",
-            ..
         }
     ));
 
@@ -274,19 +260,21 @@ fn commit_context_menu_guards_destructive_reset_with_backup() {
     controller
         .open_commit_menu(base_handle)
         .unwrap_or_else(|e| panic!("open menu failed: {e}"));
-    let needs_confirm = controller
-        .execute_commit_menu_action(CommitMenuAction::ResetHard)
-        .unwrap_or_else(|e| panic!("reset hard preflight failed: {e}"));
-    match needs_confirm {
-        CommitMenuExecution::NeedsDestructiveConfirm(g) => {
-            assert_eq!(g.affected_paths, vec!["shared.txt".to_owned()]);
-            assert_eq!(g.untracked_paths, vec!["scratch.txt".to_owned()]);
-            assert!(g.backup_note.contains("refs/kode-backup/reset-"));
-        }
-        other => panic!("expected NeedsDestructiveConfirm, got {other:?}"),
-    }
+    let opened = controller
+        .execute_commit_menu_action(CommitMenuAction::ResetBranch)
+        .unwrap_or_else(|e| panic!("reset modal open failed: {e}"));
+    assert!(matches!(opened, CommitMenuExecution::Completed { .. }));
+    let modal = controller
+        .reset_modal()
+        .unwrap_or_else(|| panic!("expected open reset modal"));
+    assert_eq!(modal.affected_paths, vec!["shared.txt".to_owned()]);
+    assert_eq!(modal.untracked_paths, vec!["scratch.txt".to_owned()]);
+    assert!(modal.backup_note.contains("refs/kode-backup/reset-"));
+    controller.select_reset_mode(
+        crate::workbench_app::emit::bottom::git_log::log_models::ResetMode::Hard,
+    );
     let completed = controller
-        .confirm_destructive_reset()
+        .confirm_reset_modal()
         .unwrap_or_else(|e| panic!("confirm reset failed: {e}"));
     assert!(matches!(completed, CommitMenuExecution::Completed { .. }));
     assert!(controller.has_async_git_in_flight());

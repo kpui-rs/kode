@@ -119,6 +119,8 @@ pub(crate) struct GitLogViewData {
     pub(crate) branch_delete_confirm: Option<crate::workbench_app::emit::bottom::git_log::log_models::BranchDeleteConfirmState>,
     pub(crate) console_tab_hidden: bool,
     pub(crate) selected_ref_index: Option<usize>,
+    pub(crate) reset_modal: Option<crate::workbench_app::emit::bottom::git_log::log_models::ResetBranchModalState>,
+    pub(crate) reword_prompt: Option<crate::workbench_app::emit::bottom::git_log::log_models::RewordPromptState>,
 }
 
 impl GitLogViewData {
@@ -172,6 +174,8 @@ impl GitLogViewData {
             branch_delete_confirm: None,
             console_tab_hidden: false,
             selected_ref_index: None,
+            reset_modal: None,
+            reword_prompt: None,
         }
     }
 }
@@ -190,6 +194,8 @@ impl super::GitLogController {
             || self.w9.tag_prompt.is_some()
             || self.w9.branch_menu.is_some()
             || self.w9.branch_delete_confirm.is_some()
+            || self.w9.reset_modal.is_some()
+            || self.w9.reword_prompt.is_some()
             || self.e4.overflow_ref_popover.is_some()
     }
 }

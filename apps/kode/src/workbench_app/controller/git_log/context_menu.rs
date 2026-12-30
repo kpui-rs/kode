@@ -150,30 +150,26 @@ pub(crate) fn plan_menu_action(
         });
     }
     match action {
-        CommitMenuAction::CopyHash => {
+        CommitMenuAction::CopyRevision => {
             MenuActionPlan::Immediate(CommitMenuExecution::CopiedToClipboard {
                 label: "git-copy-hash-label",
                 text: menu.oid.clone(),
             })
         }
-        CommitMenuAction::CopyMessage => {
-            MenuActionPlan::Immediate(CommitMenuExecution::CopiedToClipboard {
-                label: "git-copy-msg-label",
-                text: menu.subject.clone(),
-            })
-        }
-        CommitMenuAction::CreateBranchHere => {
+        CommitMenuAction::NewBranch => {
             MenuActionPlan::Immediate(CommitMenuExecution::RequestCreateBranch {
                 target_oid: menu.oid.clone(),
                 short_oid: menu.short_oid.clone(),
             })
         }
-        CommitMenuAction::ResetHard => {
+        CommitMenuAction::ResetBranch => {
             MenuActionPlan::Immediate(CommitMenuExecution::NeedsDestructiveConfirm(
                 capture_destructive_reset_guard(repo, &menu.oid, &menu.short_oid, current_repo_gen),
             ))
         }
-        CommitMenuAction::Checkout => plan_checkout_detached(repo, menu, current_repo_gen),
+        CommitMenuAction::CheckoutRevision => {
+            plan_checkout_detached(repo, menu, current_repo_gen)
+        }
         CommitMenuAction::CherryPick => plan_conflict_capable_op(
             repo,
             vec!["cherry-pick".to_owned(), menu.oid.clone()],
@@ -181,52 +177,34 @@ pub(crate) fn plan_menu_action(
             tr_args("git-cherry-pick-bg", &[("short", ArgValue::Str(&menu.short_oid))]),
             tr_args("git-cherry-pick-done", &[("short", ArgValue::Str(&menu.short_oid))]),
         ),
-        CommitMenuAction::Revert => plan_conflict_capable_op(
+        CommitMenuAction::RevertCommit => plan_conflict_capable_op(
             repo,
             vec!["revert".to_owned(), "--no-edit".to_owned(), menu.oid.clone()],
             "git-revert-label",
             tr_args("git-revert-bg", &[("short", ArgValue::Str(&menu.short_oid))]),
             tr_args("git-revert-done", &[("short", ArgValue::Str(&menu.short_oid))]),
         ),
-        CommitMenuAction::ResetMixed => plan_reset_mixed(repo, menu),
-        CommitMenuAction::ResetSoft => plan_reset_soft(repo, menu),
-        CommitMenuAction::CreateTag => MenuActionPlan::Immediate(CommitMenuExecution::Completed {
+        CommitMenuAction::NewTag => MenuActionPlan::Immediate(CommitMenuExecution::Completed {
             notice: tr_args(
                 "git-w22-tag-prompt-title",
                 &[("short", ArgValue::Str(&menu.short_oid))],
             ),
         }),
-        CommitMenuAction::ShowDiffWithLocal => {
+        CommitMenuAction::CompareWithLocal => {
             MenuActionPlan::Immediate(CommitMenuExecution::Completed {
                 notice: tr("git-w22-menu-diff-local"),
             })
         }
+        CommitMenuAction::CreatePatch
+        | CommitMenuAction::UndoCommit
+        | CommitMenuAction::EditCommitMessage
+        | CommitMenuAction::GoToChild
+        | CommitMenuAction::GoToParent => {
+            MenuActionPlan::Immediate(CommitMenuExecution::Completed {
+                notice: String::new(),
+            })
+        }
     }
-}
-
-fn plan_reset_soft(repo: &GitCliRepo, menu: &CommitContextMenuState) -> MenuActionPlan {
-    let op = detect_repo_op_state(repo);
-    if !op.is_normal() {
-        return MenuActionPlan::Immediate(CommitMenuExecution::Rejected {
-            reason: tr_args(
-                "git-w22-reset-soft-busy",
-                &[("op", ArgValue::Str(op.label()))],
-            ),
-        });
-    }
-    MenuActionPlan::AsyncOp(PlannedGitOp {
-        args: vec!["reset".to_owned(), "--soft".to_owned(), menu.oid.clone()],
-        label: "git-w22-reset-soft-label",
-        pending_notice: tr_args(
-            "git-w22-reset-soft-bg",
-            &[("short", ArgValue::Str(&menu.short_oid))],
-        ),
-        success_notice: tr_args(
-            "git-w22-reset-soft-done",
-            &[("short", ArgValue::Str(&menu.short_oid))],
-        ),
-        can_enter_conflict: false,
-    })
 }
 
 fn plan_checkout_detached(
@@ -250,22 +228,6 @@ fn plan_checkout_detached(
         label: "git-checkout-label",
         pending_notice: tr_args("git-checkout-bg", &[("short", ArgValue::Str(&menu.short_oid))]),
         success_notice: tr_args("git-checkout-done", &[("short", ArgValue::Str(&menu.short_oid))]),
-        can_enter_conflict: false,
-    })
-}
-
-fn plan_reset_mixed(repo: &GitCliRepo, menu: &CommitContextMenuState) -> MenuActionPlan {
-    let op = detect_repo_op_state(repo);
-    if !op.is_normal() {
-        return MenuActionPlan::Immediate(CommitMenuExecution::Rejected {
-            reason: tr_args("git-reset-mixed-busy", &[("op", ArgValue::Str(op.label()))]),
-        });
-    }
-    MenuActionPlan::AsyncOp(PlannedGitOp {
-        args: vec!["reset".to_owned(), "--mixed".to_owned(), menu.oid.clone()],
-        label: "git-reset-mixed-label",
-        pending_notice: tr_args("git-reset-mixed-bg", &[("short", ArgValue::Str(&menu.short_oid))]),
-        success_notice: tr_args("git-reset-mixed-done", &[("short", ArgValue::Str(&menu.short_oid))]),
         can_enter_conflict: false,
     })
 }

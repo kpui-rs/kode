@@ -37,6 +37,8 @@ pub(super) struct Wave9GitLogState {
     pub(super) branch_delete_confirm: Option<crate::workbench_app::emit::bottom::git_log::log_models::BranchDeleteConfirmState>,
     pub(super) console_tab_hidden: bool,
     pub(super) selected_ref_index: Option<usize>,
+    pub(super) reset_modal: Option<crate::workbench_app::emit::bottom::git_log::log_models::ResetBranchModalState>,
+    pub(super) reword_prompt: Option<crate::workbench_app::emit::bottom::git_log::log_models::RewordPromptState>,
 }
 
 impl Default for Wave9GitLogState {
@@ -56,6 +58,8 @@ impl Default for Wave9GitLogState {
             branch_delete_confirm: None,
             console_tab_hidden: false,
             selected_ref_index: None,
+            reset_modal: None,
+            reword_prompt: None,
         }
     }
 }
@@ -116,6 +120,8 @@ impl GitLogController {
         }
         self.w9.commit_menu = None;
         self.w9.destructive_guard = None;
+        self.w9.reset_modal = None;
+        self.w9.reword_prompt = None;
     }
 
     /// Selects Virtual Row 0 (uncommitted changes) if uncommitted changes exist in the current `repo_gen`.
@@ -244,26 +250,29 @@ impl GitLogController {
         else {
             return Err(tr("git-commit-not-in-list"));
         };
-        let head_target = self
-            .refs
-            .iter()
-            .find(|r| r.kind == kode_git::GitRefKind::Head)
-            .and_then(|r| r.target.as_ref());
-        let is_head = head_target.is_some_and(|oid| oid == &commit.oid)
-            || commit
-                .refs
-                .iter()
-                .any(|r| r == "HEAD" || r.starts_with("HEAD -> "));
+        let oid = commit.oid.as_str().to_owned();
+        let short_oid = commit.short_oid.clone();
+        let subject = commit.subject.clone();
+        let has_parent = !commit.parents.is_empty();
+        let is_head = self.is_commit_head(handle);
+        let has_child = self.find_child_commit_handle(handle).is_some();
+        let can_undo = is_head && has_parent;
         let repo_root = self.commit_repo_root_for(handle);
+        let repo_name = self.commit_repo_name_for(handle);
         self.w9.active_dropdown = GitLogFilterDropdown::None;
         self.w9.branch_menu = None;
         self.w9.commit_menu = Some(CommitContextMenuState {
             handle,
-            oid: commit.oid.as_str().to_owned(),
-            short_oid: commit.short_oid.clone(),
-            subject: commit.subject.clone(),
+            oid,
+            short_oid,
+            subject,
             repo_gen: self.w9.repo_gen,
             is_head,
+            has_parent,
+            has_child,
+            can_undo,
+            can_edit_message: is_head,
+            repo_name,
             repo_root,
         });
         Ok(())
@@ -288,24 +297,10 @@ impl GitLogController {
         } else {
             menu.repo_root.clone()
         };
-        if action == CommitMenuAction::CreateTag {
-            self.w9.tag_prompt = Some(crate::workbench_app::emit::bottom::git_log::log_models::TagPromptState {
-                target_oid: menu.oid,
-                short_oid: menu.short_oid.clone(),
-                repo_root: target_root,
-                repo_gen,
-                input: String::new(),
-                error: None,
-            });
-            return Ok(CommitMenuExecution::Completed {
-                notice: tr_args("git-w22-tag-prompt-title", &[("short", ArgValue::Str(&menu.short_oid))]),
-            });
-        }
-        if action == CommitMenuAction::ShowDiffWithLocal {
-            let path = self.open_commit_diff_with_local(menu.handle)?;
-            return Ok(CommitMenuExecution::Completed {
-                notice: tr_args("git-w22-diff-local-opened", &[("path", ArgValue::Str(&path))]),
-            });
+        if let Some(res) =
+            self.try_execute_w25_menu_action(&menu, action, target_root.clone(), repo_gen)
+        {
+            return res;
         }
         let target_repo = self.open_target_repo_for(&target_root)?;
         let outcome = match plan_menu_action(&target_repo, &menu, action, repo_gen) {

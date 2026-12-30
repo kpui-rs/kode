@@ -29,6 +29,9 @@ pub(super) fn try_handle_topmost_overlay(
     state: &mut WorkbenchState,
     event: &PlatformEvent,
 ) -> Option<bool> {
+    if let Some(handled) = handle_git_log_modal(state, event) {
+        return Some(handled);
+    }
     if let Some(handled) = handle_git_log_tag_prompt(state, event) {
         return Some(handled);
     }
@@ -109,6 +112,21 @@ pub(super) fn handle_git_log_tag_prompt_text(state: &mut WorkbenchState, text: &
     }
     c.git_log_mut().tag_prompt_push_text(text);
     true
+}
+
+/// Routes typing, Backspace, Enter, and `Esc` into the Reset or Reword Git Log modals.
+fn handle_git_log_modal(state: &mut WorkbenchState, event: &PlatformEvent) -> Option<bool> {
+    match event {
+        PlatformEvent::KeyInput {
+            virtual_key,
+            pressed: true,
+            ..
+        } => super::git_log_keys::handle_git_log_modal_key(state, *virtual_key),
+        PlatformEvent::TextInput { text, .. } => {
+            super::git_log_keys::handle_git_log_modal_text(state, text).then_some(true)
+        }
+        _ => None,
+    }
 }
 
 /// Routes typing, Backspace, Enter, and `Esc` into the inline Git Log `New Tag…` prompt.
