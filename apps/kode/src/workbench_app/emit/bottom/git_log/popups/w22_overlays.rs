@@ -39,6 +39,7 @@ pub(in crate::workbench_app::emit::bottom::git_log) fn emit_tag_prompt_dialog(
         .and_then(std::ffi::OsStr::to_str)
         .unwrap_or("");
     writer.begin_container(node, controls.scrim);
+    crate::workbench_app::emit::overlays::mark_scrim_a11y(writer);
     writer.on_click(sel(GitLogController::ref_cancel_tag_prompt_payload()));
     let dialog = node.child(1);
     writer.begin_container(dialog, controls.dialog);
@@ -118,6 +119,7 @@ pub(in crate::workbench_app::emit::bottom::git_log) fn emit_branch_context_menu(
         context.shell.scale_factor,
     );
     writer.begin_container(node, controls.popup_scrim);
+    crate::workbench_app::emit::overlays::mark_scrim_a11y(writer);
     writer.on_click(sel(GitLogController::ref_close_branch_menu_payload()));
     let menu = node.child(1);
     writer.begin_container(menu, controls.menu);
@@ -168,6 +170,7 @@ pub(in crate::workbench_app::emit::bottom::git_log) fn emit_branch_delete_confir
         .and_then(std::ffi::OsStr::to_str)
         .unwrap_or("repo");
     writer.begin_container(node, controls.scrim);
+    crate::workbench_app::emit::overlays::mark_scrim_a11y(writer);
     writer.on_click(sel(GitLogController::ref_cancel_branch_delete_payload()));
     let dialog = node.child(1);
     writer.begin_container(dialog, controls.dialog);
@@ -207,4 +210,80 @@ pub(in crate::workbench_app::emit::bottom::git_log) fn emit_branch_delete_confir
     });
     writer.end();
     writer.end();
+}
+
+#[cfg(test)]
+mod scrim_a11y_unit_tests {
+    use super::*;
+    use crate::workbench_app::emit::bottom::git_log::popups::scrim_a11y_tests::assert_scrim_is_region;
+
+    #[test]
+    fn tag_prompt_scrim_exposes_region_role_not_button() {
+        assert_scrim_is_region(
+            NodeKey::from_str("kode/git_log/tag_prompt_overlay"),
+            "tag-prompt",
+            |writer, ctx| {
+                let prompt = TagPromptState {
+                    target_oid: "0123456789abcdef".to_owned(),
+                    short_oid: "0123456".to_owned(),
+                    repo_root: std::path::PathBuf::from("."),
+                    repo_gen: 1,
+                    input: String::new(),
+                    error: None,
+                };
+                emit_tag_prompt_dialog(
+                    writer,
+                    ctx,
+                    NodeKey::from_str("kode/git_log/tag_prompt_overlay"),
+                    &prompt,
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn branch_menu_scrim_exposes_region_role_not_button() {
+        assert_scrim_is_region(
+            NodeKey::from_str("kode/git_log/branch_menu_overlay"),
+            "branch-menu",
+            |writer, ctx| {
+                let menu = BranchMenuState {
+                    ref_index: 0,
+                    name: "main".to_owned(),
+                    full_ref: "refs/heads/main".to_owned(),
+                    kind: kode_git::GitRefKind::Local,
+                    is_current: true,
+                    repo_root: std::path::PathBuf::from("."),
+                };
+                emit_branch_context_menu(
+                    writer,
+                    ctx,
+                    NodeKey::from_str("kode/git_log/branch_menu_overlay"),
+                    &menu,
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn branch_delete_confirm_scrim_exposes_region_role_not_button() {
+        assert_scrim_is_region(
+            NodeKey::from_str("kode/git_log/branch_delete_overlay"),
+            "branch-delete",
+            |writer, ctx| {
+                let confirm = BranchDeleteConfirmState {
+                    name: "feature/demo".to_owned(),
+                    full_ref: "refs/heads/feature/demo".to_owned(),
+                    is_tag: false,
+                    repo_root: std::path::PathBuf::from("."),
+                };
+                emit_branch_delete_confirm_dialog(
+                    writer,
+                    ctx,
+                    NodeKey::from_str("kode/git_log/branch_delete_overlay"),
+                    &confirm,
+                );
+            },
+        );
+    }
 }

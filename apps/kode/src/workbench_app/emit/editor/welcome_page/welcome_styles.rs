@@ -18,8 +18,8 @@ pub(crate) const TWO_COLUMN_BREAKPOINT_PX: f32 = 620.0;
 const HORIZONTAL_MARGIN_TOTAL_PX: f32 = 96.0;
 /// Minimum comfortable centered content block width.
 const MIN_CONTENT_WIDTH_PX: f32 = 320.0;
-/// Maximum comfortable centered content block width.
-const MAX_CONTENT_WIDTH_PX: f32 = 740.0;
+/// Maximum comfortable centered content block width (kept inside centered modals with dock open).
+const MAX_CONTENT_WIDTH_PX: f32 = 640.0;
 /// Gap between the Start and Recent columns in two-column mode.
 pub(crate) const COLUMN_GAP_PX: f32 = 48.0;
 /// Share of centered width allocated to the Start column in two-column mode.

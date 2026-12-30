@@ -112,6 +112,7 @@ pub(crate) fn emit_dropdown(writer: &mut SlotWriter, context: &RenderContext<'_>
     // is a sibling overlay positioned by its own anchored style margins, not a child
     // of the scrim, so it also cannot inherit the scrim's dismiss hit region.
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    crate::workbench_app::emit::overlays::mark_scrim_a11y(writer);
     if let Ok(over) = LayoutOverride::new_checked(
         context.viewport.width.0,
         (context.viewport.height.0 - TOP_BAR).max(0.0),
@@ -325,5 +326,38 @@ mod tests {
         let used = crate::workbench_app::font_metrics::text_width_px("Save All", font_px)
             + crate::workbench_app::font_metrics::text_width_px(&fitted, font_px);
         assert!(used <= crate::workbench_app::chrome::tokens::MENU_MAX_W.0 - 85.0);
+    }
+
+    #[test]
+    fn dropdown_scrim_exposes_region_role_not_button() {
+        use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+        let mut session = crate::fixture::create_workbench_runtime_with_settings(
+            &kode_core::WorkbenchSettings::new(),
+            crate::workbench_app::shell_state::SettingsState::default(),
+            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+            env!("CARGO_MANIFEST_DIR"),
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+        session
+            .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::TogglePopup(
+                crate::workbench_app::shell_state::PopupKind::Menu,
+            ))
+            .unwrap_or_else(|e| panic!("open menu: {e}"));
+        let scrim = key("kode/topbar/menu-bar/scrim");
+        let overlay = session.scopes.overlay;
+        let kernel = session.runtime.kernel();
+        let idx = kernel
+            .committed_scope_slots(overlay)
+            .unwrap_or(&[])
+            .iter()
+            .position(|slot| slot.key == scrim)
+            .unwrap_or_else(|| panic!("missing topbar menu scrim"));
+        let a11y = kernel.committed_a11y(overlay, idx as u32);
+        assert_eq!(
+            a11y.map(|(role, _)| role),
+            Some(SemanticRole::Region),
+            "topbar menu scrim must expose SemanticRole::Region, got {a11y:?}"
+        );
     }
 }
