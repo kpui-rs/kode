@@ -49,6 +49,7 @@ fn keep_open_menu_card_on_primary_down(state: &WorkbenchState, ctx: &EventCtx<'_
         (new_popup::snapshot_new_popup().is_some(), NodeKey::from_str("kode/explorer_new/menu")),
     ];
     gutter_menu::keep_open_on_primary_down(state, ctx, pos)
+        || crate::workbench_app::emit::editor::gutter_diff_popup::keep_open_on_primary_down(state, ctx, pos)
         || cards.iter().any(|&(open, key)| open && point_inside_card(ctx, pos, key))
 }
 /// Tracks transient pointer gesture state owned by `WorkbenchApp`.

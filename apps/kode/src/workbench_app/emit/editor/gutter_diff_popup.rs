@@ -99,7 +99,6 @@ pub(crate) fn compute_popup_rect(
 
 /// Returns `true` when a primary press lands inside the open gutter diff popover card so the card
 /// stays mounted until pointer-up dispatches its toolbar button `on_click` route.
-#[allow(dead_code, reason = "Shared guard ready for centralized pointer_bridge popup handling")]
 #[must_use]
 pub(crate) fn keep_open_on_primary_down(
     state: &WorkbenchState,
