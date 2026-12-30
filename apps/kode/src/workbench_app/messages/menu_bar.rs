@@ -101,6 +101,7 @@ pub(super) fn reduce_menu_bar_action(state: &mut WorkbenchState, raw: u64) -> Re
                 let _ = controller.undo_active()?;
                 Ok(())
             })?;
+            crate::workbench_app::input::editor::edit_entry::sync_mc_from_controller(state);
         }
         MenuBarAction::Redo => {
             state.shell.menu_bar.close();
@@ -108,6 +109,7 @@ pub(super) fn reduce_menu_bar_action(state: &mut WorkbenchState, raw: u64) -> Re
                 let _ = controller.redo_active()?;
                 Ok(())
             })?;
+            crate::workbench_app::input::editor::edit_entry::sync_mc_from_controller(state);
         }
         MenuBarAction::SaveAll => {
             state.shell.menu_bar.close();

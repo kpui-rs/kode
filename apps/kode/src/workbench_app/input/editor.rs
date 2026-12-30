@@ -4,7 +4,7 @@
 //! Daily editor keybindings, clipboard bridge, inline find bar, Git log filter, and auto-save.
 
 mod clipboard;
-pub(super) mod edit_entry;
+pub(crate) mod edit_entry;
 mod find_replace;
 mod find_replace_apply;
 pub(crate) mod hover;
@@ -196,7 +196,9 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
         VK_W if editor_owns_input(state) => Some(word_select::extend_selection_by_word(state)),
         VK_Z if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('z');
-            Some(with_notice(state, |c| c.undo_active().map(|_| ())))
+            let handled = with_notice(state, |c| c.undo_active().map(|_| ()));
+            if handled { edit_entry::sync_mc_from_controller(state); }
+            Some(handled)
         }
         VK_Y if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('y');

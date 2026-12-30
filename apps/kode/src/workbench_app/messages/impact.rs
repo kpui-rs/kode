@@ -56,25 +56,17 @@ pub(crate) struct ImpactSnapshot {
     pub(crate) menu_expanded: bool,
     pub(crate) active_input: ActiveInput,
     pub(crate) panel_focus: Option<PanelId>,
-    pub(crate) explorer_dock: DockArea,
-    pub(crate) search_dock: DockArea,
-    pub(crate) commit_dock: DockArea,
-    pub(crate) git_dock: DockArea,
-    pub(crate) terminal_dock: DockArea,
-    pub(crate) problems_dock: DockArea,
-    pub(crate) outline_dock: DockArea,
-    pub(crate) output_dock: DockArea,
+    pub(crate) explorer_dock: DockArea, pub(crate) search_dock: DockArea,
+    pub(crate) commit_dock: DockArea, pub(crate) git_dock: DockArea,
+    pub(crate) terminal_dock: DockArea, pub(crate) problems_dock: DockArea,
+    pub(crate) outline_dock: DockArea, pub(crate) output_dock: DockArea,
     pub(crate) layout_prefs_sig: [u32; 7],
     pub(crate) overlay_sig: u64,
-    pub(crate) git_popup_open: bool,
-    pub(crate) find_in_files_open: bool,
-    pub(crate) lsp_popup_open: bool,
-    pub(crate) branch_or_push_popup_open: bool,
+    pub(crate) git_popup_open: bool, pub(crate) find_in_files_open: bool,
+    pub(crate) lsp_popup_open: bool, pub(crate) branch_or_push_popup_open: bool,
     pub(crate) unread_notifications: usize,
-    pub(crate) output_sig: u64,
-    pub(crate) git_console: bool,
-    pub(crate) problems_project: bool,
-    pub(crate) preview_active: bool,
+    pub(crate) output_sig: u64, pub(crate) git_console: bool,
+    pub(crate) problems_project: bool, pub(crate) preview_active: bool,
     pub(crate) explorer_filter_sig: u64,
     pub(crate) explorer_rename_sig: u64,
     pub(crate) commit_ui_sig: u64,
@@ -85,9 +77,9 @@ pub(crate) struct ImpactSnapshot {
     pub(crate) terminal_menu_open: bool,
     pub(crate) find_bar_sig: u64,
     pub(crate) inlay_sig: u64,
-    pub(crate) git_gutter_sig: u64,
-    pub(crate) gutter_popup_sig: u64, pub(crate) outline_ui_sig: u64,
-    pub(crate) missing_on_disk_sig: u64,
+    pub(crate) multicursor_sig: u64,
+    pub(crate) git_gutter_sig: u64, pub(crate) gutter_popup_sig: u64,
+    pub(crate) outline_ui_sig: u64, pub(crate) missing_on_disk_sig: u64,
 }
 
 impl ImpactSnapshot {
@@ -211,7 +203,7 @@ impl ImpactSnapshot {
             terminal_menu_open: terminal_menu,
             // Mirror `emit/editor.rs` modal suppression so closing Settings/Quick Open re-emits Find Bar.
             find_bar_sig: impact_table::find_bar_signature(shell),
-            inlay_sig,
+            inlay_sig, multicursor_sig: hash_multicursor(shell),
             git_gutter_sig: impact_table::git_gutter_signature(shell) ^ crate::workbench_app::emit::editor::gutter_diff::blame_gutter_impact_hash(shell).rotate_left(17),
             gutter_popup_sig: impact_table::gutter_popup_signature(shell), outline_ui_sig: crate::workbench_app::emit::project::outline::outline_ui_signature(state),
             missing_on_disk_sig,
@@ -334,6 +326,7 @@ pub(crate) fn diff_impact_snapshots(before: &ImpactSnapshot, after: &ImpactSnaps
         || before.tab_ui_sig != after.tab_ui_sig
         || before.find_bar_sig != after.find_bar_sig
         || before.inlay_sig != after.inlay_sig
+        || before.multicursor_sig != after.multicursor_sig
         || before.git_gutter_sig != after.git_gutter_sig
         || before.gutter_popup_sig != after.gutter_popup_sig
         || before.missing_on_disk_sig != after.missing_on_disk_sig
@@ -342,6 +335,7 @@ pub(crate) fn diff_impact_snapshots(before: &ImpactSnapshot, after: &ImpactSnaps
     }
     if before.versions.status != after.versions.status
         || before.tab_size != after.tab_size
+        || before.multicursor_sig != after.multicursor_sig
         || before.versions.editor.active_doc_gen != after.versions.editor.active_doc_gen
     {
         mask = mask.union(RegionMask::STATUS);
@@ -410,23 +404,27 @@ pub(crate) fn diff_impact_snapshots(before: &ImpactSnapshot, after: &ImpactSnaps
     mask
 }
 
+fn hash_multicursor(shell: &ShellState) -> u64 {
+    let carets = &shell.w6.editor_extra_carets;
+    let sels = &shell.w6.editor_extra_selections;
+    let mut h = (shell.w6.multi_cursor_count.max(1) as u64)
+        ^ ((carets.len() as u64) << 16) ^ ((sels.len() as u64) << 32);
+    for &c in carets { h = h.rotate_left(7) ^ c; }
+    for &(s, e) in sels { h = h.rotate_left(9) ^ s ^ e.rotate_left(17); }
+    h
+}
+
 pub(super) fn hash_bytes(bytes: &[u8]) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for &b in bytes {
-        hash ^= u64::from(b);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3_u64);
-    }
+    for &b in bytes { hash = (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3_u64); }
     hash
 }
 
 fn hash_output(shell: &ShellState) -> u64 {
     let hub = &shell.output_hub;
-    let mut h = u64::from(hub.active_channel as u8);
-    h ^= u64::from(hub.word_wrap) << 8;
-    h ^= u64::from(hub.tail_lock) << 9;
+    let mut h = u64::from(hub.active_channel as u8) ^ (u64::from(hub.word_wrap) << 8) ^ (u64::from(hub.tail_lock) << 9);
     for ch in crate::workbench_app::services::output::OutputChannel::ALL {
-        let lines = hub.filtered_lines(ch, &[]);
-        h ^= (lines.len() as u64).rotate_left((ch as u32) * 5);
+        h ^= (hub.filtered_lines(ch, &[]).len() as u64).rotate_left((ch as u32) * 5);
     }
     h
 }

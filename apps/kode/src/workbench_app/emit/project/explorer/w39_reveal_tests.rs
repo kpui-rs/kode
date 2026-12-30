@@ -208,3 +208,60 @@ fn always_select_opened_file_toggle_persists_valid_jsonc_and_auto_syncs_without_
 
     drop(session);
 }
+
+#[test]
+fn locate_active_file_moves_selection_from_sibling_to_deep_java_and_invalidates_left() {
+    use crate::workbench_app::messages::impact::{ImpactSnapshot, diff_impact_snapshots};
+    use crate::workbench_app::regions::RegionMask;
+
+    let scratch = DeepScratch::new("move-highlight");
+    let viewport = Size::new(Px(1280.0), Px(820.0));
+    let mut session = create_workbench_runtime_with_settings(
+        &WorkbenchSettings::new(),
+        SettingsState::default(),
+        HeadlessHost::new(viewport),
+        &scratch.0,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime: {e}"));
+    settle(&mut session.controller.borrow_mut());
+
+    // Open and select a sibling top-level file, then switch active editor to nested App.java.
+    let deep = "src/main/java/ja/agent/observability/App.java";
+    {
+        let mut c = session.controller.borrow_mut();
+        c.open_file("aa_00.rs").unwrap_or_else(|e| panic!("{e}"));
+        c.select_explorer_path("aa_00.rs".to_owned());
+        c.open_file(deep).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let before = {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        ImpactSnapshot::capture(&st.0)
+    };
+    session
+        .dispatch_message(WorkbenchMsg::LocateActiveFile)
+        .unwrap_or_else(|e| panic!("{e}"));
+    settle(&mut session.controller.borrow_mut());
+    let after = {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        ImpactSnapshot::capture(&st.0)
+    };
+    assert!(
+        diff_impact_snapshots(&before, &after).contains(RegionMask::LEFT),
+        "LocateActiveFile must invalidate REGION_LEFT"
+    );
+
+    let (rows, selected_idx) = {
+        let c = session.controller.borrow();
+        let rows = c.explorer_projected_rows("");
+        let idx = c.selected_explorer_row_index("").unwrap_or_else(|| panic!("expected selection"));
+        (rows, idx)
+    };
+    assert_eq!(rows[selected_idx].path, deep);
+    assert!(rows[selected_idx].selected);
+    assert!(
+        rows.iter().all(|r| r.path != "aa_00.rs" || !r.selected),
+        "previous sibling row must lose selection highlight"
+    );
+    drop(session);
+}

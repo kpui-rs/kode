@@ -281,12 +281,21 @@ impl KodeWorkbench {
         };
         if changed {
             if let Some(restore) = restored_cursor {
+                let has_mc = restore.mc.is_some();
                 self.restore_views_for_document(document_id, &restore);
                 self.clamp_views_for_document(document_id);
-                self.set_active_cursor_offset(restore.cursor);
+                if has_mc {
+                    self.clamp_multicursor_for_document(document_id);
+                    let primary = self.active_view_state().offset;
+                    self.set_active_cursor_offset(primary);
+                } else {
+                    self.sync_multicursor_after_scalar_history(document_id);
+                    self.set_active_cursor_offset(restore.cursor);
+                }
             } else {
                 self.clamp_views_for_document(document_id);
                 self.clear_active_selection();
+                self.sync_multicursor_after_scalar_history(document_id);
             }
             self.sync_cursor_from_active_view();
             if applied_deltas {
@@ -297,6 +306,68 @@ impl KodeWorkbench {
             }
         }
         Ok(changed)
+    }
+
+    /// Clamps every restored multi-cursor range for `document_id` to valid UTF-8 boundaries.
+    fn clamp_multicursor_for_document(&mut self, document_id: DocumentId) {
+        let Some(doc) = self.registry.document(document_id) else {
+            return;
+        };
+        let buffer = doc.buffer();
+        let doc_len = buffer.len();
+        let Some(entry) = self.undo_history.get_mut(&document_id) else {
+            return;
+        };
+        for slot in entry.multicursor.values_mut() {
+            let primary_idx = slot.set.primary_idx();
+            let clamped: Vec<(usize, usize)> = slot
+                .set
+                .selections()
+                .iter()
+                .map(|r| {
+                    let a = crate::workbench_app::util::floor_utf8_boundary(
+                        buffer,
+                        (r.anchor as u64).min(doc_len),
+                    )
+                    .unwrap_or(0) as usize;
+                    let h = crate::workbench_app::util::floor_utf8_boundary(
+                        buffer,
+                        (r.head as u64).min(doc_len),
+                    )
+                    .unwrap_or(0) as usize;
+                    (a, h)
+                })
+                .collect();
+            if !clamped.is_empty() {
+                slot.set = kode_editor::multicursor::SelectionSet::from_ranges(
+                    clamped,
+                    primary_idx,
+                );
+            }
+        }
+    }
+
+    /// Reconciles `SelectionSet` mirrors after a scalar undo/redo step that lacks `restore.mc`.
+    ///
+    /// Collapsing stale secondary carets prevents ghost carets from surviving or resurrecting
+    /// across subsequent multi-cursor edits or `Alt+Click` toggles.
+    fn sync_multicursor_after_scalar_history(&mut self, document_id: DocumentId) {
+        let valid_views = self.registry.views_for_document(document_id);
+        let Some(entry) = self.undo_history.get_mut(&document_id) else {
+            return;
+        };
+        for view_id in valid_views {
+            if let Some(slot) = entry.multicursor.get_mut(&view_id) {
+                let vs = self.view_states.get(&view_id).copied().unwrap_or_default();
+                let anchor = vs.selection_anchor.unwrap_or(vs.offset) as usize;
+                let head = vs.offset as usize;
+                slot.whole_word = false;
+                slot.set = kode_editor::multicursor::SelectionSet::from_ranges(
+                    vec![(anchor, head)],
+                    0,
+                );
+            }
+        }
     }
 }
 

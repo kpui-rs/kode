@@ -301,8 +301,8 @@ pub(crate) fn apply_quick_open_accept(
             }
             QuickOpenAction::SetThemeDark => { state.shell.theme = crate::workbench_app::theme::UiTheme::Dark; Ok(()) }
             QuickOpenAction::SetThemeLight => { state.shell.theme = crate::workbench_app::theme::UiTheme::Light; Ok(()) }
-            QuickOpenAction::Undo => super::reduce::with_controller(state, |c| { let _ = c.undo_active()?; Ok(()) }),
-            QuickOpenAction::Redo => super::reduce::with_controller(state, |c| { let _ = c.redo_active()?; Ok(()) }),
+            QuickOpenAction::Undo => { let r = super::reduce::with_controller(state, |c| c.undo_active().map(|_| ())); crate::workbench_app::input::editor::edit_entry::sync_mc_from_controller(state); r }
+            QuickOpenAction::Redo => { let r = super::reduce::with_controller(state, |c| c.redo_active().map(|_| ())); crate::workbench_app::input::editor::edit_entry::sync_mc_from_controller(state); r }
             QuickOpenAction::CloseActiveTab => { let vid = state.controller.try_borrow().ok().and_then(|c| c.active_view_id()); if let Some(vid) = vid { crate::workbench_app::tabs_state::reopen::close_view_and_record(state, vid, None)?; } Ok(()) }
             QuickOpenAction::ReopenClosedTab => { let _ = crate::workbench_app::tabs_state::reopen::reopen_closed_tab(state); Ok(()) }
             QuickOpenAction::ToggleRightDock => {

@@ -355,3 +355,73 @@ fn dd06_word_wrap_hit_test_segment_end_smart_home_and_scroll_col_lock() {
         .unwrap_or_else(|e| panic!("init failed: {e}"));
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn undo_redo_resyncs_multicursor_mirrors_and_clears_ghost_carets() {
+    let (dir, mut state) = make_state("mc-undo-mirror", "main.rs", "foo a\nfoo b\nfoo c\n");
+    state.shell.w6.keymap_preset = crate::workbench_app::picker::KeymapPreset::VsCode;
+    state.controller.borrow_mut().place_cursor_at_byte(1, false);
+
+    // Select all 3 `foo` occurrences and replace them atomically.
+    assert!(handle_platform_input(&mut state, &key_down(VK_D, MOD_CONTROL)));
+    assert!(handle_platform_input(&mut state, &key_down(VK_D, MOD_CONTROL)));
+    assert!(handle_platform_input(&mut state, &key_down(VK_D, MOD_CONTROL)));
+    assert_eq!(state.shell.w6.multi_cursor_count, 3);
+    assert_eq!(state.shell.w6.editor_extra_carets.len(), 2);
+    assert!(handle_platform_input(&mut state, &text_in("bar", false)));
+    assert_eq!(
+        state.controller.borrow().active_buffer_text().unwrap_or_default(),
+        "bar a\nbar b\nbar c\n"
+    );
+
+    // Collapse shell mirrors manually, then Ctrl+Z must restore ALL 3 carets from controller history.
+    state.shell.w6.multi_cursor_count = 1;
+    state.shell.w6.editor_extra_carets.clear();
+    state.shell.w6.editor_extra_selections.clear();
+    assert!(handle_platform_input(&mut state, &key_down(VK_Z, MOD_CONTROL)));
+    assert_eq!(
+        state.controller.borrow().active_buffer_text().unwrap_or_default(),
+        "foo a\nfoo b\nfoo c\n"
+    );
+    assert_eq!(state.shell.w6.multi_cursor_count, 3);
+    assert_eq!(state.shell.w6.editor_extra_carets.len(), 2);
+    assert_eq!(state.shell.w6.editor_extra_selections.len(), 2);
+
+    // Clear mirrors again, then Ctrl+Shift+Z (Redo) must re-sync restored post-edit carets.
+    state.shell.w6.multi_cursor_count = 1;
+    state.shell.w6.editor_extra_carets.clear();
+    state.shell.w6.editor_extra_selections.clear();
+    assert!(handle_platform_input(&mut state, &key_down(VK_Z, MOD_CONTROL | MOD_SHIFT)));
+    assert_eq!(
+        state.controller.borrow().active_buffer_text().unwrap_or_default(),
+        "bar a\nbar b\nbar c\n"
+    );
+    assert_eq!(state.shell.w6.multi_cursor_count, 3);
+    assert_eq!(state.shell.w6.editor_extra_carets.len(), 2);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scalar_undo_collapses_stale_multicursor_ghost_carets() {
+    let (dir, mut state) = make_state("mc-scalar-undo", "main.rs", "alpha beta\n");
+    state.controller.borrow_mut().place_cursor_at_byte(0, false);
+    assert!(handle_platform_input(&mut state, &text_in("XX", false)));
+    // Inject secondary carets without a matching multi-cursor edit.
+    state.shell.w6.editor_extra_carets = vec![10];
+    state.shell.w6.multi_cursor_count = 2;
+    {
+        let mut c = state.controller.borrow_mut();
+        c.ensure_active_selection_set(&[10], &[]);
+    }
+    // Undoing the scalar insert must collapse stale secondary carets cleanly.
+    assert!(handle_platform_input(&mut state, &key_down(VK_Z, MOD_CONTROL)));
+    assert_eq!(
+        state.controller.borrow().active_buffer_text().unwrap_or_default(),
+        "alpha beta\n"
+    );
+    assert_eq!(state.shell.w6.multi_cursor_count, 1);
+    assert!(state.shell.w6.editor_extra_carets.is_empty());
+    assert!(state.shell.w6.editor_extra_selections.is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}
