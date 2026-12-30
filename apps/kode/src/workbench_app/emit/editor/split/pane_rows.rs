@@ -157,6 +157,7 @@ fn build_pane_overlays<'a>(
         extra_selections,
         selection_focused: context.shell.window_focused && pane.focused,
         word_occurrence,
+        max_word_hits: None,
         find_matches: pane.find_matches,
         active_find: pane.active_find,
         bracket_pair: pane.bracket_pair,

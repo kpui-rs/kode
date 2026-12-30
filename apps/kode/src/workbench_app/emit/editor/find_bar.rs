@@ -134,7 +134,8 @@ pub(crate) fn emit_find_replace_bar_docked(
         writer.end();
         emit_option_chips(writer, context, find_node, props, show_in_selection);
         if let Some(status_text) = budget.status.as_deref() {
-            writer.text_styled(find_node.child(4), context.styles.text.muted, status_text);
+            let status_style = find_bar_status_style(context, props.query, status);
+            writer.text_styled(find_node.child(4), status_style, status_text);
         }
         emit_action_icon(writer, context, find_node.child(13), KodeIcon::ArrowUp, "editor-find-prev", props.actions.prev_match);
         emit_action_icon(writer, context, find_node.child(14), KodeIcon::ArrowDown, "editor-find-next", props.actions.next_match);
@@ -260,6 +261,37 @@ fn emit_find_error_row(
     writer.container(err_node, context.styles.shell.editor.find_bar_error_row, |writer| {
         writer.text_styled(err_node.child(1), context.styles.text.error, &clipped);
     });
+}
+
+/// Returns `true` when the Find bar counter represents a zero-match state for a non-empty query.
+#[must_use]
+pub(crate) fn is_no_results_status(query: &str, status: Option<&str>) -> bool {
+    if query.is_empty() {
+        return false;
+    }
+    let Some(text) = status.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    if matches!(text, "0/0" | "0 / 0") {
+        return true;
+    }
+    let zero_label = crate::workbench_app::input::find_no_results_label();
+    text == zero_label || text == tr("search-no-results")
+}
+
+/// Selects error ink for zero-match Find counters and muted ink for normal `X/Y` counters.
+#[inline]
+#[must_use]
+pub(crate) fn find_bar_status_style(
+    context: &RenderContext<'_>,
+    query: &str,
+    status: Option<&str>,
+) -> kpui::prelude::StyleId {
+    if is_no_results_status(query, status) {
+        context.styles.text.error
+    } else {
+        context.styles.text.muted
+    }
 }
 
 /// Truncates a Find error message safely on Unicode scalar boundaries with an ellipsis.
@@ -405,5 +437,16 @@ mod tests {
         let clipped_cjk = truncate_find_error(cjk_err, 10);
         assert!(clipped_cjk.ends_with('…'));
         assert_eq!(clipped_cjk.chars().count(), 10);
+    }
+
+    #[test]
+    fn no_results_status_detection_distinguishes_zero_match_from_normal_counter() {
+        let zero = crate::workbench_app::input::find_no_results_label();
+        assert!(is_no_results_status("missing", Some(&zero)));
+        assert!(is_no_results_status("missing", Some("0/0")));
+        assert!(is_no_results_status("missing", Some("0 / 0")));
+        assert!(!is_no_results_status("", Some(&zero)));
+        assert!(!is_no_results_status("alpha", Some("3/17")));
+        assert!(!is_no_results_status("alpha", None));
     }
 }

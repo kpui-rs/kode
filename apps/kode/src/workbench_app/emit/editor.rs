@@ -260,18 +260,20 @@ fn emit_line(
     writer: &mut SlotWriter, context: &RenderContext<'_>, line: &EditorLineView,
     parent: kpui::prelude::NodeKey, max_rows: usize, overlay: &EditorOverlayInput<'_>,
     hl_styles: &EditorHighlightStyles, hl_budget: &mut HighlightBudget,
+    remaining_word_hits: &mut usize,
     fold_chevron: Option<(bool, usize)>, indent_guides: &[folding_minimap::IndentGuide], cell_w: f32,
     conflict_row_style: Option<kpui::prelude::StyleId>,
 ) -> usize {
     let active = line.number == context.view.cursor_line;
     let max_cols = overlay.split_width_px.map_or_else(|| visible_editor_columns(context), helpers::visible_editor_columns_for_surface_width);
     let git_status = overlay.git_gutter.and_then(|snap| snap.status_for_line(overlay.active_doc_rev, overlay.active_repo_gen, line.number));
-    let word_occurrence = word_highlight::resolve_caret_word_for_emission(context, overlay.selection);
-    let line_overlays = LineOverlayRanges {
+    let word_occurrence = if *remaining_word_hits > 0 { word_highlight::resolve_caret_word_for_emission(context, overlay.selection) } else { None };
+    let mut line_overlays = LineOverlayRanges {
         selection: overlay.selection,
         extra_selections: &context.shell.w6.editor_extra_selections,
         selection_focused: context.shell.window_focused,
         word_occurrence: word_occurrence.as_deref(),
+        max_word_hits: Some(*remaining_word_hits),
         find_matches: overlay.find_matches,
         active_find: overlay.active_find,
         bracket_pair: overlay.bracket_pair, hover_link: context.lsp_bridge.and_then(|b| b.pointer_hover()).map(|h| (h.start, h.end)),
@@ -289,8 +291,11 @@ fn emit_line(
         );
         let count = segments.len().min(max_rows.max(1));
         for (seg_idx, segment) in segments.into_iter().take(count).enumerate() {
+            line_overlays.max_word_hits = Some(*remaining_word_hits);
             let local_cursor = active_caret_offset(line, segment.byte_start, segment.byte_end);
             let seg_highlights = compute_slice_highlights(line, segment.text, segment.byte_start, line_overlays, hl_styles, hl_budget.remaining());
+            let used_word = seg_highlights.iter().filter(|h| h.style() == hl_styles.word_occurrence_bg).count();
+            *remaining_word_hits = remaining_word_hits.saturating_sub(used_word);
             hl_budget.consume(seg_highlights.len());
             emit_visual_row(writer, context, RowEmission {
                 node: kode_editor::visual_row_node_key(parent, line.number, seg_idx.min(u16::MAX as usize) as u16), line_number: line.number, active, show_number: seg_idx == 0,
@@ -309,6 +314,8 @@ fn emit_line(
     let (visible_text, visible_spans, byte_start, byte_end) = clip_line_window_with_bounds(&line.text, &line.spans, scroll_col, max_cols);
     let local_cursor = active_caret_offset(line, byte_start, byte_end);
     let row_highlights = compute_slice_highlights(line, visible_text, byte_start, line_overlays, hl_styles, hl_budget.remaining());
+    let used_word = row_highlights.iter().filter(|h| h.style() == hl_styles.word_occurrence_bg).count();
+    *remaining_word_hits = remaining_word_hits.saturating_sub(used_word);
     hl_budget.consume(row_highlights.len());
     emit_visual_row(writer, context, RowEmission {
         node: kode_editor::visual_row_node_key(parent, line.number, 0), line_number: line.number, active,

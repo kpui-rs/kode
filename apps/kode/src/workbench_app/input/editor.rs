@@ -26,8 +26,8 @@ pub(super) use self::edit_entry::{handle_focus_lost_auto_save, handle_prompt_key
     reason = "Public-crate Wave 7B Find & Replace hooks wired by Integration Owner"
 )]
 pub(crate) use self::find_replace::{
-    FindReplaceState, handle_find_replace_key, handle_find_replace_text, replace_all_with_state,
-    replace_current_with_state, run_find_with_state,
+    FindReplaceState, handle_find_replace_key, handle_find_replace_text, no_results_label,
+    replace_all_with_state, replace_current_with_state, run_find_with_state,
 };
 #[allow(
     unused_imports,
@@ -441,11 +441,11 @@ fn run_find(state: &mut WorkbenchState, direction: SearchDirection) -> bool {
     if let Some((start, end, idx, total)) =
         controller.find_in_active(&query, case_sensitive, from, direction)
     {
-        controller.select_byte_range(start, end);
+        controller.select_byte_range_centered_if_offscreen(start, end);
         state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
         state.shell.w6.find_match_status = Some(format!("{}/{total}", idx + 1));
     } else {
-        state.shell.w6.find_match_status = Some("0/0".to_string());
+        state.shell.w6.find_match_status = Some(no_results_label());
     }
     true
 }

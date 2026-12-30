@@ -55,6 +55,7 @@ pub(crate) fn emit_visible_lines(
             &conflict_roles,
         );
     let mut region_cursor = 0_usize;
+    let mut remaining_word_hits = super::word_highlight::MAX_MATCHES_PER_VIEWPORT;
     let (mut emitted_rows, mut vis_idx) = (0_usize, 0_usize);
     for (line_idx, line) in lines.iter().enumerate() {
         let phys = line.number.saturating_sub(1);
@@ -87,8 +88,8 @@ pub(crate) fn emit_visible_lines(
             .map(|r| (r.is_collapsed(), r.end_line().saturating_add(1) as usize));
         let row_guides = guides.get(vis_idx).map_or(&[][..], Vec::as_slice);
         let emitted = emit_line(
-            writer, context, line, lines_node, remaining, overlay, hl_styles, hl_budget, chevron,
-            row_guides, cell_w, conflict_tint,
+            writer, context, line, lines_node, remaining, overlay, hl_styles, hl_budget,
+            &mut remaining_word_hits, chevron, row_guides, cell_w, conflict_tint,
         );
         emitted_rows = emitted_rows.saturating_add(emitted);
         vis_idx += 1;

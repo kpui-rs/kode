@@ -152,3 +152,119 @@ fn find_focus_query_command_focuses_find_input() {
     assert!(!state.shell.w6.find_replace.focus_replace);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn find_alt_enter_selects_all_matches_as_multicursors_and_focuses_editor() {
+    let root = std::env::temp_dir().join(format!("kode_w37_alt_enter_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    std::fs::write(root.join("multi.rs"), "let foo = 1;\nlet foobar = foo;\nlet z = foo;\n")
+        .unwrap_or_else(|e| panic!("write: {e}"));
+    let mut controller = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb: {e}"));
+    controller
+        .open_file("multi.rs")
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    let mut state = WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::INVALID);
+    state.shell.active_input = ActiveInput::EditorFind;
+
+    let mut find = FindReplaceState::default();
+    find.open_find();
+    find.query = "foo".to_string();
+    find.whole_word = true;
+
+    // Alt+Enter selects only whole-word `foo` occurrences (3 hits, skipping `foobar`).
+    assert!(handle_find_replace_key(&mut state, &mut find, VK_RETURN, MOD_ALT));
+    assert_eq!(state.shell.active_input, ActiveInput::Editor);
+    assert_eq!(state.shell.w6.multi_cursor_count, 3);
+    assert_eq!(state.shell.w6.editor_extra_selections.len(), 2);
+    assert_eq!(find.match_status.as_deref(), Some("1/3"));
+
+    // Typing immediately replaces all 3 selected occurrences simultaneously.
+    let opts = state.controller.borrow().multicursor_edit_options(4, false);
+    let proj = state
+        .controller
+        .borrow_mut()
+        .apply_multicursor_command_tuple(
+            &kode_editor::multicursor::MultiCursorCommand::InsertText("bar".to_string()),
+            &opts,
+            true,
+        )
+        .unwrap_or_else(|e| panic!("mc edit: {e}"));
+    assert_eq!(proj.0, 3);
+    let text = state
+        .controller
+        .borrow()
+        .active_tab()
+        .and_then(|t| t.buffer().read_text().ok())
+        .unwrap_or_default();
+    assert_eq!(text, "let bar = 1;\nlet foobar = bar;\nlet z = bar;\n");
+
+    // Zero matches keeps focus in EditorFind and displays the localized No results label.
+    state.shell.active_input = ActiveInput::EditorFind;
+    find.query = "absent_symbol_xyz".to_string();
+    assert!(handle_find_replace_key(&mut state, &mut find, VK_RETURN, MOD_ALT));
+    assert_eq!(state.shell.active_input, ActiveInput::EditorFind);
+    assert_eq!(find.match_status.as_deref(), Some(no_results_label().as_str()));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn find_next_and_prev_wrap_and_center_offscreen_matches_without_jumping_visible() {
+    let root = std::env::temp_dir().join(format!("kode_w37_find_center_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    let mut body = String::new();
+    for line in 1..=120 {
+        if line == 3 || line == 90 {
+            body.push_str("needle_hit here\n");
+        } else {
+            body.push_str("plain filler line\n");
+        }
+    }
+    std::fs::write(root.join("scroll.txt"), body).unwrap_or_else(|e| panic!("write: {e}"));
+    let mut controller = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb: {e}"));
+    controller
+        .open_file("scroll.txt")
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    controller.set_viewport_metrics(20, 80);
+    let mut state = WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::INVALID);
+
+    let mut find = FindReplaceState::default();
+    find.open_find();
+    find.query = "needle_hit".to_string();
+
+    // First Enter lands on line 3 (already visible in [0, 20)), keeping scroll_line at 0.
+    assert!(handle_find_replace_key(&mut state, &mut find, VK_RETURN, 0));
+    assert_eq!(find.match_status.as_deref(), Some("1/2"));
+    assert_eq!(state.shell.editor_scroll_line, 0);
+
+    // Second Enter jumps to offscreen line 90 (0-based 89) and centers around 89 - 10 = 79.
+    assert!(handle_find_replace_key(&mut state, &mut find, VK_RETURN, 0));
+    assert_eq!(find.match_status.as_deref(), Some("2/2"));
+    assert_eq!(state.shell.editor_scroll_line, 79);
+
+    // Third Enter wraps back to line 3 (0-based 2), centering clamps cleanly to 0.
+    assert!(handle_find_replace_key(&mut state, &mut find, VK_RETURN, 0));
+    assert_eq!(find.match_status.as_deref(), Some("1/2"));
+    assert_eq!(state.shell.editor_scroll_line, 0);
+
+    // Shift+Enter wraps backwards to line 90 and centers around 79 again.
+    assert!(handle_find_replace_key(&mut state, &mut find, VK_RETURN, MOD_SHIFT));
+    assert_eq!(find.match_status.as_deref(), Some("2/2"));
+    assert_eq!(state.shell.editor_scroll_line, 79);
+
+    // F3 / Shift+F3 behave identically.
+    assert!(handle_find_replace_key(&mut state, &mut find, VK_F3, 0));
+    assert_eq!(find.match_status.as_deref(), Some("1/2"));
+    assert!(handle_find_replace_key(&mut state, &mut find, VK_F3, MOD_SHIFT));
+    assert_eq!(find.match_status.as_deref(), Some("2/2"));
+    assert_eq!(state.shell.editor_scroll_line, 79);
+
+    // Zero-match query sets the localized No results label.
+    find.query = "no_such_token".to_string();
+    assert!(handle_find_replace_key(&mut state, &mut find, VK_RETURN, 0));
+    assert_eq!(find.match_status.as_deref(), Some(no_results_label().as_str()));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

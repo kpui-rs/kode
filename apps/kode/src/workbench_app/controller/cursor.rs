@@ -86,6 +86,36 @@ impl KodeWorkbench {
         self.set_active_cursor_offset(end);
     }
 
+    /// Selects `[start, end]` bytes and vertically centers the match when it jumps outside
+    /// the current visible viewport band.
+    pub(crate) fn select_byte_range_centered_if_offscreen(&mut self, start: u64, end: u64) {
+        let Some(view_id) = self.registry.active_view() else {
+            return;
+        };
+        let prev = self.active_view_state();
+        let visible = self.visible_lines.max(1);
+        self.select_byte_range(start, end);
+        let target_display = self.display_row_for_line(self.cursor_line.saturating_sub(1));
+        let was_visible = target_display >= prev.scroll_line
+            && target_display < prev.scroll_line.saturating_add(visible);
+        let centered_scroll = if was_visible {
+            None
+        } else {
+            let total_display = self.active_display_row_count();
+            let max_scroll = total_display.saturating_sub(visible);
+            Some(target_display.saturating_sub(visible / 2).min(max_scroll))
+        };
+        if let Some(state) = self.view_states.get_mut(&view_id) {
+            if let Some(target_scroll) = centered_scroll {
+                state.scroll_line = target_scroll;
+                state.scroll_sub_line_px = 0.0;
+            } else {
+                state.scroll_line = prev.scroll_line;
+                state.scroll_sub_line_px = prev.scroll_sub_line_px;
+            }
+        }
+    }
+
     /// Returns the currently selected UTF-8 text in the active view, if non-empty.
     pub(crate) fn active_selected_text(&self) -> Option<String> {
         let (start, end) = self.active_view_state().selection_range()?;

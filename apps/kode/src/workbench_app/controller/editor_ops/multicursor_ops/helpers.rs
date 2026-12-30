@@ -39,6 +39,70 @@ impl KodeWorkbench {
             .map(|(count, proj)| (count, proj.into_tuple()))
     }
 
+    /// Selects all matches of a Find query as multi-cursors (capped at `MAX_MULTI_CURSORS`).
+    ///
+    /// Returns `(selected_count, capped, projection_tuple)` without disturbing existing cursors
+    /// when the query yields zero matches.
+    pub(crate) fn select_all_find_matches_mc_tuple(
+        &mut self,
+        query: &str,
+        option_bits: u8,
+        scope: Option<(u64, u64)>,
+    ) -> Result<(usize, bool, ProjectionTuple), String> {
+        if query.is_empty() {
+            return Ok((0, false, self.active_multicursor_projection().into_tuple()));
+        }
+        let doc_id = self
+            .registry
+            .active_document_id()
+            .ok_or_else(|| "no active document".to_string())?;
+        let view_id = self
+            .registry
+            .active_view()
+            .ok_or_else(|| "no active view".to_string())?;
+        let options = super::super::search::FindOptions::from_bits(option_bits);
+        let (rev, doc_len, raw_matches) = {
+            let tab = self
+                .active_tab()
+                .ok_or_else(|| "no active document".to_string())?;
+            let buf = tab.buffer();
+            let raw = super::super::search_scan::collect_matches_with_options(buf, query, options)?;
+            (buf.revision().raw(), buf.len(), raw)
+        };
+        let filtered: Vec<(u64, u64)> = raw_matches
+            .into_iter()
+            .filter(|&(s, e)| scope.is_none_or(|(lo, hi)| s >= lo && e <= hi))
+            .collect();
+        if filtered.is_empty() {
+            return Ok((0, false, self.active_multicursor_projection().into_tuple()));
+        }
+        let cap = kode_editor::MAX_MULTI_CURSORS;
+        let capped = filtered.len() > cap;
+        let max_len = usize::try_from(doc_len).unwrap_or(usize::MAX);
+        let ranges: Vec<(usize, usize)> = filtered
+            .into_iter()
+            .take(cap)
+            .filter_map(|(s, e)| {
+                let start = usize::try_from(s).ok()?.min(max_len);
+                let end = usize::try_from(e).ok()?.min(max_len);
+                (start < end).then_some((start, end))
+            })
+            .collect();
+        if ranges.is_empty() {
+            return Ok((0, false, self.active_multicursor_projection().into_tuple()));
+        }
+        let first_range = ranges[0];
+        let count = ranges.len();
+        let entry = self.undo_history.entry(doc_id).or_default();
+        let slot = entry.multicursor.entry(view_id).or_default();
+        slot.memory.record(slot.set.snapshot(), rev);
+        slot.set = SelectionSet::from_ranges(ranges, 0);
+        slot.whole_word = options.whole_word;
+        let proj = self.sync_active_primary_from_mc(doc_id, view_id);
+        self.select_byte_range_centered_if_offscreen(first_range.0 as u64, first_range.1 as u64);
+        Ok((count, capped, proj.into_tuple()))
+    }
+
     /// Tuple-returning `Ctrl+Alt+Up/Down` helper.
     pub(crate) fn add_cursor_vertically_mc_tuple(
         &mut self,
