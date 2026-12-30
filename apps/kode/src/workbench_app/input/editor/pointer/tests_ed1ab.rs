@@ -303,3 +303,84 @@ fn tab_width_lock_persists_during_close_and_unlocks_on_exit() {
     scroll.unlock_width_on_exit();
     assert_eq!(scroll.locked_tab_width_px, None);
 }
+
+#[test]
+fn intercept_editor_key_uses_canonical_shift_and_ctrl_bitmasks() {
+    const VK_UP: u32 = 0x26;
+    const VK_DOWN: u32 = 0x28;
+    const MOD_SHIFT: u16 = 0x01;
+    const MOD_CONTROL: u16 = 0x02;
+
+    let (dir, mut state) = make_temp_doc("mod-bits", "abcdefghij\n\n中文测试行长文本\n");
+    let mut ptr = PointerSelectionState::new();
+    // Place caret at byte 6 ('g') on line 1.
+    state.controller.borrow_mut().place_cursor_at_byte(6, false);
+
+    // Ctrl+Up / Ctrl+Down (0x02) must NOT be hijacked as Shift selection extension.
+    assert_eq!(
+        super::session::intercept_editor_key(
+            &mut state,
+            &mut ptr,
+            VK_DOWN,
+            MOD_CONTROL,
+            PointerGestureModifiers::default(),
+        ),
+        None
+    );
+    assert_eq!(
+        super::session::intercept_editor_key(
+            &mut state,
+            &mut ptr,
+            VK_UP,
+            MOD_CONTROL,
+            PointerGestureModifiers::default(),
+        ),
+        None
+    );
+    let after_ctrl = state.controller.borrow().active_view_state();
+    assert_eq!(after_ctrl.offset, 6);
+    assert_eq!(after_ctrl.selection_range(), None);
+    assert_eq!(ptr.preferred_x_px, None);
+
+    // Shift+Down (0x01) extends selection via sticky preferred_x_px even when mods.shift is false.
+    let res1 = super::session::intercept_editor_key(
+        &mut state,
+        &mut ptr,
+        VK_DOWN,
+        MOD_SHIFT,
+        PointerGestureModifiers::default(),
+    );
+    assert_eq!(res1, Some((true, CaptureRequest::Keep)));
+    let goal_x = ptr.preferred_x_px;
+    assert!(goal_x.is_some());
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 2);
+
+    let res2 = super::session::intercept_editor_key(
+        &mut state,
+        &mut ptr,
+        VK_DOWN,
+        MOD_SHIFT,
+        PointerGestureModifiers::default(),
+    );
+    assert_eq!(res2, Some((true, CaptureRequest::Keep)));
+    assert_eq!(ptr.preferred_x_px, goal_x);
+    let vs = state.controller.borrow().active_view_state();
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 3);
+    assert_eq!(vs.selection_range(), Some((6, 12 + 9)));
+    assert_eq!(state.shell.w6.editor_preferred_x_px, goal_x);
+
+    // Shift+Up (0x01) steps back onto empty line 2 preserving sticky preferred_x_px.
+    let res3 = super::session::intercept_editor_key(
+        &mut state,
+        &mut ptr,
+        VK_UP,
+        MOD_SHIFT,
+        PointerGestureModifiers::default(),
+    );
+    assert_eq!(res3, Some((true, CaptureRequest::Keep)));
+    assert_eq!(ptr.preferred_x_px, goal_x);
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 2);
+    assert!(state.controller.borrow().active_view_state().selection_range().is_some());
+
+    let _ = fs::remove_dir_all(&dir);
+}
