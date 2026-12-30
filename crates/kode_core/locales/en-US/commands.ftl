@@ -65,6 +65,7 @@ cmd-file-save-active = Save Active File
 cmd-file-new-folder = New Folder
 cmd-file-new-tab = New Tab
 cmd-file-close-active-tab = Close Active Tab
+cmd-file-reopen-closed-tab = Reopen Closed Tab
 cmd-editor-toggle-preview = Toggle Preview
 cmd-editor-close-preview = Close Preview
 cmd-view-word-wrap = Toggle Word Wrap

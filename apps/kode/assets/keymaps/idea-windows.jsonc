@@ -28,6 +28,7 @@
     { "key": "ctrl+s", "command": "file.save", "when": "", "label": "Ctrl+S" },
     { "key": "ctrl+n", "command": "file.new", "when": "", "label": "Ctrl+N" },
     { "key": "ctrl+f4", "command": "file.close_tab", "when": "", "label": "Ctrl+F4" },
+    { "key": "ctrl+shift+t", "command": "file.reopen_closed_tab", "when": "", "label": "Ctrl+Shift+T" },
 
     // --- Git ---
     { "key": "ctrl+k", "command": "git.commit", "when": "", "label": "Ctrl+K" },

@@ -268,9 +268,8 @@ pub(crate) fn apply_quick_open_accept(
             QuickOpenAction::SetThemeLight => { state.shell.theme = crate::workbench_app::theme::UiTheme::Light; Ok(()) }
             QuickOpenAction::Undo => super::reduce::with_controller(state, |c| { let _ = c.undo_active()?; Ok(()) }),
             QuickOpenAction::Redo => super::reduce::with_controller(state, |c| { let _ = c.redo_active()?; Ok(()) }),
-            QuickOpenAction::CloseActiveTab => super::reduce::with_controller(state, |c| {
-                if let Some(vid) = c.active_view_id() { c.close_view(vid)?; } Ok(())
-            }),
+            QuickOpenAction::CloseActiveTab => { let vid = state.controller.try_borrow().ok().and_then(|c| c.active_view_id()); if let Some(vid) = vid { crate::workbench_app::tabs_state::reopen::close_view_and_record(state, vid, None)?; } Ok(()) }
+            QuickOpenAction::ReopenClosedTab => { let _ = crate::workbench_app::tabs_state::reopen::reopen_closed_tab(state); Ok(()) }
             QuickOpenAction::ToggleRightDock => {
                 state.shell.right.open = !state.shell.right.open;
                 state.shell.reconcile_active_input();
@@ -349,39 +348,11 @@ pub(crate) fn reduce_tab_context_action(
         });
     }
     match action {
-        TabContextMenuAction::Close => super::reduce::with_controller(state, |c| {
-            c.close_view_in_split_group(group, target_view)
-        }),
-        TabContextMenuAction::CloseOthers => super::reduce::with_controller(state, |c| {
-            let views = c.split_layout().tabs_other_than(group, target_view);
-            for vid in views {
-                let _ = c.close_view_in_split_group(group, vid);
-            }
-            Ok(())
-        }),
-        TabContextMenuAction::CloseToRight => super::reduce::with_controller(state, |c| {
-            let views = c.split_layout().tabs_to_right_of(group, target_view);
-            for vid in views {
-                let _ = c.close_view_in_split_group(group, vid);
-            }
-            Ok(())
-        }),
-        TabContextMenuAction::CloseSaved => super::reduce::with_controller(state, |c| {
-            let views = c
-                .split_layout()
-                .saved_tabs(group, |vid| c.is_view_dirty(vid));
-            for vid in views {
-                let _ = c.close_view_in_split_group(group, vid);
-            }
-            Ok(())
-        }),
-        TabContextMenuAction::CloseAll => super::reduce::with_controller(state, |c| {
-            let views = c.split_layout().all_tabs(group);
-            for vid in views {
-                let _ = c.close_view_in_split_group(group, vid);
-            }
-            Ok(())
-        }),
+        TabContextMenuAction::Close => crate::workbench_app::tabs_state::reopen::close_view_and_record(state, target_view, Some(group)),
+        TabContextMenuAction::CloseOthers => { let views = state.controller.try_borrow().ok().map(|c| c.split_layout().tabs_other_than(group, target_view)).unwrap_or_default(); crate::workbench_app::tabs_state::reopen::close_views_and_record(state, group, &views); Ok(()) }
+        TabContextMenuAction::CloseToRight => { let views = state.controller.try_borrow().ok().map(|c| c.split_layout().tabs_to_right_of(group, target_view)).unwrap_or_default(); crate::workbench_app::tabs_state::reopen::close_views_and_record(state, group, &views); Ok(()) }
+        TabContextMenuAction::CloseSaved => { let views = state.controller.try_borrow().ok().map(|c| c.split_layout().saved_tabs(group, |vid| c.is_view_dirty(vid))).unwrap_or_default(); crate::workbench_app::tabs_state::reopen::close_views_and_record(state, group, &views); Ok(()) }
+        TabContextMenuAction::CloseAll => { let views = state.controller.try_borrow().ok().map(|c| c.split_layout().all_tabs(group)).unwrap_or_default(); crate::workbench_app::tabs_state::reopen::close_views_and_record(state, group, &views); Ok(()) }
         TabContextMenuAction::CopyPath => {
             if !menu.target_path.is_empty() {
                 let root = state.controller.try_borrow().ok().map(|c| c.workspace_root_str()).unwrap_or_default();
@@ -402,14 +373,7 @@ pub(crate) fn reduce_tab_context_action(
             let _ = c.activate_view(target_view);
             c.split_right()
         }),
-        TabContextMenuAction::CloseToLeft => super::reduce::with_controller(state, |c| {
-            let all = c.split_layout().all_tabs(group);
-            let idx = all.iter().position(|&id| id == target_view).unwrap_or(0);
-            for vid in &all[..idx] {
-                let _ = c.close_view_in_split_group(group, *vid);
-            }
-            Ok(())
-        }),
+        TabContextMenuAction::CloseToLeft => { let views = state.controller.try_borrow().ok().map(|c| { let all = c.split_layout().all_tabs(group); let idx = all.iter().position(|&id| id == target_view).unwrap_or(0); all[..idx].to_vec() }).unwrap_or_default(); crate::workbench_app::tabs_state::reopen::close_views_and_record(state, group, &views); Ok(()) }
         TabContextMenuAction::TogglePin => {
             state.shell.w6.tabs_ui.toggle_pin(target_view.raw());
             Ok(())

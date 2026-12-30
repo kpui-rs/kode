@@ -202,7 +202,7 @@ fn reduce_document_message(
         WorkbenchMsg::CloseTab(view) => {
             state.shell.tab_overflow_page = 0;
             state.shell.preview_active = false;
-            with_controller(state, |controller| controller.close_view(view))
+            crate::workbench_app::tabs_state::reopen::close_view_and_record(state, view, None)
         }
         WorkbenchMsg::CollapseAllDirs => {
             state.shell.close_popup();

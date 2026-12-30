@@ -65,6 +65,7 @@ cmd-file-save-active = 保存当前文件
 cmd-file-new-folder = 新建文件夹
 cmd-file-new-tab = 新建标签页
 cmd-file-close-active-tab = 关闭当前标签页
+cmd-file-reopen-closed-tab = 重新打开已关闭的标签页
 cmd-editor-toggle-preview = 切换预览视图
 cmd-editor-close-preview = 关闭预览视图
 cmd-view-word-wrap = 切换自动换行
