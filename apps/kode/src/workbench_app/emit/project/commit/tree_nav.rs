@@ -107,12 +107,8 @@ pub(crate) fn handle_commit_tree_key(
     state: &mut crate::workbench_app::messages::WorkbenchState,
     key: CommitTreeKey,
 ) -> Result<bool, String> {
-    let root = state
-        .controller
-        .try_borrow()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())?
-        .workspace_root_str();
-    let entries = kode_git::GitCliRepo::open(std::path::Path::new(&root))
+    let root = super::super::actions_ops::active_repo_root(state)?;
+    let entries = kode_git::GitCliRepo::open(&root)
         .ok()
         .and_then(|repo| repo.status().ok())
         .map(|snap| kode_git::build_change_entries(snap.entries()))
@@ -200,7 +196,8 @@ fn open_selected_file(
         .controller
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_owned())?;
-    c.open_file(&path)?;
+    let ws_rel = super::super::actions_ops::repo_rel_to_workspace_rel(&c, &path);
+    c.open_file(&ws_rel)?;
     Ok(true)
 }
 

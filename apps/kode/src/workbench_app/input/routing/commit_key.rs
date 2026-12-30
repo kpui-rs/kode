@@ -55,6 +55,15 @@ fn handle_commit_ctrl_key(
     shift: bool,
 ) -> Option<bool> {
     match virtual_key {
+        VK_RETURN if !shift => {
+            if let Err(err) = crate::workbench_app::controller::git_commit::reduce_git_commit_message(
+                state,
+                crate::workbench_app::messages::WorkbenchMsg::CommitSelected,
+            ) {
+                state.shell.notice = Some(err);
+            }
+            Some(true)
+        }
         VK_A if !shift => {
             state.shell.commit_composer.input.session_mut().select_all();
             Some(true)

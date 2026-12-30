@@ -542,3 +542,22 @@ git-w21-minimize = 最小化
 git-w21-close-tab = 关闭标签
 git-w21-new-console = 新建控制台
 git-w21-paths = 路径
+
+# Wave 22 Commit Caps
+git-commit-copy-path = 复制路径
+git-commit-copied-path = 已复制路径：{ $path }
+git-commit-show-history = 显示历史
+git-commit-stash-file = 储藏
+git-commit-stash-file-saved = 已储藏 { $path }
+git-commit-stashes-menu = 储藏列表 ({ $count })
+git-commit-stashes-empty = 暂无储藏记录
+git-commit-stash-drop-confirm = 确认删除 { $selector }？此操作无法撤销。
+git-commit-stash-drop-btn = 删除储藏
+git-commit-stash-diff-title = 储藏差异：{ $selector }
+git-commit-checks-trim-ws = 删除行尾空白
+git-commit-checks-final-nl = 确保文件末尾换行
+git-commit-checks-run-now = 立即运行提交前检查
+git-commit-checks-summary = 提交前检查：已检查 { $checked } 个文件，格式化 { $modified } 个文件
+git-commit-checks-none = 没有可检查的已暂存文本文件
+git-commit-history-title = 历史记录：{ $path }
+git-commit-back = 返回

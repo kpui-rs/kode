@@ -12,6 +12,8 @@ use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::PendingPushRetry;
 
+pub(crate) use super::multi_repo_actions::{active_repo_root, repo_rel_to_workspace_rel};
+
 /// Refreshes the cached `UndoRepoSnapshot` in `shell.commit_composer` from the live repo.
 pub(crate) fn refresh_undo_snapshot(state: &mut WorkbenchState) {
     let snap = state
@@ -111,6 +113,21 @@ pub(super) fn commit_staged_only(state: &mut WorkbenchState) -> Result<(), Strin
         state.shell.commit_message.clone()
     };
     let amend = state.shell.commit_composer.amend;
+    let opts = crate::workbench_app::controller::git_commit::pre_commit::PreCommitOptions {
+        trim_trailing_ws: state.shell.commit_composer.reformat_changed,
+        ensure_final_newline: state.shell.commit_composer.ensure_final_newline,
+    };
+    if !message.trim().is_empty() && opts.any_enabled() {
+        let root = active_repo_root(state)?;
+        let summary = crate::workbench_app::controller::git_commit::pre_commit::apply_pre_commit_checks(
+            &root, opts,
+        )?;
+        if summary.modified_files > 0
+            && let Ok(mut controller) = state.controller.try_borrow_mut()
+        {
+            controller.refresh_git_state();
+        }
+    }
     let outcome = state
         .controller
         .try_borrow_mut()
@@ -357,14 +374,12 @@ pub(super) fn request_discard_path(
     Ok(())
 }
 
-/// Loads live Git status entries for the active workspace without exposing private fields.
+/// Loads live Git status entries for the active sub-repository (fallback workspace root).
 fn load_live_commit_entries(state: &WorkbenchState) -> Vec<kode_git::ChangeTreeEntry> {
-    let Ok(controller) = state.controller.try_borrow() else {
+    let Ok(root) = active_repo_root(state) else {
         return Vec::new();
     };
-    let root = controller.workspace_root_str();
-    drop(controller);
-    kode_git::GitCliRepo::open(std::path::Path::new(&root))
+    kode_git::GitCliRepo::open(&root)
         .ok()
         .and_then(|repo| repo.status().ok())
         .map(|snap| kode_git::build_change_entries(snap.entries()))

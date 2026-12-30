@@ -21,6 +21,11 @@ pub(crate) enum CommitMenuKind {
     None,
     GroupBy,
     More,
+    StashList,
+    PreCommitChecks,
+    FileHistory {
+        path: String,
+    },
     Row {
         path: String,
     },
@@ -29,11 +34,18 @@ pub(crate) enum CommitMenuKind {
     },
 }
 
-/// Emits the active toolbar menu (`GroupBy` or `More`) directly below the Commit toolbar.
+/// Emits the active toolbar menu directly below the Commit toolbar without adding permanent chrome.
 pub(crate) fn emit_toolbar_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     match &context.shell.commit_drawers.active_menu {
         CommitMenuKind::GroupBy => emit_group_by_menu(writer, context, node),
         CommitMenuKind::More => emit_more_menu(writer, context, node),
+        CommitMenuKind::StashList => super::w22_menus::emit_stash_list_menu(writer, context, node),
+        CommitMenuKind::PreCommitChecks => {
+            super::w22_menus::emit_pre_commit_checks_menu(writer, context, node);
+        }
+        CommitMenuKind::FileHistory { path } => {
+            super::w22_menus::emit_file_history_menu(writer, context, node, path);
+        }
         _ => {}
     }
 }
@@ -52,7 +64,7 @@ pub(crate) fn emit_context_menu(writer: &mut SlotWriter, context: &RenderContext
 
 /// Visual emphasis state for a menu row without colliding boolean parameters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MenuRowTone {
+pub(super) enum MenuRowTone {
     Normal,
     Checked,
     Danger,
@@ -90,18 +102,24 @@ fn emit_more_menu(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
         kode_git::CommitPanelMode::Changelist => "Switch to Staging Mode", // I18N-ALLOW: compact menu label
         kode_git::CommitPanelMode::Staging => "Switch to Changelist Mode", // I18N-ALLOW: compact menu label
     };
+    let stash_count = context.shell.commit_drawers.stash_items.len();
+    let stashes_lbl = crate::workbench_app::i18n::tr_args(
+        "git-commit-stashes-menu",
+        &[("count", kode_core::i18n::ArgValue::Int(stash_count as i64))],
+    );
     let rows = [
         (1, KodeIcon::Plus, tr("git-stash-save"), MenuRowTone::Normal, e2.bind(CommitE2Msg::StashSave.encode())),
         (2, KodeIcon::Refresh, tr("git-stash-pop"), MenuRowTone::Normal, e2.bind(CommitE2Msg::StashPop.encode())),
-        (4, KodeIcon::Info, tr("git-toolbar-blame"), blame_tone, e2.bind(CommitE2Msg::ToggleBlame.encode())),
-        (5, KodeIcon::Sliders, mode_lbl.to_owned(), MenuRowTone::Normal, e2.bind(CommitE2Msg::ToggleMode.encode())),
-        (7, KodeIcon::GitPull, tr("git-branch-pull"), MenuRowTone::Normal, command_action(context, Command::UpdateProject)),
-        (8, KodeIcon::GitPush, tr("git-branch-push"), MenuRowTone::Normal, e2.bind(CommitE2Msg::OpenPushPreview.encode())),
-        (9, KodeIcon::Refresh, tr("git-branch-fetch"), MenuRowTone::Normal, g3_action(context, G3Command::GitLogFetch)),
+        (3, KodeIcon::ListFlat, stashes_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::OpenStashListMenu.encode())),
+        (5, KodeIcon::Info, tr("git-toolbar-blame"), blame_tone, e2.bind(CommitE2Msg::ToggleBlame.encode())),
+        (6, KodeIcon::Sliders, mode_lbl.to_owned(), MenuRowTone::Normal, e2.bind(CommitE2Msg::ToggleMode.encode())),
+        (8, KodeIcon::GitPull, tr("git-branch-pull"), MenuRowTone::Normal, command_action(context, Command::UpdateProject)),
+        (9, KodeIcon::GitPush, tr("git-branch-push"), MenuRowTone::Normal, e2.bind(CommitE2Msg::OpenPushPreview.encode())),
+        (10, KodeIcon::Refresh, tr("git-branch-fetch"), MenuRowTone::Normal, g3_action(context, G3Command::GitLogFetch)),
     ];
     writer.container(node, context.styles.shell.controls.menu, |writer| {
         for (idx, (child_id, icon, label, tone, action)) in rows.into_iter().enumerate() {
-            if idx == 2 || idx == 4 {
+            if idx == 3 || idx == 5 {
                 emit_menu_sep(writer, context, node.child(child_id - 1));
             }
             emit_menu_row(writer, context, node.child(child_id), icon, &label, tone, action);
@@ -128,6 +146,9 @@ fn emit_file_row_menu(
     let path_id = context.intern(path);
     let diff_lbl = tr("git-diff-title");
     let open_lbl = tr("git-tree-open-file");
+    let copy_lbl = tr("git-commit-copy-path");
+    let history_lbl = tr("git-commit-show-history");
+    let stash_lbl = tr("git-commit-stash-file");
     let stage_lbl = tr("git-tree-stage-toggle");
     let gitignore_lbl = tr("git-tree-gitignore");
     let rollback_lbl = tr("git-tree-discard");
@@ -142,8 +163,11 @@ fn emit_file_row_menu(
         emit_menu_header(writer, context, node.child(1), path, e2.bind(CommitE2Msg::CloseMenu.encode()), &close_lbl);
         emit_menu_row(writer, context, node.child(2), KodeIcon::DiffSideBySide, &diff_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::OpenDiff(path_id).encode()));
         emit_menu_row(writer, context, node.child(3), KodeIcon::File, &open_lbl, MenuRowTone::Normal, context.routes.open_file.bind(path_id));
+        emit_menu_row(writer, context, node.child(9), KodeIcon::CopyPath, &copy_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::CopyFilePath(path_id).encode()));
+        emit_menu_row(writer, context, node.child(10), KodeIcon::Refresh, &history_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::ShowFileHistory(path_id).encode()));
         emit_menu_sep(writer, context, node.child(4));
         emit_menu_row(writer, context, node.child(5), KodeIcon::Check, &stage_lbl, stage_tone, context.routes.toggle_stage_file.bind(path_id));
+        emit_menu_row(writer, context, node.child(11), KodeIcon::ListFlat, &stash_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::StashFile(path_id).encode()));
         if entry.is_untracked() {
             emit_menu_row(writer, context, node.child(6), KodeIcon::Plus, &gitignore_lbl, MenuRowTone::Normal, e2.bind(CommitE2Msg::AddToGitignore(path_id).encode()));
         }
@@ -186,7 +210,7 @@ fn emit_stash_row_menu(
     });
 }
 
-fn emit_menu_header(
+pub(super) fn emit_menu_header(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
@@ -210,12 +234,12 @@ fn emit_menu_header(
     });
 }
 
-fn emit_menu_sep(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
+pub(super) fn emit_menu_sep(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     writer.begin_container(node, context.styles.shell.controls.menu_separator);
     writer.end();
 }
 
-fn emit_menu_row(
+pub(super) fn emit_menu_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,

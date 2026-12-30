@@ -3,7 +3,7 @@
 
 //! Real `kode_git` executors for Commit panel Stash Save/Pop and active-file Commit History.
 
-use std::path::Path;
+use std::path::PathBuf;
 
 use kode_core::i18n::ArgValue;
 use kode_git::{
@@ -14,14 +14,10 @@ use kode_git::{
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::WorkbenchState;
 
-/// Opens a `GitCliRepo` handle rooted at the active workbench workspace directory.
+/// Opens a `GitCliRepo` handle rooted at the active sub-repository (fallback workspace root).
 fn open_workspace_repo(state: &WorkbenchState) -> Result<GitCliRepo, String> {
-    let root = state
-        .controller
-        .try_borrow()
-        .map_err(|_| tr("git-repo-unavailable"))?
-        .workspace_root_str();
-    GitCliRepo::open(Path::new(&root)).map_err(|err| err.to_string())
+    let root = super::actions_ops::active_repo_root(state)?;
+    GitCliRepo::open(&root).map_err(|err| err.to_string())
 }
 
 /// Refreshes the cached stash summary list shown inside the Commit panel `Stashes` drawer.
@@ -110,20 +106,27 @@ pub(super) fn pop_latest_stash(state: &mut WorkbenchState) -> Result<(), String>
 
 /// Loads bounded `git log --follow` history for the active editor file into `Recent History`.
 pub(super) fn load_active_file_history(state: &mut WorkbenchState) -> Result<(), String> {
-    let rel_path = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| c.active_display_path())
-        .unwrap_or_default();
+    let (rel_path, ws_root, repo_root) = {
+        let Ok(c) = state.controller.try_borrow() else {
+            return Err(tr("git-repo-unavailable"));
+        };
+        (
+            c.active_display_path().unwrap_or_default(),
+            PathBuf::from(c.workspace_root_str()),
+            c.active_git_repo_root(),
+        )
+    };
     if rel_path.is_empty() {
         state.shell.commit_drawers.file_history_entries.clear();
         state.shell.commit_drawers.file_history_oids.clear();
         state.shell.notice = Some(tr("git-file-history-empty"));
         return Ok(());
     }
-    let repo = open_workspace_repo(state)?;
-    let entries = file_history(&repo, &rel_path, 20)
+    let repo_rel = kode_core::format_relative_display_path(&repo_root, &ws_root.join(&rel_path))
+        .filter(|s| !s.is_empty())
+        .unwrap_or(rel_path);
+    let repo = GitCliRepo::open(&repo_root).map_err(|err| err.to_string())?;
+    let entries = file_history(&repo, &repo_rel, 20)
         .map_err(|err| err.to_string())?;
     let count = entries.len();
     state.shell.commit_drawers.file_history_oids =
@@ -224,6 +227,7 @@ pub(super) fn compare_head_with_default(state: &mut WorkbenchState) -> Result<()
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use super::*;
     use std::fs;
     use std::process::Command;
@@ -242,7 +246,7 @@ mod tests {
         assert!(status.success(), "git {args:?} exited {status}");
     }
 
-    fn make_repo_state(tag: &str) -> (std::path::PathBuf, WorkbenchState) {
+    fn make_repo_state(tag: &str) -> (PathBuf, WorkbenchState) {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
