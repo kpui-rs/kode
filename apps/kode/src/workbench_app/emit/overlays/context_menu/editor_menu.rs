@@ -2,11 +2,12 @@
 
 //! Editor right-click context menu emitter with distinct icons and LSP readiness gating.
 
-use kpui::prelude::{NodeKey, SemanticRole, Size, SlotWriter};
+use kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
+use kpui::prelude::{NodeKey, Point, Px, SemanticRole, Size, SlotWriter};
 
 use super::super::super::common::{RenderContext, spacer};
 use super::{
-    AnchorSlot, ContextMenuItem, emit_anchored_popup, emit_menu_items, solve_anchor_point,
+    AnchorSlot, ContextMenuItem, clamp_menu_placement, emit_anchored_popup, emit_menu_items,
     trigger_rect,
 };
 use crate::icons::KodeIcon;
@@ -116,14 +117,16 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
     let Some((x, y)) = context.shell.w6.editor_context_menu else {
         return;
     };
-    // Anchor the card exactly at the right-click point: `solve_anchor_point` clamps and flips
-    // against the viewport so the menu is never shoved back to the top-left Explorer corner.
-    let anchor = solve_anchor_point(
+    // Anchor the card at the right-click point using `kpui::kit::clamp_popover_origin` so edge
+    // clamping and flipping never shove the menu back to the top-left Explorer corner.
+    let anchor = clamp_menu_placement(
         trigger_rect(x, y, 0.0, 0.0),
         Size::new(tokens::MENU_MAX_W, tokens::POPUP_MENU_ANCHOR_H),
         context.viewport,
-        context.shell.scale_factor,
-    );
+        Px(DEFAULT_POPOVER_MARGIN_PX),
+    )
+    .map(|placement| placement.origin())
+    .unwrap_or_else(|| Point::new(Px(0.0), Px(0.0)));
     let slot = AnchorSlot::AnchoredCard {
         style: context.styles.shell.controls.menu,
         offset: anchor,

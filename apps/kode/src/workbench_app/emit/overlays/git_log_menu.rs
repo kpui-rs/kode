@@ -3,12 +3,13 @@
 
 //! Grouped Git Log commit right-click context menu emitter with icons, dividers, and shortcut hints.
 
+use kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
 use kpui::prelude::{NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
 
 use super::super::bottom::git_log::GitLogW9Routes;
 use super::super::bottom::git_log::log_models::{CommitContextMenuState, CommitMenuAction};
 use super::super::common::{RenderContext, command_action, spacer};
-use super::context_menu::{AnchorSlot, emit_anchored_popup, solve_anchor_point};
+use super::context_menu::{AnchorSlot, clamp_menu_placement, emit_anchored_popup};
 use crate::icons::KodeIcon;
 use crate::workbench_app::messages::Command;
 
@@ -30,15 +31,17 @@ pub(crate) fn emit_commit_context_menu(
             Px((context.viewport.height.0 - 280.0).max(80.0)),
         )
     });
-    let clamped = solve_anchor_point(
+    let clamped = clamp_menu_placement(
         Rect {
             origin,
             size: Size::new(Px(1.0), Px(1.0)),
         },
         Size::new(Px(COMMIT_MENU_WIDTH_PX), Px(COMMIT_MENU_HEIGHT_PX)),
         context.viewport,
-        context.shell.scale_factor,
-    );
+        Px(DEFAULT_POPOVER_MARGIN_PX),
+    )
+    .map(|placement| placement.origin())
+    .unwrap_or_else(|| Point::new(Px(0.0), Px(0.0)));
     let slot = AnchorSlot::AnchoredCard {
         style: context.styles.shell.controls.menu,
         offset: clamped,
@@ -364,17 +367,61 @@ mod tests {
             );
         }
 
-        let clamped = solve_anchor_point(
+        let clamped = clamp_menu_placement(
             Rect {
                 origin: Point::new(Px(1270.0), Px(810.0)),
                 size: Size::new(Px(1.0), Px(1.0)),
             },
             Size::new(Px(COMMIT_MENU_WIDTH_PX), Px(COMMIT_MENU_HEIGHT_PX)),
             Size::new(Px(1280.0), Px(820.0)),
-            1.0,
-        );
-        assert!(clamped.x.0 >= 0.0 && clamped.x.0 + COMMIT_MENU_WIDTH_PX <= 1280.0);
-        assert!(clamped.y.0 >= 0.0 && clamped.y.0 + COMMIT_MENU_HEIGHT_PX <= 820.0);
+            Px(DEFAULT_POPOVER_MARGIN_PX),
+        )
+        .unwrap_or_else(|| panic!("expected valid popover placement"));
+        let origin = clamped.origin();
+        assert!(clamped.flipped_above() && clamped.flipped_left());
+        assert!(origin.x.0 >= DEFAULT_POPOVER_MARGIN_PX);
+        assert!(origin.x.0 + COMMIT_MENU_WIDTH_PX <= 1280.0 - DEFAULT_POPOVER_MARGIN_PX);
+        assert!(origin.y.0 >= DEFAULT_POPOVER_MARGIN_PX);
+        assert!(origin.y.0 + COMMIT_MENU_HEIGHT_PX <= 820.0 - DEFAULT_POPOVER_MARGIN_PX);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn commit_menu_clamps_inside_viewport_across_all_four_corners() {
+        let viewport = Size::new(Px(1280.0), Px(820.0));
+        let menu_size = Size::new(Px(COMMIT_MENU_WIDTH_PX), Px(COMMIT_MENU_HEIGHT_PX));
+        let margin = Px(DEFAULT_POPOVER_MARGIN_PX);
+        for (x, y, expect_left, expect_above) in [
+            (0.0, 0.0, false, false),
+            (1278.0, 2.0, true, false),
+            (2.0, 818.0, false, true),
+            (1278.0, 818.0, true, true),
+        ] {
+            let placement = clamp_menu_placement(
+                Rect {
+                    origin: Point::new(Px(x), Px(y)),
+                    size: Size::new(Px(1.0), Px(1.0)),
+                },
+                menu_size,
+                viewport,
+                margin,
+            )
+            .unwrap_or_else(|| panic!("missing placement for corner ({x}, {y})"));
+            let origin = placement.origin();
+            assert_eq!(placement.flipped_left(), expect_left, "corner ({x}, {y})");
+            assert_eq!(placement.flipped_above(), expect_above, "corner ({x}, {y})");
+            assert!(origin.x.0 >= margin.0, "left overflow at ({x}, {y}): {}", origin.x.0);
+            assert!(
+                origin.x.0 + COMMIT_MENU_WIDTH_PX <= viewport.width.0 - margin.0,
+                "right overflow at ({x}, {y}): {}",
+                origin.x.0
+            );
+            assert!(origin.y.0 >= margin.0, "top overflow at ({x}, {y}): {}", origin.y.0);
+            assert!(
+                origin.y.0 + COMMIT_MENU_HEIGHT_PX <= viewport.height.0 - margin.0,
+                "bottom overflow at ({x}, {y}): {}",
+                origin.y.0
+            );
+        }
     }
 }

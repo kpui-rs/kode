@@ -109,6 +109,47 @@ fn popup_origin_below_is_identical_at_100_and_150_percent_dpi() {
 }
 
 #[test]
+fn clamp_menu_placement_keeps_menu_inside_viewport_for_all_four_corners() {
+    let viewport = Size::new(Px(1280.0), Px(720.0));
+    let menu_size = Size::new(Px(260.0), Px(220.0));
+    let margin = Px(DEFAULT_POPOVER_MARGIN_PX);
+    for (x, y, expect_left, expect_above) in [
+        (0.0_f32, 0.0_f32, false, false),
+        (1279.0, 2.0, true, false),
+        (2.0, 719.0, false, true),
+        (1279.0, 719.0, true, true),
+    ] {
+        let placement = clamp_menu_placement(trigger_rect(x, y, 0.0, 0.0), menu_size, viewport, margin)
+            .unwrap_or_else(|| panic!("expected valid placement at ({x}, {y})"));
+        let origin = placement.origin();
+        assert_eq!(placement.flipped_left(), expect_left, "corner ({x}, {y})");
+        assert_eq!(placement.flipped_above(), expect_above, "corner ({x}, {y})");
+        assert!(origin.x.0 >= margin.0, "left clip at ({x}, {y}): {}", origin.x.0);
+        assert!(
+            origin.x.0 + menu_size.width.0 <= viewport.width.0 - margin.0,
+            "right clip at ({x}, {y}): {}",
+            origin.x.0
+        );
+        assert!(origin.y.0 >= margin.0, "top clip at ({x}, {y}): {}", origin.y.0);
+        assert!(
+            origin.y.0 + menu_size.height.0 <= viewport.height.0 - margin.0,
+            "bottom clip at ({x}, {y}): {}",
+            origin.y.0
+        );
+    }
+    assert!(clamp_menu_placement(trigger_rect(f32::NAN, 0.0, 0.0, 0.0), menu_size, viewport, margin).is_none());
+    assert!(
+        clamp_menu_placement(
+            trigger_rect(0.0, 0.0, 0.0, 0.0),
+            menu_size,
+            Size::new(Px(0.0), Px(720.0)),
+            margin
+        )
+        .is_none()
+    );
+}
+
+#[test]
 fn editor_context_menu_actions_decode_and_restore_editor_focus() {
     assert_eq!(EditorContextAction::decode(1), EditorContextAction::Cut);
     assert_eq!(EditorContextAction::decode(2), EditorContextAction::Copy);

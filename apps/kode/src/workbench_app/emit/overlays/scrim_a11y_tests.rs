@@ -459,3 +459,27 @@ fn all_key_overlay_scrims_expose_region_role_and_dismiss_on_outside_click() {
         click_outside_and_assert_dismissed(case, &ws);
     }
 }
+
+#[test]
+fn mark_scrim_a11y_delegates_to_kpui_kit_region_role() {
+    let mut writer = SlotWriter::new();
+    let label = tr("common-settings-sc-dismiss");
+    writer.begin_container(NodeKey::from_str("test/scrim/kode"), kpui::types::StyleId::DEFAULT);
+    super::mark_scrim_a11y(&mut writer);
+    writer.end();
+    writer.begin_container(NodeKey::from_str("test/scrim/kit"), kpui::types::StyleId::DEFAULT);
+    kpui::kit::mark_overlay_scrim_a11y(&mut writer, &label);
+    writer.end();
+    let chunk = writer.finish().unwrap_or_else(|e| panic!("chunk: {e:?}"));
+    let kode_meta = chunk
+        .payloads()
+        .a11y_meta_for_slot(0)
+        .unwrap_or_else(|| panic!("missing kode scrim a11y meta"));
+    let kit_meta = chunk
+        .payloads()
+        .a11y_meta_for_slot(1)
+        .unwrap_or_else(|| panic!("missing kit scrim a11y meta"));
+    assert_eq!(kode_meta.0, SemanticRole::Region);
+    assert_eq!(kode_meta.0, kit_meta.0);
+    assert_eq!(kode_meta.1, kit_meta.1);
+}
