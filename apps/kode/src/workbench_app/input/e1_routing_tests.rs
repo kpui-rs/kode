@@ -258,7 +258,9 @@ fn idea_editor_and_search_shortcuts_audit() {
     assert!(state.shell.w6.quick_open.open);
     assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
 
-    // Ctrl+D selects word (whole_word) and adds next occurrence; Ctrl+Shift+D duplicates line.
+    // Under VS Code preset, Ctrl+D selects word (whole_word) and adds next occurrence;
+    // Ctrl+Shift+D duplicates line.
+    state.shell.w6.keymap_preset = crate::workbench_app::picker::KeymapPreset::VsCode;
     if let Ok(mut c) = state.controller.try_borrow_mut() {
         c.jump_to_line_col(0, 0);
     }
@@ -279,6 +281,7 @@ fn idea_editor_and_search_shortcuts_audit() {
     ));
     assert_eq!(state.shell.w6.multi_cursor_count, 2);
     assert!(handle_platform_event(&mut state, &key_down(VK_ESCAPE, 0)));
+    state.shell.w6.keymap_preset = crate::workbench_app::picker::KeymapPreset::IntelliJIdea;
     assert!(handle_platform_event(
         &mut state,
         &key_down(VK_D, MOD_CONTROL | MOD_SHIFT)

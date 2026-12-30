@@ -22,9 +22,10 @@ use crate::workbench_app::messages::WorkbenchMsg;
 
 const VK_END: u32 = 0x23;
 const VK_ESCAPE: u32 = 0x1B;
-const VK_D: u32 = 0x44;
+const VK_J: u32 = 0x4A;
 const VK_L: u32 = 0x4C;
 const VK_Z: u32 = 0x5A;
+const MOD_ALT: u16 = 4;
 
 /// Scenario 1: Chinese IME preedit renders live without mutating buffer, commit edits once,
 /// Ctrl+Z undoes cleanly, and Esc cancels provisional preedit cleanly.
@@ -106,7 +107,7 @@ fn f1_01_chinese_ime_preedit_commit_undo_and_esc() {
     assert_eq!(buffer_text(&controller), "hello\n");
 }
 
-/// Scenario 2: Multi-cursor / multi-occurrence selection via live Ctrl+D and Ctrl+Shift+L.
+/// Scenario 2: Multi-cursor / multi-occurrence selection via live Alt+J and Ctrl+Shift+L.
 #[test]
 fn f1_02_multi_cursor_multi_occurrence_live_flow() {
     let project = TempProject::new("multicursor", "alpha beta alpha gamma alpha\n");
@@ -115,9 +116,9 @@ fn f1_02_multi_cursor_multi_occurrence_live_flow() {
     rt.rebuild_frame()
         .unwrap_or_else(|e| panic!("rebuild failed: {e}"));
 
-    // Ctrl+D with active selection adds the next occurrence.
-    pump_events(&mut rt, &queue, [key_down(VK_D, MOD_CONTROL)]);
-    let after_ctrl_d = rt
+    // Under default preset, Alt+J with active selection adds the next occurrence.
+    pump_events(&mut rt, &queue, [key_down(VK_J, MOD_ALT)]);
+    let after_alt_j = rt
         .state()
         .unwrap_or_else(|e| panic!("state read failed: {e}"))
         .0
@@ -125,8 +126,8 @@ fn f1_02_multi_cursor_multi_occurrence_live_flow() {
         .w6
         .multi_cursor_count;
     assert_eq!(
-        after_ctrl_d, 2,
-        "Ctrl+D with active selection must add next occurrence"
+        after_alt_j, 2,
+        "Alt+J with active selection must add next occurrence"
     );
 
     // Ctrl+Shift+L selects all remaining occurrences.

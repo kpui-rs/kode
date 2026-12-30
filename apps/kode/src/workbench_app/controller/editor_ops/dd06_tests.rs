@@ -102,6 +102,7 @@ fn dd06_multiline_tab_and_shift_tab_spaces_and_hard_tabs() {
 #[test]
 fn dd06_ctrl_d_whole_word_replace_backspace_paste_and_single_undo() {
     let (dir, mut state) = make_state("mc-ctrl-d", "main.rs", "foo foobar foo baz foo\n");
+    state.shell.w6.keymap_preset = crate::workbench_app::picker::KeymapPreset::VsCode;
     state.controller.borrow_mut().place_cursor_at_byte(1, false);
     // 1st Ctrl+D selects word `foo` with whole_word=true.
     assert!(handle_platform_input(&mut state, &key_down(VK_D, MOD_CONTROL)));
@@ -166,6 +167,7 @@ fn dd06_ctrl_d_whole_word_replace_backspace_paste_and_single_undo() {
 #[test]
 fn dd06_cursor_undo_ctrl_u_and_delete_line_ctrl_shift_k() {
     let (dir, mut state) = make_state("ctrl-u-k", "main.rs", "aaa\nbbb\naaa\n");
+    state.shell.w6.keymap_preset = crate::workbench_app::picker::KeymapPreset::VsCode;
     state.controller.borrow_mut().place_cursor_at_byte(1, false);
     assert!(handle_platform_input(&mut state, &key_down(VK_D, MOD_CONTROL)));
     assert!(handle_platform_input(&mut state, &key_down(VK_D, MOD_CONTROL)));

@@ -281,6 +281,22 @@ impl DocumentUndoState {
         self.grouped.is_dirty()
     }
 
+    /// Records the post-edit cursor/selection snapshot for `view_id` on the newest undo entry.
+    pub(super) fn update_last_after_view_state(
+        &mut self,
+        view_id: ViewId,
+        state: ViewCursorState,
+    ) {
+        if let Some(last) = self.undo_cursors.last_mut() {
+            last.after_cursor = state.offset;
+            if let Some((_, existing)) = last.after_views.iter_mut().find(|(id, _)| *id == view_id) {
+                *existing = state;
+            } else {
+                last.after_views.push((view_id, state));
+            }
+        }
+    }
+
     /// Transfers one snapshot pair between undo and redo stacks on history traversal.
     pub(super) fn pop_transition(&mut self, is_undo: bool) -> Option<HistoryStepRestore> {
         if is_undo {

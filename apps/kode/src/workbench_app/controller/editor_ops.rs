@@ -10,6 +10,7 @@ mod edit_actions;
 mod editing;
 mod gesture_scroll;
 mod history;
+mod line_ops;
 mod multicursor_ops;
 mod persistence;
 mod pointer;
@@ -28,10 +29,9 @@ pub(crate) use self::search::FindOptions;
 
 use kode_buffer::{ByteOffset, SearchDirection};
 use kode_core::services::DocumentId;
-use kode_editor::commands::{move_lines_down, move_lines_up};
 
 pub(super) use self::history::DocumentUndoState;
-use self::history::{CoalescePolicy, CursorHistoryEntry, active_line_range, minimal_byte_diff};
+use self::history::{CoalescePolicy, CursorHistoryEntry};
 use self::search::collect_bounded_matches;
 #[cfg(test)]
 use self::search::word_range_at;
@@ -418,39 +418,7 @@ impl KodeWorkbench {
 
     /// Shared implementation for moving lines up or down within bounded document size.
     fn move_active_lines(&mut self, up: bool) -> Result<bool, String> {
-        let (edit_start, edit_end, replacement, new_cursor) = {
-            let Some(tab) = self.active_tab() else {
-                return Ok(false);
-            };
-            let buffer = tab.buffer();
-            let doc_len = buffer.len();
-            if doc_len > MAX_LINE_MOVE_BYTES {
-                return Ok(false);
-            }
-            let text = buffer
-                .read_text()
-                .map_err(|error| format!("line move read failed: {error}"))?;
-            let state = self.active_view_state();
-            let (start_line, end_line) = active_line_range(buffer, state);
-            let moved = if up {
-                move_lines_up(&text, start_line, end_line)
-            } else {
-                move_lines_down(&text, start_line, end_line)
-            };
-            let Some(result) = moved else {
-                return Ok(false);
-            };
-            let (start, old_end, slice) = minimal_byte_diff(&text, &result.text);
-            (start, old_end, slice.to_owned(), result.cursor_byte.0)
-        };
-        self.apply_tracked_edit_with_cursor(
-            ByteOffset(edit_start),
-            ByteOffset(edit_end),
-            &replacement,
-            true,
-            Some(new_cursor),
-        )?;
-        Ok(true)
+        self.move_active_lines_impl(up)
     }
 
     /// Applies a manual per-document language override and invalidates cached highlights.

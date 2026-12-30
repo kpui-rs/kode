@@ -238,7 +238,7 @@ pub(crate) fn apply_quick_open_accept(
             state.shell.preview_active = false; state.shell.active_input = ActiveInput::Editor;
             let (mut next_scroll, mut active_raw) = (state.shell.editor_scroll_line, None);
             super::reduce::with_controller(state, |c| {
-                c.open_file(&path)?; c.jump_to_line_col(line.saturating_sub(1), col.saturating_sub(1));
+                c.open_file(&path)?; c.jump_to_line_col_centered(line.saturating_sub(1), col.saturating_sub(1));
                 next_scroll = c.active_view_state().scroll_line; active_raw = c.active_view_id().map(kode_core::services::ViewId::raw); Ok(())
             })?;
             state.shell.w6.tabs_ui.reveal_active_tab(active_raw); state.shell.editor_scroll_line = next_scroll; Ok(())
@@ -247,7 +247,7 @@ pub(crate) fn apply_quick_open_accept(
             state.shell.active_input = ActiveInput::Editor;
             let mut next_scroll = state.shell.editor_scroll_line;
             super::reduce::with_controller(state, |c| {
-                c.jump_to_line_col(line.saturating_sub(1), col.saturating_sub(1));
+                c.jump_to_line_col_centered(line.saturating_sub(1), col.saturating_sub(1));
                 next_scroll = c.active_view_state().scroll_line;
                 Ok(())
             })?;

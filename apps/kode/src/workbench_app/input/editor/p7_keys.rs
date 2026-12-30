@@ -140,6 +140,10 @@ fn handle_select_all_occurrences(state: &mut WorkbenchState) -> Option<bool> {
 
 fn handle_shift_alt_chord(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {
     match virtual_key {
+        VK_UP => Some(with_notice(state, |c| c.move_active_lines_up().map(|_| ()))),
+        VK_DOWN => Some(with_notice(state, |c| {
+            c.move_active_lines_down().map(|_| ())
+        })),
         VK_A => {
             state.shell.suppress_ctrl_char = Some('a');
             Some(with_notice(state, |c| {
@@ -169,25 +173,44 @@ fn handle_shift_alt_chord(state: &mut WorkbenchState, virtual_key: u32) -> Optio
     }
 }
 
-/// Handles `Ctrl+D`: selects the word under caret (with `whole_word`) or adds the next
-/// occurrence as a full selected range in `SelectionSet`.
+/// Handles `Ctrl+D` according to the active keymap preset and user overrides in Editor scope.
+///
+/// The default desktop preset duplicates the active line or selection; VS Code preset selects
+/// the next occurrence; Eclipse preset deletes the line. Commit/Git Log `Ctrl+D` routes earlier
+/// and never reaches this handler.
 pub(super) fn handle_ctrl_d(state: &mut WorkbenchState) -> bool {
+    use super::super::keymap::{FocusScope, ResolvedKeyAction, resolve_chord};
     state.shell.suppress_ctrl_char = Some('d');
-    let extra_c = state.shell.w6.editor_extra_carets.clone();
-    let extra_s = state.shell.w6.editor_extra_selections.clone();
-    let res = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "editor busy".to_string())
-        .and_then(|mut c| {
-            c.ensure_active_selection_set(&extra_c, &extra_s);
-            c.add_next_occurrence_mc_tuple()
-        });
-    match res {
-        Ok((added, proj)) => {
-            edit_entry::sync_mc_projection(state, proj);
-            added
+    match resolve_chord(
+        state.shell.w6.keymap_preset,
+        &state.shell.w6.keymap_overrides,
+        FocusScope::Editor,
+        "Ctrl+D",
+    ) {
+        Some(ResolvedKeyAction::DuplicateLine) => {
+            with_notice(state, |c| c.duplicate_active_line().map(|_| ()))
         }
-        Err(_) => false,
+        Some(ResolvedKeyAction::DeleteLine) => {
+            with_notice(state, |c| c.delete_active_lines().map(|_| ()))
+        }
+        _ => {
+            let extra_c = state.shell.w6.editor_extra_carets.clone();
+            let extra_s = state.shell.w6.editor_extra_selections.clone();
+            let res = state
+                .controller
+                .try_borrow_mut()
+                .map_err(|_| "editor busy".to_string())
+                .and_then(|mut c| {
+                    c.ensure_active_selection_set(&extra_c, &extra_s);
+                    c.add_next_occurrence_mc_tuple()
+                });
+            match res {
+                Ok((added, proj)) => {
+                    edit_entry::sync_mc_projection(state, proj);
+                    added
+                }
+                Err(_) => false,
+            }
+        }
     }
 }

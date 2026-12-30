@@ -226,10 +226,7 @@ impl KodeWorkbench {
         let max_line = buffer.line_count().saturating_sub(1);
         let target_line = line.min(max_line);
         let line_start = buffer.line_to_offset(target_line).map_or(0, |off| off.0);
-        let next_start = buffer
-            .line_to_offset(target_line.saturating_add(1))
-            .map_or(buffer.len(), |off| off.0);
-        let line_end = next_start.max(line_start);
+        let line_end = super::cursor::line_end_offset(buffer, target_line, line_start);
         let byte = super::super::grapheme::offset_at_grapheme_col(
             buffer,
             line_start,
