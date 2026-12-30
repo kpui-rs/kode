@@ -16,16 +16,20 @@ use super::super::super::common::{RenderContext, spacer};
 use super::log_models::VirtualUncommittedRow;
 use super::repo_visuals::{emit_filled_tag, emit_repo_square};
 use super::winc_icons::{apply_fixed_h, apply_fixed_w};
-use super::winc_palette::{AMBER_TAG_COLOR, format_full_timestamp, repo_badge_color};
+use super::winc_palette::{
+    AMBER_TAG_COLOR, collect_workspace_repo_names, format_full_timestamp,
+    repo_badge_color_in_workspace,
+};
 use super::winc_palette;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::shell_state::{DrawerMode, split_bottom_height};
 
-/// Emits the simultaneous top Changed Files (~62%) + bottom Commit Details (~38%) pane.
+/// Emits the simultaneous top Changed Files (~55%) + bottom Commit Details (~45%, min 92px) pane.
 pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let styles = &context.styles.shell.git_diff;
     let data = &context.view.git_log;
-    let repo_name = active_repo_name(context);
+    let workspace_names = collect_workspace_repo_names(context);
+    let repo_name = selected_repo_name(context);
     writer.begin_container(node, styles.log_details_pane);
     if let Some(w10) = context.w10 {
         let panes = crate::workbench_app::layout_prefs::GitPaneVisibility {
@@ -50,9 +54,14 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
             DrawerMode::Hidden => 280.0,
             DrawerMode::Split => split_bottom_height(context.viewport.height.0, context.diff_toolbar) - 31.0,
         })
-        .max(120.0);
-    let top_h = ((total_h - 1.0) * 0.62).round().max(64.0);
-    let bottom_h = (total_h - 1.0 - top_h).max(48.0);
+        .max(140.0);
+    let usable_h = (total_h - 1.0).max(139.0);
+    let mut bottom_h = (usable_h * 0.45).round().max(92.0);
+    let mut top_h = (usable_h - bottom_h).max(48.0);
+    if top_h + bottom_h > usable_h {
+        bottom_h = (usable_h - top_h).max(48.0);
+        top_h = (usable_h - bottom_h).max(48.0);
+    }
 
     let (details, uncommitted, file_count) = if data.virtual_row_selected
         && let Some(row) = data.virtual_uncommitted.as_ref()
@@ -64,25 +73,25 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, node: N
         (None, None, 0)
     };
 
-    // TOP HALF (~62%): Changed Files Tree (or centered empty prompt).
+    // TOP HALF (~55%): Changed Files Tree (or centered empty prompt).
     let top_node = node.child(3);
     writer.begin_container(top_node, styles.log_center_pane);
     apply_fixed_h(writer, top_h);
-    emit_files_pane(writer, context, details, uncommitted, file_count, repo_name, top_node);
+    emit_files_pane(writer, context, details, uncommitted, file_count, repo_name, &workspace_names, top_node);
     writer.end();
 
     // Crisp 1px horizontal splitter.
     writer.begin_container(node.child(4), styles.diff_divider_h);
     writer.end();
 
-    // BOTTOM HALF (~38%): Commit Details (or centered empty prompt).
+    // BOTTOM HALF (~45%, min 92px): Commit Details (or centered empty prompt).
     let bottom_node = node.child(5);
     writer.begin_container(bottom_node, styles.log_center_pane);
     apply_fixed_h(writer, bottom_h);
     if let Some(d) = details {
-        emit_commit_details_content(writer, context, d, repo_name, bottom_node);
+        emit_commit_details_content(writer, context, d, repo_name, &workspace_names, bottom_node);
     } else if let Some(u) = uncommitted {
-        emit_virtual_details_content(writer, context, u, repo_name, bottom_node);
+        emit_virtual_details_content(writer, context, u, repo_name, &workspace_names, bottom_node);
     } else {
         emit_centered_empty(writer, context, bottom_node, &tr("git-w21-commit-details-empty"));
     }
@@ -114,6 +123,7 @@ fn emit_virtual_details_content(
     context: &RenderContext<'_>,
     row: &VirtualUncommittedRow,
     repo_name: &str,
+    workspace_names: &[String],
     node: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
@@ -133,13 +143,15 @@ fn emit_virtual_details_content(
             ],
         );
         let meta = node.child(1).child(2);
-        writer.container(meta, context.styles.shell.frame.fit_row, |writer| {
-            emit_repo_square(writer, meta.child(1), context.styles.shell.frame.fit_row, 12.0, repo_badge_color(repo_name));
-            let gap = meta.child(2);
-            writer.begin_container(gap, context.styles.shell.frame.fit_row);
-            apply_fixed_w(writer, 6.0);
-            writer.end();
-            writer.text_styled(meta.child(3), context.styles.text.muted, &summary);
+        writer.container(meta, styles.log_author_row, |writer| {
+            emit_repo_square(
+                writer,
+                meta.child(1),
+                context.styles.shell.frame.fit_row,
+                12.0,
+                repo_badge_color_in_workspace(repo_name, workspace_names),
+            );
+            writer.text_styled(meta.child(3), styles.log_author_email, &summary);
         });
     });
 }
@@ -149,6 +161,7 @@ fn emit_commit_details_content(
     context: &RenderContext<'_>,
     details: &CommitDetails,
     repo_name: &str,
+    workspace_names: &[String],
     node: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
@@ -158,10 +171,11 @@ fn emit_commit_details_content(
     writer.container(scroll, styles.log_details_scroll, |writer| {
         let box_node = scroll.child(1);
         writer.container(box_node, styles.log_meta_box, |writer| {
-            // Bold commit title (`13-14px`, crisp primary text, wraps cleanly).
-            writer.text_styled(box_node.child(1), styles.log_details_subject, &details.subject);
+            // Row 1: Bold commit title (`12.5px`, crisp primary text, compact 1-2 line cap).
+            let title = super::graph_lanes_ui::truncate_width(&details.subject, 88);
+            writer.text_styled(box_node.child(1), styles.log_details_subject, &title);
 
-            // Metadata row: `[12x12 color square] <short-hash> Author <name> <<email>>, <YYYY-MM-DD HH:mm>`.
+            // Row 2: SINGLE inline `NoWrap + Ellipsis` metadata line (NO split two-column gap!).
             let meta_row = box_node.child(2);
             writer.container(meta_row, styles.log_author_row, |writer| {
                 emit_repo_square(
@@ -169,65 +183,96 @@ fn emit_commit_details_content(
                     meta_row.child(1),
                     context.styles.shell.frame.fit_row,
                     12.0,
-                    repo_badge_color(repo_name),
+                    repo_badge_color_in_workspace(repo_name, workspace_names),
                 );
-                let gap = meta_row.child(2);
-                writer.begin_container(gap, context.styles.shell.frame.fit_row);
-                apply_fixed_w(writer, 6.0);
-                writer.end();
                 let ts = format_full_timestamp(&details.author_date);
                 let author_prefix = tr("git-w21-author-prefix");
-                let head_line = format!("{} {author_prefix} {}", details.short_oid, details.author);
-                writer.text_styled(meta_row.child(3), styles.log_details_body, &head_line);
-                if !details.author_email.is_empty() {
-                    let email_ts = format!(" <{}>, {ts}", details.author_email);
-                    writer.text_styled(meta_row.child(4), styles.log_author_email, &email_ts);
+                let meta_text = if !details.author_email.is_empty() {
+                    format!(
+                        "{} {author_prefix} {} <{}>, {ts}",
+                        details.short_oid, details.author, details.author_email
+                    )
                 } else {
-                    let only_ts = format!(", {ts}");
-                    writer.text_styled(meta_row.child(4), styles.log_author_email, &only_ts);
-                }
+                    format!("{} {author_prefix} {}, {ts}", details.short_oid, details.author)
+                };
+                writer.text_styled(meta_row.child(2), styles.log_author_email, &meta_text);
             });
 
-            // Ref tags row: amber tag for HEAD, clean muted/colored tags for refs.
+            // Row 3: Deduplicated ref tags row (`HEAD`, `main`, `origin/main` — zero duplicate HEAD).
             let ref_row = box_node.child(3);
-            let commit_refs = data
-                .commits
-                .iter()
-                .find(|c| c.oid == details.oid)
-                .map(|c| merge_commit_refs(&c.refs, data.head_branch.as_deref()));
-            writer.container(ref_row, context.styles.shell.frame.fit_row, |writer| {
-                let mut slot_idx = 1_u64;
-                let has_head = commit_refs
-                    .as_ref()
-                    .is_some_and(|s| s.visible.iter().any(|b| b.is_head));
-                if has_head {
-                    emit_ref_tag_chip(writer, context, ref_row.child(slot_idx), "HEAD", AMBER_TAG_COLOR, palette.bg);
-                    slot_idx += 1;
-                }
-                if let Some(summary) = commit_refs {
-                    for badge in &summary.visible {
-                        let color = if badge.is_head {
+            let tags = collect_dedup_detail_tags(
+                data.commits
+                    .iter()
+                    .find(|c| c.oid == details.oid)
+                    .map(|c| c.refs.as_slice())
+                    .unwrap_or(&[]),
+                data.head_branch.as_deref(),
+            );
+            if !tags.is_empty() {
+                writer.container(ref_row, context.styles.shell.frame.fit_row, |writer| {
+                    for (idx, (label, is_head)) in tags.iter().enumerate() {
+                        let color = if *is_head {
                             AMBER_TAG_COLOR
                         } else {
                             palette.text_muted
                         };
-                        emit_ref_tag_chip(writer, context, ref_row.child(slot_idx), &badge.label, color, palette.bg);
-                        slot_idx += 1;
+                        emit_ref_tag_chip(
+                            writer,
+                            context,
+                            ref_row.child(idx as u64 + 1),
+                            label,
+                            color,
+                            palette.bg,
+                        );
                     }
-                }
-            });
-
-            // Optional clickable parent commit links.
-            if !details.parents.is_empty() {
-                emit_parent_links_row(writer, context, details, box_node.child(5));
+                });
             }
 
             let body = details.body.trim();
             if !body.is_empty() {
                 writer.text_styled(box_node.child(4), styles.log_details_body, body);
             }
+
+            // Optional clickable parent commit links inside scroll region below tags/body.
+            if !details.parents.is_empty() {
+                emit_parent_links_row(writer, context, details, box_node.child(5));
+            }
         });
     });
+}
+
+fn collect_dedup_detail_tags(raw_refs: &[String], head_branch: Option<&str>) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    let mut push_unique = |label: String, is_head: bool| {
+        if !label.is_empty() && !out.iter().any(|(existing, _)| existing == &label) {
+            out.push((label, is_head));
+        }
+    };
+    let summary = merge_commit_refs(raw_refs, head_branch);
+    let has_head = summary.visible.iter().any(|b| b.is_head)
+        || raw_refs.iter().any(|r| r == "HEAD" || r.starts_with("HEAD -> "));
+    if has_head {
+        push_unique("HEAD".to_owned(), true);
+    }
+    for raw in raw_refs {
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed == "HEAD"
+            || trimmed.ends_with("/HEAD")
+            || trimmed.contains("refs/kode-backup/")
+            || trimmed.contains("refs/kode-backups/")
+        {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix("HEAD -> ") {
+            push_unique(rest.trim().to_owned(), false);
+        } else if let Some(tag) = trimmed.strip_prefix("tag: ") {
+            push_unique(format!("tag:{}", tag.trim()), false);
+        } else {
+            push_unique(trimmed.to_owned(), false);
+        }
+    }
+    out
 }
 
 fn emit_parent_links_row(
@@ -283,15 +328,41 @@ fn emit_ref_tag_chip(
     });
 }
 
-fn active_repo_name<'a>(context: &'a RenderContext<'_>) -> &'a str {
+fn selected_repo_name<'a>(context: &'a RenderContext<'_>) -> &'a str {
+    let data = &context.view.git_log;
+    if !data.virtual_row_selected
+        && let Some(handle) = data.selected_handle
+        && let Some(name) = data.commit_repo_names.get(&handle)
+    {
+        return name.as_str();
+    }
     let multi = &context.shell.w6.git_multi;
     if let Some(idx) = multi.log_filter_repo_index.or(multi.active_index)
         && let Some(repo) = multi.repos.get(idx)
     {
         return repo.name.as_str();
     }
-    if !context.view.git_log.repo_name.is_empty() {
-        return context.view.git_log.repo_name.as_str();
+    if !data.repo_name.is_empty() {
+        return data.repo_name.as_str();
     }
     "kode"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::collect_dedup_detail_tags;
+
+    #[test]
+    fn detail_tags_deduplicate_head_and_skip_symbolic_remote_head() {
+        let raw = vec![
+            "HEAD -> main".to_owned(),
+            "origin/main".to_owned(),
+            "origin/HEAD".to_owned(),
+            "tag: v1.0.0".to_owned(),
+        ];
+        let tags = collect_dedup_detail_tags(&raw, Some("main"));
+        let labels: Vec<&str> = tags.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(labels, vec!["HEAD", "main", "origin/main", "tag:v1.0.0"]);
+        assert_eq!(labels.iter().filter(|l| **l == "HEAD").count(), 1);
+    }
 }

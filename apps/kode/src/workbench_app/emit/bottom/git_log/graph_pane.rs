@@ -23,7 +23,10 @@ use super::log_models::{VIRTUAL_UNCOMMITTED_HANDLE, VirtualUncommittedRow};
 use super::popups::{GitLogW9Routes, emit_repo_op_banner};
 use super::repo_visuals::emit_repo_stripe;
 use super::winc_icons::{apply_fixed_h, apply_fixed_w};
-use super::winc_palette::{VIVID_SELECT_BG, format_full_timestamp, repo_badge_color};
+use super::winc_palette::{
+    VIVID_SELECT_BG, collect_workspace_repo_names, format_full_timestamp,
+    repo_badge_color_in_workspace,
+};
 use super::{
     GIT_LOG_COMMIT_ROW_HEIGHT_PX, LOG_BRANCHES_WIDTH_PX, LOG_HEADER_HEIGHT_PX, LOG_RAIL_WIDTH_PX,
     winc_palette,
@@ -33,7 +36,7 @@ use crate::workbench_app::messages::G3Command;
 
 const BADGE_SHARE: f32 = 0.45;
 const AUTHOR_COL_WIDTH_PX: f32 = 104.0;
-const DATE_COL_WIDTH_PX: f32 = 112.0;
+const DATE_COL_WIDTH_PX: f32 = 118.0;
 
 fn visible_commit_budget(context: &RenderContext<'_>) -> usize {
     if let Some(height) = context
@@ -170,7 +173,9 @@ fn emit_commit_rows(
         .and_then(|idx| data.graph_rows.get(idx))
         .map(|g| g.node_lane);
     let head_info = find_head_lane(data);
-    let stripe_color = repo_badge_color(active_repo_name(context));
+    let workspace_names = collect_workspace_repo_names(context);
+    let fallback_repo = active_repo_name(context);
+    let default_stripe = repo_badge_color_in_workspace(fallback_repo, &workspace_names);
     writer.container(rows, styles.log_center_pane, |writer| {
         if let Some(uncommitted) = data.virtual_uncommitted.as_ref()
             && params.show_virtual
@@ -181,7 +186,7 @@ fn emit_commit_rows(
                 uncommitted,
                 max_lanes,
                 head_info,
-                stripe_color,
+                default_stripe,
                 rows.child(50),
             );
         }
@@ -198,6 +203,11 @@ fn emit_commit_rows(
             .enumerate()
         {
             let layout = data.graph_rows.get(params.start + offset);
+            let owner_name = data
+                .commit_repo_names
+                .get(&commit.handle)
+                .map_or(fallback_repo, String::as_str);
+            let stripe_color = repo_badge_color_in_workspace(owner_name, &workspace_names);
             emit_commit_row(
                 writer,
                 context,

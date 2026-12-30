@@ -109,6 +109,9 @@ pub(crate) struct GitLogViewData {
     pub(crate) origin_collapsed: bool,
     pub(crate) expanded_log_repos: std::collections::BTreeSet<usize>,
     pub(crate) repo_name: String,
+    pub(crate) commit_repo_names: std::collections::HashMap<CommitHandle, String>,
+    pub(crate) all_repo_names: Vec<String>,
+    pub(crate) selected_repo_section: Option<(usize, kode_git::GitRefKind)>,
 }
 
 impl GitLogViewData {
@@ -152,6 +155,9 @@ impl GitLogViewData {
             origin_collapsed: false,
             expanded_log_repos: std::collections::BTreeSet::new(),
             repo_name: String::new(),
+            commit_repo_names: std::collections::HashMap::new(),
+            all_repo_names: Vec::new(),
+            selected_repo_section: None,
         }
     }
 }

@@ -89,6 +89,10 @@ pub fn load_refs(repo: &GitCliRepo) -> Result<Vec<GitRefEntry>, GitError> {
         let kind = if full_ref.starts_with("refs/heads/") {
             GitRefKind::Local
         } else if full_ref.starts_with("refs/remotes/") {
+            // Skip symbolic remote HEAD refs (e.g. refs/remotes/origin/HEAD -> short name "origin").
+            if full_ref.ends_with("/HEAD") {
+                continue;
+            }
             GitRefKind::Remote
         } else if full_ref.starts_with("refs/tags/") {
             GitRefKind::Tag

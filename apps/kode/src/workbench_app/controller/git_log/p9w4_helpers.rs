@@ -90,6 +90,10 @@ pub(crate) const REF_EXPAND_ALL_GROUPS_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 
 pub(crate) const REF_COLLAPSE_ALL_GROUPS_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 19;
 /// Sentinel range encoding per-repo branch expand/collapse toggles (`base + repo_index`).
 pub(crate) const REF_REPO_EXPAND_BASE: u64 = REF_GROUP_COLLAPSE_BASE + 0x100;
+/// Sentinel range selecting one repository under the `Local` section (`base + repo_index`).
+pub(crate) const REF_REPO_SELECT_LOCAL_BASE: u64 = REF_GROUP_COLLAPSE_BASE + 0x1_000;
+/// Sentinel range selecting one repository under the `Remote` section (`base + repo_index`).
+pub(crate) const REF_REPO_SELECT_REMOTE_BASE: u64 = REF_GROUP_COLLAPSE_BASE + 0x2_000;
 
 /// Stable bit mask for one ref group inside `WpE4State::collapsed_ref_groups`.
 pub(crate) const fn ref_group_bit(kind: GitRefKind) -> u8 {
@@ -111,9 +115,28 @@ pub(crate) const fn ref_repo_expand_payload(repo_index: usize) -> u64 {
     REF_REPO_EXPAND_BASE + repo_index as u64
 }
 
+/// Encodes a per-repo selection payload tagged with its tree section (`Local` or `Remote`).
+pub(crate) const fn ref_repo_select_payload(repo_index: usize, section: GitRefKind) -> u64 {
+    match section {
+        GitRefKind::Remote => REF_REPO_SELECT_REMOTE_BASE + repo_index as u64,
+        _ => REF_REPO_SELECT_LOCAL_BASE + repo_index as u64,
+    }
+}
+
+/// Decodes a per-repo selection payload back into `(repo_index, section)`.
+pub(crate) const fn ref_repo_select_from_payload(raw: u64) -> Option<(usize, GitRefKind)> {
+    if raw >= REF_REPO_SELECT_REMOTE_BASE {
+        Some(((raw - REF_REPO_SELECT_REMOTE_BASE) as usize, GitRefKind::Remote))
+    } else if raw >= REF_REPO_SELECT_LOCAL_BASE {
+        Some(((raw - REF_REPO_SELECT_LOCAL_BASE) as usize, GitRefKind::Local))
+    } else {
+        None
+    }
+}
+
 /// Decodes a per-repo expand/collapse toggle payload if inside the reserved range.
 pub(crate) const fn ref_repo_index_from_expand_payload(raw: u64) -> Option<usize> {
-    if raw >= REF_REPO_EXPAND_BASE {
+    if raw >= REF_REPO_EXPAND_BASE && raw < REF_REPO_SELECT_LOCAL_BASE {
         Some((raw - REF_REPO_EXPAND_BASE) as usize)
     } else {
         None

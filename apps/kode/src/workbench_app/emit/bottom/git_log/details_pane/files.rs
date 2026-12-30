@@ -11,7 +11,7 @@ use super::super::super::super::common::{RenderContext, command_action, g3_actio
 use super::super::log_models::VirtualUncommittedRow;
 use super::super::repo_visuals::{CompactGlyph, emit_compact_glyph, emit_repo_square};
 use super::super::winc_icons::{apply_fixed_h, apply_fixed_size, apply_fixed_w};
-use super::super::winc_palette::repo_badge_color;
+use super::super::winc_palette::repo_badge_color_in_workspace;
 use super::super::{LOG_FILE_ROW_HEIGHT_PX, LOG_MINI_TOOLBAR_HEIGHT_PX, winc_palette};
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::GitLogController;
@@ -21,6 +21,7 @@ use crate::workbench_app::messages::{Command, G3Command};
 const MAX_VISIBLE_DETAIL_ROWS: usize = GitLogController::MAX_VISIBLE_DETAIL_ROWS;
 
 /// Emits the top Changed Files toolbar + repo header + hierarchical tree (or empty state).
+#[allow(clippy::too_many_arguments, reason = "Direct emitter helper forwarding pane state")]
 pub(super) fn emit_files_pane(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -28,6 +29,7 @@ pub(super) fn emit_files_pane(
     uncommitted: Option<&VirtualUncommittedRow>,
     file_count: usize,
     repo_name: &str,
+    workspace_names: &[String],
     node: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
@@ -80,7 +82,7 @@ pub(super) fn emit_files_pane(
                 repo_hdr.child(1),
                 context.styles.shell.frame.fit_row,
                 12.0,
-                repo_badge_color(repo_name),
+                repo_badge_color_in_workspace(repo_name, workspace_names),
             );
             writer.text_styled(repo_hdr.child(2), context.styles.text.title, repo_name);
             let count_txt = tr_args(

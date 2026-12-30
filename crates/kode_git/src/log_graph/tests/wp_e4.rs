@@ -117,7 +117,7 @@ fn stream_log_nul_parser_and_args_preserve_pipes_and_exclude_backups() {
         .unwrap_or_else(|e| panic!("parse failed: {e}"));
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].subject, "fix: keep | pipes & emoji");
-    assert_eq!(parsed[0].date, "2023-11-14");
+    assert_eq!(parsed[0].date, "2023-11-14 22:13");
     assert_eq!(parsed[0].refs, vec!["HEAD -> main", "origin/main"]);
 }
 

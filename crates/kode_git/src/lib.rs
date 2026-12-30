@@ -137,9 +137,10 @@ pub use log_graph::{
     DEFAULT_CONSOLE_CAPACITY, DiffstatBlock, FilterDebouncer, GitConsoleEntry, GitConsoleLog,
     GitLogCommit, GitLogFilter, GitOid, GitRefEntry, GitRefKind, GraphPaginator, INITIAL_LOG_BATCH,
     LOG_FILTER_DEBOUNCE_MS, LOG_LOAD_OLDER_STEP, LOG_PREFETCH_ROWS, LaneEdge,
-    MAX_INLINE_REF_BADGES, MAX_LOG_WINDOW, MergedRefBadge, MergedRefSummary, RawCommitRecord,
-    RefBadgeKind, STREAM_LOG_FORMAT, build_commit_file_tree, build_stream_log_args,
-    compute_diffstat_bars, flatten_commit_files, load_commit_details, load_file_history, load_refs,
+    MAX_INLINE_REF_BADGES, MAX_LOG_WINDOW, MERGED_LOG_PER_REPO_LIMIT, MERGED_LOG_TOTAL_LIMIT,
+    MergedCommitEntry, MergedRefBadge, MergedRefSummary, RawCommitRecord, RefBadgeKind,
+    STREAM_LOG_FORMAT, build_commit_file_tree, build_stream_log_args, compute_diffstat_bars,
+    flatten_commit_files, load_commit_details, load_file_history, load_merged_log, load_refs,
     load_selection_history, load_stream_page, merge_commit_refs, next_doubling_batch,
     parse_stream_log_nul, redact_sensitive_text, should_prefetch_more,
 };

@@ -18,13 +18,12 @@ use super::super::super::common::{RenderContext, g3_action, spacer};
 use super::graph_lanes_ui;
 use super::repo_visuals::emit_filled_tag;
 use super::winc_icons::{apply_fixed_h, apply_fixed_w, emit_star_mark};
-use super::winc_palette::AMBER_TAG_COLOR;
+use super::winc_palette::{AMBER_TAG_COLOR, collect_workspace_repo_names};
 use super::{
     GIT_LOG_COMMIT_ROW_HEIGHT_PX, LOG_BRANCHES_WIDTH_PX, LOG_MINI_TOOLBAR_HEIGHT_PX, winc_palette,
 };
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::GitLogController;
-use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::input::splitters::layout_override_fixed_w;
 use crate::workbench_app::layout_prefs::GitPaneVisibility;
@@ -40,7 +39,7 @@ pub(super) fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_
     let data = &context.view.git_log;
     let multi = &context.shell.w6.git_multi;
     let query = context.shell.w6.git_log_refs_filter.as_str();
-    let active_repo_index = multi.log_filter_repo_index.or(multi.active_index);
+    let workspace_names = collect_workspace_repo_names(context);
     let flat_rows = collect_ref_rows(CollectRefRowsArgs {
         refs: &data.refs,
         repos: &multi.repos,
@@ -49,7 +48,7 @@ pub(super) fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_
         group_by_repo: data.group_by_repo,
         origin_collapsed: data.origin_collapsed,
         expanded_repos: &data.expanded_log_repos,
-        active_repo_index,
+        selected_repo_section: data.selected_repo_section,
     });
     let visible_rows = refs_visible_rows(context);
     let viewport = ListViewport::new(
@@ -81,7 +80,7 @@ pub(super) fn emit_refs_pane(writer: &mut SlotWriter, context: &RenderContext<'_
         emit_options_popover(writer, context, node.child(2));
     }
     emit_accessible_ref_count(writer, context, node.child(9), data.refs.len());
-    emit_refs_body(writer, context, node.child(3), &flat_rows, viewport, track_px);
+    emit_refs_body(writer, context, node.child(3), &flat_rows, &workspace_names, viewport, track_px);
     writer.end();
 }
 
@@ -90,6 +89,7 @@ fn emit_refs_body(
     context: &RenderContext<'_>,
     body: NodeKey,
     flat_rows: &[RefRow<'_>],
+    workspace_names: &[String],
     viewport: ListViewport,
     track_px: f32,
 ) {
@@ -113,7 +113,14 @@ fn emit_refs_body(
                     }
                     RefRow::RepoHeader { repo_index, name, expanded, section, is_selected } => {
                         let slot_id = match section { GitRefKind::Remote => 4_000 + *repo_index as u64, _ => 3_500 + *repo_index as u64 };
-                        emit_repo_header_row(writer, context, list.child(slot_id), RepoHeaderProps { repo_index: *repo_index, name, expanded: *expanded, is_selected: *is_selected });
+                        emit_repo_header_row(writer, context, list.child(slot_id), RepoHeaderProps {
+                            repo_index: *repo_index,
+                            name,
+                            expanded: *expanded,
+                            section: *section,
+                            is_selected: *is_selected,
+                            workspace_names,
+                        });
                     }
                     RefRow::RepoBranchEntry { repo_index, branch_name, is_current, depth, id } => {
                         emit_repo_branch_row(writer, context, list.child(*id), *repo_index, branch_name, *is_current, *depth);
@@ -197,7 +204,8 @@ fn emit_accessible_ref_count(
 
 fn emit_head_current_row(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let styles = &context.styles.shell.git_diff;
-    let selected = context.view.git_log.filter.branch.is_none();
+    let selected = context.view.git_log.filter.branch.is_none()
+        && context.view.git_log.selected_repo_section.is_none();
     writer.begin_container(node, if selected { styles.log_row_selected } else { styles.log_row });
     apply_fixed_h(writer, REFS_ROW_PITCH_PX);
     writer.on_click(g3_action(context, G3Command::GitLogClearFilters));
@@ -312,16 +320,17 @@ fn emit_grouped_entry_row(
         };
         emit_filled_tag(writer, node.child(2), context.styles.shell.frame.fit_row, mark_color, palette.bg);
     }
-    let name_style = if selected || props.is_current || props.is_remote_origin {
-        context.styles.text.title
+    let display_label = if props.repos_suffix.is_empty() {
+        props.name.to_owned()
     } else {
-        context.styles.text.body
+        format!("{} {}", props.name, props.repos_suffix)
     };
-    writer.text_styled(node.child(3), name_style, props.name);
-    if !props.repos_suffix.is_empty() {
-        let clipped = graph_lanes_ui::truncate_width(props.repos_suffix, 24);
-        writer.text_styled(node.child(4), context.styles.text.dim, &clipped);
-    }
+    let text_style = if selected || props.is_current || props.is_remote_origin {
+        styles.log_filter_text
+    } else {
+        styles.log_filter_placeholder
+    };
+    writer.text_styled(node.child(3), text_style, &display_label);
     writer.end();
 }
 
@@ -341,8 +350,8 @@ fn emit_repo_branch_row(
     writer.on_click(
         context
             .routes
-            .commit_e2
-            .bind(CommitE2Msg::SelectGitLogRepo(repo_index as u64).encode()),
+            .git_log_select_branch
+            .bind(GitLogController::ref_repo_select_payload(repo_index, GitRefKind::Local)),
     );
     let pad = node.child(1);
     writer.begin_container(pad, context.styles.shell.frame.fit_row);
@@ -443,7 +452,7 @@ pub(crate) fn refs_row_count(refs: &[GitRefEntry]) -> usize {
         group_by_repo: true,
         origin_collapsed: false,
         expanded_repos: &empty_expanded,
-        active_repo_index: None,
+        selected_repo_section: None,
     })
     .len()
 }

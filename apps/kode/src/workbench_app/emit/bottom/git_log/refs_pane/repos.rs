@@ -3,23 +3,25 @@
 
 //! Per-repository row renderer using deterministic `12x12` rounded color squares.
 
+use kode_git::GitRefKind;
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use super::super::super::super::common::RenderContext;
 use super::super::repo_visuals::emit_repo_square;
 use super::super::winc_icons::{apply_fixed_h, apply_fixed_w};
-use super::super::winc_palette::repo_badge_color;
+use super::super::winc_palette::repo_badge_color_in_workspace;
 use super::super::GIT_LOG_COMMIT_ROW_HEIGHT_PX;
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::GitLogController;
-use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
 
 /// Props for one per-repository branch tree header row.
 pub(super) struct RepoHeaderProps<'a> {
     pub(super) repo_index: usize,
     pub(super) name: &'a str,
     pub(super) expanded: bool,
+    pub(super) section: GitRefKind,
     pub(super) is_selected: bool,
+    pub(super) workspace_names: &'a [String],
 }
 
 /// Emits one per-repo tree header row: `> [12x12 rounded color square] <repo-name>`.
@@ -30,7 +32,7 @@ pub(super) fn emit_repo_header_row(
     props: RepoHeaderProps<'_>,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let color = repo_badge_color(props.name);
+    let color = repo_badge_color_in_workspace(props.name, props.workspace_names);
     writer.begin_container(
         node,
         if props.is_selected { styles.log_row_selected } else { styles.log_row },
@@ -66,8 +68,8 @@ pub(super) fn emit_repo_header_row(
     writer.on_click(
         context
             .routes
-            .commit_e2
-            .bind(CommitE2Msg::SelectGitLogRepo(props.repo_index as u64).encode()),
+            .git_log_select_branch
+            .bind(GitLogController::ref_repo_select_payload(props.repo_index, props.section)),
     );
     let style = if props.is_selected {
         context.styles.text.body

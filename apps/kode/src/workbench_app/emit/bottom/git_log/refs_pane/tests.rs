@@ -10,7 +10,7 @@ use kode_git::{GitRefEntry, GitRefKind};
 use super::{CollectRefRowsArgs, RefRow, collect_ref_rows, ref_matches, refs_row_count};
 use crate::workbench_app::controller::git_multi_repo::GitRepoUiEntry;
 use crate::workbench_app::emit::bottom::git_log::winc_palette::{
-    GIT_REPO_BADGE_PALETTE, repo_badge_color_u32,
+    GIT_REPO_BADGE_PALETTE, repo_badge_color_u32, repo_badge_color_u32_in_workspace,
 };
 
 fn entry(kind: GitRefKind, name: &str, full_ref: &str, is_current: bool) -> GitRefEntry {
@@ -62,6 +62,22 @@ fn deterministic_repo_badge_color_matches_shared_palette() {
     assert!(GIT_REPO_BADGE_PALETTE.contains(&repo_badge_color_u32("kode")));
     assert!(GIT_REPO_BADGE_PALETTE.contains(&repo_badge_color_u32("kpui-docs")));
     assert!(GIT_REPO_BADGE_PALETTE.contains(&repo_badge_color_u32(".github")));
+
+    let all = vec![
+        "kpui-docs".to_owned(),
+        "kode".to_owned(),
+        "kpui".to_owned(),
+        ".github".to_owned(),
+    ];
+    let gh = repo_badge_color_u32_in_workspace(".github", &all);
+    let kd = repo_badge_color_u32_in_workspace("kode", &all);
+    let kp = repo_badge_color_u32_in_workspace("kpui", &all);
+    let docs = repo_badge_color_u32_in_workspace("kpui-docs", &all);
+    assert_eq!(gh, 0xFF4D8A5A);
+    assert_eq!(kd, 0xFF6E63B5);
+    assert_eq!(kp, 0xFF3F8E85);
+    assert_eq!(docs, 0xFF8C539E);
+    assert_ne!(gh, kp);
 }
 
 #[test]
@@ -77,7 +93,7 @@ fn refs_pane_emits_head_local_remote_tags_in_grouped_mode() {
         group_by_repo: true,
         origin_collapsed: false,
         expanded_repos: &expanded,
-        active_repo_index: Some(0),
+        selected_repo_section: None,
     });
     assert!(matches!(rows.first(), Some(RefRow::HeadCurrent)));
     assert!(rows.iter().any(|r| matches!(
@@ -113,15 +129,20 @@ fn refs_pane_per_repo_mode_emits_repo_headers_and_expands_branches() {
         group_by_repo: false,
         origin_collapsed: false,
         expanded_repos: &expanded,
-        active_repo_index: Some(1),
+        selected_repo_section: Some((1, GitRefKind::Local)),
     });
     assert!(rows.iter().any(|r| matches!(
         r,
-        RefRow::RepoHeader { repo_index: 0, name, expanded: false, .. } if name == "kpui"
+        RefRow::RepoHeader { repo_index: 0, name, expanded: false, is_selected: false, .. } if name == "kpui"
     )));
     assert!(rows.iter().any(|r| matches!(
         r,
-        RefRow::RepoHeader { repo_index: 1, name, expanded: true, is_selected: true, .. } if name == "kode"
+        RefRow::RepoHeader { repo_index: 1, name, expanded: true, section: GitRefKind::Local, is_selected: true, .. } if name == "kode"
+    )));
+    // Only ONE RepoHeader may be highlighted at a time (never Local + Remote simultaneously).
+    assert!(rows.iter().any(|r| matches!(
+        r,
+        RefRow::RepoHeader { repo_index: 1, section: GitRefKind::Remote, is_selected: false, .. }
     )));
     assert!(rows.iter().any(|r| matches!(
         r,
@@ -141,7 +162,7 @@ fn refs_pane_live_filter_and_collapse_bits_work() {
         group_by_repo: true,
         origin_collapsed: false,
         expanded_repos: &expanded,
-        active_repo_index: None,
+        selected_repo_section: None,
     });
     let entries: Vec<&str> = filtered
         .iter()
@@ -164,7 +185,7 @@ fn refs_pane_live_filter_and_collapse_bits_work() {
         group_by_repo: true,
         origin_collapsed: false,
         expanded_repos: &expanded,
-        active_repo_index: None,
+        selected_repo_section: None,
     });
     assert!(collapsed.len() < refs_row_count(&refs) + 1);
     assert_eq!(
@@ -218,4 +239,58 @@ fn group_by_repo_sentinel_toggles_between_grouped_and_per_repo_mode() {
     assert!(!ctrl.is_group_by_repo());
     ctrl.select_ref_index_async(GitLogController::ref_toggle_group_by_repo_payload() as usize);
     assert!(ctrl.is_group_by_repo());
+}
+
+#[test]
+fn symbolic_origin_head_is_filtered_out_of_remote_tree() {
+    let refs = vec![
+        entry(GitRefKind::Head, "main", "HEAD", true),
+        entry(GitRefKind::Local, "main", "refs/heads/main", true),
+        entry(GitRefKind::Remote, "origin", "refs/remotes/origin/HEAD", false),
+        entry(GitRefKind::Remote, "origin/main", "refs/remotes/origin/main", false),
+    ];
+    let expanded = BTreeSet::new();
+    let rows = collect_ref_rows(CollectRefRowsArgs {
+        refs: &refs,
+        repos: &[],
+        query: "",
+        collapsed_mask: 0,
+        group_by_repo: true,
+        origin_collapsed: false,
+        expanded_repos: &expanded,
+        selected_repo_section: None,
+    });
+    assert!(!rows.iter().any(|r| matches!(
+        r,
+        RefRow::Entry { label, .. } if label == "origin" || label == "HEAD"
+    )));
+    assert!(rows.iter().any(|r| matches!(
+        r,
+        RefRow::Entry { label, .. } if label == "main"
+    )));
+}
+
+#[test]
+fn en_us_files_count_uses_singular_and_plural_forms() {
+    use crate::workbench_app::i18n::tr_args_in;
+    use kode_core::i18n::{ArgValue, LocaleId};
+
+    let one = tr_args_in(
+        LocaleId::EnUs,
+        "git-w21-files-count",
+        &[("count", ArgValue::Int(1))],
+    );
+    let two = tr_args_in(
+        LocaleId::EnUs,
+        "git-w21-files-count",
+        &[("count", ArgValue::Int(2))],
+    );
+    let zh_one = tr_args_in(
+        LocaleId::ZhCn,
+        "git-w21-files-count",
+        &[("count", ArgValue::Int(1))],
+    );
+    assert_eq!(one, "1 file");
+    assert_eq!(two, "2 files");
+    assert_eq!(zh_one, "1 个文件");
 }

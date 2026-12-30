@@ -306,9 +306,12 @@ fn is_hex_prefix(query: &str) -> bool {
     (4..=40).contains(&query.len()) && query.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Converts Unix epoch seconds into compact `YYYY-MM-DD` without pulling in a date crate.
+/// Converts Unix epoch seconds into compact `YYYY-MM-DD HH:mm` without pulling in a date crate.
 fn format_unix_date(epoch_secs: i64) -> String {
     let days = epoch_secs.div_euclid(86_400);
+    let secs_of_day = epoch_secs.rem_euclid(86_400);
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
     // Howard Hinnant's civil-from-days algorithm.
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
@@ -320,5 +323,5 @@ fn format_unix_date(epoch_secs: i64) -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = if m <= 2 { y + 1 } else { y };
-    format!("{year:04}-{m:02}-{d:02}")
+    format!("{year:04}-{m:02}-{d:02} {hour:02}:{minute:02}")
 }

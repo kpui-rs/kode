@@ -9,7 +9,7 @@ use kpui::prelude::{NodeKey, SlotWriter};
 use super::super::super::super::common::RenderContext;
 use super::super::graph_lanes_ui::{display_width, truncate_width};
 use super::super::winc_icons::{WincRefMark, emit_ref_mark};
-use super::super::winc_palette::WincLogPalette;
+use super::super::winc_palette::{AMBER_TAG_COLOR, TEAL_REF_COLOR, WincLogPalette};
 use crate::workbench_app::i18n::tr_args;
 
 /// Estimates total horizontal space reserved for inline right-aligned ref badges.
@@ -35,31 +35,31 @@ pub(in crate::workbench_app::emit::bottom::git_log) fn emit_winc_ref_badges(
             let (style, fg_style, mark, mark_ink) = match badge.kind {
                 RefBadgeKind::HeadBranch => (
                     styles.log_ref_pill_head,
-                    context.styles.text.white,
+                    context.styles.text.body,
                     Some(if badge.label == "HEAD" {
                         WincRefMark::Commit
                     } else {
                         WincRefMark::Branch
                     }),
-                    palette.text_on_accent,
+                    AMBER_TAG_COLOR,
                 ),
                 RefBadgeKind::LocalRemotePair | RefBadgeKind::Local => (
                     styles.log_ref_pill_local,
-                    context.styles.text.accent,
+                    context.styles.text.body,
                     Some(WincRefMark::Branch),
-                    palette.accent,
+                    TEAL_REF_COLOR,
                 ),
                 RefBadgeKind::Remote => (
                     styles.log_ref_pill_remote,
                     context.styles.text.muted,
                     Some(WincRefMark::Remote),
-                    palette.text_muted,
+                    TEAL_REF_COLOR,
                 ),
                 RefBadgeKind::Tag => (
                     styles.log_ref_pill_tag,
-                    context.styles.text.warn,
+                    context.styles.text.body,
                     Some(WincRefMark::Tag),
-                    palette.warning,
+                    AMBER_TAG_COLOR,
                 ),
                 RefBadgeKind::Overflow => (
                     styles.log_ref_pill_overflow,
