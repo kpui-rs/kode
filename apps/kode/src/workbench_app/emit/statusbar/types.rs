@@ -139,9 +139,7 @@ pub(crate) fn reserved_pill_width(item: StatusItemId, snapshot: &StatusSnapshot)
             LspBadgeState::Indexing => icon_pill_width("Indexing"),
             LspBadgeState::Error => icon_pill_width("Error"),
         },
-        StatusItemId::CodeFontSize => {
-            padded_ascii_width(decimal_digit_count(u64::from(snapshot.code_font_size_px)) + 2)
-        }
+        StatusItemId::CodeFontSize => 0.0,
         StatusItemId::Language => {
             if snapshot.has_active_document {
                 padded_text_width(snapshot.language)
@@ -248,6 +246,18 @@ const STATUS_WIDE_ADVANCE_PX: f32 = 11.5;
 const STATUS_ICON_WIDTH_PX: f32 = 14.0;
 const STATUS_CONTENT_GAP_PX: f32 = 3.0;
 
+/// Left-to-right display order for right-side statusbar pills matching the reference layout:
+/// `Ln/Col | EOL | Encoding | Spaces | Language | LSP` (followed by plugin items).
+const RIGHT_DISPLAY_ORDER: [StatusItemId; 7] = [
+    StatusItemId::Notice,
+    StatusItemId::CursorPos,
+    StatusItemId::Eol,
+    StatusItemId::Encoding,
+    StatusItemId::Indent,
+    StatusItemId::Language,
+    StatusItemId::LspStatus,
+];
+
 /// Solves statusbar pill retention and exact right-edge-anchored `origin_x` coordinates.
 pub(crate) fn compute_statusbar_layout(
     viewport_width_px: f32,
@@ -268,8 +278,9 @@ pub(crate) fn compute_statusbar_layout(
         0.0
     };
 
-    // Keep candidates ordered lowest-priority-first so dropping from index 0 matches §4.3.
-    let mut active: Vec<(StatusItemId, f32)> = StatusItemId::RIGHT_PRIORITY_ORDER
+    // Build visible right-side pills in fixed left-to-right display order while excluding
+    // `CodeFontSize` (editor font size belongs in Settings -> Editor, not the status bar).
+    let mut active: Vec<(StatusItemId, f32)> = RIGHT_DISPLAY_ORDER
         .into_iter()
         .filter(|&item| visibility.is_visible(item))
         .filter_map(|item| {
@@ -279,15 +290,20 @@ pub(crate) fn compute_statusbar_layout(
         .collect();
     let mut dropped_items = Vec::new();
 
+    // Drop lowest-priority items first using `RIGHT_PRIORITY_ORDER`, keeping `CursorPos` pinned.
     while active.len() > 1 {
         let right_total = total_right_width(&active);
         if diagnostics_width + right_total + min_crumb <= inner_width {
             break;
         }
-        if active[0].0 == StatusItemId::CursorPos {
+        let Some(drop_pos) = StatusItemId::RIGHT_PRIORITY_ORDER
+            .into_iter()
+            .filter(|&item| item != StatusItemId::CursorPos)
+            .find_map(|candidate| active.iter().position(|&(item, _)| item == candidate))
+        else {
             break;
-        }
-        let (dropped, _) = active.remove(0);
+        };
+        let (dropped, _) = active.remove(drop_pos);
         dropped_items.push(dropped);
     }
 
