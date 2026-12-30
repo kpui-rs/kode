@@ -390,6 +390,7 @@ fn reduce_tool_view_message(
         | WorkbenchMsg::FindClose => reduce_find_replace(state, message),
         other @ (WorkbenchMsg::G3(_)
         | WorkbenchMsg::DiffToggleFold(_)
+        | WorkbenchMsg::DiffJumpToHunk(_)
         | WorkbenchMsg::GitLogSelectCommit(_)
         | WorkbenchMsg::GitLogSelectBranch(_)
         | WorkbenchMsg::GitLogSelectParent(_)

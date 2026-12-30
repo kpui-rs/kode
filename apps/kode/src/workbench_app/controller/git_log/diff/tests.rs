@@ -357,6 +357,53 @@ fn scroll_to_hunk_jumps_directly_to_exact_ordinal_and_clamps() {
 }
 
 #[test]
+fn reduce_workbench_diff_jump_to_hunk_routes_to_exact_ordinal() {
+    use std::cell::RefCell;
+    use std::num::NonZeroU32;
+    use std::rc::Rc;
+
+    use kpui::prelude::{Tx, ValueState, WindowId};
+
+    use crate::workbench_app::controller::KodeWorkbench;
+    use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState, reduce_workbench};
+
+    let temp = init_multi_hunk_repo("reduce-hunk");
+    let wb = KodeWorkbench::new(&temp.0).unwrap_or_else(|e| panic!("wb init failed: {e}"));
+    let mut state = ValueState(WorkbenchState::new(
+        Rc::new(RefCell::new(wb)),
+        WindowId::new(1, NonZeroU32::MIN),
+    ));
+    state
+        .0
+        .controller
+        .borrow_mut()
+        .git_log_mut()
+        .open_commit_file_by_index(0)
+        .unwrap_or_else(|e| panic!("open diff failed: {e}"));
+    state
+        .0
+        .controller
+        .borrow_mut()
+        .git_log_mut()
+        .set_diff_viewport_rows(12);
+
+    for (target, expected_line) in [(2_u64, 78_u64), (0, 2), (1, 40)] {
+        reduce_workbench(&mut state, WorkbenchMsg::DiffJumpToHunk(target), &mut Tx::new())
+            .unwrap_or_else(|e| panic!("reduce DiffJumpToHunk({target}) failed: {e:?}"));
+        let ctrl = state.0.controller.borrow();
+        let proj = ctrl
+            .git_log()
+            .diff_projection()
+            .unwrap_or_else(|| panic!("missing diff projection"));
+        assert_eq!(proj.active_hunk, target as usize);
+        assert_eq!(
+            ctrl.git_log().jump_to_source_location(),
+            Some(("multi.rs".to_owned(), expected_line, 1))
+        );
+    }
+}
+
+#[test]
 fn show_diff_action_opens_side_by_side_diff_for_selected_commit_first_file() {
     let temp = init_multi_hunk_repo("show-diff-eye");
     let secondary = init_multi_hunk_repo("show-diff-secondary");
