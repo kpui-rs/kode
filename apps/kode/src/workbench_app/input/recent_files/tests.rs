@@ -355,3 +355,109 @@ fn recent_files_action_codec_round_trips_disjoint_from_row_indices() {
     assert_eq!(RecentFilesAction::decode(0), None);
     assert_eq!(RecentFilesAction::decode(17), None);
 }
+
+fn slot_rect(
+    session: &crate::fixture::WorkbenchSession<TestQueueHost>,
+    snapshot: &kpui::runtime::DerivedFrameSnapshot,
+    slots: &[kpui::prelude::Slot],
+    key: NodeKey,
+) -> kpui::types::Rect<kpui::types::DevicePx> {
+    let idx = slots
+        .iter()
+        .position(|s| s.key == key)
+        .unwrap_or_else(|| panic!("missing slot for key {key:?}"));
+    let node_id = session
+        .runtime
+        .kernel()
+        .committed_scope_node_id(session.scopes.overlay, idx)
+        .unwrap_or_else(|| panic!("missing node id for key {key:?}"));
+    snapshot
+        .snapped_bounds()
+        .iter()
+        .find(|(id, _)| *id == node_id)
+        .map(|(_, rect)| *rect)
+        .unwrap_or_else(|| panic!("missing snapped bounds for key {key:?}"))
+}
+
+fn assert_recent_files_geometry(
+    session: &crate::fixture::WorkbenchSession<TestQueueHost>,
+    snapshot: &kpui::runtime::DerivedFrameSnapshot,
+    slots: &[kpui::prelude::Slot],
+) {
+    let dialog = slot_rect(session, snapshot, slots, RECENT_FILES_CARD_KEY);
+    let body_key = RECENT_FILES_CARD_KEY.child(3);
+    let (left_key, div_key, right_key) = (body_key.child(1), body_key.child(2), body_key.child(4));
+    let divider = slot_rect(session, snapshot, slots, div_key);
+    let styles = session.runtime.style_table();
+    let style_of = |key: NodeKey| {
+        let s = slots.iter().find(|s| s.key == key).unwrap_or_else(|| panic!("missing {key:?}"));
+        styles.get(s.style).unwrap_or_else(|e| panic!("style {key:?}: {e}"))
+    };
+    assert_eq!(style_of(left_key).layout().display(), kpui::prelude::DisplayMode::FlexCol);
+    assert_eq!(style_of(right_key).layout().display(), kpui::prelude::DisplayMode::FlexCol);
+    assert_eq!(style_of(div_key).paint().background(), kpui::prelude::ColorVal::literal(crate::workbench_app::theme::DARK.divider));
+    assert_eq!(divider.size.width.0, 1);
+    let cb = slot_rect(session, snapshot, slots, RECENT_FILES_CARD_KEY.child(1).child(3).child(1));
+    assert!((cb.size.width.0 - 16).abs() <= 1 && (cb.size.height.0 - 16).abs() <= 1);
+    let (d_left, d_right) = (dialog.origin.x.0, dialog.origin.x.0 + dialog.size.width.0);
+    let (d_top, d_bottom) = (dialog.origin.y.0, dialog.origin.y.0 + dialog.size.height.0);
+    let mut prev_bottom = None;
+    for idx in 0..6_u64 {
+        let r = slot_rect(session, snapshot, slots, left_key.child(10 + idx));
+        assert!(r.size.height.0 >= 25 && r.size.height.0 <= 27, "tool row {idx} height {:?}", r.size);
+        if let Some(prev) = prev_bottom { assert!(r.origin.y.0 >= prev, "tool row {idx} overlap"); }
+        assert!(r.origin.x.0 >= d_left && r.origin.x.0 + r.size.width.0 <= divider.origin.x.0);
+        prev_bottom = Some(r.origin.y.0 + r.size.height.0);
+    }
+    prev_bottom = None;
+    for idx in 0..3_u64 {
+        let r = slot_rect(session, snapshot, slots, right_key.child(10 + idx));
+        assert!(r.size.height.0 >= 25 && r.size.height.0 <= 27, "file row {idx} height {:?}", r.size);
+        if let Some(prev) = prev_bottom { assert!(r.origin.y.0 >= prev, "file row {idx} overlap"); }
+        assert!(r.origin.x.0 >= divider.origin.x.0 + divider.size.width.0 && r.origin.x.0 + r.size.width.0 <= d_right);
+        prev_bottom = Some(r.origin.y.0 + r.size.height.0);
+    }
+    let scrim_key = NodeKey::from_str("kode/recent_files/scrim");
+    for (idx, s) in slots.iter().enumerate() {
+        let Some(id) = session.runtime.kernel().committed_scope_node_id(session.scopes.overlay, idx) else { continue };
+        let Some((_, r)) = snapshot.snapped_bounds().iter().find(|(nid, _)| *nid == id) else { continue };
+        if s.key == RECENT_FILES_CARD_KEY || s.key == scrim_key || r.size.width.0 == 0 || r.size.height.0 == 0 { continue; }
+        assert!(
+            r.origin.x.0 >= d_left - 1 && r.origin.y.0 >= d_top - 1
+                && r.origin.x.0 + r.size.width.0 <= d_right + 1 && r.origin.y.0 + r.size.height.0 <= d_bottom + 1,
+            "overlay slot {:?} escaped dialog rect {dialog:?}: {r:?}", s.key
+        );
+    }
+}
+
+#[test]
+fn recent_files_derived_snapshot_stacks_columns_vertically_without_overflow() {
+    let dir = temp_workspace("geometry");
+    std::fs::write(dir.join("demo.rs"), "pub fn demo() {}\n").unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(dir.join("utils.rs"), "pub fn helper() {}\n").unwrap_or_else(|e| panic!("{e}"));
+    let mut events = std::collections::VecDeque::new();
+    events.push_back(key_down(VK_E, MOD_CONTROL));
+    events.push_back(PlatformEvent::WindowDestroyed { window: WindowId::INVALID });
+    let host = TestQueueHost { viewport: Size::new(Px(1280.0), Px(820.0)), events };
+    let mut session = create_workbench_runtime(&WorkbenchSettings::new(), host, &dir, WindowId::INVALID)
+        .unwrap_or_else(|e| panic!("runtime: {e}"));
+    {
+        let mut c = session.controller.borrow_mut();
+        for p in ["README.md", "utils.rs", "demo.rs"] { c.open_file(p).unwrap_or_else(|e| panic!("{e}")); }
+    }
+    session.runtime.run_until_close().unwrap_or_else(|e| panic!("pump: {e}"));
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild: {e}"));
+    let state = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+    let (scopes, palette) = (session.scopes.all(), state.0.shell.theme.palette());
+    let input = kpui::runtime::CommittedFrameInput::new(
+        session.runtime.kernel(), &scopes, session.runtime.style_table(), &palette,
+        Size::new(Px(1280.0), Px(820.0)), kpui::prelude::ScaleFactor::STANDARD_1X,
+    );
+    let snapshot = kpui::runtime::FramePipeline::default()
+        .project_snapshot(&input)
+        .unwrap_or_else(|e| panic!("project_snapshot failed: {e}"));
+    let slots = session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[]);
+    assert_recent_files_geometry(&session, &snapshot, slots);
+    drop(session);
+    let _ = std::fs::remove_dir_all(&dir);
+}
