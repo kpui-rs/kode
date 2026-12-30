@@ -6,27 +6,131 @@
 use kode_core::i18n::ArgValue;
 use kode_core::plugins::{PluginContribution, PluginDescriptor, PluginLifecycleStatus, PluginSource};
 use kpui::kit::{StatusBadge, StatusBadgeTone};
-use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{NodeKey, Px, SemanticRole, Size, SlotWriter};
+use std::ops::Range;
 
+use super::scroll;
 use super::widgets::{active_search_query, section_card, segmented_selector};
 use crate::icons::KodeIcon;
+use crate::workbench_app::chrome::tokens::ui_scale_metrics;
 use crate::workbench_app::emit::common::{RenderContext, spacer, text_button};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::settings_draft_plugins as plugin_actions;
 use crate::workbench_app::services::plugin_service::{PluginFilterTab, PluginServiceSnapshot};
 
+const BOTTOM_CLEARANCE_PX: f32 = 12.0;
+
 /// Emits the live Plugins manager page backed by `context.plugin_snapshot`.
+///
+/// Selection is always resolved inside the currently filtered `visible` slice so switching filter
+/// chips or applying a live Settings search can never leave a stale detail card on screen.
 pub(super) fn emit_live(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let default_snap = PluginServiceSnapshot::default();
     let snap = context.plugin_snapshot.unwrap_or(&default_snap);
     let query = active_search_query(context);
     let visible = snap.filtered_descriptors(query);
+    let selected = resolve_selected(snap, &visible);
+    let active_id = selected.map(|desc| desc.manifest.id.as_str());
+    let selected_pos = active_id
+        .and_then(|id| visible.iter().position(|d| d.manifest.id.as_str() == id));
+    let ui_px = context.shell.settings.settings_view().v5.ui_font_size;
+    let max_rows = visible_row_window(context.viewport, ui_px, selected);
+    let window = visible_window(
+        visible.len(),
+        max_rows,
+        context.shell.w6.settings_body_scroll,
+        selected_pos,
+    );
 
     emit_toolbar_card(writer, context, node.child(10), snap, visible.len());
-    emit_plugin_list_card(writer, context, node.child(20), snap, &visible);
-    if let Some(selected) = snap.selected_descriptor() {
-        emit_detail_card(writer, context, node.child(30), selected);
+    emit_plugin_list_card(writer, context, node.child(20), snap, &visible, window, active_id);
+    if let Some(desc) = selected {
+        emit_detail_card(writer, context, node.child(30), desc);
     }
+    emit_bottom_clearance(writer, node.child(40), context.styles.shell.settings.grid_col);
+}
+
+/// Resolves the active detail plugin strictly within `visible`, falling back to its first row.
+///
+/// Reuses `PluginServiceSnapshot::selected_descriptor` so the service API stays active without
+/// allowing a filtered-out plugin to leak into the detail card.
+pub(super) fn resolve_selected<'a>(
+    snap: &'a PluginServiceSnapshot,
+    visible: &[&'a PluginDescriptor],
+) -> Option<&'a PluginDescriptor> {
+    snap.selected_descriptor()
+        .filter(|desc| visible.iter().any(|v| v.manifest.id == desc.manifest.id))
+        .or_else(|| visible.first().copied())
+}
+
+/// Computes how many plugin rows fit above the detail card and footer clearance.
+fn visible_row_window(
+    viewport: Size<Px>,
+    ui_font_size: u8,
+    selected: Option<&PluginDescriptor>,
+) -> usize {
+    let m = ui_scale_metrics(ui_font_size);
+    let viewport_h = scroll::content_viewport_height(viewport);
+    let text_h = (f32::from(m.ui_font_px) + 5.0).max(18.0);
+    let section_overhead =
+        scroll::SECTION_PAD_Y * 2.0 + scroll::SECTION_TITLE_H + scroll::SECTION_SEP_H + scroll::GAP * 2.0;
+    let toolbar_h = section_overhead + m.settings_quota_row_height_px + scroll::GAP + text_h;
+    let detail_h = selected.map_or(0.0, |desc| {
+        let extra_lines = usize::from(!desc.manifest.description.is_empty())
+            + usize::from(!desc.manifest.contributions.is_empty())
+            + usize::from(!desc.diagnostics.is_empty());
+        let body_h = m.settings_quota_row_height_px * 2.0
+            + scroll::GAP
+            + extra_lines as f32 * (text_h + scroll::GAP);
+        section_overhead + body_h + scroll::GAP
+    });
+    let detail_gap = if selected.is_some() { scroll::GAP } else { 0.0 };
+    let reserved = scroll::CONTENT_PAD_Y * 2.0
+        + BOTTOM_CLEARANCE_PX
+        + toolbar_h
+        + scroll::GAP
+        + detail_h
+        + detail_gap;
+    let list_budget = (viewport_h - reserved - scroll::SECTION_PAD_Y * 2.0).max(0.0);
+    let row_slot = m.settings_row_height_px + scroll::GAP;
+    (((list_budget + scroll::GAP) / row_slot).floor() as usize).max(1)
+}
+
+/// Computes the in-flow row slice, keeping the selected row visible before the user scrolls.
+pub(super) fn visible_window(
+    total: usize,
+    max_rows: usize,
+    scroll_row: usize,
+    selected_pos: Option<usize>,
+) -> Range<usize> {
+    if total == 0 {
+        return 0..0;
+    }
+    let window_len = max_rows.max(1).min(total);
+    let max_start = total - window_len;
+    let start = if scroll_row == 0 {
+        selected_pos
+            .map_or(0, |pos| pos.saturating_sub(window_len - 1))
+            .min(max_start)
+    } else {
+        scroll_row.min(max_start)
+    };
+    start..(start + window_len)
+}
+
+/// Reserves explicit bottom breathing room so the last card never touches the footer divider.
+fn emit_bottom_clearance(writer: &mut SlotWriter, node: NodeKey, style: kpui::prelude::StyleId) {
+    writer.begin_container(node, style);
+    if let Ok(ov) = kpui::types::LayoutOverride::new_checked(
+        0.0,
+        BOTTOM_CLEARANCE_PX,
+        0.0,
+        0.0,
+        kpui::types::LayoutOverrideFlags::FIXED_H,
+    ) {
+        writer.set_layout_override(ov);
+    }
+    writer.end();
 }
 
 fn emit_toolbar_card(
@@ -121,18 +225,26 @@ fn emit_plugin_list_card(
     node: NodeKey,
     snap: &PluginServiceSnapshot,
     visible: &[&PluginDescriptor],
+    window: Range<usize>,
+    active_id: Option<&str>,
 ) {
     let s = &context.styles.shell.settings;
     writer.container(node, s.section_card, |writer| {
         if visible.is_empty() {
             writer.text_styled(
                 node.child(1),
-                context.styles.text.dim,
+                context.styles.text.body,
                 &tr("settings-plugins-empty"),
+            );
+            writer.text_styled(
+                node.child(2),
+                context.styles.text.dim,
+                &tr("settings-search-empty-hint"),
             );
             return;
         }
-        for (list_pos, desc) in visible.iter().enumerate() {
+        for list_pos in window {
+            let desc = visible[list_pos];
             let Some(raw_idx) = snap
                 .descriptors
                 .iter()
@@ -140,7 +252,7 @@ fn emit_plugin_list_card(
             else {
                 continue;
             };
-            let selected = snap.selected_id.as_deref() == Some(desc.manifest.id.as_str());
+            let selected = active_id == Some(desc.manifest.id.as_str());
             emit_plugin_row(
                 writer,
                 context,
