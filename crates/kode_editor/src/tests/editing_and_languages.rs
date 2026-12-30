@@ -2,10 +2,12 @@
 
 //! Focused unit tests for the expanded built-in languages and pure editing ergonomics helpers.
 
+use crate::editing_helpers::{map_block_offsets, toggle_line_comments_with_deltas};
 use crate::{
     FastLexer, Language, LexerState, SyntaxBackend, TOKEN_COMMENT, TOKEN_KEYWORD, TOKEN_NUMBER,
     TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE, auto_indent_after_newline, closing_pair_for,
-    comment_prefix_for, find_matching_bracket, toggle_line_comments, word_bounds_at,
+    comment_prefix_for, comment_prefix_for_path, find_matching_bracket, toggle_line_comments,
+    word_bounds_at,
 };
 
 /// Verifies every new language resolves via `from_path` and keeps XML/SVG separate from HTML.
@@ -207,7 +209,15 @@ fn comment_prefix_and_toggle_line_comments_round_trip() {
         comment_prefix_for(Some(Language::Xml)),
         Some(("<!-- ", " -->"))
     );
-    assert_eq!(comment_prefix_for(Some(Language::Markdown)), None);
+    assert_eq!(
+        comment_prefix_for(Some(Language::Markdown)),
+        Some(("<!-- ", " -->"))
+    );
+    assert_eq!(comment_prefix_for_path("main.hs"), Some(("-- ", "")));
+    assert_eq!(comment_prefix_for_path("Lib.LHS"), Some(("-- ", "")));
+    assert_eq!(comment_prefix_for_path("config.jsonc"), Some(("// ", "")));
+    assert_eq!(comment_prefix_for_path("notes.md"), Some(("<!-- ", " -->")));
+    assert_eq!(comment_prefix_for_path("notes.txt"), None);
 
     let mixed = ["    let a = 1;", "", "        // already"];
     let commented = toggle_line_comments(&mixed, "// ", "");
@@ -237,6 +247,45 @@ fn comment_prefix_and_toggle_line_comments_round_trip() {
         toggle_line_comments(&["", "   "], "// ", ""),
         vec!["", "   "]
     );
+}
+
+/// Verifies path-based comment delimiter coverage and caret/selection offset mapping.
+#[test]
+fn comment_prefix_for_path_and_offset_mapping() {
+    for path in [
+        "a.rs", "a.js", "a.ts", "a.jsx", "a.tsx", "a.java", "a.c", "a.cpp", "a.cs", "a.go",
+        "a.jsonc", "a.kt", "a.swift",
+    ] {
+        assert_eq!(comment_prefix_for_path(path), Some(("// ", "")), "{path}");
+    }
+    for path in [
+        "a.py", "a.sh", "a.bash", "a.ps1", "a.toml", "a.yaml", "Dockerfile", "a.rb", "Makefile",
+    ] {
+        assert_eq!(comment_prefix_for_path(path), Some(("# ", "")), "{path}");
+    }
+    for path in ["a.sql", "a.lua", "a.hs", "a.lhs"] {
+        assert_eq!(comment_prefix_for_path(path), Some(("-- ", "")), "{path}");
+    }
+    for path in ["a.html", "a.xml", "a.md"] {
+        assert_eq!(
+            comment_prefix_for_path(path),
+            Some(("<!-- ", " -->")),
+            "{path}"
+        );
+    }
+
+    // Offset mapping keeps collapsed carets and col-0-pinned multi-line selections aligned.
+    let block = "    let a = 1;\n  let b = 2;";
+    let (lines, deltas) = toggle_line_comments_with_deltas(&["    let a = 1;", "  let b = 2;"], "// ", "");
+    let rebuilt = lines.join("\n");
+    assert_eq!(rebuilt, "  //   let a = 1;\n  // let b = 2;");
+    // Selection covering full block plus trailing newline (0..block.len()+1) stays full block.
+    assert_eq!(
+        map_block_offsets(block, &rebuilt, 0, block.len() + 1, &deltas),
+        (0, rebuilt.len() + 1)
+    );
+    // Collapsed caret at col 4 (before 'l') shifts to col 7 (still before 'l').
+    assert_eq!(map_block_offsets(block, &rebuilt, 4, 4, &deltas), (7, 7));
 }
 
 /// Confirms auto-closing pairs for brackets and quotes only.

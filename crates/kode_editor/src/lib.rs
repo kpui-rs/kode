@@ -45,7 +45,8 @@ pub use edit_core::{
 };
 pub use editing_helpers::{
     AutoPairDecision, CJK_PAIRS, auto_indent_after_newline, before_gap, closing_pair_for,
-    closing_pair_for_language, comment_prefix_for, find_matching_bracket, follows_word_or_quote,
+    closing_pair_for_language, comment_prefix_for, comment_prefix_for_path,
+    find_matching_bracket, follows_word_or_quote,
     inside_empty_pair, newline_between_brackets, plan_pair_insert, should_auto_close,
     should_skip_close, toggle_line_comments, word_bounds_at,
 };

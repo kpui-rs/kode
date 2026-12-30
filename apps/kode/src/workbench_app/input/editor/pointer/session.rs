@@ -55,6 +55,11 @@ pub(crate) fn toggle_alt_click_caret(
     pointer: &mut PointerSelectionState,
     byte_offset: u64,
 ) {
+    // Escape unwinds shell.w6 without calling into PointerBridgeState; reconcile before toggling
+    // so a previously collapsed secondary caret is never resurrected on the next Alt+Click.
+    if state.shell.w6.editor_extra_carets.is_empty() && !pointer.secondary_carets.is_empty() {
+        pointer.secondary_carets.clear();
+    }
     let mc_proj = state.controller.try_borrow_mut().ok().and_then(|mut c| {
         c.ensure_active_selection_set(&pointer.secondary_carets, &state.shell.w6.editor_extra_selections);
         c.toggle_cursor_mc(byte_offset).ok()

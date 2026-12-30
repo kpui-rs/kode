@@ -76,7 +76,7 @@ pub(crate) fn try_p7_primary_down(
         return Some(CaptureRequest::Keep);
     }
 
-    if mods.alt && !mods.shift {
+    if mods.alt && !mods.ctrl && !mods.shift {
         pointer.reset_click_streak();
         super::session::toggle_alt_click_caret(state, pointer, byte_offset);
         pointer.pre_drag_snapshot = capture_snapshot(state);

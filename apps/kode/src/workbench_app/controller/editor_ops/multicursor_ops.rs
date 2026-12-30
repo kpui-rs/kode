@@ -197,11 +197,17 @@ impl KodeWorkbench {
                 .read_text()
                 .map_err(|e| format!("read failed: {e}"))?
         };
+        let resolved_cmd = helpers::resolve_comment_command(
+            command,
+            options,
+            self.active_tab().map(|t| t.display_path()),
+        );
+        let effective_cmd = resolved_cmd.as_ref().unwrap_or(command);
         let (outcome, before_mc) = {
             let entry = self.undo_history.entry(doc_id).or_default();
             let slot = entry.multicursor.entry(view_id).or_default();
             let before_mc = slot.set.snapshot();
-            let outcome = slot.set.edit_each(&text, command, options);
+            let outcome = slot.set.edit_each(&text, effective_cmd, options);
             (outcome, before_mc)
         };
         if outcome.edits.is_empty() {

@@ -103,6 +103,55 @@ fn ten_cursor_edit_each_replaces_backspaces_enters_tabs_pastes_and_undoes_atomic
 }
 
 #[test]
+fn multicursor_indent_outdent_and_comment_preserve_carets_and_noop_cursors() {
+    let opts = MultiCursorEditOptions::default()
+        .with_line_ending(LineEnding::Lf)
+        .with_tab_width(4)
+        .with_language(Some(Language::Rust));
+
+    // Shift+Tab on a collapsed caret dedents without selecting the whole line.
+    let indented_line = "    let x = 1;";
+    let mut caret_set = SelectionSet::single(8);
+    let dedented = caret_set.edit_each(indented_line, &MultiCursorCommand::OutdentTab, &opts);
+    assert_eq!(dedented.text, "let x = 1;");
+    assert_eq!(caret_set.primary().anchor, 4);
+    assert_eq!(caret_set.primary().head, 4);
+
+    // Selection ending at col 0 excludes the trailing line for Tab and Shift+Tab.
+    let trailing = "alpha\nbeta\ngamma";
+    let mut col0_set = SelectionSet::from_ranges(vec![(0, 11)], 0);
+    let ind_col0 = col0_set.edit_each(trailing, &MultiCursorCommand::IndentTab, &opts);
+    assert_eq!(ind_col0.text, "    alpha\n    beta\ngamma");
+    assert_eq!(col0_set.primary().ordered(), (0, 19));
+    let ded_col0 = col0_set.edit_each(&ind_col0.text, &MultiCursorCommand::OutdentTab, &opts);
+    assert_eq!(ded_col0.text, trailing);
+    assert_eq!(col0_set.primary().ordered(), (0, 11));
+
+    // No-op cursor on an unindented/blank line is preserved alongside active cursors.
+    let mixed_indent = "unindented\n    indented";
+    let mut mixed_set = SelectionSet::from_ranges(vec![(2, 2), (15, 15)], 0);
+    let out_mixed = mixed_set.edit_each(mixed_indent, &MultiCursorCommand::OutdentTab, &opts);
+    assert_eq!(out_mixed.text, "unindented\nindented");
+    assert_eq!(mixed_set.len(), 2);
+    assert_eq!(mixed_set.selections()[0].head, 2);
+    assert_eq!(mixed_set.selections()[1].head, 11);
+
+    // Explicit delimiters (e.g. Haskell `-- `) work with blank-line cursor preservation.
+    let hs = "\nfoo = 1\nbar = 2";
+    let mut hs_set = SelectionSet::from_ranges(vec![(0, 0), (1, 1), (9, 9)], 0);
+    let hs_cmd = MultiCursorCommand::ToggleLineCommentWith {
+        prefix: "-- ",
+        suffix: "",
+    };
+    let hs_cmt = hs_set.edit_each(hs, &hs_cmd, &opts);
+    assert_eq!(hs_cmt.text, "\n-- foo = 1\n-- bar = 2");
+    assert_eq!(hs_set.len(), 3);
+    let hs_uncmt = hs_set.edit_each(&hs_cmt.text, &hs_cmd, &opts);
+    assert_eq!(hs_uncmt.text, hs);
+    assert_eq!(hs_set.len(), 3);
+}
+
+#[test]
 fn multicursor_whole_word_vertical_line_ends_toggle_and_50_step_cursor_memory() {
     let text = "foo foobar foo;\nshort\nfoo end";
     // Caret inside first "foo": Ctrl+D selects whole word and skips "foobar".

@@ -8,8 +8,9 @@ use kode_buffer::SearchDirection;
 use kode_buffer::ByteOffset;
 use kode_editor::Language;
 use kode_editor::editing_helpers::{
-    AutoPairDecision, auto_indent_after_newline, comment_prefix_for, find_matching_bracket,
-    inside_empty_pair, newline_between_brackets, plan_pair_insert, toggle_line_comments,
+    AutoPairDecision, auto_indent_after_newline, comment_prefix_for_path, find_matching_bracket,
+    inside_empty_pair, map_block_offsets, newline_between_brackets, plan_pair_insert,
+    toggle_line_comments_with_deltas,
 };
 
 use super::super::super::util::floor_utf8_boundary;
@@ -268,76 +269,68 @@ impl KodeWorkbench {
 
     /// Toggles line comments across the active line or selected line range as one undo step.
     pub(crate) fn toggle_line_comment_active(&mut self) -> Result<bool, String> {
-        let (edit_start, edit_end, replacement) = {
-            let Some(tab) = self.active_tab() else {
-                return Ok(false);
-            };
+        let (Some(view_id), Some(doc_id)) = (
+            self.registry.active_view(),
+            self.registry.active_document_id(),
+        ) else {
+            return Ok(false);
+        };
+        let (edit_start, edit_end, replacement, new_anchor, new_head, had_sel) = {
+            let Some(tab) = self.active_tab() else { return Ok(false) };
             let buffer = tab.buffer();
-            if buffer.len() > MAX_COMMENT_DOC_BYTES {
-                return Ok(false);
-            }
-            let language = Language::from_path(tab.display_path());
-            let Some((prefix, suffix)) = comment_prefix_for(language) else {
+            if buffer.len() > MAX_COMMENT_DOC_BYTES { return Ok(false) }
+            let Some((prefix, suffix)) = comment_prefix_for_path(tab.display_path()) else {
                 return Ok(false);
             };
             let state = self.active_view_state();
+            let had_sel = state.selection_anchor.is_some_and(|a| a != state.offset);
+            let old_anchor = state.selection_anchor.unwrap_or(state.offset);
+            let old_head = state.offset;
             let (start_line, end_line) = active_line_range(buffer, state);
-            let range_start = buffer
-                .line_to_offset(start_line)
-                .map_err(|error| format!("line start lookup failed: {error}"))?
-                .0;
-            let range_end = line_end_offset(
-                buffer,
-                end_line,
-                buffer
-                    .line_to_offset(end_line)
-                    .map_err(|error| format!("end line lookup failed: {error}"))?
-                    .0,
-            );
-            let bytes = buffer
-                .read_range(ByteOffset(range_start), ByteOffset(range_end))
-                .map_err(|error| format!("comment range read failed: {error}"))?;
-            let original = String::from_utf8(bytes).map_err(|error| {
-                let msg = error.to_string();
-                crate::workbench_app::i18n::tr_args(
-                    "editor-err-invalid-utf8",
-                    &[("err", kode_core::i18n::ArgValue::Str(&msg))],
-                )
+            let range_start = buffer.line_to_offset(start_line).map_err(|e| format!("line start lookup failed: {e}"))?.0;
+            let end_ls = buffer.line_to_offset(end_line).map_err(|e| format!("end line lookup failed: {e}"))?.0;
+            let range_end = line_end_offset(buffer, end_line, end_ls);
+            let bytes = buffer.read_range(ByteOffset(range_start), ByteOffset(range_end)).map_err(|e| format!("comment range read failed: {e}"))?;
+            let original = String::from_utf8(bytes).map_err(|e| {
+                let msg = e.to_string();
+                crate::workbench_app::i18n::tr_args("editor-err-invalid-utf8", &[("err", kode_core::i18n::ArgValue::Str(&msg))])
             })?;
             let lines: Vec<&str> = original.split('\n').collect();
             let had_cr: Vec<bool> = lines.iter().map(|l| l.ends_with('\r')).collect();
-            let stripped: Vec<&str> = lines
-                .iter()
-                .map(|l| l.strip_suffix('\r').unwrap_or(l))
-                .collect();
-            let toggled = toggle_line_comments(&stripped, prefix, suffix);
+            let stripped: Vec<&str> = lines.iter().map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
+            let (toggled, deltas) = toggle_line_comments_with_deltas(&stripped, prefix, suffix);
             let mut rebuilt = String::with_capacity(original.len() + toggled.len() * 4);
             for (idx, line) in toggled.iter().enumerate() {
-                if idx > 0 {
-                    rebuilt.push('\n');
-                }
+                if idx > 0 { rebuilt.push('\n'); }
                 rebuilt.push_str(line);
-                if had_cr.get(idx).copied().unwrap_or(false) {
-                    rebuilt.push('\r');
-                }
+                if had_cr.get(idx).copied().unwrap_or(false) { rebuilt.push('\r'); }
             }
-            if rebuilt == original {
-                return Ok(false);
-            }
+            if rebuilt == original { return Ok(false) }
+            let rel_a = old_anchor.saturating_sub(range_start) as usize;
+            let rel_h = old_head.saturating_sub(range_start) as usize;
+            let (new_rel_a, new_rel_h) = map_block_offsets(&original, &rebuilt, rel_a, rel_h, &deltas);
             let (diff_s, diff_e, diff_slice) = minimal_byte_diff(&original, &rebuilt);
             (
                 range_start.saturating_add(diff_s),
                 range_start.saturating_add(diff_e),
                 diff_slice.to_owned(),
+                range_start.saturating_add(new_rel_a as u64),
+                range_start.saturating_add(new_rel_h as u64),
+                had_sel,
             )
         };
-        self.apply_tracked_edit_with_cursor(
-            ByteOffset(edit_start),
-            ByteOffset(edit_end),
-            &replacement,
-            true,
-            None,
-        )?;
+        self.apply_tracked_edit_with_cursor(ByteOffset(edit_start), ByteOffset(edit_end), &replacement, true, Some(new_head))?;
+        if had_sel && new_anchor != new_head {
+            let mut next_state = self.active_view_state();
+            next_state.selection_anchor = Some(new_anchor);
+            next_state.offset = new_head;
+            next_state.preferred_col = None;
+            self.view_states.insert(view_id, next_state);
+            if let Some(entry) = self.undo_history.get_mut(&doc_id) {
+                entry.update_last_after_view_state(view_id, next_state);
+            }
+            self.sync_cursor_from_active_view();
+        }
         Ok(true)
     }
 

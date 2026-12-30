@@ -7,7 +7,10 @@ mod comments;
 pub mod pairs;
 
 pub use brackets::find_matching_bracket;
-pub use comments::{comment_prefix_for, toggle_line_comments};
+pub use comments::{
+    LinePrefixDelta, comment_prefix_for, comment_prefix_for_path, map_block_offsets,
+    toggle_line_comments, toggle_line_comments_with_deltas,
+};
 pub use pairs::{
     AutoPairDecision, CJK_PAIRS, before_gap, closing_pair_for, closing_pair_for_language,
     follows_word_or_quote, inside_empty_pair, newline_between_brackets, plan_pair_insert,

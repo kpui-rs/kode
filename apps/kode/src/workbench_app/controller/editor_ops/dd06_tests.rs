@@ -97,6 +97,52 @@ fn dd06_multiline_tab_and_shift_tab_spaces_and_hard_tabs() {
         "\talpha\n\tbeta\n"
     );
     let _ = fs::remove_dir_all(&dir2);
+
+    // Selection ending at col 0 skips trailing line, preserves selection, and undoes atomically.
+    let (dir3, mut state3) = make_state("tab-col0", "lib.rs", "alpha\nbeta\ngamma\n");
+    state3.shell.settings.tab_size = 2;
+    state3.controller.borrow_mut().select_byte_range(0, 11);
+    assert!(handle_platform_input(&mut state3, &key_down(VK_TAB, 0)));
+    assert_eq!(
+        state3.controller.borrow().active_buffer_text().unwrap_or_default(),
+        "  alpha\n  beta\ngamma\n"
+    );
+    assert_eq!(state3.controller.borrow().active_view_state().selection_range(), Some((0, 15)));
+    assert!(handle_platform_input(&mut state3, &key_down(VK_Z, MOD_CONTROL)));
+    assert_eq!(
+        state3.controller.borrow().active_buffer_text().unwrap_or_default(),
+        "alpha\nbeta\ngamma\n"
+    );
+    assert_eq!(state3.controller.borrow().active_view_state().selection_range(), Some((0, 11)));
+
+    // Collapsed caret Shift+Tab dedents up to tab_size spaces without selecting the whole line.
+    let (dir4, mut state4) = make_state("dedent-caret", "lib.rs", "    let x = 1;\n");
+    state4.shell.settings.tab_size = 4;
+    state4.controller.borrow_mut().place_cursor_at_byte(8, false);
+    assert!(handle_platform_input(&mut state4, &key_down(VK_TAB, MOD_SHIFT)));
+    assert_eq!(state4.controller.borrow().active_buffer_text().unwrap_or_default(), "let x = 1;\n");
+    assert_eq!(state4.controller.borrow().active_view_state().offset, 4);
+    assert_eq!(state4.controller.borrow().active_view_state().selection_range(), None);
+    let _ = fs::remove_dir_all(&dir3);
+    let _ = fs::remove_dir_all(&dir4);
+}
+
+#[test]
+fn dd06_multicursor_toggle_comment_deduplicates_lines_and_undoes_atomically() {
+    let (dir, mut state) = make_state("mc-comment", "Main.hs", "alpha = 1\nbeta = 2\ngamma = 3\n");
+    state.shell.w6.editor_extra_carets = vec![4, 19];
+    state.shell.w6.multi_cursor_count = 3;
+    assert!(handle_platform_input(&mut state, &key_down(0xBF, MOD_CONTROL)));
+    assert_eq!(
+        state.controller.borrow().active_buffer_text().unwrap_or_default(),
+        "-- alpha = 1\nbeta = 2\n-- gamma = 3\n"
+    );
+    assert!(handle_platform_input(&mut state, &key_down(VK_Z, MOD_CONTROL)));
+    assert_eq!(
+        state.controller.borrow().active_buffer_text().unwrap_or_default(),
+        "alpha = 1\nbeta = 2\ngamma = 3\n"
+    );
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

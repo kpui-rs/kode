@@ -176,6 +176,21 @@ impl KodeWorkbench {
     }
 }
 
+/// Resolves `ToggleLineComment` to explicit delimiters when the file extension is outside
+/// `kode_editor::Language` (such as Haskell `.hs`/`.lhs`).
+pub(super) fn resolve_comment_command(
+    command: &MultiCursorCommand,
+    options: &MultiCursorEditOptions,
+    display_path: Option<&str>,
+) -> Option<MultiCursorCommand> {
+    if !matches!(command, MultiCursorCommand::ToggleLineComment) || options.language.is_some() {
+        return None;
+    }
+    let path = display_path?;
+    let (prefix, suffix) = kode_editor::editing_helpers::comment_prefix_for_path(path)?;
+    Some(MultiCursorCommand::ToggleLineCommentWith { prefix, suffix })
+}
+
 /// Detects whether the leading indented lines in a document sample predominantly use hard tabs.
 pub(crate) fn detect_buffer_uses_tabs(sample: &str) -> bool {
     let mut tabs = 0_usize;
