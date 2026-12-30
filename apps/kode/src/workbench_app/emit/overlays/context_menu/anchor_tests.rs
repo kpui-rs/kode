@@ -149,7 +149,8 @@ fn editor_context_menu_anchors_at_click_point_not_explorer_corner() {
         x >= 400.0 && y >= 250.0,
         "menu anchored near Explorer corner: ({x}, {y})"
     );
-    // Verify distinct icons, separator before Go to Definition, and disabled LSP state.
+    // Verify distinct icons, separator before Go to Definition, local fallback enablement,
+    // and disabled LSP-only Type Definition state.
     let slots = runtime
         .kernel()
         .committed_scope_slots(scope)
@@ -175,10 +176,19 @@ fn editor_context_menu_anchors_at_click_point_not_explorer_corner() {
         .iter()
         .find(|s| s.key == menu.child(5))
         .unwrap_or_else(|| panic!("missing Go to Definition row"));
-    assert_eq!(
+    assert_ne!(
         goto_slot.binding,
         kpui::prelude::Slot::NONE_INDEX,
-        "Go to Definition must be disabled (no click binding) when LSP is not ready"
+        "Go to Definition must stay enabled via local symbol lookup when a document is active"
+    );
+    let goto_type_slot = slots
+        .iter()
+        .find(|s| s.key == menu.child(6))
+        .unwrap_or_else(|| panic!("missing Go to Type Definition row"));
+    assert_eq!(
+        goto_type_slot.binding,
+        kpui::prelude::Slot::NONE_INDEX,
+        "Go to Type Definition must be disabled (no click binding) when LSP is not ready"
     );
 }
 
