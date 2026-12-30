@@ -99,6 +99,7 @@ pub(crate) struct CommitComposerState {
     pub(crate) ensure_final_newline: bool,
     pub(crate) input: MultilineTextInput,
     pub(crate) stashed_new_draft: Option<String>,
+    pub(crate) amend_auto_filled: Option<String>,
     pub(crate) repo_drafts: RepoDraftStore,
     pub(crate) active_repo_root: Option<PathBuf>,
     pub(crate) message_history: VecDeque<String>,
@@ -126,6 +127,7 @@ impl CommitComposerState {
                 .with_placeholder(tr("git-commit-placeholder"))
                 .with_min_height(COMPOSER_MIN_HEIGHT_PX),
             stashed_new_draft: None,
+            amend_auto_filled: None,
             repo_drafts: RepoDraftStore::default(),
             active_repo_root: None,
             message_history: VecDeque::new(),
@@ -183,19 +185,26 @@ impl CommitComposerState {
         let _ = self.input.paste(text, now_ms);
     }
 
-    /// Toggles `Amend (Alt+M)` while losslessly preserving any unsent new draft.
+    /// Toggles `Amend (Alt+M)` preserving drafts when untouched auto-filled text is unchecked.
     pub(crate) fn toggle_amend(&mut self, head_message: Option<&str>, now_ms: u64) {
         self.cancel_ai_on_edit();
         if !self.amend {
             self.stashed_new_draft = Some(self.text().to_owned());
             self.amend = true;
-            if let Some(head_msg) = head_message {
+            if let Some(head_msg) = head_message.map(str::trim).filter(|s| !s.is_empty()) {
+                self.amend_auto_filled = Some(head_msg.to_owned());
                 self.replace_all(head_msg, now_ms);
+            } else {
+                self.amend_auto_filled = None;
             }
         } else {
             self.amend = false;
-            let restored = self.stashed_new_draft.take().unwrap_or_default();
-            self.replace_all(&restored, now_ms);
+            let auto_filled = self.amend_auto_filled.take();
+            let untouched = auto_filled.as_deref().is_some_and(|auto| self.text() == auto);
+            let stashed = self.stashed_new_draft.take();
+            if untouched {
+                self.replace_all(stashed.as_deref().unwrap_or_default(), now_ms);
+            }
         }
     }
 
@@ -220,6 +229,7 @@ impl CommitComposerState {
         self.record_history(committed_message);
         self.amend = false;
         self.stashed_new_draft = None;
+        self.amend_auto_filled = None;
         if let Some(root) = self.active_repo_root.as_deref() {
             self.repo_drafts.clear(root);
         }
@@ -271,8 +281,8 @@ fn emit_composer_toolbar(
     writer.text_styled(node.child(5), context.styles.text.body, &amend_label);
     writer.end();
     writer.begin_container(node.child(7), context.styles.shell.frame.topbar_group);
-    writer.on_click(e2.bind(CommitE2Msg::RecallLastCommit.encode()));
-    writer.a11y(SemanticRole::Button, &last_label);
+    writer.on_click(e2.bind(CommitE2Msg::ToggleLastCommitMenu.encode()));
+    writer.a11y(SemanticRole::ToggleButton, &last_label);
     writer.text_styled(node.child(8), context.styles.text.accent, &last_label);
     emit_fixed_icon(writer, context, node.child(9), KodeIcon::ChevronDown.source(), context.styles.text.accent, MINI_CHEVRON_PX);
     writer.end();

@@ -108,6 +108,13 @@ fn resolve_path(state: &WorkbenchState, id: u64) -> Result<String, String> {
 }
 
 fn handle_toggle_stage_file(state: &mut WorkbenchState, id: u64) -> Result<(), String> {
+    if matches!(
+        state.shell.commit_drawers.active_menu,
+        crate::workbench_app::emit::project::commit::menus::CommitMenuKind::Row { .. }
+    ) {
+        state.shell.commit_drawers.active_menu =
+            crate::workbench_app::emit::project::commit::menus::CommitMenuKind::None;
+    }
     let path = resolve_path(state, id)?;
     let (stage_state, is_dirty) = {
         let controller = state

@@ -209,18 +209,30 @@ impl KodeWorkbench {
             })?;
             self.refresh_git_state();
         } else {
-            let bak = kode_core::format_display_path(&backup_path);
-            self.git_log.spawn_commit_op(
-                vec![
-                    "restore".to_owned(),
-                    "--worktree".to_owned(),
-                    "--".to_owned(),
-                    normalized.clone(),
-                ],
+            let args = [
+                std::ffi::OsString::from("restore"),
+                std::ffi::OsString::from("--worktree"),
+                std::ffi::OsString::from("--"),
+                std::ffi::OsString::from(&normalized),
+            ];
+            let output = kode_git::GitCommandIsolation::build_command(
+                kode_git::GitOpKind::WorktreeMutating,
+                repo,
                 true,
-                tr_args("git-notice-restore-label", &[("path", ArgValue::Str(&normalized))]),
-                tr_args("git-notice-restored", &[("path", ArgValue::Str(&normalized)), ("err", ArgValue::Str(&bak))]),
-            )?;
+                &args,
+            )
+            .map_err(|err| err.to_string())?
+            .output()
+            .map_err(|err| err.to_string())?;
+            if !output.status.success() {
+                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+                return Err(tr_args(
+                    "git-notice-restore-label",
+                    &[("path", ArgValue::Str(&format!("{normalized}: {stderr}")))],
+                ));
+            }
+            let _ = self.reload_open_buffers_after_checkout();
+            self.refresh_git_state();
         }
         Ok(DiscardBackupRecord {
             path: normalized,
@@ -365,13 +377,37 @@ impl KodeWorkbench {
     }
 }
 
+/// Reads the full multi-line `HEAD` commit message synchronously from `repo_root`.
+///
+/// Used as an immediate fallback when the background Git Log cache has not yet populated
+/// `full_message`, ensuring `Amend (M)` always pre-populates the complete commit text.
+pub(crate) fn read_head_full_message(repo_root: &Path) -> Option<String> {
+    let repo = GitCliRepo::open(repo_root).ok()?;
+    let args = [
+        std::ffi::OsString::from("log"),
+        std::ffi::OsString::from("-1"),
+        std::ffi::OsString::from("--format=%B"),
+        std::ffi::OsString::from("HEAD"),
+    ];
+    let out = kode_git::GitCommandIsolation::build_command(
+        kode_git::GitOpKind::ReadOnly,
+        &repo,
+        false,
+        &args,
+    )
+    .ok()?
+    .output()
+    .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let msg = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    (!msg.is_empty()).then_some(msg)
+}
+
 /// Toggles Amend through `CommitComposerState` while preserving any unsent draft text.
 pub(super) fn toggle_amend(state: &mut crate::workbench_app::messages::WorkbenchState) {
-    let head = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| c.head_commit_message());
+    let head = resolve_head_message_for_amend(state);
     let composer = &mut state.shell.commit_composer;
     if composer.text().is_empty() && !state.shell.commit_message.is_empty() {
         composer.replace_all(&state.shell.commit_message, 0);
@@ -383,7 +419,7 @@ pub(super) fn toggle_amend(state: &mut crate::workbench_app::messages::Workbench
     state.shell.commit_message = composer.text().to_owned();
     state.amend_draft.amend_enabled = composer.amend;
     state.amend_draft.last_loaded_head_message = if composer.amend {
-        head.clone()
+        composer.amend_auto_filled.clone()
     } else {
         None
     };
@@ -391,6 +427,25 @@ pub(super) fn toggle_amend(state: &mut crate::workbench_app::messages::Workbench
     if !was_amend && composer.amend && had_draft {
         state.shell.notice = Some(tr("git-notice-amend-draft-kept"));
     }
+}
+
+fn resolve_head_message_for_amend(
+    state: &crate::workbench_app::messages::WorkbenchState,
+) -> Option<String> {
+    let (cached_full, cached_any, repo_root) = state
+        .controller
+        .try_borrow()
+        .ok()
+        .map(|c| {
+            (
+                c.git_log().cached_head_meta().full_message.clone(),
+                c.head_commit_message(),
+                c.active_git_repo_root(),
+            )
+        })?;
+    cached_full
+        .or_else(|| read_head_full_message(&repo_root))
+        .or(cached_any)
 }
 
 /// Formats a discard backup path for user-visible notices without Windows verbatim prefixes.

@@ -44,6 +44,8 @@ git-stage-conflict = 冲突文件需先解决冲突后再暂存: { $path }
 git-stage-folder-conflict = 目录包含冲突文件，请先解决冲突后再暂存: { $path }
 git-committed-and-pushed = 已提交并推送 { $short }
 git-committed = 已提交 { $short }
+git-committed-and-pushed-subject = 已提交并推送 { $short }：{ $subject }
+git-committed-subject = 已提交 { $short }：{ $subject }
 git-committing = 正在提交…
 git-committed-hook = 已提交 { $short }（提交状态异常或被 Hook 修改，已暂停自动推送）
 git-committed-push-failed = 提交 { $short } 成功，推送失败：{ $reason }
@@ -563,6 +565,12 @@ git-commit-checks-summary = 提交前检查：已检查 { $checked } 个文件�
 git-commit-checks-none = 没有可检查的已暂存文本文件
 git-commit-history-title = 历史记录：{ $path }
 git-commit-back = 返回
+git-commit-ctx-show-diff = 显示差异
+git-commit-ctx-stage-file = 暂存文件
+git-commit-ctx-unstage-file = 取消暂存
+git-commit-ctx-rollback = 回滚…
+git-commit-last-history-title = 最近提交消息
+git-commit-last-history-empty = 暂无历史提交消息
 
 # Wave 22 Diff Gutter
 git-diff-opt-side-by-side = 并排视图

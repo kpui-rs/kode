@@ -114,6 +114,9 @@ pub(crate) enum CommitE2Msg {
     ToggleChecksMenu,
     ToggleEnsureFinalNewline,
     RunPreCommitChecksNow,
+    ToggleLastCommitMenu,
+    PickLastCommit(u64),
+    JumpToSourcePath(u64),
     Noop,
 }
 

@@ -6,12 +6,17 @@
 
 use super::actions::CommitE2Msg;
 use super::actions_ops::{active_repo_root, repo_rel_to_workspace_rel};
+use super::drawers::RecentCommitMessage;
 use super::menus::CommitMenuKind;
 use crate::workbench_app::controller::git_commit::pre_commit::{
     PreCommitOptions, apply_pre_commit_checks, format_pre_commit_notice,
 };
+use crate::workbench_app::controller::git_commit::quick_ops::read_head_full_message;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::ActiveInput;
+
+/// Maximum recent commit entries displayed inside the `Last commit` popover.
+const MAX_LAST_COMMIT_PICKER_ITEMS: usize = 8;
 
 /// Dispatches Wave 21/22 toolbar and composer actions; returns `None` for other variants.
 pub(super) fn try_reduce_w21_msg(
@@ -20,7 +25,10 @@ pub(super) fn try_reduce_w21_msg(
 ) -> Option<Result<(), String>> {
     match msg {
         CommitE2Msg::OpenSelectedSource => Some(open_selected_file_source(state)),
+        CommitE2Msg::JumpToSourcePath(path_id) => Some(jump_to_source_path(state, path_id)),
         CommitE2Msg::RecallLastCommit => Some(recall_last_commit_message(state)),
+        CommitE2Msg::ToggleLastCommitMenu => Some(toggle_last_commit_menu(state)),
+        CommitE2Msg::PickLastCommit(idx) => Some(pick_last_commit(state, idx as usize)),
         CommitE2Msg::CycleMessageHistory => Some(cycle_message_history(state)),
         CommitE2Msg::ToggleReformatChecks => {
             state.shell.commit_composer.reformat_changed =
@@ -108,18 +116,144 @@ pub(super) fn open_selected_file_source(state: &mut WorkbenchState) -> Result<()
         let ws_rel = repo_rel_to_workspace_rel(&controller, &rel_path);
         controller.open_file(&ws_rel)?;
         drop(controller);
+        state.shell.active_input = ActiveInput::Editor;
         state.shell.commit_drawers.tree_nav.select_path(&rel_path);
     }
     Ok(())
 }
 
-/// Loads the most recent commit message into the composer from history or `HEAD`.
+/// Opens a specific Commit tree row path in the editor, focuses it, and closes the row menu.
+pub(super) fn jump_to_source_path(state: &mut WorkbenchState, path_id: u64) -> Result<(), String> {
+    state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+    let rel_path = state
+        .paths
+        .try_borrow()
+        .ok()
+        .and_then(|p| p.get(path_id).map(str::to_owned));
+    let Some(rel_path) = rel_path else {
+        return Ok(());
+    };
+    let mut controller = state
+        .controller
+        .try_borrow_mut()
+        .map_err(|_| "workbench controller is already borrowed".to_owned())?;
+    let ws_rel = repo_rel_to_workspace_rel(&controller, &rel_path);
+    controller.open_file(&ws_rel)?;
+    drop(controller);
+    state.shell.active_input = ActiveInput::Editor;
+    state.shell.commit_drawers.tree_nav.select_path(&rel_path);
+    Ok(())
+}
+
+/// Reads the last `limit` commit messages from the active repository with multi-line fidelity.
+pub(super) fn load_recent_commit_messages(
+    state: &WorkbenchState,
+    limit: usize,
+) -> Vec<RecentCommitMessage> {
+    let mut items = Vec::new();
+    if let Ok(root) = active_repo_root(state)
+        && let Ok(repo) = kode_git::GitCliRepo::open(&root)
+    {
+        let args = [
+            std::ffi::OsString::from("log"),
+            std::ffi::OsString::from(format!("-n{limit}")),
+            std::ffi::OsString::from("--format=%h%x1f%s%x1f%B%x1e"),
+        ];
+        if let Ok(mut cmd) = kode_git::GitCommandIsolation::build_command(
+            kode_git::GitOpKind::ReadOnly,
+            &repo,
+            false,
+            &args,
+        ) && let Ok(out) = cmd.output()
+            && out.status.success()
+        {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for rec in stdout.split('\x1e') {
+                let mut fields = rec.trim_matches(['\r', '\n']).splitn(3, '\x1f');
+                let (Some(short), Some(subj), Some(body)) =
+                    (fields.next(), fields.next(), fields.next())
+                else {
+                    continue;
+                };
+                let full_message = body.trim().to_owned();
+                if full_message.is_empty() {
+                    continue;
+                }
+                let subject = if subj.trim().is_empty() {
+                    full_message.lines().next().unwrap_or("").trim().to_owned()
+                } else {
+                    subj.trim().to_owned()
+                };
+                items.push(RecentCommitMessage {
+                    short_oid: short.trim().to_owned(),
+                    subject,
+                    full_message,
+                });
+            }
+        }
+    }
+    if items.is_empty() {
+        for msg in state.shell.commit_composer.message_history.iter().rev() {
+            let trimmed = msg.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            items.push(RecentCommitMessage {
+                short_oid: String::new(),
+                subject: trimmed.lines().next().unwrap_or("").trim().to_owned(),
+                full_message: trimmed.to_owned(),
+            });
+            if items.len() >= limit {
+                break;
+            }
+        }
+    }
+    items
+}
+
+/// Toggles the anchored `Last commit` popover listing the last ~8 commit messages.
+pub(super) fn toggle_last_commit_menu(state: &mut WorkbenchState) -> Result<(), String> {
+    if state.shell.commit_drawers.active_menu == CommitMenuKind::LastCommitHistory {
+        state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+        return Ok(());
+    }
+    crate::workbench_app::messages::menu_bar::dismiss_competing_popups(state);
+    state.shell.commit_drawers.recent_commits =
+        load_recent_commit_messages(state, MAX_LAST_COMMIT_PICKER_ITEMS);
+    state.shell.commit_drawers.active_menu = CommitMenuKind::LastCommitHistory;
+    Ok(())
+}
+
+/// Populates the commit message composer from one selected entry in `Last commit` history.
+pub(super) fn pick_last_commit(state: &mut WorkbenchState, index: usize) -> Result<(), String> {
+    let selected = state
+        .shell
+        .commit_drawers
+        .recent_commits
+        .get(index)
+        .map(|entry| entry.full_message.clone());
+    state.shell.commit_drawers.active_menu = CommitMenuKind::None;
+    if let Some(msg) = selected {
+        let trimmed = msg.trim();
+        if !trimmed.is_empty() {
+            state.shell.commit_composer.replace_all(trimmed, 0);
+            state.shell.commit_message = trimmed.to_owned();
+            state.shell.active_input = ActiveInput::Commit;
+        }
+    }
+    Ok(())
+}
+
+/// Loads the most recent commit message into the composer from `HEAD` or history.
 pub(super) fn recall_last_commit_message(state: &mut WorkbenchState) -> Result<(), String> {
+    let repo_root = active_repo_root(state).ok();
     let candidate = state
         .controller
         .try_borrow()
         .ok()
-        .and_then(|c| c.head_commit_message())
+        .and_then(|c| c.git_log().cached_head_meta().full_message.clone())
+        .or_else(|| repo_root.as_deref().and_then(read_head_full_message))
+        .or_else(|| state.controller.try_borrow().ok().and_then(|c| c.head_commit_message()))
         .or_else(|| state.shell.commit_composer.last_message().map(str::to_owned))
         .or_else(|| {
             state
