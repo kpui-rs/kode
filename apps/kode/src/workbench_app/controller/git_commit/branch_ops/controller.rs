@@ -111,9 +111,10 @@ impl KodeWorkbench {
             .map(|_| ())
     }
 
-    /// Validates the new branch name live and starts background branch creation.
-    pub(crate) fn begin_create_branch_flow(
+    /// Validates and starts background branch creation anchored to `repo_root` when provided.
+    pub(crate) fn begin_create_branch_flow_in_repo(
         &mut self,
+        repo_root: Option<std::path::PathBuf>,
         name: &str,
         start_point: Option<&str>,
         checkout: bool,
@@ -123,7 +124,10 @@ impl KodeWorkbench {
         }
         let trimmed = name.trim();
         validate_branch_name(trimmed).map_err(|issue| issue.detail().to_owned())?;
-        let root = self.branch_repo_root()?;
+        let root = match repo_root.filter(|p| !p.as_os_str().is_empty()) {
+            Some(path) => path,
+            None => self.branch_repo_root()?,
+        };
         self.git_log
             .start_branch_request(
                 root,

@@ -5,6 +5,7 @@
 //! All subprocess execution is decoupled into `PlannedGitOp` descriptions dispatched
 //! non-blockingly by `GitLogController::spawn_menu_op`.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -96,6 +97,7 @@ pub(crate) enum CommitMenuExecution {
     RequestCreateBranch {
         target_oid: String,
         short_oid: String,
+        repo_root: PathBuf,
     },
     NeedsDestructiveConfirm(DestructiveResetGuard),
     /// Non-mutating UI transition (modal open, diff view, graph nav); skips Git reload.
@@ -164,6 +166,7 @@ pub(crate) fn plan_menu_action(
             MenuActionPlan::Immediate(CommitMenuExecution::RequestCreateBranch {
                 target_oid: menu.oid.clone(),
                 short_oid: menu.short_oid.clone(),
+                repo_root: menu.repo_root.clone(),
             })
         }
         CommitMenuAction::ResetBranch => {

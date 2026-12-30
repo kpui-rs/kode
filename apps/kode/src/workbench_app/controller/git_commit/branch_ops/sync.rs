@@ -393,6 +393,7 @@ fn reset_new_branch_form(state: &mut WorkbenchState) {
     state.shell.new_branch_open = false;
     state.shell.new_branch_error = None;
     state.shell.w6.pending_branch_base = None;
+    state.shell.w6.pending_branch_base_repo = None;
 }
 
 /// Appends the tracking relationship to a success notice when upstream is configured.

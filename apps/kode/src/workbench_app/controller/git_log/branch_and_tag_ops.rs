@@ -193,12 +193,12 @@ impl GitLogController {
 
     /// Executes one typed action from the Branch/Tag right-click context menu.
     ///
-    /// Returns `Ok(Some((target_oid, short_oid)))` when requesting `New Branch from Here` so the
-    /// reducer layer can open the shared Branch creation popup with the target base prefilled.
+    /// Returns `Ok(Some((target_oid, short_oid, repo_root)))` when requesting `New Branch from Here`
+    /// so the reducer layer can open the shared Branch creation popup anchored to that sub-repo.
     pub(crate) fn execute_branch_menu_action(
         &mut self,
         action: BranchMenuAction,
-    ) -> Result<Option<(String, String)>, String> {
+    ) -> Result<Option<(String, String, PathBuf)>, String> {
         let Some(menu) = self.w9.branch_menu.take() else {
             return Ok(None);
         };
@@ -231,7 +231,7 @@ impl GitLogController {
                     .and_then(|r| r.target.as_ref().map(|oid| oid.as_str().to_owned()))
                     .unwrap_or_else(|| menu.name.clone());
                 let short_oid: String = target_oid.chars().take(7).collect();
-                Ok(Some((target_oid, short_oid)))
+                Ok(Some((target_oid, short_oid, menu.repo_root)))
             }
             BranchMenuAction::MergeIntoCurrent => {
                 let target_root = menu.repo_root;
@@ -399,9 +399,10 @@ impl GitLogController {
         self.async_git.console_gen = self.async_git.console_gen.wrapping_add(1);
     }
 
-    /// Records a bounded, redacted execution entry in the shared or local console ring buffer.
-    pub(super) fn record_console(
+    /// Records a bounded, redacted execution entry attributed to `repo_name` in the console ring.
+    pub(super) fn record_console_in_repo(
         &mut self,
+        repo_name: Option<&str>,
         label: &str,
         started: std::time::Instant,
         exit_code: Option<i32>,
@@ -415,15 +416,22 @@ impl GitLogController {
         if let Some(svc) = self.service.as_deref() {
             let _ = svc.record_console(timestamp_ms, label, duration_ms, exit_code, stderr);
         } else {
-            let _ = self.console.record(
-                timestamp_ms,
-                self.repo_name.clone(),
-                label,
-                duration_ms,
-                exit_code,
-                stderr,
-            );
+            let name = repo_name
+                .filter(|s| !s.is_empty())
+                .map_or_else(|| self.repo_name.clone(), str::to_owned);
+            let _ = self.console.record(timestamp_ms, name, label, duration_ms, exit_code, stderr);
         }
         self.async_git.console_gen = self.async_git.console_gen.wrapping_add(1);
+    }
+
+    /// Records a bounded, redacted execution entry in the shared or local console ring buffer.
+    pub(super) fn record_console(
+        &mut self,
+        label: &str,
+        started: std::time::Instant,
+        exit_code: Option<i32>,
+        stderr: &str,
+    ) {
+        self.record_console_in_repo(None, label, started, exit_code, stderr);
     }
 }

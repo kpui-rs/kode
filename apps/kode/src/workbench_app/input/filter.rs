@@ -101,7 +101,7 @@ pub(super) fn editor_owns_input(state: &super::WorkbenchState) -> bool {
 /// Polls background Explorer, Search, Terminal, Git, and LSP completions on idle/wake events.
 pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
     let _ = super::explorer_view::reconcile(state);
-    let (changed, notices, lsp_intel, lsp_status, lsp_label) = {
+    let (changed, notices, toasts, lsp_intel, lsp_status, lsp_label) = {
         let Ok(mut controller) = state.controller.try_borrow_mut() else {
             return false;
         };
@@ -109,19 +109,16 @@ pub(super) fn handle_async_wake(state: &mut super::WorkbenchState) -> bool {
         let intel = controller.poll_lsp_intel();
         let status = controller.lsp_server_status();
         let label = controller.lsp_status_label();
-        (
-            dirty,
-            controller.git_log_mut().take_async_notices(),
-            intel,
-            status,
-            label,
-        )
+        let log = controller.git_log_mut();
+        (dirty, log.take_async_notices(), log.take_async_toasts(), intel, status, label)
     };
     super::diff_lsp_events::sync_lsp_status(state, lsp_status, lsp_label);
     let search_settled = sync_search_refresh_state(state);
     crate::workbench_app::emit::statusbar::actions::sync_conflict_banner(state);
     let intel_changed = super::diff_lsp_events::apply_lsp_intel(state, lsp_intel);
     if let Some(last) = notices.into_iter().last() { state.shell.notice = Some(last); }
+    let now_ms = crate::workbench_app::messages::feedback::current_epoch_ms();
+    for (sev, msg) in toasts { state.shell.notifications.push_bridged_notice(sev, &msg, "Git", now_ms); }
     if (changed || search_settled) && state.shell.w6.find_in_files_open { super::dialog_events::search_modal::sync_modal_preview_context(state); }
     let anchored = super::explorer_view::reconcile(state);
     let revealed = reconcile_explorer_reveal(state);

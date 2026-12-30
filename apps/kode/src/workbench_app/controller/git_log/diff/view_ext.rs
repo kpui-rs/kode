@@ -403,7 +403,7 @@ impl GitLogController {
         self.open_diff_path_with_old_path(&file.path, file.old_path.as_deref(), mode)
     }
 
-    /// Opens a read-only diff comparing a commit's first changed file against the local worktree.
+    /// Opens a read-only diff comparing a commit's changed files against the local worktree.
     ///
     /// Resolves the commit's owning sub-repository from `e4.commit_repos` so multi-repo workspaces
     /// compare against the exact sub-repo rather than the active primary repository.
@@ -425,61 +425,39 @@ impl GitLogController {
         let Some(file) = details.files.first() else {
             return Err(tr("git-w22-diff-local-empty"));
         };
-        let commit_spec = format!("{}:{}", oid.as_str(), file.path);
-        let show_args = [
-            std::ffi::OsString::from("-C"),
-            owner_repo.worktree_dir().as_os_str().to_os_string(),
-            std::ffi::OsString::from("show"),
-            std::ffi::OsString::from(&commit_spec),
-        ];
-        let commit_text = kode_git::GitCommandIsolation::build_command(
-            kode_git::GitOpKind::ReadOnly,
-            &owner_repo,
-            false,
-            show_args,
-        )
-        .ok()
-        .and_then(|mut cmd| {
-            cmd.env("GIT_OPTIONAL_LOCKS", "0")
-                .env("GIT_TERMINAL_PROMPT", "0");
-            cmd.output().ok()
-        })
-        .filter(|out| out.status.success())
-        .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
-        .unwrap_or_default();
-        let local_path = owner_repo.worktree_dir().join(&file.path);
-        let local_text = std::fs::read_to_string(&local_path).unwrap_or_default();
-        self.diff_snapshot_seq = self.diff_snapshot_seq.saturating_add(1);
-        let seq = self.diff_snapshot_seq;
-        let mode = DiffCompareMode::CommitVsParent {
-            commit: oid.clone(),
-            parent: None,
-        };
-        let mut doc = kode_git::DiffDocument::compute(
-            seq,
-            file.path.clone(),
-            mode,
-            &commit_text,
-            &local_text,
-            kode_git::RepositoryRevision::new(seq),
-            kode_buffer::DocumentRevision::new(1),
-        )
-        .map_err(|e| e.to_string())?;
-        let policy = if self.ignore_whitespace {
-            kode_git::DiffWhitespacePolicy::IgnoreWhitespace
-        } else {
-            kode_git::DiffWhitespacePolicy::Exact
-        };
-        doc.set_whitespace_policy(policy);
         self.diff_file_list = details
             .files
             .iter()
             .map(|f| (f.path.clone(), f.old_path.clone()))
             .collect();
         self.diff_file_index = 0;
+        self.e4.diff_owner_repo = Some(owner_root);
+        let mode = DiffCompareMode::RefVsWorktree {
+            git_ref: oid.as_str().to_owned(),
+        };
+        self.open_diff_path_in_repo(&owner_repo, &file.path, file.old_path.as_deref(), mode)?;
         let short_oid: String = oid.as_str().chars().take(7).collect();
-        let local_label = tr("git-diff-side-worktree-full");
-        self.set_standalone_diff_doc_with_sides(doc, short_oid, local_label);
+        self.e4.standalone_diff_sides = Some((short_oid, tr("git-diff-side-worktree-full")));
         Ok(file.path.clone())
+    }
+
+    /// Reopens a stepped diff file inside the recorded owner sub-repo when present.
+    pub(super) fn open_step_diff_file(
+        &mut self,
+        path: &str,
+        old_path: Option<&str>,
+        mode: DiffCompareMode,
+    ) -> Result<(), String> {
+        if let Some(root) = self.e4.diff_owner_repo.clone()
+            && let Ok(repo) = kode_git::GitCliRepo::open(&root)
+        {
+            let keep_sides = self.e4.standalone_diff_sides.clone();
+            let res = self.open_diff_path_in_repo(&repo, path, old_path, mode);
+            if res.is_ok() {
+                self.e4.standalone_diff_sides = keep_sides;
+            }
+            return res;
+        }
+        self.open_diff_path_with_old_path(path, old_path, mode)
     }
 }

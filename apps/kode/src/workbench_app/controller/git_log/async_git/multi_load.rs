@@ -232,7 +232,7 @@ fn execute_single_repo_load(
 
 impl GitLogController {
     /// Returns the owning repository root for `handle`, falling back to the active repo root.
-    pub(in crate::workbench_app::controller::git_log) fn commit_repo_root_for(
+    pub(crate) fn commit_repo_root_for(
         &self,
         handle: CommitHandle,
     ) -> PathBuf {

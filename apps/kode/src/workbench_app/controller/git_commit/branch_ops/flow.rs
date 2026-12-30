@@ -207,6 +207,7 @@ pub(crate) fn reduce_toggle_new_branch_input(state: &mut WorkbenchState) -> Resu
     state.shell.new_branch_error = None;
     if !state.shell.new_branch_open {
         state.shell.w6.pending_branch_base = None;
+        state.shell.w6.pending_branch_base_repo = None;
     }
     state.shell.active_input = if state.shell.new_branch_open {
         ActiveInput::NewBranch
@@ -241,10 +242,16 @@ pub(crate) fn reduce_confirm_new_branch(state: &mut WorkbenchState) -> Result<()
         .pending_branch_base
         .as_ref()
         .map(|(oid, _)| oid.clone());
+    let base_repo = state.shell.w6.pending_branch_base_repo.clone();
     state.shell.new_branch_error = None;
     let label = BranchOpKind::Create.label();
     match with_controller(state, |controller| {
-        controller.begin_create_branch_flow(trimmed, base_oid.as_deref(), checkout)
+        controller.begin_create_branch_flow_in_repo(
+            base_repo,
+            trimmed,
+            base_oid.as_deref(),
+            checkout,
+        )
     })? {
         Ok(()) => {
             mirror_active(state);
@@ -278,6 +285,7 @@ pub(crate) fn reduce_cancel_new_branch(state: &mut WorkbenchState) -> Result<(),
     state.shell.new_branch_open = false;
     state.shell.new_branch_error = None;
     state.shell.w6.pending_branch_base = None;
+    state.shell.w6.pending_branch_base_repo = None;
     state.shell.active_input = ActiveInput::BranchFilter;
     Ok(())
 }

@@ -11,6 +11,7 @@ use super::{AsyncGitEvent, AsyncGitPollResult};
 use crate::workbench_app::controller::git_log::GitLogController;
 use crate::workbench_app::git::exec_worker::GitOpResult;
 use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::services::notifications::ToastSeverity;
 
 impl GitLogController {
     pub(super) fn apply_async_git_event(&mut self, event: AsyncGitEvent) -> AsyncGitPollResult {
@@ -114,6 +115,7 @@ impl GitLogController {
             cmd_summary,
             success_notice,
             can_enter_conflict,
+            reloads_worktree,
             backup_ref,
             started,
             result,
@@ -134,7 +136,7 @@ impl GitLogController {
                     &res.stdout,
                     &res.stderr_redacted,
                 );
-                self.record_git_console(&cmd_summary, started, res.exit_code, &snippet);
+                self.record_git_console_in_repo(Some(&repo_root), &cmd_summary, started, res.exit_code, &snippet);
                 self.async_git.pending_buffer_reload = true;
                 self.spawn_log_reload_async();
                 let label_text = tr(label);
@@ -162,17 +164,19 @@ impl GitLogController {
                         ],
                     )
                 };
-                self.async_git.pending_notices.push_back(notice);
+                self.async_git.pending_notices.push_back(notice.clone());
+                self.async_git.pending_toasts.push_back((ToastSeverity::Warning, notice));
                 return AsyncGitPollResult {
                     changed: true,
                     refresh_panel: true,
                 };
             }
         }
-        if can_enter_conflict && result.as_ref().is_ok_and(|res| res.success) {
+        if (can_enter_conflict || reloads_worktree) && result.as_ref().is_ok_and(|res| res.success) {
             self.async_git.pending_buffer_reload = true;
         }
-        self.finish_simple_git_op(
+        self.finish_simple_git_op_in_repo(
+            Some(&repo_root),
             &cmd_summary,
             success_notice,
             label,
@@ -237,18 +241,41 @@ impl GitLogController {
         started: Instant,
         result: Result<GitOpResult, String>,
     ) -> AsyncGitPollResult {
+        self.finish_simple_git_op_in_repo(
+            None,
+            console_label,
+            success_notice,
+            fallback_err_label,
+            backup_ref,
+            started,
+            result,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "Shares console/toast completion logic across single- and multi-repo ops")]
+    fn finish_simple_git_op_in_repo(
+        &mut self,
+        repo_root: Option<&std::path::Path>,
+        console_label: &str,
+        success_notice: String,
+        fallback_err_label: &str,
+        backup_ref: Option<&str>,
+        started: Instant,
+        result: Result<GitOpResult, String>,
+    ) -> AsyncGitPollResult {
         match result {
             Ok(res) => {
                 let snippet = super::super::console_log::trim_console_snippet(
                     &res.stdout,
                     &res.stderr_redacted,
                 );
-                self.record_git_console(console_label, started, res.exit_code, &snippet);
+                self.record_git_console_in_repo(repo_root, console_label, started, res.exit_code, &snippet);
                 self.spawn_log_reload_async();
                 if res.success {
                     self.last_error = None;
                     if !success_notice.is_empty() {
-                        self.async_git.pending_notices.push_back(success_notice);
+                        self.async_git.pending_notices.push_back(success_notice.clone());
+                        self.async_git.pending_toasts.push_back((ToastSeverity::Success, success_notice));
                     }
                 } else {
                     let suffix = backup_ref
@@ -274,7 +301,8 @@ impl GitLogController {
                         )
                     };
                     self.last_error = Some(msg.clone());
-                    self.async_git.pending_notices.push_back(msg);
+                    self.async_git.pending_notices.push_back(msg.clone());
+                    self.async_git.pending_toasts.push_back((ToastSeverity::Error, msg));
                 }
                 AsyncGitPollResult {
                     changed: true,
@@ -282,9 +310,10 @@ impl GitLogController {
                 }
             }
             Err(msg) => {
-                self.record_git_console(console_label, started, None, &msg);
+                self.record_git_console_in_repo(repo_root, console_label, started, None, &msg);
                 self.last_error = Some(msg.clone());
-                self.async_git.pending_notices.push_back(msg);
+                self.async_git.pending_notices.push_back(msg.clone());
+                self.async_git.pending_toasts.push_back((ToastSeverity::Error, msg));
                 AsyncGitPollResult {
                     changed: true,
                     refresh_panel: false,

@@ -35,18 +35,16 @@ fn point_inside_card(ctx: &EventCtx<'_>, pos: Point<Px>, card_key: NodeKey) -> b
 fn keep_open_menu_card_on_primary_down(state: &WorkbenchState, ctx: &EventCtx<'_>, pos: Point<Px>) -> bool {
     use crate::workbench_app::emit::overlays::gutter_menu;
     use crate::workbench_app::emit::project::explorer::new_popup;
-    let (term_open, commit_open) = state.controller.try_borrow().ok().map_or((false, false), |c| {
-        (c.terminal_slot().is_menu_open(), c.git_log().commit_menu().is_some())
+    let (term_open, commit_open, reset_open, branch_open) = state.controller.try_borrow().ok().map_or((false, false, false, false), |c| {
+        let log = c.git_log();
+        (c.terminal_slot().is_menu_open(), log.commit_menu().is_some(), log.reset_modal().is_some(), log.has_active_popup())
     });
     let cards: &[(bool, NodeKey)] = &[
-        (state.shell.w6.editor_context_menu.is_some(), NodeKey::from_str("kode/editor_menu/menu")),
-        (state.shell.w6.explorer_menu_target.is_some(), NodeKey::from_str("kode/explorer_menu/menu")),
-        (state.shell.w6.tab_menu.is_open(), NodeKey::from_str("kode/editor/tab-menu/card")),
-        (term_open, NodeKey::from_str("kode/overlay/terminal_menu")),
-        (commit_open, NodeKey::from_str("kode/git_log/commit_menu_overlay").child(1)),
-        (state.shell.w6.compare_branch.open, NodeKey::from_str("kode/compare_branch/card")),
-        (state.shell.breadcrumb_dropdown.open, NodeKey::from_str("kode/overlay/breadcrumb_popup/card")),
-        (new_popup::snapshot_new_popup().is_some(), NodeKey::from_str("kode/explorer_new/menu")),
+        (state.shell.w6.editor_context_menu.is_some(), NodeKey::from_str("kode/editor_menu/menu")), (state.shell.w6.explorer_menu_target.is_some(), NodeKey::from_str("kode/explorer_menu/menu")),
+        (state.shell.w6.tab_menu.is_open(), NodeKey::from_str("kode/editor/tab-menu/card")), (term_open, NodeKey::from_str("kode/overlay/terminal_menu")),
+        (commit_open, NodeKey::from_str("kode/git_log/commit_menu_overlay").child(1)), (reset_open, NodeKey::from_str("kode/git_log/reset_modal_overlay").child(1)),
+        (branch_open, NodeKey::from_str("kode/git_log/branch_menu_overlay").child(1)), (state.shell.w6.compare_branch.open, NodeKey::from_str("kode/compare_branch/card")),
+        (state.shell.breadcrumb_dropdown.open, NodeKey::from_str("kode/overlay/breadcrumb_popup/card")), (new_popup::snapshot_new_popup().is_some(), NodeKey::from_str("kode/explorer_new/menu")),
     ];
     gutter_menu::keep_open_on_primary_down(state, ctx, pos)
         || crate::workbench_app::emit::editor::gutter_diff_popup::keep_open_on_primary_down(state, ctx, pos)

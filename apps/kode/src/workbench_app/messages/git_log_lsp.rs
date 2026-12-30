@@ -331,6 +331,11 @@ fn reduce_commit_menu_action(state: &mut WorkbenchState, raw: u64) -> Result<(),
 }
 
 fn apply_commit_menu_outcome(state: &mut WorkbenchState, outcome: CommitMenuExecution) {
+    use crate::workbench_app::services::notifications::ToastSeverity;
+    let push_toast = |state: &mut WorkbenchState, sev: ToastSeverity, msg: &str| {
+        state.shell.notifications.push_bridged_notice(sev, msg, "Git", super::feedback::current_epoch_ms());
+        state.shell.notice = Some(msg.to_owned());
+    };
     match outcome {
         CommitMenuExecution::CopiedToClipboard { label, text } => {
             let notice = if label == "git-w25-patch-created" {
@@ -339,32 +344,25 @@ fn apply_commit_menu_outcome(state: &mut WorkbenchState, outcome: CommitMenuExec
                 let item = tr(label);
                 tr_args("git-copied-item", &[("label", ArgValue::Str(&item))])
             };
-            state
-                .pending_commands
-                .push(PlatformCommand::SetClipboardText { text });
-            state.shell.notice = Some(notice);
+            state.pending_commands.push(PlatformCommand::SetClipboardText { text });
+            push_toast(state, ToastSeverity::Success, &notice);
         }
-        CommitMenuExecution::RequestCreateBranch { target_oid, short_oid } => {
+        CommitMenuExecution::RequestCreateBranch { target_oid, short_oid, repo_root } => {
             state.shell.open_popup = Some(PopupKind::Branch);
             state.shell.new_branch_name.clear();
             state.shell.new_branch_open = true; state.shell.new_branch_error = None;
             state.shell.active_input = ActiveInput::NewBranch;
             state.shell.w6.pending_branch_base = Some((target_oid, short_oid.clone()));
+            state.shell.w6.pending_branch_base_repo = (!repo_root.as_os_str().is_empty()).then_some(repo_root);
             state.shell.notice = Some(tr_args("git-create-branch-from", &[("short", ArgValue::Str(&short_oid))]));
         }
         CommitMenuExecution::NeedsDestructiveConfirm(_) => {}
         CommitMenuExecution::OpenedUi { notice } => {
             state.shell.notice = (!notice.is_empty()).then_some(notice);
         }
-        CommitMenuExecution::Completed { notice } => {
-            state.shell.notice = Some(notice);
-        }
-        CommitMenuExecution::EnteredConflict { banner } => {
-            state.shell.notice = Some(banner.title);
-        }
-        CommitMenuExecution::Rejected { reason } => {
-            state.shell.notice = Some(reason);
-        }
+        CommitMenuExecution::Completed { notice } => { state.shell.notice = Some(notice); }
+        CommitMenuExecution::EnteredConflict { banner } => { push_toast(state, ToastSeverity::Warning, &banner.title); }
+        CommitMenuExecution::Rejected { reason } => { push_toast(state, ToastSeverity::Error, &reason); }
     }
 }
 
