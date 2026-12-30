@@ -5,7 +5,7 @@
 
 use super::pages_idea::toggle;
 use super::widgets::{
-    SwitchState, info_row, pill_switch, section_card, segmented_selector, setting_row,
+    self, SwitchState, info_row, pill_switch, section_card, segmented_selector, setting_row,
 };
 use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::i18n::tr;
@@ -14,58 +14,80 @@ use crate::workbench_app::messages::settings_h3::settings_draft as draft_actions
 use crate::workbench_app::shell_state::{ConfirmCloseChoice, TerminalShellChoice};
 use kpui::prelude::{NodeKey, SlotWriter};
 
+const GIT_ROWS: [(&str, &str, &str); 3] = [
+    ("common-settings-git-refresh-title", "common-settings-git-refresh-desc", "git.autoRefresh"),
+    ("common-settings-search-ignore-title", "common-settings-search-ignore-desc", "search.respectIgnoreFiles"),
+    ("settings-git-hooks-title", "settings-git-hooks-desc", "git.allowRepositoryHooks"),
+];
+
+const TERMINAL_ROWS: [(&str, &str, &str); 2] = [
+    ("common-settings-term-shell-title", "common-settings-term-shell-desc", "terminal.shell"),
+    ("common-settings-term-close-title", "common-settings-term-close-desc", "terminal.confirmClose"),
+];
+
 /// Exposes Git integration settings including the live repository-hook opt-in.
 pub(super) fn git(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let s = context.shell.settings.settings_view();
+    let filter = widgets::should_filter_page_rows(context, &GIT_ROWS);
+    let show = |idx: usize| {
+        let (t, d, k) = GIT_ROWS[idx];
+        widgets::row_visible(context, filter, t, d, k)
+    };
     section_card(
         writer,
         context,
         node.child(10),
         &tr("common-settings-git-card"),
         |writer| {
-            toggle(
-                writer,
-                context,
-                node.child(11),
-                (
-                    "common-settings-git-refresh-title",
-                    "common-settings-git-refresh-desc",
-                ),
-                s.git_auto_refresh,
-                command_action(context, Command::SettingsToggleGitAutoRefresh),
-            );
-            toggle(
-                writer,
-                context,
-                node.child(12),
-                (
-                    "common-settings-search-ignore-title",
-                    "common-settings-search-ignore-desc",
-                ),
-                s.respect_ignore_rules,
-                command_action(context, Command::SettingsToggleIgnoreRules),
-            );
-            let hooks_title = tr("settings-git-hooks-title");
-            let hooks_desc = tr("settings-git-hooks-desc");
-            setting_row(
-                writer,
-                context,
-                node.child(13),
-                &hooks_title,
-                &hooks_desc,
-                |writer| {
-                    pill_switch(
-                        writer,
-                        context,
-                        node.child(13).child(10),
-                        SwitchState::for_flag(s.git_allow_repository_hooks),
-                        context
-                            .routes
-                            .settings_h3
-                            .bind(draft_actions::TOGGLE_GIT_REPOSITORY_HOOKS),
-                    );
-                },
-            );
+            if show(0) {
+                toggle(
+                    writer,
+                    context,
+                    node.child(11),
+                    (
+                        "common-settings-git-refresh-title",
+                        "common-settings-git-refresh-desc",
+                    ),
+                    s.git_auto_refresh,
+                    command_action(context, Command::SettingsToggleGitAutoRefresh),
+                );
+            }
+            if show(1) {
+                toggle(
+                    writer,
+                    context,
+                    node.child(12),
+                    (
+                        "common-settings-search-ignore-title",
+                        "common-settings-search-ignore-desc",
+                    ),
+                    s.respect_ignore_rules,
+                    command_action(context, Command::SettingsToggleIgnoreRules),
+                );
+            }
+            if show(2) {
+                let hooks_title = tr("settings-git-hooks-title");
+                let hooks_desc = tr("settings-git-hooks-desc");
+                setting_row(
+                    writer,
+                    context,
+                    node.child(13),
+                    &hooks_title,
+                    &hooks_desc,
+                    |writer| {
+                        pill_switch(
+                            writer,
+                            context,
+                            node.child(13).child(10),
+                            SwitchState::for_flag(s.git_allow_repository_hooks),
+                            context
+                                .routes
+                                .settings_h3
+                                .bind(draft_actions::TOGGLE_GIT_REPOSITORY_HOOKS),
+                        );
+                    },
+                );
+            }
         },
     );
 }
@@ -73,69 +95,78 @@ pub(super) fn git(writer: &mut SlotWriter, context: &RenderContext<'_>, node: No
 /// Sets shell and close behavior without restarting an existing terminal.
 pub(super) fn terminal(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let s = context.shell.settings.settings_view();
+    let filter = widgets::should_filter_page_rows(context, &TERMINAL_ROWS);
+    let show = |idx: usize| {
+        let (t, d, k) = TERMINAL_ROWS[idx];
+        widgets::row_visible(context, filter, t, d, k)
+    };
     section_card(
         writer,
         context,
         node.child(10),
         &tr("common-settings-term-card"),
         |writer| {
-            setting_row(
-                writer,
-                context,
-                node.child(11),
-                &tr("common-settings-term-shell-title"),
-                &tr("common-settings-term-shell-desc"),
-                |writer| {
-                    let options = [
-                        (
-                            TerminalShellChoice::Pwsh.label(),
-                            s.terminal_shell == TerminalShellChoice::Pwsh,
-                            command_action(context, Command::SettingsShellPwsh),
-                        ),
-                        (
-                            TerminalShellChoice::Cmd.label(),
-                            s.terminal_shell == TerminalShellChoice::Cmd,
-                            command_action(context, Command::SettingsShellCmd),
-                        ),
-                        (
-                            TerminalShellChoice::Sh.label(),
-                            s.terminal_shell == TerminalShellChoice::Sh,
-                            command_action(context, Command::SettingsShellSh),
-                        ),
-                    ];
-                    segmented_selector(writer, context, node.child(12), &options);
-                },
-            );
-            setting_row(
-                writer,
-                context,
-                node.child(13),
-                &tr("common-settings-term-close-title"),
-                &tr("common-settings-term-close-desc"),
-                |writer| {
-                    let running = ConfirmCloseChoice::Running.label();
-                    let always = ConfirmCloseChoice::Always.label();
-                    let never = ConfirmCloseChoice::Never.label();
-                    let options = [
-                        (
-                            running.as_str(),
-                            s.confirm_close == ConfirmCloseChoice::Running,
-                            command_action(context, Command::SettingsConfirmRunning),
-                        ),
-                        (
-                            always.as_str(),
-                            s.confirm_close == ConfirmCloseChoice::Always,
-                            command_action(context, Command::SettingsConfirmAlways),
-                        ),
-                        (
-                            never.as_str(),
-                            s.confirm_close == ConfirmCloseChoice::Never,
-                            command_action(context, Command::SettingsConfirmNever),
-                        ),
-                    ];
-                    segmented_selector(writer, context, node.child(14), &options);
-                },
-            );
+            if show(0) {
+                setting_row(
+                    writer,
+                    context,
+                    node.child(11),
+                    &tr("common-settings-term-shell-title"),
+                    &tr("common-settings-term-shell-desc"),
+                    |writer| {
+                        let options = [
+                            (
+                                TerminalShellChoice::Pwsh.label(),
+                                s.terminal_shell == TerminalShellChoice::Pwsh,
+                                command_action(context, Command::SettingsShellPwsh),
+                            ),
+                            (
+                                TerminalShellChoice::Cmd.label(),
+                                s.terminal_shell == TerminalShellChoice::Cmd,
+                                command_action(context, Command::SettingsShellCmd),
+                            ),
+                            (
+                                TerminalShellChoice::Sh.label(),
+                                s.terminal_shell == TerminalShellChoice::Sh,
+                                command_action(context, Command::SettingsShellSh),
+                            ),
+                        ];
+                        segmented_selector(writer, context, node.child(12), &options);
+                    },
+                );
+            }
+            if show(1) {
+                setting_row(
+                    writer,
+                    context,
+                    node.child(13),
+                    &tr("common-settings-term-close-title"),
+                    &tr("common-settings-term-close-desc"),
+                    |writer| {
+                        let running = ConfirmCloseChoice::Running.label();
+                        let always = ConfirmCloseChoice::Always.label();
+                        let never = ConfirmCloseChoice::Never.label();
+                        let options = [
+                            (
+                                running.as_str(),
+                                s.confirm_close == ConfirmCloseChoice::Running,
+                                command_action(context, Command::SettingsConfirmRunning),
+                            ),
+                            (
+                                always.as_str(),
+                                s.confirm_close == ConfirmCloseChoice::Always,
+                                command_action(context, Command::SettingsConfirmAlways),
+                            ),
+                            (
+                                never.as_str(),
+                                s.confirm_close == ConfirmCloseChoice::Never,
+                                command_action(context, Command::SettingsConfirmNever),
+                            ),
+                        ];
+                        segmented_selector(writer, context, node.child(14), &options);
+                    },
+                );
+            }
         },
     );
 }

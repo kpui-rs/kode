@@ -180,3 +180,7 @@ settings-plugins-ext-note = 沙箱化外部扩展插件将在后续版本提供�
 settings-formatting-card = 代码格式化
 settings-formatting-desc = 外部格式化器（rustfmt、prettier、ruff、gofmt、clang-format）与保存时格式化将通过 Formatter 模块接入
 settings-formatting-hook-note = 可通过命令面板或快捷键调用“格式化文档”命令。
+
+# Wave 25 Settings Parity
+settings-no-match-rows = 未找到与“{ $query }”匹配的设置
+settings-search-empty-hint = 请尝试其他关键词，或按 Esc 清空筛选

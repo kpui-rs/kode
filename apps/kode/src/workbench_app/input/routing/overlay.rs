@@ -50,7 +50,7 @@ pub(super) fn route_overlay_key(
             if super::super::idea_shortcuts::handle_settings_chord(state, virtual_key, modifiers) {
                 return true;
             }
-            super::super::filter::handle_settings_search_key(state, virtual_key)
+            super::super::settings_search::handle_settings_search_key(state, virtual_key, modifiers)
         }
         TopmostOverlay::QuickOpen => dialog_events_quick_open_key(state, virtual_key, modifiers),
         TopmostOverlay::FindInFiles => {
@@ -152,7 +152,9 @@ pub(super) fn route_overlay_text(
         | TopmostOverlay::LspPeek => {
             super::super::diff_lsp_events::route_popup_text(state, text).unwrap_or(false)
         }
-        TopmostOverlay::Settings => super::super::filter::handle_settings_search_text(state, text),
+        TopmostOverlay::Settings => {
+            super::super::settings_search::handle_settings_search_text(state, text)
+        }
         TopmostOverlay::QuickOpen => {
             super::super::dialog_events::route_quick_open_text(state, text);
             true

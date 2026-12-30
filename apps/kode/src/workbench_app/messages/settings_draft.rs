@@ -55,6 +55,7 @@ pub(crate) fn open(state: &mut WorkbenchState) {
     state.shell.w6.explorer_filter_focused = false;
     state.shell.settings.search_query.clear();
     state.shell.settings.search_focused = false;
+    state.shell.settings.search_select_all = false;
     state.shell.settings.font_size_editing = false;
     state.shell.settings.font_size_saved_query.clear();
     state.shell.settings.font_size_show_range = false;
@@ -82,6 +83,9 @@ pub(crate) fn cancel(state: &mut WorkbenchState) {
             session.persisted_baseline.v5.selected_theme_id.clone();
         state.shell.settings.v5.follow_system_theme =
             session.persisted_baseline.v5.follow_system_theme;
+        state.shell.settings.v5.ui_scale_pct = session.persisted_baseline.v5.ui_scale_pct;
+        state.shell.settings.v5.ui_font_size = session.persisted_baseline.v5.ui_font_size;
+        state.shell.settings.font_size = session.persisted_baseline.font_size;
         crate::workbench_app::i18n::set_app_locale(session.applied_locale);
         crate::workbench_app::typography::install_from_config(
             &session.persisted_baseline.v5.font_config,
@@ -91,6 +95,7 @@ pub(crate) fn cancel(state: &mut WorkbenchState) {
     }
     state.shell.settings.search_query.clear();
     state.shell.settings.search_focused = false;
+    state.shell.settings.search_select_all = false;
     state.shell.settings.font_size_editing = false;
     state.shell.settings.font_size_saved_query.clear();
     state.shell.settings.font_size_show_range = false;
@@ -206,6 +211,7 @@ fn handle_text_field_action(state: &mut WorkbenchState, raw: u64) -> bool {
         CLEAR_SEARCH => {
             blur_font_size_field(state);
             state.shell.settings.search_query.clear();
+            state.shell.settings.search_select_all = false;
             state.shell.settings.search_focused = true;
             true
         }

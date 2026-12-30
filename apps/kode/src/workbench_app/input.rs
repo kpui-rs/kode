@@ -33,6 +33,7 @@ mod pointer_input;
 mod pointer_terminal;
 mod quick_open;
 pub(crate) mod routing;
+mod settings_search;
 pub(crate) mod splitters;
 mod tabs;
 mod terminal;

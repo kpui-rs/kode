@@ -160,27 +160,6 @@ pub(crate) fn reconcile_explorer_reveal(state: &mut super::WorkbenchState) -> bo
     changed
 }
 
-/// Handles Backspace inside the Settings sidebar live search input when focused.
-pub(super) fn handle_settings_search_key(state: &mut super::WorkbenchState, vk: u32) -> bool {
-    if state.shell.settings_open && state.shell.settings.search_focused && vk == 0x08 {
-        return state.shell.settings.search_query.pop().is_some();
-    }
-    false
-}
-
-/// Appends single-line text into the Settings sidebar live search input when focused.
-pub(super) fn handle_settings_search_text(state: &mut super::WorkbenchState, text: &str) -> bool {
-    if !state.shell.settings_open || !state.shell.settings.search_focused {
-        return false;
-    }
-    let filtered: String = text.chars().filter(|ch| !ch.is_control()).collect();
-    if filtered.is_empty() {
-        return false;
-    }
-    state.shell.settings.search_query.push_str(&filtered);
-    true
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;

@@ -6,7 +6,10 @@
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 use super::schema::SettingsPageId;
-use super::widgets::{SwitchState, pill_switch, section_card, setting_row};
+use super::widgets::{
+    SwitchState, active_search_query, emit_empty_search_state, pill_switch, section_card,
+    setting_row,
+};
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::settings_h3::settings_draft as draft_actions;
@@ -19,6 +22,14 @@ pub(super) fn emit_with_scroll(
     page: SettingsPageId,
     scroll_row: usize,
 ) {
+    let query = active_search_query(context);
+    if !query.trim().is_empty()
+        && !page.matches(query)
+        && (page != SettingsPageId::KeymapOverview || !keymap_matches(context, query))
+    {
+        emit_empty_search_state(writer, context, node, page, query);
+        return;
+    }
     match page {
         SettingsPageId::AppearanceGeneral => {
             super::pages_appearance::appearance(writer, context, node, scroll_row);

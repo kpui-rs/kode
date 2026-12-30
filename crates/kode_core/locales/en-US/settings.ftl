@@ -180,3 +180,7 @@ settings-plugins-ext-note = Sandboxed external extension plugins are planned for
 settings-formatting-card = Code Formatting
 settings-formatting-desc = External formatter routing (rustfmt, prettier, ruff, gofmt, clang-format) and Format on Save are configured through the Formatter integration.
 settings-formatting-hook-note = Format Document command is available via the command palette and keymap.
+
+# Wave 25 Settings Parity
+settings-no-match-rows = No settings match "{ $query }"
+settings-search-empty-hint = Try another keyword or press Escape to clear the filter.
