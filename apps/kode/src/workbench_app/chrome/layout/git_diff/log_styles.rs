@@ -12,7 +12,7 @@ use kpui::style::{
 };
 use kpui::types::{Color, Corners, StateMask, WhiteSpace};
 
-use super::super::super::tokens::{self, FONT_STATUS, FONT_TITLE};
+use super::super::super::tokens::{self, FONT_STATUS};
 use super::super::super::{
     card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row,
 };
@@ -27,7 +27,6 @@ const WINC_HEADER_H: f32 = 36.0;
 const WINC_BRANCHES_W: f32 = 200.0;
 const WINC_DETAILS_W: f32 = 340.0;
 const WINC_RADIUS_ROW: f32 = 6.0;
-const WINC_DETAILS_PAD: f32 = 18.0;
 
 /// Grouped style handles for the 3-pane Git Log panel.
 pub(super) struct LogStyleGroup {
@@ -105,13 +104,13 @@ pub(super) fn register_log_styles(
     let meta = pad_col(
         grow_min_zero(),
         Sizing::FitContent,
-        8.0,
-        WINC_DETAILS_PAD,
+        6.0,
+        10.0,
         4.0,
         false,
     );
-    let details_subject = register_wrapped_text(setup, colors.text_body, FONT_TITLE)?;
-    let details_body = register_wrapped_text(setup, colors.text_muted, fs.base())?;
+    let details_subject = register_wrapped_text(setup, colors.text_body, Px(12.5))?;
+    let details_body = register_wrapped_text(setup, colors.text_muted, Px(11.5))?;
     let author_row = container(
         setup,
         row(
@@ -120,29 +119,33 @@ pub(super) fn register_log_styles(
             no_padding(),
             AlignItems::Center,
         )
+        .with_gap(Px(6.0))
         .with_overflow(OverflowAxes::all(Overflow::Clip)),
         Color::TRANSPARENT,
         colors.text_body,
-        fs.base(),
+        Px(11.5),
     )?;
-    let author_email = intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(
-                LayoutStyle::new()
-                    .with_width(grow_min_zero())
-                    .with_height(Sizing::FitContent)
-                    .with_overflow(OverflowAxes::all(Overflow::Clip))
-                    .with_text_overflow(TextOverflow::Ellipsis),
-            )
-            .with_paint(
-                PaintStyle::new()
-                    .with_foreground(ColorVal::literal(colors.text_dim))
-                    .with_font_size(fs.sm()),
-            ),
-    )?;
-    let files = pad_col(grow(), Sizing::FitContent, 0.0, WINC_DETAILS_PAD, 1.0, false);
+    let author_email = register_single_line_text(setup, colors.text_muted, Px(11.5))?;
+    let files = pad_col(grow(), Sizing::FitContent, 0.0, 10.0, 1.0, false);
     let root_l = row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch);
+    let [r, g, b, _] = colors.card.to_rgba8_premul();
+    let is_dark = u16::from(r) + u16::from(g) + u16::from(b) < 384;
+    let (pill_bg, pill_border) = if is_dark {
+        (
+            Color::from_rgba8_unpremultiplied(0x2B, 0x2D, 0x30, 0xFF),
+            Color::from_rgba8_unpremultiplied(0x4E, 0x51, 0x57, 0xFF),
+        )
+    } else {
+        (colors.card_elevated, colors.divider)
+    };
+    let (pill_head_bg, pill_head_border) = if is_dark {
+        (
+            Color::from_rgba8_unpremultiplied(0x33, 0x35, 0x38, 0xFF),
+            Color::from_rgba8_unpremultiplied(0x5E, 0x62, 0x69, 0xFF),
+        )
+    } else {
+        (colors.card_elevated, colors.divider)
+    };
     Ok(LogStyleGroup {
         root: container(setup, root_l, colors.card, colors.text_body, fs.sm())?,
         rail: container(setup, rail, colors.card, colors.text_muted, fs.sm())?,
@@ -176,27 +179,32 @@ pub(super) fn register_log_styles(
         group_header: group_header_style(setup, colors)?,
         ref_pill_head: super::extra_styles::ref_pill_style(
             setup,
-            colors.accent_fill,
-            Color::WHITE,
+            pill_head_bg,
+            pill_head_border,
+            colors.text_body,
         )?,
         ref_pill_local: super::extra_styles::ref_pill_style(
             setup,
-            kpui::kit::with_alpha(colors.accent, 0.16),
-            colors.accent,
+            pill_bg,
+            pill_border,
+            colors.text_body,
         )?,
         ref_pill_remote: super::extra_styles::ref_pill_style(
             setup,
-            kpui::kit::with_alpha(colors.text_muted, 0.16),
+            pill_bg,
+            pill_border,
             colors.text_muted,
         )?,
         ref_pill_tag: super::extra_styles::ref_pill_style(
             setup,
-            kpui::kit::with_alpha(colors.warn, 0.16),
-            colors.warn,
+            pill_bg,
+            pill_border,
+            colors.text_body,
         )?,
         ref_pill_overflow: super::extra_styles::ref_pill_style(
             setup,
-            kpui::kit::with_alpha(colors.text_muted, 0.16),
+            pill_bg,
+            pill_border,
             colors.text_muted,
         )?,
     })
@@ -299,7 +307,10 @@ fn interactive_log_row(
     intern(
         setup,
         StyleEntry::new()
-            .with_layout(pad_row(grow(), GIT_LOG_COMMIT_ROW_HEIGHT_PX, 6.0, 8.0, 6.0))
+            .with_layout(
+                pad_row(grow(), GIT_LOG_COMMIT_ROW_HEIGHT_PX, 6.0, 8.0, 6.0)
+                    .with_overflow(OverflowAxes::all(Overflow::Clip)),
+            )
             .with_paint(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(base_bg))

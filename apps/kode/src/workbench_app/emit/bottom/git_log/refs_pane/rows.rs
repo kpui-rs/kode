@@ -66,7 +66,7 @@ pub(super) struct CollectRefRowsArgs<'a> {
     pub(super) group_by_repo: bool,
     pub(super) origin_collapsed: bool,
     pub(super) expanded_repos: &'a std::collections::BTreeSet<usize>,
-    pub(super) active_repo_index: Option<usize>,
+    pub(super) selected_repo_section: Option<(usize, GitRefKind)>,
 }
 
 /// Collects visible branch/tag rows for either grouped (`ref-2`) or per-repo (`ref-3`) mode.
@@ -91,7 +91,7 @@ pub(super) fn collect_ref_rows<'a>(args: CollectRefRowsArgs<'a>) -> Vec<RefRow<'
             &needle,
             (local_collapsed, remote_collapsed, tag_collapsed),
             args.expanded_repos,
-            args.active_repo_index,
+            args.selected_repo_section,
         );
     } else if args.repos.len() > 1 && args.group_by_repo {
         push_grouped_multi_repo_sections(
@@ -197,8 +197,14 @@ fn push_grouped_remote_section<'a>(
         }
     }
     for (idx, entry) in refs.iter().enumerate() {
-        if entry.kind == GitRefKind::Remote && ref_matches(entry, needle) {
+        if entry.kind == GitRefKind::Remote
+            && !is_symbolic_remote_head(entry)
+            && ref_matches(entry, needle)
+        {
             let leaf = entry.name.strip_prefix("origin/").unwrap_or(&entry.name);
+            if leaf.is_empty() || leaf == "HEAD" || leaf == "origin" {
+                continue;
+            }
             let slot = remote_origin.entry(leaf.to_owned()).or_insert_with(|| (Vec::new(), Some(idx)));
             if slot.1.is_none() {
                 slot.1 = Some(idx);
@@ -251,7 +257,7 @@ fn push_per_repo_sections<'a>(
     needle: &str,
     (local_collapsed, remote_collapsed, tag_collapsed): (bool, bool, bool),
     expanded_repos: &std::collections::BTreeSet<usize>,
-    active_repo_index: Option<usize>,
+    selected_repo_section: Option<(usize, GitRefKind)>,
 ) {
     let matched_repos: Vec<&GitRepoUiEntry> = repos
         .iter()
@@ -273,7 +279,7 @@ fn push_per_repo_sections<'a>(
                     name: repo.name.clone(),
                     expanded,
                     section: GitRefKind::Local,
-                    is_selected: active_repo_index == Some(repo.index),
+                    is_selected: selected_repo_section == Some((repo.index, GitRefKind::Local)),
                 });
                 if expanded {
                     let list: Vec<String> = if repo.branches.is_empty() && !repo.branch.is_empty() {
@@ -308,7 +314,7 @@ fn push_per_repo_sections<'a>(
                     name: repo.name.clone(),
                     expanded,
                     section: GitRefKind::Remote,
-                    is_selected: active_repo_index == Some(repo.index),
+                    is_selected: selected_repo_section == Some((repo.index, GitRefKind::Remote)),
                 });
             }
         }
@@ -351,7 +357,11 @@ fn push_single_repo_sections<'a>(
     let remotes: Vec<(usize, &'a GitRefEntry)> = refs
         .iter()
         .enumerate()
-        .filter(|(_, e)| e.kind == GitRefKind::Remote && ref_matches(e, needle))
+        .filter(|(_, e)| {
+            e.kind == GitRefKind::Remote
+                && !is_symbolic_remote_head(e)
+                && ref_matches(e, needle)
+        })
         .collect();
     if !remotes.is_empty() {
         rows.push(RefRow::Header {
@@ -415,6 +425,10 @@ fn push_tag_section<'a>(
             });
         }
     }
+}
+
+fn is_symbolic_remote_head(entry: &GitRefEntry) -> bool {
+    entry.full_ref.ends_with("/HEAD") || entry.name.ends_with("/HEAD") || entry.name == "origin"
 }
 
 /// Case-insensitive substring match across display name and full ref path.

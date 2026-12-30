@@ -96,27 +96,6 @@ impl GitLogController {
             .map(|doc| (doc.path().to_owned(), doc.mode().clone()))
     }
 
-    /// Opens one file from the selected commit inside the 1:1 Diff viewer.
-    pub(crate) fn open_commit_file_by_index(&mut self, index: usize) -> Result<(), String> {
-        let Some(details) = self.selected_details.clone() else {
-            return Err("no commit is selected".to_owned());
-        };
-        let Some(file) = details.files.get(index) else {
-            return Err("selected commit file is unavailable".to_owned());
-        };
-        self.diff_file_list = details
-            .files
-            .iter()
-            .map(|f| (f.path.clone(), f.old_path.clone()))
-            .collect();
-        self.diff_file_index = index;
-        let mode = DiffCompareMode::CommitVsParent {
-            commit: details.oid.clone(),
-            parent: details.parents.get(details.selected_parent_index).cloned(),
-        };
-        self.open_diff_path_with_old_path(&file.path, file.old_path.as_deref(), mode)
-    }
-
     /// Opens a worktree/index/HEAD diff inside the 1:1 Diff viewer for the supplied mode.
     pub(crate) fn open_diff_path(
         &mut self,
@@ -133,9 +112,25 @@ impl GitLogController {
         old_path: Option<&str>,
         mode: DiffCompareMode,
     ) -> Result<(), String> {
-        let started = Instant::now();
         self.ensure_repo()?;
-        let repo = self.repo.as_ref().ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?;
+        let root = self
+            .repo
+            .as_ref()
+            .ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?
+            .worktree_dir()
+            .to_path_buf();
+        let repo = kode_git::GitCliRepo::open(&root).map_err(|e| e.to_string())?;
+        self.open_diff_path_in_repo(&repo, path, old_path, mode)
+    }
+
+    pub(super) fn open_diff_path_in_repo(
+        &mut self,
+        repo: &kode_git::GitCliRepo,
+        path: &str,
+        old_path: Option<&str>,
+        mode: DiffCompareMode,
+    ) -> Result<(), String> {
+        let started = Instant::now();
         self.diff_snapshot_seq = self.diff_snapshot_seq.saturating_add(1);
         let policy = if self.ignore_whitespace {
             DiffWhitespacePolicy::IgnoreWhitespace

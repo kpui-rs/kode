@@ -96,7 +96,7 @@ fn git_log_bottom_panel_renders_three_panes_and_eight_icon_rail() {
     );
     assert!(all_text.iter().any(|t| t.contains("add diff_sample.rs")));
     assert!(
-        all_text.iter().any(|t| t.contains(" files")),
+        all_text.iter().any(|t| t.contains(" file")),
         "right-pane top changed-files header must render repo file count"
     );
     assert!(

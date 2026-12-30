@@ -6,6 +6,7 @@ mod console;
 mod details;
 mod filter;
 mod merged_refs;
+mod multi_repo_log;
 mod parse;
 mod refs;
 mod stream;
@@ -29,6 +30,9 @@ pub use self::details::{
 pub use self::filter::GitLogFilter;
 pub use self::merged_refs::{
     MAX_INLINE_REF_BADGES, MergedRefBadge, MergedRefSummary, RefBadgeKind, merge_commit_refs,
+};
+pub use self::multi_repo_log::{
+    MERGED_LOG_PER_REPO_LIMIT, MERGED_LOG_TOTAL_LIMIT, MergedCommitEntry, load_merged_log,
 };
 pub use self::parse::RawCommitRecord;
 pub use self::refs::{GitRefEntry, GitRefKind, load_refs};
@@ -258,7 +262,7 @@ impl GraphPaginator {
         let mut args = vec![
             OsString::from("log"),
             OsString::from("--topo-order"),
-            OsString::from("--date=short"),
+            OsString::from("--date=format:%Y-%m-%d %H:%M"),
             OsString::from(format_spec),
             OsString::from(format!("--skip={}", self.next_skip)),
             OsString::from(format!("--max-count={}", self.page_size)),

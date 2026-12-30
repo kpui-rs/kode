@@ -80,6 +80,13 @@ pub(super) struct WpE4State {
     pub(super) group_by_repo: bool,
     pub(super) origin_collapsed: bool,
     pub(super) expanded_log_repos: std::collections::BTreeSet<usize>,
+    pub(super) workspace_root: std::path::PathBuf,
+    pub(super) initial_retarget_seen: bool,
+    pub(super) repo_filter_root: Option<std::path::PathBuf>,
+    pub(super) selected_repo_section: Option<(usize, GitRefKind)>,
+    pub(super) commit_repos: std::collections::HashMap<CommitHandle, super::async_git::CommitRepoMeta>,
+    pub(super) all_repo_names: Vec<String>,
+    pub(super) discovered_repos: Vec<(String, std::path::PathBuf)>,
     pub(super) dd14: super::dd14_state::GitDd14State,
 }
 
@@ -97,6 +104,13 @@ impl Default for WpE4State {
             group_by_repo: true,
             origin_collapsed: false,
             expanded_log_repos: std::collections::BTreeSet::new(),
+            workspace_root: std::path::PathBuf::new(),
+            initial_retarget_seen: false,
+            repo_filter_root: None,
+            selected_repo_section: None,
+            commit_repos: std::collections::HashMap::new(),
+            all_repo_names: Vec::new(),
+            discovered_repos: Vec::new(),
             dd14: super::dd14_state::GitDd14State::default(),
         }
     }
@@ -136,6 +150,11 @@ impl GitLogController {
     /// Encodes a per-repo branch expand/collapse toggle payload.
     pub(crate) const fn ref_repo_expand_payload(repo_index: usize) -> u64 {
         super::p9w4_helpers::ref_repo_expand_payload(repo_index)
+    }
+
+    /// Encodes a per-repo selection payload tagged with its section (`Local` or `Remote`).
+    pub(crate) const fn ref_repo_select_payload(repo_index: usize, section: GitRefKind) -> u64 {
+        super::p9w4_helpers::ref_repo_select_payload(repo_index, section)
     }
 
     /// Decodes a sentinel route payload back into its ref group.

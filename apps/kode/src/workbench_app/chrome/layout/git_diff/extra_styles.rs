@@ -15,10 +15,11 @@ use super::super::super::{intern, no_padding, row};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
-/// Registers a Winc soft-tinted borderless ref pill (`r=4`, `h=18`, leading icon gap `3px`).
+/// Registers a subtle dark/light bordered ref pill (`r=4`, `h=18`, `1px` border, leading icon gap `3px`).
 pub(super) fn ref_pill_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     fill: Color,
+    border: Color,
     ink: Color,
 ) -> Result<StyleId, RegisterError> {
     intern(
@@ -28,7 +29,7 @@ pub(super) fn ref_pill_style(
                 row(
                     Sizing::FitContent,
                     fixed(18.0),
-                    Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(6.0)),
+                    Edges::new(Px(0.0), Px(6.0), Px(0.0), Px(5.0)),
                     AlignItems::Center,
                 )
                 .with_gap(Px(3.0)),
@@ -37,6 +38,8 @@ pub(super) fn ref_pill_style(
                 PaintStyle::new()
                     .with_background(ColorVal::literal(fill))
                     .with_foreground(ColorVal::literal(ink))
+                    .with_border_color(ColorVal::literal(border))
+                    .with_border_widths(Edges::all(Px(1.0)))
                     .with_corner_radii(Corners::all(Px(4.0)))
                     .with_font_size(Px(11.0)),
             )
@@ -44,7 +47,7 @@ pub(super) fn ref_pill_style(
                 VariantSet::new().with_rule(
                     StateMask::HOVER,
                     PaintOverride::new().with_background(ColorVal::literal(
-                        kpui::kit::with_alpha(ink, 0.22),
+                        kpui::kit::with_alpha(ink, 0.14),
                     )),
                 ),
             ),

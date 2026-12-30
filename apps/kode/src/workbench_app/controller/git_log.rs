@@ -136,6 +136,10 @@ impl GitLogController {
             .and_then(std::ffi::OsStr::to_str)
             .unwrap_or("workspace")
             .to_owned();
+        let e4 = WpE4State {
+            workspace_root: root.clone(),
+            ..WpE4State::default()
+        };
         Self {
             root,
             repo_name,
@@ -163,7 +167,7 @@ impl GitLogController {
             ignore_whitespace: false,
             last_error: None,
             w9: Wave9GitLogState::default(),
-            e4: WpE4State::default(),
+            e4,
             filter_generation: 0,
             async_git: async_git::AsyncGitState::default(),
         }
@@ -317,7 +321,14 @@ impl GitLogController {
         let Some(oid) = self.paginator.handles().resolve(handle).cloned() else {
             return Err("selected commit is no longer loaded".to_owned());
         };
-        match load_commit_details(repo, &oid, parent_index) {
+        let owned_repo = self
+            .e4
+            .commit_repos
+            .get(&handle)
+            .filter(|meta| meta.root != repo.worktree_dir())
+            .and_then(|meta| GitCliRepo::open(&meta.root).ok());
+        let active_repo = owned_repo.as_ref().unwrap_or(repo);
+        match load_commit_details(active_repo, &oid, parent_index) {
             Ok(details) => {
                 self.w9.virtual_row_selected = false;
                 self.selected_handle = Some(handle);
@@ -444,6 +455,14 @@ impl GitLogController {
             origin_collapsed: self.e4.origin_collapsed,
             expanded_log_repos: self.e4.expanded_log_repos.clone(),
             repo_name: self.repo_name.clone(),
+            commit_repo_names: self
+                .e4
+                .commit_repos
+                .iter()
+                .map(|(&h, meta)| (h, meta.name.clone()))
+                .collect(),
+            all_repo_names: self.e4.all_repo_names.clone(),
+            selected_repo_section: self.e4.selected_repo_section,
         }
     }
 

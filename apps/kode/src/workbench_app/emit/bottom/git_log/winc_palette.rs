@@ -13,19 +13,21 @@ pub(crate) const GRAPH_FADED_ALPHA: f32 = 0.55;
 
 /// Shared deterministic 10-color repository badge palette (matches Commit Panel & Branch Popup).
 pub(crate) const GIT_REPO_BADGE_PALETTE: [u32; 10] = [
-    0xFF3F8E85, 0xFF6E63B5, 0xFF8C539E, 0xFF4D8A5A, 0xFF8D5E46,
+    0xFF4D8A5A, 0xFF6E63B5, 0xFF3F8E85, 0xFF8C539E, 0xFF8D5E46,
     0xFF8A7643, 0xFF8A566B, 0xFF2B8C5B, 0xFF4C7BBF, 0xFF7D6E5D,
 ];
 
 /// Warm amber color used for `HEAD`, active local tag marks, and favorite stars.
 pub(crate) const AMBER_TAG_COLOR: Color = Color::from_rgba8_unpremultiplied(0xE0, 0xA8, 0x4C, 0xFF);
+/// Teal color used for paired/local ref icons inside subtle dark bordered pills.
+pub(crate) const TEAL_REF_COLOR: Color = Color::from_rgba8_unpremultiplied(0x3F, 0x8E, 0x85, 0xFF);
 /// Vivid blue selection fill matching the dark reference selected commit row.
 pub(crate) const VIVID_SELECT_BG: Color = Color::from_rgba8_unpremultiplied(0x2E, 0x43, 0x6E, 0xFF);
 /// Reference active underline / accent highlight blue.
 #[allow(dead_code, reason = "Shared reference highlight constant")]
 pub(crate) const ACCENT_BLUE: Color = Color::from_rgba8_unpremultiplied(0x35, 0x74, 0xF0, 0xFF);
 
-/// Deterministically hashes a repository name to its exact shared `0xAARRGGBB` badge color.
+/// Deterministically hashes a repository name to its fallback `0xAARRGGBB` badge color.
 #[must_use]
 pub(crate) fn repo_badge_color_u32(repo_name: &str) -> u32 {
     let mut h: u32 = 2_166_136_261;
@@ -36,15 +38,64 @@ pub(crate) fn repo_badge_color_u32(repo_name: &str) -> u32 {
     GIT_REPO_BADGE_PALETTE[(h as usize) % GIT_REPO_BADGE_PALETTE.len()]
 }
 
-/// Converts a repository name to its deterministic `kpui::types::Color` badge color.
+/// Assigns a zero-collision palette color by sorting unique lowercase workspace repo names.
 #[must_use]
-pub(crate) fn repo_badge_color(repo_name: &str) -> Color {
-    let argb = repo_badge_color_u32(repo_name);
+pub(crate) fn repo_badge_color_u32_in_workspace(repo_name: &str, all_repo_names: &[String]) -> u32 {
+    if all_repo_names.is_empty() {
+        return repo_badge_color_u32(repo_name);
+    }
+    let target = repo_name.to_ascii_lowercase();
+    let mut sorted: Vec<String> = all_repo_names
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    sorted.sort();
+    sorted.dedup();
+    if let Ok(idx) = sorted.binary_search(&target) {
+        GIT_REPO_BADGE_PALETTE[idx % GIT_REPO_BADGE_PALETTE.len()]
+    } else {
+        repo_badge_color_u32(repo_name)
+    }
+}
+
+/// Converts a `0xAARRGGBB` packed color into `kpui::types::Color`.
+#[must_use]
+pub(crate) fn argb_to_color(argb: u32) -> Color {
     let a = ((argb >> 24) & 0xFF) as u8;
     let r = ((argb >> 16) & 0xFF) as u8;
     let g = ((argb >> 8) & 0xFF) as u8;
     let b = (argb & 0xFF) as u8;
     Color::from_rgba8_unpremultiplied(r, g, b, a)
+}
+
+/// Converts a repository name to its deterministic `kpui::types::Color` badge color.
+#[allow(dead_code, reason = "Retained single-repo fallback badge helper")]
+#[must_use]
+pub(crate) fn repo_badge_color(repo_name: &str) -> Color {
+    argb_to_color(repo_badge_color_u32(repo_name))
+}
+
+/// Converts a repository name to its collision-free workspace palette color.
+#[must_use]
+pub(crate) fn repo_badge_color_in_workspace(repo_name: &str, all_repo_names: &[String]) -> Color {
+    argb_to_color(repo_badge_color_u32_in_workspace(repo_name, all_repo_names))
+}
+
+/// Collects all known workspace repository names from multi-repo UI state or Git Log state.
+pub(crate) fn collect_workspace_repo_names(
+    context: &crate::workbench_app::emit::common::RenderContext<'_>,
+) -> Vec<String> {
+    if !context.shell.w6.git_multi.repos.is_empty() {
+        return context
+            .shell
+            .w6
+            .git_multi
+            .repos
+            .iter()
+            .map(|r| r.name.clone())
+            .collect();
+    }
+    context.view.git_log.all_repo_names.clone()
 }
 
 /// Formats a Git timestamp string strictly as `YYYY-MM-DD HH:mm` for dense table alignment.

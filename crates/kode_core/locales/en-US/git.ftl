@@ -556,7 +556,10 @@ git-commit-last-commit-link = Last commit
 git-w21-select-commit-changes = Select commit to view changes
 git-w21-commit-details-empty = Commit details
 git-w21-author-prefix = Author
-git-w21-files-count = { $count } files
+git-w21-files-count = { $count ->
+    [one] 1 file
+   *[other] { $count } files
+}
 git-w21-group-by-repo = Group by Repository
 git-w21-rail-favorites = Favorites
 git-w21-rail-delete = Delete Branch

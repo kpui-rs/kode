@@ -307,4 +307,42 @@ impl GitLogController {
         )?;
         Some((doc.path().to_owned(), line, col))
     }
+
+    /// Opens one file from the selected commit using that commit's owning repository root.
+    pub(crate) fn open_commit_file_by_index(&mut self, index: usize) -> Result<(), String> {
+        let Some(details) = self.selected_details.clone() else {
+            return Err("no commit is selected".to_owned());
+        };
+        let Some(file) = details.files.get(index) else {
+            return Err("selected commit file is unavailable".to_owned());
+        };
+        self.diff_file_list = details
+            .files
+            .iter()
+            .map(|f| (f.path.clone(), f.old_path.clone()))
+            .collect();
+        self.diff_file_index = index;
+        let mode = DiffCompareMode::CommitVsParent {
+            commit: details.oid.clone(),
+            parent: details.parents.get(details.selected_parent_index).cloned(),
+        };
+        let owner_root = self
+            .selected_handle
+            .and_then(|h| self.e4.commit_repos.get(&h).map(|meta| meta.root.clone()));
+        if let Some(root) = owner_root
+            && self
+                .repo
+                .as_ref()
+                .is_none_or(|active| active.worktree_dir() != root)
+        {
+            let owner_repo = kode_git::GitCliRepo::open(&root).map_err(|e| e.to_string())?;
+            return self.open_diff_path_in_repo(
+                &owner_repo,
+                &file.path,
+                file.old_path.as_deref(),
+                mode,
+            );
+        }
+        self.open_diff_path_with_old_path(&file.path, file.old_path.as_deref(), mode)
+    }
 }

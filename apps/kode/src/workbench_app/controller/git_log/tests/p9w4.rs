@@ -199,16 +199,20 @@ fn graph_pane_steady_state_has_no_load_more_button_and_uses_outlined_ref_pills()
         .style_table()
         .resolve(style, StateMask::NONE, &palette)
         .unwrap_or_else(|error| panic!("resolve ref pill failed: {error}"));
-    let expected_fill = theme.colors().accent_fill;
+    let expected_fill = if theme == UiTheme::Light {
+        theme.colors().card_elevated
+    } else {
+        kpui::types::Color::from_rgba8_unpremultiplied(0x33, 0x35, 0x38, 0xFF)
+    };
     assert_eq!(
         resolved.background(),
         expected_fill,
-        "Winc HEAD pill uses solid accent_fill"
+        "HEAD ref pill uses subtle dark/light bordered fill"
     );
     assert_eq!(
         resolved.border_widths().bottom,
-        Px(0.0),
-        "Winc ref pills are borderless"
+        Px(1.0),
+        "ref pills use crisp 1px border"
     );
     assert_eq!(resolved.corner_radii().top_left, Px(4.0));
 }

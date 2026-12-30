@@ -97,6 +97,9 @@ impl GitLogController {
         }
         self.refs = payload.refs;
         self.paginator = payload.paginator;
+        self.e4.commit_repos = payload.commit_repos;
+        self.e4.all_repo_names = payload.all_repo_names;
+        self.e4.discovered_repos = payload.discovered_repos;
         self.graph_scroll_offset = 0;
         self.details_scroll_offset = 0;
         self.selected_handle = payload.selected_handle;

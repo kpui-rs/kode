@@ -442,3 +442,53 @@ fn parse_pinned_tip_lines_fails_closed_on_malformed_records() {
         crate::git::GitError::InvalidGitOutput { .. }
     ));
 }
+
+#[test]
+fn merged_log_interleaves_repos_by_timestamp_with_full_hhmm() {
+    let repo_a = TempGitRepo::new("merge-a");
+    let repo_b = TempGitRepo::new("merge-b");
+    let make_dated = |repo: &TempGitRepo, file: &str, msg: &str, iso: &str| {
+        repo.write(file, msg);
+        repo.git(&["add", "-A"]);
+        let out = Command::new("git")
+            .arg("-C")
+            .arg(&repo.dir)
+            .env("GIT_AUTHOR_DATE", iso)
+            .env("GIT_COMMITTER_DATE", iso)
+            .args(["commit", "-m", msg])
+            .output()
+            .unwrap_or_else(|e| panic!("dated commit failed: {e}"));
+        assert!(out.status.success(), "dated commit stderr: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    make_dated(&repo_a, "a1.txt", "a-oldest", "2026-12-20T09:15:00+00:00");
+    make_dated(&repo_b, "b1.txt", "b-middle", "2026-12-21T14:30:00+00:00");
+    make_dated(&repo_a, "a2.txt", "a-newest", "2026-12-22T23:45:00+00:00");
+
+    let discovered = vec![
+        crate::multi_repo::DiscoveredRepo {
+            dirs: crate::multi_repo::resolve_git_dirs(&repo_a.dir)
+                .unwrap_or_else(|e| panic!("resolve a: {e}")),
+            name: "alpha".to_owned(),
+            relative_path: "alpha".to_owned(),
+            branch_hint: Some("main".to_owned()),
+        },
+        crate::multi_repo::DiscoveredRepo {
+            dirs: crate::multi_repo::resolve_git_dirs(&repo_b.dir)
+                .unwrap_or_else(|e| panic!("resolve b: {e}")),
+            name: "beta".to_owned(),
+            relative_path: "beta".to_owned(),
+            branch_hint: Some("main".to_owned()),
+        },
+    ];
+    let merged = super::load_merged_log(&discovered, &GitLogFilter::default(), 50, 200);
+    let summary: Vec<(&str, &str)> = merged
+        .iter()
+        .map(|e| (e.repo_name.as_str(), e.record.subject.as_str()))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![("alpha", "a-newest"), ("beta", "b-middle"), ("alpha", "a-oldest")]
+    );
+    assert_eq!(merged[0].record.date.len(), 16, "expected YYYY-MM-DD HH:mm, got {:?}", merged[0].record.date);
+    assert!(merged[0].record.date.contains(':'));
+}

@@ -11,6 +11,7 @@
 mod branch;
 mod handlers;
 mod load_more;
+mod multi_load;
 mod routing;
 mod state;
 
@@ -18,6 +19,7 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use self::load_more::LoadMorePayload;
+pub(super) use self::multi_load::{CommitRepoMeta, InitialLoadPayload};
 pub(super) use self::state::AsyncGitState;
 use super::GitLogController;
 use crate::fixture::host::AsyncWakeHandle;
@@ -44,19 +46,6 @@ pub(crate) struct CachedHeadMeta {
     pub(crate) short_oid: Option<String>,
     pub(crate) subject: Option<String>,
     pub(crate) full_message: Option<String>,
-}
-
-/// Payload returned by the non-blocking initial Git Log load when opening the panel lazily.
-pub(super) struct InitialLoadPayload {
-    pub(super) req_gen: u64,
-    pub(super) repo_root: std::path::PathBuf,
-    pub(super) started: Instant,
-    pub(super) repo: Option<kode_git::GitCliRepo>,
-    pub(super) refs: Vec<kode_git::GitRefEntry>,
-    pub(super) paginator: kode_git::GraphPaginator,
-    pub(super) selected_handle: Option<kode_git::CommitHandle>,
-    pub(super) selected_details: Option<kode_git::CommitDetails>,
-    pub(super) error: Option<String>,
 }
 
 /// Typed completion payload emitted by background Git worker threads.
@@ -209,70 +198,7 @@ impl GitLogController {
         if self.async_git.initial_load_in_flight {
             return;
         }
-        self.async_git.latest_log_gen = self.async_git.latest_log_gen.wrapping_add(1);
-        let req_gen = self.async_git.latest_log_gen;
-        self.async_git.log_cancel_gen.store(req_gen, std::sync::atomic::Ordering::Release);
-        let cancel_gen = std::sync::Arc::clone(&self.async_git.log_cancel_gen);
-        self.async_git.initial_load_in_flight = true;
-        self.async_git.active_jobs = self.async_git.active_jobs.saturating_add(1);
-        let root = self.root.clone();
-        let filter = self.paginator.filter().clone();
-        let tx = self.async_git.tx.clone();
-        let wake = self.async_git.wake.clone();
-        let spawn = std::thread::Builder::new()
-            .name("kode-git-log-init".to_owned())
-            .spawn(move || {
-                let started = Instant::now();
-                if cancel_gen.load(std::sync::atomic::Ordering::Acquire) != req_gen {
-                    return;
-                }
-                let (repo, mut error) = match kode_git::GitCliRepo::open(&root) {
-                    Ok(opened) => (Some(opened), None),
-                    Err(e) => (None, Some(e.to_string())),
-                };
-                let mut paginator = kode_git::GraphPaginator::new(filter, super::DEFAULT_PAGE_SIZE);
-                let (mut refs, mut selected_handle, mut selected_details) =
-                    (Vec::new(), None, None);
-                if let Some(r) = repo.as_ref() {
-                    match kode_git::load_refs(r) {
-                        Ok(loaded) => refs = loaded,
-                        Err(e) => error = Some(e.to_string()),
-                    }
-                    if error.is_none() {
-                        match paginator.load_next_page(r) {
-                            Ok(_) => {
-                                if let Some(first) = paginator.commits().first() {
-                                    selected_handle = Some(first.handle);
-                                    if let Some(oid) = paginator.handles().resolve(first.handle) {
-                                        selected_details =
-                                            kode_git::load_commit_details(r, oid, 0).ok();
-                                    }
-                                }
-                            }
-                            Err(e) => error = Some(e.to_string()),
-                        }
-                    }
-                }
-                AsyncGitState::send_and_wake(
-                    &tx,
-                    wake.as_ref(),
-                    AsyncGitEvent::InitialLoad(Box::new(InitialLoadPayload {
-                        req_gen,
-                        repo_root: root,
-                        started,
-                        repo,
-                        refs,
-                        paginator,
-                        selected_handle,
-                        selected_details,
-                        error,
-                    })),
-                );
-            });
-        if spawn.is_err() {
-            self.async_git.initial_load_in_flight = false;
-            self.async_git.active_jobs = self.async_git.active_jobs.saturating_sub(1);
-        }
+        self.spawn_log_job(true);
     }
 
     /// Spawns a single-flight background read of `HEAD`'s full commit message for Amend autofill.

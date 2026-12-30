@@ -85,7 +85,7 @@ fn git_log_right_pane_shows_simultaneous_files_tree_and_commit_details() {
 
     let top_texts = subtree_texts(&session, details_root.child(3));
     assert!(
-        top_texts.iter().any(|t| t.contains("1 files")),
+        top_texts.iter().any(|t| t.contains("1 file")),
         "expected changed file count in top tree, got {top_texts:?}"
     );
     let bottom_texts = subtree_texts(&session, details_root.child(5));
