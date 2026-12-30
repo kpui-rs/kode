@@ -7,8 +7,13 @@
 //! rapid edits replace snapshots instead of queueing unbounded work. Each job carries its exact
 //! revision, content generation, and grammar generation; the UI discards stale results.
 
+#[cfg(test)]
+#[path = "analysis/worker_cancel_tests.rs"]
+mod cancel_tests;
 #[path = "analysis/worker_engine.rs"]
 mod engine;
+#[path = "analysis/worker_job.rs"]
+mod job;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -143,20 +148,21 @@ impl AnalysisWorker {
         }
         let document_id = job.document_id;
         if let Some(previous) = state.pending.remove(&document_id) {
-            previous.cancel.store(true, Ordering::Release);
+            previous.cancellation.cancel();
         }
         if state.in_flight_document == Some(document_id)
             && let Some(token) = state.in_flight_cancel.as_ref()
         {
             token.store(true, Ordering::Release);
         }
+        let cancellation = state.next_cancellation(document_id);
         state.sequence = state.sequence.wrapping_add(1);
         let sequence = state.sequence;
         state.pending.insert(
             document_id,
             engine::PendingJob {
                 job,
-                cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                cancellation,
                 sequence,
             },
         );
@@ -207,13 +213,14 @@ impl AnalysisWorker {
     pub(crate) fn cancel_document(&self, document_id: DocumentId) {
         let mut state = lock_state(&self.shared.state);
         if let Some(entry) = state.pending.remove(&document_id) {
-            entry.cancel.store(true, Ordering::Release);
+            entry.cancellation.cancel();
         }
         if state.in_flight_document == Some(document_id)
             && let Some(token) = state.in_flight_cancel.as_ref()
         {
             token.store(true, Ordering::Release);
         }
+        state.retire_generation(document_id);
         if let Some(entry) = state.pending_syntax.remove(&document_id) {
             entry.cancel.store(true, Ordering::Release);
         }
@@ -238,7 +245,7 @@ impl AnalysisWorker {
             .collect();
         for document_id in stale {
             if let Some(entry) = state.pending.remove(&document_id) {
-                entry.cancel.store(true, Ordering::Release);
+                entry.cancellation.cancel();
             }
         }
         if let Some(document_id) = state.in_flight_document
@@ -247,6 +254,7 @@ impl AnalysisWorker {
         {
             token.store(true, Ordering::Release);
         }
+        state.retire_missing_generations(keep);
         let stale_syntax: Vec<DocumentId> = state
             .pending_syntax
             .keys()
@@ -315,6 +323,24 @@ impl AnalysisWorker {
         lock_state(&self.shared.state).in_flight_document
     }
 
+    /// Returns how many analysis passes began executing on the worker thread.
+    #[cfg(test)]
+    pub(crate) fn started_passes_for_test(&self) -> u64 {
+        self.shared.started_passes.load(Ordering::Acquire)
+    }
+
+    /// Returns how many analysis results were published by the worker thread.
+    #[cfg(test)]
+    pub(crate) fn published_passes_for_test(&self) -> u64 {
+        self.shared.published_passes.load(Ordering::Acquire)
+    }
+
+    /// Returns how many per-document generation counters are currently tracked.
+    #[cfg(test)]
+    pub(crate) fn latest_generations_len_for_test(&self) -> usize {
+        lock_state(&self.shared.state).latest_generations.len()
+    }
+
     /// Returns whether the worker thread already died or recorded a panic failure.
     pub(crate) fn is_failed(&self) -> bool {
         let state = lock_state(&self.shared.state);
@@ -359,7 +385,7 @@ impl AnalysisWorker {
         {
             let mut state = lock_state(&self.shared.state);
             for (_, entry) in state.pending.drain() {
-                entry.cancel.store(true, Ordering::Release);
+                entry.cancellation.cancel();
             }
             for (_, entry) in state.pending_syntax.drain() {
                 entry.cancel.store(true, Ordering::Release);
@@ -370,6 +396,7 @@ impl AnalysisWorker {
             if let Some(token) = state.in_flight_syntax_cancel.take() {
                 token.store(true, Ordering::Release);
             }
+            state.retire_all_generations();
             state.wake = None;
             self.shared.condvar.notify_all();
         }

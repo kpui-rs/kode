@@ -3,28 +3,25 @@
 
 //! Shared coalescing scheduler plus worker-owned Tree-sitter tree execution.
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Instant;
 
-use kode_buffer::ByteOffset;
 use kode_core::services::DocumentId;
-use kode_editor::{FoldingMap, GrammarRegistry, LocalSymbolIndex, SyntaxProvider};
+use kode_editor::GrammarRegistry;
 
+use super::job::{JobCancellation, process_job, process_syntax_job};
 use super::{AnalysisJob, AnalysisResult};
 use crate::fixture::host::AsyncWakeHandle;
-use crate::workbench_app::editor::{MAX_ANALYSIS_SNAPSHOT_BYTES, outline::OutlineIndex};
-use crate::workbench_app::syntax::highlight::{
-    HighlightChunk, MAX_SYNTAX_DOCUMENT_BYTES, SyntaxHighlightJob,
-};
+use crate::workbench_app::syntax::highlight::{HighlightChunk, SyntaxHighlightJob};
 use crate::workbench_app::syntax::treesitter::{SyntaxEngineConfig, TreeSitterWorker};
 
 #[derive(Debug)]
 pub(super) struct PendingJob {
     pub(super) job: AnalysisJob,
-    pub(super) cancel: Arc<AtomicBool>,
+    pub(super) cancellation: JobCancellation,
     pub(super) sequence: u64,
 }
 
@@ -47,16 +44,64 @@ pub(super) struct WorkerState {
     pub(super) failure: Option<String>,
     pub(super) failed: bool,
     pub(super) wake: Option<AsyncWakeHandle>,
+    pub(super) latest_generations: HashMap<DocumentId, Arc<AtomicU64>>,
     pub(super) in_flight_document: Option<DocumentId>,
     pub(super) in_flight_cancel: Option<Arc<AtomicBool>>,
     pub(super) in_flight_syntax_document: Option<DocumentId>,
     pub(super) in_flight_syntax_cancel: Option<Arc<AtomicBool>>,
 }
 
+impl WorkerState {
+    /// Advances the per-document generation counter and returns a lock-free check token.
+    pub(super) fn next_cancellation(&mut self, document_id: DocumentId) -> JobCancellation {
+        let counter = self
+            .latest_generations
+            .entry(document_id)
+            .or_insert_with(|| Arc::new(AtomicU64::new(0)));
+        let generation = counter.fetch_add(1, Ordering::AcqRel).wrapping_add(1);
+        JobCancellation {
+            cancel: Arc::new(AtomicBool::new(false)),
+            latest_generation: Arc::clone(counter),
+            generation,
+        }
+    }
+
+    /// Bumps and removes one closed document's generation so reopened ids never collide.
+    pub(super) fn retire_generation(&mut self, document_id: DocumentId) {
+        if let Some(counter) = self.latest_generations.remove(&document_id) {
+            counter.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// Bumps and removes generations for every document absent from `keep`.
+    pub(super) fn retire_missing_generations(&mut self, keep: &BTreeSet<DocumentId>) {
+        let stale: Vec<DocumentId> = self
+            .latest_generations
+            .keys()
+            .copied()
+            .filter(|id| !keep.contains(id))
+            .collect();
+        for id in stale {
+            self.retire_generation(id);
+        }
+    }
+
+    /// Bumps and drains all tracked document generations on stop or unexpected exit.
+    pub(super) fn retire_all_generations(&mut self) {
+        for (_, counter) in self.latest_generations.drain() {
+            counter.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+}
+
 pub(super) struct WorkerShared {
     pub(super) state: Mutex<WorkerState>,
     pub(super) condvar: Condvar,
     pub(super) stop: AtomicBool,
+    #[cfg(test)]
+    pub(super) started_passes: AtomicU64,
+    #[cfg(test)]
+    pub(super) published_passes: AtomicU64,
 }
 
 impl WorkerShared {
@@ -66,6 +111,10 @@ impl WorkerShared {
             state: Mutex::new(WorkerState::default()),
             condvar: Condvar::new(),
             stop: AtomicBool::new(false),
+            #[cfg(test)]
+            started_passes: AtomicU64::new(0),
+            #[cfg(test)]
+            published_passes: AtomicU64::new(0),
         }
     }
 }
@@ -82,8 +131,9 @@ pub(super) fn mark_unexpected_exit(state: &mut WorkerState) {
     state.failed = true;
     state.failure = Some("background analysis worker stopped unexpectedly".to_owned());
     for (_, entry) in state.pending.drain() {
-        entry.cancel.store(true, Ordering::Release);
+        entry.cancellation.cancel();
     }
+    state.retire_all_generations();
     for (_, entry) in state.pending_syntax.drain() {
         entry.cancel.store(true, Ordering::Release);
     }
@@ -122,14 +172,17 @@ pub(super) fn worker_main(
         };
         let wake = match work {
             WorkItem::Analysis(document_id, entry) => {
-                let result = process_job(&entry.job, &grammars, &entry.cancel, &shared);
+                #[cfg(test)]
+                shared.started_passes.fetch_add(1, Ordering::AcqRel);
+                let result = process_job(&entry.job, &grammars, &entry.cancellation, &shared.stop);
                 let mut state = lock_state(&shared.state);
                 state.in_flight_document = None;
                 state.in_flight_cancel = None;
                 let wake = if let Some(result) = result
-                    && !entry.cancel.load(Ordering::Acquire)
-                    && !shared.stop.load(Ordering::Acquire)
+                    && !entry.cancellation.is_superseded(&shared.stop)
                 {
+                    #[cfg(test)]
+                    shared.published_passes.fetch_add(1, Ordering::AcqRel);
                     state.results.insert(document_id, result);
                     state.wake.clone()
                 } else {
@@ -139,7 +192,8 @@ pub(super) fn worker_main(
                 wake
             }
             WorkItem::Syntax(document_id, entry) => {
-                let chunks = process_syntax_job(&entry.job, &mut syntax, &entry.cancel, &shared);
+                let chunks =
+                    process_syntax_job(&entry.job, &mut syntax, &entry.cancel, &shared.stop);
                 let mut state = lock_state(&shared.state);
                 state.in_flight_syntax_document = None;
                 state.in_flight_syntax_cancel = None;
@@ -205,7 +259,7 @@ fn take_due_job(state: &mut WorkerState, now: Instant) -> Option<WorkItem> {
     {
         let entry = state.pending.remove(&active)?;
         state.in_flight_document = Some(active);
-        state.in_flight_cancel = Some(Arc::clone(&entry.cancel));
+        state.in_flight_cancel = Some(Arc::clone(&entry.cancellation.cancel));
         return Some(WorkItem::Analysis(active, entry));
     }
     if let Some(active) = state.active_document
@@ -245,14 +299,14 @@ fn take_due_job(state: &mut WorkerState, now: Instant) -> Option<WorkItem> {
             } else {
                 let entry = state.pending.remove(&document_id)?;
                 state.in_flight_document = Some(document_id);
-                state.in_flight_cancel = Some(Arc::clone(&entry.cancel));
+                state.in_flight_cancel = Some(Arc::clone(&entry.cancellation.cancel));
                 Some(WorkItem::Analysis(document_id, entry))
             }
         }
         (Some(document_id), None) => {
             let entry = state.pending.remove(&document_id)?;
             state.in_flight_document = Some(document_id);
-            state.in_flight_cancel = Some(Arc::clone(&entry.cancel));
+            state.in_flight_cancel = Some(Arc::clone(&entry.cancellation.cancel));
             Some(WorkItem::Analysis(document_id, entry))
         }
         (None, Some(document_id)) => {
@@ -288,147 +342,4 @@ impl Drop for WorkerExitGuard {
             let _ = done.send(());
         }
     }
-}
-
-/// Decodes a syntax snapshot and hands it to the worker-owned Tree-sitter registry.
-fn process_syntax_job(
-    job: &SyntaxHighlightJob,
-    syntax: &mut TreeSitterWorker,
-    cancel: &AtomicBool,
-    shared: &WorkerShared,
-) -> Option<Vec<HighlightChunk>> {
-    if is_cancelled(cancel, shared) {
-        return None;
-    }
-    if job.snapshot.len() > MAX_SYNTAX_DOCUMENT_BYTES {
-        return Some(fallback_job_chunks(job));
-    }
-    let bytes = match job
-        .snapshot
-        .read_range(ByteOffset(0), ByteOffset(job.snapshot.len()))
-    {
-        Ok(bytes) => bytes,
-        Err(_) => return Some(fallback_job_chunks(job)),
-    };
-    if is_cancelled(cancel, shared) {
-        return None;
-    }
-    let source = match String::from_utf8(bytes) {
-        Ok(source) => source,
-        Err(_) => return Some(fallback_job_chunks(job)),
-    };
-    let chunks = syntax.process(job, &source, cancel);
-    if is_cancelled(cancel, shared) {
-        return None;
-    }
-    Some(chunks)
-}
-
-fn fallback_job_chunks(job: &SyntaxHighlightJob) -> Vec<HighlightChunk> {
-    job.ranges
-        .iter()
-        .map(|range| {
-            HighlightChunk::fallback(
-                job.document_id,
-                job.revision,
-                range.start_line,
-                range.end_line,
-            )
-        })
-        .collect()
-}
-
-/// Converts one immutable snapshot with a shared lex pass for folding and outline publication.
-fn process_job(
-    job: &AnalysisJob,
-    grammars: &GrammarRegistry,
-    cancel: &AtomicBool,
-    shared: &WorkerShared,
-) -> Option<AnalysisResult> {
-    if is_cancelled(cancel, shared) {
-        return None;
-    }
-    #[cfg(test)]
-    if job.panic_for_test {
-        panic!("injected analysis worker panic");
-    }
-    if job.snapshot.len() > MAX_ANALYSIS_SNAPSHOT_BYTES {
-        return Some(AnalysisResult::empty(job));
-    }
-    let decoded = match read_snapshot_text(job, cancel, shared) {
-        Ok(Some(decoded)) => decoded,
-        Ok(None) => return None,
-        Err(error) => return Some(AnalysisResult::error(job, error)),
-    };
-    #[cfg(test)]
-    let source: Arc<str> = Arc::from(decoded);
-    #[cfg(test)]
-    let text: &str = &source;
-    #[cfg(not(test))]
-    let text: &str = &decoded;
-    let Some(provider) = grammars.get(&job.language_id) else {
-        return Some(AnalysisResult::error(
-            job,
-            format!("analysis grammar '{}' is not installed", job.language_id),
-        ));
-    };
-    let tokens = match provider.tokenize(text) {
-        Ok(tokens) => tokens,
-        Err(error) => {
-            return Some(AnalysisResult::error(
-                job,
-                format!("analysis tokenization failed: {error}"),
-            ));
-        }
-    };
-    if is_cancelled(cancel, shared) {
-        return None;
-    }
-    let folding = FoldingMap::from_tokenized_source(text, &tokens);
-    let symbols = LocalSymbolIndex::from_tokens(provider.language_id(), text, &tokens);
-    if is_cancelled(cancel, shared) {
-        return None;
-    }
-    match (folding, symbols) {
-        (Ok(folding), Ok(symbols)) => {
-            let result = AnalysisResult::success(job, folding, OutlineIndex::from_local(&symbols));
-            #[cfg(test)]
-            let mut result = result;
-            #[cfg(test)]
-            {
-                result.source_text = Some(Arc::clone(&source));
-            }
-            Some(result)
-        }
-        (Err(error), _) | (_, Err(error)) => Some(AnalysisResult::error(
-            job,
-            format!("analysis folding/outline failed: {error}"),
-        )),
-    }
-}
-
-/// Reads and decodes one immutable snapshot, returning `None` when a newer job superseded it.
-fn read_snapshot_text(
-    job: &AnalysisJob,
-    cancel: &AtomicBool,
-    shared: &WorkerShared,
-) -> Result<Option<String>, String> {
-    let bytes = job
-        .snapshot
-        .read_range(ByteOffset(0), ByteOffset(job.snapshot.len()))
-        .map_err(|error| format!("analysis snapshot read failed: {error}"))?;
-    if is_cancelled(cancel, shared) {
-        return Ok(None);
-    }
-    let decoded = String::from_utf8(bytes)
-        .map_err(|error| format!("analysis snapshot utf8 failed: {error}"))?;
-    if is_cancelled(cancel, shared) {
-        return Ok(None);
-    }
-    Ok(Some(decoded))
-}
-
-/// Checks both the superseded-job token and the worker-wide stop flag between long phases.
-fn is_cancelled(cancel: &AtomicBool, shared: &WorkerShared) -> bool {
-    cancel.load(Ordering::Acquire) || shared.stop.load(Ordering::Acquire)
 }

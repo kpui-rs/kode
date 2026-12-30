@@ -22,8 +22,21 @@ use kode_editor::{FoldingMap, GrammarRegistry, GutterColumns, GutterLayoutConfig
 
 use self::outline::OutlineIndex;
 
-/// Debounce before a full folding/outline rebuild after rapid edits settle.
+/// Debounce before a full folding/outline rebuild after rapid edits settle on normal files.
 pub(crate) const ANALYSIS_DEBOUNCE: Duration = Duration::from_millis(80);
+/// Line threshold where analysis debounce widens to coalesce rapid typing bursts.
+pub(crate) const LARGE_DOCUMENT_LINE_THRESHOLD: u64 = 5_000;
+/// Adaptive debounce for large documents (`>= 5,000` lines), still sub-quarter-second.
+pub(crate) const LARGE_ANALYSIS_DEBOUNCE: Duration = Duration::from_millis(200);
+
+/// Selects the analysis debounce window from document line count so bursts coalesce cleanly.
+pub(crate) const fn analysis_debounce_for_lines(line_count: u64) -> Duration {
+    if line_count >= LARGE_DOCUMENT_LINE_THRESHOLD {
+        LARGE_ANALYSIS_DEBOUNCE
+    } else {
+        ANALYSIS_DEBOUNCE
+    }
+}
 /// Honest full-document analysis budget; larger snapshots skip analysis cleanly.
 /// Debug probe: 1 MiB ~352 ms / 5.3 MiB retained, 5 MiB ~1.8 s / 23.4 MiB, 10 MiB ~3.6 s /
 /// 46.8 MiB. A 2 MiB cap bounds the uninterruptible lex pass and retained heap while covering
