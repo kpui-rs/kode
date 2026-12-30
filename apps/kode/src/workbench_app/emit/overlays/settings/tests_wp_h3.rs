@@ -53,7 +53,7 @@ fn wp_h3_zero_command_noop_in_settings_emit_modules() {
         dir.join("settings.rs"),
         dir.join("settings/pages_workbench.rs"),
         dir.join("settings/pages_editor.rs"),
-        dir.join("settings/pages_services_idea.rs"),
+        dir.join("settings/pages_services.rs"),
         dir.join("settings/widgets.rs"),
     ];
     for file in files {
@@ -329,5 +329,42 @@ fn saved_custom_font_settings_survive_reload_and_missing_family_falls_back() {
     assert_eq!(resolved.resolved(), "JetBrains Mono");
     assert!(resolved.is_fallback());
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn settings_modal_card_exposes_region_role_not_button() {
+    use kpui::prelude::SemanticRole;
+
+    let dir = make_temp_dir("card-a11y");
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+        &dir,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    session
+        .dispatch_message(WorkbenchMsg::ToggleSettings)
+        .unwrap_or_else(|e| panic!("open settings: {e}"));
+
+    let card_key = NodeKey::from_str("kode/settings/card");
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or(&[]);
+    let card_idx = slots
+        .iter()
+        .position(|s| s.key == card_key)
+        .unwrap_or_else(|| panic!("settings modal card slot missing"));
+    let a11y = session
+        .runtime
+        .kernel()
+        .committed_a11y(session.scopes.overlay, card_idx as u32)
+        .unwrap_or_else(|| panic!("settings modal card missing explicit a11y metadata"));
+    assert_ne!(a11y.0, SemanticRole::Button, "settings modal card must not expose Button role");
+    assert_eq!(a11y.0, SemanticRole::Region);
+    assert_eq!(a11y.1, crate::workbench_app::i18n::tr("settings-title"));
     let _ = fs::remove_dir_all(&dir);
 }

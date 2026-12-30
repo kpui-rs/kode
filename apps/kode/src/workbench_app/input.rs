@@ -22,7 +22,7 @@ pub(crate) mod explorer_view;
 mod filter;
 pub(crate) mod focus;
 mod git_log_keys;
-mod idea_shortcuts;
+mod workbench_shortcuts;
 pub(crate) mod ime;
 pub(crate) mod keymap;
 mod ime_area;

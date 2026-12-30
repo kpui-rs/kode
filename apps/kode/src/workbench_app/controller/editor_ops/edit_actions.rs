@@ -12,7 +12,7 @@ use kode_editor::edit_core::{
     transform_case,
 };
 use kode_editor::editing_helpers::find_matching_bracket;
-use kode_editor::idea_ops::{SortLinesOptions, join_lines, sort_lines, trim_trailing_whitespace};
+use kode_editor::editing_ops::{SortLinesOptions, join_lines, sort_lines, trim_trailing_whitespace};
 
 use super::super::KodeWorkbench;
 use super::super::cursor::line_end_offset;

@@ -17,12 +17,12 @@ use self::files::emit_files_pane;
 use super::super::super::common::{RenderContext, spacer};
 use super::log_models::VirtualUncommittedRow;
 use super::repo_visuals::{emit_filled_tag, emit_repo_square};
-use super::winc_icons::{apply_fixed_h, apply_fixed_w};
-use super::winc_palette::{
+use super::graph_icons::{apply_fixed_h, apply_fixed_w};
+use super::graph_palette::{
     AMBER_TAG_COLOR, collect_workspace_repo_names, format_full_timestamp,
     repo_badge_color_in_workspace,
 };
-use super::winc_palette;
+use super::graph_palette;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::shell_state::{DrawerMode, split_bottom_height};
 
@@ -177,7 +177,7 @@ fn emit_commit_details_content(
     node: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let palette = winc_palette(context);
+    let palette = graph_palette(context);
     let data = &context.view.git_log;
     let scroll = node.child(1);
     writer.container(scroll, styles.log_details_scroll, |writer| {

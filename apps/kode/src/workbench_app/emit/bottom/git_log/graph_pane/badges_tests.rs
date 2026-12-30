@@ -5,11 +5,11 @@
 //! stashes, `+N` overflow truncation with full `a11y` ref list, and parent-anchored stash markers.
 
 use super::*;
-use crate::workbench_app::emit::bottom::git_log::winc_palette::WincLogPalette;
+use crate::workbench_app::emit::bottom::git_log::graph_palette::GraphLogPalette;
 use crate::workbench_app::theme::UiTheme;
 
-fn dark_palette() -> WincLogPalette {
-    WincLogPalette::from_theme(UiTheme::Dark.colors(), true)
+fn dark_palette() -> GraphLogPalette {
+    GraphLogPalette::from_theme(UiTheme::Dark.colors(), true)
 }
 
 #[test]

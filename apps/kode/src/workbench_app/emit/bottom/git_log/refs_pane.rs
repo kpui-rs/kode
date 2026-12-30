@@ -22,10 +22,10 @@ use self::rows::ref_matches;
 use super::super::super::common::{RenderContext, g3_action, spacer};
 use super::graph_lanes_ui;
 use super::repo_visuals::emit_filled_tag;
-use super::winc_icons::{apply_fixed_h, apply_fixed_w, emit_star_mark};
-use super::winc_palette::{AMBER_TAG_COLOR, collect_workspace_repo_names};
+use super::graph_icons::{apply_fixed_h, apply_fixed_w, emit_star_mark};
+use super::graph_palette::{AMBER_TAG_COLOR, collect_workspace_repo_names};
 use super::{
-    GIT_LOG_COMMIT_ROW_HEIGHT_PX, LOG_BRANCHES_WIDTH_PX, LOG_MINI_TOOLBAR_HEIGHT_PX, winc_palette,
+    GIT_LOG_COMMIT_ROW_HEIGHT_PX, LOG_BRANCHES_WIDTH_PX, LOG_MINI_TOOLBAR_HEIGHT_PX, graph_palette,
 };
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::GitLogController;
@@ -308,7 +308,7 @@ fn emit_label_with_sync(writer: &mut SlotWriter, context: &RenderContext<'_>, no
     if let Some(sync) = sync_badge {
         spacer(writer, context, node.child(4));
         let is_dark = context.shell.theme == crate::workbench_app::theme::UiTheme::Dark;
-        let sync_style = if selected { winc_palette::selected_log_secondary_style(context.styles, is_dark) } else { context.styles.text.dim };
+        let sync_style = if selected { graph_palette::selected_log_secondary_style(context.styles, is_dark) } else { context.styles.text.dim };
         writer.text_styled(node.child(5), sync_style, sync);
     }
 }
@@ -320,7 +320,7 @@ fn emit_grouped_entry_row(
     props: GroupedRowProps<'_>,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let palette = winc_palette(context);
+    let palette = graph_palette(context);
     let selected = context.view.git_log.filter.branch.as_deref() == Some(props.name);
     writer.begin_container(node, if selected { styles.log_row_selected } else { styles.log_row });
     apply_fixed_h(writer, REFS_ROW_PITCH_PX);
@@ -376,7 +376,7 @@ fn emit_repo_branch_row(
     depth: usize,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let palette = winc_palette(context);
+    let palette = graph_palette(context);
     writer.begin_container(node, styles.log_row);
     apply_fixed_h(writer, REFS_ROW_PITCH_PX);
     writer.on_click(
@@ -418,7 +418,7 @@ fn emit_ref_entry(
     depth: usize,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let palette = winc_palette(context);
+    let palette = graph_palette(context);
     let selected = context.view.git_log.filter.branch.as_deref() == Some(entry.name.as_str());
     writer.begin_container(node, if selected { styles.log_row_selected } else { styles.log_row });
     apply_fixed_h(writer, REFS_ROW_PITCH_PX);

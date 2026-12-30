@@ -13,8 +13,11 @@ mod popups;
 mod reflog_view;
 mod refs_pane;
 mod repo_visuals;
-mod winc_icons;
-mod winc_palette;
+mod graph_icons;
+mod graph_palette;
+// Compatibility aliases retained until concurrent reflog updates migrate imports.
+use self::graph_icons as winc_icons;
+use self::graph_palette as winc_palette;
 
 /// Uniform dense commit-row pitch shared by the graph canvas, row styles, and hit-testing.
 pub(crate) const GIT_LOG_COMMIT_ROW_HEIGHT_PX: f32 = 22.0;
@@ -46,8 +49,8 @@ use self::popups::{
     emit_destructive_reset_dialog, emit_tag_prompt_dialog,
 };
 use self::repo_visuals::{CompactGlyph, emit_compact_glyph};
-use self::winc_icons::{apply_fixed_size, apply_fixed_w};
-use self::winc_palette::WincLogPalette;
+use self::graph_icons::{apply_fixed_size, apply_fixed_w};
+use self::graph_palette::GraphLogPalette;
 use super::super::common::{RenderContext, command_action, g3_action, key};
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::i18n::tr;
@@ -241,12 +244,12 @@ pub(super) fn emit_reflog(writer: &mut SlotWriter, context: &RenderContext<'_>) 
 }
 
 /// Resolves the Git Log palette for the active theme polarity.
-pub(crate) fn winc_palette(context: &RenderContext<'_>) -> WincLogPalette {
+pub(crate) fn graph_palette(context: &RenderContext<'_>) -> GraphLogPalette {
     let is_dark = matches!(
         context.shell.theme,
         crate::workbench_app::theme::UiTheme::Dark
     );
-    WincLogPalette::from_theme(context.shell.theme.colors(), is_dark)
+    GraphLogPalette::from_theme(context.shell.theme.colors(), is_dark)
 }
 
 /// Emits the far-left `28px` vertical utility rail with compact `24x24` icon buttons.
@@ -256,7 +259,7 @@ fn emit_vertical_rail(
     node: NodeKey,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let palette = winc_palette(context);
+    let palette = graph_palette(context);
     let data = &context.view.git_log;
     let can_compare = data.selected_handle.is_some()
         && !data.virtual_row_selected

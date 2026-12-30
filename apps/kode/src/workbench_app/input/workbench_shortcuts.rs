@@ -49,7 +49,7 @@ pub(super) fn handle_settings_chord(
 /// `Ctrl+K`, `Ctrl+F4`, `Ctrl+E`, `Alt+J`, `Shift+Esc`, `Ctrl+Shift+F12`).
 ///
 /// Passive Notice toasts never block these shortcuts.
-pub(super) fn try_handle_idea_shortcut(
+pub(super) fn try_handle_workbench_shortcut(
     state: &mut WorkbenchState,
     virtual_key: u32,
     modifiers: u16,
@@ -65,7 +65,7 @@ pub(super) fn try_handle_idea_shortcut(
         return Some(hide_active_tool_window(state));
     }
     if exact == MOD_CONTROL {
-        return handle_ctrl_idea_shortcut(state, virtual_key);
+        return handle_ctrl_workbench_shortcut(state, virtual_key);
     }
     None
 }
@@ -153,7 +153,7 @@ fn open_find_in_files_modal(state: &mut WorkbenchState, replace_mode: bool) {
     state.shell.active_input = ActiveInput::Search;
 }
 
-fn handle_ctrl_idea_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {
+fn handle_ctrl_workbench_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {
     match virtual_key {
         VK_K => {
             state.shell.suppress_ctrl_char = Some('k');

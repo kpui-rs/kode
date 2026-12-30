@@ -399,7 +399,7 @@ pub(crate) fn route_global_key(
         return true;
     }
     if let Some(handled) =
-        super::idea_shortcuts::try_handle_idea_shortcut(state, virtual_key, exact)
+        super::workbench_shortcuts::try_handle_workbench_shortcut(state, virtual_key, exact)
     {
         return handled;
     }

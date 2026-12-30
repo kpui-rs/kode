@@ -10,8 +10,8 @@ use super::super::super::super::common::{RenderContext, command_action, g3_actio
 use super::super::log_models::{DatePreset, GitLogFilterDropdown, format_filter_chip_label};
 use super::super::popups::GitLogW9Routes;
 use super::super::repo_visuals::{CompactGlyph, emit_compact_glyph};
-use super::super::winc_icons::{apply_fixed_h, apply_fixed_size, apply_fixed_w};
-use super::super::winc_palette;
+use super::super::graph_icons::{apply_fixed_h, apply_fixed_size, apply_fixed_w};
+use super::super::graph_palette;
 use super::super::{LOG_HEADER_HEIGHT_PX, LOG_RAIL_WIDTH_PX};
 use super::layout_math::RENDERED_MIN_REFS_W_PX;
 use crate::icons::KodeIcon;
@@ -177,12 +177,12 @@ pub(crate) fn estimate_filter_chip_rect(
 fn format_live_count_text(data: &crate::workbench_app::controller::GitLogViewData) -> String {
     if data.commits.is_empty() {
         if data.available && !data.loading && data.active_filter_count > 0 {
-            winc_palette::format_commit_count(0, false)
+            graph_palette::format_commit_count(0, false)
         } else {
             String::new()
         }
     } else {
-        winc_palette::format_commit_count(data.commits.len(), data.has_more)
+        graph_palette::format_commit_count(data.commits.len(), data.has_more)
     }
 }
 
@@ -204,7 +204,7 @@ pub(super) fn emit_filter_bar(
     list_header_w: f32,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let palette = winc_palette(context);
+    let palette = graph_palette(context);
     let data = &context.view.git_log;
     let count_text = format_live_count_text(data);
     let bar = compute_filter_bar_layout(
@@ -364,7 +364,7 @@ fn emit_right_icon(
     action: kpui::prelude::BoundAction,
 ) {
     let styles = &context.styles.shell.git_diff;
-    let palette = winc_palette(context);
+    let palette = graph_palette(context);
     writer.begin_container(node, if active { styles.diff_icon_btn_active } else { styles.diff_icon_btn });
     apply_fixed_size(writer, 22.0, 22.0);
     writer.a11y(SemanticRole::Button, tooltip);

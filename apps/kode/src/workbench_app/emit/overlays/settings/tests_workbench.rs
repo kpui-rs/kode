@@ -20,7 +20,7 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 /// Isolates every real file publication from other tests and the developer's settings.
 fn temp_dir() -> PathBuf {
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!("kode-idea-settings-{}-{id}", std::process::id()));
+    let path = std::env::temp_dir().join(format!("kode-workbench-settings-{}-{id}", std::process::id()));
     std::fs::create_dir_all(&path).unwrap_or_else(|error| panic!("fixture: {error}"));
     path
 }

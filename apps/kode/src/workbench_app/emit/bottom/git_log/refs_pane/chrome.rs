@@ -10,7 +10,7 @@ use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::super::super::super::common::{RenderContext, g3_action, spacer};
 use super::super::LOG_MINI_TOOLBAR_HEIGHT_PX;
-use super::super::winc_icons::apply_fixed_h;
+use super::super::graph_icons::apply_fixed_h;
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::i18n::tr;

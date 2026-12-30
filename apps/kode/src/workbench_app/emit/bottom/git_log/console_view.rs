@@ -9,7 +9,7 @@ use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use super::super::super::common::{RenderContext, g3_action, key, spacer};
 use super::repo_visuals::emit_repo_square;
-use super::winc_palette::{collect_workspace_repo_names, repo_badge_color_in_workspace};
+use super::graph_palette::{collect_workspace_repo_names, repo_badge_color_in_workspace};
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::git_log::console_log::{CONSOLE_RING_CAP, format_hhmmss};
 use crate::workbench_app::i18n::{tr, tr_args};
