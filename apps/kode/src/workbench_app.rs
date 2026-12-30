@@ -314,10 +314,13 @@ impl Application for WorkbenchApp {
         changed
     }
 
-    /// Publishes the active Dark or Light palette so `run_until_close` switches themes live.
+    /// Publishes the active built-in or plugin custom palette so `run_until_close` switches themes live.
     fn desired_palette(&self, state: &Self::State) -> Option<Palette> {
         if let Some(bridge) = &self.backend_bridge {
             bridge.set_desired(state.0.shell.settings.v5.render_backend_preference());
+        }
+        if let Ok(controller) = self.controller.try_borrow() {
+            return Some(theme::active_palette_for_state(&controller, &state.0));
         }
         Some(theme::palette_for_preset(
             crate::theme::KodeThemeId::from_id(&state.0.shell.settings.v5.selected_theme_id)

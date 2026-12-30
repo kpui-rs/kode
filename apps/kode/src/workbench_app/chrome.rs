@@ -3,6 +3,7 @@
 //! Checked v7 style registration and shared layout/paint construction helpers.
 
 pub(crate) mod layout;
+pub(crate) mod plugin_styles;
 pub(crate) mod text;
 pub(crate) mod tokens;
 
@@ -49,6 +50,7 @@ pub(crate) struct ThemeStyleSets {
     settings_tiers: Box<[[layout::settings_styles::SettingsStyles; 5]; 12]>,
     dock_tiers: Box<[[layout::DockStyles; 5]; 12]>,
     statusbar_tiers: Box<[[crate::workbench_app::emit::statusbar::styles::StatusbarStyles; 5]; 12]>,
+    plugin_dynamic: Box<plugin_styles::DynamicPluginStyles>,
 }
 
 impl ThemeStyleSets {
@@ -90,6 +92,21 @@ impl ThemeStyleSets {
         styles.shell.dock = self.dock_tiers[idx][tier];
         styles.statusbar = self.statusbar_tiers[idx][tier];
         styles
+    }
+
+    /// Selects the token-backed style set for an active plugin theme over `base_preset`.
+    pub(crate) fn get_plugin_theme_styles(
+        &self,
+        base_preset: crate::theme::KodeThemeId,
+        ui_font_size: u8,
+    ) -> ChromeStyles {
+        let base = self.get_preset_with_ui_font(base_preset, ui_font_size);
+        self.plugin_dynamic.apply_onto(base)
+    }
+
+    /// Selects the token-backed syntax and gutter tier for an active plugin theme.
+    pub(crate) fn plugin_editor_font_tier(&self, font_size: u8) -> &EditorFontTier {
+        self.plugin_dynamic.editor_font_tier(font_size)
     }
 
     /// Selects the pre-registered syntax and gutter tier matching live preset, size, and family.
@@ -163,6 +180,7 @@ pub(crate) fn register_styles(
         dock_tiers.push(text::register_dock_ui_tiers(setup, colors)?);
         statusbar_tiers.push(text::register_statusbar_ui_tiers(setup, colors)?);
     }
+    let plugin_dynamic = Box::new(plugin_styles::DynamicPluginStyles::register(setup, font_size)?);
     Ok(ThemeStyleSets {
         presets: box_array(presets)?,
         preset_tiers: box_array(preset_tiers)?,
@@ -170,6 +188,7 @@ pub(crate) fn register_styles(
         settings_tiers: box_array(settings_tiers)?,
         dock_tiers: box_array(dock_tiers)?,
         statusbar_tiers: box_array(statusbar_tiers)?,
+        plugin_dynamic,
     })
 }
 
@@ -454,43 +473,19 @@ pub(crate) fn centered(mut layout: LayoutStyle) -> LayoutStyle {
 }
 
 /// Returns equal-weight growth for flexible workbench regions.
-pub(crate) const fn grow() -> Sizing {
-    Sizing::Grow {
-        weight: 1.0,
-        min: None,
-        max: None,
-    }
-}
+pub(crate) const fn grow() -> Sizing { Sizing::Grow { weight: 1.0, min: None, max: None } }
 
 /// Allows flexible regions to shrink below their intrinsic content size.
-pub(crate) const fn grow_min_zero() -> Sizing {
-    Sizing::Grow {
-        weight: 1.0,
-        min: Some(Px(0.0)),
-        max: None,
-    }
-}
+pub(crate) const fn grow_min_zero() -> Sizing { Sizing::Grow { weight: 1.0, min: Some(Px(0.0)), max: None } }
 
 /// Clamps flexible modal dimensions to both the viewport and their v7 maximum.
-pub(crate) const fn grow_max(maximum: f32) -> Sizing {
-    Sizing::Grow {
-        weight: 1.0,
-        min: Some(Px(0.0)),
-        max: Some(Px(maximum)),
-    }
-}
+pub(crate) const fn grow_max(maximum: f32) -> Sizing { Sizing::Grow { weight: 1.0, min: Some(Px(0.0)), max: Some(Px(maximum)) } }
 
 /// Returns a fixed logical-pixel sizing value.
-pub(crate) const fn fixed(value: f32) -> Sizing {
-    Sizing::Fixed(Px(value))
-}
+pub(crate) const fn fixed(value: f32) -> Sizing { Sizing::Fixed(Px(value)) }
 
 /// Returns zero padding for compact style declarations.
-pub(crate) const fn no_padding() -> Edges<Px> {
-    Edges::all(Px(0.0))
-}
+pub(crate) const fn no_padding() -> Edges<Px> { Edges::all(Px(0.0)) }
 
 /// Returns uniform logical-pixel padding.
-pub(crate) const fn padding(value: f32) -> Edges<Px> {
-    Edges::all(Px(value))
-}
+pub(crate) const fn padding(value: f32) -> Edges<Px> { Edges::all(Px(value)) }

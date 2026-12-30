@@ -4,7 +4,10 @@
 //! Compatibility bridge projecting `crate::theme::KodeThemeId` into `kpui::kit::ThemeColor`.
 
 pub(crate) mod json_import;
+pub(crate) mod plugin_palette;
 pub(crate) mod system_theme;
+
+pub(crate) use self::plugin_palette::{KodeThemeSlots, active_palette_for_state};
 
 use kpui::kit::ThemeColor;
 use kpui::prelude::{Color, Palette};
