@@ -400,19 +400,16 @@ fn clicking_non_current_branch_row_opens_menu_and_checkout_switches_real_repo() 
 #[test]
 fn wave21_repo_palette_is_deterministic_by_name() {
     let expected = [
-        0xFF3F_8E85, 0xFF6E_63B5, 0xFF8C_539E, 0xFF4D_8A5A, 0xFF8D_5E46,
+        0xFF4D_8A5A, 0xFF6E_63B5, 0xFF3F_8E85, 0xFF8C_539E, 0xFF8D_5E46,
         0xFF8A_7643, 0xFF8A_566B, 0xFF2B_8C5B, 0xFF4C_7BBF, 0xFF7D_6E5D,
     ];
     assert_eq!(widgets::GIT_REPO_BADGE_PALETTE, expected);
-    for name in ["kpui", "kode", "kpui-docs", ".github"] {
-        let c = widgets::repo_badge_color_u32(name);
-        assert!(expected.contains(&c), "color for {name} must come from shared palette");
-        assert_eq!(c, widgets::repo_badge_color_u32(&name.to_uppercase()));
-    }
-    assert_ne!(
-        widgets::repo_badge_color_u32("kpui"),
-        widgets::repo_badge_color_u32("kode")
-    );
+    let repos = ["kpui", "kode", "kpui-docs", ".github"];
+    assert_eq!(widgets::repo_badge_color_in_workspace_u32(".github", repos), 0xFF4D_8A5A);
+    assert_eq!(widgets::repo_badge_color_in_workspace_u32("kode", repos), 0xFF6E_63B5);
+    assert_eq!(widgets::repo_badge_color_in_workspace_u32("kpui", repos), 0xFF3F_8E85);
+    assert_eq!(widgets::repo_badge_color_in_workspace_u32("KPUI-DOCS", repos), 0xFF8C_539E);
+    assert!(expected.contains(&widgets::repo_badge_color_in_workspace_u32("solo", [])));
 }
 
 #[test]
@@ -494,5 +491,8 @@ fn wave21_popup_emits_two_action_sections_multi_repo_squares_and_amber_head_tag(
     assert!(slots.iter().any(|s| s.key == first_repo_square), "missing 12x12 repo badge canvas");
     let sq_slot = slots.iter().find(|s| s.key == first_repo_square).unwrap_or_else(|| panic!("square"));
     let sq_cmds = rt.kernel().committed_canvas_commands(scope, sq_slot).unwrap_or_else(|| panic!("canvas cmds"));
-    assert!(matches!(sq_cmds.first(), Some(kpui::types::VectorCommand::FillPolygon { color, .. }) if *color == widgets::argb_to_color(widgets::repo_badge_color_u32("kode"))));
+    assert!(matches!(sq_cmds.first(), Some(kpui::types::VectorCommand::FillPolygon { color, .. }) if *color == widgets::argb_to_color(widgets::repo_badge_color_in_workspace_u32("kode", ["kode", "kpui"]))));
+    let hdr_slot = slots.iter().find(|s| s.key == popup.child(1).child(4).child(1)).unwrap_or_else(|| panic!("header update"));
+    let hdr_cmds = rt.kernel().committed_canvas_commands(scope, hdr_slot).unwrap_or_else(|| panic!("hdr cmds"));
+    assert_eq!(hdr_cmds.len(), 2, "HeaderUpdate must be a single down-left arrow + bracket");
 }
