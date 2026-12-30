@@ -284,24 +284,7 @@ fn reduce_preview_or_clipboard(
 }
 
 fn navigate_tab_history(state: &mut WorkbenchState, back: bool) -> Result<(), String> {
-    let cur = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| c.active_nav_location())
-        .map(|(p, l, col)| (std::path::PathBuf::from(p), l as u32, col as u32));
-    let dest = if back {
-        state.shell.w6.tabs_ui.nav_history.go_back(cur)
-    } else {
-        state.shell.w6.tabs_ui.nav_history.go_forward(cur)
-    };
-    if let Some((path, line, col)) = dest {
-        let path_str = path.to_string_lossy().replace('\\', "/");
-        let _ = with_controller(state, |c| {
-            c.open_file_at(&path_str, u64::from(line.max(1)), u64::from(col.max(1)))
-                .map(|_| ())
-        });
-    }
+    let _ = crate::workbench_app::input::tabs::nav::navigate_unified_history(state, !back);
     Ok(())
 }
 

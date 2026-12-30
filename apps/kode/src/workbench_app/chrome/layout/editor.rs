@@ -3,6 +3,7 @@
 //! Editor card, tab bar, gutter, caret, scrollbar, and code-surface style registration.
 
 pub(crate) mod find_bar;
+mod sticky_styles;
 mod tabs;
 pub(in crate::workbench_app::chrome) use self::tabs::{
     tab_layout, tab_underline_layout, tabbar_layout,
@@ -210,6 +211,9 @@ pub(crate) struct EditorRowTierStyles {
     pub(crate) fold_slot: StyleId,
     pub(crate) caret: StyleId,
     pub(crate) sticky_root: StyleId,
+    pub(crate) sticky_row: StyleId,
+    pub(crate) sticky_gutter: StyleId,
+    pub(crate) sticky_code_layer: StyleId,
 }
 
 /// Registers row, gutter, code layer, fold slot, caret, and sticky-header wrapper for one tier.
@@ -291,31 +295,8 @@ pub(crate) fn register_row_tier(
         font_px,
     )?;
     // Ensure sticky headers stay visually distinct from editor body rows in both Dark and Light
-    // themes (where `card_elevated` may equal `card`), with a crisp 1px bottom border separator.
-    let sticky_bg = if colors.card_elevated == colors.card {
-        kpui::kit::mix(colors.card, colors.divider, 0.45)
-    } else {
-        colors.card_elevated
-    };
-    let sticky_root = intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(
-                column(
-                    grow_min_zero(),
-                    Sizing::FitContent,
-                    Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0)),
-                    AlignItems::Stretch,
-                )
-                .with_overflow(clip),
-            )
-            .with_paint(
-                PaintStyle::new()
-                    .with_background(ColorVal::literal(sticky_bg))
-                    .with_border_color(ColorVal::literal(colors.popup_border))
-                    .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0))),
-            ),
-    )?;
+    // themes and provide pointer cursor + hover highlight with zero extra canvas barriers.
+    let sticky = sticky_styles::register_sticky_tier(setup, colors, row_h, font_px)?;
     Ok(EditorRowTierStyles {
         row: row_style,
         row_active,
@@ -323,7 +304,10 @@ pub(crate) fn register_row_tier(
         code_layer,
         fold_slot,
         caret,
-        sticky_root,
+        sticky_root: sticky.root,
+        sticky_row: sticky.row,
+        sticky_gutter: sticky.gutter,
+        sticky_code_layer: sticky.code_layer,
     })
 }
 

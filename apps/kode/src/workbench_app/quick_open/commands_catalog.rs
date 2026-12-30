@@ -182,6 +182,8 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("quickopen.files", "cmd-quickopen-files", "cmd-cat-nav", "open file quick", QuickOpenAction::SwitchMode(QuickOpenMode::Files)),
     def("quickopen.goto_line", "cmd-quickopen-goto-line", "cmd-cat-nav", "goto line col jump", QuickOpenAction::SwitchMode(QuickOpenMode::GoToLine)),
     def("quickopen.symbols", "cmd-quickopen-symbols", "cmd-cat-nav", "symbol outline go to", QuickOpenAction::SwitchMode(QuickOpenMode::Symbols)),
+    def("nav.back", "km-act-nav-back", "cmd-cat-nav", "navigate back history previous", QuickOpenAction::Command(Command::TabHistoryBack)),
+    def("nav.forward", "km-act-nav-forward", "cmd-cat-nav", "navigate forward history next", QuickOpenAction::Command(Command::TabHistoryForward)),
     def("search.workspace", "cmd-search-workspace", "cmd-cat-search", "find search workspace global", QuickOpenAction::Command(Command::FocusSearch)),
     def("editor.find", "cmd-editor-find", "cmd-cat-edit", "find file local", QuickOpenAction::OpenFindInFile),
     def("editor.replace", "cmd-editor-replace", "cmd-cat-edit", "replace find substitute", QuickOpenAction::OpenReplaceInFile),

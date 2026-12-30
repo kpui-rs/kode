@@ -99,6 +99,18 @@ impl KodeWorkbench {
         }
     }
 
+    /// Jumps to 0-based `(line, col)` and aligns that declaration row with the viewport top.
+    pub(crate) fn jump_to_line_col_top(&mut self, line: u64, col: u64) {
+        self.jump_to_line_col(line, col);
+        let Some(view_id) = self.registry.active_view() else { return; };
+        let target_display = self.display_row_for_line(self.cursor_line.saturating_sub(1));
+        let max_scroll = self.active_display_row_count().saturating_sub(self.visible_lines.max(1));
+        if let Some(state) = self.view_states.get_mut(&view_id) {
+            state.scroll_line = target_display.min(max_scroll);
+            state.scroll_sub_line_px = 0.0;
+        }
+    }
+
     /// Selects `[start, end]` bytes and vertically centers the match if outside the viewport.
     pub(crate) fn select_byte_range_centered_if_offscreen(&mut self, start: u64, end: u64) {
         let Some(view_id) = self.registry.active_view() else { return; };

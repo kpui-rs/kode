@@ -41,7 +41,7 @@ pub(crate) mod recent_files;
 pub(crate) mod routing;
 mod settings_search;
 pub(crate) mod splitters;
-mod tabs;
+pub(crate) mod tabs;
 mod terminal;
 #[cfg(test)]
 mod tests_w6_focus;

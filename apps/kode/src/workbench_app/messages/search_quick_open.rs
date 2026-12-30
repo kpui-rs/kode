@@ -199,17 +199,14 @@ pub(crate) fn sync_quick_open_after_workspace_switch(
     ));
 }
 
-/// Captures the current active file and scroll/caret location onto `nav_history` before a jump.
+/// Captures the current active file and 1-based caret location onto `nav_history` before a jump.
 pub(crate) fn record_current_nav_origin(state: &mut WorkbenchState) {
-    let origin = state.controller.try_borrow().ok().and_then(|c| {
-        let vid = c.active_view_id()?;
-        let path = c.display_path_for_view(vid)?;
-        let vs = c.active_view_state();
-        Some((std::path::PathBuf::from(path), vs.scroll_line as u32, vs.scroll_col as u32))
-    });
-    if let Some((path, line, col)) = origin {
-        state.shell.w6.tabs_ui.nav_history.record(path, (line, col));
-    }
+    crate::workbench_app::input::tabs::nav::record_nav_location(state);
+}
+
+/// Captures the post-jump 1-based caret location onto `nav_history` (deduped within `< 5` lines).
+pub(crate) fn record_post_nav_location(state: &mut WorkbenchState) {
+    crate::workbench_app::input::tabs::nav::record_nav_location(state);
 }
 
 /// Records the active editor's current file/line/col as the last-edit location (`Ctrl+Shift+Backspace`).
@@ -251,7 +248,8 @@ pub(crate) fn apply_quick_open_accept(
             let res = super::reduce::with_controller(state, |c| {
                 c.open_file(&path)?; active_raw = c.active_view_id().map(kode_core::services::ViewId::raw); Ok(())
             });
-            state.shell.w6.tabs_ui.reveal_active_tab(active_raw); crate::workbench_app::messages::explorer_click::auto_reveal_active_file(state); res
+            state.shell.w6.tabs_ui.reveal_active_tab(active_raw); crate::workbench_app::messages::explorer_click::auto_reveal_active_file(state);
+            if res.is_ok() { record_post_nav_location(state); } res
         }
         QuickOpenAccept::OpenFileAt { path, line, col } => {
             state.shell.w6.quick_open.mru.record_file(&path);
@@ -261,7 +259,7 @@ pub(crate) fn apply_quick_open_accept(
                 c.open_file(&path)?; c.jump_to_line_col_centered(line.saturating_sub(1), col.saturating_sub(1));
                 next_scroll = c.active_view_state().scroll_line; active_raw = c.active_view_id().map(kode_core::services::ViewId::raw); Ok(())
             })?;
-            state.shell.w6.tabs_ui.reveal_active_tab(active_raw); crate::workbench_app::messages::explorer_click::auto_reveal_active_file(state); state.shell.editor_scroll_line = next_scroll; Ok(())
+            state.shell.w6.tabs_ui.reveal_active_tab(active_raw); crate::workbench_app::messages::explorer_click::auto_reveal_active_file(state); state.shell.editor_scroll_line = next_scroll; record_post_nav_location(state); Ok(())
         }
         QuickOpenAccept::GoToLine { line, col } | QuickOpenAccept::GoToSymbol { line, col, .. } => {
             state.shell.active_input = ActiveInput::Editor;
@@ -272,6 +270,7 @@ pub(crate) fn apply_quick_open_accept(
                 Ok(())
             })?;
             state.shell.editor_scroll_line = next_scroll;
+            record_post_nav_location(state);
             Ok(())
         }
         QuickOpenAccept::RunPluginCommand {

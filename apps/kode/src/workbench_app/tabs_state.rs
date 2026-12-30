@@ -231,6 +231,9 @@ impl ClosedTabStack {
     }
 }
 
+/// Same-file line proximity within which consecutive navigation stops coalesce into one frame.
+pub(crate) const NAV_DEDUP_LINE_DISTANCE: u32 = 5;
+
 /// Global back/forward navigation stack bounded to `100` entries per direction.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct NavigationHistory {
@@ -249,6 +252,13 @@ impl NavigationHistory {
         }
     }
 
+    /// Returns whether two entries point at the same normalized file within `< 5` lines.
+    pub(crate) fn is_near(a: &(PathBuf, u32, u32), b: &(PathBuf, u32, u32)) -> bool {
+        let pa = a.0.to_string_lossy().replace('\\', "/");
+        let pb = b.0.to_string_lossy().replace('\\', "/");
+        pa == pb && a.1.abs_diff(b.1) < NAV_DEDUP_LINE_DISTANCE
+    }
+
     /// Records the most recent edit coordinate for quick jump-back navigation.
     pub(crate) fn record_edit(&mut self, path: PathBuf, cursor: (u32, u32)) {
         self.last_edit = Some((path, cursor.0, cursor.1));
@@ -259,48 +269,94 @@ impl NavigationHistory {
         self.last_edit.as_ref()
     }
 
-    /// Records a location jump and clears the forward stack (bounded to `MAX_NAV_HISTORY`).
+    /// Records a location jump and clears the forward stack, deduplicating same-file entries
+    /// within `< NAV_DEDUP_LINE_DISTANCE` lines and bounding capacity to `MAX_NAV_HISTORY`.
     pub(crate) fn record(&mut self, path: PathBuf, cursor: (u32, u32)) {
-        if self
-            .back
-            .last()
-            .is_some_and(|(p, l, c)| *p == path && (*l, *c) == cursor)
+        let entry = (path, cursor.0, cursor.1);
+        if let Some(last) = self.back.last_mut()
+            && Self::is_near(last, &entry)
         {
+            *last = entry;
+            self.forward.clear();
             return;
         }
         if self.back.len() >= MAX_NAV_HISTORY {
             self.back.remove(0);
         }
-        self.back.push((path, cursor.0, cursor.1));
+        self.back.push(entry);
         self.forward.clear();
     }
 
-    /// Steps backward from `current`, pushing `current` onto the forward stack.
+    /// Pops one raw entry from the back stack without mutating the forward stack.
+    pub(crate) fn pop_back_raw(&mut self) -> Option<(PathBuf, u32, u32)> {
+        self.back.pop()
+    }
+
+    /// Pops one raw entry from the forward stack without mutating the back stack.
+    pub(crate) fn pop_forward_raw(&mut self) -> Option<(PathBuf, u32, u32)> {
+        self.forward.pop()
+    }
+
+    /// Pushes an entry onto the back stack, deduplicating adjacent entries within `< 5` lines.
+    pub(crate) fn push_back_dedup(&mut self, entry: (PathBuf, u32, u32)) {
+        if let Some(last) = self.back.last_mut()
+            && Self::is_near(last, &entry)
+        {
+            *last = entry;
+            return;
+        }
+        if self.back.len() >= MAX_NAV_HISTORY {
+            self.back.remove(0);
+        }
+        self.back.push(entry);
+    }
+
+    /// Pushes an entry onto the forward stack, deduplicating adjacent entries within `< 5` lines.
+    pub(crate) fn push_forward_dedup(&mut self, entry: (PathBuf, u32, u32)) {
+        if let Some(last) = self.forward.last_mut()
+            && Self::is_near(last, &entry)
+        {
+            *last = entry;
+            return;
+        }
+        if self.forward.len() >= MAX_NAV_HISTORY {
+            self.forward.remove(0);
+        }
+        self.forward.push(entry);
+    }
+
+    /// Steps backward from `current`, skipping adjacent duplicates and pushing `current` forward.
     pub(crate) fn go_back(
         &mut self,
         current: Option<(PathBuf, u32, u32)>,
     ) -> Option<(PathBuf, u32, u32)> {
-        let target = self.back.pop()?;
-        if let Some(cur) = current {
-            if self.forward.len() >= MAX_NAV_HISTORY {
-                self.forward.remove(0);
+        let target = loop {
+            let candidate = self.back.pop()?;
+            if current.as_ref().is_some_and(|cur| Self::is_near(&candidate, cur)) {
+                continue;
             }
-            self.forward.push(cur);
+            break candidate;
+        };
+        if let Some(cur) = current {
+            self.push_forward_dedup(cur);
         }
         Some(target)
     }
 
-    /// Steps forward from `current`, pushing `current` onto the back stack.
+    /// Steps forward from `current`, skipping adjacent duplicates and pushing `current` back.
     pub(crate) fn go_forward(
         &mut self,
         current: Option<(PathBuf, u32, u32)>,
     ) -> Option<(PathBuf, u32, u32)> {
-        let target = self.forward.pop()?;
-        if let Some(cur) = current {
-            if self.back.len() >= MAX_NAV_HISTORY {
-                self.back.remove(0);
+        let target = loop {
+            let candidate = self.forward.pop()?;
+            if current.as_ref().is_some_and(|cur| Self::is_near(&candidate, cur)) {
+                continue;
             }
-            self.back.push(cur);
+            break candidate;
+        };
+        if let Some(cur) = current {
+            self.push_back_dedup(cur);
         }
         Some(target)
     }

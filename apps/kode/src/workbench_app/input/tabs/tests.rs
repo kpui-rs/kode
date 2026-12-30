@@ -209,3 +209,129 @@ fn shift_f6_routes_to_symbol_rename_when_editor_focused() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Verifies `< 5` line deduplication on consecutive same-file entries.
+#[test]
+fn nav_history_deduplicates_same_file_within_five_lines() {
+    let mut nav = crate::workbench_app::tabs_state::NavigationHistory::new();
+    let a = std::path::PathBuf::from("src/a.rs");
+    nav.record(a.clone(), (10, 1));
+    nav.record(a.clone(), (12, 3));
+    nav.record(a.clone(), (14, 5));
+    assert_eq!(nav.back_len(), 1, "entries within < 5 lines must coalesce");
+
+    // 5 lines apart is distinct and kept as a new stop.
+    nav.record(a.clone(), (19, 1));
+    assert_eq!(nav.back_len(), 2, "entries >= 5 lines apart must stay distinct");
+    assert_eq!(nav.go_back(Some((a.clone(), 19, 1))), Some((a, 14, 5)));
+}
+
+/// Verifies same-file large jump (`1 -> 80 -> back -> 1 -> forward -> 80`) and boundary notices.
+#[test]
+fn navigate_back_and_forward_handles_same_file_large_jump_and_boundary_notices() {
+    let dir = temp_dir("same-file-jump");
+    let mut src = String::new();
+    for i in 1..=120 {
+        src.push_str(&format!("fn line_{i}() {{}}\n"));
+    }
+    std::fs::write(dir.join("main.rs"), &src).expect("write main");
+    let mut wb = crate::workbench_app::controller::KodeWorkbench::new(&dir)
+        .unwrap_or_else(|e| panic!("open ws: {e}"));
+    let _ = wb.open_file_at("main.rs", 1, 1).unwrap_or_else(|e| panic!("{e}"));
+    let mut state = WorkbenchState::new(
+        std::rc::Rc::new(std::cell::RefCell::new(wb)),
+        kpui::types::WindowId::INVALID,
+    );
+    nav::reset_nav_order_for_test();
+
+    // Jump from line 1 -> line 80 recording both pre-jump and post-jump locations.
+    crate::workbench_app::messages::search_quick_open::record_current_nav_origin(&mut state);
+    state.controller.borrow_mut().jump_to_line_col_centered(79, 0);
+    crate::workbench_app::messages::search_quick_open::record_post_nav_location(&mut state);
+
+    // Back from line 80 returns cleanly to line 1.
+    assert!(nav::navigate_unified_history(&mut state, false));
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 1);
+
+    // Going back again hits oldest entry and surfaces a subtle notice without corrupting state.
+    state.shell.notice = None;
+    assert!(!nav::navigate_unified_history(&mut state, false));
+    assert_eq!(
+        state.shell.notice.as_deref(),
+        Some(crate::workbench_app::i18n::tr("editor-nav-history-oldest").as_str())
+    );
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 1);
+
+    // Forward returns cleanly to line 80.
+    assert!(nav::navigate_unified_history(&mut state, true));
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 80);
+
+    // Going forward again hits newest entry and surfaces a subtle notice.
+    state.shell.notice = None;
+    assert!(!nav::navigate_unified_history(&mut state, true));
+    assert_eq!(
+        state.shell.notice.as_deref(),
+        Some(crate::workbench_app::i18n::tr("editor-nav-history-newest").as_str())
+    );
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 80);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Verifies cross-file jump, Navigate Back, Navigate Forward, and graceful skip of deleted files.
+#[test]
+fn navigate_back_skips_deleted_file_and_lands_on_previous_valid_file() {
+    let dir = temp_dir("deleted-file");
+    let content: String = (1..=60).map(|i| format!("let v_{i} = {i};\n")).collect();
+    std::fs::write(dir.join("a.rs"), &content).expect("write a");
+    std::fs::write(dir.join("gone.rs"), &content).expect("write gone");
+    std::fs::write(dir.join("c.rs"), &content).expect("write c");
+
+    let mut wb = crate::workbench_app::controller::KodeWorkbench::new(&dir)
+        .unwrap_or_else(|e| panic!("open ws: {e}"));
+    let _ = wb.open_file_at("a.rs", 12, 1).unwrap_or_else(|e| panic!("{e}"));
+    let mut state = WorkbenchState::new(
+        std::rc::Rc::new(std::cell::RefCell::new(wb)),
+        kpui::types::WindowId::INVALID,
+    );
+    nav::reset_nav_order_for_test();
+
+    // Record jump chain: a.rs:12 -> gone.rs:25 -> c.rs:40.
+    crate::workbench_app::messages::search_quick_open::record_current_nav_origin(&mut state);
+    let _ = state.controller.borrow_mut().open_file_at("gone.rs", 25, 1).unwrap_or_else(|e| panic!("{e}"));
+    crate::workbench_app::messages::search_quick_open::record_post_nav_location(&mut state);
+    let _ = state.controller.borrow_mut().open_file_at("c.rs", 40, 1).unwrap_or_else(|e| panic!("{e}"));
+    crate::workbench_app::messages::search_quick_open::record_post_nav_location(&mut state);
+
+    // Delete gone.rs from disk (and close its tab so reopen must hit disk).
+    let gone_vid = state
+        .controller
+        .borrow()
+        .registry_view_ids()
+        .into_iter()
+        .find(|&v| state.controller.borrow().display_path_for_view(v).as_deref() == Some("gone.rs"));
+    if let Some(vid) = gone_vid {
+        let _ = state.controller.borrow_mut().close_view(vid);
+    }
+    let _ = std::fs::remove_file(dir.join("gone.rs"));
+
+    // Navigate Back skips deleted gone.rs cleanly and lands on a.rs:12 with no error notice.
+    state.shell.notice = None;
+    assert!(nav::navigate_unified_history(&mut state, false));
+    assert_eq!(
+        state.controller.borrow().active_display_path().as_deref(),
+        Some("a.rs")
+    );
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 12);
+    assert!(state.shell.notice.is_none(), "expected silent skip, got {:?}", state.shell.notice);
+
+    // Navigate Forward returns cleanly to c.rs:40.
+    assert!(nav::navigate_unified_history(&mut state, true));
+    assert_eq!(
+        state.controller.borrow().active_display_path().as_deref(),
+        Some("c.rs")
+    );
+    assert_eq!(state.controller.borrow().cursor_line_1based(), 40);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

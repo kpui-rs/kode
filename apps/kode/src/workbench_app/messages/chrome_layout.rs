@@ -62,6 +62,7 @@ pub(crate) enum W10Msg {
     OpenShortcutsModal,
     CloseShortcutsModal,
     ToggleEditorFold(u64),
+    JumpToLineTop(u64),
     SelectKeymapPreset(u64),
     ResetKeymapOverrides,
     OpenKeyRecorder(u64),
@@ -90,6 +91,7 @@ pub(crate) struct W10Routes {
     pub(crate) open_shortcuts_modal: Route<u64>,
     pub(crate) close_shortcuts_modal: Route<u64>,
     pub(crate) toggle_editor_fold: Route<u64>,
+    pub(crate) jump_to_line_top: Route<u64>,
     pub(crate) select_keymap_preset: Route<u64>,
     pub(crate) reset_keymap_overrides: Route<u64>,
     pub(crate) open_key_recorder: Route<u64>,
@@ -118,6 +120,7 @@ pub(super) fn register_w10_routes(
         open_shortcuts_modal: setup.route(|_| WorkbenchMsg::W10(W10Msg::OpenShortcutsModal))?,
         close_shortcuts_modal: setup.route(|_| WorkbenchMsg::W10(W10Msg::CloseShortcutsModal))?,
         toggle_editor_fold: setup.route(|r| WorkbenchMsg::W10(W10Msg::ToggleEditorFold(r)))?,
+        jump_to_line_top: setup.route(|r| WorkbenchMsg::W10(W10Msg::JumpToLineTop(r)))?,
         select_keymap_preset: setup.route(|r| WorkbenchMsg::W10(W10Msg::SelectKeymapPreset(r)))?,
         reset_keymap_overrides: setup.route(|_| WorkbenchMsg::W10(W10Msg::ResetKeymapOverrides))?,
         open_key_recorder: setup.route(|r| WorkbenchMsg::W10(W10Msg::OpenKeyRecorder(r)))?,
@@ -211,6 +214,18 @@ fn chrome_layout(state: &mut WorkbenchState, msg: W10Msg) -> Result<(), String> 
         }
         W10Msg::CloseShortcutsModal => state.w10.shortcuts_modal.close(),
         W10Msg::ToggleEditorFold(packed) => toggle_editor_fold(state, packed),
+        W10Msg::JumpToLineTop(line) => {
+            super::search_quick_open::record_current_nav_origin(state);
+            state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Editor;
+            let mut next_scroll = state.shell.editor_scroll_line;
+            super::reduce::with_controller(state, |c| {
+                c.jump_to_line_col_top(line.saturating_sub(1), 0);
+                next_scroll = c.active_view_state().scroll_line;
+                Ok(())
+            })?;
+            state.shell.editor_scroll_line = next_scroll;
+            super::search_quick_open::record_post_nav_location(state);
+        }
         W10Msg::SelectKeymapPreset(_)
         | W10Msg::ResetKeymapOverrides
         | W10Msg::OpenKeyRecorder(_)

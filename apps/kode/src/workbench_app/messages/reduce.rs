@@ -50,8 +50,10 @@ pub(crate) fn reduce_workbench(
         | WorkbenchMsg::CloseSplit | WorkbenchMsg::MoveTabToOtherPane
         | WorkbenchMsg::FocusNextPane | WorkbenchMsg::FocusPrevPane
         | WorkbenchMsg::TogglePreview) => {
-            if matches!(message, WorkbenchMsg::OpenFile(_) | WorkbenchMsg::OpenLocation(_)) { super::search_quick_open::record_current_nav_origin(&mut state.0); }
-            reduce_document_message(&mut state.0, message)
+            let is_open = matches!(message, WorkbenchMsg::OpenFile(_) | WorkbenchMsg::OpenLocation(_));
+            if is_open { super::search_quick_open::record_current_nav_origin(&mut state.0); }
+            let res = reduce_document_message(&mut state.0, message);
+            if is_open && res.is_ok() { super::search_quick_open::record_post_nav_location(&mut state.0); } res
         }
         message @ (WorkbenchMsg::ToggleSettings
         | WorkbenchMsg::SetSettingsCategory(_)
@@ -62,7 +64,11 @@ pub(crate) fn reduce_workbench(
             Ok(())
         }),
         WorkbenchMsg::CloseVetoApprove => approve_close(&state.0, transaction),
-        WorkbenchMsg::JumpToLine(line) => with_controller(&state.0, |c| { c.jump_to_line_col_centered(line.saturating_sub(1), 0); Ok(()) }),
+        WorkbenchMsg::JumpToLine(line) => {
+            super::search_quick_open::record_current_nav_origin(&mut state.0);
+            let r = with_controller(&state.0, |c| { c.jump_to_line_col_centered(line.saturating_sub(1), 0); Ok(()) });
+            if r.is_ok() { super::search_quick_open::record_post_nav_location(&mut state.0); } r
+        }
         WorkbenchMsg::TabRailAction(raw) => super::reduce_tools::handle_tab_rail_action(&mut state.0, raw),
         WorkbenchMsg::EditorContextAction(raw) => super::reduce_tools::handle_editor_context_action(&mut state.0, raw),
         WorkbenchMsg::WelcomeAction(raw) => crate::workbench_app::startup_view::reduce_welcome_action(&mut state.0, raw),
@@ -166,17 +172,14 @@ fn reduce_document_message(
 ) -> Result<(), String> {
     match message {
         WorkbenchMsg::OpenFile(id) => {
-            state.shell.close_popup();
-            state.shell.preview_active = false;
+            state.shell.close_popup(); state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
             let res = super::reduce_tools::open_file(state, id);
             super::git_log_lsp::sync_lsp_active_doc(state);
-            super::explorer_click::auto_reveal_active_file(state);
-            res
+            super::explorer_click::auto_reveal_active_file(state); res
         }
         WorkbenchMsg::OpenLocation(id) => {
-            state.shell.close_popup();
-            state.shell.preview_active = false;
+            state.shell.close_popup(); state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
             super::reduce_tools::open_location(state, id)
         }
@@ -185,6 +188,8 @@ fn reduce_document_message(
             state.shell.close_popup(); state.shell.preview_active = false;
             state.shell.active_input = ActiveInput::Editor;
             state.shell.w6.tabs_ui.reveal_active_tab(Some(view.raw()));
+            let switching = state.controller.try_borrow().is_ok_and(|c| c.active_view_id() != Some(view));
+            if switching { super::search_quick_open::record_current_nav_origin(state); }
             let mut opened_path = None;
             let auto_save = state.shell.settings.auto_save;
             let res = with_controller(state, |c| {
@@ -198,6 +203,7 @@ fn reduce_document_message(
                 out
             });
             if let Some(p) = opened_path { state.shell.w6.quick_open.mru.record_file(&p); }
+            if switching && res.is_ok() { super::search_quick_open::record_post_nav_location(state); }
             super::explorer_click::auto_reveal_active_file(state);
             super::git_log_lsp::sync_lsp_active_doc(state); res
         }
@@ -208,10 +214,7 @@ fn reduce_document_message(
         }
         WorkbenchMsg::CollapseAllDirs => {
             state.shell.close_popup();
-            with_controller(state, |controller| {
-                controller.collapse_all_directories();
-                Ok(())
-            })
+            with_controller(state, |c| { c.collapse_all_directories(); Ok(()) })
         }
         WorkbenchMsg::RefreshExplorer => {
             state.shell.close_popup();

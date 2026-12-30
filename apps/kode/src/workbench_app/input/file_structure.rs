@@ -147,6 +147,7 @@ pub(crate) fn accept_selected(state: &mut WorkbenchState) {
         next_scroll = c.active_view_state().scroll_line;
     }
     state.shell.editor_scroll_line = next_scroll;
+    crate::workbench_app::messages::search_quick_open::record_post_nav_location(state);
 }
 
 #[cfg(test)]
