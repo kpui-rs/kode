@@ -48,6 +48,19 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
     );
     let active_preset =
         crate::theme::KodeThemeId::from_id(&shell.settings.v5.selected_theme_id)
+            .or_else(|| {
+                inputs
+                    .controller
+                    .plugin_snapshot()
+                    .find_plugin_theme(&shell.settings.v5.selected_theme_id)
+                    .map(|entry| {
+                        if super::services::plugin_service::is_plugin_theme_dark(entry) {
+                            crate::theme::KodeThemeId::KodeDark
+                        } else {
+                            crate::theme::KodeThemeId::KodeLight
+                        }
+                    })
+            })
             .unwrap_or_else(|| shell.theme.preset());
     let styles = inputs
         .style_sets

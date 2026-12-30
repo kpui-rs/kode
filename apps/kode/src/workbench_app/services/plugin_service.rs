@@ -20,6 +20,8 @@ use kode_core::plugins::{
 use kode_core::workbench::resolve_user_data_dir;
 use kode_lsp::{DynamicFormatterSpec, DynamicLspServerSpec, DynamicToolCatalog};
 
+use crate::theme::theme_catalog::{CatalogThemeEntry, PluginThemeSource, ThemeCatalogSnapshot};
+
 /// Filter chip selection inside Settings -> Plugins.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum PluginFilterTab {
@@ -43,48 +45,28 @@ pub(crate) struct WorkbenchPluginProxy {
 }
 
 impl CommandProxy for WorkbenchPluginProxy {
-    fn clear_commands(&mut self) {
-        self.commands.clear();
-    }
-    fn register_command(&mut self, command: &ActivePluginCommand) {
-        self.commands.push(command.clone());
-    }
+    fn clear_commands(&mut self) { self.commands.clear(); }
+    fn register_command(&mut self, command: &ActivePluginCommand) { self.commands.push(command.clone()); }
 }
 
 impl PanelProxy for WorkbenchPluginProxy {
-    fn clear_panels(&mut self) {
-        self.panels.clear();
-    }
-    fn register_panel(&mut self, panel: &ActivePluginPanel) {
-        self.panels.push(panel.clone());
-    }
+    fn clear_panels(&mut self) { self.panels.clear(); }
+    fn register_panel(&mut self, panel: &ActivePluginPanel) { self.panels.push(panel.clone()); }
 }
 
 impl StatusBarProxy for WorkbenchPluginProxy {
-    fn clear_status_bar_items(&mut self) {
-        self.status_items.clear();
-    }
-    fn register_status_bar_item(&mut self, item: &ActivePluginStatusBarItem) {
-        self.status_items.push(item.clone());
-    }
+    fn clear_status_bar_items(&mut self) { self.status_items.clear(); }
+    fn register_status_bar_item(&mut self, item: &ActivePluginStatusBarItem) { self.status_items.push(item.clone()); }
 }
 
 impl ContextMenuProxy for WorkbenchPluginProxy {
-    fn clear_context_menu_items(&mut self) {
-        self.context_menus.clear();
-    }
-    fn register_context_menu_item(&mut self, item: &ActivePluginContextMenuItem) {
-        self.context_menus.push(item.clone());
-    }
+    fn clear_context_menu_items(&mut self) { self.context_menus.clear(); }
+    fn register_context_menu_item(&mut self, item: &ActivePluginContextMenuItem) { self.context_menus.push(item.clone()); }
 }
 
 impl ThemeProxy for WorkbenchPluginProxy {
-    fn clear_themes(&mut self) {
-        self.themes.clear();
-    }
-    fn register_theme(&mut self, theme: &ActivePluginTheme) {
-        self.themes.push(theme.clone());
-    }
+    fn clear_themes(&mut self) { self.themes.clear(); }
+    fn register_theme(&mut self, theme: &ActivePluginTheme) { self.themes.push(theme.clone()); }
 }
 
 impl LanguageServerProxy for WorkbenchPluginProxy {
@@ -137,6 +119,9 @@ pub(crate) struct PluginServiceSnapshot {
     pub(crate) generation: u64,
     pub(crate) descriptors: Vec<PluginDescriptor>,
     pub(crate) contributions: Arc<PluginContributionSnapshot>,
+    pub(crate) theme_catalog: Arc<ThemeCatalogSnapshot>,
+    #[cfg(test)]
+    pub(crate) tools: Arc<DynamicToolCatalog>,
     pub(crate) diagnostics: Vec<String>,
     pub(crate) user_plugins_dir: Option<PathBuf>,
     pub(crate) workspace_plugins_dir: Option<PathBuf>,
@@ -152,6 +137,9 @@ impl Default for PluginServiceSnapshot {
             generation: 0,
             descriptors: Vec::new(),
             contributions: Arc::new(PluginContributionSnapshot::default()),
+            theme_catalog: Arc::new(ThemeCatalogSnapshot::default()),
+            #[cfg(test)]
+            tools: Arc::new(DynamicToolCatalog::default()),
             diagnostics: Vec::new(),
             user_plugins_dir: None,
             workspace_plugins_dir: None,
@@ -211,6 +199,36 @@ impl PluginServiceSnapshot {
                 || format!("{}:{}", cmd.plugin_id, cmd.id) == command_id
         })
     }
+
+    /// Returns active plugin-contributed themes loaded under root confinement.
+    #[must_use]
+    pub(crate) fn plugin_themes(&self) -> Vec<&CatalogThemeEntry> {
+        self.theme_catalog.plugin_entries().collect()
+    }
+
+    /// Returns the active plugin-contributed theme at `idx` in deterministic sorted order.
+    #[must_use]
+    pub(crate) fn plugin_theme_at(&self, idx: usize) -> Option<&CatalogThemeEntry> {
+        self.theme_catalog.plugin_entries().nth(idx)
+    }
+
+    /// Looks up an active plugin-contributed theme by its catalog ID (`plugin:<pid>:<tid>`).
+    #[must_use]
+    pub(crate) fn find_plugin_theme(&self, id: &str) -> Option<&CatalogThemeEntry> {
+        id.starts_with("plugin:").then(|| self.theme_catalog.entries.get(id)).flatten()
+    }
+
+    /// Returns the live overlay of plugin-contributed LSP servers and formatters.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn dynamic_tools(&self) -> &DynamicToolCatalog { &self.tools }
+}
+
+/// Estimates whether a loaded plugin theme palette has dark polarity from its card luminance.
+#[must_use]
+pub(crate) fn is_plugin_theme_dark(entry: &CatalogThemeEntry) -> bool {
+    let [r, g, b, _] = entry.palette.raw.card.to_rgba8_premul();
+    0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b) < 128.0
 }
 
 type ReloadOutcome = (PluginRegistry, PluginReloadReport);
@@ -221,6 +239,7 @@ pub(crate) struct PluginService {
     registry: PluginRegistry,
     contributions_hub: WorkbenchContributions,
     proxy: WorkbenchPluginProxy,
+    base_theme_catalog: ThemeCatalogSnapshot,
     snapshot: Arc<PluginServiceSnapshot>,
     user_plugins_dir: Option<PathBuf>,
     workspace_plugins_dir: Option<PathBuf>,
@@ -257,6 +276,7 @@ impl PluginService {
             registry: PluginRegistry::new(),
             contributions_hub: WorkbenchContributions::with_builtins(),
             proxy: WorkbenchPluginProxy::default(),
+            base_theme_catalog: ThemeCatalogSnapshot::load(None),
             snapshot: Arc::new(PluginServiceSnapshot::default()),
             user_plugins_dir,
             workspace_plugins_dir,
@@ -273,40 +293,37 @@ impl PluginService {
 
     /// Returns the latest non-blocking snapshot reference for UI emission.
     #[must_use]
-    pub(crate) fn snapshot(&self) -> &PluginServiceSnapshot {
-        &self.snapshot
-    }
+    pub(crate) fn snapshot(&self) -> &PluginServiceSnapshot { &self.snapshot }
+
+    /// Returns the live host proxy sink (commands, menus, themes, and dynamic tools).
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn proxy(&self) -> &WorkbenchPluginProxy { &self.proxy }
+
+    /// Returns the active plugin-contributed LSP server and formatter catalog overlay.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn dynamic_tools(&self) -> &DynamicToolCatalog { &self.proxy.tools }
 
     /// Shares the immutable snapshot via `Arc::clone` without copying descriptors or vectors.
     #[cfg(test)]
     #[must_use]
-    pub(crate) fn snapshot_arc(&self) -> Arc<PluginServiceSnapshot> {
-        Arc::clone(&self.snapshot)
-    }
+    pub(crate) fn snapshot_arc(&self) -> Arc<PluginServiceSnapshot> { Arc::clone(&self.snapshot) }
 
     /// Returns the registry publication generation, unchanged by UI filter or selection edits.
     #[must_use]
-    pub(crate) fn generation(&self) -> u64 {
-        self.snapshot.generation
-    }
+    pub(crate) fn generation(&self) -> u64 { self.snapshot.generation }
 
     /// Returns cumulative filesystem scans and snapshot rebuilds for hot-path tests.
     #[cfg(test)]
-    pub(crate) const fn stats(&self) -> (u64, u64) {
-        (self.scan_count, self.snapshot_rebuild_count)
-    }
+    pub(crate) const fn stats(&self) -> (u64, u64) { (self.scan_count, self.snapshot_rebuild_count) }
 
     /// Performs a synchronous confined scan and atomically updates all host proxies.
     pub(crate) fn reload_sync(&mut self, config: &PluginConfigState) -> PluginReloadReport {
         #[cfg(test)]
-        {
-            self.scan_count = self.scan_count.saturating_add(1);
-        }
+        { self.scan_count = self.scan_count.saturating_add(1); }
         let report = self.registry.reload(
-            self.user_plugins_dir.as_deref(),
-            self.workspace_plugins_dir.as_deref(),
-            config,
-            self.safe_mode,
+            self.user_plugins_dir.as_deref(), self.workspace_plugins_dir.as_deref(), config, self.safe_mode,
         );
         self.sync_outputs(report.diagnostics.clone(), None, false, Some(&report));
         report
@@ -314,17 +331,12 @@ impl PluginService {
 
     /// Drains a completed background scan without blocking the UI thread.
     pub(crate) fn poll(&mut self) -> bool {
-        let Some(rx) = self.pending_reload.as_ref() else {
-            return false;
-        };
+        let Some(rx) = self.pending_reload.as_ref() else { return false; };
         match rx.try_recv() {
             Ok((next_registry, report)) => {
                 self.pending_reload = None;
                 self.registry = next_registry;
-                let msg = format!(
-                    "Reloaded {} plugins ({} active)",
-                    report.total_plugins, report.active_plugins
-                );
+                let msg = format!("Reloaded {} plugins ({} active)", report.total_plugins, report.active_plugins);
                 self.sync_outputs(report.diagnostics, Some(msg), false, None);
                 true
             }
@@ -338,54 +350,30 @@ impl PluginService {
     }
 
     /// Enables or disables a plugin live and immediately updates all host proxy projections.
-    pub(crate) fn set_plugin_enabled(
-        &mut self,
-        id: &str,
-        enabled: bool,
-    ) -> Result<PluginLifecycleEvent, String> {
+    pub(crate) fn set_plugin_enabled(&mut self, id: &str, enabled: bool) -> Result<PluginLifecycleEvent, String> {
         let parsed = PluginId::parse(id).map_err(|err| err.to_string())?;
-        let event = self
-            .registry
-            .set_enabled(&parsed, enabled)
-            .map_err(|err| err.to_string())?;
-        let msg = if enabled {
-            format!("Enabled plugin `{id}`")
-        } else {
-            format!("Disabled plugin `{id}`")
-        };
-        self.sync_outputs(
-            self.snapshot.diagnostics.clone(),
-            Some(msg),
-            self.snapshot.scanning,
-            None,
-        );
+        let event = self.registry.set_enabled(&parsed, enabled).map_err(|err| err.to_string())?;
+        let msg = if enabled { format!("Enabled plugin `{id}`") } else { format!("Disabled plugin `{id}`") };
+        self.sync_outputs(self.snapshot.diagnostics.clone(), Some(msg), self.snapshot.scanning, None);
         Ok(event)
     }
 
     /// Updates the active filter chip in Settings -> Plugins without bumping `generation`.
     pub(crate) fn set_filter(&mut self, filter: PluginFilterTab) {
-        if self.snapshot.filter == filter {
-            return;
-        }
+        if self.snapshot.filter == filter { return; }
         Arc::make_mut(&mut self.snapshot).filter = filter;
     }
 
     /// Updates the active detail-pane selection in Settings -> Plugins without bumping `generation`.
     pub(crate) fn select_plugin(&mut self, id: String) {
-        if self.snapshot.selected_id.as_deref() == Some(id.as_str()) {
-            return;
-        }
+        if self.snapshot.selected_id.as_deref() == Some(id.as_str()) { return; }
         Arc::make_mut(&mut self.snapshot).selected_id = Some(id);
     }
 
     /// Ensures `<user_data_dir>/plugins/` exists and opens it in the host file manager.
     pub(crate) fn open_plugins_folder(&self) -> Result<PathBuf, String> {
-        let dir = self
-            .user_plugins_dir
-            .clone()
-            .ok_or_else(|| "user plugins directory is unavailable".to_owned())?;
-        std::fs::create_dir_all(&dir)
-            .map_err(|err| format!("could not create plugins folder: {err}"))?;
+        let dir = self.user_plugins_dir.clone().ok_or_else(|| "user plugins directory is unavailable".to_owned())?;
+        std::fs::create_dir_all(&dir).map_err(|err| format!("could not create plugins folder: {err}"))?;
         let _ = open_directory_in_os(&dir);
         Ok(dir)
     }
@@ -402,9 +390,14 @@ impl PluginService {
             self.snapshot_rebuild_count = self.snapshot_rebuild_count.saturating_add(1);
         }
         self.registry.sync_to_proxy(&mut self.proxy);
-        let _ = self
-            .registry
-            .sync_to_workbench_contributions(&self.contributions_hub);
+        let _ = self.registry.sync_to_workbench_contributions(&self.contributions_hub);
+        let mut diagnostics = diagnostics;
+        let theme_catalog = Arc::new(build_plugin_theme_catalog(
+            &self.base_theme_catalog,
+            &self.registry,
+            &self.proxy.themes,
+            &mut diagnostics,
+        ));
         let last_message = explicit_message
             .or_else(|| reload_report.map(|report| format_reload_message(report, &self.proxy)));
         let descriptors = self.registry.descriptors().to_vec();
@@ -414,8 +407,6 @@ impl PluginService {
             .clone()
             .filter(|id| descriptors.iter().any(|d| d.manifest.id.as_str() == id))
             .or_else(|| {
-                // Keep initial selection on the first descriptor (matching the previous
-                // non-empty default snapshot) instead of jumping the viewport down to user plugins.
                 descriptors
                     .first()
                     .map(|d| d.manifest.id.as_str().to_owned())
@@ -424,6 +415,9 @@ impl PluginService {
             generation: self.registry.generation(),
             descriptors,
             contributions: self.registry.active_contributions(),
+            theme_catalog,
+            #[cfg(test)]
+            tools: Arc::new(self.proxy.tools.clone()),
             diagnostics,
             user_plugins_dir: self.user_plugins_dir.clone(),
             workspace_plugins_dir: self.workspace_plugins_dir.clone(),
@@ -433,6 +427,32 @@ impl PluginService {
             last_message,
         });
     }
+}
+
+fn build_plugin_theme_catalog(
+    base: &ThemeCatalogSnapshot,
+    registry: &PluginRegistry,
+    themes: &[ActivePluginTheme],
+    diagnostics: &mut Vec<String>,
+) -> ThemeCatalogSnapshot {
+    let mut catalog = base.clone();
+    for theme in themes {
+        let Some(root_dir) = registry.get(&theme.plugin_id).and_then(|d| d.root_dir.as_deref()) else {
+            diagnostics.push(format!("plugin theme '{}:{}' skipped: missing root dir", theme.plugin_id, theme.id));
+            continue;
+        };
+        let Some(resolved) = theme.resolved_path.as_deref() else {
+            diagnostics.push(format!("plugin theme '{}:{}' rejected: path unavailable or outside root", theme.plugin_id, theme.id));
+            continue;
+        };
+        if let Err(err) = catalog.apply_plugin_theme(PluginThemeSource {
+            plugin_id: theme.plugin_id.as_str(), theme_id: &theme.id, label: &theme.label,
+            plugin_root: root_dir, theme_path: resolved,
+        }) {
+            diagnostics.push(format!("plugin theme '{}:{}' rejected: {err}", theme.plugin_id, theme.id));
+        }
+    }
+    catalog
 }
 
 fn format_reload_message(report: &PluginReloadReport, proxy: &WorkbenchPluginProxy) -> String {

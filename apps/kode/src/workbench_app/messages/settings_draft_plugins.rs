@@ -31,6 +31,7 @@ pub(crate) const PLUGIN_FILTER_BUILTIN: u64 = 0x2812;
 pub(crate) const PLUGIN_FILTER_USER: u64 = 0x2813;
 pub(crate) const PLUGIN_SELECT_BASE: u64 = 0x2840;
 pub(crate) const PLUGIN_TOGGLE_BASE: u64 = 0x2880;
+pub(crate) const PLUGIN_THEME_BASE: u64 = 0x28C0;
 const TABLE_SPAN: u64 = 0x40;
 
 /// Dispatches Settings -> Plugins actions; returns `true` if `raw` belonged to `0x2800..=0x28FF`.
@@ -70,6 +71,10 @@ pub(crate) fn try_reduce(state: &mut WorkbenchState, raw: u64) -> bool {
         _ if (PLUGIN_TOGGLE_BASE..PLUGIN_TOGGLE_BASE + TABLE_SPAN).contains(&raw) => {
             view_state::close_gear_menu();
             toggle_plugin_by_index(state, (raw - PLUGIN_TOGGLE_BASE) as usize);
+        }
+        _ if (PLUGIN_THEME_BASE..PLUGIN_THEME_BASE + TABLE_SPAN).contains(&raw) => {
+            view_state::close_gear_menu();
+            apply_plugin_theme(state, (raw - PLUGIN_THEME_BASE) as usize);
         }
         _ => return false,
     }
@@ -261,5 +266,58 @@ fn toggle_plugin_by_index(state: &mut WorkbenchState, idx: usize) {
             session.persisted_baseline.jsonc_source = state.shell.settings.jsonc_source.clone();
         }
     }
+    if !next_enabled {
+        let prefix = format!("plugin:{}:", plugin_id.to_ascii_lowercase());
+        if state
+            .shell
+            .settings
+            .v5
+            .selected_theme_id
+            .starts_with(&prefix)
+        {
+            let fallback = if state.shell.theme == crate::workbench_app::theme::UiTheme::Dark {
+                "kode-dark"
+            } else {
+                "kode-light"
+            };
+            let lit = format!("\"{fallback}\"");
+            state.shell.settings.v5.selected_theme_id = fallback.to_owned();
+            edit(&mut state.shell.settings, "workbench.colorTheme", &lit);
+            edit(&mut state.shell.settings, "workbench.themeId", &lit);
+        }
+    }
     sync_quick_open_commands(state);
+}
+
+/// Applies one active plugin-contributed color theme inside Settings -> Appearance.
+pub(crate) fn apply_plugin_theme(state: &mut WorkbenchState, idx: usize) {
+    let selected = state.controller.try_borrow().ok().and_then(|controller| {
+        let entry = controller.plugin_snapshot().plugin_theme_at(idx)?;
+        let is_dark = crate::workbench_app::services::plugin_service::is_plugin_theme_dark(entry);
+        Some((entry.id.clone(), entry.name.clone(), is_dark))
+    });
+    let Some((id, name, is_dark)) = selected else {
+        return;
+    };
+    let polarity = if is_dark {
+        crate::workbench_app::theme::UiTheme::Dark
+    } else {
+        crate::workbench_app::theme::UiTheme::Light
+    };
+    let id_lit = format!("\"{id}\"");
+    edit(&mut state.shell.settings, "workbench.colorTheme", &id_lit);
+    edit(&mut state.shell.settings, "workbench.themeId", &id_lit);
+    edit(
+        &mut state.shell.settings,
+        "workbench.theme",
+        if is_dark { "\"dark\"" } else { "\"light\"" },
+    );
+    state.shell.settings.v5.selected_theme_id = id;
+    state.shell.theme = polarity;
+    state.shell.settings.theme = polarity;
+    state.shell.settings.open_dropdown = None;
+    state.shell.notice = Some(tr_args(
+        "common-settings-theme-switched",
+        &[("name", ArgValue::Str(&name))],
+    ));
 }
