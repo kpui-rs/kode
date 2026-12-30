@@ -23,29 +23,58 @@ pub(crate) fn begin_navigation(
 ) -> bool {
     let generation = state.lsp_bridge.pointer_hover_gen();
     let slots = state.lsp_bridge.interaction_slots();
+    enum Dispatch {
+        LspStarted,
+        LocalFallback(u64),
+    }
     let result = state
         .controller
         .try_borrow_mut()
         .map_err(|_| crate::workbench_app::i18n::tr("dialog-lsp-controller-busy"))
         .and_then(|mut controller| {
             let offset = offset.unwrap_or_else(|| controller.active_view_state().offset);
+            if kind == NavigationKind::Definition && !controller.lsp_supports_definition() {
+                return Ok(Dispatch::LocalFallback(offset));
+            }
             let mut slots = slots
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            controller
+            match controller
                 .start_lsp_interaction(&mut slots, offset, generation, anchor, Some(kind))
-                .map(|_| ())
+            {
+                Ok(_) => Ok(Dispatch::LspStarted),
+                Err(_) if kind == NavigationKind::Definition => Ok(Dispatch::LocalFallback(offset)),
+                Err(error) => Err(error),
+            }
         });
     match result {
-        Ok(()) => {
+        Ok(Dispatch::LspStarted) => {
             state
                 .lsp_bridge
                 .begin_navigation_feedback(kind, anchor, Instant::now());
             schedule_wake(state, 305);
         }
+        Ok(Dispatch::LocalFallback(resolved_offset)) => {
+            let targets = resolve_local_targets(state, resolved_offset);
+            let _ = apply_navigation(state, kind, resolved_offset, anchor, targets);
+        }
         Err(error) => state.shell.notice = Some(error),
     }
     true
+}
+
+/// Resolves zero-LSP AST-backed definition candidates for `offset` in the active document.
+fn resolve_local_targets(state: &WorkbenchState, offset: u64) -> Vec<NavigationTarget> {
+    state
+        .controller
+        .try_borrow()
+        .map(|controller| {
+            crate::workbench_app::controller::lsp::local_def::resolve_for_controller(
+                &controller,
+                offset,
+            )
+        })
+        .unwrap_or_default()
 }
 
 /// Spawns a short-lived background wake so delayed LSP feedback can redraw.
@@ -159,12 +188,17 @@ pub(crate) fn poll_interactions(state: &mut WorkbenchState) -> bool {
             }
             Ok(InteractionValue::Hover(None)) => {}
             Ok(InteractionValue::Navigation(kind, locations)) => {
+                let resolved = if kind == NavigationKind::Definition && locations.is_empty() {
+                    resolve_local_targets(state, completion.fence.symbol_offset)
+                } else {
+                    locations
+                };
                 changed |= apply_navigation(
                     state,
                     kind,
                     completion.fence.symbol_offset,
                     completion.fence.anchor,
-                    locations,
+                    resolved,
                 );
             }
             Ok(InteractionValue::NavigationStream(kind, locations, final_batch)) => {
@@ -346,13 +380,25 @@ fn apply_navigation(
             .controller
             .try_borrow_mut()
             .map_err(|_| crate::workbench_app::i18n::tr("dialog-lsp-controller-busy"))
-            .and_then(|mut controller| controller.open_lsp_location(&target));
+            .and_then(|mut controller| {
+                controller.open_lsp_location(&target)?;
+                controller.center_active_cursor_in_viewport();
+                Ok(controller.active_view_state().scroll_line)
+            });
         state.lsp_bridge.finish_navigation_feedback();
         match result {
-            Ok(()) => {
+            Ok(next_scroll) => {
+                state.shell.editor_scroll_line = next_scroll;
                 state
                     .lsp_bridge
                     .remember_origin_scroll(origin.clone(), scroll);
+                crate::workbench_app::input::tabs::nav::record_nav_origin_entry(
+                    state,
+                    origin.path.clone(),
+                    origin.line,
+                    origin.col,
+                    scroll,
+                );
                 let _ = state.lsp_bridge.record_navigation_jump(origin, target);
                 clear_hover(state);
             }

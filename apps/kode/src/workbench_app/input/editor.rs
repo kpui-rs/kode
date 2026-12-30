@@ -10,7 +10,7 @@ mod find_replace_apply;
 pub(crate) mod hover;
 pub(crate) mod ime_clipboard_wire;
 pub(crate) mod p7_keys;
-pub(super) mod pointer;
+pub(crate) mod pointer;
 #[cfg(test)]
 mod w35_ergonomics_tests;
 mod word_select;

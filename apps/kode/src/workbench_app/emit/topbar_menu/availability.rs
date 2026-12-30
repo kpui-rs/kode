@@ -21,7 +21,6 @@ pub(super) fn unavailable_reason(
 ) -> Option<String> {
     let has_active = context.view.has_active_document;
     let has_repo = context.view.branch != "No repository";
-    let lsp_enabled = context.shell.settings.lsp_enabled;
     match action {
         MenuItemAction::MenuBar(MenuBarAction::Undo | MenuBarAction::Redo) if !has_active => {
             Some(tr("common-active-doc-unavailable"))
@@ -35,14 +34,8 @@ pub(super) fn unavailable_reason(
         MenuItemAction::MenuBar(MenuBarAction::FormatDocument) if !has_active => {
             Some(tr("common-active-doc-unavailable"))
         }
-        MenuItemAction::MenuBar(MenuBarAction::GoToDefinition) => {
-            if !has_active {
-                Some(tr("common-active-doc-unavailable"))
-            } else if !lsp_enabled {
-                Some(tr("settings-lsp-disabled"))
-            } else {
-                None
-            }
+        MenuItemAction::MenuBar(MenuBarAction::GoToDefinition) if !has_active => {
+            Some(tr("common-active-doc-unavailable"))
         }
         MenuItemAction::Command(
             Command::SaveActive
