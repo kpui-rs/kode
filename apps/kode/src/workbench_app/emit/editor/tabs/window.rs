@@ -81,30 +81,17 @@ pub(super) fn hidden_tab_count(context: &RenderContext<'_>) -> usize {
 /// tabs genuinely overflow does Pass 2 reserve `[v]` and fill tightly up to `[v] [split]`.
 pub(super) fn rail_window(context: &RenderContext<'_>) -> RailWindow {
     let tab_ui = &context.shell.w6.tabs_ui;
-    let ordered = ordered_tabs(&context.view.tabs, &tab_ui.tab_order_override);
+    let ordered = ordered_tabs_with_pinned(&context.view.tabs, &tab_ui.tab_order_override, &tab_ui.pinned_views);
     let label_cap = max_tab_label_chars(context.viewport.width.0, ordered.len().max(1));
     let no_overflow_budget = tab_rail_budget_px(context);
-    let (full_range, full_hidden) =
-        visible_tab_window_with_offset(&ordered, no_overflow_budget, label_cap, None);
+    let (full_range, full_hidden) = visible_tab_window_with_offset(&ordered, no_overflow_budget, label_cap, None);
     if full_hidden == 0 {
-        return RailWindow {
-            ordered,
-            range: full_range,
-            hidden: 0,
-            label_cap,
-            available: no_overflow_budget,
-        };
+        return RailWindow { ordered, range: full_range, hidden: 0, label_cap, available: no_overflow_budget };
     }
     let available = tab_rail_budget_overflow_px(context);
     let offset = (tab_ui.scroll_offset > 0).then_some(tab_ui.scroll_offset);
     let (range, hidden) = visible_tab_window_with_offset(&ordered, available, label_cap, offset);
-    RailWindow {
-        ordered,
-        range,
-        hidden,
-        label_cap,
-        available,
-    }
+    RailWindow { ordered, range, hidden, label_cap, available }
 }
 
 /// Whether the tab rail currently reserves width for the `[v]` overflow trigger.
@@ -452,10 +439,18 @@ pub(crate) const TAB_RAIL_SCROLL_RIGHT: u64 = 2;
 pub(crate) const TAB_RAIL_DRAG_BEGIN_TAG: u64 = 3;
 pub(crate) const TAB_RAIL_DRAG_OVER_TAG: u64 = 4;
 pub(crate) const TAB_RAIL_DRAG_END: u64 = 5;
+pub(crate) const TAB_RAIL_TOGGLE_PIN_TAG: u64 = 6;
 
 /// Packs a tab-rail action tag and `view_raw` ID into a single `u64` route payload.
 pub(crate) const fn pack_tab_rail_action(tag: u64, view_raw: u64) -> u64 {
     (tag & 0xff) | (view_raw << 8)
+}
+
+/// Applies `order` override and stably keeps pinned tabs grouped as a left prefix.
+pub(super) fn ordered_tabs_with_pinned(tabs: &[TabView], order: &[u64], pinned: &std::collections::BTreeSet<u64>) -> Vec<TabView> {
+    let mut out = ordered_tabs(tabs, order);
+    if !pinned.is_empty() { out.sort_by_key(|tab| !pinned.contains(&tab.view_id.raw())); }
+    out
 }
 
 /// Applies `order` override so dragged tabs stay in the user's chosen sequence.

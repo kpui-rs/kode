@@ -80,6 +80,24 @@ pub(super) fn locate_active_file(state: &mut WorkbenchState) -> Result<(), Strin
     Ok(())
 }
 
+/// Auto-reveals the active editor file in Explorer when `explorer.autoReveal` is enabled.
+///
+/// Leaves keyboard focus and active filters untouched so switching tabs never interrupts editing.
+pub(crate) fn auto_reveal_active_file(state: &mut WorkbenchState) {
+    if !state.shell.settings.explorer_auto_reveal {
+        return;
+    }
+    let locate_ok = super::reduce::with_controller(
+        state,
+        crate::workbench_app::controller::KodeWorkbench::locate_active_file,
+    )
+    .is_ok();
+    if locate_ok {
+        state.shell.w6.pending_explorer_reveal = true;
+        let _ = crate::workbench_app::input::reconcile_explorer_reveal(state);
+    }
+}
+
 /// Modifier semantics for Explorer row clicks (`Click`, `Ctrl+Click`, `Shift+Click`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ExplorerClickMode {

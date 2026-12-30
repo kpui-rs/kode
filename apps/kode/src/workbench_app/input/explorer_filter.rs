@@ -240,7 +240,7 @@ mod tests {
         dispatch(&mut state, WorkbenchMsg::TabRailAction(TAB_RAIL_SCROLL_RIGHT));
         assert!(state.0.shell.w6.tabs_ui.scroll_offset <= ids.len());
 
-        // Close others via tab context menu leaves only target tab.
+        // Close others via tab context menu preserves pinned tabs alongside the target tab.
         let target_vid = kode_core::services::ViewId::new(ids[1]);
         state.0.shell.w6.tab_menu.target_view = Some(target_vid);
         dispatch(
@@ -249,7 +249,7 @@ mod tests {
                 crate::workbench_app::emit::editor::tab_menu::TabContextMenuAction::CloseOthers.raw(),
             ),
         );
-        assert_eq!(state.0.controller.borrow().live_tab_view_ids(), vec![ids[1]]);
+        assert_eq!(state.0.controller.borrow().live_tab_view_ids(), vec![ids[0], ids[1]]);
         let _ = fs::remove_dir_all(&dir);
     }
 

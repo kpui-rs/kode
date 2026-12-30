@@ -385,12 +385,16 @@ impl ExplorerController {
         if self.workspace.entry(&target).is_some() {
             self.pending_locate = None;
             self.selection.select_single(Some(target.clone()));
+            self.index_gen = self.index_gen.saturating_add(1);
             for dir in chain::load_ancestors(&mut self.workspace, &target)? {
                 self.request_expand(dir)?;
             }
             return Ok(());
         }
         if let Some(dir) = chain::next_unloaded_ancestor(&mut self.workspace, &target)? {
+            if self.pending.iter().any(|p| !p.cancelled && p.directory == dir) {
+                return Ok(());
+            }
             return self.request_expand(dir);
         }
         self.pending_locate = None;

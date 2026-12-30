@@ -251,7 +251,7 @@ pub(crate) fn apply_quick_open_accept(
             let res = super::reduce::with_controller(state, |c| {
                 c.open_file(&path)?; active_raw = c.active_view_id().map(kode_core::services::ViewId::raw); Ok(())
             });
-            state.shell.w6.tabs_ui.reveal_active_tab(active_raw); res
+            state.shell.w6.tabs_ui.reveal_active_tab(active_raw); crate::workbench_app::messages::explorer_click::auto_reveal_active_file(state); res
         }
         QuickOpenAccept::OpenFileAt { path, line, col } => {
             state.shell.w6.quick_open.mru.record_file(&path);
@@ -261,7 +261,7 @@ pub(crate) fn apply_quick_open_accept(
                 c.open_file(&path)?; c.jump_to_line_col_centered(line.saturating_sub(1), col.saturating_sub(1));
                 next_scroll = c.active_view_state().scroll_line; active_raw = c.active_view_id().map(kode_core::services::ViewId::raw); Ok(())
             })?;
-            state.shell.w6.tabs_ui.reveal_active_tab(active_raw); state.shell.editor_scroll_line = next_scroll; Ok(())
+            state.shell.w6.tabs_ui.reveal_active_tab(active_raw); crate::workbench_app::messages::explorer_click::auto_reveal_active_file(state); state.shell.editor_scroll_line = next_scroll; Ok(())
         }
         QuickOpenAccept::GoToLine { line, col } | QuickOpenAccept::GoToSymbol { line, col, .. } => {
             state.shell.active_input = ActiveInput::Editor;
@@ -384,9 +384,9 @@ pub(crate) fn reduce_tab_context_action(
     }
     match action {
         TabContextMenuAction::Close => crate::workbench_app::tabs_state::reopen::close_view_and_record(state, target_view, Some(group)),
-        TabContextMenuAction::CloseOthers => { let v = state.controller.try_borrow().ok().map(|c| c.split_layout().tabs_other_than(group, target_view)).unwrap_or_default(); close_relative_tabs(state, group, target_view, &v); Ok(()) }
-        TabContextMenuAction::CloseToRight => { let v = state.controller.try_borrow().ok().map(|c| c.split_layout().tabs_to_right_of(group, target_view)).unwrap_or_default(); close_relative_tabs(state, group, target_view, &v); Ok(()) }
-        TabContextMenuAction::CloseSaved => { let views = state.controller.try_borrow().ok().map(|c| c.split_layout().saved_tabs(group, |vid| c.is_view_dirty(vid))).unwrap_or_default(); crate::workbench_app::tabs_state::reopen::close_views_and_record(state, group, &views); Ok(()) }
+        TabContextMenuAction::CloseOthers => { let v: Vec<_> = state.controller.try_borrow().ok().map(|c| c.split_layout().tabs_other_than(group, target_view)).unwrap_or_default().into_iter().filter(|id| !state.shell.w6.tabs_ui.is_pinned(id.raw())).collect(); close_relative_tabs(state, group, target_view, &v); Ok(()) }
+        TabContextMenuAction::CloseToRight => { let v = relative_unpinned_tabs(state, group, target_view, true); close_relative_tabs(state, group, target_view, &v); Ok(()) }
+        TabContextMenuAction::CloseSaved => { let views: Vec<_> = state.controller.try_borrow().ok().map(|c| c.split_layout().saved_tabs(group, |vid| c.is_view_dirty(vid))).unwrap_or_default().into_iter().filter(|id| !state.shell.w6.tabs_ui.is_pinned(id.raw())).collect(); crate::workbench_app::tabs_state::reopen::close_views_and_record(state, group, &views); Ok(()) }
         TabContextMenuAction::CloseAll => { let views = state.controller.try_borrow().ok().map(|c| c.split_layout().all_tabs(group)).unwrap_or_default(); crate::workbench_app::tabs_state::reopen::close_views_and_record(state, group, &views); Ok(()) }
         TabContextMenuAction::CopyPath => {
             if !menu.target_path.is_empty() {
@@ -408,9 +408,10 @@ pub(crate) fn reduce_tab_context_action(
             let _ = c.activate_view(target_view);
             c.split_right()
         }),
-        TabContextMenuAction::CloseToLeft => { let views = state.controller.try_borrow().ok().map(|c| { let all = c.split_layout().all_tabs(group); let idx = all.iter().position(|&id| id == target_view).unwrap_or(0); all[..idx].to_vec() }).unwrap_or_default(); crate::workbench_app::tabs_state::reopen::close_views_and_record(state, group, &views); Ok(()) }
+        TabContextMenuAction::CloseToLeft => { let views = relative_unpinned_tabs(state, group, target_view, false); crate::workbench_app::tabs_state::reopen::close_views_and_record(state, group, &views); Ok(()) }
         TabContextMenuAction::TogglePin => {
-            state.shell.w6.tabs_ui.toggle_pin(target_view.raw());
+            let live = state.controller.try_borrow().map(|c| c.live_tab_view_ids()).unwrap_or_default();
+            let _ = state.shell.w6.tabs_ui.toggle_pin_in_order(target_view.raw(), &live);
             Ok(())
         }
         TabContextMenuAction::Rename => {
@@ -446,6 +447,15 @@ pub(crate) fn reduce_tab_context_action(
             Ok(())
         }
     }
+}
+
+/// Collects unpinned tabs strictly to the right (or left) of `target` in visual left-grouped order.
+fn relative_unpinned_tabs(state: &WorkbenchState, group: crate::workbench_app::controller::split_groups::EditorGroupId, target: kode_core::services::ViewId, right: bool) -> Vec<kode_core::services::ViewId> {
+    let raw_ids: Vec<u64> = state.controller.try_borrow().ok().map(|c| c.split_layout().all_tabs(group).into_iter().map(kode_core::services::ViewId::raw).collect()).unwrap_or_default();
+    let ordered = state.shell.w6.tabs_ui.visual_tab_order(&raw_ids);
+    let Some(idx) = ordered.iter().position(|&id| id == target.raw()) else { return Vec::new(); };
+    let slice = if right { &ordered[idx + 1..] } else { &ordered[..idx] };
+    slice.iter().copied().filter(|&id| !state.shell.w6.tabs_ui.is_pinned(id)).map(kode_core::services::ViewId::new).collect()
 }
 
 /// Closes `views` and focuses `target_view` only if the previously active tab actually closed.

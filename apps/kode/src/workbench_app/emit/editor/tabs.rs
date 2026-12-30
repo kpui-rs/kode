@@ -9,7 +9,7 @@ mod window;
 
 pub(crate) use self::window::{
     TAB_RAIL_DRAG_BEGIN_TAG, TAB_RAIL_DRAG_END, TAB_RAIL_DRAG_OVER_TAG, TAB_RAIL_SCROLL_LEFT,
-    TAB_RAIL_SCROLL_RIGHT, fit_tab_label_chars, hidden_tabs,
+    TAB_RAIL_SCROLL_RIGHT, TAB_RAIL_TOGGLE_PIN_TAG, fit_tab_label_chars, hidden_tabs,
     pack_tab_rail_action, split_overflow_badge_width_px, split_tab_actions_width_px,
     visible_tab_window,
 };
@@ -436,7 +436,10 @@ fn emit_right_slot(
                 context.styles.shell.editor.tab_close,
                 KodeIcon::Pin,
                 context.styles.text.accent,
-                context.routes.activate_tab.bind(tab.view_id.raw()),
+                context.routes.tab_rail_action.bind(pack_tab_rail_action(
+                    TAB_RAIL_TOGGLE_PIN_TAG,
+                    tab.view_id.raw(),
+                )),
                 (SemanticRole::Button, &pinned_lbl),
             );
         }
