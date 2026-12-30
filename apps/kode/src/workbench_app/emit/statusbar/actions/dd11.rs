@@ -13,9 +13,11 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use super::super::breadcrumbs::{BreadcrumbDropdownEntry, parse_breadcrumb_segments};
 use super::super::types::{BreadcrumbSegment, SegmentKind};
-use crate::icons::KodeIcon;
+use crate::workbench_app::emit::project::outline::symbol_kind_icon;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::model::OutlineRow;
+use crate::workbench_app::quick_open::QuickOpenMode;
+use crate::workbench_app::shell_state::{ActiveInput, PanelId};
 
 struct PendingBreadcrumbLoad {
     dir_gen: u64,
@@ -90,7 +92,7 @@ pub(crate) fn resolve_symbol_chain(
                 line: sym.line,
                 col: 1,
             },
-            icon: KodeIcon::Code,
+            icon: symbol_kind_icon(sym.kind),
         }];
     }
     Vec::new()
@@ -104,7 +106,7 @@ fn collect_enclosing_lsp_chain(
     let Some(best) = symbols
         .iter()
         .filter(|s| s.line <= cursor_line)
-        .max_by_key(|s| s.line)
+        .max_by_key(|s| (s.line, s.col))
     else {
         return;
     };
@@ -114,7 +116,7 @@ fn collect_enclosing_lsp_chain(
             line: best.line,
             col: best.col,
         },
-        icon: KodeIcon::Code,
+        icon: symbol_kind_icon(&best.kind),
     });
     if !best.children.is_empty() {
         collect_enclosing_lsp_chain(&best.children, cursor_line, out);
@@ -240,6 +242,10 @@ pub(super) fn open_breadcrumb_dropdown(state: &mut WorkbenchState, idx: usize) {
             );
             drop(c);
             start_dir_load(state, idx, target_dir);
+        }
+        SegmentKind::Special => {
+            drop(c);
+            focus_editor_from_breadcrumb(state);
         }
         SegmentKind::Symbol { line, .. } => {
             let active_abs = c.workspace_root_path().join(&active_rel);
@@ -382,11 +388,55 @@ pub(super) fn outline_collapse_all(state: &mut WorkbenchState) {
     collapsed.extend(all_ids);
 }
 
+/// Opens the Project dock if collapsed and reveals/selects the clicked breadcrumb folder.
+pub(super) fn reveal_breadcrumb_folder(state: &mut WorkbenchState, idx: usize) {
+    state.shell.statusbar_picker.close();
+    state.shell.breadcrumb_dropdown.close();
+    let folder_rel = {
+        let Ok(c) = state.controller.try_borrow() else {
+            return;
+        };
+        let active_rel = c.active_relative_path();
+        let segments = parse_breadcrumb_segments(&active_rel, &[]);
+        match segments.get(idx).map(|s| &s.kind) {
+            Some(SegmentKind::Dir(rel)) => kode_core::format_display_path(rel),
+            _ => return,
+        }
+    };
+    state.shell.w6.close_explorer_filter();
+    state.shell.activate_panel(PanelId::Project);
+    if let Ok(mut c) = state.controller.try_borrow_mut() {
+        let _ = c.locate_path(&folder_rel);
+    }
+    state.shell.w6.pending_explorer_reveal = true;
+    let _ = crate::workbench_app::input::reconcile_explorer_reveal(state);
+}
+
+/// Opens the Go to Symbol (`Ctrl+Shift+O`) picker populated with the active document's symbols.
+pub(super) fn open_symbols_from_breadcrumb(state: &mut WorkbenchState) {
+    state.shell.statusbar_picker.close();
+    state.shell.breadcrumb_dropdown.close();
+    crate::workbench_app::messages::search_quick_open::open_quick_open(
+        state,
+        QuickOpenMode::Symbols,
+    );
+}
+
+/// Dismisses statusbar/breadcrumb popups and returns keyboard focus to the active editor.
+pub(super) fn focus_editor_from_breadcrumb(state: &mut WorkbenchState) {
+    state.shell.statusbar_picker.close();
+    state.shell.breadcrumb_dropdown.close();
+    state.shell.active_input = ActiveInput::Editor;
+}
+
 /// Dispatches DD-11 breadcrumb and Outline statusbar messages.
 pub(super) fn reduce_dd11_statusbar(state: &mut WorkbenchState, msg: super::StatusbarMsg) {
     use super::StatusbarMsg;
     match msg {
         StatusbarMsg::BreadcrumbClick(idx) => open_breadcrumb_dropdown(state, idx),
+        StatusbarMsg::BreadcrumbRevealFolder(idx) => reveal_breadcrumb_folder(state, idx),
+        StatusbarMsg::BreadcrumbOpenSymbols => open_symbols_from_breadcrumb(state),
+        StatusbarMsg::BreadcrumbFocusEditor => focus_editor_from_breadcrumb(state),
         StatusbarMsg::BreadcrumbAccept(idx) => accept_breadcrumb_entry(state, idx),
         StatusbarMsg::BreadcrumbMove(delta) => move_breadcrumb_selection(state, delta),
         StatusbarMsg::BreadcrumbClose => state.shell.breadcrumb_dropdown.close(),

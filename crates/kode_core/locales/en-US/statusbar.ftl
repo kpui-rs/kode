@@ -56,3 +56,10 @@ syntax-backend-fallback-error = Built-in fallback (load failed)
 
 # WP-P5-HYGIENE
 statusbar-lang-plain-text = Plain Text
+
+# Wave 25 Breadcrumbs
+statusbar-a11y-breadcrumb-ellipsis = Show hidden breadcrumb folders
+statusbar-a11y-breadcrumb-folder = Reveal folder in Explorer: { $label }
+statusbar-a11y-breadcrumb-file = Switch sibling file: { $label }
+statusbar-a11y-breadcrumb-symbol = Go to symbol: { $label }
+statusbar-a11y-breadcrumb-special = Focus active view: { $label }

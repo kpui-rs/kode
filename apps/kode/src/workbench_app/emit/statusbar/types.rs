@@ -23,6 +23,8 @@ pub(crate) use crate::workbench_app::chrome::tokens::{
 pub(crate) enum SegmentKind {
     Dir(PathBuf),
     File(PathBuf),
+    /// Non-file workbench surface (`Welcome`, `Settings`, `Untitled-*`, or standalone diff label).
+    Special,
     #[cfg_attr(
         not(test),
         allow(

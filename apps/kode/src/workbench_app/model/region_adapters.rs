@@ -217,6 +217,7 @@ impl WorkbenchView {
         out.vim_pending = view.vim_pending.clone();
         out.vim_ex_line = view.vim_ex_line.clone();
         out.diagnostics = view.diagnostics;
+        out.outline = view.outline.clone();
         out
     }
 

@@ -357,6 +357,30 @@ impl KodeWorkbench {
             (slice, total)
         })
     }
+
+    /// Returns the innermost cached local Outline declaration enclosing 1-based `cursor_line`.
+    ///
+    /// Performs one linear pass over the cached symbol snapshot with zero allocation beyond the
+    /// single returned row, avoiding cloning the full document outline on cursor-only ticks.
+    pub(super) fn enclosing_outline_rows(&self, cursor_line: u64) -> Vec<OutlineRow> {
+        let Some(symbols) = self.editor.symbols() else {
+            return Vec::new();
+        };
+        let target = symbols
+            .declarations()
+            .iter()
+            .filter(|declaration| declaration.line().saturating_add(1) <= cursor_line)
+            .max_by_key(|declaration| declaration.line());
+        target
+            .map(|declaration| {
+                vec![OutlineRow {
+                    name: declaration.name().to_string(),
+                    kind: symbol_kind_label(declaration.kind()),
+                    line: declaration.line().saturating_add(1),
+                }]
+            })
+            .unwrap_or_default()
+    }
 }
 
 /// Maps local declaration categories to compact Outline labels.

@@ -58,9 +58,18 @@ impl KodeWorkbench {
         if path == "Welcome" {
             return Ok(());
         }
+        self.locate_path(&path)
+    }
+
+    /// Expands ancestors and selects one workspace-relative file or folder path in Explorer.
+    pub(crate) fn locate_path(&mut self, path: &str) -> Result<(), String> {
+        let cleaned = kode_core::format_display_path(std::path::Path::new(path));
+        if cleaned.is_empty() || cleaned == "Welcome" {
+            return Ok(());
+        }
         self.explorer
-            .locate(&path)
-            .map_err(|error| format!("active file could not be located: {error}"))
+            .locate(&cleaned)
+            .map_err(|error| format!("path could not be located: {error}"))
     }
 
     /// Polls completed explorer, search, Git status, LSP, and analysis work on the frame boundary.

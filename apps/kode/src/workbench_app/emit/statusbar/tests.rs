@@ -12,6 +12,8 @@ use kpui::prelude::WindowId;
 use kpui::types::ImeComposition;
 
 #[cfg(test)]
+mod breadcrumbs_w25;
+#[cfg(test)]
 mod compact_layout;
 #[cfg(test)]
 mod pickers_io;

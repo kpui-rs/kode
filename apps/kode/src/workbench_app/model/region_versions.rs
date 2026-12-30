@@ -95,6 +95,7 @@ pub(crate) struct StatusVersion {
     pub(crate) diag_gen: u64,
     pub(crate) diff_seq: u64,
     pub(crate) grammar_gen: u64,
+    pub(crate) outline_gen: u64,
 }
 
 /// Version stamp for `OverlayView` built strictly from monotonic generations and scalars.

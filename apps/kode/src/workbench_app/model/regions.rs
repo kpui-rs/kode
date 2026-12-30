@@ -176,6 +176,8 @@ pub(crate) struct StatusView {
     pub(crate) vim_pending: String,
     pub(crate) vim_ex_line: Option<String>,
     pub(crate) diagnostics: DiagnosticCounts,
+    /// Enclosing symbol chain (`0..=2` rows) derived from the cached local Outline index.
+    pub(crate) outline: Vec<OutlineRow>,
     pub(crate) service_error: Option<String>,
     pub(crate) version: StatusVersion,
 }

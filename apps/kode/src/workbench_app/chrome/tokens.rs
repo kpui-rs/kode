@@ -223,7 +223,7 @@ pub(crate) const STATUS_PILL_PAD_X_PX: f32 = 6.0;
 /// Logical statusbar pill height shared by statusbar and LSP badge styles.
 pub(crate) const STATUS_PILL_HEIGHT_PX: f32 = STATUS_PILL_H;
 pub(crate) const STATUS_PAD_X_PX: f32 = 8.0;
-pub(crate) const STATUS_BREADCRUMB_GAP_PX: f32 = 22.0;
+pub(crate) const STATUS_BREADCRUMB_GAP_PX: f32 = 12.0;
 pub(crate) const STATUS_MIN_BREADCRUMB_W_PX: f32 = 64.0;
 
 // --- Overlay, popup, modal, picker, and terminal component metrics ---
