@@ -186,6 +186,7 @@ fn emit_context_menu(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let origin = resolve_menu_anchor(context);
     let has_selection = context.view.terminal.has_selection;
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(context.routes.terminal_g1.bind(RAW_CLOSE_MENU));
     writer.container(root, context.styles.shell.controls.menu, |writer| {
         writer.on_click(command_action(context, Command::Noop));
@@ -259,6 +260,7 @@ fn emit_close_confirm_modal(
     let scrim = key("kode/overlay/terminal_close_confirm_scrim");
     let dialog = key("kode/overlay/terminal_close_confirm");
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(context.routes.terminal_g1.bind(RAW_CONFIRM_CLOSE_CANCEL));
     writer.container(dialog, context.styles.shell.controls.dialog, |writer| {
         writer.on_click(command_action(context, Command::Noop));
@@ -317,6 +319,7 @@ fn emit_paste_confirm_modal(
     let scrim = key("kode/overlay/terminal_paste_confirm_scrim");
     let dialog = key("kode/overlay/terminal_paste_confirm");
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(context.routes.terminal_g1.bind(RAW_CONFIRM_PASTE_CANCEL));
     writer.container(dialog, context.styles.shell.controls.dialog, |writer| {
         writer.on_click(command_action(context, Command::Noop));

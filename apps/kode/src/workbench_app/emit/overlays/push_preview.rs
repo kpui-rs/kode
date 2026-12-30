@@ -38,6 +38,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let summary = summarize_push_previews(previews);
     let width = PUSH_PREVIEW_WIDTH_PX.min((context.viewport.width.0 - 32.0).max(300.0));
     writer.begin_container(root, context.styles.shell.controls.popup_scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(
         context
             .routes

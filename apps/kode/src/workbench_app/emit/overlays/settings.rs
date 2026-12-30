@@ -67,6 +67,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     // Reuse the legacy scrim slot so no settings style ID becomes unread.
     let _ = context.styles.shell.controls.settings_body;
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    super::mark_scrim_a11y(writer);
     let _ = kpui::kit::Anchored::apply_box(
         writer,
         0.0,

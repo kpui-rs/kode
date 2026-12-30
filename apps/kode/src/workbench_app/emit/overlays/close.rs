@@ -19,6 +19,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     };
     let scrim = key("kode/close/scrim");
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(command_action(context, Command::Noop));
     let dialog = key("kode/close/dialog");
     writer.begin_container(dialog, context.styles.shell.controls.dialog);

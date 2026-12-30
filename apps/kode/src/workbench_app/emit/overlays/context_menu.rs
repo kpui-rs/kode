@@ -264,6 +264,7 @@ pub(crate) fn emit_anchored_popup(
     match slot {
         AnchorSlot::LeftCard(card_style) => {
             writer.begin_container(scrim_key, context.styles.shell.controls.popup_scrim);
+            super::mark_scrim_a11y(writer);
             writer.on_click(dismiss_action);
             writer.begin_container(menu_key, card_style);
             writer.on_click(command_action(context, Command::Noop));
@@ -273,6 +274,7 @@ pub(crate) fn emit_anchored_popup(
         }
         AnchorSlot::RightWrapper(wrapper_style) => {
             writer.begin_container(scrim_key, wrapper_style);
+            super::mark_scrim_a11y(writer);
             writer.on_click(dismiss_action);
             writer.begin_container(menu_key, context.styles.shell.controls.menu);
             writer.on_click(command_action(context, Command::Noop));
@@ -282,6 +284,7 @@ pub(crate) fn emit_anchored_popup(
         }
         AnchorSlot::AnchoredCard { style, offset } => {
             writer.begin_container(scrim_key, context.styles.shell.controls.popup_scrim);
+            super::mark_scrim_a11y(writer);
             writer.on_click(dismiss_action);
             writer.begin_container(menu_key, style);
             writer.on_click(command_action(context, Command::Noop));

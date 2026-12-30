@@ -367,6 +367,8 @@ pub(crate) fn emit_tab_context_menu(
         TAB_MENU_SCRIM_KEY,
         context.styles.shell.controls.popup_scrim,
     );
+    let dismiss_label = crate::workbench_app::i18n::tr("common-settings-sc-dismiss");
+    writer.a11y(SemanticRole::Region, &dismiss_label);
     let _ = Anchored::apply_box(
         writer,
         0.0,

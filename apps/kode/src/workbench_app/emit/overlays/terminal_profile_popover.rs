@@ -134,6 +134,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let card = key("kode/overlay/terminal_profile_popover/card");
 
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(context.routes.terminal_g1.bind(RAW_TOGGLE_PROFILE_MENU));
 
     writer.begin_container(card, context.styles.shell.controls.menu);

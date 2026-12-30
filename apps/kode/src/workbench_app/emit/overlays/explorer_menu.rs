@@ -204,6 +204,7 @@ fn emit_trash_confirm_modal(
     let scrim = key("kode/explorer_trash/scrim");
     let card = key("kode/explorer_trash/card");
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(command_action(context, Command::ExplorerTrashCancel));
     writer.begin_container(card, context.styles.shell.controls.dialog);
     writer.on_click(command_action(context, Command::Noop));
@@ -265,6 +266,7 @@ fn emit_permanent_delete_modal(
     let scrim = key("kode/explorer_permanent_delete/scrim");
     let card = key("kode/explorer_permanent_delete/card");
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(sb.bind(StatusbarMsg::PermanentDeleteCancel.encode()));
     writer.begin_container(card, context.styles.shell.controls.dialog);
     writer.on_click(sb.bind(StatusbarMsg::Noop.encode()));

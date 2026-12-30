@@ -199,6 +199,7 @@ pub(super) fn emit_active_popup(
 
     let scrim = key("kode/settings/dropdown_scrim");
     writer.begin_container(scrim, dd.popup_scrim);
+    super::super::mark_scrim_a11y(writer);
     let _ = Anchored::apply_box(
         writer,
         0.0,

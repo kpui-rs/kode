@@ -42,6 +42,16 @@ use kpui::prelude::SlotWriter;
 use super::common::RenderContext;
 use super::editor::ime_preedit::display_row_offset;
 
+#[cfg(test)]
+mod scrim_a11y_tests;
+
+/// Assigns a non-button container role to an overlay scrim so click-outside dismissal never
+/// synthesizes a UIA Button whose accessible name concatenates descendant overlay text.
+pub(crate) fn mark_scrim_a11y(writer: &mut SlotWriter) {
+    let label = crate::workbench_app::i18n::tr("common-settings-sc-dismiss");
+    writer.a11y(kpui::prelude::SemanticRole::Region, &label);
+}
+
 /// Emits overlays after the base shell so their interactive nodes paint last.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let _emit_guard = crate::workbench_app::telemetry::EmitPhaseGuard::enter();

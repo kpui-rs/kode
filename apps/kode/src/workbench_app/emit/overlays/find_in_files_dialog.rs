@@ -166,6 +166,7 @@ pub(crate) fn emit_overlay_scrim(writer: &mut SlotWriter, context: &RenderContex
     let scrim = make_key("kode/overlay/find_in_files/scrim");
     let frame = make_key("kode/overlay/find_in_files/frame");
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    super::mark_scrim_a11y(writer);
     let _ = kpui::kit::Anchored::apply_box(
         writer,
         0.0,

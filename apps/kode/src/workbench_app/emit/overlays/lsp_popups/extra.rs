@@ -134,6 +134,7 @@ pub(crate) fn emit_peek_popup(
     }
     let scrim = key("kode/lsp/peek/scrim");
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    super::super::mark_scrim_a11y(writer);
     writer.on_click(dismiss);
     let node = key("kode/lsp/peek");
     writer.begin_container(node, styles.card);
@@ -215,6 +216,7 @@ pub(crate) fn emit_rename_preview_dialog(
     }
     let scrim = key("kode/lsp/rename/scrim");
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    super::super::mark_scrim_a11y(writer);
     writer.on_click(cancel);
     let dialog = key("kode/lsp/rename/dialog");
     writer.begin_container(dialog, context.styles.shell.controls.dialog);
@@ -359,6 +361,7 @@ pub(crate) fn emit_code_actions_popup(
     }
     let scrim = key("kode/lsp/actions/scrim");
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    super::super::mark_scrim_a11y(writer);
     writer.on_click(dismiss);
     let card = key("kode/lsp/actions/card");
     writer.begin_container(card, styles.completion_list);
@@ -424,6 +427,7 @@ pub(crate) fn emit_workspace_symbols_popup(
     }
     let scrim = key("kode/lsp/ws_symbols/scrim");
     writer.begin_container(scrim, context.styles.shell.controls.scrim);
+    super::super::mark_scrim_a11y(writer);
     writer.on_click(dismiss);
     let dialog = key("kode/lsp/ws_symbols/dialog");
     writer.begin_container(dialog, context.styles.shell.controls.dialog);

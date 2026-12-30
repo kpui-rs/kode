@@ -301,6 +301,7 @@ pub(crate) fn emit_stripe_context_menu(
     let scrim = key("kode/stripe_menu/scrim");
     let menu = key("kode/stripe_menu/card");
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
+    super::mark_scrim_a11y(writer);
     writer.on_click(bindings.dismiss);
     writer.begin_container(menu, styles.card);
     writer.on_click(command_action(context, Command::Noop));
