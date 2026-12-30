@@ -6,6 +6,10 @@
 
 #[path = "ext_formatter.rs"]
 mod ext_formatter;
+#[path = "format_save_cursor.rs"]
+mod cursor;
+#[path = "json_format.rs"]
+pub(crate) mod json_format;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -15,6 +19,11 @@ use std::time::Duration;
 
 use super::WorkbenchState;
 use super::super::reduce::with_controller;
+use self::cursor::{
+    format_display_basename, has_explicit_formatter_override, map_cursor_after_format,
+    push_format_toast,
+};
+use crate::workbench_app::services::notifications::ToastSeverity;
 #[cfg(test)]
 pub(crate) use self::ext_formatter::resolve_external_formatter;
 pub(crate) use self::ext_formatter::{execute_formatter_process, run_external_formatter_bounded};
@@ -164,7 +173,13 @@ where
             } else if let Some((start, end, replacement)) =
                 compute_minimal_diff(&source, &formatted_text)
             {
-                match apply_minimal_diff_to_active(state, start, end, replacement) {
+                match apply_minimal_diff_to_active(
+                    state,
+                    start,
+                    end,
+                    replacement,
+                    Some(&formatted_text),
+                ) {
                     Ok(()) => {
                         formatted = true;
                         applied_diff = true;
@@ -206,6 +221,7 @@ fn apply_minimal_diff_to_active(
     start: usize,
     end: usize,
     replacement: &str,
+    formatted_full: Option<&str>,
 ) -> Result<(), String> {
     let mut controller = state
         .controller
@@ -221,21 +237,16 @@ fn apply_minimal_diff_to_active(
     )
     .map_err(|err| format!("invalid format range: {err:?}"))?;
     controller.apply_provisional_format_edits(rev, &[kode_lsp::TextEdit::new(range, replacement)])?;
-    let next_cursor = map_cursor_after_diff(prev_cursor, start, end, replacement);
+    let next_cursor = map_cursor_after_format(
+        &source,
+        formatted_full,
+        prev_cursor,
+        start,
+        end,
+        replacement,
+    );
     controller.set_active_cursor_offset_for_wrap(next_cursor as u64, None, None, 4);
     Ok(())
-}
-
-/// Maps a caret byte offset across one minimal replacement diff without jumping to the edit end.
-fn map_cursor_after_diff(cursor: usize, start: usize, end: usize, replacement: &str) -> usize {
-    if cursor <= start {
-        cursor
-    } else if cursor >= end {
-        let delta = replacement.len() as isize - (end - start) as isize;
-        (cursor as isize + delta).max(0) as usize
-    } else {
-        start.saturating_add(replacement.len())
-    }
 }
 
 fn byte_to_utf8_pos(source: &str, byte: usize) -> kode_lsp::Utf8Position {
@@ -281,7 +292,8 @@ pub(super) fn save_active_with_optional_format(state: &mut WorkbenchState) -> Re
     with_controller(state, |c| c.execute_command("kode.save"))
 }
 
-/// Launches the matching external CLI formatter off the UI thread with stale-revision fencing.
+/// Launches the matching external CLI formatter off the UI thread with stale-revision fencing,
+/// falling back to the built-in pretty-formatter for strict `.json` when no external tool exists.
 pub(crate) fn try_start_external_format_async(state: &mut WorkbenchState) -> bool {
     let info = state.controller.try_borrow().ok().and_then(|c| {
         let (source, rev) = c.active_document_snapshot()?;
@@ -294,14 +306,30 @@ pub(crate) fn try_start_external_format_async(state: &mut WorkbenchState) -> boo
     let Some((doc_id, source, base_rev, path, root, tools)) = info else {
         return false;
     };
-    let Some((prog, args)) =
+    let resolved =
         crate::workbench_app::services::format_service::resolve_formatter_command_with_plugins(
             &state.shell.settings.jsonc_source,
             &path,
             Some(&tools),
-        )
-    else {
-        state.shell.notice = Some("No formatter configured for this language".to_owned());
+        );
+    let is_json = json_format::is_strict_json_path(&path);
+    let use_builtin_json = is_json
+        && match &resolved {
+            None => true,
+            Some((prog, _)) => {
+                !has_explicit_formatter_override(&state.shell.settings.jsonc_source, "json", &tools)
+                    && kode_lsp::resolve_lsp_executable(prog).is_none()
+            }
+        };
+    if use_builtin_json {
+        return try_format_json_builtin(state, &path, &source);
+    }
+    let Some((prog, args)) = resolved else {
+        push_format_toast(
+            state,
+            ToastSeverity::Info,
+            "No formatter configured for this language".to_owned(),
+        );
         return true;
     };
     let request = crate::workbench_app::services::format_service::ExternalFormatRequest {
@@ -319,7 +347,39 @@ pub(crate) fn try_start_external_format_async(state: &mut WorkbenchState) -> boo
         .map_err(|_| "workbench controller is already borrowed".to_owned())
         .and_then(|mut c| c.start_external_format_async(request));
     if let Err(err) = start_res {
-        state.shell.notice = Some(err);
+        push_format_toast(state, ToastSeverity::Error, err);
+    }
+    true
+}
+
+/// Pretty-formats a strict `.json` document in-process as one atomic undoable edit with toast feedback.
+fn try_format_json_builtin(state: &mut WorkbenchState, path: &str, source: &str) -> bool {
+    let name = format_display_basename(path);
+    let tab_size = state.shell.settings.tab_size.max(1) as usize;
+    match json_format::pretty_format_json(source, tab_size) {
+        Ok(formatted) => match compute_minimal_diff(source, &formatted) {
+            None => {
+                push_format_toast(
+                    state,
+                    ToastSeverity::Info,
+                    format!("Already formatted {name}"),
+                );
+            }
+            Some((start, end, replacement)) => {
+                match apply_minimal_diff_to_active(state, start, end, replacement, Some(&formatted))
+                {
+                    Ok(()) => push_format_toast(
+                        state,
+                        ToastSeverity::Success,
+                        format!("Formatted {name}"),
+                    ),
+                    Err(err) => push_format_toast(state, ToastSeverity::Error, err),
+                }
+            }
+        },
+        Err(err) => {
+            push_format_toast(state, ToastSeverity::Error, err);
+        }
     }
     true
 }
@@ -336,21 +396,37 @@ pub(crate) fn poll_external_format(state: &mut WorkbenchState) -> bool {
     };
     let live = state.controller.try_borrow().ok().and_then(|c| {
         let (_, rev) = c.active_document_snapshot()?;
-        Some((c.active_document_id_raw(), rev))
+        let path = c.active_display_path()?;
+        Some((c.active_document_id_raw(), rev, path))
     });
-    if live != Some((result.doc_id, result.base_rev)) {
+    let Some((live_doc, live_rev, path)) = live else {
+        return false;
+    };
+    if (live_doc, live_rev) != (result.doc_id, result.base_rev) {
         return false;
     }
+    let name = format_display_basename(&path);
     match result.outcome {
-        Ok(formatted) => {
-            if let Some((start, end, replacement)) = compute_minimal_diff(&result.source, &formatted)
-                && let Err(err) = apply_minimal_diff_to_active(state, start, end, replacement)
-            {
-                state.shell.notice = Some(err);
+        Ok(formatted) => match compute_minimal_diff(&result.source, &formatted) {
+            Some((start, end, replacement)) => {
+                match apply_minimal_diff_to_active(state, start, end, replacement, Some(&formatted))
+                {
+                    Ok(()) => push_format_toast(
+                        state,
+                        ToastSeverity::Success,
+                        format!("Formatted {name}"),
+                    ),
+                    Err(err) => push_format_toast(state, ToastSeverity::Error, err),
+                }
             }
-        }
+            None => push_format_toast(
+                state,
+                ToastSeverity::Info,
+                format!("Already formatted {name}"),
+            ),
+        },
         Err(err) => {
-            state.shell.notice = Some(err);
+            push_format_toast(state, ToastSeverity::Error, err);
         }
     }
     true
