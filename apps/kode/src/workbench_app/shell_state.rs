@@ -5,8 +5,8 @@
 mod drawer;
 mod menu_bar;
 pub(super) mod overlays;
-mod panel;
-mod path;
+mod panel; mod path;
+pub(crate) mod plugins_config;
 mod settings;
 pub(crate) mod statusbar_prefs;
 pub(super) mod viewport;

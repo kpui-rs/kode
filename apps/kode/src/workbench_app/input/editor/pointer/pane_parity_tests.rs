@@ -459,7 +459,7 @@ fn split_secondary_context_menu_emits_items_and_select_all_targets_clicked_pane(
     }
 
     let _ = rt.dispatch_message(WorkbenchMsg::EditorContextAction(
-        EditorContextAction::SelectAll as u64,
+        EditorContextAction::SelectAll.encode(),
     ));
     let state = rt.state().unwrap_or_else(|e| panic!("state: {e}"));
     let selected = state

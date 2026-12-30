@@ -16,6 +16,7 @@ mod pages_editor;
 pub(crate) mod pages_formatting;
 mod pages_idea;
 pub(crate) mod pages_lsp;
+pub(crate) mod pages_plugins;
 mod pages_services_idea;
 pub(crate) mod provenance;
 #[cfg(test)]
@@ -30,6 +31,8 @@ mod tests_idea;
 mod tests_k3;
 #[cfg(test)]
 mod tests_phase9_w3;
+#[cfg(test)]
+mod tests_plugins;
 #[cfg(test)]
 mod tests_w17_zh;
 #[cfg(test)]

@@ -154,12 +154,14 @@ pub fn validate_manifest_sandbox(
     Ok(())
 }
 
-/// Validates and registers a declarative extension manifest into a sandboxed handle.
+/// Validates and registers a declarative extension manifest via `kode_core::plugins`.
 pub fn register_declarative_manifest(
     manifest: &PluginManifest,
     granted_capabilities: &[&str],
 ) -> Result<RegisteredExtension, ManifestSandboxError> {
     validate_manifest_sandbox(manifest, granted_capabilities)?;
+    let _ = kode_core::plugins::PluginId::parse(&manifest.id)
+        .map_err(|err| ManifestSandboxError::InvalidIdentifier(err.to_string()))?;
     let allowed_capabilities = manifest
         .capabilities
         .iter()

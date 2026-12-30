@@ -14,18 +14,33 @@ use crate::workbench_app::chrome::tokens;
 
 /// Compact actions exposed by the editor right-click context menu (`MS-08`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u64)]
 pub(crate) enum EditorContextAction {
-    Dismiss = 0,
-    Cut = 1,
-    Copy = 2,
-    Paste = 3,
-    SelectAll = 4,
-    GoToDefinition = 5,
-    GoToTypeDefinition = 6,
+    Dismiss,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+    GoToDefinition,
+    GoToTypeDefinition,
+    PluginItem(usize),
 }
 
 impl EditorContextAction {
+    /// Encodes an editor context action into a `Route<u64>` payload.
+    #[must_use]
+    pub(crate) const fn encode(self) -> u64 {
+        match self {
+            Self::Dismiss => 0,
+            Self::Cut => 1,
+            Self::Copy => 2,
+            Self::Paste => 3,
+            Self::SelectAll => 4,
+            Self::GoToDefinition => 5,
+            Self::GoToTypeDefinition => 6,
+            Self::PluginItem(idx) => 100 + idx as u64,
+        }
+    }
+
     /// Decodes a `Route<u64>` payload into an editor context action.
     #[must_use]
     pub(crate) const fn decode(raw: u64) -> Self {
@@ -36,6 +51,7 @@ impl EditorContextAction {
             4 => Self::SelectAll,
             5 => Self::GoToDefinition,
             6 => Self::GoToTypeDefinition,
+            n if n >= 100 => Self::PluginItem((n - 100) as usize),
             _ => Self::Dismiss,
         }
     }
@@ -96,7 +112,7 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
     let scrim = super::super::super::common::key("kode/editor_menu/scrim");
     let menu = super::super::super::common::key("kode/editor_menu/menu");
     let route = context.routes.editor_context_action;
-    let dismiss = route.bind(EditorContextAction::Dismiss as u64);
+    let dismiss = route.bind(EditorContextAction::Dismiss.encode());
     let cut_lbl = crate::workbench_app::i18n::tr("editor-menu-cut");
     let copy_lbl = crate::workbench_app::i18n::tr("editor-menu-copy");
     let paste_lbl = crate::workbench_app::i18n::tr("editor-menu-paste");
@@ -108,25 +124,25 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
             KodeIcon::Cut,
             &cut_lbl,
             "Ctrl+X",
-            route.bind(EditorContextAction::Cut as u64),
+            route.bind(EditorContextAction::Cut.encode()),
         ),
         ContextMenuItem::new(
             KodeIcon::Copy,
             &copy_lbl,
             "Ctrl+C",
-            route.bind(EditorContextAction::Copy as u64),
+            route.bind(EditorContextAction::Copy.encode()),
         ),
         ContextMenuItem::new(
             KodeIcon::Paste,
             &paste_lbl,
             "Ctrl+V",
-            route.bind(EditorContextAction::Paste as u64),
+            route.bind(EditorContextAction::Paste.encode()),
         ),
         ContextMenuItem::new(
             KodeIcon::SelectAll,
             &select_all_lbl,
             "Ctrl+A",
-            route.bind(EditorContextAction::SelectAll as u64),
+            route.bind(EditorContextAction::SelectAll.encode()),
         ),
     ];
     let goto_ready = lsp_ready_for_navigation(context);
@@ -145,7 +161,45 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
             EditorContextAction::GoToTypeDefinition,
             goto_ready,
         );
+        emit_plugin_editor_items(writer, context, menu);
     });
+}
+
+/// Appends active plugin-contributed editor context menu items after a separator.
+fn emit_plugin_editor_items(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    menu: NodeKey,
+) {
+    let Some(snap) = context.plugin_snapshot else {
+        return;
+    };
+    let items: Vec<_> = snap
+        .contributions
+        .context_menu_items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.menu == kode_core::plugins::ContextMenuTarget::Editor)
+        .collect();
+    if items.is_empty() {
+        return;
+    }
+    writer.begin_container(menu.child(199), context.styles.shell.controls.menu_separator);
+    writer.end();
+    for (idx, item) in items {
+        let row = menu.child(200 + idx as u64);
+        writer.begin_container(row, context.styles.shell.controls.menu_item);
+        writer.on_click(
+            context
+                .routes
+                .editor_context_action
+                .bind(EditorContextAction::PluginItem(idx).encode()),
+        );
+        writer.a11y(SemanticRole::MenuItem, &item.title);
+        writer.icon_source(row.child(1), KodeIcon::Plugins.source(), context.styles.text.muted);
+        writer.text_styled(row.child(2), context.styles.text.body, &item.title);
+        writer.end();
+    }
 }
 
 /// Emits the `Go to Definition` row enabled only when the active language server is ready.
@@ -184,7 +238,7 @@ fn emit_lsp_nav_row(
         emit_disabled_menu_item(writer, context, row, icon, label, shortcut);
         return;
     }
-    let action = context.routes.editor_context_action.bind(variant as u64);
+    let action = context.routes.editor_context_action.bind(variant.encode());
     writer.begin_container(row, context.styles.shell.controls.menu_item);
     writer.on_click(action);
     writer.a11y(SemanticRole::MenuItem, &format!("{label} {shortcut}"));

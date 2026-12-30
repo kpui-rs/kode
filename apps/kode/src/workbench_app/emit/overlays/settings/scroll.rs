@@ -286,7 +286,11 @@ pub(super) fn page_height_for_ui(page: SettingsPageId, ui_font_size: u8) -> f32 
             section(&[row_h, info_h]),
             section(&[info_h, row_h, row_h, row_h, row_h, row_h, row_h]),
         ],
-        SettingsPageId::Plugins => &[section(&[info_h, info_h, info_h, info_h, text_h])],
+        SettingsPageId::Plugins => &[
+            section(&[info_h, text_h]),
+            section(&[row_h, row_h, row_h, row_h, row_h, row_h, row_h, row_h]),
+            section(&[text_h, info_h, info_h, text_h]),
+        ],
         SettingsPageId::VersionControlGit => &[section(&[row_h, row_h, row_h])],
         SettingsPageId::LanguagesLsp => &[
             section(&[row_h, info_h, text_h]),

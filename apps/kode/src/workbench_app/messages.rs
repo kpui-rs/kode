@@ -19,6 +19,7 @@ mod reduce;
 mod reduce_p1;
 pub(crate) mod reduce_tools;
 pub(crate) mod search_quick_open;
+pub(crate) mod settings_draft_plugins;
 pub(crate) mod settings_h3;
 mod settings_h3_editor;
 pub(crate) mod terminal_g1;

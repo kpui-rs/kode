@@ -75,22 +75,7 @@ impl QuickOpenState {
         }
 
         // 3. Commands from the unified command catalog (preserving shortcut hint in badge).
-        let cmd_items = build_command_items(
-            inner,
-            ALL_MODE_PER_DOMAIN_LIMIT,
-            self.keymap_preset,
-            &self.keymap_overrides,
-        );
-        for mut item in cmd_items {
-            let boost = match_priority_score(&item.title, &needle_lower, 12);
-            item.badge = if item.badge.is_empty() {
-                "CMD".to_owned()
-            } else {
-                format!("CMD · {}", item.badge)
-            };
-            ranked.push((boost, seq, item));
-            seq += 1;
-        }
+        push_command_results(self, inner, &needle_lower, &mut ranked, &mut seq);
 
         if needle_lower.is_empty() {
             // Keep natural grouped order when query is empty (recent files -> symbols -> commands).
@@ -100,6 +85,39 @@ impl QuickOpenState {
         }
         ranked.truncate(MAX_QUERY_RESULTS);
         self.items = ranked.into_iter().map(|(_, _, item)| item).collect();
+    }
+}
+
+fn push_command_results(
+    state: &QuickOpenState,
+    inner: &str,
+    needle_lower: &str,
+    ranked: &mut Vec<(i32, usize, QuickOpenItem)>,
+    seq: &mut usize,
+) {
+    let cmd_items = build_command_items(
+        inner,
+        ALL_MODE_PER_DOMAIN_LIMIT,
+        state.keymap_preset,
+        &state.keymap_overrides,
+    );
+    for mut item in cmd_items {
+        let boost = match_priority_score(&item.title, needle_lower, 12);
+        item.badge = if item.badge.is_empty() {
+            "CMD".to_owned()
+        } else {
+            format!("CMD · {}", item.badge)
+        };
+        ranked.push((boost, *seq, item));
+        *seq += 1;
+    }
+    for (score, item) in super::plugin_commands::build_plugin_command_items(
+        &state.plugin_commands,
+        inner,
+        ALL_MODE_PER_DOMAIN_LIMIT,
+    ) {
+        ranked.push((score + 12, *seq, item));
+        *seq += 1;
     }
 }
 

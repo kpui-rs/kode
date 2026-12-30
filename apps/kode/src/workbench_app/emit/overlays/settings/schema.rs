@@ -193,6 +193,13 @@ impl SettingsPageId {
                 "settings-formatting-hook-note",
             ],
             Self::Plugins => &[
+                "settings-plugins-manager-title",
+                "settings-plugins-filter-all",
+                "settings-plugins-filter-installed",
+                "settings-plugins-filter-builtin",
+                "settings-plugins-filter-user",
+                "settings-plugins-reload",
+                "settings-plugins-open-folder",
                 "settings-plugins-builtin-card",
                 "settings-plugins-cap-syntax",
                 "settings-plugins-cap-git",
@@ -253,7 +260,7 @@ impl SettingsPageId {
             ],
             Self::EditorFontTabs => &["editor.fontSize", "editor.tabSize", "editor.fontFamily"],
             Self::EditorFormatting => &["editor.formatOnSave"],
-            Self::Plugins => &[],
+            Self::Plugins => &["plugins.disabled", "plugins.enabled", "plugins.autoActivate"],
             Self::VersionControlGit => &[
                 "git.autoRefresh",
                 "search.respectIgnoreFiles",

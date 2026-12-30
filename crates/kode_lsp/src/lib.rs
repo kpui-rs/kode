@@ -5,6 +5,7 @@
 
 mod builtin_servers;
 mod catalog;
+mod catalog_dynamic;
 mod client;
 mod codec;
 mod completion_rank;
@@ -43,6 +44,7 @@ pub use catalog::{
     formatters_for_language, probe_catalog, probe_catalog_live, probe_formatters,
     probe_formatters_live, probe_primary_catalog,
 };
+pub use catalog_dynamic::{DynamicFormatterSpec, DynamicLspServerSpec, DynamicToolCatalog};
 pub use installer::{
     DEFAULT_INSTALL_TIMEOUT, InstallEvent, InstallHandle, InstallRequest, MAX_INSTALL_LOG_LINES,
     resolve_python_installer, start_install,

@@ -364,7 +364,7 @@ fn preview_theme(state: &mut WorkbenchState, index: u8) {
 }
 
 /// Converts edit errors into persistent inline feedback rather than transaction rollback.
-pub(super) fn edit(settings: &mut SettingsState, key: &str, literal: &str) {
+pub(crate) fn edit(settings: &mut SettingsState, key: &str, literal: &str) {
     if let Some(session) = settings.draft_session.as_mut()
         && let Err(error) = session.edit(key, literal)
     {

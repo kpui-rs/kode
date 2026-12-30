@@ -67,6 +67,27 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
             for placement in &layout.right_pills {
                 right_pills::emit_right_pill(writer, context, root, placement.item, &snapshot);
             }
+            if let Some(plugin_snap) = context.plugin_snapshot {
+                for (idx, item) in plugin_snap.contributions.status_bar_items.iter().enumerate() {
+                    let a11y_label = if item.tooltip.is_empty() {
+                        item.text.clone()
+                    } else {
+                        format!("{} — {}", item.text, item.tooltip)
+                    };
+                    right_pills::emit_clickable_pill(
+                        writer,
+                        root.child(400 + idx as u64),
+                        styles.encoding_pill,
+                        styles.text_tnum_accent,
+                        &item.text,
+                        &a11y_label,
+                        context
+                            .routes
+                            .statusbar
+                            .bind(StatusbarMsg::PluginItem(idx).encode()),
+                    );
+                }
+            }
         });
     }
     writer.end();

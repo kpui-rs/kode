@@ -184,3 +184,22 @@ settings-formatting-hook-note = Format Document command is available via the com
 # Wave 25 Settings Parity
 settings-no-match-rows = No settings match "{ $query }"
 settings-search-empty-hint = Try another keyword or press Escape to clear the filter.
+
+# Wave 26 Plugin Manager
+settings-plugins-manager-title = Installed Plugins
+settings-plugins-filter-all = All
+settings-plugins-filter-installed = Installed
+settings-plugins-filter-builtin = Built-in
+settings-plugins-filter-user = User
+settings-plugins-reload = Reload Plugins
+settings-plugins-open-folder = Open Plugins Folder
+settings-plugins-summary = Showing { $count } plugins ({ $items } enabled)
+settings-plugins-empty = No plugins match the current filter.
+settings-plugins-toggle-a11y = Toggle { $name }
+settings-plugins-status-user = User
+settings-plugins-status-workspace = Workspace
+settings-plugins-status-error = Error
+settings-plugins-author = Author
+settings-plugins-capabilities = Capabilities
+settings-plugins-caps-none = Declarative (no extra permissions)
+settings-plugins-contributions = Contributions

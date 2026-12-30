@@ -326,7 +326,7 @@ impl KodeWorkbench {
 
     /// Maintains active and parked pooled servers and publishes completed launches.
     pub(super) fn poll_lsp_auto_start(&mut self) -> bool {
-        let mut changed = self.lsp_auto.manager.poll() | self.lsp_auto.formatter.poll();
+        let mut changed = self.lsp_auto.manager.poll() | self.lsp_auto.formatter.poll() | self.poll_plugins();
         changed |= self.lsp_auto.pool.poll_parked_diagnostics() > 0;
         let removed = self.lsp_auto.pool.maintain_parked(Instant::now());
         changed |= !removed.is_empty();

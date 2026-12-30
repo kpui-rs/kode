@@ -174,6 +174,13 @@ pub(super) fn handle_editor_context_action(
             let _ =
                 crate::workbench_app::input::diff_lsp_events::handle_go_to_type_definition(state);
         }
+        EditorContextAction::PluginItem(idx) => {
+            if let Ok(c) = state.controller.try_borrow()
+                && let Some(item) = c.plugin_snapshot().contributions.context_menu_items.get(idx)
+            {
+                state.shell.notice = Some(format!("[{}] {}", item.plugin_id, item.title));
+            }
+        }
     }
     // Menu clicks originate from pointer actions, not Ctrl chords, so never swallow the next key.
     state.shell.suppress_ctrl_char = None;

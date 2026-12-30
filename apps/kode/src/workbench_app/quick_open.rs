@@ -10,6 +10,7 @@ pub(crate) mod fuzzy_text;
 pub(crate) mod index_worker;
 pub(crate) mod mode;
 pub(crate) mod mru;
+pub(crate) mod plugin_commands;
 mod symbol_parsers;
 pub(crate) mod symbols;
 
@@ -52,6 +53,11 @@ pub(crate) enum QuickOpenItemKind {
         id: &'static str,
         action: QuickOpenAction,
     },
+    PluginCommand {
+        plugin_id: String,
+        command_id: String,
+        title: String,
+    },
     Symbol {
         kind: SymbolKind,
         line: u64,
@@ -91,6 +97,11 @@ pub(crate) enum QuickOpenAccept {
         id: &'static str,
         action: QuickOpenAction,
     },
+    RunPluginCommand {
+        plugin_id: String,
+        command_id: String,
+        title: String,
+    },
     GoToSymbol {
         name: String,
         line: u64,
@@ -124,6 +135,7 @@ pub(crate) struct QuickOpenState {
     pub(crate) mru: mru::QuickOpenMru,
     pub(crate) keymap_preset: crate::workbench_app::picker::KeymapPreset,
     pub(crate) keymap_overrides: Vec<(String, String)>,
+    pub(crate) plugin_commands: Vec<plugin_commands::PluginCommandEntry>,
 }
 
 impl Default for QuickOpenState {
@@ -156,6 +168,7 @@ impl QuickOpenState {
             mru: mru::QuickOpenMru::default(),
             keymap_preset: crate::workbench_app::picker::KeymapPreset::default(),
             keymap_overrides: Vec::new(),
+            plugin_commands: Vec::new(),
         }
     }
 
@@ -411,6 +424,7 @@ impl QuickOpenState {
                 }
             }
             QuickOpenItemKind::Command { id, action } => QuickOpenAccept::RunCommand { id, action },
+            QuickOpenItemKind::PluginCommand { plugin_id, command_id, title } => QuickOpenAccept::RunPluginCommand { plugin_id, command_id, title },
             QuickOpenItemKind::Symbol {
                 line,
                 col,
@@ -441,12 +455,8 @@ impl QuickOpenState {
                 self.go_to_line = parse_go_to_line(&inner, self.active_line_count, |_| max_col);
             }
             QuickOpenMode::Commands => {
-                self.items = commands_catalog::build_command_items(
-                    &inner,
-                    MAX_QUERY_RESULTS,
-                    self.keymap_preset,
-                    &self.keymap_overrides,
-                );
+                self.items = commands_catalog::build_command_items(&inner, MAX_QUERY_RESULTS, self.keymap_preset, &self.keymap_overrides);
+                plugin_commands::merge_into_commands(&mut self.items, &self.plugin_commands, &inner, MAX_QUERY_RESULTS);
                 self.mru.sort_command_items(&mut self.items);
             }
             QuickOpenMode::Symbols => {
@@ -483,14 +493,8 @@ impl QuickOpenState {
     /// Adjusts `scroll_offset` so `selected` always remains inside the visible row window.
     fn ensure_selected_visible(&mut self) {
         let cap = self.max_visible.max(1);
-        if self.items.is_empty() {
-            self.scroll_offset = 0;
-            return;
-        }
-        if self.selected < self.scroll_offset {
-            self.scroll_offset = self.selected;
-        } else if self.selected >= self.scroll_offset.saturating_add(cap) {
-            self.scroll_offset = self.selected + 1 - cap;
-        }
+        if self.items.is_empty() { self.scroll_offset = 0; return; }
+        if self.selected < self.scroll_offset { self.scroll_offset = self.selected; }
+        else if self.selected >= self.scroll_offset.saturating_add(cap) { self.scroll_offset = self.selected + 1 - cap; }
     }
 }
