@@ -142,8 +142,8 @@ fn r4_p1_07_12_split_drawer_preserves_twelve_editor_rows() {
     assert!(heights.side_panel_visible_rows(None, 536.0, DrawerMode::Split, false, 0.0, 26.0) >= 7);
     assert!(heights.side_panel_visible_rows(None, 632.0, DrawerMode::Split, false, 0.0, 26.0) >= 11);
     assert!(heights.editor_visible_lines(512.0, DrawerMode::Hidden, false) >= 15);
-    // 820px hidden drawer fills 44 whole 16px rows without emitting a partial tail line.
-    assert_eq!(heights.editor_visible_lines(820.0, DrawerMode::Hidden, false), 44);
+    // 820px hidden drawer (720px editor surface) fills 45 16px rows edge-to-edge.
+    assert_eq!(heights.editor_visible_lines(820.0, DrawerMode::Hidden, false), 45);
 }
 
 /// P1-08: `+N` overflow badge opens a clickable popup to activate hidden untitled tabs and clamps active width.

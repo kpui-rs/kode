@@ -132,14 +132,12 @@ fn estimated_editor_width_px(context: &RenderContext<'_>) -> f32 {
 }
 
 fn estimated_editor_height_px(context: &RenderContext<'_>) -> f32 {
-    let row_h = context.editor_font_tier.row_height_px.max(12.0);
-    let rows = context.view.pane_heights.editor_visible_lines_with_row_height(
+    (context.view.pane_heights.editor_surface_height_px(
         context.viewport.height.0,
         context.drawer,
         context.diff_toolbar,
-        row_h,
-    ) as f32;
-    (rows * row_h + 36.0).max(160.0)
+    ) + crate::theme::metrics::TAB_HEIGHT)
+        .max(160.0)
 }
 
 fn apply_fixed_extent(writer: &mut SlotWriter, axis: SplitAxisKind, size_px: f32) {
@@ -388,9 +386,8 @@ fn emit_pane_surface(
         context.shell.settings.font_size.max(8),
     ))
     .cell_width_px();
-    let row_budget = ((pane_height_px - 38.0).max(row_h) / row_h)
-        .floor()
-        .max(1.0) as usize;
+    let pane_surface_h = (pane_height_px - crate::theme::metrics::TAB_HEIGHT).max(row_h);
+    let row_budget = (pane_surface_h / row_h).ceil().max(1.0) as usize;
     writer.begin_container(surface_key, context.styles.shell.editor.surface);
     writer.on_click(focus_action);
     super::editor_a11y::emit_split_pane_document_a11y(writer, pane, doc_name);
@@ -431,7 +428,7 @@ fn emit_pane_surface(
             },
         );
     }
-    let surface_h = (row_budget as f32 * row_h).max(0.0);
+    let surface_h = pane_surface_h;
     pane_chrome::emit_pane_column_ruler(
         writer,
         context,

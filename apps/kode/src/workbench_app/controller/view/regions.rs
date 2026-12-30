@@ -165,8 +165,11 @@ impl KodeWorkbench {
         let view_state = self.active_view_state();
         let max_scroll = self.active_display_row_count().saturating_sub(1);
         let clamped_scroll_line = view_state.scroll_line.min(max_scroll);
-        let font_size = crate::theme::metrics::CODE_FONT;
-        let row_height = crate::theme::metrics::code_line_height_px(font_size);
+        let row_height = f32::from(
+            crate::workbench_app::shell_state::code_font_line_height_px(
+                params.shell.settings.font_size,
+            ),
+        );
         let visible_lines = self.pane_heights.editor_visible_lines_with_row_height(
             params.viewport.height.0,
             params.drawer,
@@ -183,10 +186,11 @@ impl KodeWorkbench {
                 params.viewport.width.0,
             );
         let tabs_vec = build_tabs(&self.registry);
-        let split_secondary = self.build_secondary_pane_view(
+        let split_secondary = self.build_secondary_pane_view_with_row_height(
             params.viewport,
             params.drawer,
             params.diff_toolbar,
+            row_height,
             &tabs_vec,
         );
         let editor_selection = view_state.selection_range();

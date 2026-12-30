@@ -20,8 +20,8 @@ use crate::workbench_app::shell_state::{
 
 /// Actual rendered height of one editor line row (`chrome/layout/editor.rs` uses `fixed(22.0)`).
 pub(crate) use crate::workbench_app::chrome::tokens::{
-    EDITOR_ACTUAL_ROW_HEIGHT_PX, EDITOR_SURFACE_PADDING_PX, HEIGHT_CHANGE_EPS_PX,
-    TERMINAL_CHROME_OVERHEAD_PX, TERMINAL_ROW_HEIGHT_PX,
+    EDITOR_ACTUAL_ROW_HEIGHT_PX, HEIGHT_CHANGE_EPS_PX, TERMINAL_CHROME_OVERHEAD_PX,
+    TERMINAL_ROW_HEIGHT_PX,
 };
 
 /// Snapshot of real committed container heights synced from KPUI's last layout pass.
@@ -64,6 +64,7 @@ impl CommittedPaneHeights {
 
     /// Computes full visible editor line count from committed `kode/editor/surface` height
     /// using the default compact `16.0px` row height.
+    #[cfg(test)]
     #[must_use]
     pub(crate) fn editor_visible_lines(
         self,
@@ -79,27 +80,20 @@ impl CommittedPaneHeights {
         )
     }
 
-    /// Computes full visible editor line count for a live font-tier row height in logical pixels.
+    /// Returns the committed editor surface height in logical pixels, falling back to
+    /// window geometry minus fixed chrome bars when layout has not committed yet.
     #[must_use]
-    pub(crate) fn editor_visible_lines_with_row_height(
+    pub(crate) fn editor_surface_height_px(
         self,
         viewport_height: f32,
         drawer: DrawerMode,
         diff_toolbar: bool,
-        row_height_px: f32,
-    ) -> u64 {
+    ) -> f32 {
         if !viewport_height.is_finite() {
-            return 0;
+            return 0.0;
         }
-        let row_h = if row_height_px.is_finite() && row_height_px > 0.0 {
-            row_height_px
-        } else {
-            EDITOR_ACTUAL_ROW_HEIGHT_PX
-        };
-        let inner_px = self
-            .editor_surface_px
-            .filter(|h| h.is_finite() && *h > EDITOR_SURFACE_PADDING_PX)
-            .map(|h| (h - EDITOR_SURFACE_PADDING_PX).max(0.0))
+        self.editor_surface_px
+            .filter(|h| h.is_finite() && *h > 0.0)
             .unwrap_or_else(|| {
                 let bottom_h = if drawer == DrawerMode::Split {
                     split_bottom_height(viewport_height, diff_toolbar)
@@ -119,15 +113,35 @@ impl CommittedPaneHeights {
                 let reserved = TOP_BAR
                     + STATUSBAR_HEIGHT_PX
                     + TABBAR_HEIGHT_PX
-                    + EDITOR_SURFACE_PADDING_PX
                     + VERTICAL_CHROME_GAPS_PX
                     + bottom_h
                     + splitter_h
                     + diff_extra;
                 (viewport_height - reserved).max(0.0)
-            });
-        // Only whole rows may be emitted so the clipped viewport never shows a partial bottom line.
-        (inner_px / row_h).floor().max(0.0) as u64
+            })
+    }
+
+    /// Computes visible editor line count covering the entire surface for a live font-tier row height.
+    #[must_use]
+    pub(crate) fn editor_visible_lines_with_row_height(
+        self,
+        viewport_height: f32,
+        drawer: DrawerMode,
+        diff_toolbar: bool,
+        row_height_px: f32,
+    ) -> u64 {
+        let surface_px = self.editor_surface_height_px(viewport_height, drawer, diff_toolbar);
+        if surface_px <= 0.0 {
+            return 0;
+        }
+        let row_h = if row_height_px.is_finite() && row_height_px > 0.0 {
+            row_height_px
+        } else {
+            EDITOR_ACTUAL_ROW_HEIGHT_PX
+        };
+        // Ceil so code rows always cover the full surface height down to the bottom edge;
+        // `Overflow::Hidden` on the surface and lines column clips any partial tail row cleanly.
+        (surface_px / row_h).ceil().max(0.0) as u64
     }
 
     /// Computes visible rows for Explorer, Outline, Commit, or Search using committed container height.
@@ -303,20 +317,20 @@ mod tests {
     #[test]
     fn editor_visible_lines_fills_full_viewport_with_22px_rows() {
         let default_h = CommittedPaneHeights::default();
-        // 820px window hidden drawer -> 712px usable -> 44 full 16px rows without a partial tail.
+        // 820px window hidden drawer -> 720px surface -> 45 16px rows edge-to-edge.
         assert_eq!(
             default_h.editor_visible_lines(820.0, DrawerMode::Hidden, false),
-            44
+            45
         );
 
-        // Real committed height of 720px yields 44 full 16px rows directly.
+        // Real committed height of 720px yields 45 16px rows directly.
         let committed = CommittedPaneHeights {
             editor_surface_px: Some(720.0),
             ..CommittedPaneHeights::default()
         };
         assert_eq!(
             committed.editor_visible_lines(600.0, DrawerMode::Split, false),
-            44
+            45
         );
 
         // Tall 1000px committed surface expands dynamically without any 28-line or 48-line cap.
@@ -327,7 +341,7 @@ mod tests {
         };
         assert_eq!(
             tall.editor_visible_lines(820.0, DrawerMode::Hidden, false),
-            62
+            63
         );
         assert!(tall.terminal_visible_rows(820.0, DrawerMode::Split, false, DockArea::Bottom) > 48);
     }
@@ -371,46 +385,54 @@ mod tests {
         };
         assert_eq!(
             committed.editor_visible_lines_with_row_height(820.0, DrawerMode::Hidden, false, 16.0),
-            44
+            45
         );
-        // 712px inner height / 22px = 32 whole rows; the 0.36 tail row must never be emitted.
+        // 720px surface / 22px = 32.73 -> ceil yields 33 rows covering 726px >= 720px.
         assert_eq!(
             committed.editor_visible_lines_with_row_height(820.0, DrawerMode::Hidden, false, 22.0),
-            32
+            33
         );
     }
 
     #[test]
-    fn split_drawer_never_emits_partial_bottom_editor_line() {
-        for surface_h in [180.0_f32, 404.6, 720.0, 999.5] {
-            let committed = CommittedPaneHeights {
-                editor_surface_px: Some(surface_h),
-                ..CommittedPaneHeights::default()
-            };
-            for row_h in [16.0_f32, 20.0, 22.0, 25.0] {
-                let lines = committed.editor_visible_lines_with_row_height(
-                    820.0,
-                    DrawerMode::Split,
-                    false,
-                    row_h,
-                );
-                let usable = (surface_h - EDITOR_SURFACE_PADDING_PX).max(0.0);
-                assert_eq!(lines, (usable / row_h).floor() as u64);
-                assert!(lines as f32 * row_h <= usable + 1e-3);
+    fn viewport_matrix_leaves_zero_bottom_void_across_fonts_zoom_heights_and_docks() {
+        use crate::workbench_app::shell_state::code_font_line_height_px;
+        let fonts = [11_u8, 12, 13, 14, 16, 20];
+        let zooms = [90_u8, 100, 125];
+        let heights = [820.0_f32, 900.0, 1080.0];
+        let drawers = [DrawerMode::Hidden, DrawerMode::Split];
+        let base = CommittedPaneHeights::default();
+        for base_font in fonts {
+            for zoom in zooms {
+                let effective = (f32::from(base_font) * (f32::from(zoom) / 100.0))
+                    .round()
+                    .clamp(9.0, 28.0) as u8;
+                let row_h = f32::from(code_font_line_height_px(effective));
+                for win_h in heights {
+                    for drawer in drawers {
+                        for diff_tb in [false, true] {
+                            let surface_h = base.editor_surface_height_px(win_h, drawer, diff_tb);
+                            let lines = base.editor_visible_lines_with_row_height(
+                                win_h, drawer, diff_tb, row_h,
+                            );
+                            assert!(
+                                lines as f32 * row_h >= surface_h,
+                                "void detected: font={effective} row_h={row_h} win_h={win_h} drawer={drawer:?} diff={diff_tb} lines={lines} surface_h={surface_h}"
+                            );
+                            assert!((lines as f32 * row_h) - surface_h < row_h);
+                        }
+                    }
+                }
             }
         }
-        let fallback = CommittedPaneHeights::default();
-        let lines =
-            fallback.editor_visible_lines_with_row_height(820.0, DrawerMode::Split, false, 20.0);
-        let usable = 820.0
-            - TOP_BAR
-            - STATUSBAR_HEIGHT_PX
-            - TABBAR_HEIGHT_PX
-            - EDITOR_SURFACE_PADDING_PX
-            - VERTICAL_CHROME_GAPS_PX
-            - split_bottom_height(820.0, false)
-            - SPLITTER_HIT_PX;
-        assert_eq!(lines, (usable / 20.0).floor() as u64);
-        assert!(lines as f32 * 20.0 <= usable + 1e-3);
+        // Regression check for the exact reported 13px bug (20px rows on ~740px surface).
+        let bug = CommittedPaneHeights {
+            editor_surface_px: Some(740.0),
+            ..CommittedPaneHeights::default()
+        };
+        assert_eq!(
+            bug.editor_visible_lines_with_row_height(820.0, DrawerMode::Hidden, false, 20.0),
+            37
+        );
     }
 }

@@ -175,10 +175,10 @@ fn canonical_20px_row_height_is_shared_across_layout_projection_emission_and_hit
         Size::new(Px(1280.0), Px(820.0)),
         crate::workbench_app::shell_state::DrawerMode::Hidden,
     );
-    let whole_rows = ((820.0 - 40.0 - 24.0 - 36.0 - 8.0) / row_h).floor() as usize;
+    let whole_rows = ((820.0 - 40.0 - 24.0 - 36.0) / row_h).ceil() as usize;
     assert!(
         view.editor_lines.len() <= whole_rows,
-        "partial bottom row leaked"
+        "unexpected extra rows beyond ceil viewport fill"
     );
     let _ = fs::remove_dir_all(&dir);
 }
@@ -201,7 +201,7 @@ fn long_file_scrolled_to_last_line_displays_it_fully_inside_clipped_viewport() {
                 820.0,
                 crate::workbench_app::shell_state::DrawerMode::Hidden,
                 false,
-                crate::theme::metrics::code_line_height_px(CODE_FONT),
+                controller.editor_row_height_px(),
             );
         controller.set_viewport_metrics(visible, 80);
         controller.scroll_active_to_top_px(1_000_000.0, visible);
@@ -231,21 +231,21 @@ fn long_file_scrolled_to_last_line_displays_it_fully_inside_clipped_viewport() {
             .any(|l| l.text.contains("line_080")),
         "last content line text must be complete"
     );
-    let row_h = crate::theme::metrics::code_line_height_px(CODE_FONT);
+    let row_h = controller.editor_row_height_px();
     let committed_h = controller
         .pane_heights()
         .editor_surface_px
-        .unwrap_or(820.0_f32 - 40.0 - 24.0 - 36.0 - 8.0);
+        .unwrap_or(820.0_f32 - 40.0 - 24.0 - 36.0);
     // `editor_row_budget` subtracts pinned sticky headers before emitting code rows, so the
-    // combined stack of sticky headers plus code rows fits in the clipped viewport exactly.
-    let whole_rows = ((committed_h / row_h).floor() as usize).max(1);
+    // combined stack of sticky headers plus code rows covers the clipped viewport edge-to-edge.
+    let ceil_rows = ((committed_h / row_h).ceil() as usize).max(1);
     let total_emitted = view.sticky_headers.len() + view.editor_lines.len();
     assert!(
-        total_emitted <= whole_rows + 1,
-        "emitted rows exceed whole clipped rows: {total_emitted} > {whole_rows}"
+        total_emitted <= ceil_rows + 1,
+        "emitted rows exceed ceil clipped rows: {total_emitted} > {ceil_rows}"
     );
     assert!(
-        (total_emitted as f32 * row_h) <= committed_h + row_h,
+        (total_emitted as f32 * row_h) <= committed_h + row_h * 2.0,
         "emitted rows overflow clipped viewport: {total_emitted} * {row_h} > {committed_h}"
     );
     let clip_style = session
@@ -397,6 +397,42 @@ fn tab_rail_shows_overflow_trigger_when_tabs_overflow() {
     assert!(
         slot_by_key(&session, tabbar.child(2).child(1)).is_some(),
         "overflow [v] trigger must exist when tabs overflow the rail"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn column_ruler_spans_full_editor_surface_height_on_short_files() {
+    let dir = make_temp_dir("ruler-full-h");
+    let session = open_session(&dir, "short.rs", "fn main() {\n    let x = 1;\n}\n", 13);
+    let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+    let expected_h = st
+        .0
+        .controller
+        .borrow()
+        .pane_heights()
+        .editor_surface_height_px(
+            820.0,
+            crate::workbench_app::shell_state::DrawerMode::Hidden,
+            false,
+        );
+    let ruler_key = kpui::prelude::NodeKey::from_str("kode/editor/surface").child(95);
+    assert!(
+        slot_by_key(&session, ruler_key).is_some(),
+        "80-col vertical ruler slot missing"
+    );
+    let ruler_ov = session
+        .runtime
+        .kernel()
+        .committed_layout_override(
+            session.scopes.editor,
+            kpui::prelude::LocalNodeKey::semantic(ruler_key),
+        )
+        .unwrap_or_else(|| panic!("ruler layout override missing"));
+    assert!(
+        ruler_ov.has_fixed_h() && (ruler_ov.height_px() - expected_h).abs() < 1.0,
+        "ruler height {} != full editor surface height {expected_h}",
+        ruler_ov.height_px()
     );
     let _ = fs::remove_dir_all(&dir);
 }

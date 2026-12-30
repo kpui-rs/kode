@@ -17,11 +17,19 @@ use crate::workbench_app::messages::WorkbenchState;
 /// Child index matching `emit/editor/row_chrome.rs` (`node.child(30)`).
 const EDITOR_SCROLLBAR_TRACK_CHILD: u64 = 30;
 
-/// Returns the canonical integer editor row height as `f64`.
-fn row_height_f64() -> f64 {
-    f64::from(crate::theme::metrics::code_line_height_px(
-        crate::workbench_app::chrome::tokens::CODE_FONT,
-    ))
+/// Returns the active editor row height in `f64` logical pixels for scrollbar thumb math.
+fn row_height_f64(state: &WorkbenchState) -> f64 {
+    state
+        .controller
+        .try_borrow()
+        .ok()
+        .map(|c| f64::from(c.editor_row_height_px()))
+        .unwrap_or_else(|| {
+            f64::from(crate::workbench_app::shell_state::code_font_line_height_px(
+                state.shell.settings.font_size,
+            ))
+        })
+        .max(1.0)
 }
 
 /// Active `f64` thumb drag session anchored to the editor scrollbar track geometry.
@@ -34,6 +42,7 @@ pub(crate) struct ActiveScrollbarDrag {
 }
 
 /// Computes the editor vertical `ScrollbarThumb` using `f64` precision for files of any size.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn compute_editor_scrollbar_thumb(
     scroll_line: u64,
@@ -42,11 +51,40 @@ pub(crate) fn compute_editor_scrollbar_thumb(
     total_lines: u64,
     track_height_px: f64,
 ) -> Option<ScrollbarThumb> {
+    let row_h = f64::from(crate::theme::metrics::code_line_height_px(
+        crate::workbench_app::chrome::tokens::CODE_FONT,
+    ));
+    compute_editor_scrollbar_thumb_with_row_height(
+        scroll_line,
+        sub_line_px,
+        visible_lines,
+        total_lines,
+        track_height_px,
+        row_h,
+    )
+}
+
+/// Computes the editor vertical `ScrollbarThumb` for an explicit live row height in `f64`.
+#[must_use]
+pub(crate) fn compute_editor_scrollbar_thumb_with_row_height(
+    scroll_line: u64,
+    sub_line_px: f64,
+    visible_lines: u64,
+    total_lines: u64,
+    track_height_px: f64,
+    row_height_px: f64,
+) -> Option<ScrollbarThumb> {
     let visible = visible_lines.max(1);
     if total_lines <= visible || !track_height_px.is_finite() || track_height_px <= 24.0 {
         return None;
     }
-    let row_h = row_height_f64();
+    let row_h = if row_height_px.is_finite() && row_height_px > 0.0 {
+        row_height_px
+    } else {
+        f64::from(crate::theme::metrics::code_line_height_px(
+            crate::workbench_app::chrome::tokens::CODE_FONT,
+        ))
+    };
     let content_h = (total_lines as f64) * row_h;
     let viewport_h = (visible as f64) * row_h;
     let max_scroll = ((total_lines - visible) as f64) * row_h;
@@ -95,19 +133,20 @@ pub(crate) fn handle_scrollbar_down(
             controller.active_display_row_count(),
         )
     };
-    let current_scroll_px =
-        (scroll_line as f64) * row_height_f64() + pointer.scroll_sub_line_px.max(0.0);
-    let thumb = compute_editor_scrollbar_thumb(
+    let row_h = row_height_f64(state);
+    let current_scroll_px = (scroll_line as f64) * row_h + pointer.scroll_sub_line_px.max(0.0);
+    let thumb = compute_editor_scrollbar_thumb_with_row_height(
         scroll_line,
         pointer.scroll_sub_line_px,
         visible_lines,
         total_lines,
         track_h,
+        row_h,
     )?;
     match track_click_to_scroll(
         rel_y,
         current_scroll_px,
-        (visible_lines as f64) * row_height_f64(),
+        (visible_lines as f64) * row_h,
         thumb,
     ) {
         TrackClickOutcome::OnThumb => {

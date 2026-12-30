@@ -217,7 +217,7 @@ impl KodeWorkbench {
             visible_lines: 24,
             visible_cols: 60,
             last_terminal_rows: 24,
-            editor_row_height_px: crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX,
+            editor_row_height_px: crate::theme::metrics::code_line_height_px(f32::from(crate::workbench_app::shell_state::statusbar_prefs::DEFAULT_CODE_FONT_SIZE_PX)),
             pane_heights: CommittedPaneHeights::default(),
             tabs_gen: 1,
             #[cfg(test)]

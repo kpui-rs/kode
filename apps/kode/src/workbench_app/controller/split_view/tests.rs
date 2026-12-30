@@ -391,3 +391,70 @@ fn assert_split_layout<H: kpui::host::RuntimeHost>(
         );
     }
 }
+
+#[test]
+fn live_font_tier_13px_fills_editor_and_split_panes_without_bottom_void() {
+    let dir = temp_dir("font13-fill");
+    let mut content = String::new();
+    for i in 1..=200 {
+        content.push_str(&format!("fn item_{i:04}(x: u32) -> u32 {{ x + {i} }}\n"));
+    }
+    let _ = fs::write(dir.join("perf.rs"), &content);
+    let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let _ = wb.open_file("perf.rs").unwrap_or_else(|e| panic!("{e}"));
+    let primary_vid = wb.active_view_id().unwrap_or_else(|| panic!("missing view"));
+    wb.w8.split.open_view_in_group(EditorGroupId::Primary, primary_vid);
+    wb.split_right().unwrap_or_else(|e| panic!("{e}"));
+
+    let mut shell = crate::workbench_app::shell_state::ShellState::default();
+    shell.settings.font_size = 13;
+    let row_h = f32::from(crate::workbench_app::shell_state::code_font_line_height_px(13));
+    assert_eq!(row_h, 20.0);
+    wb.set_editor_row_height_px(row_h);
+    wb.pane_heights.editor_surface_px = Some(740.0);
+    let params = crate::workbench_app::controller::RegionFrameParams {
+        viewport: Size::new(Px(1280.0), Px(820.0)),
+        docks: crate::workbench_app::shell_state::SideDockVisibility {
+            left: true,
+            right: false,
+        },
+        drawer: DrawerMode::Hidden,
+        diff_toolbar: false,
+        term_rows: 0,
+        overlay_needs_folding: false,
+        shell: &shell,
+    };
+    let view = wb.build_editor_area_view(&params);
+    assert!(
+        (view.editor_lines.len() as f32) * row_h >= 740.0,
+        "primary editor void: {} * {row_h} < 740",
+        view.editor_lines.len()
+    );
+    let sec = view
+        .split_secondary
+        .as_ref()
+        .unwrap_or_else(|| panic!("missing split secondary"));
+    assert!(
+        (sec.primary.lines.len() as f32) * row_h >= 740.0,
+        "split primary void: {} * {row_h} < 740",
+        sec.primary.lines.len()
+    );
+    assert!(
+        (sec.secondary_lines.len() as f32) * row_h >= 740.0,
+        "split secondary void: {} * {row_h} < 740",
+        sec.secondary_lines.len()
+    );
+
+    // Scrolling past EOF must clamp cleanly without overshoot and keep the last line reachable.
+    let visible = wb
+        .pane_heights
+        .editor_visible_lines_with_row_height(820.0, DrawerMode::Hidden, false, row_h);
+    wb.set_viewport_metrics(visible, 120);
+    let total = wb.active_display_row_count();
+    wb.scroll_active_to_top_px(10_000_000.0, visible);
+    let at_eof = wb.active_view_state();
+    assert!(at_eof.scroll_line < total);
+    let eof_view = wb.build_editor_area_view(&params);
+    assert_eq!(eof_view.editor_lines.last().map(|l| l.number), Some(total));
+    let _ = fs::remove_dir_all(&dir);
+}

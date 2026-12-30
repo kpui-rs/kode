@@ -247,7 +247,7 @@ pub(crate) fn emit_code_with_overlays(
             }
         },
     );
-    let surface_h = (editor_row_budget(context) as f32 * context.editor_font_tier.row_height_px.max(12.0)).max(0.0);
+    let surface_h = context.view.pane_heights.editor_surface_height_px(context.viewport.height.0, context.drawer, context.diff_toolbar);
     emit_column_ruler(
         writer,
         context,

@@ -131,8 +131,7 @@ impl KodeWorkbench {
         );
         let (outline, outline_total) =
             self.outline_projection(viewport.height.0, drawer, diff_toolbar, panes.outline);
-        let font_size = crate::theme::metrics::CODE_FONT;
-        let row_height = crate::theme::metrics::code_line_height_px(font_size);
+        let row_height = self.editor_row_height_px();
         let visible_lines = self.pane_heights.editor_visible_lines_with_row_height(
             viewport.height.0,
             drawer,
