@@ -77,6 +77,9 @@ pub(super) struct WpE4State {
     pub(super) standalone_diff_sides: Option<(String, String)>,
     pub(super) collapsed_ref_groups: u8,
     pub(super) details_tab: GitDetailsTab,
+    pub(super) group_by_repo: bool,
+    pub(super) origin_collapsed: bool,
+    pub(super) expanded_log_repos: std::collections::BTreeSet<usize>,
     pub(super) dd14: super::dd14_state::GitDd14State,
 }
 
@@ -91,6 +94,9 @@ impl Default for WpE4State {
             standalone_diff_sides: None,
             collapsed_ref_groups: 0,
             details_tab: GitDetailsTab::Details,
+            group_by_repo: true,
+            origin_collapsed: false,
+            expanded_log_repos: std::collections::BTreeSet::new(),
             dd14: super::dd14_state::GitDd14State::default(),
         }
     }
@@ -105,6 +111,31 @@ impl GitLogController {
     /// Encodes one collapsible ref group as a route payload inside the reserved sentinel range.
     pub(crate) const fn ref_group_collapse_payload(kind: GitRefKind) -> u64 {
         ref_group_collapse_payload(kind)
+    }
+
+    /// Sentinel payload toggling grouped vs per-repository branch tree mode.
+    pub(crate) const fn ref_toggle_group_by_repo_payload() -> u64 {
+        super::p9w4_helpers::REF_TOGGLE_GROUP_BY_REPO_PAYLOAD
+    }
+
+    /// Sentinel payload toggling the grouped `origin` remote folder.
+    pub(crate) const fn ref_toggle_origin_payload() -> u64 {
+        super::p9w4_helpers::REF_TOGGLE_ORIGIN_PAYLOAD
+    }
+
+    /// Sentinel payload expanding all branch tree groups.
+    pub(crate) const fn ref_expand_all_groups_payload() -> u64 {
+        super::p9w4_helpers::REF_EXPAND_ALL_GROUPS_PAYLOAD
+    }
+
+    /// Sentinel payload collapsing all branch tree groups.
+    pub(crate) const fn ref_collapse_all_groups_payload() -> u64 {
+        super::p9w4_helpers::REF_COLLAPSE_ALL_GROUPS_PAYLOAD
+    }
+
+    /// Encodes a per-repo branch expand/collapse toggle payload.
+    pub(crate) const fn ref_repo_expand_payload(repo_index: usize) -> u64 {
+        super::p9w4_helpers::ref_repo_expand_payload(repo_index)
     }
 
     /// Decodes a sentinel route payload back into its ref group.
@@ -201,7 +232,47 @@ impl GitLogController {
         self.e4.collapsed_ref_groups
     }
 
+    /// Toggles grouped branch mode (`true`: `main (repo1, repo2)`) vs per-repo tree mode (`false`).
+    pub(crate) fn toggle_group_by_repo(&mut self) {
+        self.e4.group_by_repo = !self.e4.group_by_repo;
+    }
+
+    /// Returns whether the branch filter tree merges identical branch names across repos.
+    #[allow(dead_code, reason = "Used by Wave 21 branch-tree mode toggle tests")]
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) const fn is_group_by_repo(&self) -> bool {
+        self.e4.group_by_repo
+    }
+
+    /// Toggles collapse state for the `origin` folder inside grouped remote refs.
+    pub(crate) fn toggle_origin_collapsed(&mut self) {
+        self.e4.origin_collapsed = !self.e4.origin_collapsed;
+    }
+
+    /// Toggles expanded state for one repository row inside per-repo branch tree mode.
+    pub(crate) fn toggle_log_repo_expanded(&mut self, repo_index: usize) {
+        if !self.e4.expanded_log_repos.remove(&repo_index) {
+            self.e4.expanded_log_repos.insert(repo_index);
+        }
+    }
+
+    /// Expands all branch tree groups and the `origin` remote folder.
+    pub(crate) fn expand_all_ref_groups(&mut self) {
+        self.e4.collapsed_ref_groups = 0;
+        self.e4.origin_collapsed = false;
+    }
+
+    /// Collapses all branch tree groups (`Local`, `Remote`, `Tags`) and per-repo expansions.
+    pub(crate) fn collapse_all_ref_groups(&mut self) {
+        self.e4.collapsed_ref_groups = ref_group_bit(GitRefKind::Local)
+            | ref_group_bit(GitRefKind::Remote)
+            | ref_group_bit(GitRefKind::Tag);
+        self.e4.expanded_log_repos.clear();
+    }
+
     /// Returns the active right-pane commit details tab (`Details` or `Files`).
+    #[allow(dead_code, reason = "Retained compatibility accessor for details tab state")]
     #[cfg(test)]
     #[must_use]
     pub(crate) const fn details_tab(&self) -> GitDetailsTab {

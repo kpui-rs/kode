@@ -60,6 +60,7 @@ pub(crate) struct GitLogViewData {
     pub(crate) filter: GitLogFilter,
     pub(crate) commits: Vec<GitLogCommit>,
     pub(crate) graph_rows: Vec<GraphRowLayout>,
+    #[allow(dead_code, reason = "Retained pagination flag for footer/status queries")]
     pub(crate) has_more: bool,
     pub(crate) max_lanes: usize,
     pub(crate) graph_scroll_offset: usize,
@@ -102,7 +103,12 @@ pub(crate) struct GitLogViewData {
     pub(crate) loading_more: bool,
     pub(crate) load_more_failed: bool,
     pub(crate) collapsed_ref_groups: u8,
+    #[allow(dead_code, reason = "Retained for backward compatibility with details tab tests")]
     pub(crate) details_tab: GitDetailsTab,
+    pub(crate) group_by_repo: bool,
+    pub(crate) origin_collapsed: bool,
+    pub(crate) expanded_log_repos: std::collections::BTreeSet<usize>,
+    pub(crate) repo_name: String,
 }
 
 impl GitLogViewData {
@@ -142,6 +148,10 @@ impl GitLogViewData {
             load_more_failed: false,
             collapsed_ref_groups: 0,
             details_tab: GitDetailsTab::Details,
+            group_by_repo: true,
+            origin_collapsed: false,
+            expanded_log_repos: std::collections::BTreeSet::new(),
+            repo_name: String::new(),
         }
     }
 }

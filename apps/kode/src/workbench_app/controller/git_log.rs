@@ -440,6 +440,10 @@ impl GitLogController {
             load_more_failed: self.async_git.load_more_failed,
             collapsed_ref_groups: self.collapsed_ref_groups(),
             details_tab: self.e4.details_tab,
+            group_by_repo: self.e4.group_by_repo,
+            origin_collapsed: self.e4.origin_collapsed,
+            expanded_log_repos: self.e4.expanded_log_repos.clone(),
+            repo_name: self.repo_name.clone(),
         }
     }
 

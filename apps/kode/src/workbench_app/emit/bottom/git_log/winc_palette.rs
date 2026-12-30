@@ -11,7 +11,60 @@ use crate::workbench_app::theme::ThemeColors;
 /// Alpha applied to non-selected commit graph lines so the active line stands out clearly.
 pub(crate) const GRAPH_FADED_ALPHA: f32 = 0.55;
 
+/// Shared deterministic 10-color repository badge palette (matches Commit Panel & Branch Popup).
+pub(crate) const GIT_REPO_BADGE_PALETTE: [u32; 10] = [
+    0xFF3F8E85, 0xFF6E63B5, 0xFF8C539E, 0xFF4D8A5A, 0xFF8D5E46,
+    0xFF8A7643, 0xFF8A566B, 0xFF2B8C5B, 0xFF4C7BBF, 0xFF7D6E5D,
+];
+
+/// Warm amber color used for `HEAD`, active local tag marks, and favorite stars.
+pub(crate) const AMBER_TAG_COLOR: Color = Color::from_rgba8_unpremultiplied(0xE0, 0xA8, 0x4C, 0xFF);
+/// Vivid blue selection fill matching the dark reference selected commit row.
+pub(crate) const VIVID_SELECT_BG: Color = Color::from_rgba8_unpremultiplied(0x2E, 0x43, 0x6E, 0xFF);
+/// Reference active underline / accent highlight blue.
+#[allow(dead_code, reason = "Shared reference highlight constant")]
+pub(crate) const ACCENT_BLUE: Color = Color::from_rgba8_unpremultiplied(0x35, 0x74, 0xF0, 0xFF);
+
+/// Deterministically hashes a repository name to its exact shared `0xAARRGGBB` badge color.
+#[must_use]
+pub(crate) fn repo_badge_color_u32(repo_name: &str) -> u32 {
+    let mut h: u32 = 2_166_136_261;
+    for b in repo_name.bytes() {
+        h ^= u32::from(b.to_ascii_lowercase());
+        h = h.wrapping_mul(16_777_619);
+    }
+    GIT_REPO_BADGE_PALETTE[(h as usize) % GIT_REPO_BADGE_PALETTE.len()]
+}
+
+/// Converts a repository name to its deterministic `kpui::types::Color` badge color.
+#[must_use]
+pub(crate) fn repo_badge_color(repo_name: &str) -> Color {
+    let argb = repo_badge_color_u32(repo_name);
+    let a = ((argb >> 24) & 0xFF) as u8;
+    let r = ((argb >> 16) & 0xFF) as u8;
+    let g = ((argb >> 8) & 0xFF) as u8;
+    let b = (argb & 0xFF) as u8;
+    Color::from_rgba8_unpremultiplied(r, g, b, a)
+}
+
+/// Formats a Git timestamp string strictly as `YYYY-MM-DD HH:mm` for dense table alignment.
+#[must_use]
+pub(crate) fn format_full_timestamp(raw_date: &str) -> String {
+    let mut tokens = raw_date.split_whitespace();
+    let date_part = tokens.next().unwrap_or(raw_date);
+    let time_part = tokens.next().unwrap_or("");
+    let hhmm = time_part.get(0..5).unwrap_or("");
+    if date_part.len() >= 10 && !hhmm.is_empty() {
+        format!("{} {hhmm}", &date_part[0..10])
+    } else if date_part.len() >= 10 {
+        date_part[0..10].to_owned()
+    } else {
+        date_part.chars().take(16).collect()
+    }
+}
+
 /// Resolved Winc color slots derived from the active Kode theme (`Dark` or `Light`).
+#[allow(dead_code, reason = "Full theme-derived palette table retained for sub-emitters")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WincLogPalette {
     pub(crate) is_dark: bool,
@@ -73,13 +126,15 @@ pub(crate) fn blend_over(background: Color, foreground: Color) -> Color {
     Color::from_rgba8_unpremultiplied(mix(fr, br), mix(fg, bg), mix(fb, bb), out_a)
 }
 
-/// Formats a Unicode minus sign (`U+2212`) count matching Winc's diffstat typography.
+/// Formats a Unicode minus sign (`U+2212`) count matching diffstat typography.
+#[allow(dead_code, reason = "Retained diffstat typography helper")]
 #[must_use]
 pub(crate) fn format_removed(count: u64) -> String {
     format!("\u{2212}{count}")
 }
 
 /// Formats a commit count with localized singular/plural phrasing.
+#[allow(dead_code, reason = "Retained commit count helper")]
 #[must_use]
 pub(crate) fn format_commit_count(count: usize, has_more: bool) -> String {
     if has_more {
@@ -93,6 +148,7 @@ pub(crate) fn format_commit_count(count: usize, has_more: bool) -> String {
 }
 
 /// Computes a compact Winc-style relative timestamp hint when more informative than a raw date.
+#[allow(dead_code, reason = "Retained helper for compact tooltip and relative-date formatting")]
 #[must_use]
 pub(crate) fn relative_time_hint(author_date: &str, now_epoch_secs: i64) -> Option<String> {
     let date_part = author_date.split_whitespace().next()?;
@@ -119,6 +175,7 @@ pub(crate) fn relative_time_hint(author_date: &str, now_epoch_secs: i64) -> Opti
 }
 
 /// Formats a commit timestamp for Winc's right-aligned monospace Date column.
+#[allow(dead_code, reason = "Retained for relative list-time formatting; rows use YYYY-MM-DD HH:mm")]
 #[must_use]
 pub(crate) fn format_list_time(raw_date: &str, now_epoch_secs: i64) -> String {
     let mut tokens = raw_date.split_whitespace();
@@ -166,6 +223,7 @@ fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 }
 
 /// Returns the UTC Gregorian year corresponding to Unix day count `days`.
+#[allow(dead_code, reason = "Used by retained format_list_time helper")]
 fn civil_year_from_days(days: i64) -> i64 {
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;

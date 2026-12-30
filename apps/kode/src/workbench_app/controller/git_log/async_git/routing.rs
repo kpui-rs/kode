@@ -189,7 +189,28 @@ impl GitLogController {
 
     /// Selects a branch/tag row in the left refs pane and reloads the graph asynchronously.
     pub(crate) fn select_ref_index_async(&mut self, index: usize) {
-        if let Some(kind) = Self::ref_group_from_collapse_payload(index as u64) {
+        let raw = index as u64;
+        if raw == super::super::p9w4_helpers::REF_TOGGLE_GROUP_BY_REPO_PAYLOAD {
+            self.toggle_group_by_repo();
+            return;
+        }
+        if raw == super::super::p9w4_helpers::REF_TOGGLE_ORIGIN_PAYLOAD {
+            self.toggle_origin_collapsed();
+            return;
+        }
+        if raw == super::super::p9w4_helpers::REF_EXPAND_ALL_GROUPS_PAYLOAD {
+            self.expand_all_ref_groups();
+            return;
+        }
+        if raw == super::super::p9w4_helpers::REF_COLLAPSE_ALL_GROUPS_PAYLOAD {
+            self.collapse_all_ref_groups();
+            return;
+        }
+        if let Some(repo_idx) = super::super::p9w4_helpers::ref_repo_index_from_expand_payload(raw) {
+            self.toggle_log_repo_expanded(repo_idx);
+            return;
+        }
+        if let Some(kind) = Self::ref_group_from_collapse_payload(raw) {
             self.toggle_ref_group(kind);
             return;
         }

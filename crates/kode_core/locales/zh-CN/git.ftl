@@ -521,3 +521,24 @@ git-commit-history-a11y = 提交消息历史
 git-commit-checks-a11y = 提交前检查
 git-commit-jump-to-source-a11y = 跳转到源码
 git-commit-last-commit-link = 上次提交
+
+# Wave 21 Git Log
+git-w21-select-commit-changes = 选择要查看更改的提交
+git-w21-commit-details-empty = 提交详细信息
+git-w21-author-prefix = 作者
+git-w21-files-count = { $count } 个文件
+git-w21-group-by-repo = 按仓库分组
+git-w21-rail-favorites = 收藏
+git-w21-rail-delete = 删除分支
+git-w21-rail-settings = 设置
+git-w21-rail-compare = 比较
+git-w21-rail-search = 搜索分支
+git-w21-show-diff = 显示差异
+git-w21-group-by-dir = 按目录分组
+git-w21-expand-collapse-all = 全部展开/折叠
+git-w21-sort-toggle = 切换排序
+git-w21-cherry-pick = 拣选
+git-w21-minimize = 最小化
+git-w21-close-tab = 关闭标签
+git-w21-new-console = 新建控制台
+git-w21-paths = 路径

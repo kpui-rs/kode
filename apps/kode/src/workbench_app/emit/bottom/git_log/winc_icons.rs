@@ -22,6 +22,7 @@ pub(crate) enum WincRefMark {
 }
 
 /// Exact rail icon shapes matching Winc's 3-group, 10-icon vertical utility rail.
+#[allow(dead_code, reason = "Retained legacy rail glyph enum")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WincRailGlyph {
     Refresh,
@@ -99,6 +100,7 @@ fn poly(pts: &[(f32, f32)], width: f32, color: Color) -> VectorCommand {
     }
 }
 
+#[allow(dead_code, reason = "Retained vector helper")]
 fn fill_rect(x: f32, y: f32, w: f32, h: f32, color: Color) -> VectorCommand {
     VectorCommand::FillRect {
         rect: Rect {
@@ -128,6 +130,7 @@ fn circle_ring(cx: f32, cy: f32, r: f32, stroke: f32, color: Color) -> VectorCom
 }
 
 /// Emits a `1px` horizontal divider inside the `34px` vertical rail (`SIZE - 10 = 14px` wide).
+#[allow(dead_code, reason = "Retained legacy rail divider helper")]
 pub(crate) fn emit_rail_divider(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -145,6 +148,7 @@ pub(crate) fn emit_rail_divider(
 }
 
 /// Emits a crisp `16x16` rail icon matching Winc's exact glyph semantics.
+#[allow(dead_code, reason = "Retained legacy rail glyph emitter")]
 pub(crate) fn emit_rail_glyph(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -156,6 +160,7 @@ pub(crate) fn emit_rail_glyph(
     emit_canvas(writer, node, style, 16.0, 16.0, cmds);
 }
 
+#[allow(dead_code, reason = "Retained legacy rail glyph commands")]
 fn rail_glyph_commands(glyph: WincRailGlyph, c: Color) -> Vec<VectorCommand> {
     let sw = 1.3;
     match glyph {
@@ -269,6 +274,7 @@ pub(crate) fn emit_ref_mark(
 }
 
 /// Emits Winc's `9x9` accent checkmark for the currently checked-out branch.
+#[allow(dead_code, reason = "Retained checkmark primitive")]
 pub(crate) fn emit_check_mark(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -315,6 +321,7 @@ pub(crate) fn emit_star_mark(
 }
 
 /// Emits Winc's `5` `6x6 r=1.5` diffstat blocks with `1px` gaps (`34x6` logical pixels).
+#[allow(dead_code, reason = "Retained diffstat blocks primitive")]
 pub(crate) fn emit_winc_diffstat_blocks(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -347,6 +354,7 @@ pub(crate) fn emit_winc_diffstat_blocks(
 }
 
 /// Emits Winc's `14x14` (`r=7`) djb2 email-colored author avatar with crisp monogram glyph.
+#[allow(dead_code, reason = "Retained author avatar primitive")]
 pub(crate) fn emit_author_avatar(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -368,6 +376,7 @@ pub(crate) fn emit_author_avatar(
 }
 
 /// Renders compact stroke monograms inside the `14x14` author avatar circle.
+#[allow(dead_code, reason = "Retained author avatar monogram helper")]
 fn append_avatar_initial(ch: char, ink: Color, out: &mut Vec<VectorCommand>) {
     let strokes: &[&[(f32, f32)]] = match ch {
         'A' => &[&[(4.7, 9.8), (7.0, 4.2), (9.3, 9.8)], &[(5.5, 7.8), (8.5, 7.8)]],
