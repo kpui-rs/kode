@@ -7,15 +7,18 @@
 //! edits so callers apply them through the buffer's `UndoTree` as a single undoable transaction.
 
 #[cfg(test)]
-use kode_git::InlineConflictSpan;
-use kode_git::{MergeConflictAction, find_inline_conflicts};
+use kode_git::{InlineConflictSpan, find_inline_conflicts};
+#[cfg(test)]
+use kode_git::MergeConflictAction;
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 
 use super::merge_3pane::emit_inline_conflict_strip;
 use crate::workbench_app::emit::common::RenderContext;
+#[cfg(test)]
 use crate::workbench_app::model::EditorLineView;
 
 /// Visual role of a visible editor line belonging to an inline Git conflict block.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InlineConflictLineRole {
     /// Marker line (`<<<<<<<`, `=======`, or `>>>>>>>`).
@@ -27,6 +30,7 @@ pub(crate) enum InlineConflictLineRole {
 }
 
 /// Per-line inline conflict metadata derived from visible editor rows.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct VisibleConflictRow {
     pub(crate) role: InlineConflictLineRole,
@@ -38,6 +42,7 @@ pub(crate) struct VisibleConflictRow {
 ///
 /// Fast-paths normal files by returning an empty `Vec` immediately when no conflict marker
 /// appears among the visible rows.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn classify_visible_conflict_lines(
     lines: &[EditorLineView],
@@ -92,28 +97,22 @@ pub(crate) fn classify_visible_conflict_lines(
     out
 }
 
-/// Counts conflict header markers present in the visible slice for the inline action badge.
-#[must_use]
-pub(crate) fn count_visible_conflict_headers(roles: &[Option<VisibleConflictRow>]) -> usize {
-    roles
-        .iter()
-        .filter(|r| r.is_some_and(|info| info.header_block_index.is_some()))
-        .count()
-}
-
 /// Packs `(block_index, action_code)` into one `Route<u64>` payload (`0=cur, 1=inc, 2=both, 3=compare`).
+#[cfg(test)]
 #[must_use]
 pub(crate) const fn pack_inline_conflict_action(block_index: usize, action_code: u64) -> u64 {
     ((block_index as u64) << 2) | (action_code & 0b11)
 }
 
 /// Unpacks `(block_index, action_code)` produced by `pack_inline_conflict_action`.
+#[cfg(test)]
 #[must_use]
 pub(crate) const fn unpack_inline_conflict_action(packed: u64) -> (usize, u64) {
     ((packed >> 2) as usize, packed & 0b11)
 }
 
 /// Computed single-transaction replacement resolving one inline Git conflict block.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InlineConflictReplacement {
     /// Byte offset of the `<<<<<<<` marker line start in the source buffer.
@@ -133,14 +132,33 @@ pub(crate) fn find_conflict_blocks(text: &str) -> Vec<InlineConflictSpan> {
 
 /// Computes an exact byte-range edit resolving conflict block `span_index` for `action`.
 ///
-/// Preserves the surrounding line endings and produces a single replacement slice suitable for
-/// pushing through `UndoTree` so one `Ctrl+Z` restores the original conflict markers verbatim.
+/// Delegates to the shared diff3-aware `controller::git_commit::conflict` resolver so both
+/// inline paths preserve surrounding line endings and discard diff3 base sections cleanly.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn resolve_inline_conflict_edit(
     text: &str,
     span_index: usize,
     action: MergeConflictAction,
 ) -> Option<InlineConflictReplacement> {
+    use crate::workbench_app::controller::git_commit::conflict::{
+        ConflictChoice, resolve_conflict_edit,
+    };
+    if let Some(choice) = match action {
+        MergeConflictAction::AcceptCurrent => Some(ConflictChoice::Current),
+        MergeConflictAction::AcceptIncoming => Some(ConflictChoice::Incoming),
+        MergeConflictAction::AcceptBoth {
+            current_first: true,
+        } => Some(ConflictChoice::Both),
+        _ => None,
+    } {
+        let edit = resolve_conflict_edit(text, span_index, choice)?;
+        return Some(InlineConflictReplacement {
+            start_byte: edit.start_byte,
+            end_byte: edit.end_byte,
+            replacement: edit.replacement,
+        });
+    }
     let spans = find_inline_conflicts(text);
     let span = spans.get(span_index)?;
     let line_ranges = split_line_byte_ranges(text);
@@ -153,15 +171,11 @@ pub(crate) fn resolve_inline_conflict_edit(
     let ours = &text[ours_start..ours_end];
     let theirs = &text[theirs_start..theirs_end];
     let replacement = match action {
-        MergeConflictAction::AcceptCurrent => ours.to_owned(),
-        MergeConflictAction::AcceptIncoming => theirs.to_owned(),
-        MergeConflictAction::AcceptBoth {
-            current_first: true,
-        } => format!("{ours}{theirs}"),
         MergeConflictAction::AcceptBoth {
             current_first: false,
         } => format!("{theirs}{ours}"),
         MergeConflictAction::Ignore => String::new(),
+        _ => return None,
     };
     Some(InlineConflictReplacement {
         start_byte,
@@ -197,6 +211,7 @@ pub(crate) fn emit_editor_inline_conflict_bar(
 }
 
 /// Returns `(start_byte, end_byte)` for every line, retaining trailing `\n` / `\r\n`.
+#[cfg(test)]
 fn split_line_byte_ranges(text: &str) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let mut start = 0_usize;

@@ -277,6 +277,7 @@ pub(crate) enum WorkbenchMsg {
     WelcomeAction(u64),
     Statusbar(super::emit::statusbar::actions::StatusbarMsg),
     CommitE2(super::emit::project::commit::actions::CommitE2Msg),
+    ResolveMergeConflict(u64),
     Feedback(feedback::FeedbackMsg),
     Noop,
 }
@@ -374,6 +375,7 @@ pub(crate) struct WorkbenchRoutes {
     pub(crate) statusbar: Route<u64>,
     pub(crate) preview_action: Route<u64>,
     pub(crate) commit_e2: Route<u64>,
+    pub(crate) resolve_merge_conflict: Route<u64>,
     pub(crate) feedback: Route<u64>,
 }
 
@@ -438,6 +440,7 @@ impl WorkbenchRoutes {
             statusbar: super::emit::statusbar::actions::register_statusbar_route(setup)?,
             preview_action: setup.route(WorkbenchMsg::PreviewAction)?,
             commit_e2: super::emit::project::commit::actions::register_commit_e2_route(setup)?,
+            resolve_merge_conflict: setup.route(WorkbenchMsg::ResolveMergeConflict)?,
             feedback: feedback::register_feedback_route(setup)?,
         })
     }

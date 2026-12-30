@@ -4,6 +4,7 @@
 
 pub(crate) mod apply;
 pub(crate) mod branch_ops;
+pub(crate) mod conflict;
 mod commit_worker;
 pub(crate) mod pre_commit;
 pub(crate) mod quick_ops;

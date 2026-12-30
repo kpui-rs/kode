@@ -5,6 +5,7 @@
 
 #[path = "git_branch.rs"]
 mod git_branch;
+#[cfg(test)]
 #[path = "git_log_lsp/inline_conflict_action.rs"]
 mod inline_conflict_action;
 #[path = "git_log_lsp/lsp_actions.rs"]
@@ -50,6 +51,7 @@ pub(crate) enum W9Msg {
     LspJumpWorkspaceSymbol(usize),
     ProblemsQuickFix(u64),
     ProblemsAction(u64),
+    #[cfg(test)]
     InlineConflictAction(u64),
     CommitDiscardFile(u64),
     BranchMerge(u64),
@@ -91,7 +93,6 @@ pub(crate) struct LspW9Routes {
     pub(crate) jump_workspace_symbol: Route<u64>,
     pub(crate) problems_quick_fix: Route<u64>,
     pub(crate) problems_action: Route<u64>,
-    pub(crate) inline_conflict_action: Route<u64>,
 }
 
 /// Registers every Wave 9 Git Log filter dropdown, commit menu, reset guard, and repo-op route.
@@ -128,7 +129,6 @@ pub(super) fn register_lsp_w9_routes(
         jump_workspace_symbol: setup.route(|r| WorkbenchMsg::W9(W9Msg::LspJumpWorkspaceSymbol(r as usize)))?,
         problems_quick_fix: setup.route(|r| WorkbenchMsg::W9(W9Msg::ProblemsQuickFix(r)))?,
         problems_action: setup.route(|r| WorkbenchMsg::W9(W9Msg::ProblemsAction(r)))?,
-        inline_conflict_action: setup.route(|r| WorkbenchMsg::W9(W9Msg::InlineConflictAction(r)))?,
     })
 }
 
@@ -200,6 +200,7 @@ fn git_log_lsp(state: &mut WorkbenchState, msg: W9Msg) -> Result<(), String> {
         W9Msg::LspJumpWorkspaceSymbol(idx) => lsp_actions::reduce_lsp_jump_workspace_symbol(state, idx)?,
         W9Msg::ProblemsQuickFix(loc_id) => lsp_actions::reduce_problems_quick_fix(state, loc_id)?,
         W9Msg::ProblemsAction(payload) => lsp_actions::reduce_problems_action(state, payload)?,
+        #[cfg(test)]
         W9Msg::InlineConflictAction(packed) => inline_conflict_action::reduce_inline_conflict_action(state, packed)?,
         W9Msg::CommitDiscardFile(path_id) => reduce_commit_discard_file(state, path_id)?,
         W9Msg::BranchMerge(ref_id) => git_branch::reduce_branch_merge(state, ref_id)?,
