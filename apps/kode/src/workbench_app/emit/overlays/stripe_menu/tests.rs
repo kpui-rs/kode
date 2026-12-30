@@ -83,3 +83,22 @@ fn context_menu_state_opens_and_closes_cleanly() {
     state.close();
     assert!(!state.is_open());
 }
+
+#[test]
+fn stripe_menu_bottom_right_clamps_strictly_above_status_bar() {
+    use kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
+    use kpui::prelude::Size;
+    use crate::workbench_app::chrome::tokens;
+    let vp = Size::new(Px(1280.0), Px(820.0));
+    let max_bottom = vp.height.0 - tokens::STATUS_HEIGHT - DEFAULT_POPOVER_MARGIN_PX;
+    for hidden_count in [0_usize, 3] {
+        let h = super::stripe_menu_height_px(hidden_count);
+        let pt = super::clamp_stripe_menu_origin(Point::new(Px(1272.0), Px(812.0)), hidden_count, vp);
+        assert!(pt.x.0 + tokens::STRIPE_CONTEXT_MENU_W.0 <= vp.width.0 - DEFAULT_POPOVER_MARGIN_PX + 0.01);
+        assert!(
+            pt.y.0 + h <= max_bottom + 0.01,
+            "hidden={hidden_count}: y={} + h={h} > {max_bottom}",
+            pt.y.0
+        );
+    }
+}

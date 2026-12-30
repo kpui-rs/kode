@@ -14,7 +14,7 @@ use kpui::kit::Anchored;
 use kpui::prelude::{BoundAction, NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
 
 use super::super::super::common::{RenderContext, command_action, key};
-use super::super::context_menu::solve_anchor_point;
+use super::super::context_menu::{solve_anchor_point, status_bar_safe_viewport};
 use super::schema::SettingsPageId;
 use super::scroll;
 use crate::icons::KodeIcon;
@@ -193,7 +193,7 @@ pub(super) fn emit_active_popup(
     let offset = solve_anchor_point(
         anchor,
         Size::new(Px(m.dropdown_width_px), Px(popup_h)),
-        context.viewport,
+        status_bar_safe_viewport(context.viewport),
         context.shell.scale_factor,
     );
 

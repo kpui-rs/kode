@@ -5,11 +5,11 @@
 
 use crate::icons::KodeIcon;
 use kode_core::i18n::{ArgValue, LocaleId};
-use kpui::kit::Anchored;
+use kpui::kit::{Anchored, DEFAULT_POPOVER_MARGIN_PX};
 use kpui::kernel::SlotWriter;
 use kpui::prelude::{Point, Px, Rect, SemanticRole, Size};
 
-use super::context_menu::solve_anchor_point;
+use super::context_menu::{clamp_menu_placement, estimate_menu_height, status_bar_safe_viewport};
 use crate::workbench_app::chrome::tokens;
 use crate::workbench_app::emit::RenderContext;
 use crate::workbench_app::emit::common::{command_action, key, spacer, text_button};
@@ -22,8 +22,29 @@ use crate::workbench_app::messages::terminal_g1::{
 use crate::workbench_app::shell_state::{DockArea, PanelId, STATUSBAR_HEIGHT_PX, split_bottom_height};
 use crate::workbench_app::terminal::dialogs::{PendingCloseConfirm, PendingMultilinePaste};
 
-/// Estimated menu card dimensions used for viewport collision clamping and flip placement.
-const TERMINAL_MENU_SIZE: Size<Px> = Size::new(Px(228.0), Px(288.0));
+/// Fixed menu card width used for viewport collision clamping and flip placement.
+const TERMINAL_MENU_WIDTH_PX: f32 = 228.0;
+
+/// Exact rendered height of the grouped terminal context menu.
+fn terminal_menu_height_px() -> f32 {
+    let seps = TerminalContextAction::ALL
+        .iter()
+        .filter(|(a, _)| a.starts_section())
+        .count();
+    estimate_menu_height(TerminalContextAction::ALL.len(), seps)
+}
+
+/// Clamps the terminal context menu origin inside the status-bar-safe viewport.
+fn clamp_terminal_menu_origin(trigger: Rect<Px>, viewport: Size<Px>) -> Point<Px> {
+    clamp_menu_placement(
+        trigger,
+        Size::new(Px(TERMINAL_MENU_WIDTH_PX), Px(terminal_menu_height_px())),
+        status_bar_safe_viewport(viewport),
+        Px(DEFAULT_POPOVER_MARGIN_PX),
+    )
+    .map(|placement| placement.origin())
+    .unwrap_or_else(|| Point::new(Px(0.0), Px(0.0)))
+}
 
 /// Grouped context menu action contract for integrated terminal panes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,12 +192,7 @@ fn resolve_menu_anchor(context: &RenderContext<'_>) -> Point<Px> {
             size: Size::new(Px(26.0), Px(30.0)),
         }
     };
-    solve_anchor_point(
-        trigger,
-        TERMINAL_MENU_SIZE,
-        context.viewport,
-        context.shell.scale_factor,
-    )
+    clamp_terminal_menu_origin(trigger, context.viewport)
 }
 
 /// Emits the grouped right-click context menu card with icons, dividers, and right-aligned keys.
@@ -439,5 +455,23 @@ mod tests {
         assert!(TerminalContextAction::CloseSession.starts_section());
         assert!(TerminalContextAction::CloseSession.is_dangerous());
         assert_ne!(TerminalContextAction::Copy.icon(), KodeIcon::File);
+    }
+
+    #[test]
+    fn terminal_menu_bottom_right_clamps_strictly_above_status_bar() {
+        use kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
+        use kpui::prelude::{Point, Px, Rect, Size};
+        let vp = Size::new(Px(1280.0), Px(820.0));
+        let h = super::terminal_menu_height_px();
+        assert!((h - 294.0).abs() < 0.01, "expected 9-item/4-sep height 294px, got {h}");
+        let max_bottom = vp.height.0
+            - crate::workbench_app::chrome::tokens::STATUS_HEIGHT
+            - DEFAULT_POPOVER_MARGIN_PX;
+        let pt = super::clamp_terminal_menu_origin(
+            Rect { origin: Point::new(Px(1272.0), Px(812.0)), size: Size::new(Px(0.0), Px(0.0)) },
+            vp,
+        );
+        assert!(pt.x.0 + super::TERMINAL_MENU_WIDTH_PX <= vp.width.0 - DEFAULT_POPOVER_MARGIN_PX + 0.01);
+        assert!(pt.y.0 + h <= max_bottom + 0.01, "y={} + h={h} > {max_bottom}", pt.y.0);
     }
 }

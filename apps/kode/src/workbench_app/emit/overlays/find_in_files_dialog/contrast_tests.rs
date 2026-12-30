@@ -288,3 +288,70 @@ fn find_in_files_settled_light_rows_emit_crisp_opacity_and_highlights() {
     drop(session);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Verifies empty results and preview panes suppress misleading "No matches found" /
+/// "No match selected" hints while a regex syntax error banner is active.
+#[test]
+fn find_in_files_suppresses_empty_hints_while_regex_error_is_active() {
+    use kpui::platform::{MockPlatformHost, PlatformEvent, PlatformHost, WindowConfig};
+    use kpui::prelude::NodeKey;
+
+    let dir = std::env::temp_dir().join(format!("kode-w49-regex-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("a.rs"), "pub fn demo() {}\n");
+    let mut platform = MockPlatformHost::new();
+    let window = platform
+        .create_window(WindowConfig::new("find-regex-err", Size::new(Px(1280.0), Px(820.0))))
+        .unwrap_or_else(|e| panic!("window create failed: {e}"));
+    let host = LightModalTestHost {
+        window_id: window,
+        viewport: Size::new(Px(1280.0), Px(820.0)),
+        platform: platform.clone(),
+    };
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        host,
+        &dir,
+        window,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::ToggleSearchRegex)
+        .unwrap_or_else(|e| panic!("toggle regex failed: {e}"));
+
+    platform.push_event(PlatformEvent::KeyInput {
+        window,
+        virtual_key: 0x46,
+        pressed: true,
+        modifiers: 0x0003,
+    });
+    platform.push_event(PlatformEvent::TextInput {
+        window,
+        text: "(unclosed".to_owned(),
+        from_ime: false,
+    });
+    platform.push_event(PlatformEvent::CloseRequested { window });
+    session.runtime.run_until_close().unwrap_or_else(|e| panic!("run failed: {e}"));
+    let _ = session.controller.borrow_mut().poll_async_services();
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild failed: {e}"));
+
+    let root_key = crate::workbench_app::emit::common::key("kode/overlay/find_in_files");
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or_else(|| panic!("missing overlay slots"));
+    let has_node = |k: NodeKey| slots.iter().any(|s| s.key == k);
+    assert!(has_node(root_key.child(60)), "expected regex error banner slot");
+    assert!(
+        !has_node(root_key.child(100)),
+        "must suppress 'No matches found' row while regex_error is active"
+    );
+    assert!(
+        !has_node(root_key.child(21)),
+        "must suppress 'No match selected' row while regex_error is active"
+    );
+    drop(session);
+    let _ = std::fs::remove_dir_all(&dir);
+}

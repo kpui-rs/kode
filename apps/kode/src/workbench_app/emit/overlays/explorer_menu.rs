@@ -5,13 +5,17 @@
 //!
 //! Explorer `F2` rename uses the inline tree `NameInput` exclusively.
 
-use kpui::prelude::{NodeKey, SemanticRole, Size, SlotWriter};
+use kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
+use kpui::prelude::{NodeKey, Point, Px, SemanticRole, Size, SlotWriter};
 
 use crate::icons::KodeIcon;
 
 use super::super::common::{RenderContext, command_action, key, spacer, text_button};
 use super::super::statusbar::actions::StatusbarMsg;
-use super::context_menu::{AnchorSlot, emit_anchored_popup, solve_anchor_point};
+use super::context_menu::{
+    AnchorSlot, clamp_menu_placement, emit_anchored_popup, estimate_menu_height,
+    status_bar_safe_viewport,
+};
 use crate::explorer::ops::{EXPLORER_CONTEXT_MENU, ExplorerMenuAction, ExplorerMenuDescriptor};
 use crate::workbench_app::chrome::tokens;
 use crate::workbench_app::messages::Command;
@@ -19,8 +23,27 @@ use crate::workbench_app::messages::Command;
 /// Fallback anchor used only when a context menu is opened without a recorded pointer position.
 const FALLBACK_MENU_ANCHOR: (f32, f32) = (220.0, 74.0);
 
-/// Estimated Explorer menu card height (14 rows + 4 separators + padding) for viewport flip.
-const EXPLORER_MENU_EST_HEIGHT_PX: f32 = 396.0;
+/// Computes the exact rendered height of the grouped Explorer context menu.
+fn explorer_menu_height_px() -> f32 {
+    let items: usize = MENU_GROUPS.iter().map(|g| g.len()).sum();
+    estimate_menu_height(items, MENU_GROUPS.len().saturating_sub(1))
+}
+
+/// Clamps the Explorer context menu origin inside the status-bar-safe viewport.
+fn clamp_explorer_menu_origin(anchor: (f32, f32), viewport: Size<Px>) -> Point<Px> {
+    let anchor_rect = kpui::prelude::Rect {
+        origin: Point::new(Px(anchor.0), Px(anchor.1)),
+        size: Size::new(Px(0.0), Px(0.0)),
+    };
+    clamp_menu_placement(
+        anchor_rect,
+        Size::new(tokens::MENU_MAX_W, Px(explorer_menu_height_px())),
+        status_bar_safe_viewport(viewport),
+        Px(DEFAULT_POPOVER_MARGIN_PX),
+    )
+    .map(|placement| placement.origin())
+    .unwrap_or_else(|| Point::new(Px(0.0), Px(0.0)))
+}
 
 /// Resolves the logical origin for the currently open Explorer menu target.
 fn resolve_menu_anchor(context: &RenderContext<'_>) -> (f32, f32) {
@@ -73,20 +96,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let Some(_target) = context.shell.w6.explorer_menu_target.as_deref() else {
         return;
     };
-    let (x, y) = resolve_menu_anchor(context);
-    let anchor_rect = kpui::prelude::Rect {
-        origin: kpui::prelude::Point::new(kpui::prelude::Px(x), kpui::prelude::Px(y)),
-        size: Size::new(kpui::prelude::Px(0.0), kpui::prelude::Px(0.0)),
-    };
-    let offset = solve_anchor_point(
-        anchor_rect,
-        Size::new(
-            tokens::MENU_MAX_W,
-            kpui::prelude::Px(EXPLORER_MENU_EST_HEIGHT_PX),
-        ),
-        context.viewport,
-        context.shell.scale_factor,
-    );
+    let offset = clamp_explorer_menu_origin(resolve_menu_anchor(context), context.viewport);
     let scrim = key("kode/explorer_menu/scrim");
     let menu = key("kode/explorer_menu/menu");
     let slot = AnchorSlot::AnchoredCard {
@@ -441,6 +451,25 @@ mod tests {
         for desc in EXPLORER_CONTEXT_MENU {
             let expected = crate::workbench_app::i18n::tr(desc.label);
             assert!(items.iter().any(|name| name == &expected), "missing MenuItem {expected:?}");
+        }
+    }
+
+    #[test]
+    fn explorer_menu_bottom_right_clamps_strictly_above_status_bar() {
+        let vp = Size::new(Px(1440.0), Px(930.0));
+        let h = explorer_menu_height_px();
+        assert!((h - 474.0).abs() < 0.01, "expected 15-item/4-sep height 474px, got {h}");
+        let max_bottom = vp.height.0 - tokens::STATUS_HEIGHT - DEFAULT_POPOVER_MARGIN_PX;
+        for anchor in [(1430.0, 920.0), (1400.0, 880.0), (10.0, 920.0)] {
+            let pt = clamp_explorer_menu_origin(anchor, vp);
+            assert!(pt.x.0 >= DEFAULT_POPOVER_MARGIN_PX);
+            assert!(pt.x.0 + tokens::MENU_MAX_W.0 <= vp.width.0 - DEFAULT_POPOVER_MARGIN_PX + 0.01);
+            assert!(pt.y.0 >= DEFAULT_POPOVER_MARGIN_PX);
+            assert!(
+                pt.y.0 + h <= max_bottom + 0.01,
+                "anchor={anchor:?} overlaps status bar: y={} + h={h} > {max_bottom}",
+                pt.y.0
+            );
         }
     }
 }

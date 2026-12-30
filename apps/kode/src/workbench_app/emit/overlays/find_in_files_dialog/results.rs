@@ -130,10 +130,12 @@ pub(super) fn emit_dialog_results(
     apply_fixed_h(writer, results_h);
     emit_vertical_spacer(writer, context, node.child(98), RESULTS_PAD_Y_PX);
     if state.hits.is_empty() {
-        writer.container(node.child(100), context.styles.shell.dock.tree_row, |rw| {
-            let empty = crate::workbench_app::i18n::tr("common-find-empty");
-            rw.text_styled(node.child(101), context.styles.text.dim, &empty);
-        });
+        if state.regex_error.is_none() {
+            writer.container(node.child(100), context.styles.shell.dock.tree_row, |rw| {
+                let empty = crate::workbench_app::i18n::tr("common-find-empty");
+                rw.text_styled(node.child(101), context.styles.text.dim, &empty);
+            });
+        }
         emit_vertical_spacer(writer, context, node.child(99), RESULTS_PAD_Y_PX);
         writer.end();
         return;

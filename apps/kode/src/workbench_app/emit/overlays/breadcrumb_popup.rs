@@ -29,7 +29,7 @@ fn popup_entry_icon_px(ui_font_size: u8) -> f32 {
 const POPUP_WIDTH_PX: f32 = 240.0;
 const ROW_HEIGHT_PX: f32 = 24.0;
 const MAX_VISIBLE_ROWS: usize = 12;
-const STATUSBAR_CLEARANCE_PX: f32 = 30.0;
+const STATUSBAR_GAP_PX: f32 = 6.0;
 const VK_ESCAPE: u32 = 0x1B;
 const VK_RETURN: u32 = 0x0D;
 const VK_UP: u32 = 0x26;
@@ -47,7 +47,13 @@ pub(crate) fn compute_breadcrumb_popup_rect(
     let height = (rows * ROW_HEIGHT_PX + 12.0).min((viewport_h - 60.0).max(48.0));
     let raw_x = 76.0 + segment_index as f32 * 84.0;
     let x = raw_x.clamp(8.0, (viewport_w - POPUP_WIDTH_PX - 8.0).max(8.0));
-    let y = (viewport_h - STATUSBAR_CLEARANCE_PX - height).max(8.0);
+    let safe_h = super::context_menu::status_bar_safe_viewport(kpui::prelude::Size::new(
+        kpui::prelude::Px(viewport_w),
+        kpui::prelude::Px(viewport_h),
+    ))
+    .height
+    .0;
+    let y = (safe_h - STATUSBAR_GAP_PX - height).max(8.0);
     (x, y, height)
 }
 
@@ -235,13 +241,14 @@ mod tests {
 
     #[test]
     fn breadcrumb_popup_clamps_inside_viewport_bounds() {
+        let status_h = crate::workbench_app::chrome::tokens::STATUS_HEIGHT;
         let (x, y, h) = compute_breadcrumb_popup_rect(0, 4, 1280.0, 820.0);
         assert!(x >= 8.0 && x + 240.0 <= 1280.0);
-        assert!(y >= 8.0 && y + h <= 820.0);
+        assert!(y >= 8.0 && y + h <= 820.0 - status_h);
 
         let (right_x, small_y, small_h) = compute_breadcrumb_popup_rect(20, 40, 480.0, 260.0);
         assert!(right_x + 240.0 <= 480.0);
-        assert!(small_y >= 8.0 && small_y + small_h <= 260.0);
+        assert!(small_y >= 8.0 && small_y + small_h <= 260.0 - status_h);
     }
 
     #[test]
