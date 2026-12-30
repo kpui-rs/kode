@@ -71,3 +71,8 @@ explorer-new-popup-file = 文件
 explorer-new-popup-directory = 文件夹
 explorer-new-popup-rust-file = Rust 文件
 explorer-menu-always-select-opened = 始终定位已打开文件
+
+# Wave 48 Explorer depth
+explorer-copied-path = 已复制路径：{ $path }
+explorer-reveal-failed = 无法在资源管理器中显示「{ $path }」：{ $reason }
+explorer-open-terminal-failed = 无法在「{ $path }」打开终端：{ $reason }
