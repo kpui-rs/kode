@@ -796,3 +796,9 @@ git-stash-op-busy = 请等待当前 Git 操作完成。
 git-stash-apply-failed = 应用 { $selector } 失败：{ $err }
 git-stash-pop-failed = 弹出 { $selector } 失败：{ $err }
 git-stash-drop-failed = 删除 { $selector } 失败：{ $err }
+
+# Wave 37 File History
+git-show-file-history = 显示文件历史
+git-file-history-no-repo = 文件不在 Git 仓库中
+git-file-history-opened = 正在显示 { $path } 的 Git 历史
+git-file-history-no-active-file = 请先打开一个文件再查看其 Git 历史

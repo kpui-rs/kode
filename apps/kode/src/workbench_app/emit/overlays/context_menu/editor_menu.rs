@@ -23,6 +23,7 @@ pub(crate) enum EditorContextAction {
     GoToDefinition,
     GoToTypeDefinition,
     FormatDocument,
+    ShowFileHistory,
     PluginItem(usize),
 }
 
@@ -39,6 +40,7 @@ impl EditorContextAction {
             Self::GoToDefinition => 5,
             Self::GoToTypeDefinition => 6,
             Self::FormatDocument => 7,
+            Self::ShowFileHistory => 8,
             Self::PluginItem(idx) => 100 + idx as u64,
         }
     }
@@ -54,6 +56,7 @@ impl EditorContextAction {
             5 => Self::GoToDefinition,
             6 => Self::GoToTypeDefinition,
             7 => Self::FormatDocument,
+            8 => Self::ShowFileHistory,
             n if n >= 100 => Self::PluginItem((n - 100) as usize),
             _ => Self::Dismiss,
         }
@@ -116,67 +119,56 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
     let menu = super::super::super::common::key("kode/editor_menu/menu");
     let route = context.routes.editor_context_action;
     let dismiss = route.bind(EditorContextAction::Dismiss.encode());
+    emit_anchored_popup(writer, context, scrim, menu, slot, dismiss, |writer| {
+        emit_edit_rows(writer, context, menu, route);
+        emit_lsp_and_git_rows(writer, context, menu);
+        emit_plugin_editor_items(writer, context, menu);
+    });
+}
+
+/// Emits standard clipboard and selection edit items at the top of the editor menu.
+fn emit_edit_rows(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    menu: NodeKey,
+    route: kpui::prelude::Route<u64>,
+) {
     let cut_lbl = crate::workbench_app::i18n::tr("editor-menu-cut");
     let copy_lbl = crate::workbench_app::i18n::tr("editor-menu-copy");
     let paste_lbl = crate::workbench_app::i18n::tr("editor-menu-paste");
     let select_all_lbl = crate::workbench_app::i18n::tr("editor-menu-select-all");
+    let edit_items = [
+        ContextMenuItem::new(KodeIcon::Cut, &cut_lbl, "Ctrl+X", route.bind(EditorContextAction::Cut.encode())),
+        ContextMenuItem::new(KodeIcon::Copy, &copy_lbl, "Ctrl+C", route.bind(EditorContextAction::Copy.encode())),
+        ContextMenuItem::new(KodeIcon::Paste, &paste_lbl, "Ctrl+V", route.bind(EditorContextAction::Paste.encode())),
+        ContextMenuItem::new(KodeIcon::SelectAll, &select_all_lbl, "Ctrl+A", route.bind(EditorContextAction::SelectAll.encode())),
+    ];
+    emit_menu_items(writer, context, menu, &edit_items);
+}
+
+/// Emits LSP navigation, formatting, and Git file history rows beneath the edit group.
+fn emit_lsp_and_git_rows(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
+    let goto_ready = lsp_ready_for_navigation(context);
+    let has_doc = context.view.has_active_document || context.view.tabs.iter().any(|t| t.active);
     let goto_lbl = crate::workbench_app::i18n::tr("cmd-lsp-goto-definition");
     let goto_type_lbl = crate::workbench_app::i18n::tr("cmd-lsp-goto-type-definition");
     let format_lbl = crate::workbench_app::i18n::tr("km-act-format-document");
-    let edit_items = [
-        ContextMenuItem::new(
-            KodeIcon::Cut,
-            &cut_lbl,
-            "Ctrl+X",
-            route.bind(EditorContextAction::Cut.encode()),
-        ),
-        ContextMenuItem::new(
-            KodeIcon::Copy,
-            &copy_lbl,
-            "Ctrl+C",
-            route.bind(EditorContextAction::Copy.encode()),
-        ),
-        ContextMenuItem::new(
-            KodeIcon::Paste,
-            &paste_lbl,
-            "Ctrl+V",
-            route.bind(EditorContextAction::Paste.encode()),
-        ),
-        ContextMenuItem::new(
-            KodeIcon::SelectAll,
-            &select_all_lbl,
-            "Ctrl+A",
-            route.bind(EditorContextAction::SelectAll.encode()),
-        ),
-    ];
-    let goto_ready = lsp_ready_for_navigation(context);
-    emit_anchored_popup(writer, context, scrim, menu, slot, dismiss, |writer| {
-        emit_menu_items(writer, context, menu, &edit_items);
-        writer.begin_container(menu.child(99), context.styles.shell.controls.menu_separator);
-        writer.end();
-        emit_goto_definition_row(writer, context, menu.child(5), &goto_lbl, goto_ready);
-        emit_lsp_nav_row(
-            writer,
-            context,
-            menu.child(6),
-            KodeIcon::SymbolType,
-            &goto_type_lbl,
-            "Ctrl+Shift+B",
-            EditorContextAction::GoToTypeDefinition,
-            goto_ready,
-        );
-        emit_lsp_nav_row(
-            writer,
-            context,
-            menu.child(7),
-            KodeIcon::Refresh,
-            &format_lbl,
-            "Shift+Alt+F",
-            EditorContextAction::FormatDocument,
-            context.view.has_active_document || context.view.tabs.iter().any(|t| t.active),
-        );
-        emit_plugin_editor_items(writer, context, menu);
-    });
+    let file_history_lbl = crate::workbench_app::i18n::tr("git-show-file-history");
+    writer.begin_container(menu.child(99), context.styles.shell.controls.menu_separator);
+    writer.end();
+    emit_goto_definition_row(writer, context, menu.child(5), &goto_lbl, goto_ready);
+    emit_lsp_nav_row(
+        writer, context, menu.child(6), KodeIcon::SymbolType, &goto_type_lbl,
+        "Ctrl+Shift+B", EditorContextAction::GoToTypeDefinition, goto_ready,
+    );
+    emit_lsp_nav_row(
+        writer, context, menu.child(7), KodeIcon::Refresh, &format_lbl,
+        "Shift+Alt+F", EditorContextAction::FormatDocument, has_doc,
+    );
+    emit_lsp_nav_row(
+        writer, context, menu.child(8), KodeIcon::GitLog, &file_history_lbl,
+        "", EditorContextAction::ShowFileHistory, has_doc,
+    );
 }
 
 /// Appends active plugin-contributed editor context menu items after a separator.
@@ -255,10 +247,19 @@ fn emit_lsp_nav_row(
     let action = context.routes.editor_context_action.bind(variant.encode());
     writer.begin_container(row, context.styles.shell.controls.menu_item);
     writer.on_click(action);
-    writer.a11y(SemanticRole::MenuItem, &format!("{label} {shortcut}"));
+    writer.a11y(
+        SemanticRole::MenuItem,
+        &if shortcut.is_empty() {
+            label.to_owned()
+        } else {
+            format!("{label} {shortcut}")
+        },
+    );
     writer.icon_source(row.child(1), icon.source(), context.styles.text.muted);
     writer.text_styled(row.child(2), context.styles.text.body, label);
-    spacer(writer, context, row.child(3));
-    writer.text_styled(row.child(4), context.styles.text.dim, shortcut);
+    if !shortcut.is_empty() {
+        spacer(writer, context, row.child(3));
+        writer.text_styled(row.child(4), context.styles.text.dim, shortcut);
+    }
     writer.end();
 }

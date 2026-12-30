@@ -74,7 +74,8 @@ fn enable_rules_disable_paste_when_empty_and_mutators_on_root() {
             | ExplorerMenuAction::NewFolder
             | ExplorerMenuAction::CopyPath
             | ExplorerMenuAction::OpenInTerminal
-            | ExplorerMenuAction::RevealInFileManager => {
+            | ExplorerMenuAction::RevealInFileManager
+            | ExplorerMenuAction::ShowFileHistory => {
                 assert!(on_root_empty, "{:?} must stay enabled on root", desc.action);
             }
         }

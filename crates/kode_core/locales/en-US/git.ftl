@@ -838,3 +838,9 @@ git-stash-op-busy = Wait for the current Git operation to finish.
 git-stash-apply-failed = Failed to apply { $selector }: { $err }
 git-stash-pop-failed = Failed to pop { $selector }: { $err }
 git-stash-drop-failed = Failed to drop { $selector }: { $err }
+
+# Wave 37 File History
+git-show-file-history = Show File History
+git-file-history-no-repo = File is not inside a Git repository
+git-file-history-opened = Showing Git history for { $path }
+git-file-history-no-active-file = Open a file first to show its Git history

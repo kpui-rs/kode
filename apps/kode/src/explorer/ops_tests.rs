@@ -53,6 +53,7 @@ fn context_menu_contains_all_eleven_required_actions_in_order() {
         (ExplorerMenuAction::CopyAsPrompt, "explorer-menu-copy-prompt"),
         (ExplorerMenuAction::OpenInTerminal, "explorer-menu-open-terminal"),
         (ExplorerMenuAction::RevealInFileManager, "explorer-menu-reveal"),
+        (ExplorerMenuAction::ShowFileHistory, "git-show-file-history"),
     ];
     let actual: Vec<_> = EXPLORER_CONTEXT_MENU
         .iter()

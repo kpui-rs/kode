@@ -64,7 +64,7 @@ impl GitLogController {
     ///
     /// Keeping the committed list visible while `loading == true` prevents flashing a false
     /// `0 commits` empty state during the background `git log` round-trip.
-    pub(super) fn apply_filter_async(&mut self, filter: GitLogFilter) {
+    pub(in crate::workbench_app::controller::git_log) fn apply_filter_async(&mut self, filter: GitLogFilter) {
         self.filter_generation = self.filter_generation.wrapping_add(1);
         self.async_git.pending_filter = Some(filter);
         self.last_error = None;

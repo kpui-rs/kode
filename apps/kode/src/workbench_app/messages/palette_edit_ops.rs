@@ -7,6 +7,79 @@ use kode_editor::idea_ops::SortLinesOptions;
 
 use super::WorkbenchState;
 use crate::workbench_app::quick_open::QuickOpenAction;
+use crate::workbench_app::services::notifications::ToastSeverity;
+use crate::workbench_app::shell_state::PanelId;
+
+/// Opens the Git Log bottom dock pre-filtered to `workspace_rel_path` in its owning repo.
+pub(super) fn show_file_history_in_git_log(state: &mut WorkbenchState, workspace_rel_path: &str) {
+    state.shell.menu_bar.close();
+    state.shell.close_popup();
+    state.shell.w6.editor_context_menu = None;
+    state.shell.w6.explorer_menu_target = None;
+    state.shell.w6.explorer_menu_anchor = None;
+    state.shell.git_console = false;
+    state.shell.git_filter_bar_open = true;
+    state.shell.activate_panel(PanelId::Git);
+    let outcome = state.controller.try_borrow_mut().ok().map(|mut c| {
+        let ws_root = std::path::PathBuf::from(c.workspace_root_str());
+        c.git_log_mut()
+            .open_file_history_for_path(&ws_root, workspace_rel_path)
+    });
+    match outcome {
+        Some(Ok(display)) => {
+            let msg = crate::workbench_app::i18n::tr_args(
+                "git-file-history-opened",
+                &[("path", kode_core::i18n::ArgValue::Str(&display))],
+            );
+            state.shell.notifications.push_bridged_notice(
+                ToastSeverity::Info,
+                &msg,
+                "Git",
+                super::feedback::current_epoch_ms(),
+            );
+            state.shell.notice = Some(msg);
+        }
+        Some(Err(err)) => {
+            state.shell.notifications.push_bridged_notice(
+                ToastSeverity::Warning,
+                &err,
+                "Git",
+                super::feedback::current_epoch_ms(),
+            );
+            state.shell.notice = Some(err);
+        }
+        None => {}
+    }
+}
+
+/// Handles Explorer context menu `Show File History` without modifying drag-and-drop dispatch.
+pub(super) fn try_handle_explorer_file_history(state: &mut WorkbenchState, action_raw: u64) -> bool {
+    if action_raw != crate::explorer::ops::ExplorerMenuAction::ShowFileHistory as u64 {
+        return false;
+    }
+    let Some(target) = state.shell.w6.explorer_menu_target.take() else {
+        return true;
+    };
+    show_file_history_in_git_log(state, &target);
+    true
+}
+
+/// Opens Git Log history for the active editor tab, or reports when no file tab is open.
+pub(super) fn show_active_file_history(state: &mut WorkbenchState) {
+    let active_path = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|c| c.active_display_path());
+    match active_path {
+        Some(path) if !path.trim().is_empty() => show_file_history_in_git_log(state, &path),
+        _ => {
+            state.shell.notice = Some(crate::workbench_app::i18n::tr(
+                "git-file-history-no-active-file",
+            ));
+        }
+    }
+}
 
 /// Dispatches Domain A editing and Git blame Command Palette entries atomically.
 pub(super) fn apply_edit_palette_action(
@@ -82,10 +155,12 @@ pub(super) fn apply_edit_palette_action(
             Ok(())
         }),
         QuickOpenAction::ToggleGitBlame => {
-            state.shell.w6.blame_visible = !state.shell.w6.blame_visible;
-            if state.shell.w6.blame_visible {
-                crate::workbench_app::emit::editor::gutter_diff::request_blame_async(state, None);
-            }
+            let next = !state.shell.w6.blame_visible;
+            crate::workbench_app::emit::editor::gutter_diff::set_blame_visible(state, next);
+            Ok(())
+        }
+        QuickOpenAction::GitShowFileHistory => {
+            show_active_file_history(state);
             Ok(())
         }
         other => apply_secondary_palette_action(state, other),

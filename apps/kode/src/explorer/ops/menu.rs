@@ -18,6 +18,7 @@ pub(crate) enum ExplorerMenuAction {
     CopyAsPrompt,
     OpenInTerminal,
     RevealInFileManager,
+    ShowFileHistory,
 }
 
 /// Declarative descriptor for one Explorer right-click context menu item.
@@ -119,6 +120,13 @@ pub(crate) const EXPLORER_CONTEXT_MENU: &[ExplorerMenuDescriptor] = &[
     ExplorerMenuDescriptor {
         action: ExplorerMenuAction::RevealInFileManager,
         label: "explorer-menu-reveal",
+        shortcut: "",
+        requires_non_root: false,
+        requires_clipboard: false,
+    },
+    ExplorerMenuDescriptor {
+        action: ExplorerMenuAction::ShowFileHistory,
+        label: "git-show-file-history",
         shortcut: "",
         requires_non_root: false,
         requires_clipboard: false,

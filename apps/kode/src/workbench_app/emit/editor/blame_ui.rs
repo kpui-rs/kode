@@ -10,10 +10,135 @@
 //! Frozen editor left-gutter slot order:
 //! `[Blame (176px, optional)] -> [Fold Chevron (14px)] -> [Diag Dot (8px)] -> [Line Number (auto)] -> [Git Gutter Bar (3px visual / 7px hit)]`.
 
+use std::sync::{Arc, Mutex};
+
 use kode_git::{BLAME_IDLE_REFRESH_MS, BlameLineInfo};
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use crate::workbench_app::emit::common::RenderContext;
+
+/// Timestamped per-line blame snapshot `(line_number_1based, info, fetched_epoch_secs)`.
+pub(crate) type BlameLines = Vec<(u64, BlameLineInfo, i64)>;
+type BlameCacheEntry = (String, u64, BlameLines);
+
+/// Cached `(repo_rel_path, doc_rev)` blame payload preventing redundant subprocesses and cross-file leaks.
+#[derive(Debug, Default)]
+struct BlameCacheInner {
+    generation: u64,
+    in_flight: Option<(String, u64, u64)>,
+    cached: Option<BlameCacheEntry>,
+    active_path: Option<String>,
+}
+
+/// Cloneable thread-safe blame cache stored alongside `GutterAsyncState`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct BlameCacheState {
+    inner: Arc<Mutex<BlameCacheInner>>,
+}
+
+impl BlameCacheState {
+    /// Returns cached lines immediately when `(rel_path, doc_rev)` already matches.
+    pub(crate) fn lookup_cached(
+        &self,
+        rel_path: &str,
+        doc_rev: u64,
+    ) -> Option<Vec<(u64, BlameLineInfo, i64)>> {
+        let mut guard = self.inner.lock().ok()?;
+        let (path_owned, out) = {
+            let (p, rev, lines) = guard.cached.as_ref()?;
+            if p != rel_path || *rev != doc_rev {
+                return None;
+            }
+            (p.clone(), lines.clone())
+        };
+        guard.active_path = Some(path_owned);
+        Some(out)
+    }
+
+    /// Marks `(rel_path, doc_rev)` in-flight and returns its fencing generation, or `None` if active.
+    pub(crate) fn begin_in_flight(&self, rel_path: &str, doc_rev: u64) -> Option<u64> {
+        let mut guard = self.inner.lock().ok()?;
+        if guard
+            .in_flight
+            .as_ref()
+            .is_some_and(|(p, r, _)| p == rel_path && *r == doc_rev)
+        {
+            return None;
+        }
+        let req_gen = guard.generation;
+        guard.in_flight = Some((rel_path.to_owned(), doc_rev, req_gen));
+        Some(req_gen)
+    }
+
+    /// Clears the in-flight marker when a worker completes and reports whether `req_gen` is still current.
+    pub(crate) fn finish_in_flight(&self, rel_path: &str, doc_rev: u64, req_gen: u64) -> bool {
+        let Ok(mut guard) = self.inner.lock() else {
+            return false;
+        };
+        if guard
+            .in_flight
+            .as_ref()
+            .is_some_and(|(p, r, g)| p == rel_path && *r == doc_rev && *g == req_gen)
+        {
+            guard.in_flight = None;
+        }
+        guard.generation == req_gen
+    }
+
+    /// Stores completed blame lines under `(rel_path, doc_rev)` and tags `active_path` when `activate` is true.
+    pub(crate) fn store_with_activation(
+        &self,
+        rel_path: &str,
+        doc_rev: u64,
+        lines: Vec<(u64, BlameLineInfo, i64)>,
+        activate: bool,
+    ) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.cached = Some((rel_path.to_owned(), doc_rev, lines));
+            if activate {
+                guard.active_path = Some(rel_path.to_owned());
+            }
+        }
+    }
+
+    /// Stores completed blame lines under `(rel_path, doc_rev)` and marks `active_path` immediately.
+    #[cfg(test)]
+    pub(crate) fn store(&self, rel_path: &str, doc_rev: u64, lines: Vec<(u64, BlameLineInfo, i64)>) {
+        self.store_with_activation(rel_path, doc_rev, lines, true);
+    }
+
+    /// Advances the fencing generation and detaches the active visible blame path while keeping cache warm.
+    pub(crate) fn clear_active(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.generation = guard.generation.wrapping_add(1);
+            guard.in_flight = None;
+            guard.active_path = None;
+        }
+    }
+
+    /// Returns `true` only when the currently populated `blame_lines` belong to `active_path`.
+    #[must_use]
+    pub(crate) fn matches_active_path(&self, active_path: &str) -> bool {
+        let norm = active_path.replace('\\', "/");
+        if norm.is_empty() {
+            return false;
+        }
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|g| g.active_path.as_deref().map(|p| p == norm))
+            .unwrap_or(false)
+    }
+
+    /// Returns the cached `(rel_path, doc_rev)` key for unit test assertions.
+    #[cfg(test)]
+    pub(crate) fn cached_key(&self) -> Option<(String, u64)> {
+        self.inner
+            .lock()
+            .ok()
+            .and_then(|g| g.cached.as_ref().map(|(p, r, _)| (p.clone(), *r)))
+    }
+}
 
 #[cfg(test)]
 pub(crate) use crate::workbench_app::chrome::tokens::GUTTER_BLAME_WIDTH_PX;
@@ -24,16 +149,16 @@ pub(crate) const EOL_BLAME_HIDE_DELAY_MS: u64 = 160;
 /// Idle debounce window matching `kode_git::BLAME_IDLE_REFRESH_MS` (ms).
 pub(crate) const BLAME_IDLE_DEBOUNCE_MS: u64 = BLAME_IDLE_REFRESH_MS;
 
-/// Formats a compact single-line Inline EOL Blame ghost label: `Alice, 2 days ago • summary`.
+/// Formats a compact single-line Inline EOL Blame ghost label: `Alice, 2d ago · summary`.
 #[must_use]
 pub(crate) fn format_inline_eol_blame(info: &BlameLineInfo, now_epoch_secs: i64) -> String {
     if info.is_uncommitted() {
-        return "You, uncommitted • Not Committed Yet".to_owned();
+        return "You, uncommitted · Not Committed Yet".to_owned();
     }
     let rel = format_relative_age(info.author_time_secs, now_epoch_secs);
     let author = truncate_author(&info.author, 16);
     let summary = truncate_author(&info.summary, 42);
-    format!("{author}, {rel} • {summary}")
+    format!("{author}, {rel} · {summary}")
 }
 
 /// Formats a compact single-line label for the `176px` Gutter Blame slot.
@@ -67,6 +192,14 @@ pub(crate) fn emit_active_line_eol_blame(
     if !active || !context.shell.w6.blame_visible {
         return;
     }
+    if !context
+        .shell
+        .w6
+        .git_gutter_sync
+        .blame_matches_active(&context.view.active_path)
+    {
+        return;
+    }
     let Some((_, info, now_secs)) = context
         .shell
         .w6
@@ -76,7 +209,7 @@ pub(crate) fn emit_active_line_eol_blame(
     else {
         return;
     };
-    let label = format!("    {}", format_inline_eol_blame(info, *now_secs));
+    let label = format!("      {}", format_inline_eol_blame(info, *now_secs));
     writer.text_styled(node, context.styles.text.dim, &label);
 }
 
@@ -162,7 +295,7 @@ mod tests {
             .first()
             .unwrap_or_else(|| panic!("expected parsed blame line"));
         let ghost = format_inline_eol_blame(info, 1_000 + 2 * 86_400);
-        assert!(ghost.contains("Alice, 2d ago"), "got {ghost}");
+        assert!(ghost.contains("Alice, 2d ago · "), "got {ghost}");
         assert!(ghost.contains("fix: diff viewport clipping"), "got {ghost}");
         assert!(format_inline_eol_blame(&BlameLineInfo::uncommitted(), 5_000).contains("uncommitted"));
         assert!(blame_age_intensity(1_000, 1_000) > blame_age_intensity(1_000, 1_000 + 400 * 86_400));

@@ -36,7 +36,7 @@ struct ComputedGutterKey { rel_path: String, doc_rev: u64, saved_rev: u64, sourc
 
 enum GutterJobResult {
     HeadBlob { rel_path: String, text: Option<String> },
-    Blame { rel_path: String, lines: Vec<(u64, BlameLineInfo, i64)> },
+    Blame { rel_path: String, doc_rev: u64, req_gen: u64, lines: Vec<(u64, BlameLineInfo, i64)> },
 }
 
 #[derive(Debug)]
@@ -44,7 +44,6 @@ struct GutterChannel {
     tx: Sender<GutterJobResult>,
     rx: Receiver<GutterJobResult>,
     in_flight_head: Option<String>,
-    in_flight_blame: Option<String>,
     /// Cached HEAD blob per repo-relative path; inner `None` negative-caches missing/untracked files.
     base_blob: Option<(String, Option<String>)>,
     /// Last `(path, doc_rev, saved_rev, source_gen)` processed for live gutter refresh.
@@ -59,7 +58,7 @@ impl Default for GutterChannel {
     fn default() -> Self {
         let (tx, rx) = mpsc::channel();
         Self {
-            tx, rx, in_flight_head: None, in_flight_blame: None, base_blob: None,
+            tx, rx, in_flight_head: None, base_blob: None,
             computed_key: None, pending_debounce: None, debounce_timer_armed: false,
         }
     }
@@ -69,6 +68,15 @@ impl Default for GutterChannel {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct GutterAsyncState {
     inner: Arc<Mutex<GutterChannel>>,
+    blame: super::blame_ui::BlameCacheState,
+}
+
+impl GutterAsyncState {
+    /// Returns `true` when the active visible `blame_lines` belong to `active_path`.
+    #[must_use]
+    pub(crate) fn blame_matches_active(&self, active_path: &str) -> bool {
+        self.blame.matches_active_path(active_path)
+    }
 }
 
 /// Computes a real line-level `GitGutterSnapshot` with status bars and hunk previews.
@@ -91,6 +99,7 @@ pub(crate) fn compute_gutter_snapshot(
 
 /// Schedules a non-blocking `git show HEAD:<rel_path>` fetch when the base blob is missing or stale.
 pub(crate) fn ensure_head_blob_requested(state: &mut WorkbenchState, wake: Option<AsyncWakeHandle>) {
+    if state.shell.w6.blame_visible { request_blame_async(state, wake.clone()); }
     let Some((root, rel_path)) = active_repo_rel_path(state) else { return; };
     let tx = {
         let Ok(mut guard) = state.shell.w6.git_gutter_sync.inner.lock() else { return; };
@@ -107,22 +116,36 @@ pub(crate) fn ensure_head_blob_requested(state: &mut WorkbenchState, wake: Optio
     });
 }
 
-/// Schedules a non-blocking `git blame --line-porcelain <rel_path>` fetch for the active file.
+/// Toggles inline Git Blame cleanly: clears visible annotations immediately when disabled,
+/// or serves cached/async blame for the active `(path, doc_rev)` when enabled.
+pub(crate) fn set_blame_visible(state: &mut WorkbenchState, visible: bool) {
+    state.shell.w6.blame_visible = visible;
+    if !visible {
+        state.shell.w6.blame_lines.clear();
+        state.shell.w6.git_gutter_sync.blame.clear_active();
+        return;
+    }
+    let wake = state.controller.try_borrow().ok().and_then(|c| c.wake_handle());
+    request_blame_async(state, wake);
+}
+
+/// Schedules a non-blocking `git blame --line-porcelain <rel_path>` fetch cached per `(path, doc_rev)`.
 pub(crate) fn request_blame_async(state: &mut WorkbenchState, wake: Option<AsyncWakeHandle>) {
-    let Some((root, rel_path)) = active_repo_rel_path(state) else { return; };
-    let tx = {
-        let Ok(mut guard) = state.shell.w6.git_gutter_sync.inner.lock() else { return; };
-        if guard.in_flight_blame.as_deref() == Some(rel_path.as_str()) { return; }
-        guard.in_flight_blame = Some(rel_path.clone());
-        guard.tx.clone()
-    };
+    let Some((root, rel_path, doc_rev)) = active_repo_rel_path_and_rev(state) else { return; };
+    let blame_cache = state.shell.w6.git_gutter_sync.blame.clone();
+    if let Some(lines) = blame_cache.lookup_cached(&rel_path, doc_rev) {
+        if state.shell.w6.blame_lines != lines { state.shell.w6.blame_lines = lines; }
+        return;
+    }
+    let Some(req_gen) = blame_cache.begin_in_flight(&rel_path, doc_rev) else { return; };
+    let Ok(tx) = state.shell.w6.git_gutter_sync.inner.lock().map(|g| g.tx.clone()) else { return; };
     let path_for_worker = rel_path.clone();
     let _ = spawn_git_async(root, vec!["blame".to_owned(), "--line-porcelain".to_owned(), "--".to_owned(), rel_path], true, move |res| {
         let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
         let parsed = res.ok().filter(|r| r.success).and_then(|r| String::from_utf8(r.stdout).ok())
             .map(|text| parse_blame_porcelain(&text)).unwrap_or_default();
         let lines = parsed.into_iter().enumerate().map(|(i, info)| ((i + 1) as u64, info, now_secs)).collect();
-        let _ = tx.send(GutterJobResult::Blame { rel_path: path_for_worker, lines });
+        let _ = tx.send(GutterJobResult::Blame { rel_path: path_for_worker, doc_rev, req_gen, lines });
         if let Some(handle) = wake { handle.notify(); }
     });
 }
@@ -134,14 +157,12 @@ pub(crate) fn poll_gutter_async(state: &mut WorkbenchState) -> bool {
         let Ok(mut guard) = state.shell.w6.git_gutter_sync.inner.lock() else { return false; };
         let mut items = Vec::new();
         while let Ok(item) = guard.rx.try_recv() {
-            match &item {
-                GutterJobResult::HeadBlob { .. } => guard.in_flight_head = None,
-                GutterJobResult::Blame { .. } => guard.in_flight_blame = None,
-            }
+            if matches!(&item, GutterJobResult::HeadBlob { .. }) { guard.in_flight_head = None; }
             items.push(item);
         }
         items
     };
+    let active_blame_key = active_repo_rel_path_and_rev(state).map(|(_, p, r)| (p, r));
     for item in drained {
         match item {
             GutterJobResult::HeadBlob { rel_path, text } => {
@@ -158,11 +179,16 @@ pub(crate) fn poll_gutter_async(state: &mut WorkbenchState) -> bool {
                     changed = true;
                 }
             }
-            GutterJobResult::Blame { rel_path, lines } if active_repo_rel_path(state).is_some_and(|(_, cur)| cur == rel_path) => {
-                state.shell.w6.blame_lines = lines;
-                changed = true;
+            GutterJobResult::Blame { rel_path, doc_rev, req_gen, lines } => {
+                let is_current = state.shell.w6.git_gutter_sync.blame.finish_in_flight(&rel_path, doc_rev, req_gen);
+                if active_blame_key.as_ref().is_some_and(|(cur, rev)| cur == &rel_path && *rev == doc_rev) {
+                    state.shell.w6.git_gutter_sync.blame.store_with_activation(&rel_path, doc_rev, lines.clone(), is_current);
+                    if is_current {
+                        state.shell.w6.blame_lines = lines;
+                    }
+                    changed = true;
+                }
             }
-            GutterJobResult::Blame { .. } => {}
         }
     }
     changed
@@ -332,14 +358,18 @@ pub(crate) fn gutter_bar_click_action(context: &RenderContext<'_>, line_number: 
         .map(|(idx, _)| context.routes.w10.gutter_popup_op.bind(1000 + idx as u64))
 }
 
-fn active_repo_rel_path(state: &WorkbenchState) -> Option<(PathBuf, String)> {
+fn active_repo_rel_path_and_rev(state: &WorkbenchState) -> Option<(PathBuf, String, u64)> {
     let c = state.controller.try_borrow().ok()?;
     if !c.is_git_repo() { return None; }
-    // Skip synthetic tabs (e.g. Welcome or untitled buffers) with no backing file on disk.
-    c.active_tab()?.buffer().metadata().path()?;
+    let buf = c.active_tab()?.buffer();
+    buf.metadata().path()?;
     let rel = c.active_display_path()?;
     if rel.is_empty() || rel.starts_with("untitled") { return None; }
-    Some((PathBuf::from(c.workspace_root_str()), rel.replace('\\', "/")))
+    Some((PathBuf::from(c.workspace_root_str()), rel.replace('\\', "/"), buf.revision().raw()))
+}
+
+fn active_repo_rel_path(state: &WorkbenchState) -> Option<(PathBuf, String)> {
+    active_repo_rel_path_and_rev(state).map(|(root, rel, _)| (root, rel))
 }
 
 /// Reports whether a HEAD-blob request is currently in flight (test inspection helper).
@@ -418,72 +448,5 @@ fn push_hunk(removed: &[&str], added: &[&str], cur_start_0: usize, statuses: &mu
 }
 
 #[cfg(test)]
-mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use kpui::prelude::WindowId;
-    use super::*;
-    use crate::workbench_app::controller::KodeWorkbench;
-
-    static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-    fn temp_repo(base: &str) -> (PathBuf, WorkbenchState) {
-        let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("kode-w23-gutter-{}-{id}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        let git = |args: &[&str]| {
-            let out = std::process::Command::new("git").current_dir(&root).args(args).output().unwrap_or_else(|e| panic!("git: {e}"));
-            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-        };
-        git(&["init", "--quiet"]); git(&["config", "user.email", "t@example.com"]); git(&["config", "user.name", "T"]);
-        std::fs::write(root.join("perf_500.rs"), base).unwrap_or_else(|e| panic!("write: {e}"));
-        git(&["add", "perf_500.rs"]); git(&["commit", "--quiet", "-m", "init"]);
-        let mut c = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb: {e}"));
-        c.open_file("perf_500.rs").unwrap_or_else(|e| panic!("open: {e}"));
-        (root, WorkbenchState::new(Rc::new(RefCell::new(c)), WindowId::INVALID))
-    }
-
-    #[test]
-    fn unsaved_keystroke_burst_debounces_until_120ms_and_save_recomputes_immediately() {
-        let base: String = (0..500).map(|i| format!("let line_{i} = {i};\n")).collect();
-        let (root, mut state) = temp_repo(&base);
-        enqueue_head_blob_for_test(&state, "perf_500.rs", &base);
-        assert!(poll_gutter_async(&mut state));
-        assert_eq!(state.shell.w6.git_gutter.as_ref().map(|s| s.hunks().len()), Some(0));
-        let t0 = Instant::now();
-        for ch in ["a", "b"] {
-            { let mut c = state.controller.borrow_mut(); c.select_byte_range(0, 0); let _ = c.replace_selection_or_insert(ch); }
-            assert!(!refresh_active_gutter_debounced_at(&mut state, None, t0 + Duration::from_millis(20)));
-            assert_eq!(state.shell.w6.git_gutter.as_ref().map(|s| s.hunks().len()), Some(0));
-        }
-        let burst = t0 + Duration::from_millis(20);
-        assert!(!refresh_active_gutter_debounced_at(&mut state, None, burst + Duration::from_millis(119)));
-        assert!(refresh_active_gutter_debounced_at(&mut state, None, burst + GUTTER_DEBOUNCE));
-        assert_eq!(state.shell.w6.git_gutter.as_ref().map(|s| s.hunks().len()), Some(1));
-        { let mut c = state.controller.borrow_mut(); c.select_byte_range(0, 0); let _ = c.replace_selection_or_insert("// save\n"); }
-        assert!(!refresh_active_gutter_debounced_at(&mut state, None, burst + Duration::from_millis(200)));
-        { let mut c = state.controller.borrow_mut(); c.save_active().unwrap_or_else(|e| panic!("save: {e}")); }
-        assert!(refresh_active_gutter_debounced_at(&mut state, None, burst + Duration::from_millis(201)));
-        assert!(state.shell.w6.git_gutter.as_ref().is_some_and(|s| !s.hunks().is_empty()));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn debounce_timer_notifies_async_wake_once_after_window() {
-        let base = "fn main() {\n    let x = 1;\n}\n";
-        let (root, mut state) = temp_repo(base);
-        enqueue_head_blob_for_test(&state, "perf_500.rs", base);
-        let _ = poll_gutter_async(&mut state);
-        let wake = AsyncWakeHandle::default();
-        { let mut c = state.controller.borrow_mut(); c.select_byte_range(0, 0); let _ = c.replace_selection_or_insert("// x\n"); }
-        assert!(!refresh_active_gutter_debounced(&mut state, Some(wake.clone())));
-        assert!(!wake.take());
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline && !wake.take() { std::thread::sleep(Duration::from_millis(10)); }
-        assert!(refresh_active_gutter_debounced(&mut state, Some(wake)));
-        assert_eq!(state.shell.w6.git_gutter.as_ref().map(|s| s.hunks().len()), Some(1));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
+#[path = "gutter_diff_tests.rs"]
+mod tests;

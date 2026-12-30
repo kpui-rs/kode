@@ -38,6 +38,7 @@ pub(crate) enum ExplorerMenuDispatch {
     CopyClipboardText(String),
     OpenTerminalAt(PathBuf),
     PlatformCommand(PlatformCommand),
+    ShowFileHistory(String),
 }
 
 /// Controller-scoped wrapper coordinating `ExplorerOpsState`, drag, inline input, and recent.
@@ -327,6 +328,11 @@ impl ExplorerOpsController {
                 Ok(ExplorerMenuDispatch::PlatformCommand(build_reveal_command(
                     window, &abs,
                 )))
+            }
+            ExplorerMenuAction::ShowFileHistory => {
+                let path = target.path;
+                self.state.close_context_menu();
+                Ok(ExplorerMenuDispatch::ShowFileHistory(path))
             }
         }
     }

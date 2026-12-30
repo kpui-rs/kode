@@ -98,6 +98,8 @@ pub(crate) enum QuickOpenAction {
     FoldLevel2,
     /// Toggles inline/gutter Git Blame annotations.
     ToggleGitBlame,
+    /// Opens Git Log pre-filtered to the active file's repository-relative path.
+    GitShowFileHistory,
     /// Opens the centered `Stash Changes…` modal dialog.
     GitStashChanges,
     /// Pops `stash@{0}` safely in the background with Toast feedback.
@@ -217,6 +219,7 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("git.push", "cmd-git-push", "cmd-cat-git", "git push branch", QuickOpenAction::Command(Command::PushCurrentBranch)),
     def("git.branches", "cmd-git-branches", "cmd-cat-git", "git branch checkout", QuickOpenAction::Command(Command::ToggleBranchPopup)),
     def("git.log", "cmd-git-log", "cmd-cat-git", "git log history graph", QuickOpenAction::Command(Command::OpenGitLog)),
+    def("git.file_history", "cmd-git-file-history", "cmd-cat-git", "git log file history commits", QuickOpenAction::GitShowFileHistory),
     def("git.console", "cmd-git-console", "cmd-cat-git", "git console output", QuickOpenAction::Command(Command::GitConsole)),
     def("git.stash_changes", "cmd-git-stash-changes", "cmd-cat-git", "git stash changes save wip untracked", QuickOpenAction::GitStashChanges),
     def("git.stash_pop_latest", "cmd-git-stash-pop-latest", "cmd-cat-git", "git stash pop latest unstash apply", QuickOpenAction::GitPopLatestStash),

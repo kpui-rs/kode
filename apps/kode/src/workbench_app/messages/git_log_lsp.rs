@@ -352,8 +352,9 @@ fn apply_commit_menu_outcome(state: &mut WorkbenchState, outcome: CommitMenuExec
         }
         CommitMenuExecution::RequestCreateBranch { target_oid, short_oid } => {
             state.shell.open_popup = Some(PopupKind::Branch);
-            state.shell.new_branch_open = true;
-            state.shell.new_branch_error = None;
+            state.shell.new_branch_name.clear();
+            state.shell.new_branch_open = true; state.shell.new_branch_error = None;
+            state.shell.active_input = ActiveInput::NewBranch;
             state.shell.w6.pending_branch_base = Some((target_oid, short_oid.clone()));
             state.shell.notice = Some(tr_args("git-create-branch-from", &[("short", ArgValue::Str(&short_oid))]));
         }
