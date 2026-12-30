@@ -24,6 +24,13 @@ impl KodeWorkbench {
             .map_err(|error| format!("explorer expansion could not start: {error}"))
     }
 
+    /// Queues a bounded sole-child chain expansion so compacted packages appear immediately.
+    pub(crate) fn expand_directory_chain(&mut self, relative_directory: &str) -> Result<(), String> {
+        self.explorer
+            .request_expand_chain(relative_directory.to_owned())
+            .map_err(|error| format!("explorer chain expansion could not start: {error}"))
+    }
+
     /// Toggles one real Explorer directory through the app-owned collapsed projection.
     pub(crate) fn toggle_directory(&mut self, relative_directory: &str) -> Result<bool, String> {
         self.explorer

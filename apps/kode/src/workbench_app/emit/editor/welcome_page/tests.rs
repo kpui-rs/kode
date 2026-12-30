@@ -351,3 +351,27 @@ fn closing_last_tab_renders_centered_welcome_with_zero_stray_top_left_text() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn welcome_start_open_file_normalizes_trailing_ellipsis_without_dropping_a11y_in_both_locales() {
+    use super::welcome_sections::display_ellipsis;
+
+    assert_eq!(display_ellipsis("Open File...").as_ref(), "Open File\u{2026}");
+    assert_eq!(display_ellipsis("Open Folder...").as_ref(), "Open Folder\u{2026}");
+    assert_eq!(display_ellipsis("打开文件...").as_ref(), "打开文件\u{2026}");
+    assert_eq!(display_ellipsis("打开文件夹...").as_ref(), "打开文件夹\u{2026}");
+    assert_eq!(display_ellipsis("New File").as_ref(), "New File");
+
+    let mut session = welcome_session("open-file-ellipsis");
+    session
+        .dispatch_message(WorkbenchMsg::Noop)
+        .unwrap_or_else(|error| panic!("{error}"));
+    let editor = session.scopes.editor;
+    let kernel = session.runtime.kernel();
+    let slots = kernel.committed_scope_slots(editor).unwrap_or(&[]);
+    let expected_display = display_ellipsis(&tr("welcome-action-open-file")).into_owned();
+    assert!(
+        slots.iter().any(|slot| kernel.committed_text(editor, slot) == Some(expected_display.as_str())),
+        "expected Welcome Start row to render {expected_display:?}"
+    );
+}

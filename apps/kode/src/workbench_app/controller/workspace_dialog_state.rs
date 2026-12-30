@@ -123,7 +123,7 @@ impl KodeWorkbench {
     ) -> Result<(), String> {
         workbench.record_current_workspace_recent();
         if let Some(directory) = initial_directory {
-            workbench.expand_directory(&directory)?;
+            workbench.expand_directory_chain(&directory)?;
         }
         workbench
             .terminal

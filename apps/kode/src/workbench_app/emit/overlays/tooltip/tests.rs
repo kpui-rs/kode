@@ -117,6 +117,55 @@ fn topbar_search_and_settings_tooltips_expose_real_shortcuts() {
 }
 
 #[test]
+fn explorer_row_tooltip_uses_dynamic_path_and_invalidates_overlay_signature() {
+    use crate::workbench_app::messages::impact::ImpactSnapshot;
+    use crate::workbench_app::messages::WorkbenchState;
+    use kpui::prelude::WindowId;
+
+    let controller = crate::workbench_app::KodeWorkbench::new(env!("CARGO_MANIFEST_DIR"))
+        .unwrap_or_else(|e| panic!("controller init failed: {e}"));
+    let mut state = WorkbenchState::new(
+        std::rc::Rc::new(std::cell::RefCell::new(controller)),
+        WindowId::INVALID,
+    );
+    let sig_idle = ImpactSnapshot::capture(&state).overlay_sig;
+    let t0 = Instant::now();
+    let (generation, delay) = state.w10.tooltip.on_hover_enter_with_text(
+        TooltipTargetId::ExplorerRow(99),
+        Rect::from_xywh(12.0, 96.0, 220.0, 24.0),
+        Some("src/main/java/ja/agent/observability".to_owned()),
+        t0,
+    );
+    assert_eq!(delay, Duration::from_millis(350));
+    assert!(state.w10.tooltip.poll_due(t0 + Duration::from_millis(349)).is_none());
+    let active = state
+        .w10
+        .tooltip
+        .poll_due(t0 + delay)
+        .unwrap_or_else(|| panic!("Explorer tooltip should fire at 350ms"));
+    assert_eq!(active.shown_gen(), generation);
+    assert_eq!(active.dynamic_text(), Some("src/main/java/ja/agent/observability"));
+    assert_eq!(active.formatted_label(), "src/main/java/ja/agent/observability");
+
+    // Visibility, text, and anchor changes must each invalidate REGION_OVERLAY.
+    let sig_shown = ImpactSnapshot::capture(&state).overlay_sig;
+    assert_ne!(sig_idle, sig_shown, "tooltip reveal must change overlay_sig");
+
+    let _ = state.w10.tooltip.on_hover_enter_with_text(
+        TooltipTargetId::ExplorerRow(99),
+        Rect::from_xywh(12.0, 140.0, 220.0, 24.0),
+        Some("src/main/java/ja/agent/observability".to_owned()),
+        t0 + delay,
+    );
+    let _ = state.w10.tooltip.poll_due(t0 + delay + TOOLTIP_TRANSFER_DWELL_DURATION);
+    let sig_moved = ImpactSnapshot::capture(&state).overlay_sig;
+    assert_ne!(sig_shown, sig_moved, "tooltip anchor/gen change must change overlay_sig");
+
+    state.w10.tooltip.dismiss();
+    assert_eq!(ImpactSnapshot::capture(&state).overlay_sig, sig_idle);
+}
+
+#[test]
 fn stale_hover_leave_is_fenced_by_tooltip_gen() {
     let mut tracker = TooltipTracker::new();
     let t0 = Instant::now();

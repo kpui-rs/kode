@@ -24,20 +24,42 @@ pub(crate) fn update_hover_tooltip(
         state.w10.tooltip.dismiss();
         return had_tooltip;
     }
-    let Some((target, anchor)) = ctx.and_then(|c| hit_test_tooltip_target_ctx(state, c, pos))
+    let Some((target, anchor, dynamic_text)) = ctx.and_then(|c| hit_test_tooltip_target_ctx(state, c, pos))
     else {
         let current = state.w10.tooltip.current_gen();
         state.w10.tooltip.on_hover_leave(current);
         return had_tooltip && state.w10.tooltip.active().is_none();
     };
-    if state.w10.tooltip.current_target() == Some(target) {
+    if state.w10.tooltip.current_target() == Some(target)
+        && state.w10.tooltip.current_dynamic_text() == dynamic_text.as_deref()
+    {
         return false;
     }
-    let _ = state
+    let (_gen, delay) = state
         .w10
         .tooltip
-        .on_hover_enter(target, anchor, std::time::Instant::now());
+        .on_hover_enter_with_text(target, anchor, dynamic_text, std::time::Instant::now());
+    schedule_tooltip_wake(state, delay);
     had_tooltip && state.w10.tooltip.active().is_none()
+}
+
+/// Wakes the native event loop right after the tooltip dwell deadline expires.
+fn schedule_tooltip_wake(state: &WorkbenchState, delay: std::time::Duration) {
+    let wake = state
+        .controller
+        .try_borrow()
+        .ok()
+        .and_then(|controller| controller.wake_handle());
+    let Some(wake) = wake else {
+        return;
+    };
+    let sleep_for = delay + std::time::Duration::from_millis(12);
+    let _ = std::thread::Builder::new()
+        .name("kode-tooltip-dwell".to_owned())
+        .spawn(move || {
+            std::thread::sleep(sleep_for);
+            wake.notify();
+        });
 }
 
 /// Resolves hovered tooltip target directly from committed KPUI control bounds.
@@ -45,7 +67,7 @@ fn hit_test_tooltip_target_ctx(
     state: &WorkbenchState,
     ctx: &EventCtx<'_>,
     pos: Point<Px>,
-) -> Option<(TooltipTargetId, Rect<Px>)> {
+) -> Option<(TooltipTargetId, Rect<Px>, Option<String>)> {
     const TOPBAR_TARGETS: [(NodeKey, TooltipTargetId); 8] = [
         (
             NodeKey::from_str("kode/topbar/menu"),
@@ -80,23 +102,23 @@ fn hit_test_tooltip_target_ctx(
             TooltipTargetId::WindowClose,
         ),
     ];
-    if let Some(hit) = find_hit_in_table(ctx, pos, &TOPBAR_TARGETS) {
-        return Some(hit);
+    if let Some((target, rect)) = find_hit_in_table(ctx, pos, &TOPBAR_TARGETS) {
+        return Some((target, rect, None));
     }
     let tab_targets = [
         (TAB_ACTIONS_KEY.child(4), TooltipTargetId::EditorNewTab),
         (TAB_ACTIONS_KEY.child(5), TooltipTargetId::EditorSplit),
     ];
-    if let Some(hit) = find_hit_in_table(ctx, pos, &tab_targets) {
-        return Some(hit);
+    if let Some((target, rect)) = find_hit_in_table(ctx, pos, &tab_targets) {
+        return Some((target, rect, None));
     }
     if state
         .controller
         .try_borrow()
         .is_ok_and(|c| c.is_diff_toolbar_active())
-        && let Some(hit) = hit_test_diff_toolbar_ctx(ctx, pos)
+        && let Some((target, rect)) = hit_test_diff_toolbar_ctx(ctx, pos)
     {
-        return Some(hit);
+        return Some((target, rect, None));
     }
     hit_test_panel_tooltips_ctx(state, ctx, pos)
 }
@@ -126,12 +148,12 @@ fn hit_test_panel_tooltips_ctx(
     state: &WorkbenchState,
     ctx: &EventCtx<'_>,
     pos: Point<Px>,
-) -> Option<(TooltipTargetId, Rect<Px>)> {
+) -> Option<(TooltipTargetId, Rect<Px>, Option<String>)> {
     for panel in PanelId::ALL {
         if !state.shell.placement(panel).hidden {
             let key = NodeKey::from_str("kode/panel").child(panel.raw());
             if let Some(rect) = hit_rect(ctx, key, pos) {
-                return Some((TooltipTargetId::StripePanel(panel), rect));
+                return Some((TooltipTargetId::StripePanel(panel), rect, None));
             }
         }
     }
@@ -145,13 +167,15 @@ fn hit_test_panel_tooltips_ctx(
             (tools.child(14), TooltipTargetId::ExplorerLocateActive),
             (tools.child(30), TooltipTargetId::ExplorerMore),
         ];
-        if let Some(hit) = find_hit_in_table(ctx, pos, &explorer_targets) {
-            return Some(hit);
+        if let Some((target, rect)) = find_hit_in_table(ctx, pos, &explorer_targets) {
+            return Some((target, rect, None));
         }
-        if let Some(hit) = crate::workbench_app::input::explorer_view::hit_test_explorer_row_tooltip(
-            state, ctx, pos,
-        ) {
-            return Some(hit);
+        if let Some((target, rect, text)) =
+            crate::workbench_app::input::explorer_view::hit_test_explorer_row_tooltip(
+                state, ctx, pos,
+            )
+        {
+            return Some((target, rect, Some(text)));
         }
     }
     if state.shell.bottom.open && state.shell.bottom.active == PanelId::Terminal {
@@ -166,8 +190,8 @@ fn hit_test_panel_tooltips_ctx(
             ),
             (BOTTOM_HEADER_TOOLS_KEY.child(9), TooltipTargetId::DockMore),
         ];
-        if let Some(hit) = find_hit_in_table(ctx, pos, &terminal_targets) {
-            return Some(hit);
+        if let Some((target, rect)) = find_hit_in_table(ctx, pos, &terminal_targets) {
+            return Some((target, rect, None));
         }
     }
     if state.shell.bottom.open
@@ -185,8 +209,8 @@ fn hit_test_panel_tooltips_ctx(
             (rail.child(7), TooltipTargetId::GitLogExpandAll),
             (rail.child(8), TooltipTargetId::GitLogCollapseAll),
         ];
-        if let Some(hit) = find_hit_in_table(ctx, pos, &rail_targets) {
-            return Some(hit);
+        if let Some((target, rect)) = find_hit_in_table(ctx, pos, &rail_targets) {
+            return Some((target, rect, None));
         }
     }
     None

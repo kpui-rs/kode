@@ -33,8 +33,9 @@ pub(super) fn emit_start_link_row(
     writer.on_key_event(action);
     writer.set_focus_spec(FocusSpec::tab_stop(0));
     writer.a11y(SemanticRole::Button, label);
+    let display = display_ellipsis(label);
     writer.icon_source(node.child(1), icon.source(), styles.accent());
-    writer.text_styled(node.child(2), styles.accent(), label);
+    writer.text_styled(node.child(2), styles.accent(), &display);
     writer.begin_container(node.child(3), styles.spacer());
     writer.end();
     writer.end();
@@ -54,7 +55,8 @@ pub(super) fn emit_more_link_row(
     writer.on_key_event(action);
     writer.set_focus_spec(FocusSpec::tab_stop(0));
     writer.a11y(SemanticRole::Button, label);
-    writer.text_styled(node.child(1), styles.accent(), label);
+    let display = display_ellipsis(label);
+    writer.text_styled(node.child(1), styles.accent(), &display);
     writer.begin_container(node.child(2), styles.spacer());
     writer.end();
     writer.end();
@@ -147,6 +149,15 @@ pub(super) fn format_recent_parent_dir(raw: &str) -> String {
     }
     let tail: String = chars[chars.len() - (MAX_PATH_CHARS - 1)..].iter().collect();
     format!("…{tail}")
+}
+
+/// Replaces trailing ASCII `"..."` with hinted Unicode ellipsis so dots never coalesce at 13px.
+pub(super) fn display_ellipsis(label: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(stem) = label.strip_suffix("...") {
+        std::borrow::Cow::Owned(format!("{stem}\u{2026}"))
+    } else {
+        std::borrow::Cow::Borrowed(label)
+    }
 }
 
 /// Char-safely truncates a display label so CJK names never split a UTF-8 sequence.

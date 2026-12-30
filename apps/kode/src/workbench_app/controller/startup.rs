@@ -211,7 +211,7 @@ impl KodeWorkbench {
             && let Some(first_dir) = super::first_expandable_directory(&self.explorer)
         {
             self.startup.root_dir_expanded = true;
-            let _ = self.expand_directory(&first_dir);
+            let _ = self.expand_directory_chain(&first_dir);
             changed = true;
         }
         let opens_changed = self.poll_async_opens();
