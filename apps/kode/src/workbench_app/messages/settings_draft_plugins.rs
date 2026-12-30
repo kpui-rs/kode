@@ -250,43 +250,72 @@ fn toggle_plugin_by_index(state: &mut WorkbenchState, idx: usize) {
     let disabled_json = cfg.to_disabled_json_array();
     let enabled_json = cfg.to_enabled_json_array();
 
-    // Update live draft AND persist immediately so live toggles survive even without clicking OK.
-    edit(&mut state.shell.settings, "plugins.disabled", &disabled_json);
-    edit(&mut state.shell.settings, "plugins.enabled", &enabled_json);
+    let fallback_theme = if !next_enabled {
+        active_plugin_theme_fallback(state, &plugin_id)
+    } else {
+        None
+    };
+    persist_plugin_toggle_settings(state, &disabled_json, &enabled_json, fallback_theme);
+    sync_quick_open_commands(state);
+}
+
+fn active_plugin_theme_fallback(
+    state: &WorkbenchState,
+    plugin_id: &str,
+) -> Option<(&'static str, &'static str, crate::workbench_app::theme::UiTheme)> {
+    let prefix = format!("plugin:{}:", plugin_id.to_ascii_lowercase());
+    state
+        .shell
+        .settings
+        .v5
+        .selected_theme_id
+        .starts_with(&prefix)
+        .then(|| {
+            if state.shell.theme == crate::workbench_app::theme::UiTheme::Dark {
+                ("kode-dark", "\"dark\"", crate::workbench_app::theme::UiTheme::Dark)
+            } else {
+                ("kode-light", "\"light\"", crate::workbench_app::theme::UiTheme::Light)
+            }
+        })
+}
+
+/// Updates draft, persisted `settings.jsonc`, and baseline together so toggles leave no dirty draft.
+fn persist_plugin_toggle_settings(
+    state: &mut WorkbenchState,
+    disabled_json: &str,
+    enabled_json: &str,
+    fallback_theme: Option<(&'static str, &'static str, crate::workbench_app::theme::UiTheme)>,
+) {
+    edit(&mut state.shell.settings, "plugins.disabled", disabled_json);
+    edit(&mut state.shell.settings, "plugins.enabled", enabled_json);
+    if let Some((fallback, polarity_lit, polarity)) = fallback_theme {
+        let lit = format!("\"{fallback}\"");
+        state.shell.settings.v5.selected_theme_id = fallback.to_owned();
+        state.shell.settings.theme = polarity;
+        edit(&mut state.shell.settings, "workbench.colorTheme", &lit);
+        edit(&mut state.shell.settings, "workbench.themeId", &lit);
+        edit(&mut state.shell.settings, "workbench.theme", polarity_lit);
+    }
     if state.shell.settings.file_path.is_some() {
-        let _ = state
-            .shell
-            .settings
-            .apply_jsonc_update("plugins.disabled", &disabled_json);
-        let _ = state
-            .shell
-            .settings
-            .apply_jsonc_update("plugins.enabled", &enabled_json);
+        let _ = state.shell.settings.apply_jsonc_update("plugins.disabled", disabled_json);
+        let _ = state.shell.settings.apply_jsonc_update("plugins.enabled", enabled_json);
+        if let Some((fallback, polarity_lit, _)) = fallback_theme {
+            let lit = format!("\"{fallback}\"");
+            let _ = state.shell.settings.apply_jsonc_update("workbench.colorTheme", &lit);
+            let _ = state.shell.settings.apply_jsonc_update("workbench.themeId", &lit);
+            let _ = state.shell.settings.apply_jsonc_update("workbench.theme", polarity_lit);
+        }
         if let Some(session) = state.shell.settings.draft_session.as_mut() {
             session.persisted_baseline.jsonc_source = state.shell.settings.jsonc_source.clone();
+            if let Some((fallback, _, polarity)) = fallback_theme {
+                session.draft.v5.selected_theme_id = fallback.to_owned();
+                session.draft.theme = polarity;
+                session.persisted_baseline.v5.selected_theme_id = fallback.to_owned();
+                session.persisted_baseline.theme = polarity;
+                session.live_preview_override = None;
+            }
         }
     }
-    if !next_enabled {
-        let prefix = format!("plugin:{}:", plugin_id.to_ascii_lowercase());
-        if state
-            .shell
-            .settings
-            .v5
-            .selected_theme_id
-            .starts_with(&prefix)
-        {
-            let fallback = if state.shell.theme == crate::workbench_app::theme::UiTheme::Dark {
-                "kode-dark"
-            } else {
-                "kode-light"
-            };
-            let lit = format!("\"{fallback}\"");
-            state.shell.settings.v5.selected_theme_id = fallback.to_owned();
-            edit(&mut state.shell.settings, "workbench.colorTheme", &lit);
-            edit(&mut state.shell.settings, "workbench.themeId", &lit);
-        }
-    }
-    sync_quick_open_commands(state);
 }
 
 /// Applies one active plugin-contributed color theme inside Settings -> Appearance.

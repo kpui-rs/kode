@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use kode_lsp::LspLifecycleState;
 
-use super::discovery::{resolve_language_server, resolve_project_root};
+use super::discovery::{resolve_language_server_with_plugins, resolve_project_root};
 use super::{KodeWorkbench, LaunchIdentity, LaunchOutcome};
 use crate::workbench_app::lsp::hub_bridge::LspPoolKey;
 use crate::workbench_app::lsp::{LspIntegration, LspServerStatus};
@@ -244,6 +244,7 @@ impl KodeWorkbench {
 pub(super) fn discover_and_start_worker(
     identity: &LaunchIdentity,
     user_settings: &str,
+    dynamic_servers: &[kode_lsp::DynamicLspServerSpec],
     attempted_failed: &BTreeSet<LspPoolKey>,
     parked_keys: &BTreeSet<LspPoolKey>,
     active_key: Option<&LspPoolKey>,
@@ -252,9 +253,12 @@ pub(super) fn discover_and_start_worker(
     if cancelled.load(Ordering::Acquire) {
         return LaunchOutcome::MissingServer;
     }
-    let Some(server) =
-        resolve_language_server(&identity.workspace_root, &identity.language, user_settings)
-    else {
+    let Some(server) = resolve_language_server_with_plugins(
+        &identity.workspace_root,
+        &identity.language,
+        user_settings,
+        dynamic_servers,
+    ) else {
         return LaunchOutcome::MissingServer;
     };
     let project_root = resolve_project_root(
@@ -321,7 +325,7 @@ pub(super) fn launch_for_language(
     user_source: &str,
     cancelled: &AtomicBool,
 ) -> Result<Option<LspIntegration>, String> {
-    let Some(server) = resolve_language_server(root, language, user_source) else {
+    let Some(server) = resolve_language_server_with_plugins(root, language, user_source, &[]) else {
         return Ok(None);
     };
     start_resolved_server(&server, root, None, language, cancelled)

@@ -7,14 +7,47 @@ use std::path::{Path, PathBuf};
 
 use kode_core::workbench::{JsonValue, JsoncParser, workspace_settings_path};
 use kode_lsp::{
-    DiscoverySource, LspServerConfig, builtin_server_configs, discover_lsp_servers,
+    DiscoverySource, DynamicLspServerSpec, LspServerConfig, builtin_server_configs,
+    discover_lsp_servers_in_path_with_pathext,
 };
 
-/// Resolves the highest-precedence server for one language: user, project, then PATH discovery.
+/// Resolves the highest-precedence server for one language: user, project, plugins, then built-ins.
+#[cfg(test)]
 pub(super) fn resolve_language_server(
     root: &Path,
     language: &str,
     user_source: &str,
+) -> Option<kode_lsp::DiscoveredServer> {
+    resolve_language_server_with_plugins(root, language, user_source, &[])
+}
+
+/// Resolves the highest-precedence server for one language including enabled plugin contributions.
+pub(super) fn resolve_language_server_with_plugins(
+    root: &Path,
+    language: &str,
+    user_source: &str,
+    dynamic_servers: &[DynamicLspServerSpec],
+) -> Option<kode_lsp::DiscoveredServer> {
+    let path_var = std::env::var_os("PATH");
+    let pathext_var = std::env::var_os("PATHEXT");
+    resolve_language_server_with_plugins_in_path(
+        root,
+        language,
+        user_source,
+        dynamic_servers,
+        path_var.as_deref(),
+        pathext_var.as_deref(),
+    )
+}
+
+/// Resolves a server against explicit `PATH`/`PATHEXT` so plugin tests avoid mutating process env.
+pub(super) fn resolve_language_server_with_plugins_in_path(
+    root: &Path,
+    language: &str,
+    user_source: &str,
+    dynamic_servers: &[DynamicLspServerSpec],
+    path_var: Option<&std::ffi::OsStr>,
+    pathext_var: Option<&std::ffi::OsStr>,
 ) -> Option<kode_lsp::DiscoveredServer> {
     let mut claimed: Vec<String> = Vec::new();
     let mut configured: Vec<LspServerConfig> = Vec::new();
@@ -41,12 +74,29 @@ pub(super) fn resolve_language_server(
             }
         }
     }
+    // Enabled plugin LSP specs sit between explicit user/project overrides and built-ins.
+    for spec in dynamic_servers {
+        if claimed.contains(&spec.server_name) {
+            continue;
+        }
+        for executable in &spec.executables {
+            let trimmed = executable.trim();
+            if trimmed.is_empty() || trimmed.contains('\0') {
+                continue;
+            }
+            configured.push(
+                LspServerConfig::new(&spec.server_name, trimmed)
+                    .with_args(spec.args.clone())
+                    .with_languages(spec.languages.clone()),
+            );
+        }
+    }
     for builtin in builtin_server_configs() {
         if !claimed.contains(&builtin.server_name) {
             configured.push(builtin);
         }
     }
-    discover_lsp_servers(&configured)
+    discover_lsp_servers_in_path_with_pathext(path_var, pathext_var, &configured)
         .into_iter()
         .find(|server| {
             (!claimed.contains(&server.server_name)
@@ -161,4 +211,57 @@ fn string_array(value: Option<&JsonValue>) -> Option<Vec<String>> {
                 .map(str::to_owned)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plugin_lsp_server_resolves_and_stops_when_disabled() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("kode-w30-lsp-{}-{nanos}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let bin_name = if cfg!(windows) { "acme-ls.cmd" } else { "acme-ls" };
+        let bin_path = dir.join(bin_name);
+        std::fs::write(&bin_path, "echo acme\n").unwrap_or_else(|e| panic!("write bin: {e}"));
+        let pathext = cfg!(windows).then_some(std::ffi::OsStr::new(".EXE;.CMD;.BAT"));
+        let dynamic = [DynamicLspServerSpec {
+            plugin_id: "acme-suite".to_owned(),
+            server_name: "acme-ls".to_owned(),
+            display_label: "Acme LS".to_owned(),
+            languages: vec!["acme".to_owned()],
+            executables: vec!["acme-ls".to_owned()],
+            args: vec!["--stdio".to_owned()],
+            install_hint: "install acme-ls".to_owned(),
+            config_section: None,
+        }];
+
+        let found = resolve_language_server_with_plugins_in_path(
+            &dir,
+            "acme",
+            "{}",
+            &dynamic,
+            Some(dir.as_os_str()),
+            pathext,
+        );
+        assert!(found.is_some(), "expected enabled plugin LSP server to resolve");
+        let server = found.unwrap();
+        assert_eq!(server.server_name, "acme-ls");
+        assert_eq!(server.args, vec!["--stdio"]);
+
+        // Disabling removes the dynamic entry so lookup stops resolving immediately.
+        let disabled = resolve_language_server_with_plugins_in_path(
+            &dir,
+            "acme",
+            "{}",
+            &[],
+            Some(dir.as_os_str()),
+            pathext,
+        );
+        assert!(disabled.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

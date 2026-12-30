@@ -37,6 +37,7 @@ impl KodeWorkbench {
     pub(crate) fn sync_plugins_from_settings(&mut self, jsonc_source: &str) {
         let cfg = PluginSettingsConfig::hydrate_from_jsonc(jsonc_source).to_core_config();
         let _ = self.plugin_service.reload_sync(&cfg);
+        self.clear_lsp_discovery_caches();
         self.notify_wake();
     }
 
@@ -47,6 +48,9 @@ impl KodeWorkbench {
         enabled: bool,
     ) -> Result<PluginLifecycleEvent, String> {
         let res = self.plugin_service.set_plugin_enabled(id, enabled);
+        if res.is_ok() {
+            self.clear_lsp_discovery_caches();
+        }
         self.notify_wake();
         res
     }
@@ -68,6 +72,10 @@ impl KodeWorkbench {
 
     /// Executes a live background plugin reload poll step.
     pub(crate) fn poll_plugins(&mut self) -> bool {
-        self.plugin_service.poll()
+        let changed = self.plugin_service.poll();
+        if changed {
+            self.clear_lsp_discovery_caches();
+        }
+        changed
     }
 }

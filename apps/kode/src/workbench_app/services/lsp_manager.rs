@@ -391,6 +391,20 @@ impl LspProbeService {
     }
 }
 
+/// Probes enabled plugin-contributed LSP servers against an explicit `PATH` and `PATHEXT`.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn probe_dynamic_servers(
+    dynamic_tools: &kode_lsp::DynamicToolCatalog,
+    path_var: Option<&std::ffi::OsStr>,
+    pathext_var: Option<&std::ffi::OsStr>,
+    master_enabled: bool,
+    running_servers: &[String],
+    disabled_languages: &BTreeSet<String>,
+) -> Vec<(kode_lsp::DynamicLspServerSpec, LspInstallState)> {
+    dynamic_tools.probe_lsp_servers(path_var, pathext_var, master_enabled, running_servers, disabled_languages)
+}
+
 /// Adapts Python installer argv to `uv`, `pipx`, or `pip` based on current `PATH`.
 fn build_installer_argv(server_name: &str, default_argv: &[&str]) -> Vec<String> {
     if server_name == "pyright" {

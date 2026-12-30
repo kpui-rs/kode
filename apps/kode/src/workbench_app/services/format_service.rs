@@ -12,8 +12,8 @@ use std::thread;
 use std::time::Duration;
 
 use kode_lsp::{
-    BUILTIN_FORMATTERS, FormatterCatalogEntry, InstallEvent, InstallHandle, InstallRequest,
-    probe_formatters, resolve_python_installer, start_install,
+    BUILTIN_FORMATTERS, DynamicToolCatalog, FormatterCatalogEntry, InstallEvent, InstallHandle,
+    InstallRequest, probe_formatters, resolve_python_installer, start_install,
 };
 
 use crate::fixture::host::AsyncWakeHandle;
@@ -314,14 +314,51 @@ impl FormatterProbeService {
 }
 
 /// Resolves the active formatter command for a file path from user config or built-in defaults.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn resolve_formatter_command(
     jsonc_source: &str,
     file_path: &str,
 ) -> Option<(String, Vec<String>)> {
-    let lang = kode_editor::Language::from_path(file_path)?;
+    resolve_formatter_command_with_plugins(jsonc_source, file_path, None)
+}
+
+/// Resolves the active formatter command honoring user overrides, enabled plugins, and built-ins.
+///
+/// Falls back to the lowercase file extension when `kode_editor::Language::from_path` has no
+/// built-in language entry so plugins can format custom languages cleanly.
+#[must_use]
+pub(crate) fn resolve_formatter_command_with_plugins(
+    jsonc_source: &str,
+    file_path: &str,
+    dynamic_tools: Option<&DynamicToolCatalog>,
+) -> Option<(String, Vec<String>)> {
+    let ext_fallback = std::path::Path::new(file_path)
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::to_ascii_lowercase);
+    let lang = kode_editor::Language::from_path(file_path)
+        .map(|l| l.id().to_owned())
+        .or(ext_fallback)?;
     let cfg = FormatterConfig::hydrate_from_jsonc(jsonc_source);
-    cfg.resolve_command_for_path(lang.id(), file_path)
+    if let Some(raw) = cfg.overrides.get(&lang) {
+        let trimmed = raw.trim();
+        let is_builtin = BUILTIN_FORMATTERS
+            .iter()
+            .any(|spec| spec.formatter_id.eq_ignore_ascii_case(trimmed));
+        if !is_builtin
+            && let Some(spec) =
+                dynamic_tools.and_then(|cat| cat.formatter_for_language(&lang, Some(trimmed)))
+            && spec.formatter_id.eq_ignore_ascii_case(trimmed)
+        {
+            return Some((spec.executable.clone(), spec.build_args(file_path)));
+        }
+        return cfg.resolve_command_for_path(&lang, file_path);
+    }
+    if let Some(spec) = dynamic_tools.and_then(|cat| cat.formatter_for_language(&lang, None)) {
+        return Some((spec.executable.clone(), spec.build_args(file_path)));
+    }
+    cfg.resolve_command_for_path(&lang, file_path)
 }
 
 #[cfg(test)]
@@ -360,5 +397,37 @@ mod tests {
             resolve_formatter_command(r#"{"editor.formatters.python":"black"}"#, "app.py").unwrap();
         assert_eq!(py_prog, "black");
         assert_eq!(py_args, vec!["--quiet", "-"]);
+    }
+
+    #[test]
+    fn plugin_contributed_formatter_resolves_live_and_clears_on_disable() {
+        let mut catalog = DynamicToolCatalog::new();
+        catalog.formatters.push(kode_lsp::DynamicFormatterSpec {
+            plugin_id: "acme-suite".to_owned(),
+            formatter_id: "acme-fmt".to_owned(),
+            display_label: "Acme Format".to_owned(),
+            languages: vec!["acme".to_owned(), "rust".to_owned()],
+            executable: "acme-fmt".to_owned(),
+            args: vec!["--stdin".to_owned()],
+            stdin_mode: kode_lsp::DynamicFormatterSpec::parse_stdin_mode("assume_filename"),
+        });
+
+        let (prog, args) =
+            resolve_formatter_command_with_plugins("{}", "demo.acme", Some(&catalog)).unwrap();
+        assert_eq!(prog, "acme-fmt");
+        assert_eq!(args, vec!["--stdin", "--assume-filename=demo.acme"]);
+
+        // Explicit user override targeting a built-in takes precedence over the plugin formatter.
+        let (rs_prog, _) = resolve_formatter_command_with_plugins(
+            r#"{"editor.formatters.rust":"rustfmt"}"#,
+            "lib.rs",
+            Some(&catalog),
+        )
+        .unwrap();
+        assert_eq!(rs_prog, "rustfmt");
+
+        // Disabling clears the dynamic catalog so custom formatters stop resolving immediately.
+        catalog.clear();
+        assert!(resolve_formatter_command_with_plugins("{}", "demo.acme", Some(&catalog)).is_none());
     }
 }
