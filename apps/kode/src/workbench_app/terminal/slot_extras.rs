@@ -28,20 +28,22 @@ impl TerminalSlot {
         let _ = self.split_active_with_transport(axis, transport);
     }
 
-    /// Toggles the inline shell profile picker bar inside the terminal panel.
+    /// Toggles the floating shell profile popover and invalidates bottom header state.
     pub(crate) fn toggle_profile_menu(&mut self) {
         self.extras.profile_menu_open = !self.extras.profile_menu_open;
+        self.delta_gen = self.delta_gen.saturating_add(1);
     }
 
-    /// Returns whether the inline shell profile picker bar is currently expanded.
+    /// Returns whether the floating shell profile popover is currently expanded.
     pub(crate) const fn is_profile_menu_open(&self) -> bool {
         self.extras.profile_menu_open
     }
 
-    /// Dismisses the inline shell profile picker bar if open.
+    /// Dismisses the floating shell profile popover if open and invalidates header state.
     pub(crate) fn close_profile_menu(&mut self) -> bool {
         if self.extras.profile_menu_open {
             self.extras.profile_menu_open = false;
+            self.delta_gen = self.delta_gen.saturating_add(1);
             true
         } else {
             false
@@ -50,12 +52,17 @@ impl TerminalSlot {
 
     /// Spawns a new native terminal session for the discovered shell profile at `index`.
     pub(crate) fn open_shell_profile(&mut self, index: usize) -> Result<TerminalSessionId, String> {
+        let was_open = self.extras.profile_menu_open;
         self.extras.profile_menu_open = false;
         let profiles = self.available_shells();
-        let profile = profiles
-            .get(index)
-            .ok_or_else(|| "invalid shell profile index".to_string())?;
-        self.open_shell(&profile.command)
+        let Some(profile) = profiles.get(index) else {
+            if was_open {
+                self.delta_gen = self.delta_gen.saturating_add(1);
+            }
+            return Err("invalid shell profile index".to_string());
+        };
+        let command = profile.command.clone();
+        self.open_shell(&command)
     }
 
     /// Inserts typed search characters at the find input cursor and re-scans immediately.
@@ -154,10 +161,11 @@ impl TerminalSlot {
         Some(target)
     }
 
-    /// Closes the terminal find overlay and clears stale highlight results.
+    /// Closes the terminal find overlay and clears stale highlight results and regex errors.
     pub(crate) fn close_find(&mut self) {
         let was_open = self.extras.find.open;
         self.extras.find.open = false;
+        self.extras.find.regex_error = None;
         self.extras.find.matches.clear();
         self.extras.find.active_idx = 0;
         if was_open {
@@ -340,7 +348,9 @@ impl TerminalSlot {
         let current_end = total.saturating_sub(current);
         let current_start = current_end.saturating_sub(rows);
         let margin = if rows > 5 { 2 } else { 0 };
-        if abs_row >= current_start.saturating_add(margin) && abs_row < current_end {
+        if abs_row >= current_start.saturating_add(margin)
+            && abs_row < current_end.saturating_sub(margin)
+        {
             if snapped {
                 self.delta_gen = self.delta_gen.saturating_add(1);
             }

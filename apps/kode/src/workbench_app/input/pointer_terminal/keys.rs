@@ -7,6 +7,7 @@ use kpui::platform::PlatformCommand;
 use kpui::prelude::{EventCtx, LocalNodeKey, NodeKey, Point, Px};
 
 use crate::workbench_app::messages::WorkbenchState;
+use crate::workbench_app::shell_state::ActiveInput;
 
 const VK_TAB: u32 = 0x09;
 const VK_A: u32 = 0x41;
@@ -17,6 +18,7 @@ const VK_END: u32 = 0x23;
 const VK_LEFT: u32 = 0x25;
 const VK_RIGHT: u32 = 0x27;
 const VK_SPACE: u32 = 0x20;
+const VK_F3: u32 = 0x72;
 
 /// Handles keyboard input for close-confirm modal, paste-confirm modal, and inline tab rename.
 pub(super) fn handle_terminal_modal_or_rename_key(
@@ -148,6 +150,8 @@ pub(super) fn handle_terminal_find_key(
     match (exact, virtual_key) {
         (0, super::super::VK_ESCAPE) => {
             slot.close_find();
+            drop(controller);
+            state.shell.active_input = ActiveInput::Terminal;
             Some(true)
         }
         (0, super::super::VK_BACK) => {
@@ -174,11 +178,15 @@ pub(super) fn handle_terminal_find_key(
             slot.find_move_cursor_end();
             Some(true)
         }
-        (0, super::super::VK_RETURN) => {
+        (0, super::super::VK_RETURN)
+        | (0, VK_F3)
+        | (0, super::super::VK_DOWN) => {
             let _ = slot.find_next_match();
             Some(true)
         }
-        (super::super::MOD_SHIFT, super::super::VK_RETURN) => {
+        (super::super::MOD_SHIFT, super::super::VK_RETURN)
+        | (super::super::MOD_SHIFT, VK_F3)
+        | (0, super::super::VK_UP) => {
             let _ = slot.find_prev_match();
             Some(true)
         }

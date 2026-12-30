@@ -68,7 +68,7 @@ impl super::TerminalSlot {
     /// When `prefer_session` is `None` and `workspace_root` is unset (for example under async
     /// skeleton startup before `finish_init`), falls back to the active session's known cwd so
     /// new tabs and profile launches never inherit the launcher process directory.
-    pub(super) fn effective_spawn_cwd(
+    pub(crate) fn effective_spawn_cwd(
         &self,
         prefer_session: Option<kode_terminal::TerminalSessionId>,
     ) -> Option<std::path::PathBuf> {
