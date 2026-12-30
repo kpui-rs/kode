@@ -252,7 +252,15 @@ fn inactive_find_bar_hides_search_marks_and_clean_small_file_omits_ruler() {
 }
 
 #[derive(Debug)]
-struct GutterWakeHost(usize);
+struct GutterWakeHost {
+    emit_wake: bool,
+}
+
+impl GutterWakeHost {
+    const fn new() -> Self {
+        Self { emit_wake: true }
+    }
+}
 
 impl kpui::host::RuntimeHost for GutterWakeHost {
     fn viewport(&self) -> kpui::prelude::Size<kpui::prelude::Px> {
@@ -268,12 +276,15 @@ impl kpui::host::RuntimeHost for GutterWakeHost {
         kpui::host::HostCapabilities::default()
     }
     fn next_event(&mut self) -> Result<Option<kpui::platform::PlatformEvent>, kpui::host::HostError> {
-        if self.0 == 0 {
-            return Ok(None);
+        if self.emit_wake {
+            self.emit_wake = false;
+            Ok(Some(kpui::platform::PlatformEvent::WakeRequested))
+        } else {
+            self.emit_wake = true;
+            Ok(Some(kpui::platform::PlatformEvent::WindowDestroyed {
+                window: kpui::prelude::WindowId::INVALID,
+            }))
         }
-        self.0 -= 1;
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        Ok(Some(kpui::platform::PlatformEvent::WakeRequested))
     }
 }
 
@@ -360,16 +371,36 @@ fn committed_short_modified_file_emits_right_aligned_4px_mark_without_center_shi
     let mut session = crate::fixture::create_workbench_runtime_with_settings(
         &kode_core::WorkbenchSettings::new(),
         crate::workbench_app::shell_state::SettingsState::default(),
-        GutterWakeHost(120),
+        GutterWakeHost::new(),
         &dir,
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("{e}"));
     let doc_id = session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.paths.borrow_mut().intern("demo.rs");
     session.dispatch_message(crate::workbench_app::messages::WorkbenchMsg::OpenFile(doc_id)).unwrap_or_else(|e| panic!("{e}"));
-    let _ = session.runtime.run_until_close();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let _ = session.runtime.run_until_close();
+        let ready = session
+            .runtime
+            .state()
+            .unwrap_or_else(|e| panic!("{e}"))
+            .0
+            .shell
+            .w6
+            .git_gutter
+            .as_ref()
+            .is_some_and(|s| !s.hunks().is_empty());
+        if ready {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for async git_gutter hunks after 10s"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     let _ = session.runtime.rebuild_frame();
-    assert!(session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.w6.git_gutter.as_ref().is_some_and(|s| !s.hunks().is_empty()));
     let track_q = find_track_quad(session.runtime.frame_plan());
     let rects: Vec<[f32; 4]> = session
         .runtime

@@ -116,13 +116,22 @@ pub(super) fn reduce_lsp_jump_workspace_symbol(
     Ok(())
 }
 
-/// Jumps to a Problems panel diagnostic location and triggers LSP `textDocument/codeAction`.
+/// Jumps to a Problems panel diagnostic location and applies a built-in JSON quick fix
+/// or triggers LSP `textDocument/codeAction`.
 pub(super) fn reduce_problems_quick_fix(
     state: &mut WorkbenchState,
     location_id: u64,
 ) -> Result<(), String> {
+    let hover_hint =
+        crate::workbench_app::lsp::sync::json_diag::quick_fix::active_hover_json_hint(state);
     super::super::reduce_tools::open_location(state, location_id)?;
     state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Editor;
+    if crate::workbench_app::lsp::sync::json_diag::quick_fix::try_apply_at_cursor_or_hover(
+        state,
+        hover_hint.as_ref(),
+    ) {
+        return Ok(());
+    }
     let _ = crate::workbench_app::input::diff_lsp_events::handle_code_actions(state);
     Ok(())
 }
