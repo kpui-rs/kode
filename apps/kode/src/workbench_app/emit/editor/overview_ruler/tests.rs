@@ -22,6 +22,8 @@ fn diag(line: u64, is_error: bool) -> ProblemItemView {
         } else {
             crate::workbench_app::lsp::sync::DiagnosticSeverityKind::Warning
         },
+        source: None,
+        code: None,
     }
 }
 

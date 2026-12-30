@@ -3,9 +3,16 @@
 
 //! Domain A advanced editor keybinding helpers split from `input/editor.rs` (`WP-P7-A-EDIT`).
 
+use super::super::keymap::{FocusScope, ResolvedKeyAction, resolve_chord};
 use super::super::{MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_DOWN, VK_UP, with_notice};
 use super::edit_entry;
+use crate::workbench_app::emit::bottom::problems::collapse_diagnostic_message;
+use crate::workbench_app::i18n::tr;
+use crate::workbench_app::lsp::sync::DiagnosticSeverityKind;
+use crate::workbench_app::lsp::sync::hover_query::DiagnosticHoverInfo;
 use crate::workbench_app::messages::WorkbenchState;
+
+const VK_F2: u32 = 0x71;
 
 const VK_A: u32 = 0x41;
 const VK_D: u32 = 0x44;
@@ -179,7 +186,6 @@ fn handle_shift_alt_chord(state: &mut WorkbenchState, virtual_key: u32) -> Optio
 /// the next occurrence; Eclipse preset deletes the line. Commit/Git Log `Ctrl+D` routes earlier
 /// and never reaches this handler.
 pub(super) fn handle_ctrl_d(state: &mut WorkbenchState) -> bool {
-    use super::super::keymap::{FocusScope, ResolvedKeyAction, resolve_chord};
     state.shell.suppress_ctrl_char = Some('d');
     match resolve_chord(
         state.shell.w6.keymap_preset,
@@ -212,5 +218,183 @@ pub(super) fn handle_ctrl_d(state: &mut WorkbenchState) -> bool {
                 Err(_) => false,
             }
         }
+    }
+}
+
+/// Routes Editor-scoped `F2` / `Shift+F2` to Next/Previous Diagnostic jump, preserving
+/// keymap presets that explicitly bind `F2` to symbol Rename (such as the VS Code preset).
+///
+/// Explorer `F2` file rename and Git Log `F2` commit-message edit route earlier in
+/// `route_panel_key` and never invoke this handler.
+pub(in crate::workbench_app::input) fn handle_diagnostic_jump_key(
+    state: &mut WorkbenchState,
+    virtual_key: u32,
+    exact_mods: u16,
+) -> Option<bool> {
+    if virtual_key != VK_F2 {
+        return None;
+    }
+    if exact_mods == 0 {
+        if resolve_chord(
+            state.shell.w6.keymap_preset,
+            &state.shell.w6.keymap_overrides,
+            FocusScope::Editor,
+            "F2",
+        ) == Some(ResolvedKeyAction::Rename)
+        {
+            return Some(super::super::diff_lsp_events::handle_rename_preview(state));
+        }
+        return Some(jump_diagnostic(state, true));
+    }
+    if exact_mods == MOD_SHIFT {
+        return Some(jump_diagnostic(state, false));
+    }
+    None
+}
+
+/// Selects the next or previous diagnostic prioritizing Errors whenever any error exists.
+///
+/// Returns `(selected_index_in_pool, pool_len, &DiagnosticHoverInfo)` after sorting by
+/// `(line, start_col)` and wrapping smoothly at both ends of the file.
+#[must_use]
+pub(crate) fn select_diagnostic_jump_target(
+    diags: &[DiagnosticHoverInfo],
+    current_line_1based: u64,
+    current_col_byte: u64,
+    forward: bool,
+) -> Option<(usize, usize, DiagnosticHoverInfo)> {
+    if diags.is_empty() {
+        return None;
+    }
+    let has_errors = diags
+        .iter()
+        .any(|d| d.severity == DiagnosticSeverityKind::Error);
+    let mut pool: Vec<&DiagnosticHoverInfo> = diags
+        .iter()
+        .filter(|d| !has_errors || d.severity == DiagnosticSeverityKind::Error)
+        .collect();
+    pool.sort_by_key(|d| (d.line, d.start_col));
+    let cur = (current_line_1based, current_col_byte);
+    let idx = if forward {
+        pool.iter()
+            .position(|d| (d.line, d.start_col) > cur)
+            .unwrap_or(0)
+    } else {
+        pool.iter()
+            .rposition(|d| (d.line, d.start_col) < cur)
+            .unwrap_or(pool.len() - 1)
+    };
+    Some((idx, pool.len(), pool[idx].clone()))
+}
+
+/// Jumps the active editor caret to the next (`forward=true`) or previous diagnostic and
+/// vertically centers the viewport, showing a subtle status notice when none exist.
+pub(crate) fn jump_diagnostic(state: &mut WorkbenchState, forward: bool) -> bool {
+    let Ok(mut controller) = state.controller.try_borrow_mut() else {
+        return false;
+    };
+    let diags = controller.active_doc_diagnostics();
+    let cur_offset = controller.active_view_state().offset;
+    let (cur_line, cur_col_byte) = controller.active_tab().map_or((1, 0), |tab| {
+        let buf = tab.buffer();
+        let line_idx = buf
+            .offset_to_line_col(kode_buffer::ByteOffset(cur_offset))
+            .map_or(0, |lc| lc.line);
+        let line_start = buf
+            .line_to_offset(line_idx)
+            .unwrap_or(kode_buffer::ByteOffset::ZERO)
+            .0;
+        (line_idx + 1, cur_offset.saturating_sub(line_start))
+    });
+    let Some((idx, total, target)) =
+        select_diagnostic_jump_target(&diags, cur_line, cur_col_byte, forward)
+    else {
+        drop(controller);
+        state.shell.notice = Some(tr("cmd-problems-none-in-file"));
+        return true;
+    };
+    let offset = controller.active_tab().map_or(0, |tab| {
+        let buf = tab.buffer();
+        let zero_line = target
+            .line
+            .saturating_sub(1)
+            .min(buf.line_count().saturating_sub(1));
+        let line_start = buf
+            .line_to_offset(zero_line)
+            .unwrap_or(kode_buffer::ByteOffset::ZERO)
+            .0;
+        let next_start = buf
+            .line_to_offset(zero_line.saturating_add(1))
+            .map_or(buf.len(), |o| o.0);
+        line_start.saturating_add(target.start_col.min(next_start.saturating_sub(line_start)))
+    });
+    controller.clear_active_selection();
+    controller.set_active_cursor_offset(offset);
+    controller.center_active_cursor_in_viewport();
+    drop(controller);
+    let msg = collapse_diagnostic_message(&target.message);
+    let notice = match target.source_code_badge() {
+        Some(badge) => format!("[{badge}] {msg} ({}/{total})", idx + 1),
+        None => format!("{msg} ({}/{total})", idx + 1),
+    };
+    state.shell.notice = Some(notice);
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn diag(line: u64, start_col: u64, severity: DiagnosticSeverityKind, msg: &str) -> DiagnosticHoverInfo {
+        DiagnosticHoverInfo {
+            line,
+            start_col,
+            end_col: start_col + 3,
+            severity,
+            source: Some("rustc".to_owned()),
+            code: Some("E0308".to_owned()),
+            message: msg.to_owned(),
+        }
+    }
+
+    #[test]
+    fn f2_prioritizes_errors_first_and_wraps_forward_and_backward() {
+        let diags = vec![
+            diag(2, 0, DiagnosticSeverityKind::Warning, "warn-1"),
+            diag(5, 4, DiagnosticSeverityKind::Error, "err-1"),
+            diag(12, 2, DiagnosticSeverityKind::Error, "err-2"),
+            diag(20, 0, DiagnosticSeverityKind::Info, "info-1"),
+        ];
+        // Forward from top skips warning and lands on first error.
+        let (idx, total, t) = select_diagnostic_jump_target(&diags, 1, 0, true)
+            .unwrap_or_else(|| panic!("expected target"));
+        assert_eq!((idx, total, t.line, t.start_col), (0, 2, 5, 4));
+        // Forward from err-1 lands on err-2.
+        let (idx, _, t) = select_diagnostic_jump_target(&diags, 5, 4, true)
+            .unwrap_or_else(|| panic!("expected target"));
+        assert_eq!((idx, t.line), (1, 12));
+        // Forward past err-2 wraps cleanly to err-1.
+        let (idx, _, t) = select_diagnostic_jump_target(&diags, 12, 2, true)
+            .unwrap_or_else(|| panic!("expected target"));
+        assert_eq!((idx, t.line), (0, 5));
+        // Backward from err-1 wraps cleanly to err-2.
+        let (idx, _, t) = select_diagnostic_jump_target(&diags, 5, 4, false)
+            .unwrap_or_else(|| panic!("expected target"));
+        assert_eq!((idx, t.line), (1, 12));
+    }
+
+    #[test]
+    fn f2_cycles_warnings_when_no_errors_exist_and_returns_none_when_empty() {
+        let warnings = vec![
+            diag(3, 1, DiagnosticSeverityKind::Warning, "w1"),
+            diag(9, 0, DiagnosticSeverityKind::Info, "i1"),
+        ];
+        let (idx, total, t) = select_diagnostic_jump_target(&warnings, 3, 1, true)
+            .unwrap_or_else(|| panic!("expected target"));
+        assert_eq!((idx, total, t.line), (1, 2, 9));
+        let (idx, _, t) = select_diagnostic_jump_target(&warnings, 1, 0, false)
+            .unwrap_or_else(|| panic!("expected target"));
+        assert_eq!((idx, t.line), (1, 9));
+        assert!(select_diagnostic_jump_target(&[], 1, 0, true).is_none());
     }
 }

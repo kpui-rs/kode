@@ -56,7 +56,8 @@ pub(crate) fn resolve_hover_anchor_explicit(
 enum HoverRow<'a> {
     Banner {
         is_error: bool,
-        label: String,
+        code: Option<&'a str>,
+        message: &'a str,
     },
     CodeLine {
         language: Option<&'a str>,
@@ -68,6 +69,7 @@ enum HoverRow<'a> {
 
 /// Emits an edge-clamped hover card with diagnostic banners, syntax-highlighted code blocks,
 /// and smooth line-level scrolling.
+#[cfg(test)]
 pub(crate) fn emit_hover_card(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -177,19 +179,31 @@ fn emit_hover_rows(
     {
         let node = card.child(1 + idx as u64);
         match row {
-            HoverRow::Banner { is_error, label } => {
-                let banner_style = if *is_error {
-                    styles.diag_error_banner
+            HoverRow::Banner {
+                is_error,
+                code,
+                message,
+            } => {
+                let (banner_style, icon, icon_style) = if *is_error {
+                    (
+                        styles.diag_error_banner,
+                        crate::icons::KodeIcon::ErrorCircle,
+                        context.styles.text.error,
+                    )
                 } else {
-                    styles.diag_warn_banner
-                };
-                let text_style = if *is_error {
-                    context.styles.text.error
-                } else {
-                    context.styles.text.warn
+                    (
+                        styles.diag_warn_banner,
+                        crate::icons::KodeIcon::WarningTriangle,
+                        context.styles.text.warn,
+                    )
                 };
                 writer.container(node, banner_style, |writer| {
-                    writer.text_styled(node.child(1), text_style, label);
+                    writer.icon_source(node.child(1), icon.source(), icon_style);
+                    writer.text_styled(node.child(2), context.styles.text.body, message);
+                    if let Some(tag) = code {
+                        let badge = format!(" [{tag}]");
+                        writer.text_styled(node.child(3), context.styles.text.dim, &badge);
+                    }
                 });
             }
             HoverRow::CodeLine {
@@ -224,7 +238,7 @@ fn emit_hover_header(
 ) {
     writer.container(node, context.styles.shell.frame.fit_row, |writer| {
         if let Some(action) = quick_fix_action {
-            let label = tr("statusbar-problems-quick-fix");
+            let label = tr("cmd-diag-quick-fix-hint");
             text_button(
                 writer,
                 node.child(1),
@@ -263,13 +277,10 @@ fn flatten_hover_rows<'a>(blocks: &'a [HoverBlock]) -> Vec<HoverRow<'a>> {
                 code,
                 message,
             } => {
-                let label = match code {
-                    Some(code) => format!("[{code}] {message}"),
-                    None => message.clone(),
-                };
                 rows.push(HoverRow::Banner {
                     is_error: *is_error,
-                    label,
+                    code: code.as_deref(),
+                    message: message.as_str(),
                 });
             }
             HoverBlock::CodeBlock { language, code } => {

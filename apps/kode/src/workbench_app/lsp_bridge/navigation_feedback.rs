@@ -381,6 +381,26 @@ impl LspBridge {
         });
     }
 
+    /// Publishes an immediate pixel-anchored diagnostic card while pointer dwells on a squiggle.
+    pub(crate) fn show_diagnostic_hover_card(
+        &mut self,
+        card: HoverCardModel,
+        anchor_x: i32,
+        anchor_y: i32,
+    ) {
+        if card.blocks.is_empty() {
+            return;
+        }
+        self.feedback.reset_hover_scroll();
+        self.active_hover = Some(ActiveHoverPopup {
+            card,
+            anchor: HoverAnchor::Pixel(anchor_x, anchor_y),
+            anchor_x,
+            anchor_y,
+            generation: self.pointer_hover_gen,
+        });
+    }
+
     /// Returns the stored non-link dwell hover target for validation.
     pub(crate) const fn dwell_hover(&self) -> Option<&PointerHover> {
         self.dwell_hover.as_ref()

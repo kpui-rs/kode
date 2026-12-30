@@ -8,7 +8,6 @@ pub(crate) mod extra;
 pub(crate) mod hover;
 
 pub(crate) use self::completion::emit_completion_popup;
-pub(crate) use self::hover::emit_hover_card;
 
 use crate::icons::KodeIcon;
 use kode_core::i18n::ArgValue;
@@ -61,16 +60,16 @@ impl LspPopupStyles {
         Ok(Self {
             card: intern_card(setup, colors, 420.0, 260.0)?,
             code_block: intern_box(setup, colors.dock, colors.popup_border, Px(sp.s8().0 + 6.0), sp.s6())?,
-            diag_error_banner: intern_box(
+            diag_error_banner: intern_diag_banner(
                 setup,
-                kpui::kit::with_alpha(colors.err, 36.0 / 255.0),
+                kpui::kit::with_alpha(colors.err, 30.0 / 255.0),
                 colors.err,
                 sp.s8(),
                 tokens::CONTROL_GAP,
             )?,
-            diag_warn_banner: intern_box(
+            diag_warn_banner: intern_diag_banner(
                 setup,
-                kpui::kit::with_alpha(colors.warn, 36.0 / 255.0),
+                kpui::kit::with_alpha(colors.warn, 30.0 / 255.0),
                 colors.warn,
                 sp.s8(),
                 tokens::CONTROL_GAP,
@@ -202,6 +201,37 @@ fn intern_card(
                         .with_corner_radii(Corners::all(rad.lg()))
                         .with_font_size(fs.sm())
                         .with_elevation(kpui::style::Elevation::High),
+                ),
+        )
+        .map_err(|_| RegisterError::RegistryFull)
+}
+
+/// Registers a diagnostic card banner with a crisp 3px colored left accent bar.
+fn intern_diag_banner(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    bg: Color,
+    accent: Color,
+    pad_x: Px,
+    pad_y: Px,
+) -> Result<StyleId, RegisterError> {
+    setup
+        .intern_style(
+            StyleEntry::new()
+                .with_layout(
+                    row(
+                        grow(),
+                        Sizing::FitContent,
+                        Edges::new(pad_y, pad_x, pad_y, pad_x),
+                        AlignItems::Center,
+                    )
+                    .with_gap(tokens::CONTROL_GAP),
+                )
+                .with_paint(
+                    PaintStyle::new()
+                        .with_background(ColorVal::literal(bg))
+                        .with_border_color(ColorVal::literal(accent))
+                        .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(3.0)))
+                        .with_corner_radii(Corners::all(tokens::CONTROL_GAP)),
                 ),
         )
         .map_err(|_| RegisterError::RegistryFull)

@@ -127,6 +127,49 @@ pub(super) fn reduce_problems_quick_fix(
     Ok(())
 }
 
+/// Applies Problems panel toolbar and tree actions (severity chips, scope, expand/collapse).
+pub(super) fn reduce_problems_action(state: &mut WorkbenchState, payload: u64) -> Result<(), String> {
+    use crate::workbench_app::emit::bottom::problems::{
+        ACTION_CLEAR_FILTERS, ACTION_COLLAPSE_ALL, ACTION_EXPAND_ALL, ACTION_SCOPE_CURRENT,
+        ACTION_SCOPE_PROJECT, ACTION_TOGGLE_ERRORS, ACTION_TOGGLE_FILE_BASE, ACTION_TOGGLE_INFO,
+        ACTION_TOGGLE_WARNINGS, ProblemsScope,
+    };
+    if payload >= ACTION_TOGGLE_FILE_BASE {
+        let path_id = payload & !ACTION_TOGGLE_FILE_BASE;
+        if let Some(path) = super::lookup_interned(state, path_id) {
+            state.shell.w6.problems_panel.toggle_file(&path);
+        }
+        return Ok(());
+    }
+    let panel = &mut state.shell.w6.problems_panel;
+    match payload {
+        ACTION_TOGGLE_ERRORS => panel.show_errors = !panel.show_errors,
+        ACTION_TOGGLE_WARNINGS => panel.show_warnings = !panel.show_warnings,
+        ACTION_TOGGLE_INFO => panel.show_info = !panel.show_info,
+        ACTION_CLEAR_FILTERS => panel.clear_severity_filters(),
+        ACTION_SCOPE_CURRENT => {
+            panel.scope = ProblemsScope::CurrentFile;
+            state.shell.problems_project = false;
+        }
+        ACTION_SCOPE_PROJECT => {
+            panel.scope = ProblemsScope::Workspace;
+            state.shell.problems_project = true;
+        }
+        ACTION_EXPAND_ALL => panel.expand_all(),
+        ACTION_COLLAPSE_ALL => {
+            let project_scope = state.shell.problems_project;
+            let items = state
+                .controller
+                .try_borrow()
+                .map(|c| c.problems_projection(project_scope))
+                .unwrap_or_default();
+            state.shell.w6.problems_panel.collapse_all(&items);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

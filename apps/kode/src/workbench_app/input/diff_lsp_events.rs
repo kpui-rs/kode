@@ -282,8 +282,11 @@ fn handle_editor_lsp_key(
     if virtual_key == VK_B && exact_mods == (MOD_CONTROL | MOD_ALT) {
         return Some(async_navigation::begin_navigation(state, NavigationKind::Implementation, None, None));
     }
-    if virtual_key == VK_F2 && exact_mods == 0 {
-        return Some(handle_rename_preview(state));
+    if virtual_key == VK_F2
+        && let Some(handled) =
+            super::editor::p7_keys::handle_diagnostic_jump_key(state, virtual_key, exact_mods)
+    {
+        return Some(handled);
     }
     if virtual_key == VK_F && exact_mods == (MOD_SHIFT | MOD_ALT) {
         return Some(

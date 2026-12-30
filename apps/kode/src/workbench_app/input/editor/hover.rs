@@ -57,6 +57,20 @@ pub(crate) fn handle_event(
         PlatformEvent::PointerMoved { position, .. } => {
             if ctrl_held {
                 (update(state, ctx, *position), false)
+            } else if let Some(diag_hits) = hit_diagnostic_at_pointer(state, ctx, *position) {
+                let card = build_diagnostic_hover_card(&diag_hits);
+                let prev_blocks = state.lsp_bridge.active_hover().map(|h| h.card.blocks.clone());
+                state.lsp_bridge.show_diagnostic_hover_card(
+                    card,
+                    position.x.0 as i32,
+                    position.y.0 as i32,
+                );
+                if let Some(hover) = hit_symbol(state, ctx, *position) {
+                    schedule_plain_hover(state, hover);
+                }
+                let changed = prev_blocks.as_deref()
+                    != state.lsp_bridge.active_hover().map(|h| h.card.blocks.as_slice());
+                (changed, false)
             } else if let Some(hover) = hit_symbol(state, ctx, *position) {
                 let previous = state
                     .lsp_bridge
@@ -117,7 +131,8 @@ fn teardown_for_event(
         } if !ctrl_held => Some(teardown_if_active(state)),
         PlatformEvent::KeyInput {
             virtual_key:
-                0x08 | 0x0D | 0x09 | 0x21 | 0x22 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x28 | 0x2E,
+                0x08 | 0x0D | 0x09 | 0x1B | 0x21 | 0x22 | 0x23 | 0x24 | 0x25 | 0x26 | 0x27 | 0x28
+                | 0x2E,
             pressed: true,
             ..
         } => Some(teardown_if_active(state)),
@@ -127,6 +142,15 @@ fn teardown_for_event(
             modifiers,
             ..
         } if modifiers & 2 != 0 => Some(teardown_if_active(state)),
+        PlatformEvent::KeyInput {
+            virtual_key,
+            pressed: true,
+            ..
+        } if !matches!(*virtual_key, 0x10 | 0x11 | 0x12 | 0x5B | 0x5C | 0xA0..=0xA5)
+            && state.lsp_bridge.active_hover().is_some() =>
+        {
+            Some(teardown_if_active(state))
+        }
         _ => None,
     }
 }
@@ -217,12 +241,12 @@ fn pointer_inside_editor_surface(ctx: &EventCtx<'_>, point: Point<Px>) -> bool {
             .any(|ancestor| ancestor.local_key() == surface_key)
 }
 
-/// Converts shaped editor hit geometry into a UTF-8 identifier span.
-fn hit_symbol(
+/// Resolves the `(line_number, doc_byte)` under `point` inside `kode/editor/surface`.
+fn resolve_editor_line_byte(
     state: &WorkbenchState,
     ctx: &EventCtx<'_>,
     point: Point<Px>,
-) -> Option<PointerHover> {
+) -> Option<(u64, u64)> {
     if !super::super::filter::editor_owns_input(state)
         || !pointer_inside_editor_surface(ctx, point)
     {
@@ -231,10 +255,7 @@ fn hit_symbol(
     let visible = {
         let controller = state.controller.try_borrow().ok()?;
         let total = controller.active_line_count();
-        let start = controller
-            .active_view_state()
-            .scroll_line
-            .min(total.saturating_sub(1));
+        let start = controller.active_view_state().scroll_line.min(total.saturating_sub(1));
         (start..total.min(start.saturating_add(controller.visible_lines_count().max(1))))
             .map(|line| line + 1)
             .collect::<Vec<_>>()
@@ -244,6 +265,47 @@ fn hit_symbol(
         return None;
     };
     let offset = resolve_doc_byte(state, target)?;
+    Some((line_number, offset))
+}
+
+/// Resolves active-document diagnostics whose squiggle range covers the pointer position.
+fn hit_diagnostic_at_pointer(
+    state: &WorkbenchState,
+    ctx: &EventCtx<'_>,
+    point: Point<Px>,
+) -> Option<Vec<crate::workbench_app::lsp::sync::hover_query::DiagnosticHoverInfo>> {
+    let (line_number, offset) = resolve_editor_line_byte(state, ctx, point)?;
+    let controller = state.controller.try_borrow().ok()?;
+    let (line_start, _) = controller.line_byte_range_for_view(line_number)?;
+    let local_col = offset.checked_sub(line_start)?;
+    let hits = controller.diagnostics_at_position(line_number, local_col);
+    (!hits.is_empty()).then_some(hits)
+}
+
+/// Builds a structured `HoverCardModel` placing diagnostic banners prominently at the top.
+pub(crate) fn build_diagnostic_hover_card(
+    hits: &[crate::workbench_app::lsp::sync::hover_query::DiagnosticHoverInfo],
+) -> kode_lsp::HoverCardModel {
+    use crate::workbench_app::emit::bottom::problems::collapse_diagnostic_message;
+    use crate::workbench_app::lsp::sync::DiagnosticSeverityKind;
+    let blocks = hits
+        .iter()
+        .map(|d| kode_lsp::HoverBlock::DiagnosticBanner {
+            is_error: d.severity == DiagnosticSeverityKind::Error,
+            code: d.source_code_badge(),
+            message: collapse_diagnostic_message(&d.message),
+        })
+        .collect();
+    kode_lsp::HoverCardModel { blocks, range: None }
+}
+
+/// Converts shaped editor hit geometry into a UTF-8 identifier span.
+fn hit_symbol(
+    state: &WorkbenchState,
+    ctx: &EventCtx<'_>,
+    point: Point<Px>,
+) -> Option<PointerHover> {
+    let (line_number, offset) = resolve_editor_line_byte(state, ctx, point)?;
     let controller = state.controller.try_borrow().ok()?;
     let (line_start, _) = controller.line_byte_range_for_view(line_number)?;
     let text = controller.line_text_for_view(line_number)?;
