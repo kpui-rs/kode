@@ -389,3 +389,101 @@ impl super::CommitComposerState {
         true
     }
 }
+
+/// Minimum height reserved for the Commit message box so the composer stays usable in tight docks.
+pub(crate) const COMPOSER_BOX_MIN_HEIGHT_PX: f32 = 84.0;
+/// Top (`4px`) and bottom (`8px`) outer vertical margins wrapping the bordered message box.
+pub(crate) const COMPOSER_BOX_V_MARGINS_PX: f32 = 12.0;
+/// Height reserved inside the composer when a critical blocker warning row is rendered.
+pub(crate) const COMPOSER_WARNING_HEIGHT_PX: f32 = 22.0;
+/// Minimum height reserved for the changes tree when the bottom dock is open.
+const MIN_TREE_AREA_HEIGHT_PX: f32 = 148.0;
+
+/// Computes responsive `(message_box_h, total_composer_h)` so the `[Commit] [Commit and Push...] ⚙`
+/// action bar stays fully visible at `1280x820` and `1440x900` even with the bottom dock open.
+///
+/// The Commit body previously placed both the tree and composer on `GrowMinZero`, splitting the
+/// dock 50/50 and clipping the action bar whenever the bottom dock shrank the upper row.
+#[must_use]
+pub(crate) fn compute_composer_layout_heights(
+    viewport_h: f32,
+    bottom_dock_h: f32,
+    ui_font_px: u8,
+    warning_visible: bool,
+    extra_banners_h: f32,
+) -> (f32, f32) {
+    use crate::workbench_app::chrome::tokens::{
+        PANEL_HEADER_H, SPLITTER_HIT_PX, STATUS_HEIGHT, TOP_BAR, VERTICAL_CHROME_GAPS_PX,
+    };
+    let header_h = PANEL_HEADER_H.max(f32::from(ui_font_px) + 18.0);
+    let bottom_h = if bottom_dock_h.is_finite() && bottom_dock_h > 0.0 {
+        bottom_dock_h
+    } else {
+        0.0
+    };
+    let splitter_h = if bottom_h > 0.0 { SPLITTER_HIT_PX } else { 0.0 };
+    let vp_h = if viewport_h.is_finite() && viewport_h > 0.0 {
+        viewport_h
+    } else {
+        820.0
+    };
+    let commit_body_h =
+        (vp_h - TOP_BAR - STATUS_HEIGHT - VERTICAL_CHROME_GAPS_PX - splitter_h - bottom_h - header_h)
+            .max(0.0);
+    let toolbar_and_dividers_h = super::COMPOSER_TOOLBAR_HEIGHT_PX + 2.0;
+    let fixed_composer_h = super::COMPOSER_TOOLBAR_HEIGHT_PX
+        + COMPOSER_BOX_V_MARGINS_PX
+        + super::COMPOSER_ACTION_BAR_HEIGHT_PX
+        + if warning_visible {
+            COMPOSER_WARNING_HEIGHT_PX
+        } else {
+            0.0
+        };
+    let avail_for_composer =
+        (commit_body_h - toolbar_and_dividers_h - extra_banners_h.max(0.0) - MIN_TREE_AREA_HEIGHT_PX)
+            .max(0.0);
+    let box_h = (avail_for_composer - fixed_composer_h)
+        .clamp(COMPOSER_BOX_MIN_HEIGHT_PX, super::COMPOSER_BOX_HEIGHT_PX);
+    (box_h, fixed_composer_h + box_h)
+}
+
+/// Estimates vertical space occupied by active Commit banners above the composer.
+#[must_use]
+pub(crate) fn extra_banners_height(shell: &crate::workbench_app::shell_state::ShellState) -> f32 {
+    f32::from(u8::from(shell.pending_push_retry.is_some())) * 76.0
+        + f32::from(u8::from(shell.commit_warning.is_some())) * 32.0
+        + f32::from(u8::from(shell.update_prompt.is_some())) * 76.0
+        + f32::from(u8::from(shell.commit_prompt.is_some())) * 76.0
+        + f32::from(u8::from(shell.commit_drawers.pending_discard_path.is_some())) * 56.0
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    #[test]
+    fn composer_keeps_action_bar_visible_with_bottom_dock_open() {
+        let (box_closed, total_closed) =
+            compute_composer_layout_heights(820.0, 0.0, 13, false, 0.0);
+        assert_eq!(box_closed, 196.0);
+        assert_eq!(total_closed, 272.0);
+
+        let (box_open, total_open) =
+            compute_composer_layout_heights(820.0, 240.0, 13, false, 0.0);
+        assert_eq!(box_open, 196.0);
+        assert_eq!(total_open, 272.0);
+        assert!(820.0 - 40.0 - 24.0 - 4.0 - 240.0 - 31.0 - 30.0 - total_open >= MIN_TREE_AREA_HEIGHT_PX);
+
+        // Tall 332px Git Log dock shrinks the box smoothly while keeping tree + action bar unclipped.
+        let (box_tall, total_tall) =
+            compute_composer_layout_heights(820.0, 332.0, 13, false, 0.0);
+        assert!((84.0..=196.0).contains(&box_tall));
+        assert!(box_tall < 196.0);
+        assert_eq!(total_tall, 76.0 + box_tall);
+        assert!(820.0 - 40.0 - 24.0 - 4.0 - 332.0 - 31.0 - 30.0 - total_tall >= MIN_TREE_AREA_HEIGHT_PX - 0.1);
+
+        // 1440x900 with 332px bottom dock preserves full 196px box.
+        let (box_1440, _) = compute_composer_layout_heights(900.0, 332.0, 13, false, 0.0);
+        assert_eq!(box_1440, 196.0);
+    }
+}

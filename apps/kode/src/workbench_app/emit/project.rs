@@ -124,6 +124,24 @@ fn emit_header(writer: &mut SlotWriter, context: &RenderContext<'_>, panel: Pane
                     more_action,
                     (SemanticRole::Button, &more_label),
                 );
+                if panel == PanelId::Commit {
+                    // Match ref-1 Commit header: place a collapse/hide dash right beside the overflow icon.
+                    let hide_label = crate::workbench_app::i18n::tr("git-w21-minimize");
+                    let hide_action = match context.shell.placement(panel).zone.dock_area() {
+                        DockArea::Left => command_action(context, Command::ToggleLeftDock),
+                        DockArea::Right => context.routes.toggle_right.bind(panel.raw()),
+                        DockArea::Bottom => command_action(context, Command::ToggleBottomDock),
+                    };
+                    icon_button_a11y(
+                        writer,
+                        node.child(31),
+                        context.styles.shell.controls.header_icon_button,
+                        KodeIcon::Minus,
+                        context.styles.text.muted,
+                        hide_action,
+                        (SemanticRole::Button, &hide_label),
+                    );
+                }
             },
         );
     }
