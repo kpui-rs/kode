@@ -19,7 +19,6 @@ use kode_core::session::{
 };
 
 use super::KodeWorkbench;
-use crate::workbench_app::chrome::tokens::EDITOR_ACTUAL_ROW_HEIGHT_PX;
 use crate::workbench_app::messages::chrome_layout::W10State;
 use crate::workbench_app::shell_state::ShellState;
 use crate::workbench_app::util::cursor_coordinates;
@@ -78,7 +77,7 @@ impl KodeWorkbench {
             };
             tab.cursor_line = cursor_line;
             tab.cursor_col = cursor_col;
-            tab.scroll_top_px = vstate.scroll_line as f64 * f64::from(EDITOR_ACTUAL_ROW_HEIGHT_PX);
+            tab.scroll_top_px = vstate.scroll_line as f64 * f64::from(self.editor_row_height_px());
             tab.scroll_left_px = vstate.scroll_col as f64;
             tab.pinned = pinned;
             if active_doc == Some(entry.document_id()) {
@@ -345,7 +344,7 @@ impl KodeWorkbench {
             let mut vstate = self.view_states.get(&vid).copied().unwrap_or_default();
             vstate.offset = offset;
             vstate.selection_anchor = None;
-            let row_h = f64::from(EDITOR_ACTUAL_ROW_HEIGHT_PX).max(1.0);
+            let row_h = f64::from(self.editor_row_height_px()).max(1.0);
             let scroll_line = (tab.scroll_top_px.max(0.0) / row_h).round() as u64;
             vstate.scroll_line = scroll_line.min(buf.line_count().saturating_sub(1));
             vstate.scroll_col = tab.scroll_left_px.max(0.0).round() as usize;

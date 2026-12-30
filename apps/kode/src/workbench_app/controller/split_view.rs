@@ -66,6 +66,7 @@ impl KodeWorkbench {
     }
 
     /// Projects independent Primary and Secondary pane snapshots when Split Editor is active.
+    #[cfg(test)]
     pub(crate) fn build_secondary_pane_view(
         &self,
         viewport: Size<Px>,
@@ -73,12 +74,35 @@ impl KodeWorkbench {
         diff_toolbar: bool,
         all_tabs: &[TabView],
     ) -> Option<SecondaryPaneView> {
+        self.build_secondary_pane_view_with_row_height(
+            viewport,
+            drawer,
+            diff_toolbar,
+            self.editor_row_height_px(),
+            all_tabs,
+        )
+    }
+
+    /// Projects split panes using the live font-tier `row_height_px` so both panes fill the viewport.
+    pub(crate) fn build_secondary_pane_view_with_row_height(
+        &self,
+        viewport: Size<Px>,
+        drawer: DrawerMode,
+        diff_toolbar: bool,
+        row_height_px: f32,
+        all_tabs: &[TabView],
+    ) -> Option<SecondaryPaneView> {
         if !self.w8.split.split_active || self.w8.split.secondary.is_empty() {
             return None;
         }
         let max_lines = self
             .pane_heights
-            .editor_visible_lines(viewport.height.0, drawer, diff_toolbar)
+            .editor_visible_lines_with_row_height(
+                viewport.height.0,
+                drawer,
+                diff_toolbar,
+                row_height_px,
+            )
             .max(1);
         let primary_view_ids = self.w8.split.primary.tab_order.clone();
         let primary = project_pane_view_slice(

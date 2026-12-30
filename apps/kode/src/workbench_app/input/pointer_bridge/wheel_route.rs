@@ -233,7 +233,7 @@ pub(super) fn handle_wheel(
                         .ok()
                         .map(|c| c.editor_row_height_px())
                         .filter(|h| h.is_finite() && *h > 0.0)?;
-                    Some((bounds.size.height.0 / row_h).floor().max(1.0) as usize)
+                    Some((bounds.size.height.0 / row_h).ceil().max(1.0) as usize)
                 });
             editor::pointer::pane_hit::handle_pane_wheel_with_visible(
                 state,

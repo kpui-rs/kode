@@ -335,14 +335,18 @@ fn route_editor_key(
 
 /// Routes unmodified cursor navigation and page keys honoring multi-cursor and word wrap.
 fn route_editor_navigation_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool> {
-    const PAGE_STEP_LINES: i64 = 24;
+    let page_step = state
+        .controller
+        .try_borrow()
+        .ok()
+        .map_or(24_i64, |c| c.visible_lines_count().max(1) as i64);
     match virtual_key {
         VK_UP => Some(super::editor::handle_editor_nav(state, -1, 0, false)),
         VK_DOWN => Some(super::editor::handle_editor_nav(state, 1, 0, false)),
         VK_LEFT => Some(super::editor::handle_editor_nav(state, 0, -1, false)),
         VK_RIGHT => Some(super::editor::handle_editor_nav(state, 0, 1, false)),
-        VK_PRIOR => Some(super::editor::handle_editor_nav(state, -PAGE_STEP_LINES, 0, false)),
-        VK_NEXT => Some(super::editor::handle_editor_nav(state, PAGE_STEP_LINES, 0, false)),
+        VK_PRIOR => Some(super::editor::handle_editor_nav(state, -page_step, 0, false)),
+        VK_NEXT => Some(super::editor::handle_editor_nav(state, page_step, 0, false)),
         VK_HOME => Some(super::editor::handle_editor_line_edge(
             state,
             super::editor::LineEdgeMove::Home,

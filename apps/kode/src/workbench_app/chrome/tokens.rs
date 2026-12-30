@@ -155,8 +155,6 @@ pub(crate) const COPIED_PILL_MS: u64 = 1500;
 // --- Responsive drawer, editor pane, splitter, and pointer metrics ---
 pub(crate) const EDITOR_SURFACE_PAD_TOP_PX: f32 = 4.0;
 pub(crate) const EDITOR_SURFACE_PAD_BOTTOM_PX: f32 = 4.0;
-pub(crate) const EDITOR_SURFACE_PADDING_PX: f32 =
-    EDITOR_SURFACE_PAD_TOP_PX + EDITOR_SURFACE_PAD_BOTTOM_PX;
 pub(crate) const VERTICAL_CHROME_GAPS_PX: f32 = PANEL_GAP * 2.0;
 pub(crate) const EDITOR_ACTUAL_ROW_HEIGHT_PX: f32 = 16.0;
 pub(crate) const TERMINAL_CHROME_OVERHEAD_PX: f32 = 108.0;
