@@ -37,7 +37,7 @@ pub(crate) fn compute_snippet_max_chars(
     let prefix_px = if layout.flat { 124.0 } else { 40.0 };
     let buttons_px = (if layout.has_replace { 24.0 } else { 0.0 })
         + (if layout.has_dismiss { 24.0 } else { 0.0 });
-    let available = (width - prefix_px - buttons_px - 10.0).max(0.0);
+    let available = (width - prefix_px - buttons_px - 16.0).max(0.0);
     let chars = (available / char_w).floor() as usize;
     chars.clamp(MIN_SNIPPET_MAX_CHARS, MAX_SNIPPET_MAX_CHARS)
 }
@@ -107,7 +107,7 @@ fn window_snippet_around_match(
             let match_len_c = match_end_c.saturating_sub(match_start_c);
             let min_suffix = 4_usize.min(total_clusters.saturating_sub(match_end_c));
             let max_start = total_clusters.saturating_sub(max_len);
-            let start_c = if match_end_c.saturating_add(min_suffix) <= max_len {
+            let tentative_start = if match_end_c.saturating_add(min_suffix) <= max_len {
                 // Anchor at column 0 whenever the match fits with trailing context so short
                 // prefixes like `pub fn ` are never cut off behind a spurious leading ellipsis.
                 0
@@ -117,12 +117,29 @@ fn window_snippet_around_match(
                     .saturating_sub(context_before)
                     .min(max_start)
             };
-            let end_c = start_c.saturating_add(max_len).min(total_clusters);
+            // Account for leading/trailing ellipses inside `max_len` so truncated lines
+            // never overflow past the row's right-edge action buttons on narrow docks.
+            let prefix_ell = tentative_start > 0;
+            let tentative_end = tentative_start.saturating_add(max_len).min(total_clusters);
+            let suffix_ell = tentative_end < total_clusters;
+            let ellipsis_cost = usize::from(prefix_ell) + usize::from(suffix_ell);
+            let inner_budget = max_len.saturating_sub(ellipsis_cost).max(1);
+            let inner_max_start = total_clusters.saturating_sub(inner_budget);
+            let start_c = if tentative_start == 0 {
+                0
+            } else {
+                let context_before = inner_budget.saturating_sub(match_len_c) / 3;
+                match_start_c
+                    .saturating_sub(context_before)
+                    .min(inner_max_start)
+            };
+            let end_c = start_c.saturating_add(inner_budget).min(total_clusters);
             let bs = bounds[start_c];
             let be = bounds[end_c];
             (&content[bs..be], start_c > 0, end_c < total_clusters, bs)
         } else {
-            let be = bounds[max_len.min(total_clusters)];
+            let inner_budget = max_len.saturating_sub(1).max(1);
+            let be = bounds[inner_budget.min(total_clusters)];
             (&content[..be], false, true, 0_usize)
         };
     let mut rendered = String::with_capacity(window_text.len() + 6);
@@ -158,4 +175,41 @@ fn snap_highlight_range(
         return None;
     };
     (start < end).then_some((start, end))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncated_snippet_never_exceeds_char_budget_on_default_dock() {
+        let layout = SnippetBudgetLayout {
+            flat: false,
+            has_replace: true,
+            has_dismiss: true,
+        };
+        let budget = compute_snippet_max_chars(268.0, 13, layout);
+        assert_eq!(budget, 26);
+
+        let raw = "let total = shared_token + shared_token_other;";
+        let first = raw.find("shared_token").unwrap_or(0);
+        let (s1, r1) = format_hit_snippet(raw, first, first + 12, budget);
+        assert!(
+            s1.chars().count() <= budget,
+            "two-sided truncated snippet exceeded budget ({budget}): {s1:?} ({} chars)",
+            s1.chars().count()
+        );
+        let (a, b) = r1.unwrap_or_else(|| panic!("missing highlight"));
+        assert_eq!(&s1[a as usize..b as usize], "shared_token");
+
+        let second = raw.rfind("shared_token").unwrap_or(0);
+        let (s2, r2) = format_hit_snippet(raw, second, second + 12, budget);
+        assert!(
+            s2.chars().count() <= budget,
+            "one-sided truncated snippet exceeded budget ({budget}): {s2:?} ({} chars)",
+            s2.chars().count()
+        );
+        let (c, d) = r2.unwrap_or_else(|| panic!("missing highlight"));
+        assert_eq!(&s2[c as usize..d as usize], "shared_token");
+    }
 }
