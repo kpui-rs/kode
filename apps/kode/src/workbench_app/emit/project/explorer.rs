@@ -18,16 +18,18 @@ mod row_helpers;
 pub(crate) mod view_options;
 
 pub(crate) use self::inline_widgets::{
-    InlineNameMirror, set_cut_paths_mirror, set_drag_active_mirror, set_drag_copy_mirror,
-    set_inline_name_mirror, set_speed_search_badge_mirror,
+    InlineNameMirror, drag_impact_hash, set_cut_paths_mirror, set_drag_active_mirror,
+    set_drag_copy_mirror, set_drag_hover_invalid_mirror, set_inline_name_mirror,
+    set_speed_search_badge_mirror,
 };
 #[cfg(test)]
 pub(crate) use self::inline_widgets::{
-    has_cut_path_mirror_for_test, has_inline_name_mirror_for_test,
+    drop_target_colors, has_cut_path_mirror_for_test, has_inline_name_mirror_for_test,
 };
 use self::inline_widgets::{
-    emit_drag_copy_badge, emit_inline_name_input, emit_speed_search_badge, is_cut_row,
-    is_drag_active, is_drag_copy_active, snapshot_inline_name, snapshot_speed_search_badge,
+    emit_drag_copy_badge, emit_drop_target_highlight, emit_inline_name_input,
+    emit_speed_search_badge, is_cut_row, is_drag_active, is_drag_copy_active,
+    is_drag_hover_invalid, snapshot_inline_name, snapshot_speed_search_badge,
     split_inline_rename_preview,
 };
 
@@ -253,7 +255,8 @@ fn emit_row(
     let secondary = secondary_route.map(|route| route.bind(path_id));
     let is_drop_hover = directory
         && context.shell.w6.explorer_drag_hover.as_deref() == Some(row.path.as_str());
-    let is_selected = row.selected || is_drop_hover;
+    let is_drop_valid = is_drop_hover && !is_drag_hover_invalid();
+    let is_selected = row.selected;
     let is_current = !is_selected
         && is_active_editor_file(&context.view.active_path, &row.path, directory);
     let style = if is_selected {
@@ -335,6 +338,9 @@ fn emit_row(
         bind_row_secondary_click(writer, secondary);
         writer.a11y(SemanticRole::TreeItem, a11y_name);
         writer.a11y_expand_state(expand_state);
+        if is_drop_hover {
+            emit_drop_target_highlight(writer, context, row_node.child(9), pill_w, pill_h, is_drop_valid);
+        }
         emit_indent_guides(writer, context, row_node, row.depth, row.selected);
         let selected_dark =
             is_selected && context.shell.theme == crate::workbench_app::theme::UiTheme::Dark;
@@ -447,7 +453,7 @@ fn emit_row(
             writer.text_styled(row_node.child(7), root_path_style, &path);
         }
         if !inline_emitted { super::super::common::spacer(writer, context, row_node.child(6)); }
-        if is_drop_hover && is_drag_copy_active() {
+        if is_drop_valid && is_drag_copy_active() {
             emit_drag_copy_badge(writer, context, row_node.child(8));
         }
         emit_row_git_indicator(writer, context, row_node, row, is_selected);

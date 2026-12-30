@@ -241,3 +241,88 @@ fn six_level_single_child_package_compacts_on_load_with_file_visible_after_one_c
     assert!(reopened.iter().any(|r| r.path == "src/main/java/ja/agent/observability/App.java"));
     let _ = fs::remove_dir_all(&root);
 }
+
+fn assert_row_drop_canvas(
+    session: &crate::fixture::WorkbenchSession<HeadlessHost>,
+    row_key: RowKey,
+    expected_border: kpui::types::Color,
+    expect_fill: bool,
+) {
+    use kpui::types::VectorCommand;
+    let hl_key = kpui::prelude::NodeKey::from_row(row_key).child(9);
+    let kernel = session.runtime.kernel();
+    let slots = kernel.committed_scope_slots(session.scopes.left).unwrap_or(&[]);
+    let hl_slot = slots
+        .iter()
+        .find(|s| s.key == hl_key)
+        .unwrap_or_else(|| panic!("missing drop highlight on row {row_key:?}"));
+    let cmds = kernel
+        .committed_canvas_commands(session.scopes.left, hl_slot)
+        .unwrap_or_else(|| panic!("missing canvas commands on drop highlight"));
+    if expect_fill {
+        assert!(cmds.iter().any(|c| matches!(c, VectorCommand::FillPolygon { .. })));
+    }
+    assert!(cmds.iter().any(|c| {
+        matches!(c, VectorCommand::StrokePolyline { color, .. } if *color == expected_border)
+    }));
+}
+
+#[test]
+fn drop_target_hover_renders_accent_border_on_valid_folder_and_error_on_descendant() {
+    use crate::workbench_app::messages::explorer_drag::{
+        encode_drag_begin, encode_drag_hover, encode_drag_release,
+    };
+    use crate::workbench_app::theme::UiTheme;
+
+    let scratch = Scratch::new("dnd-highlight");
+    fs::create_dir_all(scratch.0.join("src/nested")).unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(scratch.0.join("dst")).unwrap_or_else(|e| panic!("{e}"));
+    let host = HeadlessHost::new(Size::new(Px(1440.0), Px(900.0)));
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::default(),
+        host,
+        &scratch.0,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("runtime: {e}"));
+    {
+        let mut c = session.controller.borrow_mut();
+        settle(&mut c);
+        let _ = c.expand_directory("src");
+        settle(&mut c);
+    }
+    let (src_id, nested_id, dst_id) = {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+        let mut paths = st.0.paths.borrow_mut();
+        (paths.intern("src"), paths.intern("src/nested"), paths.intern("dst"))
+    };
+    let rows = session.controller.borrow().explorer_projected_rows("");
+    let dst_key = rows.iter().find(|r| r.path == "dst").unwrap_or_else(|| panic!("dst")).key;
+    let nested_key = rows
+        .iter()
+        .find(|r| r.path == "src/nested")
+        .unwrap_or_else(|| panic!("src/nested"))
+        .key;
+    let colors = UiTheme::Dark.colors();
+    let dst_hl_key = kpui::prelude::NodeKey::from_row(dst_key).child(9);
+    let nested_hl_key = kpui::prelude::NodeKey::from_row(nested_key).child(9);
+
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+    let idle_slots = session.runtime.kernel().committed_scope_slots(session.scopes.left).unwrap_or(&[]);
+    assert!(!idle_slots.iter().any(|s| s.key == dst_hl_key));
+
+    session.dispatch_message(WorkbenchMsg::ExplorerDrag(encode_drag_begin(src_id))).unwrap_or_else(|e| panic!("{e}"));
+    session.dispatch_message(WorkbenchMsg::ExplorerDrag(encode_drag_hover(dst_id))).unwrap_or_else(|e| panic!("{e}"));
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+    assert_row_drop_canvas(&session, dst_key, colors.accent, true);
+
+    session.dispatch_message(WorkbenchMsg::ExplorerDrag(encode_drag_hover(nested_id))).unwrap_or_else(|e| panic!("{e}"));
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+    assert_row_drop_canvas(&session, nested_key, colors.err, false);
+
+    session.dispatch_message(WorkbenchMsg::ExplorerDrag(encode_drag_release())).unwrap_or_else(|e| panic!("{e}"));
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+    let after_slots = session.runtime.kernel().committed_scope_slots(session.scopes.left).unwrap_or(&[]);
+    assert!(!after_slots.iter().any(|s| s.key == nested_hl_key || s.key == dst_hl_key));
+    assert!(scratch.0.join("src/nested").is_dir());
+}

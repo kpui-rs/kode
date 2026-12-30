@@ -345,7 +345,11 @@ fn emit_file_header(
     if replace_mode.expanded && let Some(replace_file) = actions.replace_file_route {
         let (a11y_label, enabled) = (super::replace_in_file_a11y(), replace_mode.allowed && hit_count > 0);
         writer.begin_container(row_node.child(10), context.styles.shell.controls.header_icon_button);
-        if enabled { writer.on_click(replace_file.bind(context.intern(path))); }
+        if enabled {
+            writer.on_click(replace_file.bind(context.intern(path)));
+        } else {
+            writer.set_disabled(true);
+        }
         writer.a11y(SemanticRole::Button, &a11y_label);
         writer.icon_source(row_node.child(11), KodeIcon::Refresh.source(), if enabled { context.styles.text.accent } else { context.styles.text.dim });
         writer.end();

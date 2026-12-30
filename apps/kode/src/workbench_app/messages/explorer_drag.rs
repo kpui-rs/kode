@@ -11,7 +11,10 @@ use kode_core::workspace::FileOpLifecycle;
 use super::WorkbenchState;
 use crate::explorer::ops::DropRejectReason;
 use crate::workbench_app::controller::KodeWorkbench;
-use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::i18n::tr_args;
+
+mod helpers;
+use self::helpers::is_drop_target_valid;
 
 /// Encodes starting a drag-and-drop move for `path_id`.
 pub(crate) const fn encode_drag_begin(path_id: u64) -> u64 {
@@ -114,9 +117,12 @@ pub(crate) fn update_drag_pointer(
         return false;
     };
     let armed = c.explorer_ops_mut().drag_mut().update_pointer(x, y, copy_mode);
-    crate::workbench_app::emit::project::explorer::set_drag_copy_mirror(
-        armed && c.explorer_ops().drag().is_copy_mode(),
-    );
+    let copy_active = armed && c.explorer_ops().drag().is_copy_mode();
+    crate::workbench_app::emit::project::explorer::set_drag_copy_mirror(copy_active);
+    if let Some(hover) = c.explorer_ops().drag_hover_dir() {
+        let valid = is_drop_target_valid(c.explorer_ops().drag_sources(), hover, copy_active);
+        crate::workbench_app::emit::project::explorer::set_drag_hover_invalid_mirror(!valid);
+    }
     armed
 }
 
@@ -170,6 +176,7 @@ pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Resu
         state.shell.w6.explorer_drag_hover = None;
         crate::workbench_app::emit::project::explorer::set_drag_active_mirror(false);
         crate::workbench_app::emit::project::explorer::set_drag_copy_mirror(false);
+        crate::workbench_app::emit::project::explorer::set_drag_hover_invalid_mirror(false);
         return super::reduce::with_controller(state, |c| {
             c.explorer_ops_mut().cancel_drag();
             Ok(())
@@ -183,16 +190,15 @@ pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Resu
     let (next_hover, rejected) = apply_drag_tag(state, tag, path, origin)?;
     if tag == 1 {
         crate::workbench_app::emit::project::explorer::set_drag_active_mirror(true);
+        crate::workbench_app::emit::project::explorer::set_drag_hover_invalid_mirror(false);
     } else if matches!(tag, 3 | 4) {
         crate::workbench_app::emit::project::explorer::set_drag_active_mirror(false);
         crate::workbench_app::emit::project::explorer::set_drag_copy_mirror(false);
+        crate::workbench_app::emit::project::explorer::set_drag_hover_invalid_mirror(false);
     }
     state.shell.w6.explorer_drag_hover = next_hover;
     if let Some(detail) = rejected {
-        state.shell.notice = Some(tr_args(
-            "explorer-drag-rejected",
-            &[("reason", ArgValue::Str(&detail))],
-        ));
+        helpers::notify_drag_rejected(state, &detail);
     }
     Ok(())
 }
@@ -260,7 +266,10 @@ fn apply_drag_tag(
         }
         2 => {
             if let Some(dir) = path {
-                let collapsed = c.explorer_is_collapsed_dir(&dir);
+                let copy_mode = c.explorer_ops().drag().is_copy_mode();
+                let valid = is_drop_target_valid(c.explorer_ops().drag_sources(), &dir, copy_mode);
+                crate::workbench_app::emit::project::explorer::set_drag_hover_invalid_mirror(!valid);
+                let collapsed = valid && c.explorer_is_collapsed_dir(&dir);
                 c.explorer_ops_mut().drag_mut().update_hover_timed(Some(dir), collapsed, std::time::Instant::now());
             }
             Ok((c.explorer_ops().drag_hover_dir().map(str::to_owned), None))
@@ -279,6 +288,7 @@ fn apply_drag_tag(
         5 => {
             if let Some(dir) = path && c.explorer_ops().drag_hover_dir() == Some(dir.as_str()) {
                 c.explorer_ops_mut().hover_drop_target(None);
+                crate::workbench_app::emit::project::explorer::set_drag_hover_invalid_mirror(false);
             }
             Ok((c.explorer_ops().drag_hover_dir().map(str::to_owned), None))
         }
@@ -314,7 +324,7 @@ fn commit_or_cancel_self(
         Err(DropRejectReason::SameParentNoOp { .. } | DropRejectReason::NoActiveDrag) => {
             Ok((None, None))
         }
-        Err(reason) => Ok((None, Some(format_drop_reject_reason(&reason)))),
+        Err(reason) => Ok((None, Some(helpers::format_drop_reject_reason(&reason)))),
     }
 }
 
@@ -371,20 +381,6 @@ fn reduce_explorer_filter_action(state: &mut WorkbenchState, tag: u64) -> Result
         _ => {}
     }
     Ok(())
-}
-
-/// Formats drag-and-drop rejection errors into localized user-facing copy (never raw `Debug`).
-fn format_drop_reject_reason(reason: &DropRejectReason) -> String {
-    match reason {
-        DropRejectReason::CycleIntoSelfOrDescendant { .. } => tr("explorer-drag-cycle"),
-        DropRejectReason::Collision { destination } => {
-            tr_args("explorer-drag-collision", &[("dest", ArgValue::Str(destination))])
-        }
-        DropRejectReason::StaleWorkspaceGeneration { .. } => tr("explorer-drag-stale"),
-        DropRejectReason::RootProtected => tr("explorer-drag-root-protected"),
-        DropRejectReason::InvalidDestination(_) => tr("explorer-drag-invalid-dest"),
-        DropRejectReason::SameParentNoOp { .. } | DropRejectReason::NoActiveDrag => String::new(),
-    }
 }
 
 /// Dispatches an Explorer context-menu item through `ExplorerOpsController`.
@@ -448,7 +444,7 @@ fn apply_explorer_dispatch(
             state.shell.notice = Some(tr_args(key, &[("target", ArgValue::Str(&target))]));
         }
         ExplorerMenuDispatch::PasteCompleted(outcome) => {
-            let rewrites = outcome.rewrites;
+            let rewrites = outcome.rewrites.clone();
             super::reduce::with_controller(state, |c| {
                 c.note_explorer_renames(&rewrites);
                 c.apply_path_rewrites(&rewrites);
@@ -459,10 +455,7 @@ fn apply_explorer_dispatch(
                 state.shell.w6.explorer_clipboard_cut = false;
                 set_cut_paths_mirror(Vec::new());
             }
-            state.shell.notice = Some(tr_args(
-                "dialog-explorer-pasted",
-                &[("count", ArgValue::Int(outcome.applied.len() as i64))],
-            ));
+            helpers::notify_paste_outcome(state, &outcome);
         }
         ExplorerMenuDispatch::Duplicated(dest) => {
             let selected = dest.clone();

@@ -23,12 +23,18 @@ mod w26_tests;
 mod w35_tests;
 #[cfg(test)]
 mod w36_tests;
+#[cfg(test)]
+mod w37_tests;
 
 use std::collections::BTreeMap;
 
 use kode_core::i18n::ArgValue;
 use kode_core::search::SearchHit;
 use kpui::prelude::{BoundAction, NodeKey, Route, SlotWriter};
+use kpui::types::{LayoutOverride, LayoutOverrideFlags};
+
+/// Vertical breathing room between the Search option chip row and the match summary line.
+pub(super) const SUMMARY_TOP_GAP_PX: f32 = 4.0;
 
 use self::styles::SearchPanelStyles;
 use self::toolbar::{emit_glob_filter_rows, emit_query_row, emit_replace_rows};
@@ -127,7 +133,7 @@ pub(crate) fn emit_with_state(
     let inline_summary = wide_toolbar.then_some(summary.as_str());
     let header_overhead = compute_header_overhead_px(state.view_state)
         + if scope_hint.is_some() { 20.0 } else { 0.0 }
-        + if wide_toolbar { 0.0 } else { 18.0 };
+        + if wide_toolbar { 0.0 } else { 18.0 + SUMMARY_TOP_GAP_PX };
 
     writer.container(node, context.styles.shell.dock.body, |writer| {
         emit_query_row(
@@ -141,6 +147,17 @@ pub(crate) fn emit_with_state(
             inline_summary,
         );
         if !wide_toolbar {
+            writer.begin_container(node.child(62), context.styles.shell.dock.body);
+            if let Ok(gap) = LayoutOverride::new_checked(
+                0.0,
+                SUMMARY_TOP_GAP_PX,
+                0.0,
+                0.0,
+                LayoutOverrideFlags::FIXED_H,
+            ) {
+                writer.set_layout_override(gap);
+            }
+            writer.end();
             writer.text_styled(node.child(60), context.styles.text.dim, &summary);
         }
         if context.shell.search_regex

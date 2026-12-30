@@ -193,7 +193,7 @@ impl ImpactSnapshot {
                 1 ^ hash_bytes(t.as_bytes()).rotate_left(7) ^ hash_bytes(d.as_bytes()).rotate_left(19)
             }) ^ shell.new_entry_prompt.as_ref().map_or(0, |p| {
                 (1_u64 << 32) ^ hash_bytes(p.input.as_bytes()).rotate_left(37)
-            }) ^ crate::workbench_app::emit::project::explorer::new_popup::inline_create_impact_hash(),
+            }) ^ crate::workbench_app::emit::project::explorer::new_popup::inline_create_impact_hash() ^ impact_table::explorer_drag_signature(shell),
             commit_ui_sig: hash_bytes(shell.commit_message.as_bytes())
                 ^ u64::from(shell.commit_amend)
                 ^ (shell.commit_collapsed_folders.len() as u64).rotate_left(17)
