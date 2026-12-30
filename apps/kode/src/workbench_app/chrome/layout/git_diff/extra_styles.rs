@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Winc soft-tinted ref-pill, 6x6 diffstat-block, and Git Log header tab styles.
+//! Soft-tinted ref-pill, 6x6 diffstat-block, and Git Log header tab styles.
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
@@ -54,7 +54,7 @@ pub(super) fn ref_pill_style(
     )
 }
 
-/// Registers one compact lane dot matching Winc's `6.5px` commit circle diameter.
+/// Registers one compact lane dot with a `6.5px` commit circle diameter.
 pub(super) fn lane_dot_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     color: Color,

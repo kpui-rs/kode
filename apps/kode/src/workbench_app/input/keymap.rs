@@ -4,7 +4,7 @@
 //! Unified preset- and override-aware keymap resolver for live workbench dispatch.
 //!
 //! All shortcut lookup flows through [`resolve_chord`] and [`resolve_key_event`] so switching
-//! between `IntelliJ IDEA`, `VS Code`, and `Eclipse` presets or recording a custom user override
+//! between the default desktop IDE, `VS Code`, and `Eclipse` presets or recording a custom user override
 //! immediately changes real keyboard dispatch instead of only updating Settings labels.
 
 use kode_core::keymap::{KeyBinding, KeyStroke, format_chord, parse_chord, preset_bindings};

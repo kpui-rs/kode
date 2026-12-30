@@ -16,7 +16,7 @@ pub(crate) struct TerminalRenameState {
     pub(crate) session_id: TerminalSessionId,
     pub(crate) draft: String,
     pub(crate) cursor_byte: usize,
-    /// Mirrors Winc's pre-selected rename input so the first edit replaces the current title.
+    /// Pre-selects the rename input so the first edit replaces the current title.
     pub(crate) select_all: bool,
 }
 

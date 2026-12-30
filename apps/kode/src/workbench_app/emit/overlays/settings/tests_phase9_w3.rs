@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Phase 9 W3 regression tests: localized `FitContent` controls, IDEA anatomy, and live hooks.
+//! Phase 9 W3 regression tests: localized `FitContent` controls, settings anatomy, and live hooks.
 
 use std::fs;
 use std::path::{Path, PathBuf};

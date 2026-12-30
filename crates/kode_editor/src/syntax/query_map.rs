@@ -75,7 +75,7 @@ impl HighlightQueryTable {
     }
 }
 
-/// Maps Tree-sitter / Zed `.scm` capture names to `TOKEN_*` slots using hierarchical fallback.
+/// Maps Tree-sitter `.scm` capture names to `TOKEN_*` slots using hierarchical fallback.
 ///
 /// Walks dot-separated prefixes from most-specific to root (for example:
 /// `keyword.control.flow -> keyword.control -> keyword`,

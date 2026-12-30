@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Deterministic two-letter workspace identity badges used by the IDEA-style topbar.
+//! Deterministic two-letter workspace identity badges used by the topbar.
 
 /// Stable project initials and an eight-color palette slot derived from the project name.
 #[derive(Clone, Debug, PartialEq, Eq)]

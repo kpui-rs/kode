@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Wave 6 unit and integration tests for the 1:1 IDEA Commit panel polish.
+//! Wave 6 unit and integration tests for Commit panel polish.
 
 use std::cell::RefCell;
 use std::collections::BTreeSet;

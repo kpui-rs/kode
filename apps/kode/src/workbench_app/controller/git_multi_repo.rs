@@ -33,7 +33,7 @@ pub(crate) struct GitRepoUiEntry {
     pub(crate) change_count: usize,
 }
 
-/// Compact per-repository dirty/untracked file bucket for the IDEA Commit panel.
+/// Compact per-repository dirty/untracked file bucket for the Commit panel.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RepoCommitGroupUi {
     pub(crate) repo_index: usize,
@@ -213,7 +213,7 @@ impl GitMultiRepoState {
         }
     }
 
-    /// Computes a stable deterministic badge palette slot matching IDEA's project badges.
+    /// Computes a stable deterministic badge palette slot for project badges.
     pub(crate) fn color_slot_for(index: usize) -> u8 {
         ((index + 2) % 8) as u8
     }
@@ -322,7 +322,7 @@ impl GitMultiRepoState {
     }
 }
 
-/// Computes local branch names present in EVERY discovered repository (matching IDEA's Common section).
+/// Computes local branch names present in EVERY discovered repository (for the Common section).
 fn compute_common_branches(repos: &[GitRepoUiEntry]) -> Vec<String> {
     if repos.len() <= 1 {
         return Vec::new();

@@ -29,7 +29,7 @@ pub const FIRST_BATCH_LANGUAGES: &[&str] = &[
     "html",
 ];
 
-/// Lazy grammar pack state inspired by Zed's `language_registry.rs` and Helix `--health`.
+/// Lazy grammar pack state inspired by declarative language registries and CLI health checks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GrammarStatus {
     /// No external DLL was found under `grammars/`; using built-in lexer fallback.

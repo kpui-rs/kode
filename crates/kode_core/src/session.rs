@@ -164,7 +164,7 @@ impl WorkspaceSessionSnapshot {
     }
 }
 
-/// Single-window multi-workspace registry modeled on Zed's `MultiWorkspace`
+/// Single-window multi-workspace registry supporting multi-workspace
 /// actions (`open`, `next`, `prev`, `move_up`, `move_down`, `close`, MRU recents).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MultiWorkspaceRegistry {

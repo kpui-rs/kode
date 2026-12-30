@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Default keyboard shortcut bindings for Kode, loaded from `assets/keymaps/idea-windows.jsonc`.
+//! Default keyboard shortcut bindings for Kode, loaded from the bundled Windows keymap JSONC asset.
 
 pub(crate) mod idea_windows;
 

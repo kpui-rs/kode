@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Live `KeyChordRecorder` state, 3-preset enum (`IntelliJ IDEA` default), and `keymap.json` I/O.
+//! Live `KeyChordRecorder` state, 3-preset enum (classic IDE default), and `keymap.json` I/O.
 
 #![cfg_attr(not(test), allow(dead_code, reason = "KeyChordRecorder state and keymap.json I/O shared by Settings and unit tests."))]
 
@@ -11,7 +11,7 @@ use std::path::Path;
 pub(crate) const CHORD_TIMEOUT_MS: u64 = 1_500;
 pub(crate) use crate::workbench_app::chrome::tokens::RECORDER_MODAL_W_PX;
 
-/// Built-in keymap presets (`IntelliJ IDEA` is the unique default preset).
+/// Built-in keymap presets (classic IDE is the unique default preset).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum KeymapPreset {
     #[default]

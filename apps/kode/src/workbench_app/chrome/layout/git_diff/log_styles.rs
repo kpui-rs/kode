@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Registered layout and paint styles for the 1:1 Winc bottom Git Log panel.
+//! Registered layout and paint styles for the compact bottom Git Log panel.
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
@@ -21,7 +21,7 @@ use crate::workbench_app::emit::bottom::git_log::GIT_LOG_COMMIT_ROW_HEIGHT_PX;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
-/// Winc fixed widths and heights shared across the 3-segment header and rail.
+/// Fixed widths and heights shared across the 3-segment header and rail.
 const WINC_RAIL_W: f32 = 34.0;
 const WINC_HEADER_H: f32 = 36.0;
 const WINC_BRANCHES_W: f32 = 200.0;
@@ -59,7 +59,7 @@ pub(super) struct LogStyleGroup {
     pub(super) ref_pill_overflow: StyleId,
 }
 
-/// Registers every Winc-proportioned Git Log style token for the active Dark or Light palette.
+/// Registers every proportioned Git Log style token for the active Dark or Light palette.
 #[allow(
     clippy::too_many_lines,
     reason = "Single flat table registering all Git Log style handles"
@@ -281,7 +281,7 @@ fn pad_col(width: Sizing, height: Sizing, v: f32, h: f32, gap: f32, center: bool
     column(width, height, Edges::new(Px(v), Px(h), Px(v), Px(h)), align).with_gap(Px(gap))
 }
 
-/// Registers one Winc commit row with `r=6` rounded selection pill and crisp body contrast.
+/// Registers one commit row with `r=6` rounded selection pill and crisp body contrast.
 fn interactive_log_row(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -334,7 +334,7 @@ fn interactive_log_row(
     )
 }
 
-/// Registers Winc borderless filter pills (`accent.alpha(0.14)` fill when active, `r=6`).
+/// Registers borderless filter pills (`accent.alpha(0.14)` fill when active, `r=6`).
 fn chip_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -391,7 +391,7 @@ fn chip_style(
     )
 }
 
-/// Registers the compact branch-group header matching Winc's chevron + dim label + count pill.
+/// Registers the compact branch-group header with chevron, dim label, and count pill.
 fn group_header_style(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,

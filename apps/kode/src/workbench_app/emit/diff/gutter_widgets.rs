@@ -203,7 +203,7 @@ pub(super) fn emit_hunk_arrow_btn(
     writer.end();
 }
 
-/// Builds a crisp `16x16` monochrome word-wrap glyph matching the IDEA Diff toolbar icon style.
+/// Builds a crisp `16x16` monochrome word-wrap glyph matching the Diff toolbar icon style.
 #[must_use]
 pub(super) fn build_word_wrap_commands(color: Color) -> Vec<VectorCommand> {
     let sw = Px(1.3);

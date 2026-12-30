@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! IDEA-style titlebar, breadcrumb history header, and fixed footer action bar.
+//! Settings titlebar, breadcrumb history header, and fixed footer action bar.
 
 use crate::icons::KodeIcon;
 use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
@@ -107,7 +107,7 @@ pub(super) fn breadcrumb(
     });
 }
 
-/// Emits the fixed footer with Open JSON on the left and IDEA action buttons on the right.
+/// Emits the fixed footer with Open JSON on the left and dialog action buttons on the right.
 pub(super) fn footer(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
     let dirty = context
         .shell

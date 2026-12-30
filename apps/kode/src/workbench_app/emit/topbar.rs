@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Compact 40px IDEA topbar with a 28px menu slot, measured project/branch pills,
+//! Compact 40px desktop IDE topbar with a 28px menu slot, measured project/branch pills,
 //! 28px search/settings hits, 16px icon glyphs, and 40x40 caption controls.
 
 #[path = "topbar_layout.rs"]
@@ -96,7 +96,7 @@ pub(crate) fn branch_pill_trigger_rect(context: &RenderContext<'_>) -> (f32, f32
     (x, plan.branch_width)
 }
 
-/// Emits the leading and trailing IDEA topbar groups (menu, project, branch | search, settings, captions).
+/// Emits the leading and trailing topbar groups (menu, project, branch | search, settings, captions).
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let styles = &context.styles.shell;
     let raw_branch = effective_branch_label(context);
@@ -247,7 +247,7 @@ fn emit_caption_controls(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     }
 }
 
-/// IDEA pill height centered inside the 40px topbar regardless of the shared frame style.
+/// Pill height centered inside the 40px topbar regardless of the shared frame style.
 const TOPBAR_PILL_HEIGHT_PX: f32 = 28.0;
 /// Required visual icon size and regular interactive square in logical pixels.
 const TOPBAR_ICON_SIDE_PX: f32 = 16.0;

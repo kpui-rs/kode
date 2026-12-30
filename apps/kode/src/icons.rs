@@ -100,7 +100,7 @@ pub(crate) enum KodeIcon {
     Paste = 63,
     Rename = 64,
     CopyPath = 65,
-    // Wave 6 IDEA parity UI icons.
+    // Wave 6 workbench parity UI icons.
     Pin = 66,
     Undo = 67,
     Redo = 68,

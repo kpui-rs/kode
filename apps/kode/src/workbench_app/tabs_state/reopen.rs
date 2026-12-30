@@ -16,7 +16,7 @@ use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::picker::key_recorder::RecordedBinding;
 use crate::workbench_app::shell_state::ActiveInput;
 
-/// Canonical keymap action ID bound to `Ctrl+Shift+T` by default in IDEA and VS Code presets.
+/// Canonical keymap action ID bound to `Ctrl+Shift+T` by default in desktop IDE and VS Code presets.
 pub(crate) const REOPEN_CLOSED_TAB_ACTION_ID: &str = "view.reopenClosedTab";
 
 /// Returns whether a user override has remapped `view.reopenClosedTab` away from its default chord.

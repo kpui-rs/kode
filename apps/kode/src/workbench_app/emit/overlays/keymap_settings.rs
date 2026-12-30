@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Keymaps settings summary card (`IntelliJ IDEA` default preset) and `380px` recorder modal.
+//! Keymaps settings summary card (default desktop IDE preset) and `380px` recorder modal.
 
 use kpui::prelude::{BoundAction, NodeKey, Route, SlotWriter};
 

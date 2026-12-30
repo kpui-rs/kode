@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Compact inline dropdown and context menus for the IDEA Commit panel toolbar, rows, and stashes.
+//! Compact inline dropdown and context menus for the Commit panel toolbar, rows, and stashes.
 
 use kode_git::StageCheckState;
 use kpui::kit::Anchored;

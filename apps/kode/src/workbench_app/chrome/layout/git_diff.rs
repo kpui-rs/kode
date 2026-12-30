@@ -116,7 +116,7 @@ pub(crate) fn connector_v_layout() -> LayoutStyle {
     column(fixed(1.0), grow(), no_padding(), AlignItems::Stretch)
 }
 
-/// Shared 24px IDEA-style center Bezier gutter layout locking Side-by-Side panes in alignment.
+/// Shared 24px center Bezier gutter layout locking Side-by-Side panes in alignment.
 pub(crate) fn sbs_center_gutter_layout() -> LayoutStyle {
     row(fixed(24.0), grow(), no_padding(), AlignItems::Center)
         .with_justify_content(JustifyContent::Center)

@@ -114,7 +114,7 @@ impl RowXLayout {
     /// Maps a visual sub-row and pixel `x` (relative to text origin) to a safe byte offset.
     ///
     /// Uses half-cell affinity: clicks in the left half snap before the cluster; clicks in
-    /// the right half snap after it, matching Zed/VS Code/Winc hit-test feel.
+    /// the right half snap after it for standard editor hit-test feel.
     #[must_use]
     pub fn byte_at_x(&self, wrap_row: usize, x_px: f64) -> usize {
         let clamped_row = wrap_row.min(self.wrap_row_count.saturating_sub(1));

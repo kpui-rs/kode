@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Runtime emitted-tree and IDEA keybinding integration tests for WP-C3.
+//! Runtime emitted-tree and default keybinding integration tests for WP-C3.
 
 use std::fs;
 
@@ -233,7 +233,7 @@ fn ctrl_f4_closes_tab_ctrl_w_does_not_and_ctrl_tab_mru_commits_on_release() {
 
     let mut state = WorkbenchState::new(std::rc::Rc::clone(&session.controller), WindowId::INVALID);
 
-    // Ctrl+W MUST NOT close the active tab (reserved for IDEA Extend Selection).
+    // Ctrl+W MUST NOT close the active tab (reserved for Extend Selection).
     let _ = handle_platform_event(
         &mut state,
         &PlatformEvent::KeyInput {

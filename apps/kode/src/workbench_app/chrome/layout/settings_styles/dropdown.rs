@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! IDEA-grade Settings dropdown trigger, anchored popup list, and sidebar chevron-slot styles.
+//! Desktop IDE Settings dropdown trigger, anchored popup list, and sidebar chevron-slot styles.
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{

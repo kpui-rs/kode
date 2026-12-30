@@ -1,10 +1,10 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Word/line-wise selection extension shared by IDEA Ctrl+W.
+//! Word/line-wise selection extension shared by Ctrl+W.
 
 use crate::workbench_app::messages::WorkbenchState;
-/// Extends the editor selection by one word/line step for IDEA `Ctrl+W`.
+/// Extends the editor selection by one word/line step for `Ctrl+W`.
 pub(super) fn extend_selection_by_word(state: &mut WorkbenchState) -> bool {
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
         return false;

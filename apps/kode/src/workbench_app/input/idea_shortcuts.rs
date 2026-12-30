@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Canonical `IntelliJ` IDEA default Windows workbench shortcuts (`kode/10` section 4.4).
+//! Canonical default Windows desktop IDE workbench shortcuts (`kode/10` section 4.4).
 
 use super::{MOD_ALT, MOD_CONTROL, MOD_META, MOD_SHIFT, VK_ESCAPE};
 use crate::workbench_app::messages::WorkbenchState;
@@ -45,7 +45,7 @@ pub(super) fn handle_settings_chord(
     true
 }
 
-/// Dispatches global `IntelliJ` IDEA shortcuts (`Alt+1/0/9/6/7/F12`, `Ctrl+Alt+S`, `Ctrl+Shift+F/R/S`,
+/// Dispatches global desktop IDE shortcuts (`Alt+1/0/9/6/7/F12`, `Ctrl+Alt+S`, `Ctrl+Shift+F/R/S`,
 /// `Ctrl+K`, `Ctrl+F4`, `Ctrl+E`, `Alt+J`, `Shift+Esc`, `Ctrl+Shift+F12`).
 ///
 /// Passive Notice toasts never block these shortcuts.

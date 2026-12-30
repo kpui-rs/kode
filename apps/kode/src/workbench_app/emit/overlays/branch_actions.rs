@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Branch picker ranking, virtual window sizing, and expandable IDEA branch action submenu.
+//! Branch picker ranking, virtual window sizing, and expandable branch action submenu.
 
 #[path = "branch/nav.rs"]
 pub(crate) mod nav;
@@ -157,7 +157,7 @@ pub(crate) fn branch_list_height(rows: usize) -> f32 {
     count * BRANCH_POPUP_ROW_HEIGHT_PX + (count - 1.0) * BRANCH_ROW_GAP_PX
 }
 
-/// Emits the trailing `>` chevron toggle opening this branch's clean IDEA action submenu.
+/// Emits the trailing `>` chevron toggle opening this branch's action submenu.
 pub(super) fn emit_submenu_toggle(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

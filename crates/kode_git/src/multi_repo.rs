@@ -198,7 +198,7 @@ fn strip_verbatim_prefix(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-/// Returns the deepest discovered repository containing `path`, matching Winc's `repo_of`.
+/// Returns the deepest discovered repository containing `path`.
 #[must_use]
 pub fn repo_owning_path<'a>(
     repos: &'a [DiscoveredRepo],

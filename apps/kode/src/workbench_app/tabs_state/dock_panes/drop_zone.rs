@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Winc-style edge drop-zone math (10% clamped to `32..=96 px`) for drag-to-split tabs.
+//! Edge drop-zone math (10% clamped to `32..=96 px`) for drag-to-split tabs.
 
 use kpui::dock::SplitAxis;
 use kpui::types::{Point, Px, Rect};

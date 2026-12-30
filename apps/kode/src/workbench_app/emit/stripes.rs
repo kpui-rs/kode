@@ -209,7 +209,7 @@ mod tests {
         );
     }
 
-    /// B4 requirement: every stripe button follows the unified three-state IDEA click rule.
+    /// B4 requirement: every stripe button follows the unified three-state click rule.
     #[test]
     fn every_stripe_button_cycles_through_all_three_focus_states() {
         use crate::workbench_app::shell_state::{ActiveInput, DockArea, ShellState};

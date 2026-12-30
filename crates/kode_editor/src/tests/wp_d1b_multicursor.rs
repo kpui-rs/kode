@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Wave D / WP-D1b regression tests: multi-cursor, soft-wrap `VisualLayoutMap`, gutter, IME, IDEA ops.
+//! Wave D / WP-D1b regression tests: multi-cursor, soft-wrap `VisualLayoutMap`, gutter, IME, edit ops.
 
 use crate::commands::{duplicate_lines, move_lines_up};
 use crate::idea_ops::{

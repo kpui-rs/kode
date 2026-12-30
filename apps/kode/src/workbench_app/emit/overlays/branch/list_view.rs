@@ -386,7 +386,7 @@ fn branch_row_style(context: &RenderContext<'_>, full_ref: &str, is_local: bool)
     }
 }
 
-/// Emits one clean IDEA branch row (`[icon] name  upstream >`) and its optional submenu.
+/// Emits one clean branch row (`[icon] name  upstream >`) and its optional submenu.
 fn emit_branch_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

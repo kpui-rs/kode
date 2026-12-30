@@ -5,7 +5,7 @@
 
 use kode_core::i18n::LocaleId;
 
-/// The ten real pages exposed by the eight IDEA-aligned Settings categories.
+/// The ten real pages exposed by the eight Settings categories.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub(crate) enum SettingsPageId {

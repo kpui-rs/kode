@@ -122,7 +122,7 @@ impl SelectionSet {
         self.selections.len()
     }
 
-    /// Alias matching `ref/winc`'s `select_columns` rectangular selection entry point.
+    /// Rectangular selection entry point alias.
     pub fn select_columns(
         &mut self,
         text: &str,

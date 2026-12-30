@@ -2,11 +2,11 @@
 #![deny(unsafe_code)]
 
 //! Comprehensive tests for Phase 7 mouse interactions (`WP-P7-MOUSE`):
-//! - Smart CJK double-click word segmentation preserving Zed word classes
+//! - Smart CJK double-click word segmentation preserving identifier word classes
 //! - `Ctrl+Click` and `Alt+Click` multi-cursor toggle & deduplication
 //! - `Alt+Drag` rectangular column / box selection across unequal-length lines
 //! - `MoveTextDrag` (click-without-drag collapse, atomic move before/after, `Ctrl` copy, cancel)
-//! - Winc distance-scaled edge auto-scroll ramp `(6.0 + 6.0 * lines).min(120.0)`
+//! - Distance-scaled edge auto-scroll ramp `(6.0 + 6.0 * lines).min(120.0)`
 //! - `WheelInertia` exponential decay, stop threshold, reversal, and sub-pixel touchpad deltas
 
 use std::cell::RefCell;

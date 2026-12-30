@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Authoritative keymap presets: `IntelliJ IDEA` (sole default), `VS Code`, and `Eclipse`.
+//! Authoritative keymap presets: classic desktop IDE (sole default), `VS Code`, and `Eclipse`.
 
 use super::{BindingSource, KeyBinding, KeymapPresetId, parse_chord};
 use crate::commands::WhenExpr;
@@ -38,7 +38,7 @@ fn build(specs: &[(&str, &str, Option<&str>)]) -> Vec<KeyBinding> {
         .collect()
 }
 
-/// Canonical `IntelliJ` IDEA Windows default preset (zero hard conflicts).
+/// Canonical default Windows desktop IDE preset (zero hard conflicts).
 #[must_use]
 pub fn intellij_idea_preset() -> Vec<KeyBinding> {
     build(&[

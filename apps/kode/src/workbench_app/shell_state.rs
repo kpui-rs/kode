@@ -285,7 +285,7 @@ impl ShellState {
             && self.dock(placement.zone.dock_area()).active == panel
     }
 
-    /// IDEA three-state stripe rule: closed opens+focuses, open+unfocused focuses, focused closes.
+    /// Three-state stripe rule: closed opens+focuses, open+unfocused focuses, focused closes.
     /// Focus flows through `focus_shell_panel` so mouse clicks match the Alt+number shortcuts.
     pub(crate) fn toggle_panel(&mut self, panel: PanelId) {
         let area = self.placement(panel).zone.dock_area();

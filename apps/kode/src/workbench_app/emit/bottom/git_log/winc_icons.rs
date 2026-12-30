@@ -1,8 +1,8 @@
 // @author kongweiguang
 
-//! Crisp Winc-exact vector primitives rendered via `SlotWriter::canvas`.
+//! Crisp compact vector primitives rendered via `SlotWriter::canvas`.
 //!
-//! Keeps custom Winc rail glyphs, `RefMark` icons, djb2-colored author avatars,
+//! Keeps custom rail glyphs, `RefMark` icons, djb2-colored author avatars,
 //! 6x6 diffstat blocks, checkmarks, stars, and rail dividers strictly inside `git_log/**`
 //! without touching shared `apps/kode/src/icons.rs`.
 
@@ -21,7 +21,7 @@ pub(crate) enum WincRefMark {
     Commit,
 }
 
-/// Exact rail icon shapes matching Winc's 3-group, 10-icon vertical utility rail.
+/// Exact rail icon shapes for the 3-group, 10-icon vertical utility rail.
 #[allow(dead_code, reason = "Retained legacy rail glyph enum")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WincRailGlyph {
@@ -147,7 +147,7 @@ pub(crate) fn emit_rail_divider(
     );
 }
 
-/// Emits a crisp `16x16` rail icon matching Winc's exact glyph semantics.
+/// Emits a crisp `16x16` rail icon with consistent glyph semantics.
 #[allow(dead_code, reason = "Retained legacy rail glyph emitter")]
 pub(crate) fn emit_rail_glyph(
     writer: &mut SlotWriter,
@@ -236,7 +236,7 @@ fn rail_glyph_commands(glyph: WincRailGlyph, c: Color) -> Vec<VectorCommand> {
     }
 }
 
-/// Emits Winc's `9x9` leading `RefMark` glyph for soft-tinted ref pills and branch rows.
+/// Emits a `9x9` leading `RefMark` glyph for soft-tinted ref pills and branch rows.
 pub(crate) fn emit_ref_mark(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -273,7 +273,7 @@ pub(crate) fn emit_ref_mark(
     emit_canvas(writer, node, style, 9.0, 9.0, cmds);
 }
 
-/// Emits Winc's `9x9` accent checkmark for the currently checked-out branch.
+/// Emits a `9x9` accent checkmark for the currently checked-out branch.
 #[allow(dead_code, reason = "Retained checkmark primitive")]
 pub(crate) fn emit_check_mark(
     writer: &mut SlotWriter,
@@ -291,7 +291,7 @@ pub(crate) fn emit_check_mark(
     );
 }
 
-/// Emits Winc's favorite star (`11x11`, filled amber when starred).
+/// Emits a favorite star (`11x11`, filled amber when starred).
 pub(crate) fn emit_star_mark(
     writer: &mut SlotWriter,
     node: NodeKey,
@@ -320,7 +320,7 @@ pub(crate) fn emit_star_mark(
     emit_canvas(writer, node, style, 11.0, 11.0, cmds);
 }
 
-/// Emits Winc's `5` `6x6 r=1.5` diffstat blocks with `1px` gaps (`34x6` logical pixels).
+/// Emits `5` `6x6 r=1.5` diffstat blocks with `1px` gaps (`34x6` logical pixels).
 #[allow(dead_code, reason = "Retained diffstat blocks primitive")]
 pub(crate) fn emit_winc_diffstat_blocks(
     writer: &mut SlotWriter,
@@ -353,7 +353,7 @@ pub(crate) fn emit_winc_diffstat_blocks(
     emit_canvas(writer, node, style, 34.0, 6.0, cmds);
 }
 
-/// Emits Winc's `14x14` (`r=7`) djb2 email-colored author avatar with crisp monogram glyph.
+/// Emits a `14x14` (`r=7`) djb2 email-colored author avatar with crisp monogram glyph.
 #[allow(dead_code, reason = "Retained author avatar primitive")]
 pub(crate) fn emit_author_avatar(
     writer: &mut SlotWriter,

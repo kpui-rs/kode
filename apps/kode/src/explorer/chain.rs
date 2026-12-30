@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Winc-style single-child folder chain expansion (`expand_chain` / `sole_folder`) and collapse.
+//! Single-child folder chain expansion (`expand_chain` / `sole_folder`) and collapse.
 
 use std::collections::HashSet;
 

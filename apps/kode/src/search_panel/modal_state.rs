@@ -5,7 +5,7 @@
 
 use super::single_line_input::SingleLineInput;
 
-/// Four-way search scope selector matching IDEA/Winc Find in Files.
+/// Four-way search scope selector for Find in Files.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum FindModalScope {
     #[default]

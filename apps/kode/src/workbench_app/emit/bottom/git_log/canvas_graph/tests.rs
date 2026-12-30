@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! Unit tests for Winc-exact commit graph geometry (`12px` lane, `1.5px` stroke, `6px` arcs,
+//! Unit tests for commit graph geometry (`12px` lane, `1.5px` stroke, `6px` arcs,
 //! hollow `HEAD` `r=4.0`, merge `r=2.75`, ordinary `r=3.25`, `0.55` premixed fade).
 
 use super::*;

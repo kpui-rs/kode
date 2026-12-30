@@ -8,7 +8,7 @@ use kpui::types::wheel_inertia::{DEFAULT_INERTIA_TAU_SECS, WheelInertia};
 
 /// Fraction of each immediate wheel delta carried into the exponential inertia tail.
 pub(crate) const INERTIA_CARRY_GAIN: f64 = 0.35;
-/// Exponential deceleration time constant in seconds (`~140ms` crisp settle like Winc/Zed).
+/// Exponential deceleration time constant in seconds (`~140ms` crisp settle).
 pub(crate) const INERTIA_TAU_SECS: f64 = DEFAULT_INERTIA_TAU_SECS;
 /// Maximum step interval (`s`) clamped so paused frames never leap across the document.
 pub(crate) const MAX_INERTIA_DT_SECS: f64 = 0.1;
@@ -69,7 +69,7 @@ impl WheelInertiaState {
     }
 
     /// Classifies a raw delta as continuous touchpad input (fractional or sub-notch or right
-    /// after another continuous event) using Winc-style gesture-gap tracking.
+    /// after another continuous event) using gesture-gap tracking.
     pub(crate) fn is_continuous(&mut self, delta_y: f32, now_ms: u64) -> bool {
         let lines = f64::from(delta_y) / WHEEL_PX_PER_LINE;
         let fractional = (lines - lines.round()).abs() > 0.01;

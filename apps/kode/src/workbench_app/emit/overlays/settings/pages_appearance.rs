@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Restrained IDEA-style Settings -> Appearance page with 2-level Mode + Theme controls.
+//! Restrained Settings -> Appearance page with 2-level Mode + Theme controls.
 
 use kpui::prelude::{BoundAction, NodeKey, SlotWriter};
 

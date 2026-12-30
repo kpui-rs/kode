@@ -18,7 +18,7 @@ pub(crate) enum DropPlan {
 
 /// Classifies dropped filesystem paths without mutating UI state directly.
 ///
-/// Precedence matches VS Code / Winc: `.code-workspace` manifest -> directory -> deduplicated files.
+/// Precedence: `.code-workspace` manifest -> directory -> deduplicated files.
 #[allow(
     dead_code,
     reason = "External file-drop planner contract exercised by unit tests."

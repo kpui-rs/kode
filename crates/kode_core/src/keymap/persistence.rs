@@ -22,7 +22,7 @@ pub struct UserBindingDelta {
     pub negated: bool,
 }
 
-/// Complete serialized user keymap override document (`preset = "intellij-idea"` by default).
+/// Complete serialized user keymap override document (uses `DEFAULT_KEYMAP_PRESET` by default).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserKeymapConfig {
     pub preset: KeymapPresetId,

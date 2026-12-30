@@ -140,7 +140,7 @@ impl KodeWorkbench {
         true
     }
 
-    /// Auto-follows the repository owning `path` when switching tabs (matching Winc).
+    /// Auto-follows the repository owning `path` when switching tabs.
     pub(crate) fn follow_repo_for_path(&mut self, path: &Path) {
         if self.git_multi.repos.len() <= 1 || self.git.is_committing() {
             return;

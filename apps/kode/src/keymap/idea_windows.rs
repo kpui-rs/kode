@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Canonical `IntelliJ` IDEA default Windows keymap backed by `assets/keymaps/idea-windows.jsonc`.
+//! Canonical default Windows desktop IDE keymap backed by the bundled JSONC keymap asset.
 //!
 //! Keeping the default shortcut table in a single externalized JSONC asset eliminates drift
 //! between Command Palette badges, menus, toolbars, and keyboard dispatch.
@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 
 use kode_core::workbench::{EffectiveKeymap, KeySequence, TargetOsProfile, parse_keymap_jsonc};
 
-/// Embedded canonical IDEA Windows preset JSONC asset.
+/// Embedded canonical default Windows preset JSONC asset.
 const IDEA_WINDOWS_KEYMAP_JSONC: &str = include_str!("../../assets/keymaps/idea-windows.jsonc");
 
 /// Logical workbench actions bound by the default Windows keymap.
@@ -103,7 +103,7 @@ pub(crate) struct IdeaBinding {
     pub(crate) label: &'static str,
 }
 
-/// Maps each `IdeaAction` to its canonical command identifier in `idea-windows.jsonc`.
+/// Maps each `IdeaAction` to its canonical command identifier in the bundled Windows keymap asset.
 #[must_use]
 pub(crate) const fn command_id_for_action(action: IdeaAction) -> &'static str {
     match action {
@@ -220,7 +220,7 @@ fn chord_from_sequence(sequence: &KeySequence) -> Option<IdeaChord> {
     Some(IdeaChord::new(mods, key))
 }
 
-/// Parses and caches the embedded `idea-windows.jsonc` preset exactly once.
+/// Parses and caches the embedded default Windows keymap preset exactly once.
 pub(crate) fn default_effective_keymap() -> &'static EffectiveKeymap {
     static KEYMAP: OnceLock<EffectiveKeymap> = OnceLock::new();
     KEYMAP.get_or_init(|| {
@@ -230,12 +230,12 @@ pub(crate) fn default_effective_keymap() -> &'static EffectiveKeymap {
     })
 }
 
-/// Returns the static display label bound to `command_id` in `idea-windows.jsonc`.
+/// Returns the static display label bound to `command_id` in the bundled Windows keymap asset.
 pub(crate) fn effective_shortcut_for_command(command_id: &str) -> Option<&'static str> {
     default_effective_keymap().shortcut_for(command_id)
 }
 
-/// Returns all canonical IDEA Windows bindings materialized from `idea-windows.jsonc`.
+/// Returns all canonical default Windows bindings materialized from the bundled keymap asset.
 pub(crate) fn all_bindings() -> &'static [IdeaBinding] {
     static BINDINGS: OnceLock<Vec<IdeaBinding>> = OnceLock::new();
     BINDINGS
@@ -312,7 +312,7 @@ mod tests {
         assert!(keymap.bindings().len() >= 30);
     }
 
-    /// Verifies the JSONC-loaded IDEA Windows keymap has zero duplicate or prefix conflicts.
+    /// Verifies the JSONC-loaded default Windows keymap has zero duplicate or prefix conflicts.
     #[test]
     fn idea_windows_keymap_is_conflict_free_and_preserves_ctrl_w() {
         assert!(default_effective_keymap().conflicts().is_empty());

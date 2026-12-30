@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! The expanding IDEA-style menu bar and its lightweight command dropdowns.
+//! The expanding desktop menu bar and its lightweight command dropdowns.
 
 mod availability;
 mod items;

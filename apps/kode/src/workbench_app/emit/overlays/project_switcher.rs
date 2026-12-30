@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! IDEA-style Project Switcher backed by recent workspaces and the native folder picker.
+//! Project Switcher backed by recent workspaces and the native folder picker.
 
 
 use kode_core::recent_workspaces::RecentWorkspaceEntry;
@@ -233,7 +233,7 @@ fn emit_recent_list(
     writer.end();
 }
 
-/// Emits one header action row (New Project / Open / Clone Repository) matching IDEA layout.
+/// Emits one header action row (New Project / Open / Clone Repository).
 fn emit_header_action_row(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,

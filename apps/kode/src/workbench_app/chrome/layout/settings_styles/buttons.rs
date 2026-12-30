@@ -109,7 +109,7 @@ impl PillSpec {
         self
     }
 
-    /// Applies IDEA footer minimum width scaled for the active UI font size.
+    /// Applies footer minimum width scaled for the active UI font size.
     fn with_footer(mut self, colors: ThemeColors, ui_font_size: u8) -> Self {
         self.pad_x = 14.0;
         self.min_width = Some(Px(super::super::super::tokens::scaled_button_width(

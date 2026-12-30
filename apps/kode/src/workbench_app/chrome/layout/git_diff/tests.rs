@@ -31,7 +31,7 @@ fn side_by_side_half_panes_use_grow_min_zero_and_shared_row_height() {
     assert_eq!(header_row_layout().height(), expected_header_h);
     assert_eq!(fold_bar_layout().height(), expected_row_h);
 
-    // Toolbar dividers stay 1px while the IDEA Side-by-Side center gutter is 24px.
+    // Toolbar dividers stay 1px while the Side-by-Side center gutter is 24px.
     assert_eq!(divider_v_layout().width(), Sizing::Fixed(Px(1.0)));
     assert_eq!(connector_v_layout().width(), Sizing::Fixed(Px(1.0)));
     assert_eq!(sbs_center_gutter_layout().width(), Sizing::Fixed(Px(24.0)));

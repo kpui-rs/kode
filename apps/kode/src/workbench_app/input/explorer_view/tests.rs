@@ -83,7 +83,7 @@ fn single_click_toggles_folder_and_double_click_second_half_is_ignored() {
     let alpha = state.0.paths.borrow_mut().intern("alpha");
     let click = crate::workbench_app::messages::explorer_drag::encode_row_click;
     let initial = expanded(&state, "alpha");
-    // A single click on the row body toggles the folder immediately (Winc-style).
+    // A single click on the row body toggles the folder immediately.
     dispatch(&mut state, WorkbenchMsg::ExplorerDrag(click(alpha, true)));
     settle(&mut state.0.controller.borrow_mut());
     assert_ne!(expanded(&state, "alpha"), initial);
@@ -199,7 +199,7 @@ fn clicking_a_file_selects_and_opens_it_without_moving_the_explorer() {
     );
     assert_eq!(state.0.shell.w6.explorer_scroll_anchor, anchor);
     assert_eq!(state.0.shell.w6.scroll.explorer, 20);
-    // Winc keeps tree keyboard focus after opening a file so F2/arrow keys keep working.
+    // Keep tree keyboard focus after opening a file so F2/arrow keys keep working.
     assert!(state.0.shell.w6.explorer_tree_focused);
 }
 
@@ -213,7 +213,7 @@ fn explorer_keyboard_navigation_uses_the_focused_projected_tree() {
     let click = crate::workbench_app::messages::explorer_drag::encode_row_click(alpha, true);
     let mut wrapped = ValueState(state);
     dispatch(&mut wrapped, WorkbenchMsg::ExplorerDrag(click));
-    // The single click already toggled the folder open (Winc-style), so baseline after the click.
+    // The single click already toggled the folder open, so baseline after the click.
     let after_click = expanded(&wrapped, "alpha");
     assert_eq!(handle_key(&mut wrapped.0, 0x20, 0), Some(true));
     settle(&mut wrapped.0.controller.borrow_mut());

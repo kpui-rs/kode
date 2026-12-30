@@ -265,7 +265,7 @@ fn missing_or_corrupt_asset_dir_falls_back_gracefully() {
     let _ = fs::remove_dir_all(missing.parent().unwrap_or(&missing));
 }
 
-/// Verifies Kode Dark (1:1 local IDEA screenshot) & Kode Light surface hierarchy and list steps.
+/// Verifies Kode Dark (flagship desktop IDE palette) & Kode Light surface hierarchy and list steps.
 #[test]
 fn kode_dark_and_light_surface_hierarchy_contrast_and_list_steps() {
     let dark = KodeThemeId::KodeDark.tokens();

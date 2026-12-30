@@ -36,7 +36,7 @@ impl KodeWorkbench {
     }
 
     /// Returns the active editor visual row height in logical pixels, using the canonical
-    /// `code_line_height_px(CODE_FONT)` Winc 20/13 baseline until a live tier is synced.
+    /// `code_line_height_px(CODE_FONT)` 20/13 baseline until a live tier is synced.
     #[must_use]
     pub(crate) fn editor_row_height_px(&self) -> f32 {
         if self.editor_row_height_px.is_finite() && self.editor_row_height_px > 0.0 {

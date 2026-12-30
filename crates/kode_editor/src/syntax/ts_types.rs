@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 pub const TREE_SITTER_LANGUAGE_VERSION: u32 = 15;
 /// Minimum compatible `TSLanguage` ABI version accepted by vendored `tree-sitter 0.26.11`.
 pub const TREE_SITTER_MIN_COMPATIBLE_LANGUAGE_VERSION: u32 = 13;
-/// Maximum byte span queried in one frame (matching Zed's `MAX_BYTES_TO_QUERY` budget).
+/// Maximum byte span queried in one frame.
 pub const MAX_QUERY_RANGE_BYTES: usize = 16 * 1024;
 
 /// Errors raised when loading or validating an external `grammars/<lang>.dll` pack.

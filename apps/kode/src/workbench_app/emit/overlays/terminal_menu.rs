@@ -94,7 +94,7 @@ impl TerminalContextAction {
         matches!(self, Self::KillSession)
     }
 
-    /// Returns whether a divider belongs above this action, matching the IDEA grouping.
+    /// Returns whether a divider belongs above this action for logical section grouping.
     const fn starts_section(self) -> bool {
         matches!(self, Self::SplitHorizontal | Self::KillSession)
     }

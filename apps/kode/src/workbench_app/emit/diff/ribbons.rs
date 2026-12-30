@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! IDEA-style `24px` curved Bezier connector column, `>>`/`<<` gutter actions, dual-lane ruler, and fold bar.
+//! Curved `24px` Bezier connector column, `>>`/`<<` gutter actions, dual-lane ruler, and fold bar.
 
 use kode_core::i18n::ArgValue;
 use kode_git::ConnectorKind;
@@ -15,7 +15,7 @@ use super::gutter_widgets::{
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::i18n::{tr, tr_args};
 
-/// Real IDEA center Bezier connector column width matching `sbs_center_gutter_layout()`.
+/// Center Bezier connector column width matching `sbs_center_gutter_layout()`.
 #[cfg_attr(not(test), allow(dead_code, reason = "Retained for WP-E3 Bezier ribbon geometry tests"))]
 pub(crate) const CONNECTOR_WIDTH_PX: f32 = 24.0;
 /// Maximum ruler tick slots emitted per overview lane after merging and bucketing.
@@ -325,7 +325,7 @@ pub(crate) fn emit_fold_bar_v5(
     writer.end();
 }
 
-/// Builds a smooth IDEA-style cubic Bezier connector ribbon for one row inside a multi-row hunk.
+/// Builds a smooth cubic Bezier connector ribbon for one row inside a multi-row hunk.
 #[cfg_attr(not(test), allow(dead_code, reason = "Retained for WP-E3 Bezier ribbon geometry tests"))]
 #[must_use]
 pub(crate) fn hunk_bezier_ribbon(kind: ConnectorKind, hunk_len: usize, row_height_px: f32) -> BezierRibbon {
