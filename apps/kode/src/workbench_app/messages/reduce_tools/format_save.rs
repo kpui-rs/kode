@@ -258,18 +258,16 @@ pub(super) fn save_active_with_optional_format(state: &mut WorkbenchState) -> Re
     if !enabled {
         return with_controller(state, |c| c.execute_command("kode.save"));
     }
-    let path_opt = state
-        .controller
-        .try_borrow()
-        .ok()
-        .and_then(|c| c.active_display_path());
-    if let Some(path) = path_opt
-        && let Some((prog, args)) =
-            crate::workbench_app::services::format_service::resolve_formatter_command(
-                &state.shell.settings.jsonc_source,
-                &path,
-            )
-    {
+    let resolved = state.controller.try_borrow().ok().and_then(|c| {
+        let path = c.active_display_path()?;
+        let tools = &c.plugin_snapshot().tools;
+        crate::workbench_app::services::format_service::resolve_formatter_command_with_plugins(
+            &state.shell.settings.jsonc_source,
+            &path,
+            Some(tools),
+        )
+    });
+    if let Some((prog, args)) = resolved {
         let _ = run_format_then_save(
             state,
             FORMAT_ON_SAVE_TIMEOUT,
@@ -290,15 +288,17 @@ pub(crate) fn try_start_external_format_async(state: &mut WorkbenchState) -> boo
         let path = c.active_display_path()?;
         let root = c.workspace_root_path().to_path_buf();
         let doc_id = c.active_document_id_raw();
-        Some((doc_id, source, rev, path, root))
+        let tools = Arc::clone(&c.plugin_snapshot().tools);
+        Some((doc_id, source, rev, path, root, tools))
     });
-    let Some((doc_id, source, base_rev, path, root)) = info else {
+    let Some((doc_id, source, base_rev, path, root, tools)) = info else {
         return false;
     };
     let Some((prog, args)) =
-        crate::workbench_app::services::format_service::resolve_formatter_command(
+        crate::workbench_app::services::format_service::resolve_formatter_command_with_plugins(
             &state.shell.settings.jsonc_source,
             &path,
+            Some(&tools),
         )
     else {
         state.shell.notice = Some("No formatter configured for this language".to_owned());

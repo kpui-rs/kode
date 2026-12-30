@@ -31,7 +31,7 @@ use crate::workbench_app::theme::UiTheme;
 const COMMIT_LABEL_RIGHT_MARGIN_PX: f32 = 12.0;
 
 /// Returns the scaled UI font size in logical pixels for Commit tree label fitting.
-fn commit_ui_font_px(context: &RenderContext<'_>) -> f32 {
+pub(super) fn commit_ui_font_px(context: &RenderContext<'_>) -> f32 {
     f32::from(ui_scale_metrics(context.shell.settings.v5.ui_font_size).ui_font_px)
 }
 

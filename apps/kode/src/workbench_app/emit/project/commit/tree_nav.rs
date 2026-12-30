@@ -145,6 +145,7 @@ pub(crate) fn handle_commit_tree_key(
             Ok(true)
         }
         CommitTreeKey::OpenDiff => {
+            state.shell.commit_drawers.active_menu = super::super::menus::CommitMenuKind::None;
             let Some(path) = state
                 .shell
                 .commit_drawers
@@ -154,12 +155,18 @@ pub(crate) fn handle_commit_tree_key(
             else {
                 return Ok(false);
             };
+            let entry_state = entries
+                .iter()
+                .find(|e| e.path() == path)
+                .map(ChangeTreeEntry::stage_state);
             let mut c = state
                 .controller
                 .try_borrow_mut()
                 .map_err(|_| "workbench controller is already borrowed".to_owned())?;
-            c.git_log_mut()
-                .open_diff_path(&path, kode_git::DiffCompareMode::IndexVsWorktree)?;
+            let mode = super::super::actions_ops::preferred_diff_mode_for_entry(
+                entry_state.or_else(|| c.stage_state_for(&path)),
+            );
+            c.git_log_mut().open_diff_path(&path, mode)?;
             c.sync_diff_active();
             Ok(true)
         }
@@ -201,12 +208,21 @@ fn open_selected_file(
     Ok(true)
 }
 
+const MOD_CONTROL: u16 = 2;
+
 /// Maps Win32 virtual keys on the focused Commit panel into `CommitTreeKey` actions.
 pub(crate) fn try_handle_commit_panel_vk(
     state: &mut crate::workbench_app::messages::WorkbenchState,
     virtual_key: u32,
     exact: u16,
 ) -> Option<bool> {
+    if exact == MOD_CONTROL && virtual_key == 0x44 {
+        state.shell.commit_drawers.tree_nav.selected_path()?;
+        return Some(handle_commit_tree_key(state, CommitTreeKey::OpenDiff).unwrap_or_else(|err| {
+            state.shell.notice = Some(err);
+            true
+        }));
+    }
     if exact != 0 {
         return None;
     }
@@ -341,5 +357,95 @@ mod tests {
         nav.reconcile(&shrunk);
         assert_eq!(nav.selected_path(), None);
         assert_eq!(nav.step_rows(&[], 1), None);
+    }
+
+    fn make_ctrl_d_repo(label: &str) -> TempRepo {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("{label}-{}-{nanos}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let temp = TempRepo(dir);
+        git(&temp.0, &["init", "-b", "main"]);
+        git(&temp.0, &["config", "user.name", "W30"]);
+        git(&temp.0, &["config", "user.email", "w30@kode.local"]);
+        git(&temp.0, &["config", "core.autocrlf", "false"]);
+        std::fs::write(temp.0.join("alpha.rs"), "fn alpha() {\n    let v = alpha_val + alpha_val;\n}\n")
+            .unwrap_or_else(|e| panic!("write base: {e}"));
+        git(&temp.0, &["add", "alpha.rs"]);
+        git(&temp.0, &["commit", "-m", "init"]);
+        std::fs::write(temp.0.join("alpha.rs"), "fn alpha() {\n    let v = alpha_val + alpha_val + 1;\n}\n")
+            .unwrap_or_else(|e| panic!("write edit: {e}"));
+        temp
+    }
+
+    #[test]
+    fn ctrl_d_in_commit_panel_opens_diff_without_breaking_editor_ctrl_d() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use kpui::platform::PlatformEvent;
+        use kpui::types::WindowId;
+        use crate::workbench_app::controller::KodeWorkbench;
+        use crate::workbench_app::input::routing::handle_platform_input;
+        use crate::workbench_app::messages::WorkbenchState;
+        use crate::workbench_app::shell_state::{ActiveInput, PanelId};
+
+        let temp = make_ctrl_d_repo("kode-w30-ctrl-d");
+        let ctrl_d = |state: &mut WorkbenchState| {
+            handle_platform_input(
+                state,
+                &PlatformEvent::KeyInput {
+                    window: WindowId::INVALID,
+                    virtual_key: 0x44,
+                    pressed: true,
+                    modifiers: MOD_CONTROL,
+                },
+            )
+        };
+        let mut wb = KodeWorkbench::new(&temp.0).unwrap_or_else(|e| panic!("wb: {e}"));
+        wb.open_file("alpha.rs").unwrap_or_else(|e| panic!("open: {e}"));
+        let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
+        state.shell.activate_panel(PanelId::Commit);
+        state.shell.panel_focus = Some(PanelId::Commit);
+        state.shell.active_input = ActiveInput::Editor;
+        state.shell.w6.explorer_tree_focused = false;
+        state.shell.commit_drawers.tree_nav.select_path("alpha.rs");
+
+        // Pressing Ctrl+D while the Commit panel tree has focus opens Side-by-Side Diff.
+        assert!(ctrl_d(&mut state));
+        {
+            let c = state.controller.borrow();
+            assert!(c.is_diff_toolbar_active(), "expected diff viewer open after Commit Ctrl+D");
+            assert_eq!(c.git_log().diff_layout(), kode_git::DiffViewLayout::SideBySide);
+        }
+
+        // Pressing Ctrl+D while ActiveInput::Commit is focused with a selected file also opens Diff.
+        {
+            let mut c = state.controller.borrow_mut();
+            c.git_log_mut().close_diff();
+            c.sync_diff_active();
+        }
+        state.shell.active_input = ActiveInput::Commit;
+        assert!(ctrl_d(&mut state));
+        assert!(state.controller.borrow().is_diff_toolbar_active());
+
+        // Switching focus back to the Editor preserves Ctrl+D select-next-occurrence.
+        {
+            let mut c = state.controller.borrow_mut();
+            c.git_log_mut().close_diff();
+            c.sync_diff_active();
+        }
+        state.shell.activate_panel(PanelId::Project);
+        state.shell.panel_focus = None;
+        state.shell.active_input = ActiveInput::Editor;
+        state.shell.w6.explorer_tree_focused = false;
+        let text = state.controller.borrow().active_buffer_text().unwrap_or_default();
+        let pos = text.find("alpha_val").unwrap_or(0) as u64;
+        state.controller.borrow_mut().place_cursor_at_byte(pos + 2, false);
+        assert!(ctrl_d(&mut state));
+        assert!(ctrl_d(&mut state));
+        assert!(state.shell.w6.multi_cursor_count >= 2);
+        assert!(!state.controller.borrow().is_diff_toolbar_active());
     }
 }

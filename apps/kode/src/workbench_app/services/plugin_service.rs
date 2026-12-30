@@ -120,7 +120,6 @@ pub(crate) struct PluginServiceSnapshot {
     pub(crate) descriptors: Vec<PluginDescriptor>,
     pub(crate) contributions: Arc<PluginContributionSnapshot>,
     pub(crate) theme_catalog: Arc<ThemeCatalogSnapshot>,
-    #[cfg(test)]
     pub(crate) tools: Arc<DynamicToolCatalog>,
     pub(crate) diagnostics: Vec<String>,
     pub(crate) user_plugins_dir: Option<PathBuf>,
@@ -138,7 +137,6 @@ impl Default for PluginServiceSnapshot {
             descriptors: Vec::new(),
             contributions: Arc::new(PluginContributionSnapshot::default()),
             theme_catalog: Arc::new(ThemeCatalogSnapshot::default()),
-            #[cfg(test)]
             tools: Arc::new(DynamicToolCatalog::default()),
             diagnostics: Vec::new(),
             user_plugins_dir: None,
@@ -301,7 +299,6 @@ impl PluginService {
     pub(crate) fn proxy(&self) -> &WorkbenchPluginProxy { &self.proxy }
 
     /// Returns the active plugin-contributed LSP server and formatter catalog overlay.
-    #[cfg(test)]
     #[must_use]
     pub(crate) fn dynamic_tools(&self) -> &DynamicToolCatalog { &self.proxy.tools }
 
@@ -416,7 +413,6 @@ impl PluginService {
             descriptors,
             contributions: self.registry.active_contributions(),
             theme_catalog,
-            #[cfg(test)]
             tools: Arc::new(self.proxy.tools.clone()),
             diagnostics,
             user_plugins_dir: self.user_plugins_dir.clone(),

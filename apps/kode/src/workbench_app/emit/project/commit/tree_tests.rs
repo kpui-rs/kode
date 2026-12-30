@@ -181,3 +181,49 @@ fn long_commit_tree_filenames_and_folders_truncate_with_ellipsis() {
     assert!(trunc_folder.len() < long_folder.len());
     assert_eq!(truncate_commit_label("src", folder_budget, 13.0), "src");
 }
+
+#[test]
+fn nested_commit_filename_truncates_at_260px_with_12px_right_margin() {
+    use super::super::tree_rows::{
+        file_label_budget_px, folder_label_budget_px, truncate_commit_label,
+    };
+    use crate::workbench_app::chrome::tokens::{CONTROL_GAP, spacing};
+    use crate::workbench_app::emit::project::commit::widgets::{CHECKBOX_HIT_PX, FIXED_ICON_PX};
+    use crate::workbench_app::font_metrics::text_width_px;
+
+    let panel_w = 260.0_f32;
+    let font_px = 13.0_f32;
+    let pad_x = spacing().s6().0 * 2.0;
+    let gap = CONTROL_GAP.0;
+    let name = "wave26_plugins_and_pillars_probe.ps1";
+
+    for depth in [2_u16, 3_u16] {
+        let indent_px = f32::from(depth) * 16.0;
+        let row_prefix = pad_x + (indent_px + gap) + (CHECKBOX_HIT_PX + gap) + (FIXED_ICON_PX + gap);
+        let budget = file_label_budget_px(panel_w, indent_px, false);
+        assert!((budget - (panel_w - row_prefix - 12.0)).abs() < 1e-3);
+
+        let fitted = truncate_commit_label(name, budget, font_px);
+        assert!(fitted.ends_with('\u{2026}'), "depth={depth}: expected ellipsis, got {fitted:?}");
+        let used_right = row_prefix + text_width_px(&fitted, font_px);
+        assert!(
+            panel_w - used_right >= 12.0 - 1e-3,
+            "depth={depth}: expected >= 12px right margin at {panel_w}px, got {:.2}px for {fitted:?}",
+            panel_w - used_right
+        );
+    }
+
+    // Folder row also preserves >= 12px right margin including its file-count suffix.
+    let folder_indent = 32.0_f32;
+    let count = "4 files";
+    let folder_budget = folder_label_budget_px(panel_w, folder_indent, count, font_px);
+    let fitted_folder = truncate_commit_label("tests\\visual\\nested_long_folder", folder_budget, font_px);
+    assert!(fitted_folder.ends_with('\u{2026}'));
+    let folder_prefix = pad_x
+        + (folder_indent + gap)
+        + (FIXED_ICON_PX + gap)
+        + (CHECKBOX_HIT_PX + gap)
+        + (FIXED_ICON_PX + gap)
+        + (6.0 + gap * 2.0 + text_width_px(count, font_px));
+    assert!(panel_w - (folder_prefix + text_width_px(&fitted_folder, font_px)) >= 12.0 - 1e-3);
+}

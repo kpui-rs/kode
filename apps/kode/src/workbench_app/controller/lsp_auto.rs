@@ -282,6 +282,7 @@ impl KodeWorkbench {
         let worker_cancelled = Arc::clone(&cancelled);
         let worker_identity = identity.clone();
         let user_settings = self.lsp_auto.user_settings.clone();
+        let dynamic_servers = self.plugin_service.dynamic_tools().lsp_servers.clone();
         let attempted_failed = self.lsp_auto.attempted_failed.clone();
         let parked_keys = self.lsp_auto.pool.running_keys();
         let active_key = self
@@ -296,6 +297,7 @@ impl KodeWorkbench {
                 let outcome = discover_and_start_worker(
                     &worker_identity,
                     &user_settings,
+                    &dynamic_servers,
                     &attempted_failed,
                     &parked_keys,
                     active_key.as_ref(),

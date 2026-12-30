@@ -11,11 +11,12 @@ use kode_git::ChangeTreeEntry;
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
 use super::actions::CommitE2Msg;
-use super::repo_palette::emit_indent_spacer;
+use super::repo_palette::{effective_commit_panel_width, emit_indent_spacer};
 use super::tree::{CommitTreeRow, build_compacted_dir_rows};
 use super::tree_rows::{
-    FolderRowSpec, RepoRowSpec, RootBucketSpec, emit_file_row, emit_folder_row, emit_repo_row,
-    emit_root_bucket_row,
+    FolderRowSpec, RepoRowSpec, RootBucketSpec, commit_ui_font_px, emit_file_row,
+    emit_folder_row, emit_repo_row, emit_root_bucket_row, file_label_budget_px,
+    truncate_commit_label,
 };
 use super::widgets::{BucketSummary, FIXED_ICON_PX, emit_checkbox, emit_fixed_icon};
 use crate::icons::file_icons::EntryKind;
@@ -205,6 +206,9 @@ fn emit_inactive_repo_file_row(
     emit_indent_spacer(writer, context, row.child(4), indent_px);
     emit_checkbox(writer, context, row.child(1), entry.stage_state(), Some(stage_action), &stage_lbl);
     emit_fixed_icon(writer, context, row.child(2), file_icon_src, file_icon_style, FIXED_ICON_PX);
-    writer.text_styled(row.child(3), status_fg, display_name);
+    let font_px = commit_ui_font_px(context);
+    let budget_px = file_label_budget_px(effective_commit_panel_width(context), indent_px, false);
+    let display_label = truncate_commit_label(display_name, budget_px, font_px);
+    writer.text_styled(row.child(3), status_fg, &display_label);
     writer.end();
 }

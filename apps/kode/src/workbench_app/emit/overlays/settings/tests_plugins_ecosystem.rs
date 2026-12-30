@@ -202,23 +202,51 @@ fn editor_menu_snapshot(
     (has_sep, has_item, label)
 }
 
+fn assert_acme_dynamic_tools_enabled(
+    c: &crate::workbench_app::controller::KodeWorkbench,
+) {
+    let snap = c.plugin_snapshot();
+    assert!(snap.contributions.status_bar_items.iter().any(|s| s.text == "ACME:ON"));
+    assert!(snap.find_plugin_theme(ACME_THEME_ID).is_some());
+    let fmt = snap
+        .dynamic_tools()
+        .formatter_for_language("ACME", None)
+        .unwrap_or_else(|| panic!("formatter missing"));
+    assert_eq!(
+        fmt.build_args("demo.acme"),
+        vec!["--stdin".to_owned(), "--assume-filename=demo.acme".to_owned()]
+    );
+    let resolved_fmt =
+        crate::workbench_app::services::format_service::resolve_formatter_command_with_plugins(
+            "{}",
+            "demo.acme",
+            Some(snap.dynamic_tools()),
+        );
+    assert_eq!(
+        resolved_fmt,
+        Some((
+            "acme-fmt".to_owned(),
+            vec!["--stdin".to_owned(), "--assume-filename=demo.acme".to_owned()],
+        ))
+    );
+    let probed_lsp = crate::workbench_app::services::lsp_manager::probe_dynamic_servers(
+        snap.dynamic_tools(),
+        None,
+        None,
+        true,
+        &[],
+        &std::collections::BTreeSet::new(),
+    );
+    assert_eq!(probed_lsp.len(), 1);
+    assert_eq!(probed_lsp[0].0.server_name, "acme-ls");
+    assert_eq!(c.plugin_service.dynamic_tools().lsp_servers.len(), 1);
+    assert_eq!(c.plugin_service.proxy().themes.len(), 1);
+}
+
 fn assert_acme_enabled_live(session: &mut crate::fixture::WorkbenchSession<HeadlessHost>) {
     {
         let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
-        let c = state.0.controller.borrow();
-        let snap = c.plugin_snapshot();
-        assert!(snap.contributions.status_bar_items.iter().any(|s| s.text == "ACME:ON"));
-        assert!(snap.find_plugin_theme(ACME_THEME_ID).is_some());
-        let fmt = snap
-            .dynamic_tools()
-            .formatter_for_language("ACME", None)
-            .unwrap_or_else(|| panic!("formatter missing"));
-        assert_eq!(
-            fmt.build_args("demo.acme"),
-            vec!["--stdin".to_owned(), "--assume-filename=demo.acme".to_owned()]
-        );
-        assert_eq!(c.plugin_service.dynamic_tools().lsp_servers.len(), 1);
-        assert_eq!(c.plugin_service.proxy().themes.len(), 1);
+        assert_acme_dynamic_tools_enabled(&state.0.controller.borrow());
     }
 
     let commands_idx = QuickOpenMode::ALL
@@ -288,7 +316,25 @@ fn assert_acme_disabled_and_reloaded(
         assert!(snap.plugin_themes().is_empty());
         assert!(snap.dynamic_tools().formatters.is_empty());
         assert!(snap.dynamic_tools().lsp_servers.is_empty());
+        assert!(
+            crate::workbench_app::services::format_service::resolve_formatter_command_with_plugins(
+                "{}",
+                "demo.acme",
+                Some(snap.dynamic_tools()),
+            )
+            .is_none()
+        );
         assert_ne!(state.0.shell.settings.v5.selected_theme_id, ACME_THEME_ID);
+        assert!(
+            !state
+                .0
+                .shell
+                .settings
+                .draft_session
+                .as_ref()
+                .is_some_and(|s| s.is_dirty()),
+            "disabling an active plugin theme must persist fallback with zero dirty draft"
+        );
     }
     session
         .dispatch_message(WorkbenchMsg::SettingsH3(
@@ -309,6 +355,10 @@ fn assert_acme_disabled_and_reloaded(
 
     let disk_off = fs::read_to_string(settings_path).unwrap_or_else(|e| panic!("{e}"));
     assert!(PluginSettingsConfig::hydrate_from_jsonc(&disk_off).disabled.contains(ACME_PLUGIN_ID));
+    assert!(
+        disk_off.contains("\"kode-light\"") || disk_off.contains("\"kode-dark\""),
+        "expected fallback theme persisted to settings.jsonc, got: {disk_off}"
+    );
     open_plugins_page(session);
     session
         .dispatch_message(WorkbenchMsg::SettingsH3(plugin_actions::PLUGIN_RELOAD))
