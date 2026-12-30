@@ -83,8 +83,8 @@ pub(crate) const fn tooltip_spec(target: TooltipTargetId) -> (&'static str, Opti
         TooltipTargetId::ExplorerMore => ("common-tooltip-explorer-more", None),
         // Dynamic path tooltips resolve directly from `context.view.explorer_rows`.
         TooltipTargetId::ExplorerRow(_) => ("", None),
-        TooltipTargetId::DiffPrevHunk => ("common-tooltip-diff-prev-hunk", Some("F7")),
-        TooltipTargetId::DiffNextHunk => ("common-tooltip-diff-next-hunk", Some("Shift+F7")),
+        TooltipTargetId::DiffPrevHunk => ("common-tooltip-diff-prev-hunk", Some("Shift+F7")),
+        TooltipTargetId::DiffNextHunk => ("common-tooltip-diff-next-hunk", Some("F7")),
         TooltipTargetId::DiffPrevFile => ("common-tooltip-diff-prev-file", None),
         TooltipTargetId::DiffNextFile => ("common-tooltip-diff-next-file", None),
         TooltipTargetId::DiffLayoutSideBySide => ("common-tooltip-diff-side-by-side", None),
