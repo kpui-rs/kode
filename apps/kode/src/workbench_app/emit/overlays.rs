@@ -8,6 +8,7 @@ pub(crate) mod breadcrumb_popup;
 mod close;
 pub(crate) mod context_menu;
 pub(crate) mod explorer_menu;
+pub(crate) mod file_structure;
 pub(crate) mod find_in_files_dialog;
 pub(crate) mod floating_picker;
 pub(crate) mod git_log_filter_popover;
@@ -106,6 +107,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     };
     quick_open::emit(writer, context, &context.shell.w6.quick_open, qo_actions);
     recent_files::emit(writer, context);
+    file_structure::emit(writer, context);
     emit_picker_and_rebase_overlays(writer, context);
     emit_lsp_overlays(writer, context);
     super::bottom::git_log::emit_overlays(writer, context);

@@ -5,15 +5,17 @@
 
 mod model;
 
+pub(crate) use self::model::{matches_initialism_fuzzy, outline_ui_signature};
 #[cfg(test)]
 pub(crate) use self::model::{
-    OUTLINE_PROJECT_BOTTOM_MIN_H_PX, OutlineSourceKind, matches_initialism_fuzzy,
+    OUTLINE_PROJECT_BOTTOM_MIN_H_PX, OutlineSourceKind,
 };
 use self::model::{
     FlatOutlineRow, OUTLINE_ICON_PX, OUTLINE_RIGHT_DOCK_W_PX, OutlineNode, OutlineState,
 };
 
-use kpui::prelude::{NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter, StyleId};
+use kpui::types::{LayoutOverride, LayoutOverrideFlags};
 
 use super::super::common::{RenderContext, key, spacer};
 use crate::icons::KodeIcon;
@@ -53,11 +55,26 @@ pub(crate) fn format_outline_row_dynamic(
 pub(crate) const fn symbol_kind_icon(kind: &str) -> KodeIcon {
     match kind.as_bytes() {
         b"fn" | b"method" => KodeIcon::Code,
-        b"struct" | b"class" | b"interface" | b"trait" => KodeIcon::Tag,
+        b"struct" | b"class" | b"interface" | b"iface" | b"trait" => KodeIcon::Tag,
         b"enum" | b"type" | b"const" => KodeIcon::Outline,
         b"impl" => KodeIcon::Sliders,
         b"mod" => KodeIcon::Folder,
         _ => KodeIcon::File,
+    }
+}
+
+/// Maps a symbol kind label to a theme-aware syntax style for Dark and Light contrast.
+#[must_use]
+pub(crate) const fn symbol_kind_style(context: &RenderContext<'_>, kind: &str) -> StyleId {
+    match kind.as_bytes() {
+        b"fn" | b"method" => context.styles.syntax.function,
+        b"struct" | b"class" => context.styles.syntax.type_,
+        b"enum" | b"type" => context.styles.syntax.tag,
+        b"trait" | b"interface" | b"iface" => context.styles.syntax.keyword,
+        b"impl" => context.styles.text.muted,
+        b"mod" => context.styles.syntax.string,
+        b"const" => context.styles.syntax.number,
+        _ => context.styles.text.dim,
     }
 }
 
@@ -140,7 +157,10 @@ pub(crate) fn emit_outline(writer: &mut SlotWriter, context: &RenderContext<'_>)
             children: Vec::new(),
         })
         .collect();
-    let mut state = OutlineState::default();
+    let mut state = OutlineState {
+        sort_alpha: context.shell.w6.outline_sort_alpha,
+        ..OutlineState::default()
+    };
     state.apply_local_symbols(1, local_nodes);
     if let Some(bridge) = context.lsp_bridge {
         let intel = bridge.intel();
@@ -225,7 +245,8 @@ fn emit_outline_header(
             writer.end();
         }
         spacer(writer, context, header.child(2));
-        writer.begin_container(header.child(5), context.styles.shell.dock.tree_row);
+        writer.begin_container(header.child(5), context.styles.shell.controls.header_icon_button);
+        writer.a11y(SemanticRole::Button, "Expand All");
         writer.on_click(
             context
                 .routes
@@ -234,11 +255,12 @@ fn emit_outline_header(
         );
         writer.icon_source(
             header.child(5).child(1),
-            KodeIcon::ChevronDown.source(),
-            context.styles.text.dim,
+            KodeIcon::ExpandAll.source(),
+            context.styles.text.muted,
         );
         writer.end();
-        writer.begin_container(header.child(6), context.styles.shell.dock.tree_row);
+        writer.begin_container(header.child(6), context.styles.shell.controls.header_icon_button);
+        writer.a11y(SemanticRole::Button, "Collapse All");
         writer.on_click(
             context
                 .routes
@@ -248,8 +270,24 @@ fn emit_outline_header(
         writer.icon_source(
             header.child(6).child(1),
             KodeIcon::CollapseAll.source(),
-            context.styles.text.dim,
+            context.styles.text.muted,
         );
+        writer.end();
+        let sort_fg = if state.sort_alpha {
+            context.styles.text.accent
+        } else {
+            context.styles.text.muted
+        };
+        writer.begin_container(header.child(7), context.styles.shell.controls.header_icon_button);
+        writer.a11y(SemanticRole::ToggleButton, "Sort Alphabetically");
+        writer.a11y_value(if state.sort_alpha { "checked" } else { "unchecked" });
+        writer.on_click(
+            context
+                .routes
+                .statusbar
+                .bind(StatusbarMsg::OutlineToggleSort.encode()),
+        );
+        writer.text_static(header.child(7).child(1), sort_fg, "A-Z");
         writer.end();
         let count = format!("{visible_count}");
         writer.text_styled(header.child(3), context.styles.text.dim, &count);
@@ -277,12 +315,34 @@ fn emit_outline_row(
         context.styles.shell.dock.tree_row
     };
     writer.begin_container(row, row_style);
+    if let Ok(ov) = LayoutOverride::new_checked(0.0, TREE_ROW, 0.0, 0.0, LayoutOverrideFlags::FIXED_H) {
+        writer.set_layout_override(ov);
+    }
+    let a11y_label = format!("{} {}:{}", symbol.kind, symbol.name, symbol.line);
+    writer.a11y(SemanticRole::ListItem, &a11y_label);
+    if symbol.active_cursor {
+        writer.a11y_value("active");
+    }
     if !context.view.active_path.is_empty() {
         writer.on_click(context.routes.open_location.bind(context.intern_location(
             &context.view.active_path,
             symbol.line,
             symbol.col,
         )));
+    }
+    if symbol.depth > 0 {
+        let indent_w = (symbol.depth as f32 * TREE_INDENT).min((dock_width * 0.4).max(TREE_INDENT));
+        writer.begin_container(row.child(49), context.styles.shell.frame.fit_row);
+        if let Ok(ov) = LayoutOverride::new_checked(
+            indent_w,
+            1.0,
+            0.0,
+            0.0,
+            LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
+        ) {
+            writer.set_layout_override(ov);
+        }
+        writer.end();
     }
     if symbol.has_children {
         let chevron = if symbol.collapsed {
@@ -292,7 +352,7 @@ fn emit_outline_row(
         };
         let hash = outline_actions::register_outline_id(&symbol.id);
         active_hashes.push(hash);
-        writer.begin_container(row.child(50), context.styles.shell.dock.tree_row);
+        writer.begin_container(row.child(50), context.styles.shell.controls.header_icon_button);
         writer.on_click(
             context
                 .routes
@@ -302,12 +362,9 @@ fn emit_outline_row(
         writer.icon_source(row.child(5), chevron.source(), context.styles.text.dim);
         writer.end();
     }
-    writer.icon_source(
-        row.child(6),
-        symbol_kind_icon(&symbol.kind).source(),
-        context.styles.syntax.function,
-    );
-    writer.text_styled(row.child(1), context.styles.syntax.function, &kind_label);
+    let kind_fg = symbol_kind_style(context, &symbol.kind);
+    writer.icon_source(row.child(6), symbol_kind_icon(&symbol.kind).source(), kind_fg);
+    writer.text_styled(row.child(1), kind_fg, &kind_label);
     let name_style = if symbol.active_cursor {
         context.styles.text.accent
     } else {

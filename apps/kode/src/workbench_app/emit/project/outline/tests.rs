@@ -175,3 +175,59 @@ fn outline_stable_path_ids_persist_collapse_across_line_edits_and_prefer_lsp_for
     assert_eq!(chain[0].label, "Server");
     assert_eq!(chain[1].label, "start");
 }
+
+#[test]
+fn outline_sort_alpha_and_enclosing_sync_prefer_later_sibling_over_earlier_child() {
+    let nodes = vec![
+        OutlineNode {
+            id: "Zebra".to_owned(),
+            name: "Zebra".to_owned(),
+            kind: "struct".to_owned(),
+            line: 2,
+            col: 1,
+            children: vec![
+                OutlineNode {
+                    id: "Zebra::zeta".to_owned(),
+                    name: "zeta".to_owned(),
+                    kind: "fn".to_owned(),
+                    line: 4,
+                    col: 5,
+                    children: Vec::new(),
+                },
+                OutlineNode {
+                    id: "Zebra::alpha".to_owned(),
+                    name: "alpha".to_owned(),
+                    kind: "fn".to_owned(),
+                    line: 8,
+                    col: 5,
+                    children: Vec::new(),
+                },
+            ],
+        },
+        OutlineNode {
+            id: "Alpha".to_owned(),
+            name: "Alpha".to_owned(),
+            kind: "enum".to_owned(),
+            line: 15,
+            col: 1,
+            children: Vec::new(),
+        },
+    ];
+    let mut state = OutlineState::default();
+    state.apply_lsp_symbols(1, nodes);
+
+    // Caret at line 18 must match `Alpha` (line 15), NOT earlier nested `Zebra::alpha` (line 8).
+    let rows = state.flatten_visible(Some(18));
+    let active: Vec<&str> = rows
+        .iter()
+        .filter(|r| r.active_cursor)
+        .map(|r| r.name.as_str())
+        .collect();
+    assert_eq!(active, vec!["Alpha"]);
+
+    // Alphabetical sort orders siblings at every level case-insensitively.
+    state.sort_alpha = true;
+    let sorted = state.flatten_visible(Some(18));
+    let names: Vec<&str> = sorted.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, vec!["Alpha", "Zebra", "alpha", "zeta"]);
+}

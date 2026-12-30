@@ -69,6 +69,16 @@ pub(super) fn try_reduce_w8(
                 crate::workbench_app::input::recent_files::apply_recent_files_action(state, action);
                 return Ok(None);
             }
+            if let Some(action) =
+                crate::workbench_app::emit::overlays::file_structure::FileStructureAction::decode(
+                    index as u64,
+                )
+            {
+                crate::workbench_app::input::file_structure::apply_file_structure_action(
+                    state, action,
+                );
+                return Ok(None);
+            }
             state.shell.w6.quick_open.selected = index;
             if let Some(accepted) = state.shell.w6.quick_open.accept_selected() {
                 apply_quick_open_accept(state, accepted)?;
@@ -132,6 +142,7 @@ pub(super) fn try_reduce_w8(
             state.shell.w6.explorer_trash_confirm = None;
             state.shell.w6.quick_open.close();
             state.shell.w6.recent_files.close();
+            state.shell.w6.file_structure.close();
             state.shell.w6.floating_picker.recorder.active = false;
             state.shell.w6.floating_picker.open = false;
             state.shell.w6.find_in_files_open = false;

@@ -385,7 +385,7 @@ pub(crate) fn route_global_key(
         super::dialog_events::match_global_quick_open_shortcut(state, virtual_key, modifiers)
     {
         state.shell.suppress_ctrl_char = match virtual_key { 0x4E => Some('n'), 0x41 => Some('a'), 0x47 => Some('g'), 0x45 => Some('e'), 0x4F => Some('o'), 0x50 => Some('p'), _ => None };
-        if mode == crate::workbench_app::quick_open::QuickOpenMode::RecentFiles { super::recent_files::open_recent_files(state); } else { crate::workbench_app::messages::search_quick_open::open_quick_open(state, mode); }
+        if mode == crate::workbench_app::quick_open::QuickOpenMode::RecentFiles { super::recent_files::open_recent_files(state); } else if mode == crate::workbench_app::quick_open::QuickOpenMode::Symbols && virtual_key == super::file_structure::VK_F12 { super::file_structure::open_file_structure(state); } else { crate::workbench_app::messages::search_quick_open::open_quick_open(state, mode); }
         return true;
     }
     if super::chrome_shortcuts::handle_w10_key(state, virtual_key, modifiers)
@@ -453,7 +453,7 @@ fn try_dispatch_live_keymap(state: &mut WorkbenchState, virtual_key: u32, exact:
     let action = resolve_key_event(preset, overrides, scope, virtual_key, exact)?;
     match action {
         ResolvedKeyAction::QuickOpen(mode) => {
-            if mode == crate::workbench_app::quick_open::QuickOpenMode::RecentFiles { super::recent_files::open_recent_files(state); } else { crate::workbench_app::messages::search_quick_open::open_quick_open(state, mode); }
+            if mode == crate::workbench_app::quick_open::QuickOpenMode::RecentFiles { super::recent_files::open_recent_files(state); } else if mode == crate::workbench_app::quick_open::QuickOpenMode::Symbols && virtual_key == super::file_structure::VK_F12 { super::file_structure::open_file_structure(state); } else { crate::workbench_app::messages::search_quick_open::open_quick_open(state, mode); }
             Some(true)
         }
         ResolvedKeyAction::ToggleLeftDock => {

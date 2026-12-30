@@ -103,6 +103,7 @@ pub(crate) struct OutlineState {
     pub(crate) collapsed_ids: BTreeSet<String>,
     pub(crate) filter_query: String,
     pub(crate) follow_cursor: bool,
+    pub(crate) sort_alpha: bool,
     pub(crate) placement: OutlineDockPlacement,
     pub(crate) project_bottom_height_px: f32,
     pub(crate) flash: Option<OutlineFlashState>,
@@ -117,6 +118,7 @@ impl Default for OutlineState {
             collapsed_ids: BTreeSet::new(),
             filter_query: String::new(),
             follow_cursor: true,
+            sort_alpha: false,
             placement: OutlineDockPlacement::RightStructure,
             project_bottom_height_px: OUTLINE_PROJECT_BOTTOM_DEFAULT_H_PX,
             flash: None,
@@ -199,6 +201,7 @@ impl OutlineState {
             &self.nodes,
             0,
             query,
+            self.sort_alpha,
             &self.collapsed_ids,
             active_id.as_deref(),
             &mut out,
@@ -246,27 +249,39 @@ fn find_deepest_enclosing(
     cursor_line: u64,
     ancestors: &mut Vec<String>,
 ) -> Option<String> {
+    find_deepest_enclosing_with_line(nodes, cursor_line, ancestors).map(|(_, id)| id)
+}
+
+fn find_deepest_enclosing_with_line(
+    nodes: &[OutlineNode],
+    cursor_line: u64,
+    ancestors: &mut Vec<String>,
+) -> Option<(u64, String)> {
     let mut best: Option<(u64, String, Vec<String>)> = None;
     for node in nodes {
         if node.line <= cursor_line {
             let mut sub_anc = ancestors.clone();
             sub_anc.push(node.id.clone());
-            if let Some(child_hit) = find_deepest_enclosing(&node.children, cursor_line, &mut sub_anc)
+            let (cand_line, cand_id, cand_anc) = if let Some((child_line, child_hit)) =
+                find_deepest_enclosing_with_line(&node.children, cursor_line, &mut sub_anc)
             {
-                best = Some((cursor_line, child_hit, sub_anc));
+                (child_line, child_hit, sub_anc)
             } else {
-                best = match best {
-                    Some((prev_line, prev_id, prev_anc)) if prev_line > node.line => {
-                        Some((prev_line, prev_id, prev_anc))
-                    }
-                    _ => Some((node.line, node.id.clone(), ancestors.clone())),
-                };
+                (node.line, node.id.clone(), ancestors.clone())
+            };
+            // Prefer the deepest/latest declaration starting at or before `cursor_line`.
+            let replace = match &best {
+                Some((prev_line, _, _)) => cand_line >= *prev_line,
+                None => true,
+            };
+            if replace {
+                best = Some((cand_line, cand_id, cand_anc));
             }
         }
     }
-    best.map(|(_, id, found_anc)| {
+    best.map(|(line, id, found_anc)| {
         *ancestors = found_anc;
-        id
+        (line, id)
     })
 }
 
@@ -274,11 +289,22 @@ fn flatten_nodes(
     nodes: &[OutlineNode],
     depth: usize,
     query: &str,
+    sort_alpha: bool,
     collapsed: &BTreeSet<String>,
     active_id: Option<&str>,
     out: &mut Vec<FlatOutlineRow>,
 ) {
-    for node in nodes {
+    let mut ordered: Vec<&OutlineNode> = nodes.iter().collect();
+    if sort_alpha {
+        ordered.sort_by(|a, b| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+                .then_with(|| a.line.cmp(&b.line))
+                .then_with(|| a.col.cmp(&b.col))
+        });
+    }
+    for node in ordered {
         let self_match = matches_initialism_fuzzy(&node.name, query);
         let has_descendant_match = !query.is_empty() && any_descendant_matches(&node.children, query);
         if !query.is_empty() && !self_match && !has_descendant_match {
@@ -297,9 +323,50 @@ fn flatten_nodes(
             active_cursor: active_id == Some(node.id.as_str()),
         });
         if !is_collapsed && !node.children.is_empty() {
-            flatten_nodes(&node.children, depth + 1, query, collapsed, active_id, out);
+            flatten_nodes(
+                &node.children,
+                depth + 1,
+                query,
+                sort_alpha,
+                collapsed,
+                active_id,
+                out,
+            );
         }
     }
+}
+
+/// Computes a lightweight signature for invalidating the visible Outline dock on UI/caret changes.
+#[must_use]
+pub(crate) fn outline_ui_signature(
+    state: &crate::workbench_app::messages::WorkbenchState,
+) -> u64 {
+    let shell = &state.shell;
+    let intel = state.lsp_bridge.intel();
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    h ^= u64::from(shell.w6.outline_sort_alpha);
+    h = h.rotate_left(7) ^ (intel.outline_collapsed.len() as u64);
+    for id in &intel.outline_collapsed {
+        for &b in id.as_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3_u64);
+        }
+    }
+    for &b in intel.outline_filter.as_bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3_u64);
+    }
+    h = h.rotate_left(7) ^ intel.symbols_doc_rev;
+    h = h.rotate_left(7) ^ (intel.document_symbols.len() as u64);
+    // Include cursor line only while Outline is actually visible so hidden docks never churn.
+    let outline_visible = (shell.right.open && shell.right.active == crate::workbench_app::shell_state::PanelId::Outline)
+        || (shell.left.open && shell.left.active == crate::workbench_app::shell_state::PanelId::Outline);
+    if outline_visible
+        && let Ok(c) = state.controller.try_borrow()
+    {
+        h = h.rotate_left(11) ^ (c.cursor_line_1based() as u64);
+    }
+    h
 }
 
 fn any_descendant_matches(nodes: &[OutlineNode], query: &str) -> bool {
