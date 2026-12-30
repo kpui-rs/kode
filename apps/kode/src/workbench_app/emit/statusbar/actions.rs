@@ -61,6 +61,7 @@ pub(crate) enum StatusbarMsg {
     OutlineExpandAll,
     OutlineCollapseAll,
     OutlineClearFilter,
+    PluginItem(usize),
     DismissNotice,
     Noop,
 }
@@ -115,6 +116,7 @@ impl StatusbarMsg {
             Self::OutlineExpandAll => 134,
             Self::OutlineCollapseAll => 135,
             Self::OutlineClearFilter => 136,
+            Self::PluginItem(idx) => 140 | ((idx as u64) << 8),
             Self::DismissNotice => 7,
             Self::Noop => 0,
         }
@@ -153,6 +155,7 @@ impl StatusbarMsg {
             134 => Self::OutlineExpandAll,
             135 => Self::OutlineCollapseAll,
             136 => Self::OutlineClearFilter,
+            140 => Self::PluginItem(arg as usize),
             105 => Self::SetEol(arg as u8),
             106 => Self::SetEncoding(arg as u8),
             107 => Self::SetLanguage(arg as u8),
@@ -259,11 +262,28 @@ pub(crate) fn reduce_statusbar(
                 .settings
                 .apply_jsonc_update("workbench.statusBar.hidden", "0");
         }
+        StatusbarMsg::PluginItem(idx) => dispatch_plugin_item(state, idx),
         StatusbarMsg::DismissNotice => state.shell.notice = None,
         StatusbarMsg::Noop => {}
         other => dd11::reduce_dd11_statusbar(state, other),
     }
     Ok(())
+}
+
+fn dispatch_plugin_item(state: &mut WorkbenchState, idx: usize) {
+    if let Ok(controller) = state.controller.try_borrow() {
+        let snap = controller.plugin_snapshot();
+        if let Some(item) = snap.contributions.status_bar_items.get(idx) {
+            let detail = item
+                .command_id
+                .as_deref()
+                .and_then(|cid| snap.find_active_command(cid))
+                .map(|cmd| cmd.title.clone())
+                .or_else(|| (!item.tooltip.is_empty()).then(|| item.tooltip.clone()))
+                .unwrap_or_else(|| item.text.clone());
+            state.shell.notice = Some(format!("[{}] {detail}", item.plugin_id));
+        }
+    }
 }
 
 /// Applies a manual per-tab language override and triggers immediate syntax re-highlighting.

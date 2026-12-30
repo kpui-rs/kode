@@ -18,6 +18,7 @@ pub(crate) mod git_multi_repo;
 mod lsp_auto;
 mod multi_root;
 mod p1_services;
+mod plugin_ctrl;
 mod search_replace;
 mod session_host;
 pub(crate) use session_host::{
@@ -113,6 +114,7 @@ pub(crate) struct KodeWorkbench {
     preview: PreviewRouter,
     lsp: LspIntegration,
     lsp_auto: lsp_auto::AutoLspState,
+    pub(crate) plugin_service: super::services::plugin_service::PluginService,
     view_states: BTreeMap<ViewId, ViewCursorState>,
     undo_history: BTreeMap<DocumentId, editor_ops::DocumentUndoState>,
     service_errors: VecDeque<String>,
@@ -173,16 +175,15 @@ impl KodeWorkbench {
             .then(|| first_expandable_directory(&explorer))
             .flatten();
         let file_ops = FileOpLifecycle::new(root.clone());
+        let plugin_service = super::services::plugin_service::PluginService::new(Some(&root), &Default::default(), false);
         let (git_service, git, git_log, w8, startup) = Self::build_startup_parts(&root, eager_sync);
         let mut workbench = Self {
             git, git_log, git_service,
             git_multi: git_multi_repo::GitMultiRepoState::new(!eager_sync),
             w8,
             startup,
-            root,
-            file_ops,
-            clipboard: FileClipboard::default(),
-            show_ignored_files: false, explorer_view_options: view::ExplorerViewOptions::default(),
+            root, file_ops, clipboard: FileClipboard::default(), show_ignored_files: false,
+            explorer_view_options: view::ExplorerViewOptions::default(),
             explorer,
             workspace_watcher: None,
             search,
@@ -208,8 +209,7 @@ impl KodeWorkbench {
             terminal: TerminalSlot::new(),
             explorer_cache: std::cell::RefCell::new(view::ExplorerProjectionCache::default()),
             preview: PreviewRouter::default(),
-            lsp,
-            lsp_auto: lsp_auto::AutoLspState::default(),
+            lsp, lsp_auto: lsp_auto::AutoLspState::default(), plugin_service,
             view_states: BTreeMap::new(),
             undo_history: BTreeMap::new(),
             service_errors: VecDeque::new(),

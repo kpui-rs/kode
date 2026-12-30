@@ -15,6 +15,7 @@ pub mod file_index;
 pub mod i18n;
 pub mod keymap;
 mod path_display;
+pub mod plugins;
 pub mod recent_workspaces;
 pub mod search;
 pub mod search_groups;

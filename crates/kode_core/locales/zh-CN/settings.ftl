@@ -184,3 +184,22 @@ settings-formatting-hook-note = 可通过命令面板或快捷键调用“格式
 # Wave 25 Settings Parity
 settings-no-match-rows = 未找到与“{ $query }”匹配的设置
 settings-search-empty-hint = 请尝试其他关键词，或按 Esc 清空筛选
+
+# Wave 26 Plugin Manager
+settings-plugins-manager-title = 已安装插件
+settings-plugins-filter-all = 全部
+settings-plugins-filter-installed = 已安装
+settings-plugins-filter-builtin = 内置
+settings-plugins-filter-user = 用户
+settings-plugins-reload = 重新加载插件
+settings-plugins-open-folder = 打开插件目录
+settings-plugins-summary = 显示 { $count } 个插件（已启用 { $items } 个）
+settings-plugins-empty = 当前筛选条件下没有匹配的插件
+settings-plugins-toggle-a11y = 切换 { $name }
+settings-plugins-status-user = 用户
+settings-plugins-status-workspace = 工作区
+settings-plugins-status-error = 错误
+settings-plugins-author = 作者
+settings-plugins-capabilities = 权限能力
+settings-plugins-caps-none = 纯声明式（无额外权限）
+settings-plugins-contributions = 扩展贡献

@@ -11,6 +11,7 @@ mod lsp_settings_ui;
 pub(crate) mod notifications;
 pub(crate) mod ops_bridge;
 pub(crate) mod output;
+pub(crate) mod plugin_service;
 
 #[cfg(test)]
 mod lsp_lightweight_tests;

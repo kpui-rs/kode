@@ -17,7 +17,7 @@ pub(crate) const MAX_QUICK_OPEN_MRU: usize = 32;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct QuickOpenMru {
     files: MruCycleTracker<String>,
-    commands: MruCycleTracker<&'static str>,
+    commands: MruCycleTracker<String>,
 }
 
 impl Default for QuickOpenMru {
@@ -40,11 +40,11 @@ impl QuickOpenMru {
     }
 
     /// Promotes `id` to the front of recent commands.
-    pub(crate) fn record_command(&mut self, id: &'static str) {
+    pub(crate) fn record_command(&mut self, id: &str) {
         if id.is_empty() {
             return;
         }
-        self.commands.touch(id);
+        self.commands.touch(id.to_owned());
     }
 
     /// Returns a stable priority rank for a file path (`0` = newest MRU, `usize::MAX` = not recent).
@@ -64,7 +64,7 @@ impl QuickOpenMru {
         self.commands
             .ordered()
             .iter()
-            .position(|&entry| entry == id)
+            .position(|entry| entry == id)
             .unwrap_or(usize::MAX)
     }
 
@@ -86,6 +86,7 @@ impl QuickOpenMru {
         }
         items.sort_by_key(|item| match &item.kind {
             QuickOpenItemKind::Command { id, .. } => self.command_rank(id),
+            QuickOpenItemKind::PluginCommand { command_id, .. } => self.command_rank(command_id),
             _ => usize::MAX,
         });
     }

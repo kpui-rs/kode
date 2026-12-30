@@ -18,11 +18,8 @@ pub(crate) use lsp_actions::{
 use super::SettingsH3Action;
 use crate::workbench_app::emit::overlays::settings::schema::SettingsPageId;
 use crate::workbench_app::messages::WorkbenchState;
-use fields::{NumericFieldInput, edit, edit_h3, parse_font_size_field};
-pub(crate) use fields::{
-    blur_custom_font_input, enter_custom_font_input, is_custom_font_editing, preview_polarity,
-    reduce_field,
-};
+pub(crate) use fields::{blur_custom_font_input, edit, enter_custom_font_input, is_custom_font_editing, preview_polarity, reduce_field};
+use fields::{NumericFieldInput, edit_h3, parse_font_size_field};
 
 pub(crate) const APPLY: u64 = 0x2000;
 pub(crate) const OK: u64 = 0x2001;
@@ -314,7 +311,7 @@ fn reduce_dialog_action(state: &mut WorkbenchState, raw: u64) -> bool {
                 &value.to_string(),
             );
         }
-        _ => return lsp_actions::try_reduce(state, raw),
+        _ => return lsp_actions::try_reduce(state, raw) || super::super::settings_draft_plugins::try_reduce(state, raw),
     }
     true
 }

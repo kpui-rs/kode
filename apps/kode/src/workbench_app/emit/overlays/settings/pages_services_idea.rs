@@ -171,39 +171,9 @@ pub(super) fn terminal(writer: &mut SlotWriter, context: &RenderContext<'_>, nod
     );
 }
 
-/// Displays honest built-in capabilities with zero fake marketplace plugin toggles.
+/// Delegates to the live Plugins manager backed by `PluginRegistry` and `PluginHostProxy`.
 pub(super) fn plugins(writer: &mut SlotWriter, context: &RenderContext<'_>, node: NodeKey) {
-    let badge = tr("settings-plugins-status-builtin");
-    section_card(
-        writer,
-        context,
-        node.child(10),
-        &tr("settings-plugins-builtin-card"),
-        |writer| {
-            for (idx, key) in [
-                "settings-plugins-cap-syntax",
-                "settings-plugins-cap-git",
-                "settings-plugins-cap-markdown",
-                "settings-plugins-cap-terminal",
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                info_row(
-                    writer,
-                    context,
-                    node.child(11 + idx as u64),
-                    &tr(key),
-                    &badge,
-                );
-            }
-            writer.text_styled(
-                node.child(16),
-                context.styles.text.dim,
-                &tr("settings-plugins-ext-note"),
-            );
-        },
-    );
+    super::pages_plugins::emit_live(writer, context, node);
 }
 
 /// Emits the About page with real product version, UI engine, and license metadata.

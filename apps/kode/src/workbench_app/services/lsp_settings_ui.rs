@@ -109,6 +109,7 @@ mod tests {
                 diagnostics_fanout: None,
                 lsp_manager_snapshot: None,
                 formatter_snapshot: None,
+                plugin_snapshot: None,
                 missing_on_disk_views: &[],
             };
 

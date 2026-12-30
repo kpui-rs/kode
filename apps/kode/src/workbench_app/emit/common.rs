@@ -46,6 +46,8 @@ pub(crate) struct RenderContext<'a> {
         Option<&'a crate::workbench_app::services::lsp_manager::LspManagerSnapshot>,
     pub(crate) formatter_snapshot:
         Option<&'a crate::workbench_app::services::format_service::FormatServiceSnapshot>,
+    pub(crate) plugin_snapshot:
+        Option<&'a crate::workbench_app::services::plugin_service::PluginServiceSnapshot>,
     pub(crate) missing_on_disk_views: &'a [u64],
 }
 

@@ -87,6 +87,7 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
         diagnostics_fanout: None,
         lsp_manager_snapshot: None,
         formatter_snapshot: None,
+        plugin_snapshot: Some(inputs.controller.plugin_snapshot()),
         missing_on_disk_views: &[],
     };
     let with_view = |view, has_commit_changes, notice| RenderContext {

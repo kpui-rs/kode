@@ -149,7 +149,7 @@ fn editor_context_menu_actions_decode_and_restore_editor_focus() {
     session
         .dispatch_message(
             crate::workbench_app::messages::WorkbenchMsg::EditorContextAction(
-                EditorContextAction::SelectAll as u64,
+                EditorContextAction::SelectAll.encode(),
             ),
         )
         .unwrap_or_else(|e| panic!("select all action failed: {e}"));

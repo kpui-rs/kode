@@ -304,6 +304,7 @@ impl Application for HoverEmitHarness {
             diagnostics_fanout: None,
             lsp_manager_snapshot: None,
             formatter_snapshot: None,
+            plugin_snapshot: None,
             missing_on_disk_views: &[],
         };
         let mut probe_writer = SlotWriter::for_registry(routes.command.bind(0).registry_id());

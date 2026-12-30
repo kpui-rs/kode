@@ -154,6 +154,12 @@ pub(crate) fn open_quick_open(state: &mut WorkbenchState, mode: QuickOpenMode) {
             qo.set_active_document_context(tab.display_path(), &source, tab.buffer().line_count());
         }
     }
+    if let Ok(controller) = state.controller.try_borrow() {
+        let entries = crate::workbench_app::quick_open::plugin_commands::PluginCommandEntry::from_snapshot(
+            controller.plugin_snapshot(),
+        );
+        state.shell.w6.quick_open.set_plugin_commands(entries);
+    }
     state.shell.w6.quick_open.open_with_mode(mode);
 }
 
@@ -246,6 +252,15 @@ pub(crate) fn apply_quick_open_accept(
                 Ok(())
             })?;
             state.shell.editor_scroll_line = next_scroll;
+            Ok(())
+        }
+        QuickOpenAccept::RunPluginCommand {
+            plugin_id,
+            command_id,
+            title,
+        } => {
+            state.shell.w6.quick_open.mru.record_command(&command_id);
+            state.shell.notice = Some(format!("[{plugin_id}] {title}"));
             Ok(())
         }
         QuickOpenAccept::RunCommand { id, action } => {
