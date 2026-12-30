@@ -438,7 +438,10 @@ fn toasts_anchor_pins_notices_to_bottom_right_above_statusbar() {
         ov.is_overlay(),
         "toast stack must hoist above editor/modal overlays"
     );
-    let expected_x = 1280.0 - crate::workbench_app::chrome::tokens::TOAST_WIDTH_PX - 12.0;
+    let expected_x = 1280.0
+        - crate::workbench_app::chrome::tokens::STRIPE_W
+        - crate::workbench_app::chrome::tokens::TOAST_WIDTH_PX
+        - 12.0;
     assert!(
         (ov.offset_x_px() - expected_x).abs() < 1.0,
         "x={}",

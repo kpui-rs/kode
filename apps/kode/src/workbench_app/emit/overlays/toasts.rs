@@ -19,21 +19,22 @@ use kpui::prelude::{EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect, SemanticRo
 
 use self::history::{severity_icon, severity_icon_style};
 use self::layout::{
-    TOAST_CLOSE_PX, TOAST_ICON_PX, TOAST_PAD_X_PX, TOAST_ROW_GAP_PX, ToastAnchor,
-    modal_blocks_footer, toast_stack_layout,
+    MAX_TOAST_BODY_LINES, toast_content_width, toast_stack_layout, wrap_toast_body,
 };
 use crate::workbench_app::emit::common::{RenderContext, text_button};
 use crate::workbench_app::font_metrics::truncate_prefix_with_ellipsis;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::messages::feedback::FeedbackMsg;
 use crate::workbench_app::services::notifications::{NotificationItem, NotificationStore};
-use crate::workbench_app::shell_state::{DrawerMode, split_bottom_height};
 
 const TOAST_ROOT_KEY: NodeKey = NodeKey::from_str("kode/overlay/toasts");
 pub(super) const DRAWER_ROOT_KEY: NodeKey = NodeKey::from_str("kode/overlay/notifications-drawer");
-const TOAST_ACTION_LABEL_MAX_PX: f32 = 72.0;
+const TOAST_ACTION_LABEL_MAX_PX: f32 = 120.0;
 
-/// Emits up to 4 stacked Toast cards at the smart floating anchor for the current layout.
+/// Emits up to 4 stacked Toast cards anchored to the window bottom-right above the statusbar.
+///
+/// Cards always overlay either the editor or any open bottom dock so notifications never jump
+/// vertically when Terminal, Git Log, or Problems panels open, close, or resize.
 pub(crate) fn emit_toasts(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -43,20 +44,11 @@ pub(crate) fn emit_toasts(
     if visible.is_empty() {
         return;
     }
-    let anchor = if !modal_blocks_footer(context) && context.drawer != DrawerMode::Hidden {
-        ToastAnchor::AboveDrawer(split_bottom_height(
-            context.viewport.height.0,
-            context.diff_toolbar,
-        ))
-    } else {
-        ToastAnchor::BottomRight
-    };
     let layout = toast_stack_layout(
         context.viewport.width.0,
         context.viewport.height.0,
         &visible,
         overflow > 0,
-        anchor,
     );
     let fb = &context.routes.feedback;
     writer.begin_container(TOAST_ROOT_KEY, context.styles.shell.settings.grid_col);
@@ -97,16 +89,14 @@ fn emit_toast_card(
     card_width: f32,
 ) {
     let icon_style = severity_icon_style(context, item.severity);
-    let content_width =
-        (card_width - TOAST_PAD_X_PX - 2.0 * TOAST_ROW_GAP_PX - TOAST_ICON_PX - TOAST_CLOSE_PX)
-            .max(40.0);
+    let content_width = toast_content_width(card_width);
     let title = truncate_prefix_with_ellipsis(
         &item.title,
         content_width,
         crate::workbench_app::chrome::tokens::FONT_TITLE.0,
     );
     let body_font = crate::workbench_app::chrome::tokens::font_scale().base().0;
-    let body = truncate_prefix_with_ellipsis(&item.body, content_width, body_font);
+    let body_lines = wrap_toast_body(&item.body, content_width, body_font, MAX_TOAST_BODY_LINES);
     let fb = &context.routes.feedback;
     writer.begin_container(node, context.styles.shell.controls.toast_card);
     writer.on_click(fb.bind(FeedbackMsg::Noop.encode()));
@@ -114,9 +104,18 @@ fn emit_toast_card(
     writer.icon_source(node.child(1), severity_icon(item.severity).source(), icon_style);
     let content = node.child(2);
     writer.begin_container(content, context.styles.shell.controls.project_text);
-    writer.text_styled(content.child(1), context.styles.text.title, &title);
-    if !item.body.is_empty() {
-        writer.text_styled(content.child(2), context.styles.text.muted, &body);
+    writer.text_styled(
+        content.child(1),
+        context.styles.shell.settings.breadcrumb_page,
+        &title,
+    );
+    for (line_idx, line) in body_lines.iter().enumerate() {
+        let key = if line_idx == 0 {
+            content.child(2)
+        } else {
+            content.child(20 + line_idx as u64)
+        };
+        writer.text_styled(key, context.styles.text.muted, line);
     }
     if let Some(progress) = item.progress {
         let pct = format!("{}%", (progress.clamp(0.0, 1.0) * 100.0).round() as u32);
@@ -238,3 +237,7 @@ mod lifecycle_tests;
 #[cfg(test)]
 #[path = "toasts/runtime_tests.rs"]
 mod runtime_tests;
+
+#[cfg(test)]
+#[path = "toasts/anchor_tests.rs"]
+mod anchor_tests;

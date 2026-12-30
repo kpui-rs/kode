@@ -11,7 +11,7 @@ use kpui::platform::{MockPlatformHost, PlatformEvent, PlatformHost, PointerButto
 use kpui::prelude::{NodeKey, Point, Px, ScaleFactor, Size, Slot, WindowId};
 
 use super::layout::{
-    TOAST_CLOSE_PX, TOAST_PAD_X_PX, ToastAnchor, ToastStackLayout, notification_drawer_layout,
+    TOAST_CLOSE_PX, TOAST_PAD_X_PX, ToastStackLayout, notification_drawer_layout,
     toast_stack_layout,
 };
 use super::*;
@@ -125,13 +125,7 @@ fn current_toast_layout(session: &WorkbenchSession<TestHost>) -> ToastStackLayou
         .state()
         .unwrap_or_else(|error| panic!("state read failed: {error}"));
     let (visible, overflow) = state.0.shell.notifications.visible_toasts();
-    toast_stack_layout(
-        1280.0,
-        820.0,
-        &visible,
-        overflow > 0,
-        ToastAnchor::BottomRight,
-    )
+    toast_stack_layout(1280.0, 820.0, &visible, overflow > 0)
 }
 
 #[test]
