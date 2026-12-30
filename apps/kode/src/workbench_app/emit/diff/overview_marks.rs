@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Sleek `10px` right-edge overview change marks ruler, moved-code palette, and unified fold projection.
+//! Unified `14px` right-edge overview change marks ruler, moved-code palette, and unified fold projection.
 
 use kode_core::i18n::ArgValue;
 use kode_git::diff_engine::MovedLineMask;
@@ -21,8 +21,9 @@ use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::theme::ThemeColors;
 
-/// Fixed width of the sleek right-edge overview change marks ruler in logical pixels.
-pub(super) const OVERVIEW_RULER_WIDTH_PX: f32 = 10.0;
+/// Fixed width of the unified right-edge overview track in logical pixels (`14.0 px`).
+pub(super) const OVERVIEW_RULER_WIDTH_PX: f32 =
+    super::super::editor::overview_ruler::OVERVIEW_SCROLLBAR_WIDTH_PX;
 /// Minimum tick height keeping single-line changes visible at any file length.
 pub(super) const MIN_OVERVIEW_TICK_H_PX: f32 = 3.0;
 /// Horizontal inset inside the `10px` ruler track so ticks frame cleanly.
