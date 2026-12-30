@@ -267,6 +267,7 @@ fn dispatch_paste_target(
             if state.shell.active_input == ActiveInput::GitLogFilter
                 && state.shell.is_panel_effectively_visible(PanelId::Git, diff)
                 && !state.shell.git_console
+                && !state.shell.branch_flow.w23.reflog_active
                 && state.shell.git_filter_bar_open =>
         {
             if !append_bounded(

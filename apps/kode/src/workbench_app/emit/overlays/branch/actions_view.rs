@@ -3,7 +3,7 @@
 //! Branch popup filter input, searchable quick actions, and live new-branch form.
 
 use kode_core::i18n::ArgValue;
-use kode_git::commit_flow::validate_branch_name;
+use kode_git::commit_flow::{BranchNameIssue, validate_branch_name};
 use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
@@ -313,11 +313,8 @@ pub(super) fn emit_new_branch_section(
         writer.end();
 
         if let Some(issue) = validation.as_ref().and_then(|result| result.err()) {
-            writer.text_styled(
-                form.child(6),
-                context.styles.text.error,
-                issue.detail(), // I18N-ALLOW: validation detail pending shared FTL key
-            );
+            let detail = localized_branch_name_issue(issue);
+            writer.text_styled(form.child(6), context.styles.text.error, &detail);
         } else if let Some(error) = &context.shell.new_branch_error {
             writer.text_styled(form.child(6), context.styles.text.error, error);
         } else if existing_local.is_some() {
@@ -398,4 +395,57 @@ fn remote_tracking_for_name(context: &RenderContext<'_>, name: &str) -> Option<S
             .map(str::to_owned);
     }
     (matches.len() == 1).then(|| matches.remove(0).to_owned())
+}
+
+/// Maps every `BranchNameIssue` variant to its localized Fluent message key.
+fn localized_branch_name_issue(issue: BranchNameIssue) -> String {
+    let key = match issue {
+        BranchNameIssue::Empty => "git-w26-branch-err-empty",
+        BranchNameIssue::LeadingDash => "git-w26-branch-err-leading-dash",
+        BranchNameIssue::ReservedHead => "git-w26-branch-err-reserved-head",
+        BranchNameIssue::LeadingSlash => "git-w26-branch-err-leading-slash",
+        BranchNameIssue::TrailingSlash => "git-w26-branch-err-trailing-slash",
+        BranchNameIssue::ConsecutiveSlash => "git-w26-branch-err-consecutive-slash",
+        BranchNameIssue::DotComponent => "git-w26-branch-err-dot-component",
+        BranchNameIssue::LockComponent => "git-w26-branch-err-lock-component",
+        BranchNameIssue::TrailingDot => "git-w26-branch-err-trailing-dot",
+        BranchNameIssue::ControlOrSpace => "git-w26-branch-err-control-or-space",
+        BranchNameIssue::ReservedChar => "git-w26-branch-err-reserved-char",
+        BranchNameIssue::DoubleDot => "git-w26-branch-err-double-dot",
+        BranchNameIssue::AtBrace => "git-w26-branch-err-at-brace",
+    };
+    tr(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_branch_name_issues_resolve_to_localized_strings() {
+        let all = [
+            BranchNameIssue::Empty,
+            BranchNameIssue::LeadingDash,
+            BranchNameIssue::ReservedHead,
+            BranchNameIssue::LeadingSlash,
+            BranchNameIssue::TrailingSlash,
+            BranchNameIssue::ConsecutiveSlash,
+            BranchNameIssue::DotComponent,
+            BranchNameIssue::LockComponent,
+            BranchNameIssue::TrailingDot,
+            BranchNameIssue::ControlOrSpace,
+            BranchNameIssue::ReservedChar,
+            BranchNameIssue::DoubleDot,
+            BranchNameIssue::AtBrace,
+        ];
+        for issue in all {
+            let localized = localized_branch_name_issue(issue);
+            assert!(!localized.trim().is_empty(), "empty label for {issue:?}");
+            assert!(
+                !localized.contains("[[MISSING:"),
+                "missing translation for {issue:?}: {localized}"
+            );
+        }
+        assert!(localized_branch_name_issue(BranchNameIssue::AtBrace).contains("@{"));
+    }
 }

@@ -8,7 +8,7 @@ use std::sync::{Mutex, OnceLock};
 
 use kode_core::i18n::ArgValue;
 use kode_git::GitCliRepo;
-use kode_git::commit_flow::reflog::{DEFAULT_REFLOG_LIMIT, ReflogEntry, load_reflog};
+use kode_git::commit_flow::reflog::{ReflogEntry, load_reflog};
 use kode_git::commit_flow::safety::{
     ActiveGitOp, FileContentStamp, SnapshotStamp, abort_active_op, continue_active_op,
     detect_active_git_op, mark_conflict_resolved, skip_active_op,
@@ -25,6 +25,7 @@ pub(super) enum W23AsyncPayload {
     },
     Reflog {
         stamp: SnapshotStamp,
+        requested_limit: usize,
         result: Result<Vec<ReflogEntry>, String>,
     },
     OpActionDone {
@@ -97,8 +98,9 @@ pub(crate) fn request_active_op_refresh(state: &mut WorkbenchState, root: PathBu
         });
 }
 
-/// Spawns a background `git reflog -n 50` refresh stamped with `(repo_id, generation)`.
+/// Spawns a background `git reflog` refresh using the active bounded page limit.
 pub(crate) fn request_reflog_refresh(state: &mut WorkbenchState, root: PathBuf) {
+    let requested_limit = state.shell.branch_flow.w23.effective_reflog_limit();
     let stamp = state.shell.branch_flow.w23.reflog_gate.issue(&root);
     state.shell.branch_flow.w23.reflog_loading = true;
     state.shell.branch_flow.w23.reflog_error = None;
@@ -113,10 +115,12 @@ pub(crate) fn request_reflog_refresh(state: &mut WorkbenchState, root: PathBuf) 
         .spawn(move || {
             let result = GitCliRepo::open(&root)
                 .map_err(|err| err.to_string())
-                .and_then(|repo| {
-                    load_reflog(&repo, DEFAULT_REFLOG_LIMIT).map_err(|e| e.to_string())
-                });
-            push_payload(W23AsyncPayload::Reflog { stamp, result });
+                .and_then(|repo| load_reflog(&repo, requested_limit).map_err(|e| e.to_string()));
+            push_payload(W23AsyncPayload::Reflog {
+                stamp,
+                requested_limit,
+                result,
+            });
             if let Some(handle) = wake.as_ref() {
                 handle.notify();
             }

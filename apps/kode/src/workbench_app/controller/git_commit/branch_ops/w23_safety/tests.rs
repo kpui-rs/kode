@@ -110,9 +110,9 @@ fn w23_ui_drops_stale_op_and_reflog_generations() {
         subject: "latest".to_owned(),
         timestamp: "2026-12-30 10:00".to_owned(),
     }];
-    assert!(!ui.apply_reflog_snapshot(rf1, Ok(sample.clone())));
+    assert!(!ui.apply_reflog_snapshot_with_limit(rf1, 50, Ok(sample.clone())));
     assert!(ui.reflog_entries.is_empty());
-    assert!(ui.apply_reflog_snapshot(rf2, Ok(sample)));
+    assert!(ui.apply_reflog_snapshot_with_limit(rf2, 50, Ok(sample)));
     assert_eq!(ui.reflog_entries.len(), 1);
 }
 
@@ -131,4 +131,47 @@ fn stage_file_disk_rejects_external_head_move_and_refreshes() {
     // After refresh triggered by rejection, staging a fresh worktree edit succeeds cleanly.
     tmp.write("main.txt", "fresh edit\n");
     wb.stage_file_disk("main.txt").unwrap();
+}
+
+#[test]
+fn w23_reflog_filter_and_pagination_behave_boundedly() {
+    let mut ui = W23GitSafetyUi::default();
+    assert_eq!(ui.effective_reflog_limit(), 50);
+    assert_eq!(ui.grow_reflog_limit(), Some(100));
+    assert_eq!(ui.effective_reflog_limit(), 100);
+    ui.reflog_fetch_limit = 500;
+    assert_eq!(ui.grow_reflog_limit(), None);
+
+    let entry = ReflogEntry {
+        oid: "deadbeef0123456789abcdef".to_owned(),
+        short_oid: "deadbee".to_owned(),
+        selector: "HEAD@{3}".to_owned(),
+        action: "commit".to_owned(),
+        subject: "Fix Reflog Paging".to_owned(),
+        timestamp: "2026-12-30 10:00".to_owned(),
+    };
+    assert!(W23GitSafetyUi::reflog_matches(&entry, ""));
+    assert!(W23GitSafetyUi::reflog_matches(&entry, "head@{3}"));
+    assert!(W23GitSafetyUi::reflog_matches(&entry, "DEADBEE"));
+    assert!(W23GitSafetyUi::reflog_matches(&entry, "paging"));
+    assert!(!W23GitSafetyUi::reflog_matches(&entry, "missing-token"));
+
+    let repo = Path::new("C:/work/kode");
+    let stamp = ui.reflog_gate.issue(repo);
+    let page: Vec<ReflogEntry> = (0..50)
+        .map(|i| ReflogEntry {
+            oid: format!("{i:040x}"),
+            short_oid: format!("{i:07x}"),
+            selector: format!("HEAD@{{{i}}}"),
+            action: "commit".to_owned(),
+            subject: format!("msg {i}"),
+            timestamp: "2026-12-30 10:00".to_owned(),
+        })
+        .collect();
+    assert!(ui.apply_reflog_snapshot_with_limit(stamp, 50, Ok(page.clone())));
+    assert!(ui.reflog_has_more);
+
+    let stamp_max = ui.reflog_gate.issue(repo);
+    assert!(ui.apply_reflog_snapshot_with_limit(stamp_max, 500, Ok(page)));
+    assert!(!ui.reflog_has_more);
 }
