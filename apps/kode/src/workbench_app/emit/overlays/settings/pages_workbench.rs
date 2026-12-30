@@ -215,6 +215,13 @@ fn emit_keymap_rows(
             }
             visible_idx += 1;
         }
+        if visible_idx == 0 {
+            writer.text_styled(
+                node.child(90),
+                context.styles.text.dim,
+                &tr("settings-keymap-empty-matches"),
+            );
+        }
     });
 }
 
@@ -475,5 +482,12 @@ mod w42_keymap_filter_tests {
         assert!(slot_at(&q, sidebar_box.child(3)).is_none(), "sidebar clear button must stay hidden");
         assert!(overlay_has_a11y(&q, "editor.formatDocument"), "Format Document must match Shift+Alt+F");
         assert!(!overlay_has_a11y(&q, "search.everywhere"), "unrelated rows must be filtered out");
+        let empty_key = card.child(2).child(2).child(3).child(90);
+        assert!(slot_at(&q, empty_key).is_none(), "empty state must stay hidden when matches exist");
+        let mut q2 = crate::fixture::create_workbench_runtime(&kode_core::WorkbenchSettings::new(), QueueHost(Size::new(Px(1440.0), Px(900.0)), VecDeque::from([PlatformEvent::TextInput { window: WindowId::INVALID, text: "zzzz".to_owned(), from_ime: false }, PlatformEvent::WindowDestroyed { window: WindowId::INVALID }])), &dir.0, WindowId::INVALID).unwrap_or_else(|e| panic!("{e}"));
+        for m in [WorkbenchMsg::ToggleSettings, WorkbenchMsg::SettingsH3(actions::SELECT_PAGE | SettingsPageId::KeymapOverview as u64), WorkbenchMsg::SettingsH3(actions::FOCUS_KEYMAP_FILTER)] { q2.dispatch_message(m).unwrap_or_else(|e| panic!("{e}")); }
+        q2.runtime.run_until_close().unwrap_or_else(|e| panic!("{e}"));
+        q2.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));
+        assert!(slot_at(&q2, empty_key).is_some(), "empty state must render when zero shortcuts match");
     }
 }

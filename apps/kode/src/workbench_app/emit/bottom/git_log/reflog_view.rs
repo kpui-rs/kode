@@ -11,7 +11,7 @@ use super::super::super::common::{
     RenderContext, icon_button_a11y, key, spacer, text_button,
 };
 use super::repo_visuals::emit_repo_square;
-use super::winc_icons::apply_fixed_size;
+use super::winc_icons::{apply_fixed_h, apply_fixed_size};
 use super::winc_palette::{collect_workspace_repo_names, repo_badge_color_in_workspace};
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::git_commit::branch_ops::w23_safety::{
@@ -20,6 +20,9 @@ use crate::workbench_app::controller::git_commit::branch_ops::w23_safety::{
     ACTION_W23_REFLOG_REVEAL, ACTION_W23_REFLOG_SHOW_MORE, W23GitSafetyUi, encode_w23_action,
 };
 use crate::workbench_app::i18n::{tr, tr_args};
+
+/// Reflog rows host `27px` bordered buttons inside `log_row`'s `6px` vertical padding and clip box.
+const REFLOG_ROW_HEIGHT_PX: f32 = 40.0;
 
 /// Emits paginated `git reflog` entries with quick filter, repo badge, and recovery actions.
 pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -222,20 +225,21 @@ fn emit_filter_box(writer: &mut SlotWriter, context: &RenderContext<'_>, filter_
 
 fn emit_no_matches_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: NodeKey) {
     let route = context.routes.extra_w9.branch_toggle_menu;
-    writer.container(row, context.styles.shell.git_diff.log_row, |writer| {
-        let empty = tr("git-w26-reflog-no-matches");
-        writer.text_styled(row.child(1), context.styles.text.dim, &empty);
-        spacer(writer, context, row.child(2));
-        let clear_lbl = tr("git-w26-reflog-clear-filter");
-        text_button(
-            writer,
-            row.child(3),
-            context.styles.shell.controls.button_for(&clear_lbl, false),
-            &clear_lbl,
-            context.styles.text.accent,
-            route.bind(encode_w23_action(ACTION_W23_REFLOG_CLEAR_FILTER, 0)),
-        );
-    });
+    writer.begin_container(row, context.styles.shell.git_diff.log_row);
+    apply_fixed_h(writer, REFLOG_ROW_HEIGHT_PX);
+    let empty = tr("git-w26-reflog-no-matches");
+    writer.text_styled(row.child(1), context.styles.text.dim, &empty);
+    spacer(writer, context, row.child(2));
+    let clear_lbl = tr("git-w26-reflog-clear-filter");
+    text_button(
+        writer,
+        row.child(3),
+        context.styles.shell.controls.button_for(&clear_lbl, false),
+        &clear_lbl,
+        context.styles.text.accent,
+        route.bind(encode_w23_action(ACTION_W23_REFLOG_CLEAR_FILTER, 0)),
+    );
+    writer.end();
 }
 
 fn emit_pager_footer(
@@ -260,19 +264,20 @@ fn emit_pager_footer(
         ],
     );
     let more_lbl = tr("git-w26-reflog-show-more");
-    writer.container(row, context.styles.shell.git_diff.log_row, |writer| {
-        writer.text_styled(row.child(1), context.styles.text.dim, &page_lbl);
-        writer.a11y(SemanticRole::Region, &page_lbl);
-        spacer(writer, context, row.child(2));
-        text_button(
-            writer,
-            row.child(3),
-            context.styles.shell.controls.button_for(&more_lbl, false),
-            &more_lbl,
-            context.styles.text.accent,
-            route.bind(encode_w23_action(ACTION_W23_REFLOG_SHOW_MORE, 0)),
-        );
-    });
+    writer.begin_container(row, context.styles.shell.git_diff.log_row);
+    apply_fixed_h(writer, REFLOG_ROW_HEIGHT_PX);
+    writer.text_styled(row.child(1), context.styles.text.dim, &page_lbl);
+    writer.a11y(SemanticRole::Region, &page_lbl);
+    spacer(writer, context, row.child(2));
+    text_button(
+        writer,
+        row.child(3),
+        context.styles.shell.controls.button_for(&more_lbl, false),
+        &more_lbl,
+        context.styles.text.accent,
+        route.bind(encode_w23_action(ACTION_W23_REFLOG_SHOW_MORE, 0)),
+    );
+    writer.end();
 }
 
 #[allow(
@@ -301,7 +306,9 @@ fn emit_reflog_row(
         &[("short", ArgValue::Str(&entry.short_oid))],
     );
     let action_style = reflog_action_style(context, &entry.action);
-    writer.container(row, styles.log_row, |writer| {
+    writer.begin_container(row, styles.log_row);
+    apply_fixed_h(writer, REFLOG_ROW_HEIGHT_PX);
+    {
         // Clickable lead area reveals the commit directly in Git Log without colliding with sibling buttons.
         let lead = row.child(1);
         writer.begin_container(lead, context.styles.shell.frame.fit_row);
@@ -358,7 +365,8 @@ fn emit_reflog_row(
             context.styles.text.body,
             route.bind(encode_w23_action(ACTION_W23_REFLOG_NEW_BRANCH, oid_id)),
         );
-    });
+    }
+    writer.end();
 }
 
 fn reflog_action_style(context: &RenderContext<'_>, action: &str) -> kpui::prelude::StyleId {
@@ -440,6 +448,8 @@ mod tests {
                 ("selector_accent", c.accent),
                 ("commit_badge_green", c.git_a),
                 ("reset_badge_warn", c.warn),
+                ("err_badge_red", c.git_d),
+                ("err_text", c.err),
                 ("subject_body", c.text_body),
                 ("oid_muted", c.text_muted),
                 ("timestamp_dim", c.text_dim),
@@ -451,5 +461,12 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn reflog_row_height_fits_bordered_action_buttons_without_clipping() {
+        // `log_row` applies 6px top + 6px bottom padding under `Overflow::Clip`,
+        // and `button_for` pill buttons are 27px tall with 1px borders on all four sides.
+        const { assert!(super::REFLOG_ROW_HEIGHT_PX - 12.0 >= 27.0); }
     }
 }

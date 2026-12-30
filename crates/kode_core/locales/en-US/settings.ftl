@@ -5,6 +5,7 @@ settings-search-placeholder = Search settings...
 settings-keymap-filter-placeholder = Filter actions or shortcuts...
 settings-keymap-filter-a11y = Filter actions or shortcuts
 settings-keymap-filter-clear = Clear Keymap Filter
+settings-keymap-empty-matches = No matching actions
 settings-clear-search = Clear Search
 settings-open-json = Open JSON
 settings-open-tab = Open in Tab

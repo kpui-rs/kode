@@ -92,6 +92,7 @@ const DEFAULT_PRESET_SPECS: &[(&str, &str, Option<&str>)] = &[
         ("Ctrl+Shift+=", "editor.expandFold", Some("editorTextFocus")),
         ("Ctrl+Shift+[", "editor.foldAll", Some("editorTextFocus")),
         ("Ctrl+Shift+]", "editor.unfoldAll", Some("editorTextFocus")),
+        ("Alt+Z", "editor.toggleWordWrap", Some("editorTextFocus")),
         ("Ctrl+F", "find.open", Some("editorTextFocus")),
         ("Ctrl+R", "find.replace", Some("editorTextFocus")),
         ("F3", "find.next", Some("editorTextFocus || findWidgetVisible")),
@@ -99,6 +100,7 @@ const DEFAULT_PRESET_SPECS: &[(&str, &str, Option<&str>)] = &[
         ("Ctrl+S", "file.saveAll", None),
         // LSP & Refactoring
         ("Ctrl+B", "lsp.gotoDefinition", Some("editorTextFocus")),
+        ("F12", "lsp.gotoDefinition", Some("editorTextFocus")),
         ("Alt+F7", "lsp.findReferences", Some("editorTextFocus")),
         ("Ctrl+Alt+B", "lsp.gotoImplementation", Some("editorTextFocus")),
         ("Ctrl+Space", "lsp.triggerCompletion", Some("editorTextFocus")),
