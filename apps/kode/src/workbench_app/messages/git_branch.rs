@@ -7,39 +7,64 @@ use kode_core::i18n::ArgValue;
 
 use super::{WorkbenchState, lookup_interned};
 use crate::workbench_app::i18n::{tr, tr_args};
-use crate::workbench_app::messages::reduce;
+use crate::workbench_app::messages::{feedback, reduce};
+use crate::workbench_app::services::notifications::ToastSeverity;
+
+/// Publishes a localized branch operation toast and marks it bridged to avoid duplicates.
+fn push_branch_toast(state: &mut WorkbenchState, severity: ToastSeverity, body: &str) {
+    state.shell.notifications.push_bridged_notice(
+        severity,
+        body,
+        "git-branches",
+        feedback::current_epoch_ms(),
+    );
+}
 
 /// Executes a preflight-validated branch merge into `HEAD`.
 pub(super) fn reduce_branch_merge(state: &mut WorkbenchState, ref_id: u64) -> Result<(), String> {
     let Some(full_ref) = lookup_interned(state, ref_id) else {
         return Ok(());
     };
-    let outcome = reduce::controller_mut(state)?.merge_branch_checked(&full_ref)?;
-    let notice = match outcome {
+    let outcome_res = reduce::controller_mut(state)?.merge_branch_checked(&full_ref);
+    let outcome = match outcome_res {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            push_branch_toast(state, ToastSeverity::Error, &err);
+            return Err(err);
+        }
+    };
+    let (severity, notice) = match outcome {
         crate::workbench_app::controller::git_commit::branch_ops::MergeOutcome::AlreadyUpToDate => {
-            tr("git-merge-up-to-date")
+            (ToastSeverity::Info, tr("git-merge-up-to-date"))
         }
         crate::workbench_app::controller::git_commit::branch_ops::MergeOutcome::Merged {
             summary,
         } => {
-            if summary.is_empty() {
+            let text = if summary.is_empty() {
                 tr("git-merge-done")
             } else {
                 tr_args("git-merge-done-detail", &[("detail", ArgValue::Str(&summary))])
-            }
+            };
+            (ToastSeverity::Success, text)
         }
         crate::workbench_app::controller::git_commit::branch_ops::MergeOutcome::Conflict {
             paths,
-        } => tr_args(
-            "git-merge-conflicts",
-            &[("count", ArgValue::Int(paths.len() as i64))],
+        } => (
+            ToastSeverity::Warning,
+            tr_args(
+                "git-merge-conflicts",
+                &[("count", ArgValue::Int(paths.len() as i64))],
+            ),
         ),
     };
     let _ = reduce::with_controller(state, |c| {
+        c.request_git_async_refresh();
         c.git_log_mut().spawn_log_reload_async();
+        let _ = c.reload_open_buffers_after_checkout();
         Ok(())
     });
     state.shell.w6.branch_menu_ref = None;
+    push_branch_toast(state, severity, &notice);
     state.shell.notice = Some(notice);
     Ok(())
 }
@@ -55,9 +80,11 @@ pub(super) fn reduce_branch_delete(
     };
     let preflight = reduce::controller_mut(state)?.preflight_delete_branch(&full_ref);
     if !preflight.allowed {
-        return Err(preflight
+        let reason = preflight
             .reject_reason
-            .unwrap_or_else(|| tr("git-branch-delete-rejected")));
+            .unwrap_or_else(|| tr("git-branch-delete-rejected"));
+        push_branch_toast(state, ToastSeverity::Error, &reason);
+        return Err(reason);
     }
     if !preflight.is_merged && !force {
         let warning = preflight.warning.unwrap_or_else(|| {
@@ -66,20 +93,31 @@ pub(super) fn reduce_branch_delete(
                 &[("branch", ArgValue::Str(&preflight.branch))],
             )
         });
+        push_branch_toast(state, ToastSeverity::Warning, &warning);
         state.shell.notice = Some(warning);
         return Ok(());
     }
-    let name = reduce::controller_mut(state)?.delete_branch_checked(&full_ref, force)?;
+    let delete_res = reduce::controller_mut(state)?.delete_branch_checked(&full_ref, force);
+    let name = match delete_res {
+        Ok(name) => name,
+        Err(err) => {
+            push_branch_toast(state, ToastSeverity::Error, &err);
+            return Err(err);
+        }
+    };
     let _ = reduce::with_controller(state, |c| {
+        c.request_git_async_refresh();
         c.git_log_mut().spawn_log_reload_async();
         Ok(())
     });
     state.shell.w6.branch_menu_ref = None;
-    state.shell.notice = Some(if force {
+    let notice = if force {
         tr_args("git-branch-deleted-force", &[("name", ArgValue::Str(&name))])
     } else {
         tr_args("git-branch-deleted", &[("name", ArgValue::Str(&name))])
-    });
+    };
+    push_branch_toast(state, ToastSeverity::Success, &notice);
+    state.shell.notice = Some(notice);
     Ok(())
 }
 

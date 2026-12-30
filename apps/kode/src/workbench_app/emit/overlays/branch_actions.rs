@@ -214,7 +214,19 @@ fn push_branch_tail_items(
 ) {
     let body = context.styles.text.body;
     if !branch.is_current() {
-        let merge_lbl = tr_args("git-branch-merge-a11y", &[("branch", ArgValue::Str(branch.name()))]);
+        let merge_lbl = match context.view.branches.current_branch() {
+            Some(current) if !current.is_empty() => tr_args(
+                "git-branch-merge-into",
+                &[
+                    ("branch", ArgValue::Str(branch.name())),
+                    ("current", ArgValue::Str(current)),
+                ],
+            ),
+            _ => tr_args(
+                "git-branch-merge-a11y",
+                &[("branch", ArgValue::Str(branch.name()))],
+            ),
+        };
         items.push((KodeIcon::MergeConflict, merge_lbl, body, context.routes.extra_w9.branch_merge.bind(ref_id)));
         items.push((
             KodeIcon::GitBranch,

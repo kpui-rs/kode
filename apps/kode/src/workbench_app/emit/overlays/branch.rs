@@ -86,6 +86,87 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: N
     list_view::emit_branch_list(writer, context, menu.child(40));
 }
 
+/// Computes a fast `REGION_OVERLAY` invalidation hash covering all visible Branch popup state.
+///
+/// Returns `0` when the Branch popup is closed so unrelated frames pay zero hashing cost.
+pub(crate) fn branch_popup_impact_hash(
+    state: &crate::workbench_app::messages::WorkbenchState,
+) -> u64 {
+    let s = &state.shell;
+    if s.open_popup != Some(crate::workbench_app::shell_state::PopupKind::Branch) {
+        return 0;
+    }
+    let mix = |mut h: u64, bytes: &[u8]| {
+        for &b in bytes {
+            h = h.rotate_left(5) ^ u64::from(b);
+        }
+        h
+    };
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    h = mix(h, s.branch_filter.as_bytes());
+    h = mix(h, s.new_branch_name.as_bytes());
+    if let Some(err) = s.new_branch_error.as_deref() {
+        h = mix(h.rotate_left(3), err.as_bytes());
+    }
+    if let Some(menu_ref) = s.w6.branch_menu_ref.as_deref() {
+        h = mix(h.rotate_left(7), menu_ref.as_bytes());
+    }
+    h = h.rotate_left(5) ^ u64::from(s.new_branch_checkout);
+    h = h.rotate_left(5) ^ u64::from(s.w6.branch_remote_collapsed);
+    h = h.rotate_left(5) ^ u64::from(s.w6.branch_alt_held);
+    h = h.rotate_left(5) ^ u64::from(s.branch_flow.prompt.is_some());
+    h = h.rotate_left(5) ^ u64::from(s.branch_flow.error.is_some());
+    h = h.rotate_left(5) ^ u64::from(s.branch_flow.is_busy());
+    h = h.rotate_left(5) ^ (s.w6.branch_popup_scroll as u64);
+    h = h.rotate_left(5) ^ (s.w6.branch_scroll_offset as u64);
+    h = h.rotate_left(5) ^ (s.w6.branch_prefs.favorites.len() as u64);
+    h = h.rotate_left(5) ^ s.branch_flow.selected_row.map_or(0, |idx| 1 + idx as u64);
+    if let Some(form) = s.branch_flow.inline_form.as_ref() {
+        use crate::workbench_app::controller::git_commit::branch_ops::ui::BranchInlineForm;
+        match form {
+            BranchInlineForm::CheckoutTag { input, error } => {
+                h = mix(h ^ 1, input.as_bytes());
+                if let Some(e) = error.as_deref() {
+                    h = mix(h, e.as_bytes());
+                }
+            }
+            BranchInlineForm::NewWorktree {
+                branch,
+                path,
+                focus_path,
+                create_branch,
+                error,
+                ..
+            } => {
+                h = mix(h ^ 2, branch.as_bytes());
+                h = mix(h, path.as_bytes());
+                h ^= (u64::from(*focus_path) << 8) | (u64::from(*create_branch) << 9);
+                if let Some(e) = error.as_deref() {
+                    h = mix(h, e.as_bytes());
+                }
+            }
+            BranchInlineForm::RenameBranch {
+                old_name,
+                new_name,
+                error,
+                ..
+            } => {
+                h = mix(h ^ 3, old_name.as_bytes());
+                h = mix(h, new_name.as_bytes());
+                if let Some(e) = error.as_deref() {
+                    h = mix(h, e.as_bytes());
+                }
+            }
+        }
+    }
+    if let Ok(c) = state.controller.try_borrow() {
+        h = mix(h.rotate_left(3), c.active_branch_label().as_bytes());
+        let list = c.branch_inventory();
+        h = h.rotate_left(5) ^ ((list.local().len() as u64) << 16) ^ (list.remote().len() as u64);
+    }
+    h
+}
+
 #[cfg(test)]
 #[path = "branch/flow_tests.rs"]
 mod flow_tests;
@@ -95,6 +176,9 @@ mod popup_tests;
 #[cfg(test)]
 #[path = "branch/w22_tests.rs"]
 mod w22_tests;
+#[cfg(test)]
+#[path = "branch/w39_tests.rs"]
+mod w39_tests;
 #[cfg(test)]
 #[path = "branch_tests.rs"]
 mod tests;

@@ -439,6 +439,14 @@ fn emit_branch_row(
         apply_fixed_size(writer, 14.0, 14.0);
     }
     writer.text_styled(row.child(2), name_style, &display_name);
+    if branch.is_current() {
+        writer.icon_source(
+            row.child(7),
+            KodeIcon::Check.source(),
+            context.styles.text.warn,
+        );
+        apply_fixed_size(writer, 12.0, 12.0);
+    }
     spacer(writer, context, row.child(3));
     if let Some(upstream) = branch.upstream() {
         writer.text_styled(row.child(4), context.styles.text.dim, upstream);
