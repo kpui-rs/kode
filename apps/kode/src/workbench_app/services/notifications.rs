@@ -48,6 +48,17 @@ impl ToastSeverity {
             Self::Error => "ERR",
         }
     }
+
+    /// Returns the localized Toast header key corresponding to this severity.
+    #[must_use]
+    pub(crate) const fn title_key(self) -> &'static str {
+        match self {
+            Self::Info => "common-notice-title",
+            Self::Success => "common-toast-title-success",
+            Self::Warning => "common-toast-title-warning",
+            Self::Error => "common-toast-title-error",
+        }
+    }
 }
 
 /// Optional primary or secondary button embedded inside a Toast card.
@@ -190,11 +201,12 @@ impl NotificationStore {
         }
         self.last_bridged_notice = Some(text.to_owned());
         let body = elide_notice_body(text, 96);
+        let severity = classify_legacy_notice(text);
         let _ = self.push(
             NotificationRequest {
                 progress_key: None,
-                severity: classify_legacy_notice(text),
-                title: crate::workbench_app::i18n::tr("common-notice-title"),
+                severity,
+                title: crate::workbench_app::i18n::tr(severity.title_key()),
                 body,
                 progress: None,
                 actions: Vec::new(),
@@ -221,7 +233,7 @@ impl NotificationStore {
             NotificationRequest {
                 progress_key: None,
                 severity,
-                title: crate::workbench_app::i18n::tr("common-notice-title"),
+                title: crate::workbench_app::i18n::tr(severity.title_key()),
                 body,
                 progress: None,
                 actions: Vec::new(),

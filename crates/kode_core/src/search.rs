@@ -28,6 +28,7 @@ pub use replace::{
 };
 pub use session::SearchSessionState;
 pub use sha256::content_digest_256;
+pub(crate) use walk::configured_worker_threads;
 pub use snippet::{
     BROWSE_DELAY_MS, CasFileSnapshot, GlobalReplacePlanner, MAX_GLOBAL_SEARCH_DISPLAY_HITS,
     MAX_GLOBAL_SEARCH_FILE_BYTES, MAX_SNIPPET_CHARS, ReplacePlanDecision, ReplaceReloadAction,

@@ -373,35 +373,30 @@ fn keyboard_navigation_wraps_tracks_scroll_window_accepts_and_cancels() {
 fn stale_workspace_gen_is_discarded_and_scanner_respects_gitignore() {
     let mut coord = FileIndexCoordinator::new();
     let root = temp_test_dir("gen_fence");
-    let _ = fs::create_dir_all(root.join("src"));
-    let _ = fs::create_dir_all(root.join("target/debug"));
-    let _ = fs::create_dir_all(root.join("node_modules/pkg"));
-    let _ = fs::create_dir_all(root.join(".git/objects"));
+    for rel in ["src", "target/debug", "node_modules/pkg", "dist", "build", ".wt-temp", ".git/objects", "ignored_dir"] {
+        let _ = fs::create_dir_all(root.join(rel));
+    }
     let _ = fs::write(root.join(".gitignore"), "*.log\nignored_dir/\n");
-    let _ = fs::create_dir_all(root.join("ignored_dir"));
-    let _ = fs::write(root.join("src/main.rs"), "fn main() {}");
-    let _ = fs::write(root.join("debug.log"), "noise");
-    let _ = fs::write(root.join("ignored_dir/skip.rs"), "skip");
-    let _ = fs::write(root.join("target/debug/out.bin"), "bin");
-    let _ = fs::write(root.join("node_modules/pkg/index.js"), "js");
-    let _ = fs::write(root.join(".git/objects/ab"), "git");
+    for (rel, body) in [
+        ("src/main.rs", "fn main() {}"), ("debug.log", "noise"), ("ignored_dir/skip.rs", "skip"),
+        ("target/debug/out.bin", "bin"), ("node_modules/pkg/index.js", "js"),
+        ("dist/bundle.js", "dist"), ("build/out.js", "build"),
+        (".wt-temp/dup.rs", "wt"), (".git/objects/ab", "git"),
+    ] {
+        let _ = fs::write(root.join(rel), body);
+    }
 
     let cancel = AtomicBool::new(false);
     let active_gen = AtomicU64::new(3);
-    let scanned = scan_workspace_index(&root, 3, &cancel, &active_gen).ok();
-    assert!(scanned.is_some());
-    if let Some(idx) = scanned {
-        let paths: Vec<String> = idx
-            .search_fuzzy("", 20)
-            .into_iter()
-            .map(|m| m.path)
-            .collect();
+    if let Ok(idx) = scan_workspace_index(&root, 3, &cancel, &active_gen) {
+        let paths: Vec<String> = idx.search_fuzzy("", 20).into_iter().map(|m| m.path).collect();
         assert!(paths.contains(&"src/main.rs".to_owned()));
+        for bad in ["ignored_dir/", "target/", "node_modules/", "dist/", "build/", ".wt-temp/", ".git/"] {
+            assert!(!paths.iter().any(|p| p.starts_with(bad)), "unexpected {bad} in {paths:?}");
+        }
         assert!(!paths.iter().any(|p| p.ends_with(".log")));
-        assert!(!paths.iter().any(|p| p.starts_with("ignored_dir/")));
-        assert!(!paths.iter().any(|p| p.starts_with("target/")));
-        assert!(!paths.iter().any(|p| p.starts_with("node_modules/")));
-        assert!(!paths.iter().any(|p| p.starts_with(".git/")));
+    } else {
+        panic!("expected scanned index");
     }
 
     // Cancelled scan exits early with empty index.

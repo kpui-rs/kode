@@ -298,7 +298,7 @@ fn collect_dir_entries(
         let name = entry.file_name().to_string_lossy().into_owned();
         let rel = if dir_rel.is_empty() { name.clone() } else { format!("{dir_rel}/{name}") };
         if ft.is_dir() {
-            if name != ".git" && !matcher.is_ignored(&rel, true) {
+            if !kode_core::file_index::is_pruned_walk_dir(&name) && !matcher.is_ignored(&rel, true) {
                 subdirs.push(rel);
             }
         } else if ft.is_file() && !matcher.is_ignored(&rel, false) {

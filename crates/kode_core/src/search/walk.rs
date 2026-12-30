@@ -85,7 +85,9 @@ fn walk_disk(
             if name == ".git" {
                 return false;
             }
-            !(respect_gitignore && default_ignored_dirs.iter().any(|dir| dir == name))
+            !(respect_gitignore
+                && (crate::file_index::is_pruned_walk_dir(name)
+                    || default_ignored_dirs.iter().any(|dir| dir == name)))
         });
     let filter = GlobFilter::new(&query.include_globs, &query.exclude_globs);
     let mut stats = WalkStats::default();

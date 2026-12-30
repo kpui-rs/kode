@@ -442,3 +442,35 @@ fn replace_summary_pluralizes_files_and_matches_in_english() {
     assert!(dialog_1_2.starts_with("Replaced 1 file / 2 matches "), "{dialog_1_2}");
     assert!(dialog_2_5.starts_with("Replaced 2 files / 5 matches "), "{dialog_2_5}");
 }
+
+#[test]
+fn toast_severity_titles_are_distinct_and_localized_in_en_and_zh() {
+    use crate::workbench_app::i18n::tr_in;
+    use kode_core::i18n::LocaleId;
+
+    for (severity, expected_en, expected_zh) in [
+        (ToastSeverity::Info, "Notice", "提示"),
+        (ToastSeverity::Success, "Success", "成功"),
+        (ToastSeverity::Warning, "Warning", "警告"),
+        (ToastSeverity::Error, "Error", "错误"),
+    ] {
+        assert_eq!(tr_in(LocaleId::EnUs, severity.title_key()), expected_en);
+        assert_eq!(tr_in(LocaleId::ZhCn, severity.title_key()), expected_zh);
+    }
+
+    let mut store = NotificationStore::new();
+    store.push_bridged_notice(ToastSeverity::Success, "Saved changes", "Editor", 100);
+    store.bridge_legacy_notice(Some("Replace failed: permission denied"), 120);
+    let (visible, _) = store.visible_toasts();
+    let success = visible
+        .iter()
+        .find(|item| item.severity == ToastSeverity::Success)
+        .unwrap_or_else(|| panic!("expected success toast"));
+    let error = visible
+        .iter()
+        .find(|item| item.severity == ToastSeverity::Error)
+        .unwrap_or_else(|| panic!("expected error toast"));
+    assert_eq!(success.title, crate::workbench_app::i18n::tr(ToastSeverity::Success.title_key()));
+    assert_eq!(error.title, crate::workbench_app::i18n::tr(ToastSeverity::Error.title_key()));
+    assert_ne!(success.title, crate::workbench_app::i18n::tr(ToastSeverity::Info.title_key()));
+}

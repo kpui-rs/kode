@@ -182,7 +182,6 @@ impl KodeWorkbench {
     /// Invalidates the background file index after filesystem mutations and restarts scanning.
     #[allow(dead_code, reason = "Called by Explorer mutations and watcher hooks")]
     pub(crate) fn invalidate_quick_open_index(&mut self) {
-        self.w8.quick_open_index.invalidate();
         self.w8
             .quick_open_index
             .start_scan(self.root.clone(), self.w8.workspace_gen);
