@@ -269,6 +269,50 @@ fn inline_filter_bar_shows_clear_and_match_badge_only_when_query_is_non_empty() 
 }
 
 #[test]
+fn filter_match_count_excludes_kept_ancestor_directories() {
+    use kode_core::workspace::GitFileStatus;
+    use kpui::types::RowKey;
+
+    let make_row = |id: u64, path: &str, label: &str, depth: u16, is_dir: bool| {
+        crate::explorer::ExplorerRow {
+            key: RowKey::new(id).unwrap_or_else(|| panic!("nonzero row key")),
+            path: path.to_owned(),
+            label: label.to_owned(),
+            depth,
+            expanded: is_dir,
+            has_children: is_dir,
+            status: GitFileStatus::Clean,
+            badge: None,
+            selected: false,
+            dirty_descendant: false,
+        }
+    };
+    let rows = vec![
+        make_row(1, "", "ws_explorer", 0, true),
+        make_row(2, "zeta_dir", "zeta_dir", 1, true),
+        make_row(3, "zeta_dir/beta.rs", "beta.rs", 2, false),
+    ];
+    assert_eq!(count_filter_matches(&rows, "beta"), 1);
+    assert_eq!(count_filter_matches(&rows, "BETA"), 1);
+    assert_eq!(count_filter_matches(&rows, "zeta_dir/beta"), 1);
+    assert_eq!(count_filter_matches(&rows, "zeta beta"), 1);
+    assert_eq!(count_filter_matches(&rows, "zeta_dir"), 1);
+    assert_eq!(count_filter_matches(&rows, "missing"), 0);
+
+    // Also verify the live rendered badge inside the Explorer filter bar reports "1" (not "3").
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!("ws_explorer-w53-{}-{nonce}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(dir.join("zeta_dir"));
+    let _ = std::fs::write(dir.join("zeta_dir").join("beta.rs"), "fn b() {}\n");
+    let (_, badge_text, _, _, _) = run_filter_case(&dir, "beta");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(badge_text.as_deref(), Some("1"));
+}
+
+#[test]
 fn inline_filter_bar_clears_wcag_aa_contrast_in_dark_and_light() {
     use crate::workbench_app::theme::UiTheme;
     for theme in [UiTheme::Dark, UiTheme::Light] {
