@@ -9,19 +9,19 @@ use super::types::{BranchOpRequest, BranchRetry, PushConfirmRequest};
 use crate::workbench_app::i18n::tr;
 
 impl KodeWorkbench {
-    /// Returns the active sub-repository worktree root, falling back to the workspace root.
+    /// Returns the active sub-repository worktree root, falling back to `git.repo()` or workspace root.
     ///
-    /// Multi-repo switches update `git_multi.active_index` before the background
-    /// `GitCliRepo::open` finishes, so checking `git.repo()` then `git_multi` ensures every
-    /// branch popup operation targets the selected sub-repository.
+    /// Preferring `git_multi.active_index` guarantees every branch popup operation targets the
+    /// currently selected sub-repository even if a prior `GitCliRepo` handle is still switching out
+    /// asynchronously.
     pub(crate) fn active_branch_repo_root(&self) -> std::path::PathBuf {
-        if let Some(repo) = self.git.repo() {
-            return repo.worktree_dir().to_path_buf();
-        }
         if let Some(idx) = self.git_multi.active_index
             && let Some(entry) = self.git_multi.repos.get(idx)
         {
             return entry.dirs.worktree_root.clone();
+        }
+        if let Some(repo) = self.git.repo() {
+            return repo.worktree_dir().to_path_buf();
         }
         std::path::PathBuf::from(self.workspace_root_str())
     }
@@ -47,15 +47,25 @@ impl KodeWorkbench {
         self.git.set_repo_and_service(None, None);
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_multi_repo_active_keeping_stale_repo_for_test(
+        &mut self,
+        repos: Vec<kode_git::DiscoveredRepo>,
+        active_index: Option<usize>,
+    ) {
+        self.git_multi.repos = repos;
+        self.git_multi.active_index = active_index;
+    }
+
     /// Returns the active repository worktree root for branch operations.
     fn branch_repo_root(&self) -> Result<std::path::PathBuf, String> {
-        if let Some(repo) = self.git.repo() {
-            return Ok(repo.worktree_dir().to_path_buf());
-        }
         if let Some(idx) = self.git_multi.active_index
             && let Some(entry) = self.git_multi.repos.get(idx)
         {
             return Ok(entry.dirs.worktree_root.clone());
+        }
+        if let Some(repo) = self.git.repo() {
+            return Ok(repo.worktree_dir().to_path_buf());
         }
         Err(tr("git-repo-unavailable"))
     }
@@ -148,6 +158,17 @@ impl KodeWorkbench {
         let root = self.branch_repo_root()?;
         self.git_log
             .start_branch_request(root, BranchOpRequest::Update)
+            .map(|_| ())
+    }
+
+    /// Starts a tracked `git fetch --prune` operation against the active sub-repository.
+    pub(crate) fn begin_fetch_flow(&mut self) -> Result<(), String> {
+        if self.git_log.active_branch_op_snapshot().is_some() {
+            return Err(tr("git-op-running-bg"));
+        }
+        let root = self.branch_repo_root()?;
+        self.git_log
+            .start_branch_request(root, BranchOpRequest::Fetch)
             .map(|_| ())
     }
 

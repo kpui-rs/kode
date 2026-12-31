@@ -72,8 +72,14 @@ fn busy_notice(state: &mut WorkbenchState) {
     ));
 }
 
-/// Sets both the global notice and the popup error block for a failed start.
+/// Sets both the global notice, popup error block, and toast for a failed branch operation start.
 fn record_start_failure(state: &mut WorkbenchState, message: String, retry: Option<BranchRetry>) {
+    state.shell.notifications.push_bridged_notice(
+        crate::workbench_app::services::notifications::ToastSeverity::Error,
+        &message,
+        "git-branches",
+        crate::workbench_app::messages::feedback::current_epoch_ms(),
+    );
     state.shell.notice = Some(message.clone());
     state.shell.branch_flow.error = Some(BranchFlowErrorUi { message, retry });
 }
@@ -125,6 +131,27 @@ pub(crate) fn reduce_update_project(state: &mut WorkbenchState) -> Result<(), St
             ));
         }
         Err(error) => record_start_failure(state, error, Some(BranchRetry::Update)),
+    }
+    Ok(())
+}
+
+/// Starts a tracked `git fetch --prune` flow targeting the currently active repository.
+pub(crate) fn reduce_fetch_active_repo(state: &mut WorkbenchState) -> Result<(), String> {
+    if branch_busy(state) {
+        busy_notice(state);
+        return Ok(());
+    }
+    state.shell.branch_flow.clear_prompt_and_error();
+    let label = BranchOpKind::Fetch.label();
+    match with_controller(state, |controller| controller.begin_fetch_flow())? {
+        Ok(()) => {
+            mirror_active(state);
+            state.shell.notice = Some(tr_args(
+                "git-op-running-bg",
+                &[("op", ArgValue::Str(&label))],
+            ));
+        }
+        Err(error) => record_start_failure(state, error, Some(BranchRetry::Fetch)),
     }
     Ok(())
 }
