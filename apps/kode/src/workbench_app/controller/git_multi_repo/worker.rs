@@ -405,6 +405,32 @@ impl KodeWorkbench {
         }
     }
 
+    /// Returns discovered workspace repositories in stable order.
+    #[must_use]
+    pub(crate) fn discovered_repos(&self) -> &[DiscoveredRepo] {
+        &self.git_multi.repos
+    }
+
+    /// Pre-populates discovered workspace repositories inside multi-repo unit tests.
+    #[cfg(test)]
+    pub(crate) fn set_discovered_repos_for_test(
+        &mut self,
+        repos: Vec<DiscoveredRepo>,
+        active_index: Option<usize>,
+    ) {
+        self.git_multi.repos = repos;
+        self.git_multi.active_index = active_index;
+    }
+
+    /// Projects the current multi-repo UI snapshot preserving expand/collapse flags.
+    #[cfg(test)]
+    pub(crate) fn git_multi_ui_snapshot(
+        &self,
+        previous: &super::GitMultiRepoUi,
+    ) -> super::GitMultiRepoUi {
+        self.git_multi.to_ui_preserving(previous)
+    }
+
     /// Returns the number of discovered repositories in the current workspace.
     #[cfg(test)]
     pub(crate) fn discovered_repo_count(&self) -> usize {

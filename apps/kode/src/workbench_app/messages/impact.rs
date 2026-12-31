@@ -493,5 +493,5 @@ fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
     h = h.rotate_left(3) ^ s.w6.recent_files.impact_hash() ^ s.w6.file_structure.impact_hash().rotate_left(11) ^ s.w6.compare_branch.impact_hash().rotate_left(23);
     h = h.rotate_left(3) ^ (s.tab_overflow_page as u64) ^ (s.w6.settings_body_scroll as u64).rotate_left(17) ^ (s.w6.settings_tree_scroll as u64).rotate_left(31);
     h = h.rotate_left(3) ^ state.lsp_bridge.overlay_impact_hash();
-    h ^ crate::workbench_app::emit::project::explorer::new_popup::new_popup_impact_hash() ^ crate::workbench_app::emit::overlays::gutter_menu::gutter_menu_impact_hash(s).rotate_left(13) ^ crate::workbench_app::emit::overlays::branch::branch_popup_impact_hash(state).rotate_left(17) ^ s.settings.search_impact_hash().rotate_left(23)
+    h ^ crate::workbench_app::emit::project::explorer::new_popup::new_popup_impact_hash() ^ crate::workbench_app::emit::overlays::gutter_menu::gutter_menu_impact_hash(s).rotate_left(13) ^ crate::workbench_app::emit::overlays::blame_popover::blame_popover_impact_hash(s).rotate_left(29) ^ crate::workbench_app::emit::overlays::branch::branch_popup_impact_hash(state).rotate_left(17) ^ s.settings.search_impact_hash().rotate_left(23)
 }

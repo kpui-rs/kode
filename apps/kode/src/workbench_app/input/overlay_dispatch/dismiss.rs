@@ -269,6 +269,9 @@ fn dismiss_context_menu(state: &mut WorkbenchState) -> bool {
     if crate::workbench_app::emit::overlays::gutter_menu::close_gutter_menu(state) {
         return true;
     }
+    if crate::workbench_app::emit::overlays::blame_popover::close_blame_popover(state) {
+        return true;
+    }
     if state.shell.w6.tabs_ui.mru_overlay_open {
         state.shell.w6.tabs_ui.cancel_mru_overlay();
         return true;

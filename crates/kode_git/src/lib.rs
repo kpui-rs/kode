@@ -55,7 +55,8 @@ mod wp_e3_tests;
 
 pub use blame::{
     BLAME_IDLE_REFRESH_MS, BlameLineInfo, LiveBlameCache, MAX_BLAME_FILE_BYTES, MAX_BLAME_LINES,
-    compute_blame_with_contents, parse_blame_porcelain, within_auto_blame_limits,
+    compute_blame_with_contents, parse_blame_porcelain, parse_commit_oid,
+    resolve_commit_first_parent, within_auto_blame_limits,
 };
 pub use branch_prefs::{
     BRANCH_PREFS_FILENAME, BranchGroup, BranchPrefs, RECENT_BRANCH_CAP, SmartCheckoutPlan,

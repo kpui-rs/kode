@@ -244,6 +244,11 @@ pub fn parse_blame_porcelain(raw: &str) -> Vec<BlameLineInfo> {
     out
 }
 
+/// Parses a 40-char SHA-1 or 64-char SHA-256 hex string into a validated [`GitObjectId`].
+pub fn parse_commit_oid(hex: &str) -> Result<GitObjectId, GitError> {
+    parse_blame_oid(hex)
+}
+
 fn parse_blame_oid(hex: &str) -> Result<GitObjectId, GitError> {
     let format = if hex.len() == 64 {
         ObjectFormat::Sha256
@@ -251,4 +256,102 @@ fn parse_blame_oid(hex: &str) -> Result<GitObjectId, GitError> {
         ObjectFormat::Sha1
     };
     GitObjectId::parse(hex.to_owned(), format)
+}
+
+/// Resolves the first parent OID of `oid` (`None` for root commits with no parents).
+///
+/// Uses `git rev-list --parents -n 1` so root, standard, and merge commits resolve uniformly
+/// without invoking `<oid>^`, which errors on initial commits.
+pub fn resolve_commit_first_parent(
+    repo: &GitCliRepo,
+    oid: &str,
+) -> Result<Option<GitObjectId>, GitError> {
+    let trimmed = oid.trim().to_ascii_lowercase();
+    let parsed = parse_blame_oid(&trimmed)?;
+    if parsed.as_str().bytes().all(|b| b == b'0') {
+        return Err(GitError::CommandFailed {
+            command: "rev-list",
+            status: None,
+            stderr: format!("invalid or zero commit OID: {trimmed}"),
+        });
+    }
+    let mut cmd = crate::git::isolation::GitCommandIsolation::build_command(
+        crate::git::isolation::GitOpKind::ReadOnly,
+        repo,
+        false,
+        ["rev-list", "--parents", "-n", "1", parsed.as_str()],
+    )?;
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let output = cmd.output().map_err(|err| GitError::GitUnavailable {
+        message: err.to_string(),
+    })?;
+    if !output.status.success() {
+        return Err(GitError::CommandFailed {
+            command: "rev-list",
+            status: output.status.code(),
+            stderr: redact_sensitive_text(String::from_utf8_lossy(&output.stderr).trim()),
+        });
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut parts = stdout.split_whitespace();
+    let _commit = parts.next().ok_or_else(|| GitError::CommandFailed {
+        command: "rev-list",
+        status: output.status.code(),
+        stderr: format!("commit {trimmed} produced no rev-list output"),
+    })?;
+    match parts.next() {
+        Some(parent_hex) => parse_blame_oid(&parent_hex.to_ascii_lowercase()).map(Some),
+        None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+    #[test]
+    fn resolve_commit_first_parent_handles_root_child_and_invalid_oids() {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("kode-blame-parent-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let git = |args: &[&str]| -> String {
+            let out = std::process::Command::new("git")
+                .current_dir(&dir)
+                .args(args)
+                .output()
+                .unwrap_or_else(|e| panic!("git: {e}"));
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        };
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.email", "t@example.com"]);
+        git(&["config", "user.name", "Tester"]);
+        fs::write(dir.join("a.rs"), "fn a() {}\n").unwrap_or_else(|e| panic!("write1: {e}"));
+        git(&["add", "a.rs"]);
+        git(&["commit", "--quiet", "-m", "root"]);
+        let root_oid = git(&["rev-parse", "HEAD"]);
+        fs::write(dir.join("a.rs"), "fn a() { let _ = 1; }\n").unwrap_or_else(|e| panic!("write2: {e}"));
+        git(&["add", "a.rs"]);
+        git(&["commit", "--quiet", "-m", "child"]);
+        let child_oid = git(&["rev-parse", "HEAD"]);
+
+        let repo = GitCliRepo::open(&dir).unwrap_or_else(|e| panic!("open repo: {e}"));
+        assert_eq!(
+            resolve_commit_first_parent(&repo, &root_oid).unwrap_or_else(|e| panic!("root: {e}")),
+            None
+        );
+        let parent = resolve_commit_first_parent(&repo, &child_oid)
+            .unwrap_or_else(|e| panic!("child: {e}"))
+            .unwrap_or_else(|| panic!("expected parent"));
+        assert_eq!(parent.as_str(), root_oid);
+        assert!(resolve_commit_first_parent(&repo, ZERO_OID_HEX).is_err());
+        assert!(resolve_commit_first_parent(&repo, "not-an-oid").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

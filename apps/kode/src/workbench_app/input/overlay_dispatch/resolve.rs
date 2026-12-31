@@ -160,6 +160,7 @@ fn has_context_menu(state: &WorkbenchState) -> bool {
         || state.shell.w6.explorer_menu_target.is_some()
         || state.shell.w6.editor_context_menu.is_some()
         || crate::workbench_app::emit::overlays::gutter_menu::is_gutter_menu_open(state)
+        || crate::workbench_app::emit::overlays::blame_popover::is_blame_popover_open(state)
         || state.shell.w6.tabs_ui.mru_overlay_open
         || state.shell.statusbar_picker.open.is_some()
         || state.shell.breadcrumb_dropdown.open

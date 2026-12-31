@@ -169,6 +169,9 @@ pub(crate) fn gutter_menu_impact_hash(shell: &crate::workbench_app::shell_state:
 ///
 /// Returns `true` when `op` belonged to this module (`2000..=2006` or `>= BLAME_REVEAL_LINE_BASE`).
 pub(crate) fn try_reduce_gutter_menu_op(state: &mut WorkbenchState, op: u64) -> bool {
+    if super::blame_popover::try_reduce_blame_popover_op(state, op) {
+        return true;
+    }
     if op >= BLAME_REVEAL_LINE_BASE {
         let line_number = op - BLAME_REVEAL_LINE_BASE;
         if let Some(oid) = committed_oid_for_line(state, line_number) {
@@ -416,7 +419,7 @@ fn committed_oid_for_line(state: &WorkbenchState, line_number: u64) -> Option<St
     if !state.shell.w6.blame_visible {
         return None;
     }
-    let rel = active_repo_rel_path(state).map(|(_, p)| p)?;
+    let rel = crate::workbench_app::emit::editor::blame_ui::resolve_active_blame_target(state)?.display_path;
     if !state.shell.w6.git_gutter_sync.blame_matches_active(&rel) {
         return None;
     }

@@ -2,6 +2,7 @@
 
 //! Native overflow, Settings, and close-negotiation overlay composition.
 
+pub(crate) mod blame_popover;
 pub(crate) mod branch;
 pub(crate) mod branch_actions;
 pub(crate) mod breadcrumb_popup;
@@ -144,6 +145,7 @@ fn emit_shell_menus(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     explorer_menu::emit(writer, context);
     context_menu::emit_editor_menu(writer, context);
     gutter_menu::emit(writer, context);
+    blame_popover::emit(writer, context);
     compare_branch::emit(writer, context);
 }
 

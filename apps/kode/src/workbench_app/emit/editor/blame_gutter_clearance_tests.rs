@@ -72,11 +72,26 @@ fn five_step_age_shading_preserves_wcag_aa_in_dark_and_light_themes() {
             assert!(tint.alpha() <= prev_alpha, "shading alpha must decrease with age");
             prev_alpha = tint.alpha();
             let bg = alpha_blend(tint, colors.card);
-            let ratio = wcag_contrast_ratio(colors.text_body, bg);
+            let body_ratio = wcag_contrast_ratio(colors.text_body, bg);
+            let muted_ratio = wcag_contrast_ratio(colors.text_muted, bg);
             assert!(
-                ratio >= 4.5,
-                "{theme:?} bucket {bucket}: contrast {ratio:.2} < 4.5"
+                body_ratio >= 4.5 && muted_ratio >= 4.5,
+                "{theme:?} bucket {bucket}: body={body_ratio:.2} muted={muted_ratio:.2} < 4.5"
             );
+        }
+        let uncomm_bg = alpha_blend(uncommitted_tint_color(is_dark, colors), colors.card);
+        assert!(wcag_contrast_ratio(colors.text_body, uncomm_bg) >= 4.5, "{theme:?} uncommitted");
+        let hover_bg = blame_hover_color(colors);
+        assert!(wcag_contrast_ratio(colors.text_body, hover_bg) >= 4.5, "{theme:?} hover body");
+        assert!(wcag_contrast_ratio(colors.text_muted, hover_bg) >= 4.5, "{theme:?} hover muted");
+        for (name, fg) in [
+            ("body", colors.text_body),
+            ("muted", colors.text_muted),
+            ("dim", colors.text_dim),
+            ("accent", colors.accent),
+        ] {
+            let ratio = wcag_contrast_ratio(fg, colors.popup);
+            assert!(ratio >= 4.5, "{theme:?} popover {name}: {ratio:.2} < 4.5");
         }
     }
     assert_eq!(blame_gutter_cell_size().width.0, 176.0);

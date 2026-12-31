@@ -107,6 +107,13 @@ impl GutterAsyncState {
         if let Ok(mut guard) = self.gutter_menu.lock() { *guard = menu; }
     }
 
+    /// Returns the open anchored blame commit popover snapshot, if any.
+    #[must_use]
+    pub(crate) fn blame_popover(&self) -> Option<crate::workbench_app::emit::overlays::blame_popover::BlamePopoverState> { self.blame.popover() }
+
+    /// Stores or clears the open anchored blame commit popover snapshot.
+    pub(crate) fn set_blame_popover(&self, p: Option<crate::workbench_app::emit::overlays::blame_popover::BlamePopoverState>) { self.blame.set_popover(p); }
+
     /// Pre-populates the blame cache inside unit and integration tests.
     #[cfg(test)]
     pub(crate) fn blame_store_for_test(&self, rel_path: &str, doc_rev: u64, lines: Vec<(u64, BlameLineInfo, i64)>) {
@@ -154,8 +161,9 @@ pub(crate) fn ensure_head_blob_requested(state: &mut WorkbenchState, wake: Optio
 /// Computes an `O(1)` editor-region signature for visible Git Blame annotations.
 #[must_use]
 pub(crate) fn blame_gutter_impact_hash(shell: &crate::workbench_app::shell_state::ShellState) -> u64 {
-    if !shell.w6.blame_visible && shell.w6.blame_lines.is_empty() { return 0; }
-    let mut h = 0xcbf2_9ce4_8422_2325_u64 ^ u64::from(shell.w6.blame_visible);
+    let pop_h = crate::workbench_app::emit::overlays::blame_popover::blame_popover_impact_hash(shell);
+    if !shell.w6.blame_visible && shell.w6.blame_lines.is_empty() && pop_h == 0 { return 0; }
+    let mut h = 0xcbf2_9ce4_8422_2325_u64 ^ u64::from(shell.w6.blame_visible) ^ pop_h.rotate_left(29);
     h = h.rotate_left(7) ^ shell.w6.git_gutter_sync.blame_rev();
     h = h.rotate_left(11) ^ (shell.w6.blame_lines.len() as u64);
     for entry in [shell.w6.blame_lines.first(), shell.w6.blame_lines.last()].into_iter().flatten() {
@@ -172,29 +180,30 @@ pub(crate) fn set_blame_visible(state: &mut WorkbenchState, visible: bool) {
     if !visible {
         state.shell.w6.blame_lines.clear();
         state.shell.w6.git_gutter_sync.blame.clear_active();
+        state.shell.w6.git_gutter_sync.set_blame_popover(None);
         return;
     }
     let wake = state.controller.try_borrow().ok().and_then(|c| c.wake_handle());
     request_blame_async(state, wake);
 }
 
-/// Schedules a non-blocking `git blame --line-porcelain <rel_path>` fetch cached per `(path, doc_rev)`.
+/// Schedules a non-blocking `git blame --line-porcelain <repo_rel_path>` fetch cached per `(display_path, doc_rev)`.
 pub(crate) fn request_blame_async(state: &mut WorkbenchState, wake: Option<AsyncWakeHandle>) {
-    let Some((root, rel_path, doc_rev)) = active_repo_rel_path_and_rev(state) else { return; };
+    let Some(target) = super::blame_ui::resolve_active_blame_target(state) else { return; };
     let blame_cache = state.shell.w6.git_gutter_sync.blame.clone();
-    if let Some(lines) = blame_cache.lookup_cached(&rel_path, doc_rev) {
+    if let Some(lines) = blame_cache.lookup_cached(&target.display_path, target.doc_rev) {
         if state.shell.w6.blame_lines != lines { state.shell.w6.blame_lines = lines; state.shell.w6.git_gutter_sync.bump_blame_rev(); }
         return;
     }
-    let Some(req_gen) = blame_cache.begin_in_flight(&rel_path, doc_rev) else { return; };
+    let Some(req_gen) = blame_cache.begin_in_flight(&target.display_path, target.doc_rev) else { return; };
     let Ok(tx) = state.shell.w6.git_gutter_sync.inner.lock().map(|g| g.tx.clone()) else { return; };
-    let path_for_worker = rel_path.clone();
-    let _ = spawn_git_async(root, vec!["blame".to_owned(), "--line-porcelain".to_owned(), "--".to_owned(), rel_path], true, move |res| {
+    let path_for_worker = target.display_path;
+    let _ = spawn_git_async(target.repo_root, vec!["blame".to_owned(), "--line-porcelain".to_owned(), "--".to_owned(), target.repo_rel_path], true, move |res| {
         let now_secs = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
         let parsed = res.ok().filter(|r| r.success).and_then(|r| String::from_utf8(r.stdout).ok())
             .map(|text| parse_blame_porcelain(&text)).unwrap_or_default();
         let lines = parsed.into_iter().enumerate().map(|(i, info)| ((i + 1) as u64, info, now_secs)).collect();
-        let _ = tx.send(GutterJobResult::Blame { rel_path: path_for_worker, doc_rev, req_gen, lines });
+        let _ = tx.send(GutterJobResult::Blame { rel_path: path_for_worker, doc_rev: target.doc_rev, req_gen, lines });
         if let Some(handle) = wake { handle.notify(); }
     });
 }
@@ -211,7 +220,7 @@ pub(crate) fn poll_gutter_async(state: &mut WorkbenchState) -> bool {
         }
         items
     };
-    let active_blame_key = active_repo_rel_path_and_rev(state).map(|(_, p, r)| (p, r));
+    let active_blame_key = super::blame_ui::resolve_active_blame_target(state).map(|t| (t.display_path, t.doc_rev));
     for item in drained {
         match item {
             GutterJobResult::HeadBlob { rel_path, text } => {

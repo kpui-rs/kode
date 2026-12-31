@@ -891,6 +891,13 @@ git-blame-copied-line-ref = Copied line reference: { $reference }
 git-blame-not-in-repo = File is not inside a Git repository
 git-blame-commit-unavailable = Selected line has no committed Git revision yet
 git-blame-hunk-a11y = Blame { $short } by { $author }: { $summary }
+git-blame-popover-a11y = Commit Blame Details
+git-blame-action-copy-revision = Copy Revision Number
+git-blame-action-show-diff = Show Diff
+git-blame-copied-revision = Copied revision { $short }
+git-blame-diff-unavailable = Diff is unavailable for this revision
+git-blame-popover-uncommitted-author = Working Tree
+git-blame-uncommitted-a11y = Blame uncommitted changes on line { $line }
 
 # Wave 40 Diff Hunks & Compare with Branch
 git-diff-unstage-hunk = Unstage Hunk

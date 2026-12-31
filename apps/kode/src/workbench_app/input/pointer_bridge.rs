@@ -47,6 +47,7 @@ fn keep_open_menu_card_on_primary_down(state: &WorkbenchState, ctx: &EventCtx<'_
         (state.shell.breadcrumb_dropdown.open, NodeKey::from_str("kode/overlay/breadcrumb_popup/card")), (new_popup::snapshot_new_popup().is_some(), NodeKey::from_str("kode/explorer_new/menu")), (state.lsp_bridge.intel().code_actions.open, NodeKey::from_str("kode/lsp/actions/card")), (state.shell.statusbar_picker.open.is_some(), NodeKey::from_str("kode/statusbar/picker")),
     ];
     gutter_menu::keep_open_on_primary_down(state, ctx, pos)
+        || crate::workbench_app::emit::overlays::blame_popover::keep_open_on_primary_down(state, ctx, pos)
         || crate::workbench_app::emit::editor::gutter_diff_popup::keep_open_on_primary_down(state, ctx, pos)
         || cards.iter().any(|&(open, key)| open && point_inside_card(ctx, pos, key))
 }
@@ -191,7 +192,8 @@ pub(crate) fn handle_event_with_ctx(
             if keep_open_menu_card_on_primary_down(state, ctx, *position) { return (false, CaptureRequest::Keep); }
             state.shell.w6.editor_context_menu = None;
             let _ = crate::workbench_app::emit::overlays::gutter_menu::close_gutter_menu(state);
-            handle_primary_down(state, bridge, ctx, now_ms, *position, &mut capture)
+            let closed_blame = crate::workbench_app::emit::overlays::blame_popover::handle_outside_primary_down(state, ctx, *position);
+            handle_primary_down(state, bridge, ctx, now_ms, *position, &mut capture) || closed_blame
         }
         PlatformEvent::PointerButton { button: PointerButton::Secondary, pressed: true, position, .. } if !super::has_blocking_overlay(state) && !super::notification_pointer::pointer_over_notification_overlay(ctx, *position) => {
             state.shell.w6.last_pointer_pos = Some(*position); super::pointer_terminal::record_terminal_secondary_anchor(state, ctx, *position);

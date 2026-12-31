@@ -10,16 +10,97 @@
 //! Frozen editor left-gutter slot order:
 //! `[Blame (176px, optional)] -> [Fold Chevron (14px)] -> [Diag Dot (8px)] -> [Line Number (auto)] -> [Git Gutter Bar (3px visual / 7px hit)]`.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use kode_git::{BLAME_IDLE_REFRESH_MS, BlameLineInfo};
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::emit::overlays::blame_popover::BlamePopoverState;
+use crate::workbench_app::messages::WorkbenchState;
 
 /// Timestamped per-line blame snapshot `(line_number_1based, info, fetched_epoch_secs)`.
 pub(crate) type BlameLines = Vec<(u64, BlameLineInfo, i64)>;
 type BlameCacheEntry = (String, u64, BlameLines);
+
+/// Multi-repo blame execution target `(repo_root, repo_rel_path, display_path, doc_rev)`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ActiveBlameTarget {
+    pub(crate) repo_root: PathBuf,
+    pub(crate) repo_rel_path: String,
+    pub(crate) display_path: String,
+    pub(crate) doc_rev: u64,
+}
+
+/// Resolves the active editor document's owning Git sub-repository and repo-relative path.
+///
+/// Prefers `git_multi.repos` via `repo_owning_path`, falling back to the primary repository
+/// when single-repo discovery has not populated `git_multi.repos` yet.
+#[must_use]
+pub(crate) fn resolve_active_blame_target(state: &WorkbenchState) -> Option<ActiveBlameTarget> {
+    let c = state.controller.try_borrow().ok()?;
+    let buf = c.active_tab()?.buffer();
+    let tab_path = buf.metadata().path()?.to_path_buf();
+    let raw_display = c.active_display_path()?;
+    let display_path = raw_display.replace('\\', "/");
+    if display_path.is_empty() || display_path.starts_with("untitled") {
+        return None;
+    }
+    let ws_root = PathBuf::from(c.workspace_root_str());
+    let abs_path = if tab_path.is_absolute() {
+        tab_path
+    } else {
+        ws_root.join(&display_path)
+    };
+    if let Some(owner) = kode_git::repo_owning_path(c.discovered_repos(), &abs_path) {
+        let repo_root = owner.dirs.worktree_root.clone();
+        let repo_rel_path = strip_repo_prefix(&abs_path, &repo_root)?;
+        return Some(ActiveBlameTarget {
+            repo_root,
+            repo_rel_path,
+            display_path,
+            doc_rev: buf.revision().raw(),
+        });
+    }
+    if c.discovered_repos().is_empty() && c.is_git_repo() {
+        return Some(ActiveBlameTarget {
+            repo_root: ws_root,
+            repo_rel_path: display_path.clone(),
+            display_path,
+            doc_rev: buf.revision().raw(),
+        });
+    }
+    if let Ok(resolved) = kode_git::resolve_git_dirs_in_ancestors(&abs_path) {
+        let repo_root = resolved.worktree_root;
+        let repo_rel_path = strip_repo_prefix(&abs_path, &repo_root)?;
+        return Some(ActiveBlameTarget {
+            repo_root,
+            repo_rel_path,
+            display_path,
+            doc_rev: buf.revision().raw(),
+        });
+    }
+    None
+}
+
+fn strip_repo_prefix(abs_file: &Path, repo_root: &Path) -> Option<String> {
+    let norm_file = kode_core::format_display_path(abs_file).replace('\\', "/");
+    let norm_root = kode_core::format_display_path(repo_root).replace('\\', "/");
+    let root_trim = norm_root.trim_end_matches('/');
+    let rel = if cfg!(windows) {
+        let file_lower = norm_file.to_ascii_lowercase();
+        let root_lower = root_trim.to_ascii_lowercase();
+        let prefix = format!("{root_lower}/");
+        file_lower
+            .strip_prefix(&prefix)
+            .map(|rest| &norm_file[norm_file.len() - rest.len()..])?
+    } else {
+        let prefix = format!("{root_trim}/");
+        norm_file.strip_prefix(&prefix)?
+    };
+    (!rel.is_empty()).then(|| rel.to_owned())
+}
 
 /// Cached `(repo_rel_path, doc_rev)` blame payload preventing redundant subprocesses and cross-file leaks.
 #[derive(Debug, Default)]
@@ -28,6 +109,7 @@ struct BlameCacheInner {
     in_flight: Option<(String, u64, u64)>,
     cached: Option<BlameCacheEntry>,
     active_path: Option<String>,
+    popover: Option<BlamePopoverState>,
 }
 
 /// Cloneable thread-safe blame cache stored alongside `GutterAsyncState`.
@@ -37,6 +119,18 @@ pub(crate) struct BlameCacheState {
 }
 
 impl BlameCacheState {
+    /// Returns the open anchored blame commit popover snapshot, if any.
+    #[must_use]
+    pub(crate) fn popover(&self) -> Option<BlamePopoverState> {
+        self.inner.lock().ok().and_then(|g| g.popover.clone())
+    }
+
+    /// Stores or clears the open anchored blame commit popover snapshot.
+    pub(crate) fn set_popover(&self, popover: Option<BlamePopoverState>) {
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.popover = popover;
+        }
+    }
     /// Returns cached lines immediately when `(rel_path, doc_rev)` already matches.
     pub(crate) fn lookup_cached(
         &self,
