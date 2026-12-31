@@ -27,10 +27,10 @@ pub(crate) use self::inline_widgets::{
     drop_target_colors, has_cut_path_mirror_for_test, has_inline_name_mirror_for_test,
 };
 use self::inline_widgets::{
-    emit_drag_copy_badge, emit_drop_target_highlight, emit_inline_name_input,
-    emit_speed_search_badge, is_cut_row, is_drag_active, is_drag_copy_active,
-    is_drag_hover_invalid, snapshot_inline_name, snapshot_speed_search_badge,
-    split_inline_rename_preview,
+    emit_drag_copy_badge, emit_drop_target_highlight, emit_inline_filter_bar,
+    emit_inline_name_input, emit_speed_search_badge, is_cut_row, is_drag_active,
+    is_drag_copy_active, is_drag_hover_invalid, snapshot_inline_name,
+    snapshot_speed_search_badge, split_inline_rename_preview,
 };
 
 pub(crate) use self::label::explorer_row_tooltip_for_width;
@@ -194,43 +194,6 @@ pub(crate) fn left_dock_width_px(context: &RenderContext<'_>) -> f32 {
         w10.layout_prefs
             .effective_left_width(context.viewport.width.0, vis)
     })
-}
-
-/// Emits the inline Explorer file filter bar (`FT-09`) with focus, match count, and clear button.
-fn emit_inline_filter_bar(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    bar_node: kpui::prelude::NodeKey,
-    query: &str,
-    match_count: usize,
-) {
-    use crate::workbench_app::messages::explorer_drag::{encode_filter_clear, encode_filter_focus};
-    let placeholder = crate::workbench_app::i18n::tr("explorer-filter-placeholder");
-    let clear_label = crate::workbench_app::i18n::tr("explorer-filter-clear");
-    writer.container(bar_node, context.styles.shell.editor.rename_input, |writer| {
-        writer.on_click(context.routes.explorer_drag.bind(encode_filter_focus()));
-        writer.a11y(SemanticRole::TextBox, &placeholder);
-        writer.a11y_value(query);
-        if query.is_empty() {
-            writer.text_styled(bar_node.child(1), context.styles.text.dim, &placeholder);
-        } else {
-            writer.text_styled(bar_node.child(1), context.styles.text.body, query);
-        }
-        super::super::common::spacer(writer, context, bar_node.child(2));
-        if !query.trim().is_empty() {
-            let count_text = match_count.to_string();
-            writer.text_styled(bar_node.child(3), context.styles.text.dim, &count_text);
-        }
-        super::super::common::icon_button_a11y(
-            writer,
-            bar_node.child(4),
-            context.styles.shell.controls.header_icon_button,
-            KodeIcon::Close,
-            context.styles.text.muted,
-            context.routes.explorer_drag.bind(encode_filter_clear()),
-            (SemanticRole::Button, &clear_label),
-        );
-    });
 }
 
 /// Emits one compacted Explorer tree row with indent guides, icon tint, and Git indicator.
@@ -498,3 +461,5 @@ mod w33_tests;
 mod w35_tests;
 #[cfg(test)]
 mod w39_reveal_tests;
+#[cfg(test)]
+mod w52_tests;

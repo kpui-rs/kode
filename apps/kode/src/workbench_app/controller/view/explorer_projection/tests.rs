@@ -96,6 +96,7 @@ fn dotfile_filter_runs_before_compaction_and_enables_sole_child_collapse() {
         ExplorerViewOptions {
             sort_mode: crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode::Name,
             show_dotfiles: false,
+            folders_first: true,
         },
     );
     let paths: Vec<&str> = hidden.iter().map(|r| r.path.as_str()).collect();
@@ -128,6 +129,7 @@ fn sort_by_type_orders_full_subtrees_before_compaction_and_slicing() {
         ExplorerViewOptions {
             sort_mode: crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode::Type,
             show_dotfiles: true,
+            folders_first: true,
         },
     );
     let paths: Vec<&str> = sorted.iter().map(|r| r.path.as_str()).collect();
@@ -339,4 +341,55 @@ fn sort_by_type_matches_keyboard_navigation_across_scroll_boundaries() {
         wb.selected_explorer_row_index(""),
         Some(projected_paths.len() - 2)
     );
+}
+
+#[test]
+fn temp_workspace_sort_by_name_type_and_folders_first_toggle() {
+    use crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let root = std::env::temp_dir().join(format!(
+        "kode-w52-sort-ws-{}-{nonce}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("zeta_dir")).unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(root.join("alpha.toml"), "a = 1\n").unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(root.join("beta.rs"), "fn b() {}\n").unwrap_or_else(|e| panic!("{e}"));
+    std::fs::write(root.join("gamma.md"), "# g\n").unwrap_or_else(|e| panic!("{e}"));
+
+    let mut wb = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("{e}"));
+    settle_controller(&mut wb);
+    let child_paths = |wb: &KodeWorkbench| -> Vec<String> {
+        wb.explorer_projected_rows("")
+            .into_iter()
+            .filter(|r| r.depth == 1)
+            .map(|r| r.path)
+            .collect()
+    };
+
+    assert_eq!(
+        child_paths(&wb),
+        vec!["zeta_dir", "alpha.toml", "beta.rs", "gamma.md"]
+    );
+    wb.set_explorer_sort_mode(ExplorerSortMode::Type);
+    assert_eq!(
+        child_paths(&wb),
+        vec!["zeta_dir", "gamma.md", "beta.rs", "alpha.toml"]
+    );
+    wb.toggle_explorer_folders_first();
+    wb.set_explorer_sort_mode(ExplorerSortMode::Name);
+    assert_eq!(
+        child_paths(&wb),
+        vec!["alpha.toml", "beta.rs", "gamma.md", "zeta_dir"]
+    );
+    wb.set_explorer_sort_mode(ExplorerSortMode::Type);
+    assert_eq!(
+        child_paths(&wb),
+        vec!["zeta_dir", "gamma.md", "beta.rs", "alpha.toml"]
+    );
+
+    drop(wb);
+    let _ = std::fs::remove_dir_all(&root);
 }

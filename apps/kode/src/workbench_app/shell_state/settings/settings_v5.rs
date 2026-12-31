@@ -15,6 +15,19 @@ pub(crate) const UI_FONT_SIZE_PRESETS: [u8; 5] = [12, 13, 14, 15, 16];
 /// Default workbench UI font size (px), matching `FontScale::default().base()`.
 pub(crate) const DEFAULT_UI_FONT_SIZE_PX: u8 = 13;
 
+/// Hydrates persisted Explorer sort mode and folders-first grouping from JSONC.
+pub(super) fn hydrate_explorer_view_settings(settings: &mut super::SettingsState, root: &JsonValue) {
+    use crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode;
+    if let Some(raw) = root.get("explorer.sortBy").and_then(JsonValue::as_str)
+        && let Some(mode) = ExplorerSortMode::from_setting(raw)
+    {
+        settings.explorer_sort_by = mode;
+    }
+    if let Some(v) = root.get("explorer.foldersFirst").and_then(JsonValue::as_bool) {
+        settings.explorer_folders_first = v;
+    }
+}
+
 /// Isolated state for the Settings -> Keymap inline shortcut filter input.
 ///
 /// Kept separate from the sidebar `search_query`/`search_focused` fields so clicking the Keymap

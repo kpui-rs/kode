@@ -143,6 +143,28 @@ pub const BUILTIN_SETTING_SPECS: &[SettingSpec] = &[
         tier_policy: SettingTierPolicy::WorkspaceAllowed,
     },
     SettingSpec {
+        key: "explorer.sortBy",
+        category: SettingsCategory16::Files,
+        title_key: "explorer-setting-sort-by",
+        desc_key: "explorer-setting-sort-by-desc",
+        keywords: "explorer sort order name type extension",
+        kind: SettingKind::Choice {
+            options: &["name", "type"],
+        },
+        default: SettingDefault::Str("name"),
+        tier_policy: SettingTierPolicy::WorkspaceAllowed,
+    },
+    SettingSpec {
+        key: "explorer.foldersFirst",
+        category: SettingsCategory16::Files,
+        title_key: "explorer-menu-folders-first",
+        desc_key: "explorer-setting-folders-first-desc",
+        keywords: "explorer folders first directories always top sort",
+        kind: SettingKind::Bool,
+        default: SettingDefault::Bool(true),
+        tier_policy: SettingTierPolicy::WorkspaceAllowed,
+    },
+    SettingSpec {
         key: "markdown.previewSyncScroll",
         category: SettingsCategory16::Markdown,
         title_key: "settings.markdown.sync-scroll",

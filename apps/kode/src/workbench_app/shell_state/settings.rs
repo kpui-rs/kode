@@ -108,6 +108,8 @@ pub(crate) struct SettingsState {
     pub(crate) confirm_close: ConfirmCloseChoice,
     pub(crate) respect_ignore_rules: bool,
     pub(crate) explorer_auto_reveal: bool,
+    pub(crate) explorer_sort_by: crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode,
+    pub(crate) explorer_folders_first: bool,
     pub(crate) git_auto_refresh: bool,
     pub(crate) git_allow_repository_hooks: bool,
     pub(crate) lsp_enabled: bool,
@@ -148,8 +150,9 @@ impl Default for SettingsState {
                 TerminalShellChoice::Sh
             },
             confirm_close: ConfirmCloseChoice::Running,
-            respect_ignore_rules: true,
-            explorer_auto_reveal: false,
+            respect_ignore_rules: true, explorer_auto_reveal: false,
+            explorer_sort_by: crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode::Name,
+            explorer_folders_first: true,
             git_auto_refresh: true,
             git_allow_repository_hooks: false,
             lsp_enabled: false,
@@ -414,15 +417,9 @@ fn hydrate_from_json(settings: &mut SettingsState, root: &kode_core::workbench::
     }
     if let Some(v) = root.get("search.respectIgnoreFiles").and_then(|v| v.as_bool()) { settings.respect_ignore_rules = v; }
     if let Some(v) = root.get("explorer.autoReveal").and_then(|v| v.as_bool()) { settings.explorer_auto_reveal = v; }
-    if let Some(v) = root.get("git.autoRefresh").and_then(|v| v.as_bool()) {
-        settings.git_auto_refresh = v;
-    }
-    if let Some(v) = root
-        .get("git.allowRepositoryHooks")
-        .and_then(|v| v.as_bool())
-    {
-        settings.git_allow_repository_hooks = v;
-    }
+    settings_v5::hydrate_explorer_view_settings(settings, root);
+    if let Some(v) = root.get("git.autoRefresh").and_then(|v| v.as_bool()) { settings.git_auto_refresh = v; }
+    if let Some(v) = root.get("git.allowRepositoryHooks").and_then(|v| v.as_bool()) { settings.git_allow_repository_hooks = v; }
     if let Some(v) = root.get("lsp.enabled").and_then(|v| v.as_bool()) {
         settings.lsp_enabled = v;
     }

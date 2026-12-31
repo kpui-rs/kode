@@ -19,6 +19,7 @@ pub(crate) struct ExplorerProjectionKey {
     pub(crate) compact_folders: bool,
     pub(crate) sort_mode: ExplorerSortMode,
     pub(crate) show_dotfiles: bool,
+    pub(crate) folders_first: bool,
 }
 
 /// Retains propagated Explorer rows across steady-state frames for `O(visible)` slicing.
@@ -76,6 +77,7 @@ mod tests {
             compact_folders: true,
             sort_mode: ExplorerSortMode::Name,
             show_dotfiles: true,
+            folders_first: true,
         };
         let mut build_calls = 0_usize;
         for _ in 0..100 {
@@ -110,5 +112,14 @@ mod tests {
             Vec::new()
         });
         assert_eq!(build_calls, 4);
+        let mixed_key = ExplorerProjectionKey {
+            folders_first: false,
+            ..hidden_key
+        };
+        let _ = cache.get_or_rebuild(mixed_key, "", || {
+            build_calls += 1;
+            Vec::new()
+        });
+        assert_eq!(build_calls, 5);
     }
 }
