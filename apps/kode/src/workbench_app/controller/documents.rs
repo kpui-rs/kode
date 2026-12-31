@@ -347,6 +347,7 @@ impl KodeWorkbench {
         if !valid {
             return Err("deferred save target failed identity validation".to_string());
         }
+        let _ = self.normalize_document_for_save(document_id)?;
         if self.is_document_missing_on_disk(document_id) {
             let _result = self.restore_missing_document(document_id)?;
             let outcome = SaveOutcome::Committed {

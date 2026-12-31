@@ -10,6 +10,39 @@ use kode_core::workbench::MONO_FONT_PRESETS;
 
 /// Prefix marking `font_size_saved_query` as owned by the custom font-family input.
 pub(crate) const CUSTOM_FONT_SAVED_PREFIX: &str = "\x1eFONT:";
+/// Toggle action route payload for `editor.trimTrailingWhitespaceOnSave`.
+pub(crate) const TOGGLE_TRIM_TRAILING_WHITESPACE_ON_SAVE: u64 = 0x200A;
+/// Toggle action route payload for `editor.insertFinalNewline`.
+pub(crate) const TOGGLE_INSERT_FINAL_NEWLINE: u64 = 0x200B;
+
+/// Handles save-time editor boolean toggles routed through the Settings draft session.
+pub(super) fn try_reduce_editor_toggle(state: &mut WorkbenchState, raw: u64) -> bool {
+    match raw {
+        TOGGLE_TRIM_TRAILING_WHITESPACE_ON_SAVE => {
+            let next = !state
+                .shell
+                .settings
+                .settings_view()
+                .trim_trailing_whitespace_on_save;
+            edit(
+                &mut state.shell.settings,
+                "editor.trimTrailingWhitespaceOnSave",
+                &next.to_string(),
+            );
+            true
+        }
+        TOGGLE_INSERT_FINAL_NEWLINE => {
+            let next = !state.shell.settings.settings_view().insert_final_newline;
+            edit(
+                &mut state.shell.settings,
+                "editor.insertFinalNewline",
+                &next.to_string(),
+            );
+            true
+        }
+        _ => false,
+    }
+}
 
 /// Returns true while the Custom editor font-family input borrows `search_query`.
 #[must_use]

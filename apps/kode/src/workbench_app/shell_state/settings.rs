@@ -104,6 +104,8 @@ pub(crate) struct SettingsState {
     pub(crate) word_wrap: bool,
     pub(crate) line_numbers: bool,
     pub(crate) auto_save: bool,
+    pub(crate) trim_trailing_whitespace_on_save: bool,
+    pub(crate) insert_final_newline: bool,
     pub(crate) terminal_shell: TerminalShellChoice,
     pub(crate) confirm_close: ConfirmCloseChoice,
     pub(crate) respect_ignore_rules: bool,
@@ -144,6 +146,8 @@ impl Default for SettingsState {
             word_wrap: false,
             line_numbers: true,
             auto_save: false,
+            trim_trailing_whitespace_on_save: false,
+            insert_final_newline: false,
             terminal_shell: if cfg!(windows) {
                 TerminalShellChoice::Pwsh
             } else {
@@ -394,6 +398,8 @@ fn hydrate_from_json(settings: &mut SettingsState, root: &kode_core::workbench::
     }
     if let Some(v) = root.get("editor.wordWrap").and_then(|v| v.as_bool()) { settings.word_wrap = v; }
     if let Some(v) = root.get("editor.lineNumbers").and_then(|v| v.as_bool()) { settings.line_numbers = v; }
+    if let Some(v) = root.get("editor.trimTrailingWhitespaceOnSave").and_then(|v| v.as_bool()) { settings.trim_trailing_whitespace_on_save = v; }
+    if let Some(v) = root.get("editor.insertFinalNewline").and_then(|v| v.as_bool()) { settings.insert_final_newline = v; }
     if let Some(raw) = root.get("files.autoSave") {
         if let Some(v) = raw.as_bool() { settings.auto_save = v; }
         else if let Some(s) = raw.as_str() {

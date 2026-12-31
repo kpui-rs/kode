@@ -321,16 +321,28 @@ impl KodeWorkbench {
                 unsavable = unsavable.saturating_add(1);
                 continue;
             }
-            let outcome = {
+            let _ = self.normalize_document_for_save(doc_id)?;
+            let (outcome, path) = {
                 let tab = self
                     .registry
                     .document_mut(doc_id)
                     .ok_or_else(|| "dirty document state is unavailable".to_string())?;
-                tab.buffer_mut()
+                let path = tab.buffer().metadata().path().map(std::path::Path::to_path_buf);
+                let outcome = tab
+                    .buffer_mut()
                     .save()
-                    .map_err(|error| format!("document save failed: {error}"))?
+                    .map_err(|error| format!("document save failed: {error}"))?;
+                (outcome, path)
             };
             self.record_save_outcome(doc_id, resource_id, &outcome);
+            if matches!(outcome, kode_buffer::SaveOutcome::Committed { .. }) {
+                if let Some(entry) = self.undo_history.get_mut(&doc_id) {
+                    entry.mark_saved();
+                }
+                if let Some(path) = path.as_deref() {
+                    self.record_document_disk_stamp(doc_id, path);
+                }
+            }
             saved = saved.saturating_add(1);
         }
         if unsavable > 0 {

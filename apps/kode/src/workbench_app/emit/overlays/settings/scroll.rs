@@ -292,7 +292,7 @@ pub(super) fn page_height_for_ui(page: SettingsPageId, ui_font_size: u8) -> f32 
             PRESET_H,
             section(&[info_h, info_h, info_h, info_h, info_h, info_h, info_h]),
         ],
-        SettingsPageId::EditorGeneral => &[section(&[row_h, row_h, row_h, row_h, row_h])],
+        SettingsPageId::EditorGeneral => &[section(&[row_h, row_h, row_h, row_h, row_h, row_h, row_h])],
         SettingsPageId::EditorFontTabs => &[section(&[row_h, row_h, row_h + 28.0])],
         SettingsPageId::EditorFormatting => &[
             section(&[row_h, info_h]),

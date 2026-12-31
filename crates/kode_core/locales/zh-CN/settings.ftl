@@ -104,6 +104,10 @@ settings-cursor-style-desc = 选择竖线、方块或下划线光标外观
 settings-cursor-style-line = 竖线
 settings-cursor-style-block = 方块
 settings-cursor-style-underline = 下划线
+settings-trim-trailing-ws-title = 保存时去除行尾空白
+settings-trim-trailing-ws-desc = 保存文件时移除每行末尾的空格与制表符
+settings-insert-final-newline-title = 保存时插入末尾换行
+settings-insert-final-newline-desc = 确保非空文件以匹配当前换行符格式的换行结尾
 
 # IDEA Settings shell and searchable page vocabulary.
 settings-tree-appearance = 外观与行为
@@ -124,7 +128,7 @@ settings-page-plugins = 插件
 settings-page-plugins-about = 插件与关于
 settings-search-appearance = 主题 颜色 外观模式 跟随系统 浅色 深色 Kode IntelliJ IDEA Fleet Claude Zed Obsidian 界面语言 渲染后端 GPU CPU 状态栏
 settings-search-keymap = 快捷键 按键映射 键盘 搜索
-settings-search-editor-general = 自动换行 自动保存 行号 空白字符 光标 编辑器
+settings-search-editor-general = 自动换行 自动保存 行号 空白字符 光标 行尾空白 末尾换行 保存 编辑器
 settings-search-font-tabs = 字体 字号 制表符 缩进
 settings-search-formatting = 格式化 代码格式 formatter rustfmt prettier ruff gofmt clang-format 保存
 settings-search-git = 版本控制 Git 自动刷新 仓库钩子 忽略规则
