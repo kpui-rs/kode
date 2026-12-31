@@ -5,14 +5,16 @@
 
 use crate::icons::KodeIcon;
 use kode_core::i18n::{ArgValue, LocaleId};
-use kpui::kit::{Anchored, DEFAULT_POPOVER_MARGIN_PX};
 use kpui::kernel::SlotWriter;
-use kpui::prelude::{Point, Px, Rect, SemanticRole, Size};
+use kpui::prelude::{Point, Px, Rect, Size};
 
-use super::context_menu::{clamp_menu_placement, estimate_menu_height, status_bar_safe_viewport};
+use super::context_menu::estimate_menu_height;
+use super::menu_kit::{
+    MenuCardSpec, MenuRowSpec, clamp_origin, emit_menu_card, emit_menu_row, emit_separator,
+};
 use crate::workbench_app::chrome::tokens;
 use crate::workbench_app::emit::RenderContext;
-use crate::workbench_app::emit::common::{command_action, key, spacer, text_button};
+use crate::workbench_app::emit::common::{command_action, key, text_button};
 use crate::workbench_app::i18n::{app_locale, tr, tr_args};
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::messages::terminal_g1::{
@@ -36,14 +38,11 @@ fn terminal_menu_height_px() -> f32 {
 
 /// Clamps the terminal context menu origin inside the status-bar-safe viewport.
 fn clamp_terminal_menu_origin(trigger: Rect<Px>, viewport: Size<Px>) -> Point<Px> {
-    clamp_menu_placement(
+    clamp_origin(
         trigger,
         Size::new(Px(TERMINAL_MENU_WIDTH_PX), Px(terminal_menu_height_px())),
-        status_bar_safe_viewport(viewport),
-        Px(DEFAULT_POPOVER_MARGIN_PX),
+        viewport,
     )
-    .map(|placement| placement.origin())
-    .unwrap_or_else(|| Point::new(Px(0.0), Px(0.0)))
 }
 
 /// Grouped context menu action contract for integrated terminal panes.
@@ -201,70 +200,37 @@ fn emit_context_menu(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let root = key("kode/overlay/terminal_menu");
     let origin = resolve_menu_anchor(context);
     let has_selection = context.view.terminal.has_selection;
-    writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
-    super::mark_scrim_a11y(writer);
-    writer.on_click(context.routes.terminal_g1.bind(RAW_CLOSE_MENU));
-    writer.container(root, context.styles.shell.controls.menu, |writer| {
-        writer.on_click(command_action(context, Command::Noop));
-        Anchored::apply_offset(writer, origin.x.0, origin.y.0);
-        writer.a11y(SemanticRole::Menu, &tr("terminal-more-options"));
+    let dismiss = context.routes.terminal_g1.bind(RAW_CLOSE_MENU);
+    let title = tr("terminal-more-options");
+    let card = MenuCardSpec {
+        scrim_key: scrim,
+        card_key: root,
+        origin,
+        a11y_label: &title,
+        dismiss_action: dismiss,
+    };
+    emit_menu_card(writer, context, card, |writer| {
         for (idx, (action, label_key)) in TerminalContextAction::ALL.iter().enumerate() {
             if action.starts_section() {
-                let divider = root.child(50 + idx as u64);
-                writer.begin_container(divider, context.styles.shell.controls.menu_separator);
-                writer.end();
+                emit_separator(writer, context, root.child(50 + idx as u64));
             }
             let label = action.label(label_key);
             let enabled = action.is_enabled(has_selection);
-            let is_dangerous = action.is_dangerous();
-            let row = root.child(100 + idx as u64);
-            writer.begin_container(row, context.styles.shell.controls.menu_item);
-            let shortcut = action.shortcut();
-            let a11y_label = if shortcut.is_empty() {
-                label.clone()
-            } else {
-                format!("{label} {shortcut}")
-            };
-            writer.a11y(SemanticRole::MenuItem, &a11y_label);
-            if enabled {
-                writer.on_click(
-                    context
-                        .routes
-                        .terminal_g1
-                        .bind(RAW_ACTION_BASE + idx as u64),
-                );
-            } else {
-                writer.set_disabled(true);
-            }
-            let (icon_ink, label_ink, shortcut_ink) = if !enabled {
-                (
-                    context.styles.text.dim,
-                    context.styles.text.dim,
-                    context.styles.text.dim,
-                )
-            } else if is_dangerous {
-                (
-                    context.styles.text.error,
-                    context.styles.text.error,
-                    context.styles.text.dim,
-                )
-            } else {
-                (
-                    context.styles.text.muted,
-                    context.styles.text.body,
-                    context.styles.text.dim,
-                )
-            };
-            writer.icon_source(row.child(1), action.icon().source(), icon_ink);
-            writer.text_styled(row.child(2), label_ink, &label);
-            if !shortcut.is_empty() {
-                spacer(writer, context, row.child(3));
-                writer.text_styled(row.child(4), shortcut_ink, shortcut);
-            }
-            writer.end();
+            let row_action = enabled.then(|| {
+                context
+                    .routes
+                    .terminal_g1
+                    .bind(RAW_ACTION_BASE + idx as u64)
+            });
+            let mut spec =
+                MenuRowSpec::item(action.icon().source(), &label, action.shortcut(), dismiss)
+                    .with_enabled(enabled)
+                    .with_dangerous(action.is_dangerous())
+                    .with_pre_dim_disabled_ink();
+            spec.action = row_action;
+            emit_menu_row(writer, context, root.child(100 + idx as u64), spec);
         }
     });
-    writer.end();
 }
 
 /// Emits the per-tab running-process close confirmation modal.

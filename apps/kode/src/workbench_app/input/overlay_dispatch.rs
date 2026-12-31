@@ -175,6 +175,47 @@ fn handle_git_log_refs_filter(state: &mut WorkbenchState, event: &PlatformEvent)
     }
 }
 
+/// Returns whether any blocking modal, popup, or picker currently owns keyboard focus.
+pub(super) fn has_blocking_overlay(state: &WorkbenchState) -> bool {
+    let pending_close = state
+        .controller
+        .try_borrow()
+        .is_ok_and(|c| c.pending_close_report().is_some());
+    pending_close
+        || state.w10.shortcuts_modal.is_open()
+        || state.w10.stripe_menu.is_open()
+        || state.shell.has_shell_blocking_overlay()
+}
+
+/// Counts all active blocking overlay owners across shell state, Wave 10 overlays, and close modal.
+#[cfg(test)]
+pub(super) fn active_blocking_owners(state: &WorkbenchState) -> usize {
+    let pending_close = usize::from(
+        state
+            .controller
+            .try_borrow()
+            .is_ok_and(|c| c.pending_close_report().is_some()),
+    );
+    let w10_count = usize::from(state.w10.shortcuts_modal.is_open())
+        + usize::from(state.w10.stripe_menu.is_open());
+    pending_close + w10_count + state.shell.active_shell_blocking_count()
+}
+
+/// Dismisses every blocking overlay owner except `keep` to enforce single-owner mutual exclusion.
+#[cfg(test)]
+pub(super) fn dismiss_other_overlays_except(
+    state: &mut WorkbenchState,
+    keep: crate::workbench_app::shell_state::BlockingOverlayKind,
+) {
+    if state.w10.shortcuts_modal.is_open() {
+        let _ = super::chrome_shortcuts::dismiss_top_w10_overlay(state);
+    }
+    if state.w10.stripe_menu.is_open() {
+        let _ = super::chrome_shortcuts::dismiss_top_w10_overlay(state);
+    }
+    state.shell.dismiss_other_overlays_except(keep);
+}
+
 #[cfg(test)]
 #[path = "overlay_dispatch/tests.rs"]
 mod tests;
@@ -182,3 +223,7 @@ mod tests;
 #[cfg(test)]
 #[path = "overlay_dispatch/branch_esc_tests.rs"]
 mod branch_esc_tests;
+
+#[cfg(test)]
+#[path = "overlay_dispatch/stack_tests.rs"]
+mod stack_tests;

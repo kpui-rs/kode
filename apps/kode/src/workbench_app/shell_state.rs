@@ -4,13 +4,12 @@
 
 mod drawer;
 mod menu_bar;
+pub(crate) mod overlay_stack;
 pub(super) mod overlays;
-mod panel; mod path;
-pub(crate) mod plugins_config;
-mod settings;
-pub(crate) mod statusbar_prefs;
-pub(super) mod viewport;
+mod panel; mod path; pub(crate) mod plugins_config;
+mod settings; pub(crate) mod statusbar_prefs; pub(super) mod viewport;
 
+pub(crate) use self::overlay_stack::BlockingOverlayKind;
 pub(crate) use self::overlays::Wave6ShellState; pub(crate) use self::viewport::{ListViewport, PaneScrollOffsets, ScrollRegion};
 pub(crate) use self::settings::{
     ConfirmCloseChoice, DEFAULT_UI_FONT_SIZE_PX, SettingsState, TerminalShellChoice,

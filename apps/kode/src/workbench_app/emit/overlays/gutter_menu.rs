@@ -99,8 +99,9 @@ impl GutterMenuAction {
 /// Opens the compact editor gutter context menu anchored at cursor coordinates.
 pub(crate) fn open_gutter_menu(state: &mut WorkbenchState, line_number: u64, anchor_pos: (f32, f32)) {
     let commit_oid = committed_oid_for_line(state, line_number);
-    state.shell.w6.editor_context_menu = None;
-    state.shell.close_popup();
+    state.shell.dismiss_other_overlays_except(
+        crate::workbench_app::shell_state::BlockingOverlayKind::GutterMenu,
+    );
     state.shell.w6.git_gutter_sync.set_gutter_menu(Some(GutterContextMenuState {
         line_number: line_number.max(1),
         anchor_pos,

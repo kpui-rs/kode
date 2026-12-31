@@ -104,10 +104,10 @@ impl BlamePopoverState {
 
 /// Opens the anchored blame popover for `popover` and clears any active hover tooltip.
 pub(crate) fn open_blame_popover(state: &mut WorkbenchState, popover: BlamePopoverState) {
-    state.shell.w6.editor_context_menu = None;
-    state.shell.w6.git_gutter_sync.set_gutter_menu(None);
+    state.shell.dismiss_other_overlays_except(
+        crate::workbench_app::shell_state::BlockingOverlayKind::BlamePopover,
+    );
     state.w10.tooltip.dismiss();
-    state.shell.close_popup();
     state
         .shell
         .w6
