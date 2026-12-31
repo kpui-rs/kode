@@ -7,7 +7,8 @@ mod io;
 use kode_core::i18n::ArgValue;
 
 use crate::workbench_app::i18n::{tr, tr_args};
-use crate::workbench_app::messages::WorkbenchState;
+use crate::workbench_app::messages::{WorkbenchState, feedback};
+use crate::workbench_app::services::notifications::ToastSeverity;
 use crate::workbench_app::shell_state::{ActiveInput, PopupKind, UpdatePromptState};
 
 use super::types::{BranchOpKind, BranchOpResult, BranchOpResultRecord, BranchRetry};
@@ -129,6 +130,7 @@ pub(crate) fn resume_checkout_after_commit(state: &mut WorkbenchState) -> bool {
 fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord) {
     let result = record.result.clone();
     let op_target = record.target.clone();
+    let repo_root = record.repo_root.clone();
     state.shell.branch_flow.last_op = Some(record);
     match result {
         BranchOpResult::ListRefreshed { branch_count: _ } => {}
@@ -141,8 +143,10 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             state.shell.branch_flow.clear_prompt_and_error();
             reset_new_branch_form(state);
             let base = tr_args("git-branch-switched", &[("name", ArgValue::Str(&name))]);
-            log_branch_console(state, &format!("git checkout {name}"), Some(0), "");
-            state.shell.notice = Some(with_tracking_suffix(base, upstream.as_deref()));
+            log_branch_console(state, &repo_root, &format!("git checkout {name}"), Some(0), "");
+            let notice = with_tracking_suffix(base, upstream.as_deref());
+            push_branch_toast(state, ToastSeverity::Success, &notice);
+            state.shell.notice = Some(notice);
             remember_recent_branch(state, &full_ref);
             note_branch_transition(state, &name);
             sync_worktree_change(state);
@@ -181,11 +185,13 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             reset_new_branch_form(state);
             let mut base = tr_args("git-branch-switched", &[("name", ArgValue::Str(&name))]);
             if stash_saved {
-                log_branch_console(state, "git stash push", Some(0), "saved");
+                log_branch_console(state, &repo_root, "git stash push", Some(0), "saved");
                 base = format!("{base}; {}", tr("git-stash-saved"));
             }
-            log_branch_console(state, &format!("git checkout {name}"), Some(0), "");
-            state.shell.notice = Some(with_tracking_suffix(base, upstream.as_deref()));
+            log_branch_console(state, &repo_root, &format!("git checkout {name}"), Some(0), "");
+            let notice = with_tracking_suffix(base, upstream.as_deref());
+            push_branch_toast(state, ToastSeverity::Success, &notice);
+            state.shell.notice = Some(notice);
             remember_recent_branch(state, &target);
             note_branch_transition(state, &name);
             sync_worktree_change(state);
@@ -208,8 +214,10 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
                 tr_args("git-branch-created", &[("name", ArgValue::Str(&name))])
             };
             let cmd = if checked_out { format!("git checkout -b {name}") } else { format!("git branch {name}") };
-            log_branch_console(state, &cmd, Some(0), "");
-            state.shell.notice = Some(with_tracking_suffix(base, upstream.as_deref()));
+            log_branch_console(state, &repo_root, &cmd, Some(0), "");
+            let notice = with_tracking_suffix(base, upstream.as_deref());
+            push_branch_toast(state, ToastSeverity::Success, &notice);
+            state.shell.notice = Some(notice);
             if checked_out {
                 remember_recent_branch(state, &full_ref);
                 note_branch_transition(state, &name);
@@ -230,29 +238,33 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
         }
         BranchOpResult::Fetched { output } => {
             state.shell.branch_flow.error = None;
-            log_branch_console(state, "git fetch --prune", Some(0), &output);
+            log_branch_console(state, &repo_root, "git fetch --prune", Some(0), &output);
             let base = tr("git-fetch-done");
-            state.shell.notice = Some(match output.lines().next() {
-                Some(line) if !line.trim().is_empty() => {
-                    format!("{base}: {}", line.trim())
-                }
+            let notice = match output.lines().next() {
+                Some(line) if !line.trim().is_empty() => format!("{base}: {}", line.trim()),
                 _ => base,
-            });
+            };
+            push_branch_toast(state, ToastSeverity::Success, &notice);
+            state.shell.notice = Some(notice);
             sync_remote_ref_change(state);
         }
         BranchOpResult::UpdatedUpToDate => {
             state.shell.update_prompt = None;
             state.shell.branch_flow.error = None;
-            log_branch_console(state, "git pull --ff-only", Some(0), "Already up to date");
-            state.shell.notice = Some(tr("git-update-up-to-date"));
+            log_branch_console(state, &repo_root, "git pull --ff-only", Some(0), "Already up to date");
+            let notice = tr("git-update-up-to-date");
+            push_branch_toast(state, ToastSeverity::Success, &notice);
+            state.shell.notice = Some(notice);
             sync_remote_ref_change(state);
         }
         BranchOpResult::UpdatedFastForwarded { from: _, to } => {
             state.shell.update_prompt = None;
             state.shell.branch_flow.error = None;
             let short = to.as_str().get(..7).unwrap_or(to.as_str());
-            log_branch_console(state, "git pull --ff-only", Some(0), &format!("Fast-forward {short}"));
-            state.shell.notice = Some(tr_args("git-update-ff", &[("short", ArgValue::Str(short))]));
+            log_branch_console(state, &repo_root, "git pull --ff-only", Some(0), &format!("Fast-forward {short}"));
+            let notice = tr_args("git-update-ff", &[("short", ArgValue::Str(short))]);
+            push_branch_toast(state, ToastSeverity::Success, &notice);
+            state.shell.notice = Some(notice);
             sync_worktree_change(state);
         }
         BranchOpResult::UpdatedDiverged {
@@ -261,28 +273,27 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             detail,
         } => {
             let message = format!("ahead {ahead}, behind {behind}; {detail}");
-            log_branch_console(state, "git pull --ff-only", Some(1), &message);
+            log_branch_console(state, &repo_root, "git pull --ff-only", Some(1), &message);
             state.shell.update_prompt = Some(UpdatePromptState {
                 title: "git-update-diverged-title",
                 message: message.clone(),
             });
             state.shell.branch_flow.error = None;
-            state.shell.notice = Some(tr_args(
-                "git-update-diverged-notice",
-                &[("message", ArgValue::Str(&message))],
-            ));
+            let notice = tr_args("git-update-diverged-notice", &[("message", ArgValue::Str(&message))]);
+            push_branch_toast(state, ToastSeverity::Warning, &notice);
+            state.shell.notice = Some(notice);
             sync_remote_ref_change(state);
         }
         BranchOpResult::UpdatedNoUpstream { detail } => {
+            log_branch_console(state, &repo_root, "git pull --ff-only", Some(1), &detail);
             state.shell.update_prompt = Some(UpdatePromptState {
                 title: "git-update-no-upstream-title",
                 message: detail.clone(),
             });
             state.shell.branch_flow.error = None;
-            state.shell.notice = Some(tr_args(
-                "git-update-failed",
-                &[("message", ArgValue::Str(&detail))],
-            ));
+            let notice = tr_args("git-update-failed", &[("message", ArgValue::Str(&detail))]);
+            push_branch_toast(state, ToastSeverity::Warning, &notice);
+            state.shell.notice = Some(notice);
         }
         BranchOpResult::PushPreviewReady(plan) => {
             state.shell.outgoing_push_previews = vec![plan.preview.clone()];
@@ -304,7 +315,7 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             state.shell.branch_flow.error = None;
             state.shell.pending_push_retry = None;
             let short = oid.as_str().get(..7).unwrap_or(oid.as_str());
-            log_branch_console(state, &format!("git push {remote} {branch}"), Some(0), short);
+            log_branch_console(state, &repo_root, &format!("git push {remote} {branch}"), Some(0), short);
             let mut notice = tr_args(
                 "git-pushed-ref",
                 &[
@@ -315,6 +326,7 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             if set_upstream && !upstream_configured {
                 notice.push_str(" (upstream was not configured)"); // I18N-ALLOW: pending shared FTL key
             }
+            push_branch_toast(state, ToastSeverity::Success, &notice);
             state.shell.notice = Some(notice);
             sync_remote_ref_change(state);
         }
@@ -325,7 +337,7 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             reason,
             retry,
         } => {
-            log_branch_console(state, &format!("git push {remote} {branch}"), Some(1), &reason);
+            log_branch_console(state, &repo_root, &format!("git push {remote} {branch}"), Some(1), &reason);
             let message = tr_args("git-push-rejected", &[("reason", ArgValue::Str(&reason))]);
             let notice = tr_args(
                 "git-push-rejected-no-force",
@@ -335,6 +347,7 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
                 message,
                 retry: Some(BranchRetry::PushConfirm(retry)),
             });
+            push_branch_toast(state, ToastSeverity::Error, &notice);
             state.shell.notice = Some(notice);
         }
         BranchOpResult::PushFailed {
@@ -344,12 +357,13 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             reason,
             retry,
         } => {
-            log_branch_console(state, &format!("git push {remote} {branch}"), Some(1), &reason);
+            log_branch_console(state, &repo_root, &format!("git push {remote} {branch}"), Some(1), &reason);
             let message = tr_args("git-push-failed", &[("reason", ArgValue::Str(&reason))]);
             state.shell.branch_flow.error = Some(BranchFlowErrorUi {
                 message: message.clone(),
                 retry: Some(BranchRetry::PushConfirm(retry)),
             });
+            push_branch_toast(state, ToastSeverity::Error, &message);
             state.shell.notice = Some(message);
         }
         BranchOpResult::Failed {
@@ -357,7 +371,7 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
             message,
             retry,
         } => {
-            log_branch_console(state, &format!("git {} {op_target}", kind.label()), Some(1), &message);
+            log_branch_console(state, &repo_root, &format!("git {} {op_target}", kind.label()), Some(1), &message);
             state.shell.branch_flow.prompt = None;
             record_error(state, message, retry);
             if !matches!(kind, BranchOpKind::Push | BranchOpKind::PushPreview)
@@ -374,15 +388,39 @@ fn apply_branch_record(state: &mut WorkbenchState, record: BranchOpResultRecord)
     }
 }
 
-/// Records a completed branch, fetch, pull, or push mutation in `Git -> Console`.
-fn log_branch_console(state: &WorkbenchState, cmd: &str, exit_code: Option<i32>, output: &str) {
+/// Records a completed branch, fetch, pull, or push mutation attributed to `repo_root` in `Git -> Console`.
+fn log_branch_console(
+    state: &WorkbenchState,
+    repo_root: &str,
+    cmd: &str,
+    exit_code: Option<i32>,
+    output: &str,
+) {
     if let Ok(mut controller) = state.controller.try_borrow_mut() {
-        controller.git_log_mut().record_git_console_now(cmd, exit_code, output);
+        let root_opt = (!repo_root.trim().is_empty()).then(|| std::path::Path::new(repo_root));
+        controller.git_log_mut().record_git_console_in_repo(
+            root_opt,
+            cmd,
+            std::time::Instant::now(),
+            exit_code,
+            output,
+        );
     }
 }
 
-/// Records a localized failure in both notice and popup error block.
+/// Publishes a bridged toast notification for branch operation outcomes.
+fn push_branch_toast(state: &mut WorkbenchState, severity: ToastSeverity, body: &str) {
+    state.shell.notifications.push_bridged_notice(
+        severity,
+        body,
+        "git-branches",
+        feedback::current_epoch_ms(),
+    );
+}
+
+/// Records a localized failure in notice, toast, and popup error block.
 fn record_error(state: &mut WorkbenchState, message: String, retry: Option<BranchRetry>) {
+    push_branch_toast(state, ToastSeverity::Error, &message);
     state.shell.notice = Some(message.clone());
     state.shell.branch_flow.error = Some(BranchFlowErrorUi { message, retry });
 }

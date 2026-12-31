@@ -8,6 +8,7 @@ mod flow_banner;
 mod inline_forms;
 mod list_view;
 mod multi_repo;
+mod quick_strip;
 mod widgets;
 
 use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
@@ -79,6 +80,7 @@ pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: N
         return;
     }
     actions_view::emit_filter_input(writer, context, menu.child(1));
+    quick_strip::emit_quick_action_strip(writer, context, menu.child(4));
     actions_view::emit_quick_actions(writer, context, menu.child(2));
     flow_banner::emit_branch_flow_banner(writer, context, menu.child(3));
     inline_forms::emit_inline_form(writer, context, menu.child(15));
@@ -179,6 +181,9 @@ mod w22_tests;
 #[cfg(test)]
 #[path = "branch/w39_tests.rs"]
 mod w39_tests;
+#[cfg(test)]
+#[path = "branch/w55_tests.rs"]
+mod w55_tests;
 #[cfg(test)]
 #[path = "branch_tests.rs"]
 mod tests;

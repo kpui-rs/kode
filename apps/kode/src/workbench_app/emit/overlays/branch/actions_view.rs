@@ -7,9 +7,12 @@ use kode_git::commit_flow::{BranchNameIssue, validate_branch_name};
 use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
-use crate::workbench_app::emit::common::{command_action, g3_action, spacer, text_button};
+use crate::workbench_app::controller::git_commit::branch_ops::w22_actions::{
+    ACTION_QUICK_FETCH, encode_branch_action,
+};
+use crate::workbench_app::emit::common::{command_action, spacer, text_button};
 use crate::workbench_app::i18n::{tr, tr_args};
-use crate::workbench_app::messages::{Command, G3Command};
+use crate::workbench_app::messages::Command;
 
 use super::super::super::common::RenderContext;
 use super::super::branch_actions::BRANCH_LIST_WIDTH_PX;
@@ -67,7 +70,11 @@ pub(super) fn emit_filter_input(
     let fetch_action = if busy {
         command_action(context, Command::Noop)
     } else {
-        g3_action(context, G3Command::GitLogFetch)
+        context
+            .routes
+            .extra_w9
+            .branch_toggle_menu
+            .bind(encode_branch_action(ACTION_QUICK_FETCH, 0))
     };
     writer.begin_container(node.child(4), context.styles.shell.controls.icon_button);
     apply_fixed_size(writer, 24.0, 24.0);

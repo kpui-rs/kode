@@ -33,6 +33,7 @@ pub(crate) const ACTION_CANCEL_INLINE_FORM: u64 = 0x06 << 56;
 pub(crate) const ACTION_WT_FOCUS_BRANCH: u64 = 0x07 << 56;
 pub(crate) const ACTION_WT_FOCUS_PATH: u64 = 0x08 << 56;
 pub(crate) const ACTION_WT_TOGGLE_CREATE: u64 = 0x09 << 56;
+pub(crate) const ACTION_QUICK_FETCH: u64 = 0x0A << 56;
 
 /// Packs a Wave 22 action tag with an interned reference ID payload.
 #[must_use]
@@ -120,6 +121,7 @@ pub(crate) fn dispatch_tagged_branch_action(
         ACTION_WT_FOCUS_BRANCH => set_worktree_focus(state, false),
         ACTION_WT_FOCUS_PATH => set_worktree_focus(state, true),
         ACTION_WT_TOGGLE_CREATE => toggle_worktree_create_branch(state),
+        ACTION_QUICK_FETCH => super::flow::reduce_fetch_active_repo(state)?,
         other => return super::w23_safety::dispatch_w23_action(state, other, payload),
     }
     Ok(true)
@@ -261,6 +263,34 @@ pub(crate) fn submit_inline_form(state: &mut WorkbenchState) -> Result<(), Strin
     Ok(())
 }
 
+/// Records an inline branch mutation in `Git -> Console` attributed to `repo_root` and emits a toast.
+fn log_and_toast(
+    state: &mut WorkbenchState,
+    repo_root: &Path,
+    cmd: &str,
+    ok: bool,
+    output: &str,
+    message: &str,
+) {
+    use crate::workbench_app::services::notifications::ToastSeverity;
+    if let Ok(mut controller) = state.controller.try_borrow_mut() {
+        controller.git_log_mut().record_git_console_in_repo(
+            Some(repo_root),
+            cmd,
+            std::time::Instant::now(),
+            Some(if ok { 0 } else { 1 }),
+            output,
+        );
+    }
+    let severity = if ok { ToastSeverity::Success } else { ToastSeverity::Error };
+    state.shell.notifications.push_bridged_notice(
+        severity,
+        message,
+        "git-branches",
+        crate::workbench_app::messages::feedback::current_epoch_ms(),
+    );
+}
+
 /// Executes the inline Checkout Tag/Revision form against `root`.
 fn submit_checkout_tag(state: &mut WorkbenchState, root: &Path, input: &str) {
     let target = input.trim();
@@ -268,6 +298,7 @@ fn submit_checkout_tag(state: &mut WorkbenchState, root: &Path, input: &str) {
         set_inline_error(state, tr("git-w22-ref-empty"));
         return;
     }
+    let cmd = format!("git checkout {target}");
     match execute_checkout_ref(root, target) {
         Ok(()) => {
             state.shell.branch_flow.reset_popup_nav();
@@ -278,12 +309,14 @@ fn submit_checkout_tag(state: &mut WorkbenchState, root: &Path, input: &str) {
                 controller.sync_branch_label_from_head();
             }
             refresh_active_repo_views(state);
-            state.shell.notice = Some(tr_args(
-                "git-branch-switched",
-                &[("name", ArgValue::Str(target))],
-            ));
+            let msg = tr_args("git-branch-switched", &[("name", ArgValue::Str(target))]);
+            log_and_toast(state, root, &cmd, true, "", &msg);
+            state.shell.notice = Some(msg);
         }
-        Err(err) => set_inline_error(state, err),
+        Err(err) => {
+            log_and_toast(state, root, &cmd, false, &err, &err);
+            set_inline_error(state, err);
+        }
     }
 }
 
@@ -305,21 +338,24 @@ fn submit_new_worktree(
         set_inline_error(state, issue.detail().to_owned());
         return;
     }
+    let cmd = format!("git worktree add {path_trimmed} {branch_trimmed}");
     match execute_add_worktree(root, Path::new(path_trimmed), branch_trimmed, create_branch) {
         Ok(()) => {
             state.shell.branch_flow.reset_popup_nav();
             state.shell.w6.branch_menu_ref = None;
             state.shell.close_popup();
             refresh_active_repo_views(state);
-            state.shell.notice = Some(tr_args(
+            let msg = tr_args(
                 "git-w22-worktree-created",
-                &[
-                    ("branch", ArgValue::Str(branch_trimmed)),
-                    ("path", ArgValue::Str(path_trimmed)),
-                ],
-            ));
+                &[("branch", ArgValue::Str(branch_trimmed)), ("path", ArgValue::Str(path_trimmed))],
+            );
+            log_and_toast(state, root, &cmd, true, "", &msg);
+            state.shell.notice = Some(msg);
         }
-        Err(err) => set_inline_error(state, err),
+        Err(err) => {
+            log_and_toast(state, root, &cmd, false, &err, &err);
+            set_inline_error(state, err);
+        }
     }
 }
 
@@ -334,20 +370,23 @@ fn submit_rename_branch(state: &mut WorkbenchState, root: &Path, old_name: &str,
         set_inline_error(state, tr("git-w22-rename-unchanged"));
         return;
     }
+    let cmd = format!("git branch -m {old_name} {target}");
     match execute_rename_branch(root, old_name, target) {
         Ok(()) => {
             state.shell.branch_flow.reset_popup_nav();
             state.shell.w6.branch_menu_ref = None;
             refresh_active_repo_views(state);
-            state.shell.notice = Some(tr_args(
+            let msg = tr_args(
                 "git-w22-branch-renamed",
-                &[
-                    ("old", ArgValue::Str(old_name)),
-                    ("new", ArgValue::Str(target)),
-                ],
-            ));
+                &[("old", ArgValue::Str(old_name)), ("new", ArgValue::Str(target))],
+            );
+            log_and_toast(state, root, &cmd, true, "", &msg);
+            state.shell.notice = Some(msg);
         }
-        Err(err) => set_inline_error(state, err),
+        Err(err) => {
+            log_and_toast(state, root, &cmd, false, &err, &err);
+            set_inline_error(state, err);
+        }
     }
 }
 
