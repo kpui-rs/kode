@@ -359,7 +359,9 @@ pub(crate) fn hit_test_blame_tooltip(
     ctx: &EventCtx<'_>,
     pos: Point<Px>,
 ) -> Option<(TooltipTargetId, Rect<Px>, Option<String>)> {
-    if !state.shell.w6.blame_visible {
+    if !state.shell.w6.blame_visible
+        || crate::workbench_app::emit::overlays::blame_popover::is_blame_popover_open(state)
+    {
         return None;
     }
     let target = super::blame_ui::resolve_active_blame_target(state)?;

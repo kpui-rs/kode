@@ -39,10 +39,10 @@ pub(crate) const BLAME_POPOVER_CARD_KEY: NodeKey =
     NodeKey::from_str("kode/editor/blame-popover/card");
 /// Logical width sized to display a full 40-char SHA-1 OID cleanly without wrapping.
 pub(crate) const BLAME_POPOVER_WIDTH_PX: f32 = 352.0;
-/// Reserved popover height when rendering a committed revision with OID metadata.
-pub(crate) const BLAME_POPOVER_HEIGHT_COMMITTED_PX: f32 = 196.0;
-/// Reserved popover height when rendering an uncommitted working-tree line.
-pub(crate) const BLAME_POPOVER_HEIGHT_UNCOMMITTED_PX: f32 = 168.0;
+/// Estimated popover height used for viewport clamping when rendering a committed revision.
+pub(crate) const BLAME_POPOVER_HEIGHT_COMMITTED_PX: f32 = 160.0;
+/// Estimated popover height used for viewport clamping when rendering an uncommitted line.
+pub(crate) const BLAME_POPOVER_HEIGHT_UNCOMMITTED_PX: f32 = 142.0;
 
 /// Payload range routed cleanly through `context.routes.w10.gutter_popup_op`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -95,10 +95,11 @@ impl BlamePopoverState {
     }
 }
 
-/// Opens the anchored blame popover for `popover`.
+/// Opens the anchored blame popover for `popover` and clears any active hover tooltip.
 pub(crate) fn open_blame_popover(state: &mut WorkbenchState, popover: BlamePopoverState) {
     state.shell.w6.editor_context_menu = None;
     state.shell.w6.git_gutter_sync.set_gutter_menu(None);
+    state.w10.tooltip.dismiss();
     state.shell.close_popup();
     state
         .shell
@@ -367,7 +368,7 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.on_click(route.bind(BlamePopoverAction::Dismiss.raw()));
 
     writer.begin_container(BLAME_POPOVER_CARD_KEY, context.styles.shell.preview.toc_floating);
-    let _ = Anchored::apply_box(writer, origin.x.0, origin.y.0, BLAME_POPOVER_WIDTH_PX, card_h);
+    let _ = Anchored::apply_fixed_width(writer, origin.x.0, origin.y.0, BLAME_POPOVER_WIDTH_PX);
     writer.a11y(SemanticRole::Menu, &menu_label);
     writer.on_click(command_action(context, Command::Noop));
 

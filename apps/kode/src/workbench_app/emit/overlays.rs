@@ -54,6 +54,9 @@ pub(crate) fn mark_scrim_a11y(writer: &mut SlotWriter) {
 }
 
 /// Emits overlays after the base shell so their interactive nodes paint last.
+///
+/// Passive notification toasts emit strictly first so every interactive picker, menu, popover,
+/// and modal paints on top of them in strict DFS overlay flush order.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let _emit_guard = crate::workbench_app::telemetry::EmitPhaseGuard::enter();
     emit_shell_menus(writer, context);
@@ -137,8 +140,10 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     perf_hud::emit_perf_hud(writer, context, &context.shell.w6.telemetry);
 }
 
-/// Emits dock overflow, terminal menus/profile popover, Explorer menu, and editor context menu.
+/// Emits passive notification toasts first so every interactive overlay paints above them,
+/// followed by dock overflow, terminal menus/profile popover, Explorer menu, and editor menus.
 fn emit_shell_menus(writer: &mut SlotWriter, context: &RenderContext<'_>) {
+    toasts::emit_toasts(writer, context, &context.shell.notifications);
     menu::emit(writer, context);
     terminal_menu::emit(writer, context);
     terminal_profile_popover::emit(writer, context);
@@ -215,10 +220,9 @@ fn emit_find_in_files_overlay(writer: &mut SlotWriter, context: &RenderContext<'
     find_in_files_dialog::emit_overlay_scrim(writer, context);
 }
 
-/// Emits live right-top Toast stack, Notifications drawer, and real `PluginHost` consent modal.
+/// Emits interactive Notifications drawer and real `PluginHost` consent modal.
 fn emit_feedback_overlays(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     use crate::workbench_app::messages::feedback::FeedbackMsg;
-    toasts::emit_toasts(writer, context, &context.shell.notifications);
     toasts::emit_notifications_drawer(writer, context, &context.shell.notifications);
     let fb = &context.routes.feedback;
     plugin_consent::emit_consent_dialog(

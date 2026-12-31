@@ -255,6 +255,53 @@ fn opening_branch_popup_syncs_active_sub_repo_to_active_editor_tab() {
 }
 
 #[test]
+fn opening_branch_popup_on_sub_repo_immediately_populates_sub_repo_branches() {
+    let tmp = W56TempWorkspace::new("editor-repo-branches-immediate");
+    let repo_a = tmp.init_repo("repo-a", "a.rs");
+    run_git(&repo_a, &["checkout", "-q", "-b", "feat-a"]);
+    let repo_b = tmp.init_repo("repo-b", "b.rs");
+    run_git(&repo_b, &["checkout", "-q", "-b", "feat-b"]);
+    let discovered = discover_workspace_repos(&tmp.root, 2);
+    let idx_a = discovered
+        .iter()
+        .position(|r| r.name == "repo-a")
+        .unwrap_or_else(|| panic!("missing repo-a"));
+    let idx_b = discovered
+        .iter()
+        .position(|r| r.name == "repo-b")
+        .unwrap_or_else(|| panic!("missing repo-b"));
+
+    let mut wb = KodeWorkbench::new(&tmp.root).unwrap_or_else(|e| panic!("open wb: {e}"));
+    wb.set_multi_repo_active_keeping_stale_repo_for_test(discovered, Some(idx_a));
+    wb.open_file("repo-b/b.rs")
+        .unwrap_or_else(|e| panic!("open b.rs: {e}"));
+
+    let controller = std::rc::Rc::new(std::cell::RefCell::new(wb));
+    let mut state = WorkbenchState::new(controller, WindowId::INVALID);
+    toggle_popup(&mut state, PopupKind::Branch)
+        .unwrap_or_else(|e| panic!("open branch popup: {e}"));
+
+    assert_eq!(state.shell.open_popup, Some(PopupKind::Branch));
+    assert_eq!(state.shell.w6.git_multi.active_index, Some(idx_b));
+    let ctrl = state.controller.borrow();
+    let local_names: Vec<String> = ctrl
+        .branch_inventory()
+        .local()
+        .iter()
+        .map(|b| b.name().to_owned())
+        .collect();
+    assert!(
+        local_names.iter().any(|n| n == "feat-b") && local_names.iter().any(|n| n == "main"),
+        "opening Branch Popup on repo-b/b.rs must immediately list repo-b local branches without clicking Fetch; got {local_names:?}"
+    );
+    assert!(
+        !local_names.iter().any(|n| n == "feat-a"),
+        "repo-a branches must not leak into repo-b popup list; got {local_names:?}"
+    );
+    assert_eq!(ctrl.branch_inventory().current_branch(), Some("feat-b"));
+}
+
+#[test]
 fn completion_toast_replaces_in_progress_background_git_notice() {
     let mut state = WorkbenchState::new(
         std::rc::Rc::new(std::cell::RefCell::new(
