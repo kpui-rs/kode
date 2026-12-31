@@ -93,6 +93,7 @@ pub(super) fn dispatch_multicursor_command(
     flags: McDispatchFlags,
 ) -> bool {
     let tab_width = active_tab_width(state);
+    let indent_use_tabs = state.shell.statusbar_picker.indent_use_tabs;
     let extra_carets = state.shell.w6.editor_extra_carets.clone();
     let extra_sels = state.shell.w6.editor_extra_selections.clone();
     let result = state
@@ -101,7 +102,10 @@ pub(super) fn dispatch_multicursor_command(
         .map_err(|_| "workbench controller is already borrowed".to_string())
         .and_then(|mut c| {
             c.ensure_active_selection_set(&extra_carets, &extra_sels);
-            let opts = c.multicursor_edit_options(tab_width, flags.auto_pairs);
+            let mut opts = c.multicursor_edit_options(tab_width, flags.auto_pairs);
+            if let Some(use_tabs) = indent_use_tabs {
+                opts = opts.with_use_tabs(use_tabs);
+            }
             c.apply_multicursor_command_tuple(&command, &opts, flags.non_coalescing)
         });
     match result {
@@ -216,6 +220,7 @@ pub(crate) fn handle_editor_tab(state: &mut WorkbenchState, shift: bool) -> bool
 /// Handles `Ctrl+]` (indent lines) and `Ctrl+[` (outdent lines).
 pub(super) fn handle_indent_chord(state: &mut WorkbenchState, outdent: bool) -> bool {
     let tab_width = active_tab_width(state);
+    let indent_use_tabs = state.shell.statusbar_picker.indent_use_tabs;
     let extra_carets = state.shell.w6.editor_extra_carets.clone();
     let extra_sels = state.shell.w6.editor_extra_selections.clone();
     let res = state
@@ -224,7 +229,10 @@ pub(super) fn handle_indent_chord(state: &mut WorkbenchState, outdent: bool) -> 
         .map_err(|_| "editor busy".to_string())
         .and_then(|mut c| {
             c.ensure_active_selection_set(&extra_carets, &extra_sels);
-            let opts = c.multicursor_edit_options(tab_width, false);
+            let mut opts = c.multicursor_edit_options(tab_width, false);
+            if let Some(use_tabs) = indent_use_tabs {
+                opts = opts.with_use_tabs(use_tabs);
+            }
             let cmd = if outdent {
                 MultiCursorCommand::OutdentTab
             } else {

@@ -206,6 +206,17 @@ fn build_snapshot(context: &RenderContext<'_>) -> StatusSnapshot {
             &[("count", ArgValue::Int(context.view.selected_chars as i64))],
         )
     });
+    let indent_label = if context.shell.statusbar_picker.indent_use_tabs == Some(true) {
+        match crate::workbench_app::i18n::app_locale() {
+            kode_core::i18n::LocaleId::ZhCn => format!("制表符: {}", context.tab_spaces),
+            kode_core::i18n::LocaleId::EnUs => format!("Tabs: {}", context.tab_spaces),
+        }
+    } else {
+        tr_args(
+            "statusbar-indent-spaces",
+            &[("count", ArgValue::Int(context.tab_spaces as i64))],
+        )
+    };
     StatusSnapshot {
         errors: context.view.diagnostics.errors,
         warnings: context.view.diagnostics.warnings,
@@ -213,10 +224,7 @@ fn build_snapshot(context: &RenderContext<'_>) -> StatusSnapshot {
         selection_summary,
         cursor_line: context.view.cursor_line,
         cursor_col: context.view.cursor_column,
-        indent_label: tr_args(
-            "statusbar-indent-spaces",
-            &[("count", ArgValue::Int(context.tab_spaces as i64))],
-        ),
+        indent_label,
         eol: context.view.eol,
         encoding: context.view.encoding,
         language,

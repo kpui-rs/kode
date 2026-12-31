@@ -39,12 +39,21 @@ pub(crate) const ENCODING_OPTIONS: [&str; 6] = [
     "Shift-JIS",
 ];
 
-/// Supported line-ending choices surfaced by the EOL picker.
+/// Supported line-ending choices surfaced by the EOL picker and status notices.
 pub(crate) const EOL_OPTIONS: [&str; 2] = ["LF", "CRLF"];
 
-/// Supported indentation choices surfaced by the Indent picker.
-pub(crate) const INDENT_OPTIONS: [(&str, u8); 3] =
-    [("Spaces: 2", 2), ("Spaces: 4", 4), ("Spaces: 8", 8)];
+/// Descriptive row labels shown inside the anchored EOL picker popover.
+pub(crate) const EOL_DISPLAY_LABELS: [&str; 2] = ["LF (Unix)", "CRLF (Windows)"];
+
+/// Supported indentation choices surfaced by the Indent picker `(label, width, use_tabs)`.
+pub(crate) const INDENT_OPTIONS: [(&str, u8, bool); 6] = [
+    ("Spaces: 2", 2, false),
+    ("Spaces: 4", 4, false),
+    ("Spaces: 8", 8, false),
+    ("Tabs: 2", 2, true),
+    ("Tabs: 4", 4, true),
+    ("Tabs: 8", 8, true),
+];
 
 use crate::workbench_app::chrome::tokens::{
     STATUS_PICKER_CARD_W_PX as PICKER_CARD_WIDTH_PX, STATUS_PICKER_ROW_H_PX as PICKER_ROW_HEIGHT_PX,
@@ -83,6 +92,8 @@ pub(crate) struct PermanentDeleteConfirmState {
 pub(crate) struct StatusbarPickerState {
     pub(crate) open: Option<StatusbarPickerKind>,
     pub(crate) language_scroll: usize,
+    /// Explicit indent-mode override selected from the statusbar picker (`None` auto-detects).
+    pub(crate) indent_use_tabs: Option<bool>,
     pub(crate) encoding_mode: EncodingPickerMode,
     pub(crate) encoding_dirty_confirm: bool,
     pub(crate) encoding_lossy_warning: bool,
@@ -94,6 +105,36 @@ pub(crate) struct StatusbarPickerState {
 }
 
 impl StatusbarPickerState {
+    /// Returns a compact hash covering every visible picker field so `REGION_OVERLAY`
+    /// invalidates when switching pickers, scrolling languages, or toggling guards.
+    #[must_use]
+    pub(crate) fn impact_hash(&self) -> u64 {
+        let mut h = self.open.map_or(0_u64, |k| 1 + k as u64);
+        match self.open {
+            Some(StatusbarPickerKind::Language) => {
+                h = h.rotate_left(7) ^ (self.language_scroll as u64);
+            }
+            Some(StatusbarPickerKind::Indent) => {
+                h = h.rotate_left(3) ^ match self.indent_use_tabs {
+                    None => 0,
+                    Some(false) => 1,
+                    Some(true) => 2,
+                };
+            }
+            Some(StatusbarPickerKind::Encoding) => {
+                h = h.rotate_left(3) ^ u64::from(self.encoding_mode == EncodingPickerMode::Save);
+                h = h.rotate_left(1) ^ u64::from(self.encoding_dirty_confirm);
+                h = h.rotate_left(1) ^ u64::from(self.encoding_lossy_warning);
+                h = h.rotate_left(5) ^ self.pending_reopen_encoding.map_or(0, |v| 1 + u64::from(v));
+                h = h.rotate_left(5) ^ self.pending_lossy_encoding.map_or(0, |v| 1 + u64::from(v));
+            }
+            _ => {}
+        }
+        h = h.rotate_left(1) ^ u64::from(self.conflict_banner.is_some());
+        h = h.rotate_left(1) ^ u64::from(self.permanent_delete_confirm.is_some());
+        h
+    }
+
     /// Toggles the requested picker, closing it when already open.
     pub(crate) fn toggle(&mut self, kind: StatusbarPickerKind) {
         if self.open == Some(kind) {
@@ -149,6 +190,19 @@ fn estimate_picker_height(kind: StatusbarPickerKind, state: &StatusbarPickerStat
     (rows as f32 * pitch + 14.0).min(360.0)
 }
 
+/// Computes the clamped top-left anchor `(x, y)` positioning the picker cleanly above the statusbar.
+pub(crate) fn compute_picker_origin(
+    viewport_w: f32,
+    viewport_h: f32,
+    kind: StatusbarPickerKind,
+    state: &StatusbarPickerState,
+) -> (f32, f32, f32) {
+    let est_h = estimate_picker_height(kind, state);
+    let x = (viewport_w - PICKER_CARD_WIDTH_PX - 12.0).max(8.0);
+    let y = (viewport_h - 26.0 - 6.0 - est_h).max(8.0);
+    (x, y, est_h)
+}
+
 /// Emits the active statusbar picker wrapped in a dismissible scrim anchored above the statusbar.
 pub(crate) fn emit_open_picker(
     writer: &mut SlotWriter,
@@ -161,9 +215,12 @@ pub(crate) fn emit_open_picker(
     };
     let scrim = key("kode/statusbar/picker/scrim");
     let root = key("kode/statusbar/picker");
-    let est_h = estimate_picker_height(kind, state);
-    let x = (context.viewport.width.0 - PICKER_CARD_WIDTH_PX - 12.0).max(8.0);
-    let y = (context.viewport.height.0 - 26.0 - 6.0 - est_h).max(8.0);
+    let (x, y, _est_h) = compute_picker_origin(
+        context.viewport.width.0,
+        context.viewport.height.0,
+        kind,
+        state,
+    );
     let sb = &context.routes.statusbar;
 
     writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
@@ -221,7 +278,7 @@ fn emit_font_size_picker(
     }
 }
 
-/// Emits clickable line-ending options (`LF`, `CRLF`) with active checkmark.
+/// Emits clickable line-ending options (`LF (Unix)`, `CRLF (Windows)`) with active checkmark.
 fn emit_eol_picker(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -234,7 +291,8 @@ fn emit_eol_picker(
         } else {
             " "
         };
-        let label = format!("{mark} {option}");
+        let display = EOL_DISPLAY_LABELS.get(idx).copied().unwrap_or(option);
+        let label = format!("{mark} {display}");
         emit_action_row(
             writer,
             styles,
@@ -342,15 +400,16 @@ fn emit_encoding_picker(
     writer.text_styled(root.child(102), styles.text_dim, hint);
 }
 
-/// Emits indentation width presets wired to `SetTabSize` with active checkmark.
+/// Emits indentation width and spaces/tabs presets wired to `SetIndent` with active checkmark.
 fn emit_indent_picker(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     styles: &StatusbarStyles,
     root: NodeKey,
 ) {
-    for (idx, &(label, size)) in INDENT_OPTIONS.iter().enumerate() {
-        let mark = if context.shell.settings.tab_size == size {
+    let active_use_tabs = context.shell.statusbar_picker.indent_use_tabs.unwrap_or(false);
+    for (idx, &(label, size, use_tabs)) in INDENT_OPTIONS.iter().enumerate() {
+        let mark = if context.shell.settings.tab_size == size && active_use_tabs == use_tabs {
             "✓"
         } else {
             " "
@@ -364,7 +423,7 @@ fn emit_indent_picker(
             context
                 .routes
                 .statusbar
-                .bind(StatusbarMsg::SetTabSize(size).encode()),
+                .bind(StatusbarMsg::SetIndent { size, use_tabs }.encode()),
         );
     }
 }
@@ -377,8 +436,10 @@ fn emit_action_row(
     label: &str,
     action: kpui::prelude::BoundAction,
 ) {
+    let a11y_label = label.trim_start_matches(['✓', ' ']);
     writer.begin_container(row, styles.picker_row);
     writer.on_click(action);
+    writer.a11y(kpui::prelude::SemanticRole::Button, a11y_label);
     writer.text_styled(row.child(1), styles.text_tnum, label);
     writer.end();
 }
@@ -426,42 +487,4 @@ fn emit_visibility_menu(
             .statusbar
             .bind(StatusbarMsg::ResetVisibility.encode()),
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use kpui::prelude::{HeadlessHost, Px, SemanticRole, Size, WindowId};
-
-    #[test]
-    fn statusbar_picker_scrim_exposes_region_role_not_button() {
-        let mut session = crate::fixture::create_workbench_runtime_with_settings(
-            &kode_core::WorkbenchSettings::new(),
-            crate::workbench_app::shell_state::SettingsState::default(),
-            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-            env!("CARGO_MANIFEST_DIR"),
-            WindowId::INVALID,
-        )
-        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
-        session
-            .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::Statusbar(
-                StatusbarMsg::TogglePicker(StatusbarPickerKind::Eol),
-            ))
-            .unwrap_or_else(|e| panic!("open statusbar picker: {e}"));
-        let scrim = key("kode/statusbar/picker/scrim");
-        let overlay = session.scopes.overlay;
-        let kernel = session.runtime.kernel();
-        let idx = kernel
-            .committed_scope_slots(overlay)
-            .unwrap_or(&[])
-            .iter()
-            .position(|slot| slot.key == scrim)
-            .unwrap_or_else(|| panic!("missing statusbar picker scrim"));
-        let a11y = kernel.committed_a11y(overlay, idx as u32);
-        assert_eq!(
-            a11y.map(|(role, _)| role),
-            Some(SemanticRole::Region),
-            "statusbar picker scrim must expose SemanticRole::Region, got {a11y:?}"
-        );
-    }
 }
