@@ -178,17 +178,11 @@ mod flow_tests;
 #[path = "branch/popup_tests.rs"]
 mod popup_tests;
 #[cfg(test)]
-#[path = "branch/w22_tests.rs"]
-mod w22_tests;
+#[path = "branch/branch_multi_repo_tests.rs"]
+mod branch_multi_repo_tests;
 #[cfg(test)]
-#[path = "branch/w39_tests.rs"]
-mod w39_tests;
-#[cfg(test)]
-#[path = "branch/w55_tests.rs"]
-mod w55_tests;
-#[cfg(test)]
-#[path = "branch/w56_tests.rs"]
-mod w56_tests;
+#[path = "branch/branch_popup_flow_tests.rs"]
+mod branch_popup_flow_tests;
 #[cfg(test)]
 #[path = "branch_tests.rs"]
 mod tests;

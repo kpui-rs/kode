@@ -24,13 +24,13 @@ mod redesign_tests;
 pub(crate) mod schema;
 pub(crate) mod scroll;
 #[cfg(test)]
-mod tests_dd16;
+mod settings_keymap_and_layout_tests;
 #[cfg(test)]
 mod tests_workbench;
 #[cfg(test)]
 mod tests_k3;
 #[cfg(test)]
-mod tests_phase9_w3;
+mod settings_controls_and_hooks_tests;
 #[cfg(test)]
 mod tests_plugins;
 #[cfg(test)]

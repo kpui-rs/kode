@@ -14,9 +14,6 @@ use crate::workbench_app::shell_state::PendingPushRetry;
 
 #[path = "stage_ops.rs"]
 mod stage_ops;
-#[cfg(test)]
-#[path = "tests_w53_commit_ux.rs"]
-mod tests_w53_commit_ux;
 
 pub(crate) use self::stage_ops::{
     format_stage_batch_command, record_stage_console, toggle_stage_bucket,

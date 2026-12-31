@@ -226,6 +226,7 @@ fn font_size_stepper_is_compact_and_font_family_control_is_right_aligned() {
 
 #[test]
 fn leaf_keymap_breadcrumb_omits_separator_in_active_locale() {
+    let _locale_guard = crate::workbench_app::i18n::test_locale_guard();
     let ws = TempWorkspace::new("keymap-bc");
     let (_, mut session) = open_settings_session(&ws, "{}\n");
     session

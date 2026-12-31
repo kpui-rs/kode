@@ -463,10 +463,8 @@ pub(crate) fn bind_row_secondary_click(
 mod tests;
 
 #[cfg(test)]
-mod w33_tests;
+mod explorer_filter_tests;
 #[cfg(test)]
-mod w35_tests;
+mod explorer_reveal_tests;
 #[cfg(test)]
-mod w39_reveal_tests;
-#[cfg(test)]
-mod w52_tests;
+mod explorer_ux_tests;
