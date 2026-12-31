@@ -19,6 +19,8 @@ use crate::{
 mod dd03_tests;
 #[path = "tests/edit_tests.rs"]
 mod edit_tests;
+#[path = "tests/fuzz_rope.rs"]
+mod fuzz_rope;
 #[path = "tests/persistence_tests.rs"]
 mod persistence_tests;
 #[path = "tests/wp_d1a_tests.rs"]
