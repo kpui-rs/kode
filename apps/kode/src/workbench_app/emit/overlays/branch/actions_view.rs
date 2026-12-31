@@ -7,9 +7,6 @@ use kode_git::commit_flow::{BranchNameIssue, validate_branch_name};
 use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter};
 
 use crate::icons::KodeIcon;
-use crate::workbench_app::controller::git_commit::branch_ops::w22_actions::{
-    ACTION_QUICK_FETCH, encode_branch_action,
-};
 use crate::workbench_app::emit::common::{command_action, spacer, text_button};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::Command;
@@ -29,7 +26,10 @@ enum QuickActionIcon {
     Blank,
 }
 
-/// Emits the search row (`height: 28px`) with right-side `24×24` Update and Settings icon buttons.
+/// Emits the search row (`height: 28px`) with the right-side `24×24` Settings icon button.
+///
+/// The redundant header Fetch icon is omitted because `Fetch` is already prominent in the
+/// quick-action pill strip immediately below.
 pub(super) fn emit_filter_input(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -37,10 +37,7 @@ pub(super) fn emit_filter_input(
 ) {
     let a11y_lbl = tr("git-branch-filter-a11y");
     let placeholder = tr("git-branch-filter-placeholder");
-    let fetch_lbl = tr("git-branch-fetch");
     let settings_lbl = tr("topbar-a11y-settings");
-    let busy = context.shell.branch_flow.is_busy();
-    let muted_color = context.shell.theme.colors().text_muted;
     writer.begin_container(node, context.styles.shell.frame.topbar_group);
     apply_fixed_size(writer, BRANCH_LIST_WIDTH_PX, 34.0);
     writer.begin_container(node.child(1), context.styles.shell.dock.input);
@@ -67,27 +64,6 @@ pub(super) fn emit_filter_input(
         );
     }
     writer.end();
-    let fetch_action = if busy {
-        command_action(context, Command::Noop)
-    } else {
-        context
-            .routes
-            .extra_w9
-            .branch_toggle_menu
-            .bind(encode_branch_action(ACTION_QUICK_FETCH, 0))
-    };
-    writer.begin_container(node.child(4), context.styles.shell.controls.icon_button);
-    apply_fixed_size(writer, 24.0, 24.0);
-    writer.on_click(fetch_action);
-    writer.a11y(SemanticRole::Button, &fetch_lbl);
-    emit_action_glyph(
-        writer,
-        context,
-        node.child(4).child(1),
-        BranchActionGlyph::HeaderUpdate,
-        muted_color,
-    );
-    writer.end();
     writer.begin_container(node.child(5), context.styles.shell.controls.icon_button);
     apply_fixed_size(writer, 24.0, 24.0);
     writer.on_click(command_action(context, Command::ToggleSettings));
@@ -102,10 +78,12 @@ pub(super) fn emit_filter_input(
     writer.end();
 }
 
-/// Builds the two action sections matching `ref-4`: 3 global VCS rows + 3 branch/worktree rows.
+/// Builds the non-duplicated menu action rows: Update/Commit + New Worktree/Checkout Tag.
+///
+/// `New Branch…` and `Push` live in the quick-action pill strip above to avoid duplicate rows.
 fn quick_action_rows(
     context: &RenderContext<'_>,
-) -> [(QuickActionIcon, String, &'static str, BoundAction, bool); 6] {
+) -> [(QuickActionIcon, String, &'static str, BoundAction, bool); 4] {
     let busy = context.shell.branch_flow.is_busy();
     let noop = command_action(context, Command::Noop);
     let act = |cmd| if busy { noop } else { command_action(context, cmd) };
@@ -140,25 +118,11 @@ fn quick_action_rows(
             false,
         ),
         (
-            QuickActionIcon::Glyph(BranchActionGlyph::PushUpRight),
-            tr("git-branch-action-push"),
-            "Ctrl+Shift+K",
-            act(Command::PushCurrentBranch),
-            false,
-        ),
-        (
-            QuickActionIcon::Icon(KodeIcon::Plus),
-            tr("git-branch-action-new"),
-            "Ctrl+Alt+N",
-            act(Command::ToggleNewBranchInput),
-            true,
-        ),
-        (
             QuickActionIcon::Icon(KodeIcon::Worktree),
             tr("git-branch-action-new-worktree"),
             "",
             worktree_action,
-            false,
+            true,
         ),
         (
             QuickActionIcon::Blank,
@@ -188,8 +152,6 @@ pub(super) fn emit_quick_actions(
     let action_ids = [
         QuickActionId::UpdateProject,
         QuickActionId::Commit,
-        QuickActionId::Push,
-        QuickActionId::NewBranch,
         QuickActionId::NewWorktree,
         QuickActionId::CheckoutTag,
     ];

@@ -19,6 +19,7 @@ statusbar-restore-default = Restore Default
 statusbar-eol-unsupported = Line ending switch not supported yet: { $label }
 statusbar-eol-switched = Line ending changed: { $label }
 statusbar-eol-failed = Failed to change line ending: { $err }
+statusbar-eol-footer-hint = Converts buffer line endings (save to write to disk)
 statusbar-encoding-switch-unsupported = Encoding switch not supported yet: { $label }
 statusbar-encoding-switched = File encoding changed: { $label }
 statusbar-encoding-failed = Failed to change file encoding: { $err }

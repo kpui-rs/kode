@@ -19,6 +19,7 @@ statusbar-restore-default = 恢复默认
 statusbar-eol-unsupported = 暂不支持切换行尾序列：{ $label }
 statusbar-eol-switched = 已切换行尾序列：{ $label }
 statusbar-eol-failed = 无法切换行尾序列：{ $err }
+statusbar-eol-footer-hint = 转换缓冲区换行符（保存后写入磁盘）
 statusbar-encoding-switch-unsupported = 暂不支持切换文件编码：{ $label }
 statusbar-encoding-switched = 已切换文件编码：{ $label }
 statusbar-encoding-failed = 无法切换文件编码：{ $err }

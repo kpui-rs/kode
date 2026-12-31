@@ -11,7 +11,7 @@ mod multi_repo;
 mod quick_strip;
 mod widgets;
 
-use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
+use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter};
 
 use crate::workbench_app::emit::common::RenderContext;
 
@@ -75,6 +75,8 @@ pub(super) fn apply_row_height(writer: &mut SlotWriter, height_px: f32) {
 
 /// Emits the complete interactive Branch popup inside the shared popup menu surface.
 pub(super) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
+    // Expose Menu on the popup card so UIA does not collapse child rows into one composite Button.
+    writer.a11y(SemanticRole::Menu, "Branch Menu");
     if context.shell.branch_flow.prompt.is_some() {
         flow_banner::emit_branch_flow_banner(writer, context, menu.child(3));
         return;
@@ -184,6 +186,9 @@ mod w39_tests;
 #[cfg(test)]
 #[path = "branch/w55_tests.rs"]
 mod w55_tests;
+#[cfg(test)]
+#[path = "branch/w56_tests.rs"]
+mod w56_tests;
 #[cfg(test)]
 #[path = "branch_tests.rs"]
 mod tests;

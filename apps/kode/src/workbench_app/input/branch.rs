@@ -390,10 +390,6 @@ fn activate_quick_action(state: &mut WorkbenchState, action: QuickActionId) -> R
             state.shell.active_input = ActiveInput::Commit;
             Ok(())
         }
-        QuickActionId::Push => reduce_git_commit_message(state, WorkbenchMsg::PushCurrentBranch),
-        QuickActionId::NewBranch => {
-            reduce_git_commit_message(state, WorkbenchMsg::ToggleNewBranchInput)
-        }
         QuickActionId::NewWorktree => {
             w22_actions::open_new_worktree_form(state);
             Ok(())

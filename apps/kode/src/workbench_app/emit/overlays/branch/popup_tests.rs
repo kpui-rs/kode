@@ -244,8 +244,8 @@ fn branch_popup_matches_idea_header_actions_and_expandable_submenu() {
         .kernel()
         .committed_scope_slots(session.scopes.overlay)
         .unwrap_or_else(|| panic!("missing overlay slots"));
-    // Header has both Fetch (child 4) and Settings gear (child 5).
-    assert!(slots.iter().any(|s| s.key == popup.child(1).child(4)));
+    // Header omits redundant Fetch icon (child 4) and keeps Settings gear (child 5) with quick strip below.
+    assert!(!slots.iter().any(|s| s.key == popup.child(1).child(4)));
     assert!(slots.iter().any(|s| s.key == popup.child(1).child(5)));
     let texts: Vec<String> = slots
         .iter()
@@ -361,7 +361,7 @@ fn clicking_non_current_branch_row_opens_menu_and_checkout_switches_real_repo() 
         .kernel()
         .committed_a11y(session.scopes.overlay, submenu_idx as u32)
         .unwrap_or_else(|| panic!("submenu must expose a11y metadata"));
-    assert_eq!(submenu_role, kpui::prelude::SemanticRole::Menu);
+    assert_eq!(submenu_role, SemanticRole::Menu);
 
     let checkout_label = tr("git-branch-checkout");
     assert_eq!(checkout_label, "Checkout");
@@ -372,7 +372,7 @@ fn clicking_non_current_branch_row_opens_menu_and_checkout_switches_real_repo() 
                 .kernel()
                 .committed_a11y(session.scopes.overlay, idx as u32)
                 .is_some_and(|(role, label)| {
-                    role == kpui::prelude::SemanticRole::MenuItem && label == checkout_label
+                    role == SemanticRole::MenuItem && label == checkout_label
                 })
         })
         .unwrap_or_else(|| panic!("submenu must expose Checkout MenuItem"));

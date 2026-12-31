@@ -6,6 +6,9 @@
 
 use std::collections::VecDeque;
 
+/// Shared `progress_key` linking background Git progress notices to their completion toasts.
+pub(crate) const GIT_BG_PROGRESS_KEY: &str = "git:bg-op";
+
 /// Maximum simultaneously expanded Toast cards anchored at the right edge.
 pub(crate) const MAX_VISIBLE_TOASTS: usize = 4;
 /// Maximum retained entries inside the Notifications Center history drawer.
@@ -202,9 +205,10 @@ impl NotificationStore {
         self.last_bridged_notice = Some(text.to_owned());
         let body = elide_notice_body(text, 96);
         let severity = classify_legacy_notice(text);
+        let progress_key = is_background_progress_notice(text).then(|| GIT_BG_PROGRESS_KEY.to_owned());
         let _ = self.push(
             NotificationRequest {
-                progress_key: None,
+                progress_key,
                 severity,
                 title: crate::workbench_app::i18n::tr(severity.title_key()),
                 body,
@@ -224,14 +228,30 @@ impl NotificationStore {
         source: &'static str,
         now_ms: u64,
     ) {
+        self.push_bridged_notice_with_key(severity, text, source, None, now_ms);
+    }
+
+    /// Publishes a bridged notice tagged with an optional `progress_key` so completion toasts
+    /// automatically replace matching in-progress notices instead of stacking beneath them.
+    pub(crate) fn push_bridged_notice_with_key(
+        &mut self,
+        severity: ToastSeverity,
+        text: &str,
+        source: &'static str,
+        progress_key: Option<&str>,
+        now_ms: u64,
+    ) {
         if text.is_empty() {
             return;
         }
         self.last_bridged_notice = Some(text.to_owned());
         let body = elide_notice_body(text, 96);
+        let key = progress_key
+            .map(str::to_owned)
+            .or_else(|| is_background_progress_notice(text).then(|| GIT_BG_PROGRESS_KEY.to_owned()));
         let _ = self.push(
             NotificationRequest {
-                progress_key: None,
+                progress_key: key,
                 severity,
                 title: crate::workbench_app::i18n::tr(severity.title_key()),
                 body,
@@ -399,6 +419,15 @@ impl Default for NotificationStore {
 }
 
 use super::notification_classify::classify_legacy_notice;
+
+/// Detects background Git progress notices so they share [`GIT_BG_PROGRESS_KEY`] for in-place
+/// replacement when the operation completes.
+fn is_background_progress_notice(text: &str) -> bool {
+    let trimmed = text.trim();
+    (trimmed.starts_with("Running ") && trimmed.contains("in background"))
+        || trimmed.contains("后台运行")
+        || trimmed.contains("后台执行")
+}
 
 /// Elides long legacy notice strings cleanly on a UTF-8 char boundary so toasts never clip.
 fn elide_notice_body(text: &str, max_chars: usize) -> String {

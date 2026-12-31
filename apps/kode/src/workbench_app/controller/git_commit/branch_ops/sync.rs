@@ -408,12 +408,14 @@ fn log_branch_console(
     }
 }
 
-/// Publishes a bridged toast notification for branch operation outcomes.
+/// Publishes a bridged toast notification for branch operation outcomes, replacing any active
+/// matching in-progress background toast instead of stacking beneath it.
 fn push_branch_toast(state: &mut WorkbenchState, severity: ToastSeverity, body: &str) {
-    state.shell.notifications.push_bridged_notice(
+    state.shell.notifications.push_bridged_notice_with_key(
         severity,
         body,
         "git-branches",
+        Some(crate::workbench_app::services::notifications::GIT_BG_PROGRESS_KEY),
         feedback::current_epoch_ms(),
     );
 }

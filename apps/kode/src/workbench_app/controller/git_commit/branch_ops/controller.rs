@@ -26,6 +26,59 @@ impl KodeWorkbench {
         std::path::PathBuf::from(self.workspace_root_str())
     }
 
+    /// Selects the discovered sub-repository owning the currently active editor tab.
+    ///
+    /// Longest-prefix matching handles nested sub-repositories deterministically without
+    /// overriding explicit user switches made after the popup is already open.
+    pub(crate) fn sync_active_repo_to_active_editor(&mut self) -> bool {
+        if self.git_multi.repos.len() < 2 {
+            return false;
+        }
+        let Some(doc) = self.registry.active_document() else {
+            return false;
+        };
+        let raw_path = doc.display_path().trim();
+        if raw_path.is_empty() {
+            return false;
+        }
+        let doc_path = std::path::Path::new(raw_path);
+        let full_path = if doc_path.is_absolute() {
+            doc_path.to_path_buf()
+        } else {
+            std::path::Path::new(&self.workspace_root_str()).join(doc_path)
+        };
+        let Some(idx) = self.repo_index_for_path(&full_path) else {
+            return false;
+        };
+        if self.git_multi.active_index == Some(idx) {
+            return false;
+        }
+        self.switch_active_git_repo(idx)
+    }
+
+    /// Returns the index of the discovered repository whose worktree root best matches `path`.
+    fn repo_index_for_path(&self, path: &std::path::Path) -> Option<usize> {
+        let doc_canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let doc_norm = normalize_path_for_prefix(&doc_canon);
+        let mut best: Option<(usize, usize)> = None;
+        for (idx, repo) in self.git_multi.repos.iter().enumerate() {
+            let root_canon = std::fs::canonicalize(&repo.dirs.worktree_root)
+                .unwrap_or_else(|_| repo.dirs.worktree_root.clone());
+            let root_norm = normalize_path_for_prefix(&root_canon);
+            if doc_norm == root_norm
+                || doc_norm
+                    .strip_prefix(&root_norm)
+                    .is_some_and(|rest| rest.starts_with('/'))
+            {
+                let len = root_norm.len();
+                if best.is_none_or(|(_, best_len)| len > best_len) {
+                    best = Some((idx, len));
+                }
+            }
+        }
+        best.map(|(idx, _)| idx)
+    }
+
     /// Returns the active branch inventory snapshot for keyboard navigation.
     pub(crate) fn branch_inventory(&self) -> &kode_git::BranchList {
         self.git.branches()
@@ -251,5 +304,17 @@ impl KodeWorkbench {
             .active_branch_op_summary()
             .into_iter()
             .collect()
+    }
+}
+
+/// Normalizes a filesystem path to forward slashes for deterministic prefix comparisons.
+fn normalize_path_for_prefix(path: &std::path::Path) -> String {
+    let raw = path.to_string_lossy().replace('\\', "/");
+    let stripped = raw.strip_prefix("//?/").unwrap_or(&raw);
+    let trimmed = stripped.trim_end_matches('/');
+    if cfg!(windows) {
+        trimmed.to_lowercase()
+    } else {
+        trimmed.to_owned()
     }
 }
