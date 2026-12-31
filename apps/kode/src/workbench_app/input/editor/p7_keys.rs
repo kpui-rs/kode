@@ -112,13 +112,11 @@ fn handle_ctrl_shift_chord(state: &mut WorkbenchState, virtual_key: u32) -> Opti
         }
         VK_K => {
             state.shell.suppress_ctrl_char = Some('k');
-            Some(with_notice(state, |c| c.delete_active_lines().map(|_| ())))
+            Some(edit_entry::handle_delete_line(state))
         }
         VK_U => {
             state.shell.suppress_ctrl_char = Some('u');
-            Some(with_notice(state, |c| {
-                c.transform_case_active(kode_editor::edit_core::CaseTransform::Upper)
-            }))
+            Some(with_notice(state, |c| c.toggle_case_active()))
         }
         VK_OEM_4 => fold_cmd(state, '[', crate::workbench_app::controller::fold_layout::FoldCommand::FoldAll),
         VK_OEM_6 => fold_cmd(state, ']', crate::workbench_app::controller::fold_layout::FoldCommand::UnfoldAll),
@@ -226,9 +224,7 @@ pub(super) fn handle_ctrl_d(state: &mut WorkbenchState) -> bool {
                 with_notice(state, |c| c.duplicate_active_line().map(|_| ()))
             }
         }
-        Some(ResolvedKeyAction::DeleteLine) => {
-            with_notice(state, |c| c.delete_active_lines().map(|_| ()))
-        }
+        Some(ResolvedKeyAction::DeleteLine) => edit_entry::handle_delete_line(state),
         _ => {
             let extra_c = state.shell.w6.editor_extra_carets.clone();
             let extra_s = state.shell.w6.editor_extra_selections.clone();

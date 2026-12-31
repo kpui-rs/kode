@@ -80,6 +80,8 @@ pub(crate) enum QuickOpenAction {
     SurroundBackticks,
     /// Joins selected lines (or current + next line) into one line.
     JoinLines,
+    /// Toggles selection (or word under caret) between uppercase and lowercase.
+    ToggleCase,
     /// Duplicates the active partial selection inline or the covered line block below.
     DuplicateLine,
     /// Moves the active line or selected line block up by one line.
@@ -255,6 +257,7 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("editor.surround_quotes", "cmd-edit-surround-quotes", "cmd-cat-edit", "surround wrap double quotes", QuickOpenAction::SurroundQuotes),
     def("editor.surround_backticks", "cmd-edit-surround-backticks", "cmd-cat-edit", "surround wrap backticks code", QuickOpenAction::SurroundBackticks),
     def("editor.join_lines", "cmd-edit-join-lines", "cmd-cat-edit", "join merge lines", QuickOpenAction::JoinLines),
+    def("editor.toggle_case", "cmd-edit-toggle-case", "cmd-cat-edit", "toggle case upper lower", QuickOpenAction::ToggleCase),
     def("editor.duplicate_line", "cmd-edit-duplicate-line", "cmd-cat-edit", "duplicate copy clone line selection", QuickOpenAction::DuplicateLine),
     def("editor.move_line_up", "cmd-edit-move-line-up", "cmd-cat-edit", "move swap line up", QuickOpenAction::MoveLineUp),
     def("editor.move_line_down", "cmd-edit-move-line-down", "cmd-cat-edit", "move swap line down", QuickOpenAction::MoveLineDown),
@@ -301,6 +304,8 @@ const fn preset_action_for_command(command_id: &str) -> Option<&'static str> {
         b"editor.undo" => Some("editor.undo"),
         b"editor.redo" => Some("editor.redo"),
         b"editor.duplicate_line" => Some("editor.duplicateLine"),
+        b"editor.join_lines" => Some("editor.joinLines"),
+        b"editor.toggle_case" => Some("editor.toggleCase"),
         b"editor.move_line_up" => Some("editor.moveLineUp"),
         b"editor.move_line_down" => Some("editor.moveLineDown"),
         b"editor.toggle_line_comment" => Some("editor.lineComment"),

@@ -71,7 +71,7 @@ pub use grammars::{
 };
 pub use editing_ops::{
     SortLinesOptions, delete_lines, extend_semantic_selection, join_lines, sort_lines,
-    trim_trailing_whitespace, wrap_or_close_pair,
+    toggle_case_selection, trim_trailing_whitespace, wrap_or_close_pair,
 };
 pub use ime_clipboard::{
     ClipboardEntry, CopyCutPlan, ImeCompositionState, TextReplacement, plan_copy_or_cut,

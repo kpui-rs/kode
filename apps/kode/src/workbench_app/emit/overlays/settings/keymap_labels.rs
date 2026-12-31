@@ -39,6 +39,8 @@ const ACTION_LABEL_KEYS: &[(&str, &str)] = &[
     ("editor.redo", "cmd-edit-redo"),
     ("editor.deleteLine", "km-act-delete-line"),
     ("editor.duplicateLine", "km-act-duplicate-line"),
+    ("editor.joinLines", "cmd-edit-join-lines"),
+    ("editor.toggleCase", "cmd-edit-toggle-case"),
     ("editor.extendSelection", "km-act-extend-selection"),
     ("editor.shrinkSelection", "km-act-shrink-selection"),
     ("editor.selectNextOccurrence", "km-act-select-next-occ"),

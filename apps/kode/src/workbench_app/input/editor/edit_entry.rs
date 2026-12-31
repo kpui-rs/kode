@@ -203,6 +203,18 @@ pub(crate) fn handle_editor_delete(state: &mut WorkbenchState) -> bool {
     with_notice(state, |c| c.delete_forward_at_cursor().map(|_| ()))
 }
 
+/// Deletes every line touched by active cursor(s) in one undo step without clobbering the clipboard.
+pub(super) fn handle_delete_line(state: &mut WorkbenchState) -> bool {
+    if has_multi_cursors(state) {
+        return dispatch_multicursor_command(
+            state,
+            MultiCursorCommand::DeleteLine,
+            McDispatchFlags::LITERAL_ATOMIC,
+        );
+    }
+    with_notice(state, |c| c.delete_active_lines().map(|_| ()))
+}
+
 /// Handles `Tab` (indent) and `Shift+Tab` (outdent) honoring `tab_size` and buffer indentation.
 pub(crate) fn handle_editor_tab(state: &mut WorkbenchState, shift: bool) -> bool {
     let cmd = if shift {

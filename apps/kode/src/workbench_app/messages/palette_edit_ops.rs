@@ -169,6 +169,9 @@ pub(super) fn apply_edit_palette_action(
 
 fn apply_secondary_palette_action(state: &mut WorkbenchState, action: QuickOpenAction) -> Result<(), String> {
     match action {
+        QuickOpenAction::ToggleCase => {
+            return super::reduce::with_controller(state, |c| c.toggle_case_active());
+        }
         QuickOpenAction::TerminalPrevPrompt => {
             if let Ok(mut c) = state.controller.try_borrow_mut() {
                 let _ = c.terminal_slot_mut().jump_prev_command();

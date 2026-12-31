@@ -7,7 +7,8 @@ use crate::editing_helpers::{closing_pair_for, word_bounds_at};
 
 /// `Ctrl+Shift+J`: joins `[start_line..=end_line]` (or current + next line when single line).
 ///
-/// Automatically strips redundant leading whitespace at each line junction.
+/// Automatically strips redundant leading whitespace at each line junction and preserves CRLF
+/// endings on the joined boundary when present.
 #[must_use]
 pub fn join_lines(text: &str, start_line: usize, end_line: usize) -> String {
     let lines: Vec<&str> = text.split('\n').collect();
@@ -19,8 +20,13 @@ pub fn join_lines(text: &str, start_line: usize, end_line: usize) -> String {
     } else {
         (start_line + 1).min(lines.len() - 1)
     };
-    let mut out = Vec::with_capacity(lines.len());
-    out.extend_from_slice(&lines[..start_line]);
+    // Do not consume a trailing EOF newline when pressing Join on the final content line.
+    if end_line <= start_line && last + 1 == lines.len() && lines[last].is_empty() {
+        return text.to_owned();
+    }
+    let keep_cr = last + 1 < lines.len() && lines[last].ends_with('\r');
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    out.extend(lines[..start_line].iter().copied().map(str::to_owned));
     let mut joined = lines[start_line].trim_end_matches('\r').trim_end().to_owned();
     for line in &lines[start_line + 1..=last] {
         let trimmed = line.trim_end_matches('\r').trim_start();
@@ -31,9 +37,12 @@ pub fn join_lines(text: &str, start_line: usize, end_line: usize) -> String {
             joined.push_str(trimmed);
         }
     }
-    out.push(joined.as_str());
+    if keep_cr {
+        joined.push('\r');
+    }
+    out.push(joined);
     if last + 1 < lines.len() {
-        out.extend_from_slice(&lines[last + 1..]);
+        out.extend(lines[last + 1..].iter().copied().map(str::to_owned));
     }
     out.join("\n")
 }
@@ -62,7 +71,7 @@ pub struct SortLinesOptions {
     pub numeric: bool,
 }
 
-/// Sorts `[start_line..=end_line]` lexicographically or numerically while preserving EOL.
+/// Sorts `[start_line..=end_line]` stably while preserving per-line LF/CRLF and trailing newline.
 #[must_use]
 pub fn sort_lines(
     text: &str,
@@ -70,26 +79,122 @@ pub fn sort_lines(
     end_line: usize,
     options: SortLinesOptions,
 ) -> String {
-    let mut lines: Vec<&str> = text.split('\n').collect();
-    if lines.len() <= 1 || start_line >= lines.len() {
+    let has_trailing_nl = text.ends_with('\n');
+    let body = if has_trailing_nl {
+        &text[..text.len() - 1]
+    } else {
+        text
+    };
+    let raw_lines: Vec<&str> = body.split('\n').collect();
+    if raw_lines.len() <= 1 || start_line >= raw_lines.len() {
         return text.to_owned();
     }
-    let last = end_line.max(start_line).min(lines.len() - 1);
-    let slice = &mut lines[start_line..=last];
-    slice.sort_by(|a, b| {
-        let aa = a.trim_end_matches('\r');
-        let bb = b.trim_end_matches('\r');
+    let cr_slots: Vec<bool> = raw_lines.iter().map(|l| l.ends_with('\r')).collect();
+    let mut contents: Vec<&str> = raw_lines
+        .iter()
+        .map(|l| l.strip_suffix('\r').unwrap_or(l))
+        .collect();
+    let last = end_line.max(start_line).min(contents.len() - 1);
+    contents[start_line..=last].sort_by(|a, b| {
         let ord = if options.numeric {
-            match (aa.trim().parse::<f64>(), bb.trim().parse::<f64>()) {
+            match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
                 (Ok(x), Ok(y)) => x.total_cmp(&y),
-                _ => cmp_str(aa, bb, options.case_insensitive),
+                _ => cmp_str(a, b, options.case_insensitive),
             }
         } else {
-            cmp_str(aa, bb, options.case_insensitive)
+            cmp_str(a, b, options.case_insensitive)
         };
         if options.descending { ord.reverse() } else { ord }
     });
-    lines.join("\n")
+    let mut out = String::with_capacity(text.len());
+    for (idx, (content, has_cr)) in contents.into_iter().zip(cr_slots).enumerate() {
+        if idx > 0 {
+            out.push('\n');
+        }
+        out.push_str(content);
+        if has_cr {
+            out.push('\r');
+        }
+    }
+    if has_trailing_nl {
+        out.push('\n');
+    }
+    out
+}
+
+/// `Ctrl+Shift+U`: toggles selection (or word under caret) between `UPPERCASE` and `lowercase`.
+///
+/// Unicode-safe: uses Rust full Unicode case mapping and returns the updated selection bounds so
+/// repeating the shortcut cleanly cycles even when byte length changes (such as German sharp-s).
+#[must_use]
+pub fn toggle_case_selection(text: &str, start: usize, end: usize) -> (String, (usize, usize)) {
+    let s = clamp_char_boundary(text, start.min(end));
+    let e = clamp_char_boundary(text, start.max(end));
+    let (ws, we) = if s == e {
+        let Some(bounds) = unicode_word_bounds_at(text, s) else {
+            return (text.to_owned(), (s, e));
+        };
+        bounds
+    } else {
+        (s, e)
+    };
+    let slice = &text[ws..we];
+    let upper = slice.to_uppercase();
+    let lower = slice.to_lowercase();
+    if upper == lower {
+        return (text.to_owned(), (ws, we));
+    }
+    let transformed = if slice == upper { lower } else { upper };
+    let mut out = String::with_capacity(text.len() - (we - ws) + transformed.len());
+    out.push_str(&text[..ws]);
+    out.push_str(&transformed);
+    out.push_str(&text[we..]);
+    (out, (ws, ws + transformed.len()))
+}
+
+fn clamp_char_boundary(text: &str, byte_offset: usize) -> usize {
+    let mut idx = byte_offset.min(text.len());
+    while idx > 0 && !text.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
+fn is_unicode_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+fn unicode_word_bounds_at(text: &str, caret: usize) -> Option<(usize, usize)> {
+    let line_start = text.get(..caret).and_then(|p| p.rfind('\n')).map_or(0, |i| i + 1);
+    let line_end = text
+        .get(caret..)
+        .and_then(|p| p.find('\n'))
+        .map_or(text.len(), |rel| caret + rel);
+    let line = &text[line_start..line_end];
+    let local = caret.saturating_sub(line_start).min(line.len());
+    let anchor_at_right = line[local..].chars().next().is_some_and(is_unicode_word_char);
+    let anchor_at_left = line[..local]
+        .chars()
+        .next_back()
+        .is_some_and(is_unicode_word_char);
+    if !anchor_at_right && !anchor_at_left {
+        return None;
+    }
+    let mut s = local;
+    let mut e = local;
+    while let Some(prev) = line[..s].chars().next_back() {
+        if !is_unicode_word_char(prev) {
+            break;
+        }
+        s -= prev.len_utf8();
+    }
+    while let Some(next) = line[e..].chars().next() {
+        if !is_unicode_word_char(next) {
+            break;
+        }
+        e += next.len_utf8();
+    }
+    (s < e).then_some((line_start + s, line_start + e))
 }
 
 /// Trims trailing spaces and tabs on every line while preserving LF/CRLF endings.
