@@ -32,8 +32,12 @@ mod missing_on_disk;
 #[cfg(test)]
 mod missing_on_disk_tests;
 mod permanent_delete;
+mod save_actions;
+#[cfg(test)]
+mod save_actions_tests;
 
 pub(crate) use self::auto_save::{AutoSaveMode, AutoSaveScheduler};
+pub(crate) use self::save_actions::SaveActionsPolicy;
 #[cfg(test)]
 pub(crate) use self::permanent_delete::TrashAttemptOutcome;
 

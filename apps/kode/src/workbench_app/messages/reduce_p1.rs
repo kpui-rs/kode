@@ -387,6 +387,12 @@ pub(super) fn hydrate_startup_settings(state: &mut WorkbenchState) {
         state.shell.w6.explorer_view_options = explorer_opts;
         if let Ok(mut c) = state.controller.try_borrow_mut() {
             c.set_explorer_view_options(explorer_opts);
+            c.set_save_actions_policy(
+                crate::workbench_app::controller::editor_ops::SaveActionsPolicy {
+                    trim_trailing_whitespace: settings.trim_trailing_whitespace_on_save,
+                    insert_final_newline: settings.insert_final_newline,
+                },
+            );
         }
         state.shell.theme = settings.theme;
         state.shell.show_ignored_files = !settings.respect_ignore_rules;

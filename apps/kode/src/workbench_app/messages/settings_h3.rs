@@ -208,6 +208,7 @@ fn reset_setting_key(state: &mut WorkbenchState, code: u8) -> Result<(), String>
         if let Ok(mut c) = controller_mut(state) {
             c.set_git_auto_refresh(state.shell.settings.git_auto_refresh);
             c.set_lsp_enabled(state.shell.settings.lsp_enabled);
+            c.set_save_actions_policy(crate::workbench_app::controller::editor_ops::SaveActionsPolicy { trim_trailing_whitespace: state.shell.settings.trim_trailing_whitespace_on_save, insert_final_newline: state.shell.settings.insert_final_newline });
         }
         state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
             "settings-reset-key-done",

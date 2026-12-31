@@ -356,6 +356,8 @@ fn same_preferences(a: &SettingsState, b: &SettingsState) -> bool {
         && a.word_wrap == b.word_wrap
         && a.line_numbers == b.line_numbers
         && a.auto_save == b.auto_save
+        && a.trim_trailing_whitespace_on_save == b.trim_trailing_whitespace_on_save
+        && a.insert_final_newline == b.insert_final_newline
         && a.terminal_shell == b.terminal_shell
         && a.confirm_close == b.confirm_close
         && a.respect_ignore_rules == b.respect_ignore_rules

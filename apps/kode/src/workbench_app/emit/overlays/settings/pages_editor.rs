@@ -10,14 +10,16 @@ use super::widgets::{self, form_row, section_card, segmented_selector};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
-use crate::workbench_app::messages::settings_h3::SettingsH3Action;
+use crate::workbench_app::messages::settings_h3::{SettingsH3Action, settings_draft as draft_actions};
 
-const EDITOR_GENERAL_ROWS: [(&str, &str, &str); 5] = [
+const EDITOR_GENERAL_ROWS: [(&str, &str, &str); 7] = [
     ("common-settings-wrap-title", "common-settings-wrap-desc", "editor.wordWrap"),
     ("common-settings-autosave-title", "common-settings-autosave-desc", "files.autoSave"),
     ("common-settings-linenum-title", "common-settings-linenum-desc", "editor.lineNumbers"),
     ("settings-whitespace-title", "settings-whitespace-desc", "editor.renderWhitespace"),
     ("settings-cursor-style-title", "settings-cursor-style-desc", "editor.cursorStyle"),
+    ("settings-trim-trailing-ws-title", "settings-trim-trailing-ws-desc", "editor.trimTrailingWhitespaceOnSave"),
+    ("settings-insert-final-newline-title", "settings-insert-final-newline-desc", "editor.insertFinalNewline"),
 ];
 
 const EDITOR_FONT_ROWS: [(&str, &str, &str); 3] = [
@@ -81,6 +83,12 @@ pub(super) fn editor_general(writer: &mut SlotWriter, context: &RenderContext<'_
             }
             if show(4) {
                 cursor_style_row(writer, context, node, &s.v5.cursor_style);
+            }
+            if show(5) {
+                toggle(writer, context, node.child(18), ("settings-trim-trailing-ws-title", "settings-trim-trailing-ws-desc"), s.trim_trailing_whitespace_on_save, context.routes.settings_h3.bind(draft_actions::TOGGLE_TRIM_TRAILING_WHITESPACE_ON_SAVE));
+            }
+            if show(6) {
+                toggle(writer, context, node.child(19), ("settings-insert-final-newline-title", "settings-insert-final-newline-desc"), s.insert_final_newline, context.routes.settings_h3.bind(draft_actions::TOGGLE_INSERT_FINAL_NEWLINE));
             }
         },
     );

@@ -18,7 +18,7 @@ pub(crate) use lsp_actions::{
 use super::SettingsH3Action;
 use crate::workbench_app::emit::overlays::settings::schema::SettingsPageId;
 use crate::workbench_app::messages::WorkbenchState;
-pub(crate) use fields::{edit, enter_custom_font_input, is_custom_font_editing, preview_polarity, reduce_field};
+pub(crate) use fields::{TOGGLE_INSERT_FINAL_NEWLINE, TOGGLE_TRIM_TRAILING_WHITESPACE_ON_SAVE, edit, enter_custom_font_input, is_custom_font_editing, preview_polarity, reduce_field};
 use fields::{NumericFieldInput, edit_h3, parse_font_size_field};
 
 pub(crate) const APPLY: u64 = 0x2000;
@@ -313,7 +313,7 @@ fn reduce_dialog_action(state: &mut WorkbenchState, raw: u64) -> bool {
                 &value.to_string(),
             );
         }
-        _ => return lsp_actions::try_reduce(state, raw) || super::super::settings_draft_plugins::try_reduce(state, raw),
+        _ => return fields::try_reduce_editor_toggle(state, raw) || lsp_actions::try_reduce(state, raw) || super::super::settings_draft_plugins::try_reduce(state, raw),
     }
     true
 }
@@ -438,6 +438,7 @@ fn sync_services(state: &mut WorkbenchState) -> Result<(), String> {
         controller.set_git_auto_refresh(settings.git_auto_refresh);
         controller.set_git_allow_repository_hooks(settings.git_allow_repository_hooks);
         controller.set_lsp_enabled(settings.lsp_enabled);
+        controller.set_save_actions_policy(crate::workbench_app::controller::editor_ops::SaveActionsPolicy { trim_trailing_whitespace: settings.trim_trailing_whitespace_on_save, insert_final_newline: settings.insert_final_newline });
         let row_h = f32::from(crate::workbench_app::shell_state::code_font_line_height_px(
             settings.font_size,
         ));

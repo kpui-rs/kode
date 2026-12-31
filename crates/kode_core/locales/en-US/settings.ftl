@@ -104,6 +104,10 @@ settings-cursor-style-desc = Choose line, block, or underline caret appearance
 settings-cursor-style-line = Line
 settings-cursor-style-block = Block
 settings-cursor-style-underline = Underline
+settings-trim-trailing-ws-title = Trim Trailing Whitespace on Save
+settings-trim-trailing-ws-desc = Remove trailing spaces and tabs from every line when saving
+settings-insert-final-newline-title = Insert Final Newline on Save
+settings-insert-final-newline-desc = Ensure non-empty files end with a newline matching the file line ending
 
 # IDEA Settings shell and searchable page vocabulary.
 settings-tree-appearance = Appearance & Behavior
@@ -124,7 +128,7 @@ settings-page-plugins = Plugins
 settings-page-plugins-about = Plugins & About
 settings-search-appearance = theme colors appearance mode system light dark kode intellij idea fleet claude zed obsidian display language render backend GPU CPU status bar
 settings-search-keymap = keyboard shortcuts keymap search
-settings-search-editor-general = word wrap auto save line numbers whitespace cursor editor
+settings-search-editor-general = word wrap auto save line numbers whitespace cursor trim trailing newline eof editor
 settings-search-font-tabs = font size tab indentation typography
 settings-search-formatting = format formatting formatter prettier rustfmt ruff gofmt clang-format save
 settings-search-git = git auto refresh repository hooks ignore rules

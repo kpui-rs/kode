@@ -31,6 +31,8 @@ pub(crate) const RESETTABLE_SETTING_KEYS: &[&str] = &[
     "editor.tabSize",
     "editor.wordWrap",
     "editor.lineNumbers",
+    "editor.trimTrailingWhitespaceOnSave",
+    "editor.insertFinalNewline",
     "files.autoSave",
     "terminal.shell",
     "terminal.confirmClose",
