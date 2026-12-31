@@ -381,7 +381,7 @@ impl LspIntegration {
     )]
     pub(crate) fn diagnostics_fanout(&self) -> DiagnosticsFanoutSnapshot {
         let active_id = self.active_stamp.map(|s| s.document_id);
-        sync::build_diagnostics_fanout(&self.diagnostics, &self.tracked, active_id)
+        sync::build_diagnostics_fanout(&self.diagnostics, &self.tracked, active_id, self.is_external_running())
     }
 
     /// Publishes one externally received diagnostics notification under exact stamp validation.

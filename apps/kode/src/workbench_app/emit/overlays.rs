@@ -419,16 +419,24 @@ fn emit_extra_lsp_overlays(
         context.routes.lsp_w9.close_popups.bind(0),
     );
     if lsp_bridge.intel().code_actions.open {
-        let popup_size = kpui::prelude::Size::new(
-            crate::workbench_app::chrome::tokens::LSP_COMPLETION_MAX_W,
-            crate::workbench_app::chrome::tokens::LSP_COMPLETION_MAX_H,
+        let menu_w = crate::workbench_app::chrome::tokens::LSP_COMPLETION_MAX_W.0;
+        let menu_h = lsp_popups::extra::code_actions_popup_height(
+            lsp_bridge.intel().code_actions.items.len(),
         );
-        let origin = lsp_popups::extra::compute_caret_popup_origin(
-            caret,
+        let anchor = kpui::prelude::Rect::from_xywh(
+            caret.x.0,
+            (caret.y.0 - line_h).max(0.0),
+            1.0,
             line_h,
-            popup_size,
-            context.viewport,
         );
+        let safe_vp = context_menu::status_bar_safe_viewport(context.viewport);
+        let origin = context_menu::clamp_menu_placement(
+            anchor,
+            kpui::prelude::Size::new(kpui::prelude::Px(menu_w), kpui::prelude::Px(menu_h)),
+            safe_vp,
+            kpui::prelude::Px(lsp_popups::extra::POPUP_WINDOW_MARGIN_PX),
+        )
+        .map_or(caret, kpui::kit::PopoverPlacement::origin);
         lsp_popups::extra::emit_code_actions_popup(
             writer,
             context,

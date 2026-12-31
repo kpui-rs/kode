@@ -103,3 +103,5 @@ editor-word-wrap-off = Word Wrap: Off
 editor-nav-history-oldest = Already at the oldest navigation location
 editor-nav-history-newest = Already at the newest navigation location
 km-act-goto-matching-bracket = Jump to Matching Bracket
+editor-quick-fix-lightbulb-a11y = Show Quick Fixes (Alt+Enter)
+editor-quick-fix-menu-a11y = Quick Fixes

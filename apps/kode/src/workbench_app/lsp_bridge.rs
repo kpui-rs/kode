@@ -349,6 +349,16 @@ impl LspBridge {
         h ^= u64::from(self.rename_preview().open) << 52;
         h ^= u64::from(self.intel().code_actions.open) << 53;
         h ^= u64::from(self.intel().workspace_symbols.open) << 54;
+        if self.intel().code_actions.open {
+            let ca = &self.intel().code_actions;
+            h = h.rotate_left(7) ^ (ca.items.len() as u64);
+            h = h.rotate_left(5) ^ (ca.selected as u64);
+            for item in &ca.items {
+                for &b in item.title.as_bytes() {
+                    h = h.wrapping_mul(0x0100_0000_01b3) ^ u64::from(b);
+                }
+            }
+        }
         if self.peek().open {
             h = h.rotate_left(7) ^ (self.peek().locations.len() as u64);
             h = h.rotate_left(5) ^ (self.peek().selected as u64);

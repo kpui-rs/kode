@@ -100,3 +100,5 @@ editor-word-wrap-off = 自动换行：关闭
 editor-nav-history-oldest = 已位于最早的导航位置
 editor-nav-history-newest = 已位于最新的导航位置
 km-act-goto-matching-bracket = 跳转到匹配的括号
+editor-quick-fix-lightbulb-a11y = 显示快速修复 (Alt+Enter)
+editor-quick-fix-menu-a11y = 快速修复

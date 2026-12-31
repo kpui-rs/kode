@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Refined monochrome `16x16` UI chrome vector paths for all 75 `KodeIcon` variants.
+//! Refined monochrome `16x16` UI chrome vector paths for all 76 `KodeIcon` variants.
 //!
 //! Chrome icons stay monochrome so `SlotWriter::icon_source` can tint them with the
 //! active idle/hover/active/focus foreground token while sharing one uniform stroke weight.
@@ -98,7 +98,7 @@ const fn editor_path(icon: KodeIcon) -> &'static str {
     }
 }
 
-/// Tool-window, palette, editing action, and workbench utility symbol paths (`41..=75`).
+/// Tool-window, palette, editing action, and workbench utility symbol paths (`41..=76`).
 const fn tool_path(icon: KodeIcon) -> &'static str {
     match icon {
         KodeIcon::IgnoreWhitespace => "M2 4H10M2 8H8M2 12H6 M11 8L14 12M14 8L11 12",
@@ -156,6 +156,7 @@ const fn tool_path(icon: KodeIcon) -> &'static str {
         }
         KodeIcon::SymbolType => "M2 2H14V14H2Z M6 6H10 M8 6V12",
         KodeIcon::GoToDef => "M10 2H14V14H10 M2 8H10 M6 4L10 8L6 12",
+        KodeIcon::Lightbulb => "M6 10.2C4.2 9.4 3.2 7.8 3.2 6.0C3.2 3.7 5.3 2 8 2C10.7 2 12.8 3.7 12.8 6.0C12.8 7.8 11.8 9.4 10 10.2V12H6Z M6 14H10",
         _ => "",
     }
 }
@@ -343,7 +344,7 @@ mod tests {
         (segments, numbers)
     }
 
-    /// Ensures all 75 UI icons begin with `M` and use only supported path commands.
+    /// Ensures all 76 UI icons begin with `M` and use only supported path commands.
     #[test]
     fn all_ui_icon_paths_are_non_empty_and_well_formed() {
         for icon in KodeIcon::ALL {

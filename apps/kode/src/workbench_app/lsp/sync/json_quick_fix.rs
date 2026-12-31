@@ -8,6 +8,11 @@
 //! duplicate property spans multiple lines or shares a line with sibling members, the fix
 //! selects the duplicate key range cleanly instead of risking invalid JSON mutations.
 
+#[path = "json_quick_fix_menu.rs"]
+mod menu;
+
+pub(crate) use self::menu::collect_at_cursor;
+
 use kode_buffer::ByteOffset;
 use kode_lsp::HoverBlock;
 
@@ -168,7 +173,7 @@ pub(crate) fn try_apply_at_cursor_or_hover(
     apply_quick_fix(state, fix)
 }
 
-fn apply_quick_fix(state: &mut WorkbenchState, fix: JsonQuickFix) -> bool {
+pub(crate) fn apply_quick_fix(state: &mut WorkbenchState, fix: JsonQuickFix) -> bool {
     match fix {
         JsonQuickFix::Edit {
             title,
@@ -235,7 +240,7 @@ fn push_quick_fix_toast(state: &mut WorkbenchState, severity: ToastSeverity, mes
     state.shell.notice = Some(message);
 }
 
-fn plan_for_diagnostic(
+pub(crate) fn plan_for_diagnostic(
     source: &str,
     flavor: JsonFlavor,
     diag: &DiagnosticHoverInfo,

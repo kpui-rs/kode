@@ -55,12 +55,29 @@ pub(super) fn reduce_lsp_confirm_rename(state: &mut WorkbenchState) -> Result<()
     Ok(())
 }
 
+/// Opens the anchored Quick Fix menu at the active caret (built-in JSON/JSONC or live LSP).
+pub(super) fn reduce_open_quick_fix_menu(state: &mut WorkbenchState) {
+    let fixes = crate::workbench_app::lsp::sync::json_diag::quick_fix::collect_at_cursor(state);
+    if !fixes.is_empty() {
+        crate::workbench_app::input::diff_lsp_events::async_navigation::clear_hover(state);
+        state.lsp_bridge.close_popups();
+        state.lsp_bridge.intel_mut().open_builtin_code_actions(fixes);
+        return;
+    }
+    let _ = crate::workbench_app::input::diff_lsp_events::handle_code_actions(state);
+}
+
 /// Applies a selected Quick-Fix / Code Action's workspace edit atomically.
 pub(super) fn reduce_lsp_apply_code_action(
     state: &mut WorkbenchState,
     index: usize,
 ) -> Result<(), String> {
+    let builtin = state.lsp_bridge.intel().code_actions.builtin_fix_for(index);
     let entry = state.lsp_bridge.intel().code_actions.items.get(index).cloned();
+    if let Some(fix) = builtin {
+        let _ = crate::workbench_app::lsp::sync::json_diag::quick_fix::apply_quick_fix(state, fix);
+        return Ok(());
+    }
     state.lsp_bridge.close_popups();
     let Some(entry) = entry else {
         return Ok(());
