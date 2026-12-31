@@ -5,16 +5,13 @@
 //!
 //! Explorer `F2` rename uses the inline tree `NameInput` exclusively.
 
-use kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
 use kpui::prelude::{NodeKey, Point, Px, SemanticRole, Size, SlotWriter};
 
 use crate::icons::KodeIcon;
 
-use super::super::common::{RenderContext, command_action, key, spacer};
-use super::context_menu::{
-    AnchorSlot, clamp_menu_placement, emit_anchored_popup, estimate_menu_height,
-    status_bar_safe_viewport,
-};
+use super::super::common::{RenderContext, command_action, key};
+use super::context_menu::{AnchorSlot, emit_anchored_popup, estimate_menu_height};
+use super::menu_kit::{MenuRowSpec, clamp_point_origin, emit_menu_row, emit_separator};
 
 mod trash_modal;
 use self::trash_modal::{emit_permanent_delete_modal, emit_trash_confirm_modal};
@@ -33,18 +30,7 @@ fn explorer_menu_height_px() -> f32 {
 
 /// Clamps the Explorer context menu origin inside the status-bar-safe viewport.
 fn clamp_explorer_menu_origin(anchor: (f32, f32), viewport: Size<Px>) -> Point<Px> {
-    let anchor_rect = kpui::prelude::Rect {
-        origin: Point::new(Px(anchor.0), Px(anchor.1)),
-        size: Size::new(Px(0.0), Px(0.0)),
-    };
-    clamp_menu_placement(
-        anchor_rect,
-        Size::new(tokens::MENU_MAX_W, Px(explorer_menu_height_px())),
-        status_bar_safe_viewport(viewport),
-        Px(DEFAULT_POPOVER_MARGIN_PX),
-    )
-    .map(|placement| placement.origin())
-    .unwrap_or_else(|| Point::new(Px(0.0), Px(0.0)))
+    clamp_point_origin(anchor, tokens::MENU_MAX_W.0, explorer_menu_height_px(), viewport)
 }
 
 /// Resolves the logical origin for the currently open Explorer menu target.
@@ -141,11 +127,7 @@ fn emit_items(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKe
     };
     for (group_idx, actions) in MENU_GROUPS.iter().enumerate() {
         if group_idx > 0 {
-            writer.begin_container(
-                menu.child(200 + group_idx as u64),
-                context.styles.shell.controls.menu_separator,
-            );
-            writer.end();
+            emit_separator(writer, context, menu.child(200 + group_idx as u64));
         }
         let parent = menu.child(100 + group_idx as u64);
         for (index, action) in actions.iter().enumerate() {
@@ -175,35 +157,17 @@ fn emit_explorer_menu_row(
     label: &str,
     enabled: bool,
 ) {
-    let icon_style = if enabled {
-        context.styles.text.muted
-    } else {
-        context.styles.text.dim
-    };
-    let text_style = if enabled {
-        context.styles.text.body
-    } else {
-        context.styles.text.dim
-    };
     let bound = if enabled {
         context.routes.explorer_menu_action.bind(desc.action as u64)
     } else {
         command_action(context, Command::Noop)
     };
-    writer.begin_container(row, context.styles.shell.controls.menu_item);
-    writer.a11y(SemanticRole::MenuItem, label);
-    if !enabled {
-        writer.a11y_value("disabled");
-        writer.set_disabled(true);
-    }
-    writer.on_click(bound);
-    writer.icon_source(row.child(1), icon_for_action(desc.action).source(), icon_style);
-    writer.text_styled(row.child(2), text_style, label);
-    if !desc.shortcut.is_empty() {
-        spacer(writer, context, row.child(3));
-        writer.text_styled(row.child(4), context.styles.text.dim, desc.shortcut);
-    }
-    writer.end();
+    let spec = MenuRowSpec::item(icon_for_action(desc.action).source(), label, desc.shortcut, bound)
+        .with_enabled(enabled)
+        .with_disabled_a11y_value()
+        .with_pre_dim_disabled_ink()
+        .without_shortcut_in_a11y();
+    emit_menu_row(writer, context, row, spec);
 }
 
 /// Maps each Explorer context menu action to a crisp semantic icon (zero `File` fallbacks).
@@ -230,6 +194,7 @@ const fn icon_for_action(action: ExplorerMenuAction) -> KodeIcon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
 
     #[test]
     fn explorer_menu_maps_every_action_without_generic_file_fallback() {

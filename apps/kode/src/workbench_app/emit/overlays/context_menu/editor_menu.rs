@@ -2,13 +2,13 @@
 
 //! Editor right-click context menu emitter with distinct icons and LSP readiness gating.
 
-use kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
-use kpui::prelude::{NodeKey, Point, Px, SemanticRole, Size, SlotWriter};
+use kpui::prelude::{NodeKey, Px, SemanticRole, Size, SlotWriter};
 
 use super::super::super::common::{RenderContext, spacer};
+use super::super::menu_kit::{MenuRowSpec, clamp_origin, emit_menu_row};
 use super::{
-    AnchorSlot, ContextMenuItem, clamp_menu_placement, emit_anchored_popup, emit_menu_items,
-    estimate_menu_height, status_bar_safe_viewport, trigger_rect,
+    AnchorSlot, ContextMenuItem, emit_anchored_popup, emit_menu_items, estimate_menu_height,
+    trigger_rect,
 };
 use crate::icons::KodeIcon;
 use crate::workbench_app::chrome::tokens;
@@ -96,20 +96,19 @@ fn emit_disabled_menu_item(
     label: &str,
     shortcut: &str,
 ) {
-    writer.begin_container(row, context.styles.shell.controls.menu_item);
-    let a11y_name = if shortcut.is_empty() {
-        label.to_owned()
-    } else {
-        format!("{label} {shortcut}")
+    let spec = MenuRowSpec {
+        icon: Some(icon.source()),
+        label,
+        shortcut,
+        action: None,
+        enabled: false,
+        dangerous: false,
+        selected: false,
+        mark_disabled_value: false,
+        pre_dim_disabled_ink: true,
+        shortcut_in_a11y: true,
     };
-    writer.a11y(SemanticRole::MenuItem, &a11y_name);
-    writer.icon_source(row.child(1), icon.source(), context.styles.text.dim);
-    writer.text_styled(row.child(2), context.styles.text.dim, label);
-    if !shortcut.is_empty() {
-        spacer(writer, context, row.child(3));
-        writer.text_styled(row.child(4), context.styles.text.dim, shortcut);
-    }
-    writer.end();
+    emit_menu_row(writer, context, row, spec);
 }
 
 /// Fixed built-in row count (4 edit rows + 5 LSP/Git rows) before optional plugin entries.
@@ -143,14 +142,11 @@ pub(crate) fn emit_editor_menu(writer: &mut SlotWriter, context: &RenderContext<
     );
     // Anchor the card at the right-click point using the exact rendered menu height and a
     // status-bar-safe viewport so bottom-edge clamping never covers the status bar or clips rows.
-    let anchor = clamp_menu_placement(
+    let anchor = clamp_origin(
         trigger_rect(x, y, 0.0, 0.0),
         Size::new(tokens::MENU_MAX_W, Px(menu_height)),
-        status_bar_safe_viewport(context.viewport),
-        Px(DEFAULT_POPOVER_MARGIN_PX),
-    )
-    .map(|placement| placement.origin())
-    .unwrap_or_else(|| Point::new(Px(0.0), Px(0.0)));
+        context.viewport,
+    );
     let slot = AnchorSlot::AnchoredCard {
         style: context.styles.shell.controls.menu,
         offset: anchor,

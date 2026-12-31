@@ -68,32 +68,19 @@ fn emit_explorer_new_popup(writer: &mut SlotWriter, context: &RenderContext<'_>)
     emit_anchored_popup(writer, context, scrim, menu, slot, dismiss, |writer| {
         writer.a11y(SemanticRole::Menu, &title);
         popup_header(writer, context, menu.child(1), &title);
-        let dark = context.shell.theme == UiTheme::Dark;
         for (idx, item) in NewPopupItem::ALL.into_iter().enumerate() {
-            let selected = idx == popup.selected_index;
-            let row = menu.child(10 + idx as u64);
-            let row_style = if selected {
-                context.styles.shell.dock.explorer_row_selected
-            } else {
-                context.styles.shell.controls.menu_item
-            };
-            let fg_style = if selected && dark {
-                context.styles.text.white
-            } else {
-                context.styles.text.body
-            };
-            let icon_style = if selected && dark {
-                context.styles.text.white
-            } else {
-                context.styles.text.muted
-            };
             let label = item.label();
-            writer.begin_container(row, row_style);
-            writer.a11y(SemanticRole::MenuItem, &label);
-            writer.on_click(context.routes.explorer_drag.bind(encode_new_popup_select(idx as u64)));
-            writer.icon_source(row.child(1), item.icon().source(), icon_style);
-            writer.text_styled(row.child(2), fg_style, &label);
-            writer.end();
+            let spec = super::menu_kit::MenuRowSpec::item(
+                item.icon().source(),
+                &label,
+                "",
+                context
+                    .routes
+                    .explorer_drag
+                    .bind(encode_new_popup_select(idx as u64)),
+            )
+            .with_selected(idx == popup.selected_index);
+            super::menu_kit::emit_menu_row(writer, context, menu.child(10 + idx as u64), spec);
         }
     });
 }

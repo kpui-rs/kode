@@ -3,16 +3,13 @@
 
 //! Grouped Git Log commit right-click context menu emitter with icons, dividers, and shortcut hints.
 
-use kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
 use kpui::prelude::{NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
 
 use super::super::bottom::git_log::GitLogW9Routes;
 use super::super::bottom::git_log::log_models::{CommitContextMenuState, CommitMenuAction};
-use super::super::common::{RenderContext, command_action, spacer};
-use super::context_menu::{
-    AnchorSlot, clamp_menu_placement, emit_anchored_popup, estimate_menu_height,
-    status_bar_safe_viewport,
-};
+use super::super::common::{RenderContext, command_action};
+use super::context_menu::{AnchorSlot, emit_anchored_popup, estimate_menu_height};
+use super::menu_kit::{MenuRowSpec, clamp_origin, emit_separator};
 use crate::icons::KodeIcon;
 use crate::workbench_app::messages::Command;
 
@@ -42,17 +39,14 @@ pub(crate) fn emit_commit_context_menu(
         )
     });
     let menu_h = commit_menu_height_px();
-    let clamped = clamp_menu_placement(
+    let clamped = clamp_origin(
         Rect {
             origin,
             size: Size::new(Px(1.0), Px(1.0)),
         },
         Size::new(Px(COMMIT_MENU_WIDTH_PX), Px(menu_h)),
-        status_bar_safe_viewport(context.viewport),
-        Px(DEFAULT_POPOVER_MARGIN_PX),
-    )
-    .map(|placement| placement.origin())
-    .unwrap_or_else(|| Point::new(Px(0.0), Px(0.0)));
+        context.viewport,
+    );
     let slot = AnchorSlot::AnchoredCard {
         style: context.styles.shell.controls.menu,
         offset: clamped,
@@ -74,11 +68,7 @@ fn emit_menu_groups(
 ) {
     for (group_idx, group) in CommitMenuAction::GROUPS.iter().enumerate() {
         if group_idx > 0 {
-            writer.begin_container(
-                menu.child(200 + group_idx as u64),
-                context.styles.shell.controls.menu_separator,
-            );
-            writer.end();
+            emit_separator(writer, context, menu.child(200 + group_idx as u64));
         }
         let parent = menu.child(100 + group_idx as u64);
         for (item_idx, &action) in group.iter().enumerate() {
@@ -106,34 +96,19 @@ fn emit_menu_row(
     routes: GitLogW9Routes,
 ) {
     let label = action.label_for(short_oid);
-    let shortcut = action.shortcut();
-    // `set_disabled(true)` already applies `StateMask::DISABLED` opacity (`0.45`); keep normal
-    // foreground tokens so disabled items are never double-dimmed on light menu surfaces.
-    let icon_style = context.styles.text.muted;
-    let text_style = context.styles.text.body;
     let bound = match (enabled, routes.commit_menu_action) {
         (true, Some(route)) => route.bind(action.raw()),
         _ => command_action(context, Command::Noop),
     };
-    writer.begin_container(row, context.styles.shell.controls.menu_item);
-    let a11y_label = if shortcut.is_empty() {
-        label.clone()
-    } else {
-        format!("{label} {shortcut}")
-    };
-    writer.a11y(SemanticRole::MenuItem, &a11y_label);
-    if !enabled {
-        writer.a11y_value("disabled");
-        writer.set_disabled(true);
-    }
-    writer.on_click(bound);
-    writer.icon_source(row.child(1), icon_for_commit_action(action).source(), icon_style);
-    writer.text_styled(row.child(2), text_style, &label);
-    if !shortcut.is_empty() {
-        spacer(writer, context, row.child(3));
-        writer.text_styled(row.child(4), context.styles.text.dim, shortcut);
-    }
-    writer.end();
+    let spec = MenuRowSpec::item(
+        icon_for_commit_action(action).source(),
+        &label,
+        action.shortcut(),
+        bound,
+    )
+    .with_enabled(enabled)
+    .with_disabled_a11y_value();
+    super::menu_kit::emit_menu_row(writer, context, row, spec);
 }
 
 /// Maps every grouped commit menu action to a crisp semantic icon.
@@ -158,6 +133,8 @@ const fn icon_for_commit_action(action: CommitMenuAction) -> KodeIcon {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use super::super::context_menu::{clamp_menu_placement, status_bar_safe_viewport};
+    use kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
 
     #[test]
     fn grouped_menu_covers_all_thirteen_actions_in_six_groups() {

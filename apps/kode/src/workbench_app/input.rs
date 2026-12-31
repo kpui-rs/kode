@@ -206,24 +206,7 @@ fn terminal_owns_input(state: &WorkbenchState) -> bool {
 
 /// Returns whether any blocking modal or popup currently owns keyboard focus.
 fn has_blocking_overlay(state: &WorkbenchState) -> bool {
-    state.shell.settings_open
-        || state.shell.open_popup.is_some()
-        || state.shell.overflow_zone.is_some()
-        || state.shell.new_entry_prompt.is_some()
-        || state.shell.w6.quick_open.open
-        || state.shell.w6.recent_files.open
-        || state.shell.w6.file_structure.open
-        || state.shell.w6.floating_picker.open
-        || state.shell.w6.find_in_files_open
-        || state.shell.w6.rebase_dialog.is_some()
-        || state.shell.w6.tab_menu.is_open()
-        || state.shell.w6.explorer_menu_target.is_some()
-        || state.shell.w6.explorer_rename_prompt.is_some()
-        || state.shell.w6.explorer_trash_confirm.is_some()
-        || state.w10.shortcuts_modal.is_open()
-        || state.w10.stripe_menu.is_open()
-        || state.shell.plugin_gui.consent_dialog_open
-        || has_pending_close(state)
+    overlay_dispatch::has_blocking_overlay(state)
 }
 
 /// Dispatches exact Ctrl-chord workbench shortcuts and suppresses trailing Win32 `WM_CHAR`.

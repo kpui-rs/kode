@@ -21,6 +21,7 @@ pub(crate) mod interactive_rebase;
 pub(crate) mod keymap_settings;
 pub(crate) mod lsp_popups;
 mod menu;
+pub(crate) mod menu_kit;
 pub(crate) mod modal_dialog;
 pub(crate) mod mru_switcher;
 pub(crate) mod perf_hud;
