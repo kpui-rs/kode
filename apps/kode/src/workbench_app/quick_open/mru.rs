@@ -3,12 +3,23 @@
 
 //! Bounded MRU tracking for Quick Open recent files (`QO-05`) and Command Palette (`CP-04`).
 
+use std::cmp::Reverse;
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use kpui::kit::mru_list::MruCycleTracker;
 
+use super::commands_catalog::{filter_commands, preset_shortcut_for_command};
+use super::plugin_commands::{PluginCommandEntry, build_plugin_command_items};
 use super::{QuickOpenItem, QuickOpenItemKind};
+use crate::workbench_app::picker::KeymapPreset;
 
 /// Maximum retained MRU entries for files and commands inside Quick Open.
 pub(crate) const MAX_QUICK_OPEN_MRU: usize = 32;
+/// Hard ceiling on persisted command MRU file bytes read at startup.
+const MAX_COMMAND_MRU_BYTES: u64 = 16 * 1024;
 
 /// Tracks most-recently-opened file paths and most-recently-executed command IDs.
 ///
@@ -61,6 +72,152 @@ impl QuickOpenMru {
         self.commands.touch(id.to_owned());
     }
 
+    /// Returns tracked recent command IDs ordered from most-recently-executed to oldest.
+    #[allow(dead_code, reason = "Used by session persistence hooks and MRU regression tests")]
+    #[must_use]
+    pub(crate) fn ordered_commands(&self) -> &[String] {
+        self.commands.ordered()
+    }
+
+    /// Restores newest-first command MRU entries cleanly up to `MAX_QUICK_OPEN_MRU`.
+    #[allow(dead_code, reason = "Used by session persistence hooks and MRU regression tests")]
+    pub(crate) fn restore_commands(&mut self, ids: &[String]) {
+        self.commands = MruCycleTracker::new(MAX_QUICK_OPEN_MRU);
+        for id in ids.iter().take(MAX_QUICK_OPEN_MRU).rev() {
+            let trimmed = id.trim();
+            if !trimmed.is_empty() {
+                self.commands.touch(trimmed.to_owned());
+            }
+        }
+    }
+
+    /// Atomically persists recent command IDs (newest-first, bounded to `MAX_QUICK_OPEN_MRU`).
+    #[allow(dead_code, reason = "Used by session persistence hooks and MRU regression tests")]
+    pub(crate) fn save_commands_to_path(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|e| format!("create mru dir failed: {e}"))?;
+        }
+        let body = self.commands.ordered().join("\n");
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let tmp_name = format!(".kode-cmd-mru-{}-{nanos}.tmp", std::process::id());
+        let tmp_path = path
+            .parent()
+            .map_or_else(|| Path::new(&tmp_name).to_path_buf(), |p| p.join(&tmp_name));
+        let write_res = (|| -> Result<(), String> {
+            let mut file =
+                fs::File::create(&tmp_path).map_err(|e| format!("create mru temp failed: {e}"))?;
+            file.write_all(body.as_bytes())
+                .map_err(|e| format!("write mru temp failed: {e}"))?;
+            file.sync_all()
+                .map_err(|e| format!("sync mru temp failed: {e}"))?;
+            drop(file);
+            fs::rename(&tmp_path, path).map_err(|e| format!("rename mru temp failed: {e}"))?;
+            Ok(())
+        })();
+        if write_res.is_err() {
+            let _ = fs::remove_file(&tmp_path);
+        }
+        write_res
+    }
+
+    /// Loads persisted command IDs cleanly, degrading to empty state on missing or corrupt files.
+    #[allow(dead_code, reason = "Used by session persistence hooks and MRU regression tests")]
+    pub(crate) fn load_commands_from_path(&mut self, path: &Path) {
+        let Ok(meta) = fs::metadata(path) else {
+            return;
+        };
+        if !meta.is_file() || meta.len() > MAX_COMMAND_MRU_BYTES {
+            return;
+        }
+        let Ok(raw) = fs::read_to_string(path) else {
+            return;
+        };
+        let ids: Vec<String> = raw
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect();
+        self.restore_commands(&ids);
+    }
+
+    /// Builds Command Palette items ranked before truncation so MRU entries always surface.
+    ///
+    /// Empty queries bubble recently executed commands to the top with a localized hint badge;
+    /// non-empty queries rank by fuzzy score first and break equal-score ties by MRU recency.
+    #[must_use]
+    pub(crate) fn build_ranked_command_items(
+        &self,
+        inner: &str,
+        limit: usize,
+        preset: KeymapPreset,
+        overrides: &[(String, String)],
+        plugin_commands: &[PluginCommandEntry],
+    ) -> Vec<QuickOpenItem> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let empty_query = inner.trim().is_empty();
+        let mut ranked: Vec<(i32, usize, usize, QuickOpenItem)> = Vec::new();
+        let mut seq = 0_usize;
+        for m in filter_commands(inner, usize::MAX) {
+            let badge = overrides
+                .iter()
+                .find(|(id, _)| id == m.command.id)
+                .map(|(_, chord)| chord.clone())
+                .unwrap_or_else(|| preset_shortcut_for_command(preset, m.command.id));
+            let rank = self.command_rank(m.command.id);
+            let item = QuickOpenItem {
+                title: m.title,
+                subtitle: m.category,
+                badge,
+                icon: crate::icons::KodeIcon::Keyboard.source(),
+                match_positions: m.match_positions,
+                kind: QuickOpenItemKind::Command {
+                    id: m.command.id,
+                    action: m.command.action,
+                },
+            };
+            ranked.push((m.score, rank, seq, item));
+            seq += 1;
+        }
+        for (score, item) in build_plugin_command_items(plugin_commands, inner, usize::MAX) {
+            let rank = match &item.kind {
+                QuickOpenItemKind::PluginCommand { command_id, .. } => self.command_rank(command_id),
+                _ => usize::MAX,
+            };
+            ranked.push((score, rank, seq, item));
+            seq += 1;
+        }
+        if empty_query {
+            ranked.sort_by_key(|(_, rank, order, _)| (*rank, *order));
+        } else {
+            ranked.sort_by_key(|(score, rank, order, _)| (Reverse(*score), *rank, *order));
+        }
+        ranked.truncate(limit);
+        let recent_label = empty_query
+            .then(|| crate::workbench_app::i18n::tr("cmd-qo-recently-used"));
+        ranked
+            .into_iter()
+            .map(|(_, rank, _, mut item)| {
+                if rank != usize::MAX
+                    && let Some(label) = recent_label.as_deref()
+                {
+                    item.badge = if item.badge.is_empty() {
+                        label.to_owned()
+                    } else {
+                        format!("{label} · {}", item.badge)
+                    };
+                }
+                item
+            })
+            .collect()
+    }
+
     /// Returns a stable priority rank for a file path (`0` = newest MRU, `usize::MAX` = not recent).
     #[must_use]
     pub(crate) fn file_rank(&self, path: &str) -> usize {
@@ -94,6 +251,7 @@ impl QuickOpenMru {
     }
 
     /// Reorders `items` stably so recently executed commands appear ahead of others.
+    #[cfg(test)]
     pub(crate) fn sort_command_items(&self, items: &mut [QuickOpenItem]) {
         if self.commands.ordered().is_empty() {
             return;
@@ -153,5 +311,63 @@ mod tests {
         mru.sort_command_items(&mut cmds);
         let ordered_cmds: Vec<&str> = cmds.iter().map(|i| i.title.as_str()).collect();
         assert_eq!(ordered_cmds, vec!["kode.search", "kode.settings", "kode.a"]);
+    }
+
+    #[test]
+    fn command_mru_bubbles_tail_command_with_badge_breaks_ties_and_persists() {
+        let mut mru = QuickOpenMru::default();
+        // Record a command located past MAX_QUERY_RESULTS in COMMAND_DEFS.
+        mru.record_command("dev.toggle_perf_hud");
+        mru.record_command("git.toggle_blame");
+
+        let empty_items = mru.build_ranked_command_items(
+            "",
+            10,
+            KeymapPreset::IntelliJIdea,
+            &[],
+            &[],
+        );
+        let top_ids: Vec<&str> = empty_items
+            .iter()
+            .filter_map(|i| match &i.kind {
+                QuickOpenItemKind::Command { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(top_ids[0], "git.toggle_blame");
+        assert_eq!(top_ids[1], "dev.toggle_perf_hud");
+        let recent_label = crate::workbench_app::i18n::tr("cmd-qo-recently-used");
+        assert!(empty_items[0].badge.contains(&recent_label));
+        assert!(empty_items[1].badge.contains(&recent_label));
+        assert!(!empty_items[2].badge.contains(&recent_label));
+
+        // Bounded cap at MAX_QUICK_OPEN_MRU (32) with newest-first deduplication.
+        let mut capped = QuickOpenMru::default();
+        for idx in 0..(MAX_QUICK_OPEN_MRU + 10) {
+            capped.record_command(&format!("cmd.{idx}"));
+        }
+        capped.record_command("cmd.41");
+        assert_eq!(capped.ordered_commands().len(), MAX_QUICK_OPEN_MRU);
+        assert_eq!(capped.ordered_commands()[0], "cmd.41");
+        assert_eq!(capped.ordered_commands()[1], "cmd.40");
+
+        // Atomic persistence round-trip and corrupt/missing fallback.
+        let path = std::env::temp_dir().join(format!(
+            "kode-w57-cmd-mru-{}.txt",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&path);
+        capped
+            .save_commands_to_path(&path)
+            .unwrap_or_else(|e| panic!("save failed: {e}"));
+        let mut restored = QuickOpenMru::default();
+        restored.load_commands_from_path(&path);
+        assert_eq!(restored.ordered_commands(), capped.ordered_commands());
+        let _ = fs::remove_file(&path);
+
+        // Missing file leaves state untouched.
+        let mut missing = QuickOpenMru::default();
+        missing.load_commands_from_path(&path);
+        assert!(missing.ordered_commands().is_empty());
     }
 }

@@ -124,7 +124,7 @@ fn duplicate_creates_non_colliding_sibling_copies_for_files_dotfiles_and_dirs() 
     assert_eq!(
         ctrl.execute_menu_action(&ops, test_window(), ExplorerMenuAction::Duplicate, 1)
             .unwrap_or_else(|e| panic!("{e}")),
-        ExplorerMenuDispatch::Duplicated("foo_copy2.rs".to_owned())
+        ExplorerMenuDispatch::Duplicated("foo_copy_2.rs".to_owned())
     );
 
     ctrl.state_mut()
@@ -157,4 +157,35 @@ fn duplicate_creates_non_colliding_sibling_copies_for_files_dotfiles_and_dirs() 
         ctrl.execute_menu_action(&ops, test_window(), ExplorerMenuAction::Duplicate, 1),
         Err(ExplorerOpError::RootProtected)
     ));
+}
+
+#[test]
+fn duplicate_handles_dotless_files_env_and_nested_folder_collisions() {
+    let ws = TempWs::new("duplicate-extra");
+    let canonical = fs::canonicalize(&ws.0).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(canonical.join("Makefile"), "all:\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(canonical.join(".env"), "KEY=1\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(canonical.join("utils/nested")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(canonical.join("utils/nested/mod.txt"), "u").unwrap_or_else(|e| panic!("{e}"));
+
+    let mut ctrl = ExplorerOpsController::new(canonical.clone(), 1);
+    let ops = FileOpLifecycle::new(canonical.clone());
+
+    let mut dup = |path: &str, is_dir: bool| {
+        ctrl.state_mut()
+            .open_context_menu(path, is_dir, 1)
+            .unwrap_or_else(|e| panic!("{e}"));
+        ctrl.execute_menu_action(&ops, test_window(), ExplorerMenuAction::Duplicate, 1)
+            .unwrap_or_else(|e| panic!("{e}"))
+    };
+    assert_eq!(dup("Makefile", false), ExplorerMenuDispatch::Duplicated("Makefile_copy".to_owned()));
+    assert_eq!(dup("Makefile", false), ExplorerMenuDispatch::Duplicated("Makefile_copy_2".to_owned()));
+    assert_eq!(dup(".env", false), ExplorerMenuDispatch::Duplicated(".env_copy".to_owned()));
+    assert_eq!(dup("utils", true), ExplorerMenuDispatch::Duplicated("utils_copy".to_owned()));
+    assert_eq!(dup("utils", true), ExplorerMenuDispatch::Duplicated("utils_copy_2".to_owned()));
+    assert_eq!(
+        fs::read_to_string(canonical.join("utils_copy_2/nested/mod.txt"))
+            .unwrap_or_else(|e| panic!("{e}")),
+        "u"
+    );
 }

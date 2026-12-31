@@ -18,22 +18,6 @@ impl QuickOpenState {
     }
 }
 
-/// Appends matching enabled plugin commands onto the built-in Command Palette list.
-pub(crate) fn merge_into_commands(
-    items: &mut Vec<QuickOpenItem>,
-    entries: &[PluginCommandEntry],
-    query: &str,
-    limit: usize,
-) {
-    let matches = build_plugin_command_items(entries, query, limit);
-    for (_, item) in matches {
-        if items.len() >= limit {
-            break;
-        }
-        items.push(item);
-    }
-}
-
 /// Lightweight owned entry cached on `QuickOpenState` for fast fuzzy palette filtering.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PluginCommandEntry {
