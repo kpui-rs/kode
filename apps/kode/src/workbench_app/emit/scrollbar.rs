@@ -4,7 +4,7 @@
 //! Overlay proportional scrollbars with hover widen/brighten styles and pure drag geometry.
 
 use kpui::kernel::RegisterError;
-use kpui::kit::{Anchored, with_alpha};
+use kpui::kit::{LocalOffset, with_alpha};
 use kpui::prelude::{
     AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, LayoutStyle, NodeKey, PaintOverride,
     PaintStyle, Px, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState,
@@ -335,7 +335,7 @@ pub(crate) fn drag_thumb_to_offset(
         .clamp(0.0, max_offset as f32) as usize
 }
 
-/// Emits an out-of-flow overlay track and proportional thumb via `kpui::kit::Anchored`.
+/// Emits a parent-relative overlay track and proportional thumb via `kpui::kit::LocalOffset`.
 pub(crate) fn emit_overlay_scrollbar(
     writer: &mut SlotWriter,
     styles: &ScrollbarStyles,
@@ -344,18 +344,10 @@ pub(crate) fn emit_overlay_scrollbar(
     track_offset_x_px: f32,
     track_height_px: f32,
 ) {
-    emit_overlay_scrollbar_with_ticks(
-        writer,
-        styles,
-        track_key,
-        thumb,
-        track_offset_x_px,
-        track_height_px,
-        &[],
-    );
+    emit_overlay_scrollbar_with_ticks(writer, styles, track_key, thumb, track_offset_x_px, track_height_px, &[]);
 }
 
-/// Emits an overlay scrollbar with optional quantized Find match tick markers (`FR-06`).
+/// Emits a parent-relative scrollbar with optional quantized Find match tick markers (`FR-06`).
 pub(crate) fn emit_overlay_scrollbar_with_ticks(
     writer: &mut SlotWriter,
     styles: &ScrollbarStyles,
@@ -365,19 +357,13 @@ pub(crate) fn emit_overlay_scrollbar_with_ticks(
     track_height_px: f32,
     tick_offsets_px: &[f32],
 ) {
-    emit_overlay_scrollbar_with_markers(
-        writer,
-        styles,
-        track_key,
-        thumb,
-        track_offset_x_px,
-        track_height_px,
-        tick_offsets_px,
-        &[],
-    );
+    emit_overlay_scrollbar_with_markers(writer, styles, track_key, thumb, track_offset_x_px, track_height_px, tick_offsets_px, &[]);
 }
 
-/// Emits an overlay scrollbar with Find ticks plus clickable overview markers.
+/// Emits a parent-relative scrollbar with Find ticks plus clickable overview markers.
+///
+/// Uses `LocalOffset` instead of `Anchored` so the track, markers, and thumb stay clipped
+/// inside their parent scroll pane and never enter the deferred overlay queue.
 #[allow(
     clippy::too_many_arguments,
     reason = "One overlay scrollbar geometry pass"
@@ -393,20 +379,14 @@ pub(crate) fn emit_overlay_scrollbar_with_markers(
     markers: &[ScrollMarker],
 ) {
     writer.begin_container(track_key, styles.track);
-    if !Anchored::apply_box(
-        writer,
-        track_offset_x_px,
-        0.0,
-        SCROLLBAR_TRACK_WIDTH_PX,
-        track_height_px,
-    ) {
+    if !LocalOffset::apply_box(writer, track_offset_x_px, 0.0, SCROLLBAR_TRACK_WIDTH_PX, track_height_px) {
         writer.end();
         return;
     }
     let tick_w = (SCROLLBAR_TRACK_WIDTH_PX - 2.0).max(2.0);
     for (idx, &tick_y) in tick_offsets_px.iter().take(64).enumerate() {
         writer.begin_container(track_key.child(100 + idx as u64), styles.tick);
-        let _ = Anchored::apply_box(writer, 1.0, tick_y, tick_w, 2.0);
+        let _ = LocalOffset::apply_box(writer, 1.0, tick_y, tick_w, 2.0);
         writer.end();
     }
     for (idx, marker) in markers.iter().take(64).enumerate() {
@@ -414,16 +394,11 @@ pub(crate) fn emit_overlay_scrollbar_with_markers(
         if let Some(action) = marker.action {
             writer.on_click(action);
         }
-        let _ = Anchored::apply_box(writer, 1.0, marker.top_px, tick_w, 2.0);
+        let _ = LocalOffset::apply_box(writer, 1.0, marker.top_px, tick_w, 2.0);
         writer.end();
     }
     writer.begin_container(track_key.child(1), styles.thumb);
-    Anchored::apply_fixed_height(
-        writer,
-        SCROLLBAR_THUMB_INSET_PX,
-        thumb.top_px,
-        thumb.height_px,
-    );
+    LocalOffset::apply_fixed_height(writer, SCROLLBAR_THUMB_INSET_PX, thumb.top_px, thumb.height_px);
     writer.end();
     writer.end();
 }
@@ -489,5 +464,29 @@ mod tests {
         assert_eq!(drag_thumb_to_offset(10.0, 90.0, thumb, 100, 20), 40);
         assert_eq!(drag_thumb_to_offset(10.0, 400.0, thumb, 100, 20), 80);
         assert_eq!(drag_thumb_to_offset(f32::NAN, 50.0, thumb, 100, 20), 0);
+    }
+
+    #[test]
+    fn emitted_scrollbar_uses_local_offset_never_overlay_offset() {
+        let registry = kpui::kernel::Registry::new();
+        let mut writer = SlotWriter::for_registry(registry.registry_id());
+        let styles = ScrollbarStyles {
+            track: StyleId::DEFAULT, thumb: StyleId::DEFAULT, tick: StyleId::DEFAULT,
+            marker_error: StyleId::DEFAULT, marker_warning: StyleId::DEFAULT,
+            marker_search: StyleId::DEFAULT, marker_git: StyleId::DEFAULT, marker_caret: StyleId::DEFAULT,
+        };
+        let track = NodeKey::from_str("kode/test/scrollbar");
+        let thumb = ScrollbarThumb { top_px: 30.0, height_px: 48.0, max_offset: 80, max_travel_px: 152.0 };
+        let markers = [ScrollMarker { top_px: 12.0, style: StyleId::DEFAULT, action: None }];
+        writer.begin_container(NodeKey::from_str("kode/test/pane"), StyleId::DEFAULT);
+        emit_overlay_scrollbar_with_markers(&mut writer, &styles, track, thumb, 200.0, 200.0, &[6.0], &markers);
+        writer.end();
+        let chunk = writer.finish().unwrap_or_else(|e| panic!("finish failed: {e:?}"));
+        let overrides: std::collections::HashMap<kpui::types::LocalNodeKey, _> = chunk.payloads().layout_overrides().iter().copied().collect();
+        for (key, x, y) in [(track, 200.0, 0.0), (track.child(100), 1.0, 6.0), (track.child(200), 1.0, 12.0), (track.child(1), SCROLLBAR_THUMB_INSET_PX, 30.0)] {
+            let ov = overrides.get(&kpui::types::LocalNodeKey::semantic(key)).unwrap_or_else(|| panic!("missing override for {key:?}"));
+            assert!(ov.has_local_offset() && !ov.is_overlay(), "expected LOCAL_OFFSET on {key:?}");
+            assert!((ov.offset_x_px() - x).abs() < f32::EPSILON && (ov.offset_y_px() - y).abs() < f32::EPSILON);
+        }
     }
 }
