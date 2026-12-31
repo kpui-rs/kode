@@ -321,7 +321,7 @@ impl PluginService {
         let report = self.registry.reload(
             self.user_plugins_dir.as_deref(), self.workspace_plugins_dir.as_deref(), config, self.safe_mode,
         );
-        self.sync_outputs(report.diagnostics.clone(), None, false, Some(&report));
+        self.sync_outputs(None, false, Some(&report));
         report
     }
 
@@ -333,7 +333,7 @@ impl PluginService {
                 self.pending_reload = None;
                 self.registry = next_registry;
                 let msg = format!("Reloaded {} plugins ({} active)", report.total_plugins, report.active_plugins);
-                self.sync_outputs(report.diagnostics, Some(msg), false, None);
+                self.sync_outputs(Some(msg), false, None);
                 true
             }
             Err(TryRecvError::Empty) => false,
@@ -350,7 +350,7 @@ impl PluginService {
         let parsed = PluginId::parse(id).map_err(|err| err.to_string())?;
         let event = self.registry.set_enabled(&parsed, enabled).map_err(|err| err.to_string())?;
         let msg = if enabled { format!("Enabled plugin `{id}`") } else { format!("Disabled plugin `{id}`") };
-        self.sync_outputs(self.snapshot.diagnostics.clone(), Some(msg), self.snapshot.scanning, None);
+        self.sync_outputs(Some(msg), self.snapshot.scanning, None);
         Ok(event)
     }
 
@@ -376,7 +376,6 @@ impl PluginService {
 
     fn sync_outputs(
         &mut self,
-        diagnostics: Vec<String>,
         explicit_message: Option<String>,
         scanning: bool,
         reload_report: Option<&PluginReloadReport>,
@@ -387,7 +386,8 @@ impl PluginService {
         }
         self.registry.sync_to_proxy(&mut self.proxy);
         let _ = self.registry.sync_to_workbench_contributions(&self.contributions_hub);
-        let mut diagnostics = diagnostics;
+        // Always rebuild diagnostics from the authoritative registry so stale or theme warnings never accumulate.
+        let mut diagnostics = self.registry.diagnostics().to_vec();
         let theme_catalog = Arc::new(build_plugin_theme_catalog(
             &self.base_theme_catalog,
             &self.registry,

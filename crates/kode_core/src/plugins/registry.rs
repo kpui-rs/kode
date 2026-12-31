@@ -14,7 +14,7 @@ use super::discovery::{
     builtin_plugin_descriptors, discover_external_plugins, resolve_confined_plugin_path,
 };
 use super::proxy::{PluginContributionSnapshot, PluginHostProxy};
-use super::snapshot::{build_contribution_snapshot, publish_to_workbench};
+use super::snapshot::{build_contribution_snapshot, publish_to_workbench, rebuild_snapshot_and_conflicts};
 use super::types::{
     PluginCapabilityPolicy, PluginContribution, PluginDescriptor, PluginId, PluginLifecycleEvent,
     PluginLifecycleRecord, PluginLifecycleStatus, PluginManifestError, PluginReloadReport,
@@ -39,6 +39,8 @@ pub struct PluginRegistry {
     active_snapshot: Arc<PluginContributionSnapshot>,
     policy: PluginCapabilityPolicy,
     lifecycle: Vec<PluginLifecycleRecord>,
+    reload_diagnostics: Vec<String>,
+    diagnostics: Vec<String>,
 }
 
 impl Default for PluginRegistry {
@@ -59,6 +61,8 @@ impl PluginRegistry {
             active_snapshot,
             policy: PluginCapabilityPolicy::declarative_defaults(),
             lifecycle: Vec::new(),
+            reload_diagnostics: Vec::new(),
+            diagnostics: Vec::new(),
         }
     }
 
@@ -74,10 +78,24 @@ impl PluginRegistry {
         &self.descriptors
     }
 
-    /// Looks up one plugin descriptor by validated identifier.
+    /// Looks up the winning descriptor for `id` (preferring non-error, higher-precedence sources).
     #[must_use]
     pub fn get(&self, id: &PluginId) -> Option<&PluginDescriptor> {
-        self.descriptors.iter().find(|d| d.manifest.id == *id)
+        self.descriptors
+            .iter()
+            .filter(|d| d.manifest.id == *id)
+            .max_by_key(|d| {
+                (
+                    !matches!(d.status, PluginLifecycleStatus::Error(_)),
+                    d.source.precedence(),
+                )
+            })
+    }
+
+    /// Returns the current registry diagnostics (discovery errors, duplicate IDs, and conflicts).
+    #[must_use]
+    pub fn diagnostics(&self) -> &[String] {
+        &self.diagnostics
     }
 
     /// Returns the immutable flat snapshot of active contributions across all enabled plugins.
@@ -98,7 +116,7 @@ impl PluginRegistry {
     }
 
     /// Atomically scans user and workspace roots, validates every manifest, and publishes a new
-    /// generation while preserving healthy plugins and rejecting duplicate IDs deterministically.
+    /// generation with deterministic precedence (`WorkspaceDir > UserDir`, built-ins protected).
     pub fn reload(
         &mut self,
         user_plugins_dir: Option<&Path>,
@@ -117,7 +135,7 @@ impl PluginRegistry {
             };
         }
 
-        let (external, mut diagnostics) =
+        let (external, mut reload_diagnostics) =
             discover_external_plugins(user_plugins_dir, workspace_plugins_dir, safe_mode);
         let mut seen_ids: BTreeMap<String, usize> = next_descriptors
             .iter()
@@ -127,7 +145,12 @@ impl PluginRegistry {
 
         for mut desc in external {
             let id_key = desc.manifest.id.as_str().to_owned();
-            if let Some(err_detail) = validate_external_descriptor(&mut desc, &seen_ids, &mut diagnostics) {
+            if let Some(err_detail) = validate_and_resolve_duplicate_id(
+                &mut desc,
+                &mut next_descriptors,
+                &mut seen_ids,
+                &mut reload_diagnostics,
+            ) {
                 self.record_event(&id_key, PluginLifecycleEvent::Error, &err_detail);
                 next_descriptors.push(desc);
                 continue;
@@ -139,31 +162,55 @@ impl PluginRegistry {
         }
 
         let next_gen = self.generation.saturating_add(1);
-        let snapshot = Arc::new(build_contribution_snapshot(next_gen, &next_descriptors));
+        let (snapshot, conflict_diagnostics) =
+            rebuild_snapshot_and_conflicts(next_gen, &mut next_descriptors);
+        let mut all_diagnostics = reload_diagnostics.clone();
+        all_diagnostics.extend(conflict_diagnostics);
+        let conflict_count = all_diagnostics.len().saturating_sub(reload_diagnostics.len());
         let active_plugins = next_descriptors.iter().filter(|d| d.enabled).count();
         let total_plugins = next_descriptors.len();
         self.generation = next_gen;
         self.descriptors = next_descriptors;
-        self.active_snapshot = snapshot;
-        self.record_event("*", PluginLifecycleEvent::Reloaded, &format!("gen={next_gen}"));
+        self.active_snapshot = Arc::new(snapshot);
+        self.reload_diagnostics = reload_diagnostics;
+        self.diagnostics = all_diagnostics.clone();
+        let detail = if conflict_count == 0 {
+            format!("gen={next_gen}")
+        } else {
+            format!("gen={next_gen}, conflicts={conflict_count}")
+        };
+        self.record_event("*", PluginLifecycleEvent::Reloaded, &detail);
         PluginReloadReport {
             generation: next_gen,
             total_plugins,
             active_plugins,
-            diagnostics,
+            diagnostics: all_diagnostics,
             committed: true,
         }
     }
 
-    /// Toggles an already-registered plugin live and atomically rebuilds active contributions.
+    /// Toggles the winning descriptor for `id` live and recomputes contributions and conflicts.
     pub fn set_enabled(
         &mut self,
         id: &PluginId,
         enabled: bool,
     ) -> Result<PluginLifecycleEvent, PluginManifestError> {
-        let Some(desc) = self.descriptors.iter_mut().find(|d| d.manifest.id == *id) else {
+        let Some(idx) = self
+            .descriptors
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.manifest.id == *id)
+            .max_by_key(|(_, d)| {
+                (
+                    !matches!(d.status, PluginLifecycleStatus::Error(_)),
+                    d.source.precedence(),
+                )
+            })
+            .map(|(idx, _)| idx)
+        else {
             return Err(PluginManifestError::InvalidId(id.as_str().to_owned()));
         };
+        let desc = &mut self.descriptors[idx];
         if matches!(desc.status, PluginLifecycleStatus::Error(_)) {
             return Err(PluginManifestError::ParseError(format!(
                 "cannot toggle invalid plugin `{id}`"
@@ -180,8 +227,13 @@ impl PluginRegistry {
             PluginLifecycleStatus::Disabled
         };
         let next_gen = self.generation.saturating_add(1);
+        let (snapshot, conflict_diagnostics) =
+            rebuild_snapshot_and_conflicts(next_gen, &mut self.descriptors);
+        let mut all_diagnostics = self.reload_diagnostics.clone();
+        all_diagnostics.extend(conflict_diagnostics);
         self.generation = next_gen;
-        self.active_snapshot = Arc::new(build_contribution_snapshot(next_gen, &self.descriptors));
+        self.active_snapshot = Arc::new(snapshot);
+        self.diagnostics = all_diagnostics;
         let event = if enabled {
             PluginLifecycleEvent::Enabled
         } else {
@@ -216,28 +268,42 @@ impl PluginRegistry {
     }
 }
 
-fn validate_external_descriptor(
+fn validate_and_resolve_duplicate_id(
     desc: &mut PluginDescriptor,
-    seen_ids: &BTreeMap<String, usize>,
+    existing: &mut [PluginDescriptor],
+    seen_ids: &mut BTreeMap<String, usize>,
     diagnostics: &mut Vec<String>,
 ) -> Option<String> {
-    let id_key = desc.manifest.id.as_str();
+    let id_key = desc.manifest.id.as_str().to_owned();
     if matches!(desc.status, PluginLifecycleStatus::Error(_)) {
         diagnostics.extend(desc.diagnostics.iter().cloned());
         return Some("manifest validation failed".to_owned());
     }
-    if seen_ids.contains_key(id_key) {
-        let msg = format!("duplicate plugin id `{id_key}` rejected");
+    if let Some(root_dir) = desc.root_dir.as_deref()
+        && let Err(err) = validate_confined_resources(root_dir, &desc.manifest.contributions)
+    {
+        let msg = format!("plugin `{id_key}` rejected: {err}");
         diagnostics.push(msg.clone());
         desc.enabled = false;
         desc.status = PluginLifecycleStatus::Error(msg.clone());
         desc.diagnostics.push(msg.clone());
         return Some(msg);
     }
-    if let Some(root_dir) = desc.root_dir.as_deref()
-        && let Err(err) = validate_confined_resources(root_dir, &desc.manifest.contributions)
-    {
-        let msg = format!("plugin `{id_key}` rejected: {err}");
+    if let Some(&prev_idx) = seen_ids.get(&id_key) {
+        let prev = &mut existing[prev_idx];
+        // Built-in modules cannot be shadowed; workspace plugins override user plugins.
+        if !prev.source.is_builtin() && desc.source.precedence() > prev.source.precedence() {
+            let msg = format!(
+                "warning: duplicate plugin id `{id_key}`: workspace plugin overrides user plugin"
+            );
+            diagnostics.push(msg.clone());
+            prev.enabled = false;
+            prev.status = PluginLifecycleStatus::Error(msg.clone());
+            prev.diagnostics.push(msg.clone());
+            desc.diagnostics.push(msg);
+            return None;
+        }
+        let msg = format!("duplicate plugin id `{id_key}` rejected");
         diagnostics.push(msg.clone());
         desc.enabled = false;
         desc.status = PluginLifecycleStatus::Error(msg.clone());

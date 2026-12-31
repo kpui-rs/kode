@@ -223,6 +223,14 @@ fn emit_overview(
             context.styles.text.error,
             &desc.diagnostics.join("\n"),
         );
+    } else if let Some(snap) = context.plugin_snapshot
+        && !snap.diagnostics.is_empty()
+    {
+        writer.text_styled(
+            node.child(40),
+            context.styles.text.warn,
+            &snap.diagnostics.join("\n"),
+        );
     }
 }
 

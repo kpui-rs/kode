@@ -17,6 +17,8 @@ pub mod types;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_lifecycle;
+#[cfg(test)]
 mod tests_theme_colors;
 
 pub use discovery::{
