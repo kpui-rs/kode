@@ -119,7 +119,7 @@ fn regex_error_banner_localizes_and_clears_wcag_aa_dark_and_light() {
         ),
         (
             KodeThemeId::KodeLight,
-            Color::from_rgba8_unpremultiplied(0xC4, 0x1A, 0x16, 0xFF),
+            Color::from_rgba8_unpremultiplied(0xB4, 0x18, 0x14, 0xFF),
         ),
     ] {
         let colors = theme_colors_for_preset(preset);
