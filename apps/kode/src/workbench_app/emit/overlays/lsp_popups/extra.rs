@@ -346,7 +346,19 @@ pub(crate) fn format_rename_preview_path(
     format!("...{tail}")
 }
 
-/// Emits the caret-anchored Code Actions / Quick Fix popover (`Ctrl+.`).
+/// Returns the estimated outer height of the Quick Fix / Code Actions popover card.
+#[must_use]
+pub(crate) fn code_actions_popup_height(item_count: usize) -> f32 {
+    let rows = item_count.clamp(1, CODE_ACTIONS_VISIBLE_ROWS);
+    let has_indicator = item_count > CODE_ACTIONS_VISIBLE_ROWS;
+    let total_children = rows + usize::from(has_indicator);
+    let gaps = total_children.saturating_sub(1) as f32 * crate::workbench_app::chrome::tokens::CONTROL_GAP.0;
+    let pad_v = crate::workbench_app::chrome::tokens::spacing().s8().0 * 2.0;
+    let indicator_h = if has_indicator { 18.0 } else { 0.0 };
+    rows as f32 * 24.0 + gaps + pad_v + 2.0 + indicator_h
+}
+
+/// Emits the caret-anchored Code Actions / Quick Fix popover (`Ctrl+.` / `Alt+Enter`).
 pub(crate) fn emit_code_actions_popup(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -365,6 +377,8 @@ pub(crate) fn emit_code_actions_popup(
     writer.on_click(dismiss);
     let card = key("kode/lsp/actions/card");
     writer.begin_container(card, styles.completion_list);
+    let menu_label = crate::workbench_app::i18n::tr("editor-quick-fix-menu-a11y");
+    writer.a11y(kpui::prelude::SemanticRole::Menu, &menu_label);
     writer.on_click(command_action(context, Command::Noop));
     Anchored::apply_offset(writer, origin.x.0, origin.y.0);
     let total = state.items.len();
@@ -384,11 +398,19 @@ pub(crate) fn emit_code_actions_popup(
             styles.action_row
         };
         writer.begin_container(row, row_style);
+        writer.a11y(kpui::prelude::SemanticRole::MenuItem, &item.title);
         writer.on_click(apply_route.bind(idx as u64));
         let kind_chars = item.kind.as_deref().map_or(0, |k| k.chars().count() + 2);
         let max_title_chars = 48_usize.saturating_sub(kind_chars).max(16);
         let display_title = elide_action_title(&item.title, max_title_chars);
-        writer.text_styled(row.child(1), styles.row_ink, &display_title);
+        writer.container(row.child(1), context.styles.shell.frame.fit_row, |w| {
+            w.icon_source(
+                row.child(1).child(1),
+                crate::icons::KodeIcon::Lightbulb.source(),
+                context.styles.text.warn,
+            );
+            w.text_styled(row.child(1).child(2), styles.row_ink, &display_title);
+        });
         if let Some(kind) = item.kind.as_deref() {
             writer.text_styled(row.child(2), context.styles.text.dim, kind);
         }

@@ -258,6 +258,12 @@ fn handle_editor_lsp_key(
         return Some(handle_signature_help(state));
     }
     if virtual_key == VK_RETURN && exact_mods == MOD_ALT {
+        let fixes = crate::workbench_app::lsp::sync::json_diag::quick_fix::collect_at_cursor(state);
+        if fixes.len() >= 2 {
+            state.lsp_bridge.close_popups();
+            state.lsp_bridge.intel_mut().open_builtin_code_actions(fixes);
+            return Some(true);
+        }
         if crate::workbench_app::lsp::sync::json_diag::quick_fix::try_apply_at_cursor_or_hover(
             state, None,
         ) {

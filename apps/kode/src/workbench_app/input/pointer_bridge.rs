@@ -44,7 +44,7 @@ fn keep_open_menu_card_on_primary_down(state: &WorkbenchState, ctx: &EventCtx<'_
         (state.shell.w6.tab_menu.is_open(), NodeKey::from_str("kode/editor/tab-menu/card")), (term_open, NodeKey::from_str("kode/overlay/terminal_menu")),
         (commit_open, NodeKey::from_str("kode/git_log/commit_menu_overlay").child(1)), (reset_open, NodeKey::from_str("kode/git_log/reset_modal_overlay").child(1)),
         (branch_open, NodeKey::from_str("kode/git_log/branch_menu_overlay").child(1)), (state.shell.w6.compare_branch.open, NodeKey::from_str("kode/compare_branch/card")),
-        (state.shell.breadcrumb_dropdown.open, NodeKey::from_str("kode/overlay/breadcrumb_popup/card")), (new_popup::snapshot_new_popup().is_some(), NodeKey::from_str("kode/explorer_new/menu")),
+        (state.shell.breadcrumb_dropdown.open, NodeKey::from_str("kode/overlay/breadcrumb_popup/card")), (new_popup::snapshot_new_popup().is_some(), NodeKey::from_str("kode/explorer_new/menu")), (state.lsp_bridge.intel().code_actions.open, NodeKey::from_str("kode/lsp/actions/card")),
     ];
     gutter_menu::keep_open_on_primary_down(state, ctx, pos)
         || crate::workbench_app::emit::editor::gutter_diff_popup::keep_open_on_primary_down(state, ctx, pos)

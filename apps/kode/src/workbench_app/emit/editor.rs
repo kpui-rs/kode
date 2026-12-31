@@ -14,6 +14,7 @@ pub(crate) mod folding_minimap;
 mod gutter_bars;
 pub(crate) mod gutter_diff;
 pub(crate) mod gutter_diff_popup;
+pub(crate) mod gutter_lightbulb;
 pub(crate) mod guides;
 mod helpers;
 mod highlight_styles;
@@ -380,7 +381,12 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
             line_number: row.line_number, show_number: row.show_number, col_w: line_num_col_w, row_h, container_style: row.hl_styles.line_num_col, text_style: style,
         });
     }
-    if let Some(sev) = row.diag_dot {
+    let emit_bulb = row.show_number
+        && gutter_lightbulb::should_emit_lightbulb(context, row.line_number, row.active);
+    let fold_slot_empty = row.fold_chevron.is_none();
+    if let Some(sev) = row.diag_dot
+        && (!emit_bulb || fold_slot_empty)
+    {
         let dot_x = (total_gutter_w - row_chrome::GUTTER_RIGHT_CHROME_W - line_num_col_w - 6.0).max(if blame_open { blame_gutter::BLAME_GUTTER_WIDTH_PX + 1.0 } else { 2.0 });
         row_chrome::emit_gutter_diagnostic_dot(writer, context, row.node.child(10), sev, dot_x, row_h);
     }
@@ -414,6 +420,11 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
         row.git_status,
         row.hl_styles,
     );
+    if emit_bulb {
+        gutter_lightbulb::emit_gutter_lightbulb(writer, context, gutter_lightbulb::GutterLightbulbArgs {
+            line_number: row.line_number, fold_slot_empty, total_gutter_w, line_num_col_w, blame_open, row_h,
+        });
+    }
     writer.end();
     let slice_end_doc = row.slice_start_doc.saturating_add(row.text.len() as u64);
     let code_style = if row.hover_link.is_some_and(|(s, e)| s < slice_end_doc && e > row.slice_start_doc) {

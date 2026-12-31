@@ -16,6 +16,7 @@ use kode_lsp::{
 use crate::workbench_app::lsp::real_ops::{
     CodeActionEntry, PendingRenamePlan, WorkspaceSymbolEntry,
 };
+use crate::workbench_app::lsp::sync::json_diag::quick_fix::JsonQuickFix;
 
 /// Quick-Fix / Code Actions popover state (`Ctrl+.` / `Alt+Enter`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -24,6 +25,7 @@ pub(crate) struct CodeActionsPopupState {
     pub(crate) selected: usize,
     pub(crate) items: Vec<CodeActionEntry>,
     commands: Vec<Option<LspCommand>>,
+    builtin_fixes: Vec<Option<JsonQuickFix>>,
 }
 
 impl CodeActionsPopupState {
@@ -31,6 +33,12 @@ impl CodeActionsPopupState {
     #[must_use]
     pub(crate) fn command_for(&self, index: usize) -> Option<&LspCommand> {
         self.commands.get(index).and_then(Option::as_ref)
+    }
+
+    /// Returns the built-in JSON/JSONC quick fix associated with row `index`, if any.
+    #[must_use]
+    pub(crate) fn builtin_fix_for(&self, index: usize) -> Option<JsonQuickFix> {
+        self.builtin_fixes.get(index).and_then(Option::clone)
     }
 }
 
@@ -119,6 +127,8 @@ impl LspIntelligenceCache {
         self.active_rename_query_name.clear();
         self.code_actions.open = false;
         self.code_actions.items.clear();
+        self.code_actions.commands.clear();
+        self.code_actions.builtin_fixes.clear();
         self.workspace_symbols.open = false;
         self.workspace_symbols.items.clear();
     }
@@ -138,6 +148,7 @@ impl LspIntelligenceCache {
         self.code_actions.selected = 0;
         self.code_actions.items = items;
         self.code_actions.commands = vec![None; len];
+        self.code_actions.builtin_fixes = vec![None; len];
     }
 
     /// Opens the Code Actions popover retaining parallel `workspace/executeCommand` payloads.
@@ -146,10 +157,30 @@ impl LspIntelligenceCache {
         items: Vec<CodeActionEntry>,
         commands: Vec<Option<LspCommand>>,
     ) {
+        let len = items.len();
         self.code_actions.open = !items.is_empty();
         self.code_actions.selected = 0;
         self.code_actions.items = items;
         self.code_actions.commands = commands;
+        self.code_actions.builtin_fixes = vec![None; len];
+    }
+
+    /// Opens the anchored Quick Fix popover populated with built-in JSON/JSONC actions.
+    pub(crate) fn open_builtin_code_actions(&mut self, fixes: Vec<JsonQuickFix>) {
+        let items: Vec<CodeActionEntry> = fixes
+            .iter()
+            .map(|fix| CodeActionEntry {
+                title: fix.title().to_owned(),
+                kind: Some("quickfix".to_owned()),
+                plan: None,
+            })
+            .collect();
+        let len = items.len();
+        self.code_actions.open = len > 0;
+        self.code_actions.selected = 0;
+        self.code_actions.items = items;
+        self.code_actions.commands = vec![None; len];
+        self.code_actions.builtin_fixes = fixes.into_iter().map(Some).collect();
     }
 
     /// Opens the Workspace Symbols picker pre-seeded with query and results.

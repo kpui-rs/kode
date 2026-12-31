@@ -8,7 +8,7 @@ pub(crate) mod hover_query;
 pub(crate) mod incremental;
 pub(crate) mod json_diag;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 use kode_buffer::TextBuffer;
@@ -64,6 +64,7 @@ pub(crate) struct DiagnosticSquiggle {
 pub(crate) struct DiagnosticsFanoutSnapshot {
     pub(crate) editor_squiggles: Vec<DiagnosticSquiggle>,
     pub(crate) gutter_dots: BTreeMap<u64, DiagnosticSeverityKind>,
+    pub(crate) quick_fix_lines: BTreeSet<u64>,
     pub(crate) ruler_marks: Vec<(u64, DiagnosticSeverityKind)>,
     pub(crate) explorer_badges: BTreeMap<String, DiagnosticSeverityKind>,
     pub(crate) statusbar_errors: usize,
@@ -160,6 +161,7 @@ pub(super) fn build_diagnostics_fanout(
     store: &DiagnosticsStore,
     tracked: &BTreeMap<LspDocId, TrackedDocument>,
     active_id: Option<LspDocId>,
+    external_lsp_running: bool,
 ) -> DiagnosticsFanoutSnapshot {
     let mut out = DiagnosticsFanoutSnapshot::default();
     for (doc_id, doc) in tracked {
@@ -193,6 +195,29 @@ pub(super) fn build_diagnostics_fanout(
                 let dot = out.gutter_dots.entry(line).or_insert(sev);
                 if sev > *dot {
                     *dot = sev;
+                }
+                if external_lsp_running {
+                    out.quick_fix_lines.insert(line);
+                } else if let Some(flavor) = json_diag::json_flavor_for_path(&doc.path) {
+                    let start_col = diag.range().start().character() as u64;
+                    let end_col = if diag.range().end().line() == diag.range().start().line() {
+                        (diag.range().end().character() as u64).max(start_col.saturating_add(1))
+                    } else {
+                        u64::MAX
+                    };
+                    let info = hover_query::DiagnosticHoverInfo {
+                        line,
+                        start_col,
+                        end_col,
+                        severity: sev,
+                        source: diag.source().map(str::to_owned),
+                        code: diag.code().map(str::to_owned),
+                        message: diag.message().to_owned(),
+                    };
+                    if json_diag::quick_fix::plan_for_diagnostic(&doc.source, flavor, &info).is_some()
+                    {
+                        out.quick_fix_lines.insert(line);
+                    }
                 }
                 out.ruler_marks.push((line, sev));
             }

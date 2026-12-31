@@ -111,11 +111,12 @@ pub(crate) enum KodeIcon {
     SelectAll = 73,
     SymbolType = 74,
     GoToDef = 75,
+    Lightbulb = 76,
 }
 
 impl KodeIcon {
     /// Complete list of all `KodeIcon` variants for coverage testing.
-    pub(crate) const ALL: [Self; 75] = [
+    pub(crate) const ALL: [Self; 76] = [
         Self::ChevronUp,
         Self::ChevronDown,
         Self::ChevronLeft,
@@ -191,6 +192,7 @@ impl KodeIcon {
         Self::SelectAll,
         Self::SymbolType,
         Self::GoToDef,
+        Self::Lightbulb,
     ];
 
     /// Encodes this icon into a stable namespaced 128-bit `AssetKey` for `kpui_render`.
