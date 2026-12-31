@@ -3,6 +3,35 @@
 
 //! Evolving public feature values with UTF-8 coordinates and explicit freshness access.
 
+macro_rules! impl_getters {
+    (@items $ty:ty { $( $rest:tt )* }) => {
+        impl $ty {
+            impl_getters!(@methods $( $rest )*);
+        }
+    };
+    (@methods) => {};
+    (@methods $(#[$meta:meta])* const copy $name:ident -> $ret:ty => $field:ident; $( $rest:tt )*) => {
+        $(#[$meta])* #[must_use] pub const fn $name(&self) -> $ret { self.$field }
+        impl_getters!(@methods $( $rest )*);
+    };
+    (@methods $(#[$meta:meta])* const ref $name:ident -> $ret:ty => $field:ident; $( $rest:tt )*) => {
+        $(#[$meta])* #[must_use] pub const fn $name(&self) -> &$ret { &self.$field }
+        impl_getters!(@methods $( $rest )*);
+    };
+    (@methods $(#[$meta:meta])* const opt_ref $name:ident -> $ret:ty => $field:ident; $( $rest:tt )*) => {
+        $(#[$meta])* #[must_use] pub const fn $name(&self) -> Option<&$ret> { self.$field.as_ref() }
+        impl_getters!(@methods $( $rest )*);
+    };
+    (@methods $(#[$meta:meta])* deref $name:ident -> $ret:ty => $field:ident; $( $rest:tt )*) => {
+        $(#[$meta])* #[must_use] pub fn $name(&self) -> $ret { &self.$field }
+        impl_getters!(@methods $( $rest )*);
+    };
+    (@methods $(#[$meta:meta])* opt_deref $name:ident -> $ret:ty => $field:ident; $( $rest:tt )*) => {
+        $(#[$meta])* #[must_use] pub fn $name(&self) -> Option<$ret> { self.$field.as_deref() }
+        impl_getters!(@methods $( $rest )*);
+    };
+}
+
 mod completion;
 mod debug;
 
@@ -14,7 +43,7 @@ use crate::error::LspError;
 use crate::stamp::AnalysisStamp;
 
 /// One zero-based source position whose column counts UTF-8 bytes.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Utf8Position {
     line: usize,
@@ -22,7 +51,7 @@ pub struct Utf8Position {
 }
 
 /// One half-open source range with UTF-8 byte columns.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Utf8Range {
     start: Utf8Position,
@@ -117,42 +146,11 @@ pub struct StampedFeatureResult<T> {
     value: T,
 }
 
-impl Copy for Utf8Position {}
-
-impl Clone for Utf8Position {
-    /// Copies a small line and byte-column pair.
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl Clone for Utf8Range {
-    /// Copies both immutable source endpoints.
-    fn clone(&self) -> Self {
-        Self {
-            start: self.start,
-            end: self.end,
-        }
-    }
-}
-
 impl Utf8Position {
     /// Creates a source position from a logical line and UTF-8 byte column.
     #[must_use]
     pub const fn new(line: usize, character: usize) -> Self {
         Self { line, character }
-    }
-
-    /// Returns the zero-based logical line.
-    #[must_use]
-    pub const fn line(&self) -> usize {
-        self.line
-    }
-
-    /// Returns the zero-based UTF-8 byte column.
-    #[must_use]
-    pub const fn character(&self) -> usize {
-        self.character
     }
 }
 
@@ -166,18 +164,6 @@ impl Utf8Range {
         }
         Ok(Self { start, end })
     }
-
-    /// Returns the inclusive start position.
-    #[must_use]
-    pub const fn start(&self) -> &Utf8Position {
-        &self.start
-    }
-
-    /// Returns the exclusive end position.
-    #[must_use]
-    pub const fn end(&self) -> &Utf8Position {
-        &self.end
-    }
 }
 
 impl TextEdit {
@@ -188,18 +174,6 @@ impl TextEdit {
             range,
             new_text: new_text.into(),
         }
-    }
-
-    /// Returns the replacement range in UTF-8 byte columns.
-    #[must_use]
-    pub const fn range(&self) -> &Utf8Range {
-        &self.range
-    }
-
-    /// Returns the replacement text.
-    #[must_use]
-    pub fn new_text(&self) -> &str {
-        &self.new_text
     }
 }
 
@@ -215,157 +189,93 @@ impl HoverMarkupKind {
     }
 }
 
-impl HoverContent {
-    /// Returns the markup or code presentation kind.
-    #[must_use]
-    pub const fn kind(&self) -> &HoverMarkupKind {
-        &self.kind
-    }
-
-    /// Returns an optional language tag for code blocks.
-    #[must_use]
-    pub fn language(&self) -> Option<&str> {
-        self.language.as_deref()
-    }
-
-    /// Returns the complete content text.
-    #[must_use]
-    pub fn value(&self) -> &str {
-        &self.value
-    }
-}
-
-impl HoverResult {
-    /// Returns all parsed hover content blocks in server order.
-    #[must_use]
-    pub fn contents(&self) -> &[HoverContent] {
-        &self.contents
-    }
-
-    /// Returns an optional converted UTF-8 range.
-    #[must_use]
-    pub const fn range(&self) -> Option<&Utf8Range> {
-        self.range.as_ref()
-    }
-}
-
-impl LocationLink {
-    /// Returns the optional origin selection range in UTF-8 byte columns.
-    #[must_use]
-    pub const fn origin_selection_range(&self) -> Option<&Utf8Range> {
-        self.origin_selection_range.as_ref()
-    }
-
-    /// Returns the target document URI.
-    #[must_use]
-    pub fn target_uri(&self) -> &str {
-        &self.target_uri
-    }
-
-    /// Returns the complete target range in UTF-8 byte columns.
-    #[must_use]
-    pub const fn target_range(&self) -> &Utf8Range {
-        &self.target_range
-    }
-
-    /// Returns the selected target range in UTF-8 byte columns.
-    #[must_use]
-    pub const fn target_selection_range(&self) -> &Utf8Range {
-        &self.target_selection_range
-    }
-}
-
-impl LspCommand {
-    /// Returns the command title.
-    #[must_use]
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
-    /// Returns the server command identifier.
-    #[must_use]
-    pub fn command(&self) -> &str {
-        &self.command
-    }
-
-    /// Returns opaque command arguments without derive-based deserialization.
-    #[must_use]
-    pub fn arguments(&self) -> &[serde_json::Value] {
-        &self.arguments
-    }
-}
-
-impl CodeAction {
-    /// Returns the action title.
-    #[must_use]
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
-    /// Returns the optional action kind.
-    #[must_use]
-    pub fn kind(&self) -> Option<&str> {
-        self.kind.as_deref()
-    }
-
-    /// Returns an optional validated workspace edit.
-    #[must_use]
-    pub const fn edit(&self) -> Option<&super::WorkspaceEdit> {
-        self.edit.as_ref()
-    }
-
-    /// Returns an optional server command.
-    #[must_use]
-    pub const fn command_value(&self) -> Option<&LspCommand> {
-        self.command.as_ref()
-    }
-}
-
-impl SemanticToken {
+impl_getters!(@items Utf8Position {
     /// Returns the zero-based logical line.
-    #[must_use]
-    pub const fn line(&self) -> usize {
-        self.line
-    }
+    const copy line -> usize => line;
+    /// Returns the zero-based UTF-8 byte column.
+    const copy character -> usize => character;
+});
 
+impl_getters!(@items Utf8Range {
+    /// Returns the inclusive start position.
+    const ref start -> Utf8Position => start;
+    /// Returns the exclusive end position.
+    const ref end -> Utf8Position => end;
+});
+
+impl_getters!(@items TextEdit {
+    /// Returns the replacement range in UTF-8 byte columns.
+    const ref range -> Utf8Range => range;
+    /// Returns the replacement text.
+    deref new_text -> &str => new_text;
+});
+
+impl_getters!(@items HoverContent {
+    /// Returns the markup or code presentation kind.
+    const ref kind -> HoverMarkupKind => kind;
+    /// Returns an optional language tag for code blocks.
+    opt_deref language -> &str => language;
+    /// Returns the complete content text.
+    deref value -> &str => value;
+});
+
+impl_getters!(@items HoverResult {
+    /// Returns all parsed hover content blocks in server order.
+    deref contents -> &[HoverContent] => contents;
+    /// Returns an optional converted UTF-8 range.
+    const opt_ref range -> Utf8Range => range;
+});
+
+impl_getters!(@items LocationLink {
+    /// Returns the optional origin selection range in UTF-8 byte columns.
+    const opt_ref origin_selection_range -> Utf8Range => origin_selection_range;
+    /// Returns the target document URI.
+    deref target_uri -> &str => target_uri;
+    /// Returns the complete target range in UTF-8 byte columns.
+    const ref target_range -> Utf8Range => target_range;
+    /// Returns the selected target range in UTF-8 byte columns.
+    const ref target_selection_range -> Utf8Range => target_selection_range;
+});
+
+impl_getters!(@items LspCommand {
+    /// Returns the command title.
+    deref title -> &str => title;
+    /// Returns the server command identifier.
+    deref command -> &str => command;
+    /// Returns opaque command arguments without derive-based deserialization.
+    deref arguments -> &[serde_json::Value] => arguments;
+});
+
+impl_getters!(@items CodeAction {
+    /// Returns the action title.
+    deref title -> &str => title;
+    /// Returns the optional action kind.
+    opt_deref kind -> &str => kind;
+    /// Returns an optional validated workspace edit.
+    const opt_ref edit -> super::WorkspaceEdit => edit;
+    /// Returns an optional server command.
+    const opt_ref command_value -> LspCommand => command;
+});
+
+impl_getters!(@items SemanticToken {
+    /// Returns the zero-based logical line.
+    const copy line -> usize => line;
     /// Returns the UTF-8 byte start column.
-    #[must_use]
-    pub const fn start(&self) -> usize {
-        self.start
-    }
-
+    const copy start -> usize => start;
     /// Returns the UTF-8 byte span length.
-    #[must_use]
-    pub const fn length(&self) -> usize {
-        self.length
-    }
-
+    const copy length -> usize => length;
     /// Returns the token type index from the server legend.
-    #[must_use]
-    pub const fn token_type(&self) -> u32 {
-        self.token_type
-    }
-
+    const copy token_type -> u32 => token_type;
     /// Returns the packed token modifier bitset from the server legend.
-    #[must_use]
-    pub const fn modifiers(&self) -> u32 {
-        self.modifiers
-    }
-}
+    const copy modifiers -> u32 => modifiers;
+});
 
-impl SemanticTokensOverlay {
+impl_getters!(@items SemanticTokensOverlay {
     /// Returns the immutable decoded token slice.
-    #[must_use]
-    pub fn tokens(&self) -> &[SemanticToken] {
-        &self.tokens
-    }
-
+    deref tokens -> &[SemanticToken] => tokens;
     /// Returns the optional server result identifier.
-    #[must_use]
-    pub fn result_id(&self) -> Option<&str> {
-        self.result_id.as_deref()
-    }
-}
+    opt_deref result_id -> &str => result_id;
+});
 
 impl<T> StampedFeatureResult<T> {
     /// Creates one response value bound to the request's exact analysis stamp.

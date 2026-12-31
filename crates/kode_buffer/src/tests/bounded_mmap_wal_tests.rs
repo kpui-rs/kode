@@ -1,13 +1,13 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Wave D / WP-D1a tests for bounded 64 MiB mmap reads, truncation, retry, WAL, and EOL/encoding.
+//! Tests for bounded 64 MiB mmap reads, truncation, retry, WAL, and EOL/encoding.
 
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Write};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+use super::TempDir;
 
 use crate::buffer::piece_table::PieceTable;
 use crate::{
@@ -18,31 +18,9 @@ use crate::{
     has_binary_nul_in_header, inspect_recovery_dir, retry_transient_save,
 };
 
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(label: &str) -> Self {
-        let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "kode-wpd1a-{label}-{}-{id}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn large_64mib_file_uses_paged_mmap_bounded_window_and_seeks_line_500k() {
-    let dir = TempDir::new("64mib");
+    let dir = TempDir::named("64mib");
     let path = dir.0.join("big.log");
     {
         let mut file = File::create(&path).unwrap_or_else(|e| panic!("{e}"));
@@ -89,7 +67,7 @@ fn large_64mib_file_uses_paged_mmap_bounded_window_and_seeks_line_500k() {
 
 #[test]
 fn external_truncation_of_paged_file_never_panics() {
-    let dir = TempDir::new("truncate");
+    let dir = TempDir::named("truncate");
     let path = dir.0.join("shrink.txt");
     let line = "abcdefghij\n";
     let body = line.repeat(4000);
@@ -118,7 +96,7 @@ fn external_truncation_of_paged_file_never_panics() {
 
 #[test]
 fn binary_header_nul_and_invalid_utf8_protect_disk_bytes() {
-    let dir = TempDir::new("protect");
+    let dir = TempDir::named("protect");
     let bin_path = dir.0.join("blob.bin");
     let mut blob = b"hello".to_vec();
     blob.push(0);
@@ -148,7 +126,7 @@ fn binary_header_nul_and_invalid_utf8_protect_disk_bytes() {
 
 #[test]
 fn crlf_utf8_bom_and_gb18030_round_trip_and_single_undo_eol_convert() {
-    let dir = TempDir::new("roundtrip");
+    let dir = TempDir::named("roundtrip");
 
     // UTF-8 BOM + CRLF round-trip.
     let bom_path = dir.0.join("bom.txt");
@@ -245,7 +223,7 @@ fn wal_debounce_gate_and_crash_recovery_lifecycle() {
     gate.mark_flushed();
     assert!(!gate.is_pending());
 
-    let dir = TempDir::new("wal");
+    let dir = TempDir::named("wal");
     let wal_root = dir.0.join("wal");
     let target = dir.0.join("doc.txt");
     fs::write(&target, "alpha\n").unwrap_or_else(|e| panic!("{e}"));

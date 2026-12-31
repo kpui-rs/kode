@@ -5,10 +5,8 @@
 //! `Ctrl+Enter` vs `Enter`, More/Stash popover, file row actions, pre-commit checks,
 //! and secondary sub-repo row context menus.
 
-use std::cell::RefCell;
 use std::num::NonZeroU32;
 use std::path::Path;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use kode_git::{DEFAULT_REPO_SCAN_DEPTH, StageCheckState, discover_workspace_repos};
@@ -18,8 +16,7 @@ use kpui::prelude::WindowId;
 use super::actions::{CommitE2Msg, reduce_commit_e2};
 use super::menus::CommitMenuKind;
 use super::multi_repo_actions::{pack_repo_path, unpack_repo_path};
-use crate::test_support::{TempWorkspace, run_git};
-use crate::workbench_app::controller::KodeWorkbench;
+use crate::test_support::{TempWorkspace, make_state, run_git};
 use crate::workbench_app::controller::git_commit::pre_commit::{
     PreCommitOptions, apply_pre_commit_checks, format_text_for_commit,
 };
@@ -38,11 +35,6 @@ fn init_repo(dir: &Path, file: &str, body: &str) {
     std::fs::write(dir.join(file), body).unwrap_or_else(|e| panic!("write: {e}"));
     run_git(dir, &["add", file]);
     run_git(dir, &["commit", "--quiet", "-m", "initial commit"]);
-}
-
-fn make_state(root: &Path) -> WorkbenchState {
-    let wb = KodeWorkbench::new(root).unwrap_or_else(|e| panic!("wb: {e}"));
-    WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::new(1, NonZeroU32::MIN))
 }
 
 fn key_event(vk: u32, pressed: bool, modifiers: u16) -> PlatformEvent {

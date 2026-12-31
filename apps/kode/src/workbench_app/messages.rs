@@ -16,7 +16,7 @@ pub(crate) mod menu_bar;
 pub(crate) mod palette_edit_ops;
 pub(crate) mod preview_actions;
 mod reduce;
-pub(crate) mod reduce_p1;
+pub(crate) mod reduce_editor_settings;
 pub(crate) mod reduce_tools;
 pub(crate) mod search_quick_open;
 pub(crate) mod settings_draft_plugins;

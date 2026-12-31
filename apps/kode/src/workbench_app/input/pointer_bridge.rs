@@ -482,5 +482,5 @@ fn clear_terminal_selection(state: &mut WorkbenchState) -> CaptureRequest {
 #[cfg(test)]
 pub(super) use super::pointer_input::{handle_key_event_for_test, handle_text_with_ime_for_test};
 #[cfg(test)]
-#[path = "tests_wp_p5.rs"]
-mod tests_wp_p5;
+#[path = "tests_pointer_bridge.rs"]
+mod tests_pointer_bridge;

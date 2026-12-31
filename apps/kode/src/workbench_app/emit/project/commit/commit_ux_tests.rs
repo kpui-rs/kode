@@ -5,10 +5,7 @@
 //! row context menu, post-commit completion toast/refresh, untracked side-by-side diff,
 //! and group checkbox Stage All / Unstage All parity.
 
-use std::cell::RefCell;
-use std::num::NonZeroU32;
 use std::path::Path;
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use kode_core::WorkbenchSettings;
@@ -21,8 +18,7 @@ use super::actions_ops::commit_staged_only;
 use super::menus::CommitMenuKind;
 use super::widgets::BucketSummary;
 use crate::fixture::{WorkbenchSession, create_workbench_runtime_with_settings};
-use crate::test_support::{TempWorkspace, run_git};
-use crate::workbench_app::controller::KodeWorkbench;
+use crate::test_support::{TempWorkspace, make_state, run_git};
 use crate::workbench_app::controller::git_commit::{
     CommitPushMode, apply::apply_commit_completion, reduce_git_commit_message,
 };
@@ -38,11 +34,6 @@ fn init_repo(dir: &Path) {
     run_git(dir, &["config", "user.name", "kongweiguang"]);
     run_git(dir, &["config", "user.email", "240524885@qq.com"]);
     run_git(dir, &["config", "core.autocrlf", "false"]);
-}
-
-fn make_state(root: &Path) -> WorkbenchState {
-    let wb = KodeWorkbench::new(root).unwrap_or_else(|e| panic!("wb: {e}"));
-    WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::new(1, NonZeroU32::MIN))
 }
 
 fn create_session(root: &Path) -> WorkbenchSession<HeadlessHost> {

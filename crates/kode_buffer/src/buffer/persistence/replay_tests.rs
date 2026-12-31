@@ -5,7 +5,7 @@
 
 use std::fs;
 
-use super::rw3_support::*;
+use super::durability_support::*;
 use crate::{ByteOffset, DocumentId, Edit, EditTransaction, TextBuffer, UndoTree};
 
 #[test]

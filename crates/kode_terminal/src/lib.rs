@@ -77,7 +77,7 @@ pub trait PtyTransport: core::fmt::Debug + Send {
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
-mod tests_wp_g1;
+mod tests_scrollback;
 #[cfg(test)]
 #[path = "tests/fuzz_vt.rs"]
 mod fuzz_vt_tests;

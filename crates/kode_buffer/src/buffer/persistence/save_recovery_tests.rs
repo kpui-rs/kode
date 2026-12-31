@@ -5,43 +5,15 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
+
+use crate::tests::{TempDir as TestDir, ok};
 
 use crate::{
     BufferError, ByteOffset, DocumentId, DocumentRevision, ExternalChange, HistoryStateId,
     LineEnding, RecoveryId, RecoveryManifest, RecoveryStream, SaveFaultPoint, SaveFaults,
     SaveOutcome, TextBuffer, TextEncoding,
 };
-
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new() -> Self {
-        let serial = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("kode-b02-save-{}-{serial}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap_or_else(|error| panic!("{error}"));
-        Self(path)
-    }
-
-    fn file(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn ok<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
-    result.unwrap_or_else(|error| panic!("{error}"))
-}
 
 #[test]
 fn j09_buffer_crash_before_manifest_rotation_recovers_concurrent_edit() {

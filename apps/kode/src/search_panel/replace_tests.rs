@@ -6,41 +6,25 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
-
-static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
+use crate::test_support::TempWorkspace as RawTempWorkspace;
 
 struct TempWorkspace {
+    inner: RawTempWorkspace,
     root: PathBuf,
 }
 
 impl TempWorkspace {
     fn new(label: &str) -> Self {
-        let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "kode-search-replace-{label}-{}-{seq}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("temp dir failed: {e}"));
-        let canonical = fs::canonicalize(&dir).unwrap_or_else(|e| panic!("canonicalize: {e}"));
-        Self { root: canonical }
+        let inner = RawTempWorkspace::new(&format!("search-replace-{label}"));
+        let root = fs::canonicalize(inner.path()).unwrap_or_else(|e| panic!("canonicalize: {e}"));
+        Self { inner, root }
     }
 
     fn write(&self, rel: &str, content: &str) -> PathBuf {
-        let full = self.root.join(rel);
-        if let Some(parent) = full.parent() {
-            fs::create_dir_all(parent).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
-        }
-        fs::write(&full, content.as_bytes()).unwrap_or_else(|e| panic!("write failed: {e}"));
+        let full = self.inner.write(rel, content);
         fs::canonicalize(&full).unwrap_or_else(|e| panic!("canonicalize file: {e}"))
-    }
-}
-
-impl Drop for TempWorkspace {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
     }
 }
 
@@ -179,7 +163,7 @@ fn open_clean_file_marks_buffer_for_reload_after_atomic_write() {
     )
     .unwrap_or_else(|e| panic!("snapshot failed: {e:?}"));
 
-    let mut host = StubHost::new(ws.root.clone(), 1);
+    let mut host = StubHost::new(ws.root, 1);
     host.open_buffers
         .insert(path.clone(), (open_state, text.to_owned()));
 
@@ -211,7 +195,7 @@ fn stale_content_hash_same_length_modification_is_rejected() {
     // Same byte length, different bytes.
     fs::write(&path, b"let name = \"xyz\";\n").unwrap_or_else(|e| panic!("rewrite: {e}"));
 
-    let mut host = StubHost::new(ws.root.clone(), 2);
+    let mut host = StubHost::new(ws.root, 2);
     let report = execute_global_replace(&[snap], "NEW", &mut host);
 
     assert_eq!(report.replaced_files, 0);
@@ -240,7 +224,7 @@ fn stale_workspace_generation_is_rejected() {
     )
     .unwrap_or_else(|e| panic!("snapshot failed: {e:?}"));
 
-    let mut host = StubHost::new(ws.root.clone(), 6);
+    let mut host = StubHost::new(ws.root, 6);
     let report = execute_global_replace(&[snap], "hi", &mut host);
 
     assert_eq!(report.replaced_files, 0);
@@ -275,7 +259,7 @@ fn dirty_buffer_uses_callback_and_leaves_disk_untouched() {
     )
     .unwrap_or_else(|e| panic!("snapshot failed: {e:?}"));
 
-    let mut host = StubHost::new(ws.root.clone(), 1);
+    let mut host = StubHost::new(ws.root, 1);
     host.open_buffers
         .insert(path.clone(), (dirty_state, dirty_text.to_owned()));
 
@@ -308,7 +292,7 @@ fn closed_to_open_dirty_transition_skips_file_instead_of_clobbering() {
     )
     .unwrap_or_else(|e| panic!("snapshot failed: {e:?}"));
 
-    let mut host = StubHost::new(ws.root.clone(), 1);
+    let mut host = StubHost::new(ws.root, 1);
     host.open_buffers.insert(
         path,
         (
@@ -373,7 +357,7 @@ fn partial_failure_report_tracks_replaced_skipped_and_failed_honestly() {
 
     fs::write(&stale_path, b"token_b\n").unwrap_or_else(|e| panic!("mutate stale: {e}"));
 
-    let mut host = StubHost::new(ws.root.clone(), 1);
+    let mut host = StubHost::new(ws.root, 1);
     host.open_buffers
         .insert(fail_path, (dirty_fail_state, fail_text.to_owned()));
     host.force_dirty_error = Some(DirtyApplyError::Failed("undo limit reached".to_owned()));
@@ -411,7 +395,9 @@ fn cjk_multibyte_utf8_spans_and_path_traversal_are_handled_safely() {
 
     let snap = capture_file_snapshot(&ws.root, 1, "unicode.rs", spans, None)
         .unwrap_or_else(|e| panic!("snapshot: {e:?}"));
-    let mut host = StubHost::new(ws.root.clone(), 1);
+    let escape = resolve_workspace_file(&ws.root, "../outside.rs");
+    assert_eq!(escape, Err(ReplaceSkipReason::PathOutsideWorkspace));
+    let mut host = StubHost::new(ws.root, 1);
     let report = execute_global_replace(&[snap], "宇宙", &mut host);
     assert!(report.is_clean_success());
     assert_eq!(report.replaced_matches, 2);
@@ -419,7 +405,4 @@ fn cjk_multibyte_utf8_spans_and_path_traversal_are_handled_safely() {
         fs::read_to_string(&path).unwrap_or_else(|e| panic!("read: {e}")),
         "let msg = \"你好宇宙，代码宇宙\";\n"
     );
-
-    let escape = resolve_workspace_file(&ws.root, "../outside.rs");
-    assert_eq!(escape, Err(ReplaceSkipReason::PathOutsideWorkspace));
 }

@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! DD-03 tests covering multicursor `edit_each`, `CursorMemory`, smart auto-pairs,
+//! Tests covering multicursor `edit_each`, `CursorMemory`, smart auto-pairs,
 //! CJK-kinsoku word wrap with bidirectional mapping, and cached `FoldingMap` sticky queries.
 
 use kode_buffer::{LineEnding, TextBuffer, UndoTree};

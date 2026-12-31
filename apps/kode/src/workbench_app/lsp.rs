@@ -476,8 +476,8 @@ impl Drop for LspIntegration {
 mod a1_tests;
 
 #[cfg(test)]
-#[path = "lsp/dd10_tests.rs"]
-mod dd10_tests;
+#[path = "lsp/lifecycle_tests.rs"]
+mod lifecycle_tests;
 
 #[cfg(test)]
 #[path = "lsp/tests.rs"]
@@ -492,5 +492,5 @@ mod tests_full_loop;
 mod tests_full_loop_extra;
 
 #[cfg(test)]
-#[path = "lsp/w16_refactor_tests.rs"]
-mod w16_refactor_tests;
+#[path = "lsp/refactor_tests.rs"]
+mod refactor_tests;

@@ -17,4 +17,4 @@ pub(crate) mod plugin_service;
 #[cfg(test)]
 mod lsp_lightweight_tests;
 #[cfg(test)]
-mod tests_wp_g4;
+mod tests_lifecycle;

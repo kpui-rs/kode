@@ -320,7 +320,7 @@ pub(crate) fn apply_quick_open_accept(
             QuickOpenAction::Command(cmd) => {
                 let msg = super::Command::decode(cmd.raw());
                 if msg != WorkbenchMsg::Noop
-                    && let Ok(Some(rem)) = super::reduce_p1::try_reduce_p1(state, msg)
+                    && let Ok(Some(rem)) = super::reduce_editor_settings::try_reduce_p1(state, msg)
                 {
                     super::reduce_tools::reduce_tool_message(state, rem)?;
                 }

@@ -15,31 +15,41 @@ use crate::{
     SearchMatch, SearchQuery, SelectionSet, TextBuffer, UndoTree,
 };
 
-#[path = "tests/dd03_tests.rs"]
-mod dd03_tests;
+#[path = "tests/encoding_undo_tests.rs"]
+mod encoding_undo_tests;
 #[path = "tests/edit_tests.rs"]
 mod edit_tests;
 #[path = "tests/fuzz_rope.rs"]
 mod fuzz_rope;
 #[path = "tests/persistence_tests.rs"]
 mod persistence_tests;
-#[path = "tests/wp_d1a_tests.rs"]
-mod wp_d1a_tests;
+#[path = "tests/bounded_mmap_wal_tests.rs"]
+mod bounded_mmap_wal_tests;
 
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 const MIB: u64 = 1024 * 1024;
 
-struct TempDir(PathBuf);
+pub(crate) struct TempDir(pub(crate) PathBuf);
 
 impl TempDir {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
+        Self::named("buffer")
+    }
+
+    pub(crate) fn named(label: &str) -> Self {
         let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
         let path =
-            std::env::temp_dir().join(format!("kode-buffer-wp22-{}-{serial}", std::process::id()));
+            std::env::temp_dir().join(format!("kode-buf-{label}-{}-{serial}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap_or_else(|error| panic!("{error}"));
         Self(path)
     }
-    fn file(&self, name: &str) -> PathBuf {
+
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+
+    pub(crate) fn path(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
 }
@@ -48,6 +58,10 @@ impl Drop for TempDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+pub(crate) fn ok<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
+    result.unwrap_or_else(|error| panic!("{error}"))
 }
 
 fn write_ascii(path: &Path, length: u64) {

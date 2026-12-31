@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Wave G / WP-G1 verification tests for OSC-133 command blocks, chunked scrollback, and credits.
+//! Verification tests for OSC-133 command blocks, chunked scrollback, and credits.
 
 use std::sync::Arc;
 

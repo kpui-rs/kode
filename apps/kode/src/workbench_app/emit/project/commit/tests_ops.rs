@@ -3,36 +3,19 @@
 
 //! Real temp-repository integration tests verifying WP-E2 `actions.rs` and unified Amend state.
 
-use std::cell::RefCell;
-use std::num::NonZeroU32;
-use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use kpui::prelude::WindowId;
-
-use crate::workbench_app::controller::KodeWorkbench;
+use crate::test_support::{TempWorkspace, make_state, run_git};
 use crate::workbench_app::controller::git_commit::reduce_git_commit_message;
-use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
+use crate::workbench_app::messages::WorkbenchMsg;
 
 use super::actions::{CommitE2Msg, reduce_commit_e2};
 
-static NEXT_OPS_ID: AtomicU64 = AtomicU64::new(1);
-
-struct TempRepo {
-    root: PathBuf,
-}
+struct TempRepo(TempWorkspace);
 
 impl TempRepo {
     fn new(prefix: &str) -> Self {
-        let id = NEXT_OPS_ID.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "kode-e2-ops-{prefix}-{}-{id}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        Self { root }
+        Self(TempWorkspace::new(&format!("e2-ops-{prefix}")))
     }
 
     fn init_with_commit() -> Self {
@@ -52,20 +35,20 @@ impl TempRepo {
         repo
     }
 
+    fn path(&self) -> &std::path::Path {
+        self.0.path()
+    }
+
     fn write(&self, rel: &str, text: &str) {
-        let path = self.root.join(rel);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).unwrap();
-        }
-        std::fs::write(&path, text).unwrap();
+        self.0.write(rel, text);
     }
 
     fn read(&self, rel: &str) -> String {
-        std::fs::read_to_string(self.root.join(rel)).unwrap()
+        std::fs::read_to_string(self.path().join(rel)).unwrap()
     }
 
     fn git(&self, args: &[&str]) -> String {
-        git_cmd(&self.root, args)
+        git_cmd(self.path(), args)
     }
 
     fn head_subject(&self) -> String {
@@ -79,37 +62,15 @@ impl TempRepo {
     }
 }
 
-impl Drop for TempRepo {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
-    }
-}
-
-fn git_cmd(dir: &Path, args: &[&str]) -> String {
-    let out = Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
-}
-
-fn make_state(root: &Path) -> WorkbenchState {
-    let wb = KodeWorkbench::new(root).expect("open workbench");
-    let win = WindowId::new(1, NonZeroU32::MIN);
-    WorkbenchState::new(Rc::new(RefCell::new(wb)), win)
+fn git_cmd(dir: &std::path::Path, args: &[&str]) -> String {
+    run_git(dir, args).trim().to_owned()
 }
 
 #[test]
 fn actions_add_to_gitignore_writes_dedups_and_rejects_traversal() {
     let repo = TempRepo::init_with_commit();
     repo.write("scratch.log", "temp\n");
-    let mut state = make_state(&repo.root);
+    let mut state = make_state(repo.path());
     let path_id = state.paths.borrow_mut().intern("scratch.log");
 
     reduce_commit_e2(&mut state, CommitE2Msg::AddToGitignore(path_id)).unwrap();
@@ -137,7 +98,7 @@ fn actions_undo_last_commit_soft_resets_preserving_partial_staging() {
     repo.git(&["add", "--", "app.txt"]);
     repo.write("app.txt", "unstaged-line\n");
 
-    let mut state = make_state(&repo.root);
+    let mut state = make_state(repo.path());
     {
         let ctrl = state.controller.borrow();
         let (inputs, snap) = ctrl.inspect_undo_last_commit().unwrap();
@@ -166,7 +127,7 @@ fn actions_commit_staged_only_leaves_unstaged_edits() {
     repo.git(&["add", "--", "app.txt"]);
     repo.write("app.txt", "worktree-only-version\n");
 
-    let mut state = make_state(&repo.root);
+    let mut state = make_state(repo.path());
     state
         .shell
         .commit_composer
@@ -186,7 +147,7 @@ fn actions_commit_staged_only_leaves_unstaged_edits() {
 #[test]
 fn actions_confirm_undo_root_commit_refuses_non_root_and_resets_root() {
     let repo = TempRepo::init_with_commit();
-    let mut state = make_state(&repo.root);
+    let mut state = make_state(repo.path());
 
     // Single root commit -> UndoLastCommit opens root confirm instead of failing.
     reduce_commit_e2(&mut state, CommitE2Msg::UndoLastCommit).unwrap();
@@ -201,7 +162,7 @@ fn actions_confirm_undo_root_commit_refuses_non_root_and_resets_root() {
         .drain_async_git_until_idle(std::time::Duration::from_secs(5));
     assert!(!state.shell.commit_composer.undo_root_confirm_open);
     let head_check = Command::new("git")
-        .current_dir(&repo.root)
+        .current_dir(repo.path())
         .args(["rev-parse", "--verify", "HEAD"])
         .output()
         .unwrap();
@@ -222,7 +183,7 @@ fn actions_diverged_rebase_and_force_with_lease_execute_real_remote() {
     let bare = TempRepo::init_bare();
     let repo = TempRepo::init_with_commit();
     let branch = repo.git(&["branch", "--show-current"]);
-    let remote_url = bare.root.to_string_lossy().into_owned();
+    let remote_url = bare.path().to_string_lossy().into_owned();
     repo.git(&["remote", "add", "origin", &remote_url]);
     repo.git(&["push", "--quiet", "-u", "origin", &branch]);
 
@@ -242,7 +203,7 @@ fn actions_diverged_rebase_and_force_with_lease_execute_real_remote() {
     repo.git(&["commit", "--quiet", "-m", "local commit"]);
     repo.git(&["fetch", "--quiet", "origin"]);
 
-    let mut state = make_state(&repo.root);
+    let mut state = make_state(repo.path());
     // Plain ConfirmPushPreview (empty list -> push_head_oid) fails against diverged remote.
     assert!(reduce_commit_e2(&mut state, CommitE2Msg::ConfirmPushPreview).is_err());
 
@@ -254,7 +215,7 @@ fn actions_diverged_rebase_and_force_with_lease_execute_real_remote() {
         .git_log_mut()
         .drain_async_git_until_idle(std::time::Duration::from_secs(5));
     state.controller.borrow_mut().refresh_git_state();
-    assert!(repo.root.join("peer.txt").is_file());
+    assert!(repo.path().join("peer.txt").is_file());
     assert_eq!(repo.commit_count(), 3);
 
     // After rebase, ConfirmPushPreview pushes cleanly to origin.
@@ -264,14 +225,14 @@ fn actions_diverged_rebase_and_force_with_lease_execute_real_remote() {
         .borrow_mut()
         .git_log_mut()
         .drain_async_git_until_idle(std::time::Duration::from_secs(5));
-    let remote_head = git_cmd(&bare.root, &["rev-parse", &format!("refs/heads/{branch}")]);
+    let remote_head = git_cmd(bare.path(), &["rev-parse", &format!("refs/heads/{branch}")]);
     assert_eq!(remote_head, repo.git(&["rev-parse", "HEAD"]));
 }
 
 #[test]
 fn toggle_amend_unifies_composer_and_shell_state() {
     let repo = TempRepo::init_with_commit();
-    let mut state = make_state(&repo.root);
+    let mut state = make_state(repo.path());
     state.shell.commit_composer.replace_all("new draft", 1);
     state.shell.commit_message = "new draft".to_owned();
 

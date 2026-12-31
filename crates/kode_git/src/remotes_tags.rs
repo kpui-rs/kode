@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::{GitCliRepo, GitError, redact_sensitive_text};
+use crate::{GitCliRepo, GitError};
 
 /// Configured Git remote with separate fetch and push URLs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -181,25 +181,15 @@ pub fn delete_remote_tag(repo: &GitCliRepo, remote: &str, tag_name: &str) -> Res
 }
 
 fn run_git(repo: &GitCliRepo, args: &[&str], label: &'static str) -> Result<String, GitError> {
-    let arguments = args
-        .iter()
-        .copied()
-        .map(std::ffi::OsString::from)
-        .collect::<Vec<_>>();
-    let op_kind = crate::git::isolation::classify_git_operation(&arguments);
-    let output = crate::git::isolation::GitCommandIsolation::build_command(
-        op_kind, repo, false, &arguments,
-    )?
-    .output()
-    .map_err(|err| GitError::GitUnavailable {
-        message: err.to_string(),
-    })?;
-    if !output.status.success() {
-        return Err(GitError::CommandFailed {
-            command: label,
-            status: output.status.code(),
-            stderr: redact_sensitive_text(String::from_utf8_lossy(&output.stderr).trim()),
-        });
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    crate::git::isolation::run_isolated_git(
+        repo,
+        args,
+        label,
+        crate::git::isolation::GitRunOptions {
+            disable_prompt: false,
+            remove_literal_pathspecs: false,
+            spawn_as_unavailable: true,
+            trim_stderr: true,
+        },
+    )
 }

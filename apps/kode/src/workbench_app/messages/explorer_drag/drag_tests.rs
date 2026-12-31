@@ -3,21 +3,15 @@
 
 //! Wave 56 tests for multi-select `DnD` move, ghost badges, split rebinding, and delete safety.
 
-use std::cell::RefCell;
 use std::fs;
-use std::num::NonZeroU32;
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use kpui::TrashOutcome;
-use kpui::prelude::{HeadlessHost, Px, SemanticRole, Size, WindowId};
+use kpui::prelude::SemanticRole;
 
 use super::{
     encode_drag_begin, encode_drag_hover, encode_drag_release, reduce_explorer_drag,
     update_drag_pointer,
 };
-use crate::workbench_app::controller::KodeWorkbench;
 use crate::workbench_app::controller::explorer_ops::ExplorerBatchTrashOutcome;
 use crate::workbench_app::controller::split_groups::EditorGroupId;
 use crate::workbench_app::emit::project::explorer::drag_ghost::{
@@ -25,59 +19,21 @@ use crate::workbench_app::emit::project::explorer::drag_ghost::{
     drag_ghost_impact_hash, format_drag_ghost_label, set_drag_ghost_mirror,
     set_trash_batch_mirror, snapshot_drag_ghost, snapshot_trash_batch,
 };
-use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
+use crate::test_support::{TempWorkspace, make_state, open_session};
+use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::services::notifications::ToastSeverity;
 use crate::workbench_app::theme::UiTheme;
 
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(tag: &str) -> Self {
-        let seq = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "kode-w56-explorer-{tag}-{}-{seq}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        Self(root)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn make_state(root: &Path) -> WorkbenchState {
-    let controller = KodeWorkbench::new(root).unwrap_or_else(|e| panic!("wb: {e}"));
-    let win_gen = NonZeroU32::new(1).unwrap_or_else(|| panic!("nonzero"));
-    WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::new(1, win_gen))
-}
-
-fn make_session(root: &Path) -> crate::fixture::WorkbenchSession<HeadlessHost> {
-    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
-    crate::fixture::create_workbench_runtime(
-        &kode_core::WorkbenchSettings::default(),
-        host,
-        root,
-        WindowId::INVALID,
-    )
-    .unwrap_or_else(|e| panic!("runtime init: {e}"))
-}
 
 #[test]
 fn multi_select_drag_moves_deduplicated_roots_to_folder_and_root_with_success_toast() {
-    let tmp = Scratch::new("multi-move");
-    fs::create_dir_all(tmp.0.join("src/sub")).unwrap_or_else(|e| panic!("{e}"));
-    fs::create_dir_all(tmp.0.join("dst")).unwrap_or_else(|e| panic!("{e}"));
-    fs::write(tmp.0.join("src/sub/child.rs"), "pub fn c() {}\n").unwrap_or_else(|e| panic!("{e}"));
-    fs::write(tmp.0.join("note.md"), "# note\n").unwrap_or_else(|e| panic!("{e}"));
+    let tmp = TempWorkspace::new("multi-move");
+    fs::create_dir_all(tmp.path().join("src/sub")).unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(tmp.path().join("dst")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(tmp.path().join("src/sub/child.rs"), "pub fn c() {}\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(tmp.path().join("note.md"), "# note\n").unwrap_or_else(|e| panic!("{e}"));
 
-    let mut state = make_state(&tmp.0);
+    let mut state = make_state(tmp.path());
     {
         let mut c = state.controller.borrow_mut();
         c.select_explorer_path("src".to_owned());
@@ -96,10 +52,10 @@ fn multi_select_drag_moves_deduplicated_roots_to_folder_and_root_with_success_to
     reduce_explorer_drag(&mut state, encode_drag_release()).unwrap_or_else(|e| panic!("{e}"));
 
     assert!(snapshot_drag_ghost().is_none());
-    assert!(tmp.0.join("dst/src/sub/child.rs").exists());
-    assert!(tmp.0.join("dst/note.md").exists());
-    assert!(!tmp.0.join("src").exists());
-    assert!(!tmp.0.join("note.md").exists());
+    assert!(tmp.path().join("dst/src/sub/child.rs").exists());
+    assert!(tmp.path().join("dst/note.md").exists());
+    assert!(!tmp.path().join("src").exists());
+    assert!(!tmp.path().join("note.md").exists());
     let (toasts, _) = state.shell.notifications.visible_toasts();
     assert_eq!(toasts.len(), 1);
     assert_eq!(toasts[0].severity, ToastSeverity::Success);
@@ -117,21 +73,21 @@ fn multi_select_drag_moves_deduplicated_roots_to_folder_and_root_with_success_to
         .unwrap_or_else(|e| panic!("{e}"));
     reduce_explorer_drag(&mut state, encode_drag_hover(root_id)).unwrap_or_else(|e| panic!("{e}"));
     reduce_explorer_drag(&mut state, encode_drag_release()).unwrap_or_else(|e| panic!("{e}"));
-    assert!(tmp.0.join("note.md").exists() && !tmp.0.join("dst/note.md").exists());
+    assert!(tmp.path().join("note.md").exists() && !tmp.path().join("dst/note.md").exists());
     let notice = state.shell.notice.as_deref().unwrap_or("");
     assert!(notice.contains("note.md"), "expected single-file move notice, got {notice:?}");
 }
 
 #[test]
 fn invalid_drops_reject_self_cycle_same_parent_and_collision_with_warning_toast() {
-    let tmp = Scratch::new("guards");
-    fs::create_dir_all(tmp.0.join("src/nested")).unwrap_or_else(|e| panic!("{e}"));
-    fs::create_dir_all(tmp.0.join("dst")).unwrap_or_else(|e| panic!("{e}"));
-    fs::write(tmp.0.join("src/dup.rs"), "SOURCE").unwrap_or_else(|e| panic!("{e}"));
-    fs::write(tmp.0.join("dst/dup.rs"), "DEST_KEEP").unwrap_or_else(|e| panic!("{e}"));
-    fs::write(tmp.0.join("other.rs"), "OTHER").unwrap_or_else(|e| panic!("{e}"));
+    let tmp = TempWorkspace::new("guards");
+    fs::create_dir_all(tmp.path().join("src/nested")).unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(tmp.path().join("dst")).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(tmp.path().join("src/dup.rs"), "SOURCE").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(tmp.path().join("dst/dup.rs"), "DEST_KEEP").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(tmp.path().join("other.rs"), "OTHER").unwrap_or_else(|e| panic!("{e}"));
 
-    let mut state = make_state(&tmp.0);
+    let mut state = make_state(tmp.path());
     let src_id = state.paths.borrow_mut().intern("src");
     let nested_id = state.paths.borrow_mut().intern("src/nested");
     let dup_id = state.paths.borrow_mut().intern("src/dup.rs");
@@ -146,7 +102,7 @@ fn invalid_drops_reject_self_cycle_same_parent_and_collision_with_warning_toast(
     reduce_explorer_drag(&mut state, encode_drag_begin(src_id)).unwrap_or_else(|e| panic!("{e}"));
     reduce_explorer_drag(&mut state, encode_drag_hover(src_id)).unwrap_or_else(|e| panic!("{e}"));
     reduce_explorer_drag(&mut state, encode_drag_release()).unwrap_or_else(|e| panic!("{e}"));
-    assert!(tmp.0.join("other.rs").exists());
+    assert!(tmp.path().join("other.rs").exists());
     assert!(state.shell.notifications.visible_toasts().0.iter().any(|t| t.severity == ToastSeverity::Warning));
 
     // 2. Folder into its own descendant (cycle guard).
@@ -155,7 +111,7 @@ fn invalid_drops_reject_self_cycle_same_parent_and_collision_with_warning_toast(
     reduce_explorer_drag(&mut state, encode_drag_begin(src_id)).unwrap_or_else(|e| panic!("{e}"));
     reduce_explorer_drag(&mut state, encode_drag_hover(nested_id)).unwrap_or_else(|e| panic!("{e}"));
     reduce_explorer_drag(&mut state, encode_drag_release()).unwrap_or_else(|e| panic!("{e}"));
-    assert!(tmp.0.join("src/nested").is_dir());
+    assert!(tmp.path().join("src/nested").is_dir());
     assert_eq!(state.shell.notifications.visible_toasts().0[0].severity, ToastSeverity::Warning);
 
     // 3. Same-parent drop (`src/dup.rs` dragged onto `src`).
@@ -164,7 +120,7 @@ fn invalid_drops_reject_self_cycle_same_parent_and_collision_with_warning_toast(
     reduce_explorer_drag(&mut state, encode_drag_begin(dup_id)).unwrap_or_else(|e| panic!("{e}"));
     reduce_explorer_drag(&mut state, encode_drag_hover(src_id)).unwrap_or_else(|e| panic!("{e}"));
     reduce_explorer_drag(&mut state, encode_drag_release()).unwrap_or_else(|e| panic!("{e}"));
-    assert!(tmp.0.join("src/dup.rs").exists());
+    assert!(tmp.path().join("src/dup.rs").exists());
     let (toasts, _) = state.shell.notifications.visible_toasts();
     assert_eq!(toasts.len(), 1, "same-parent drag must show warning toast");
     assert_eq!(toasts[0].severity, ToastSeverity::Warning);
@@ -174,8 +130,8 @@ fn invalid_drops_reject_self_cycle_same_parent_and_collision_with_warning_toast(
     reduce_explorer_drag(&mut state, encode_drag_begin(dup_id)).unwrap_or_else(|e| panic!("{e}"));
     reduce_explorer_drag(&mut state, encode_drag_hover(dst_id)).unwrap_or_else(|e| panic!("{e}"));
     reduce_explorer_drag(&mut state, encode_drag_release()).unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!(fs::read_to_string(tmp.0.join("dst/dup.rs")).unwrap_or_default(), "DEST_KEEP");
-    assert_eq!(fs::read_to_string(tmp.0.join("src/dup.rs")).unwrap_or_default(), "SOURCE");
+    assert_eq!(fs::read_to_string(tmp.path().join("dst/dup.rs")).unwrap_or_default(), "DEST_KEEP");
+    assert_eq!(fs::read_to_string(tmp.path().join("src/dup.rs")).unwrap_or_default(), "SOURCE");
     assert_eq!(state.shell.notifications.visible_toasts().0[0].severity, ToastSeverity::Warning);
 }
 
@@ -207,10 +163,10 @@ fn drag_ghost_badge_renders_in_headless_tree_and_uses_theme_colors() {
         assert_eq!(drag_ghost_colors(DropHoverValidity::Invalid, DragGhostMode::Move, colors).1, colors.err);
     }
 
-    let tmp = Scratch::new("ghost-emit");
-    fs::write(tmp.0.join("a.rs"), "pub fn a() {}\n").unwrap_or_else(|e| panic!("{e}"));
-    fs::write(tmp.0.join("b.rs"), "pub fn b() {}\n").unwrap_or_else(|e| panic!("{e}"));
-    let mut session = make_session(&tmp.0);
+    let tmp = TempWorkspace::new("ghost-emit");
+    fs::write(tmp.path().join("a.rs"), "pub fn a() {}\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(tmp.path().join("b.rs"), "pub fn b() {}\n").unwrap_or_else(|e| panic!("{e}"));
+    let mut session = open_session(tmp.path(), UiTheme::Dark);
     {
         let mut c = session.controller.borrow_mut();
         c.select_explorer_path("a.rs".to_owned());
@@ -219,7 +175,7 @@ fn drag_ghost_badge_renders_in_headless_tree_and_uses_theme_colors() {
     let a_id = session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.paths.borrow_mut().intern("a.rs");
     let _ = session.dispatch_message(WorkbenchMsg::ExplorerDrag(encode_drag_begin(a_id)));
     {
-        let mut st = make_state(&tmp.0);
+        let mut st = make_state(tmp.path());
         let _ = update_drag_pointer(&mut st, 48.0, 130.0, false);
         set_drag_ghost_mirror(DragGhostSnapshot::from_sources(
             &["a.rs".to_owned(), "b.rs".to_owned()],
@@ -250,13 +206,13 @@ fn drag_ghost_badge_renders_in_headless_tree_and_uses_theme_colors() {
 
 #[test]
 fn folder_move_and_inline_rename_rebind_dirty_tabs_and_undo_across_split_panes() {
-    let tmp = Scratch::new("split-rebind");
-    fs::create_dir_all(tmp.0.join("pkg/sub")).unwrap_or_else(|e| panic!("{e}"));
-    fs::create_dir_all(tmp.0.join("dest")).unwrap_or_else(|e| panic!("{e}"));
+    let tmp = TempWorkspace::new("split-rebind");
+    fs::create_dir_all(tmp.path().join("pkg/sub")).unwrap_or_else(|e| panic!("{e}"));
+    fs::create_dir_all(tmp.path().join("dest")).unwrap_or_else(|e| panic!("{e}"));
     let body = (0..40).map(|i| format!("let v{i} = {i};\n")).collect::<String>();
-    fs::write(tmp.0.join("pkg/sub/mod.rs"), &body).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(tmp.path().join("pkg/sub/mod.rs"), &body).unwrap_or_else(|e| panic!("{e}"));
 
-    let mut state = make_state(&tmp.0);
+    let mut state = make_state(tmp.path());
     let (primary_vid, secondary_vid, saved_cursor, saved_scroll) = {
         let mut c = state.controller.borrow_mut();
         let _ = c.open_file("pkg/sub/mod.rs").unwrap_or_else(|e| panic!("{e}"));
@@ -314,13 +270,13 @@ fn folder_move_and_inline_rename_rebind_dirty_tabs_and_undo_across_split_panes()
 #[test]
 fn multi_item_trash_confirm_modal_and_split_tab_cleanup_are_safe() {
     set_trash_batch_mirror(Vec::new());
-    let tmp = Scratch::new("multi-trash");
-    fs::write(tmp.0.join("clean.rs"), "pub fn clean() {}\n").unwrap_or_else(|e| panic!("{e}"));
-    fs::write(tmp.0.join("dirty.rs"), "pub fn dirty() {}\n").unwrap_or_else(|e| panic!("{e}"));
-    fs::write(tmp.0.join("c.rs"), "pub fn c() {}\n").unwrap_or_else(|e| panic!("{e}"));
-    fs::write(tmp.0.join("d.rs"), "pub fn d() {}\n").unwrap_or_else(|e| panic!("{e}"));
+    let tmp = TempWorkspace::new("multi-trash");
+    fs::write(tmp.path().join("clean.rs"), "pub fn clean() {}\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(tmp.path().join("dirty.rs"), "pub fn dirty() {}\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(tmp.path().join("c.rs"), "pub fn c() {}\n").unwrap_or_else(|e| panic!("{e}"));
+    fs::write(tmp.path().join("d.rs"), "pub fn d() {}\n").unwrap_or_else(|e| panic!("{e}"));
 
-    let mut session = make_session(&tmp.0);
+    let mut session = open_session(tmp.path(), UiTheme::Dark);
     let batch = vec!["clean.rs".to_owned(), "dirty.rs".to_owned(), "c.rs".to_owned(), "d.rs".to_owned()];
     let ws_gen = {
         let mut c = session.controller.borrow_mut();
@@ -363,7 +319,7 @@ fn multi_item_trash_confirm_modal_and_split_tab_cleanup_are_safe() {
     // Cancel clears both modal state and mirror without touching disk.
     session.dispatch_message(WorkbenchMsg::ExplorerTrashCancel).unwrap_or_else(|e| panic!("{e}"));
     assert!(snapshot_trash_batch().is_empty());
-    assert!(tmp.0.join("clean.rs").exists());
+    assert!(tmp.path().join("clean.rs").exists());
 
     // Confirming batch trash closes clean open views, keeps dirty buffer alive without panic/prompt.
     let mut expected_batch = batch.clone();

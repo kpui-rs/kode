@@ -488,5 +488,5 @@ mod action_tests;
 mod tests;
 
 #[cfg(test)]
-#[path = "explorer_drag/w56_tests.rs"]
-mod w56_tests;
+#[path = "explorer_drag/drag_tests.rs"]
+mod drag_tests;

@@ -74,28 +74,13 @@ impl TerminalSessionMetadata {
     }
 
     /// Returns the display title.
-    #[must_use]
-    pub fn title(&self) -> &str {
-        &self.title
-    }
-
+    #[must_use] pub fn title(&self) -> &str { &self.title }
     /// Returns the combined shell and working-directory label.
-    #[must_use]
-    pub fn shell_cwd_label(&self) -> &str {
-        &self.shell_cwd_label
-    }
-
+    #[must_use] pub fn shell_cwd_label(&self) -> &str { &self.shell_cwd_label }
     /// Returns the combined label for shell-oriented workbench views.
-    #[must_use]
-    pub fn shell_label(&self) -> &str {
-        self.shell_cwd_label()
-    }
-
+    #[must_use] pub fn shell_label(&self) -> &str { self.shell_cwd_label() }
     /// Returns the combined label for working-directory-oriented workbench views.
-    #[must_use]
-    pub fn cwd_label(&self) -> &str {
-        self.shell_cwd_label()
-    }
+    #[must_use] pub fn cwd_label(&self) -> &str { self.shell_cwd_label() }
 }
 
 impl Default for TerminalSessionMetadata {
@@ -187,70 +172,27 @@ pub struct TerminalSessionSummary {
 
 impl TerminalSessionSummary {
     /// Returns the stable session identity.
-    #[must_use]
-    pub const fn id(&self) -> TerminalSessionId {
-        self.id
-    }
-
+    #[must_use] pub const fn id(&self) -> TerminalSessionId { self.id }
     /// Returns the stable session identity using an explicit noun.
-    #[must_use]
-    pub const fn session_id(&self) -> TerminalSessionId {
-        self.id
-    }
-
+    #[must_use] pub const fn session_id(&self) -> TerminalSessionId { self.id }
     /// Returns the metadata snapshot.
-    #[must_use]
-    pub const fn metadata(&self) -> &TerminalSessionMetadata {
-        &self.metadata
-    }
-
+    #[must_use] pub const fn metadata(&self) -> &TerminalSessionMetadata { &self.metadata }
     /// Returns the display title.
-    #[must_use]
-    pub fn title(&self) -> &str {
-        self.metadata.title()
-    }
-
+    #[must_use] pub fn title(&self) -> &str { self.metadata.title() }
     /// Returns the combined shell/working-directory label.
-    #[must_use]
-    pub fn shell_cwd_label(&self) -> &str {
-        self.metadata.shell_cwd_label()
-    }
-
+    #[must_use] pub fn shell_cwd_label(&self) -> &str { self.metadata.shell_cwd_label() }
     /// Returns the current manager lifecycle.
-    #[must_use]
-    pub const fn state(&self) -> &TerminalSessionLifecycle {
-        &self.lifecycle
-    }
-
+    #[must_use] pub const fn state(&self) -> &TerminalSessionLifecycle { &self.lifecycle }
     /// Returns the current manager lifecycle using an explicit name.
-    #[must_use]
-    pub const fn lifecycle_state(&self) -> &TerminalSessionLifecycle {
-        &self.lifecycle
-    }
-
+    #[must_use] pub const fn lifecycle_state(&self) -> &TerminalSessionLifecycle { &self.lifecycle }
     /// Returns the view-only attachment snapshot.
-    #[must_use]
-    pub const fn view_attachment(&self) -> &TerminalViewAttachment {
-        &self.view
-    }
-
+    #[must_use] pub const fn view_attachment(&self) -> &TerminalViewAttachment { &self.view }
     /// Reports whether a view is attached; this has no effect on PTY liveness.
-    #[must_use]
-    pub const fn is_view_attached(&self) -> bool {
-        self.view.is_attached()
-    }
-
+    #[must_use] pub const fn is_view_attached(&self) -> bool { self.view.is_attached() }
     /// Returns the optional dock reference.
-    #[must_use]
-    pub fn dock_slot(&self) -> Option<&str> {
-        self.view.dock_slot()
-    }
-
+    #[must_use] pub fn dock_slot(&self) -> Option<&str> { self.view.dock_slot() }
     /// Reports whether this entry is still open rather than a closed historical tombstone.
-    #[must_use]
-    pub const fn is_open(&self) -> bool {
-        self.open
-    }
+    #[must_use] pub const fn is_open(&self) -> bool { self.open }
 }
 
 /// `terminal.confirmClose` policy; the default conservatively protects active work.

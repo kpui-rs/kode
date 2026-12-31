@@ -5,7 +5,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::tests::{TempDir as TestDir, ok};
 
 use crate::buffer::mmap_paged::FileFingerprint;
 use crate::buffer::piece_table::PieceTable;
@@ -20,35 +21,6 @@ use super::manifest::{
 };
 use super::stream::{CleanupPolicy, Rotation};
 use crate::buffer::mmap_paged::{FNV_OFFSET, fnv1a_update};
-
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new() -> Self {
-        let serial = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("kode-b02-manifest-{}-{serial}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap_or_else(|error| panic!("{error}"));
-        Self(path)
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn ok<T, E: std::fmt::Display>(result: Result<T, E>) -> T {
-    result.unwrap_or_else(|error| panic!("{error}"))
-}
 
 fn fingerprint(path: &Path) -> FileFingerprint {
     ok(crate::buffer::mmap_win32::fingerprint(path))

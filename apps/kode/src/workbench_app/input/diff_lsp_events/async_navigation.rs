@@ -133,7 +133,7 @@ pub(crate) fn handle_wake(state: &mut WorkbenchState) -> bool {
         false
     };
     let triggers = super::async_aux::poll_auto_triggers(state, now);
-    let breadcrumbs = crate::workbench_app::emit::statusbar::actions::dd11::poll_breadcrumb_loads(state);
+    let breadcrumbs = crate::workbench_app::emit::statusbar::actions::breadcrumbs_outline::poll_breadcrumb_loads(state);
     let navigation = poll_interactions(state);
     let auxiliary = super::async_aux::poll(state);
     let ext_format =

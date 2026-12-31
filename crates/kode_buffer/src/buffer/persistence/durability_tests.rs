@@ -7,7 +7,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
 
-use super::rw3_support::*;
+use super::durability_support::*;
 use crate::buffer::persistence::save::{is_recovery_required, is_target_mismatch};
 use crate::{
     BufferError, ByteOffset, DiscardIntent, DocumentId, RecoveryError, RecoveryId, RecoveryStream,

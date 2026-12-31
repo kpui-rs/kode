@@ -76,6 +76,11 @@ impl TempWorkspace {
     pub(crate) fn add_extra_cleanup(&mut self, path: PathBuf) {
         self.extras.push(path);
     }
+
+    /// Opens a `KodeWorkbench` rooted at this temporary workspace.
+    pub(crate) fn open_workbench(&self) -> KodeWorkbench {
+        KodeWorkbench::new(&self.root).unwrap_or_else(|e| panic!("workbench init failed: {e}"))
+    }
 }
 
 impl Drop for TempWorkspace {

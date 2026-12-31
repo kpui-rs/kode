@@ -5,61 +5,16 @@
 
 use std::env;
 use std::fs;
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use kode_core::services::DocumentId;
 use serde_json::json;
 
+use super::test_support::{sample_diagnostics, unique_temp_dir};
 use crate::{
-    AnalysisStamp, Diagnostic, DiagnosticUnderlineKind, DiagnosticsParams, DiagnosticsStore,
-    DiscoverySource, FencedValue, LspPillInput, LspPillKind, LspServerConfig,
-    LspStatusPill, PositionEncodingKind, RequestFence, RequestFenceTracker,
-    RequestSlot, StaleField, StampedDiagnostics, diagnostics_at_position,
-    discover_lsp_servers_in_path, project_document_diagnostic_spans, project_line_diagnostic_spans,
+    DiagnosticUnderlineKind, DiscoverySource, FencedValue, LspPillInput, LspPillKind,
+    LspServerConfig, LspStatusPill, RequestFence, RequestFenceTracker, RequestSlot, StaleField,
+    diagnostics_at_position, discover_lsp_servers_in_path, project_document_diagnostic_spans,
+    project_line_diagnostic_spans,
 };
-
-fn unique_temp_dir(tag: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let dir = env::temp_dir().join(format!("kode_w9_lsp_{tag}_{nanos}"));
-    let _ = fs::create_dir_all(&dir);
-    dir
-}
-
-pub(super) fn sample_diagnostics(
-    source: &str,
-    raw_diags: Vec<serde_json::Value>,
-) -> Vec<Diagnostic> {
-    let stamp = AnalysisStamp::new(
-        DocumentId::new(1),
-        1,
-        1,
-        1,
-        1,
-        1,
-        PositionEncodingKind::Utf8,
-    );
-    let store = DiagnosticsStore::default();
-    let notif = StampedDiagnostics {
-        stamp,
-        params: DiagnosticsParams {
-            uri: "file:///main.rs".into(),
-            version: Some(1),
-            diagnostics: raw_diags,
-        },
-    };
-    let ok = store
-        .publish(&notif, stamp, "file:///main.rs", 1, source)
-        .unwrap_or(false);
-    assert!(ok, "sample diagnostics must publish cleanly");
-    store
-        .snapshot(DocumentId::new(1), stamp)
-        .map(|(_, diags, _)| diags)
-        .unwrap_or_default()
-}
 
 #[test]
 fn discovery_resolves_existing_files_and_preserves_arguments() {

@@ -7,7 +7,7 @@ use std::cell::RefMut;
 use kpui::platform::PlatformCommand;
 use kpui::prelude::{CloseDecision, Effect, ReduceError, Tx, ValueState, WindowId};
 
-use super::reduce_p1::{hydrate_startup_settings, try_reduce_p1};
+use super::reduce_editor_settings::{hydrate_startup_settings, try_reduce_p1};
 use super::reduce_tools::{reduce_new_entry, reduce_tool_message};
 use super::{WindowAction, WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::controller::KodeWorkbench;

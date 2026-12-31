@@ -8,6 +8,7 @@
 use core::fmt;
 
 pub mod commands;
+mod macros;
 mod project_badge;
 pub use project_badge::{ProjectBadge, derive_project_badge};
 pub mod contributions;
@@ -100,50 +101,24 @@ pub use workspace::{
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct WorkspaceId(u64);
 
-impl WorkspaceId {
-    /// Constructs a `WorkspaceId` from a 64-bit persistent domain number (`0` is reserved as the undefined sentinel).
-    #[must_use]
-    pub const fn new(raw: u64) -> Self {
-        Self(raw)
-    }
-
-    /// Returns the underlying 64-bit identifier.
-    #[must_use]
-    pub const fn raw(self) -> u64 {
-        self.0
-    }
-
-    /// Returns `true` if this is a non-zero defined workspace ID (distinct from runtime liveness checks).
-    #[must_use]
-    pub const fn is_defined(self) -> bool {
-        self.0 != 0
-    }
-}
+crate::macros::impl_u64_id!(
+    WorkspaceId,
+    "Constructs a `WorkspaceId` from a 64-bit persistent domain number (`0` is reserved as the undefined sentinel).",
+    "Returns the underlying 64-bit identifier.",
+    "Returns `true` if this is a non-zero defined workspace ID (distinct from runtime liveness checks)."
+);
 
 /// Persistent logical identity for a workbench panel (used for layout serialization and lossless cross-split transfers without persisting transient `ScopeId`).
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PanelId(u64);
 
-impl PanelId {
-    /// Constructs a `PanelId` from a 64-bit persistent panel number (`0` is reserved as the unassigned sentinel).
-    #[must_use]
-    pub const fn new(raw: u64) -> Self {
-        Self(raw)
-    }
-
-    /// Returns the underlying 64-bit identifier.
-    #[must_use]
-    pub const fn raw(self) -> u64 {
-        self.0
-    }
-
-    /// Returns `true` if this is a non-zero defined panel identifier.
-    #[must_use]
-    pub const fn is_defined(self) -> bool {
-        self.0 != 0
-    }
-}
+crate::macros::impl_u64_id!(
+    PanelId,
+    "Constructs a `PanelId` from a 64-bit persistent panel number (`0` is reserved as the unassigned sentinel).",
+    "Returns the underlying 64-bit identifier.",
+    "Returns `true` if this is a non-zero defined panel identifier."
+);
 
 /// Validation error enum for workbench settings (`#[non_exhaustive]` keeps future validation rules forward-compatible).
 #[non_exhaustive]

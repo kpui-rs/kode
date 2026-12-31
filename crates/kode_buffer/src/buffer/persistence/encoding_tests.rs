@@ -4,39 +4,14 @@
 //! Regression tests for BOM-first detection, legacy round-trips, and strategy policy.
 
 use std::fs::{self, File};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
+
+use crate::tests::TempDir as TestDir;
 
 use crate::{
     BufferError, BufferStrategy, ByteOffset, MMAP_STRATEGY_THRESHOLD_BYTES, SaveOutcome,
     SourceConsistencyPolicy, TextBuffer, TextEncoding,
 };
-
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(label: &str) -> Self {
-        let serial = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "kode-b3-encoding-{label}-{}-{serial}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&path).unwrap_or_else(|error| panic!("{error}"));
-        Self(path)
-    }
-
-    fn file(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn write(path: &Path, bytes: &[u8]) {
     fs::write(path, bytes).unwrap_or_else(|error| panic!("{error}"));
@@ -83,7 +58,7 @@ fn encode_fixture(text: &str, encoding: TextEncoding, has_bom: bool) -> Vec<u8> 
 }
 
 fn assert_round_trip(label: &str, encoding: TextEncoding, text: &str, has_bom: bool) {
-    let directory = TestDir::new(label);
+    let directory = TestDir::named(label);
     let path = directory.file("fixture.txt");
     let bytes = encode_fixture(text, encoding, has_bom);
     write(&path, &bytes);
@@ -183,7 +158,7 @@ fn gb18030_round_trips_without_binary_protection() {
 
 #[test]
 fn bom_takes_precedence_over_a_conflicting_requested_encoding() {
-    let directory = TestDir::new("bom-first");
+    let directory = TestDir::named("bom-first");
     let path = directory.file("bom.txt");
     let bytes = encode_fixture("bom text\r\n", TextEncoding::Utf16Le, true);
     write(&path, &bytes);
@@ -207,7 +182,7 @@ fn strategy_boundary_and_source_policy_are_consistent() {
         BufferStrategy::PagedReadOnlyMmap
     );
 
-    let directory = TestDir::new("a09");
+    let directory = TestDir::named("a09");
     let small_path = directory.file("small.txt");
     write(&small_path, b"small text\n");
     let small = TextBuffer::open(&small_path).unwrap_or_else(|error| panic!("{error}"));
@@ -238,7 +213,7 @@ fn strategy_boundary_and_source_policy_are_consistent() {
 
 #[test]
 fn live_read_only_policy_is_reported_and_enforced() {
-    let directory = TestDir::new("live-read-only");
+    let directory = TestDir::named("live-read-only");
     let path = directory.file("live.txt");
     write(&path, b"live text\n");
     let mut buffer =

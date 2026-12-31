@@ -59,50 +59,24 @@ pub enum ResourceKey {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ResourceId(u64);
 
-impl ResourceId {
-    /// Creates a resource identity; zero remains the undefined sentinel.
-    #[must_use]
-    pub const fn new(raw: u64) -> Self {
-        Self(raw)
-    }
-
-    /// Returns the numeric identity.
-    #[must_use]
-    pub const fn raw(self) -> u64 {
-        self.0
-    }
-
-    /// Returns whether this identity is defined.
-    #[must_use]
-    pub const fn is_defined(self) -> bool {
-        self.0 != 0
-    }
-}
+crate::macros::impl_u64_id!(
+    ResourceId,
+    "Creates a resource identity; zero remains the undefined sentinel.",
+    "Returns the numeric identity.",
+    "Returns whether this identity is defined."
+);
 
 /// One pane's view of a document; multiple views may share one document identity.
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ViewId(u64);
 
-impl ViewId {
-    /// Creates a view identity; zero remains the undefined sentinel.
-    #[must_use]
-    pub const fn new(raw: u64) -> Self {
-        Self(raw)
-    }
-
-    /// Returns the numeric identity.
-    #[must_use]
-    pub const fn raw(self) -> u64 {
-        self.0
-    }
-
-    /// Returns whether this identity is defined.
-    #[must_use]
-    pub const fn is_defined(self) -> bool {
-        self.0 != 0
-    }
-}
+crate::macros::impl_u64_id!(
+    ViewId,
+    "Creates a view identity; zero remains the undefined sentinel.",
+    "Returns the numeric identity.",
+    "Returns whether this identity is defined."
+);
 
 /// The authoritative buffer and logical identity registered for one resource.
 #[derive(Debug)]
@@ -115,46 +89,25 @@ pub struct DocumentEntry {
     pub(super) view_count: usize,
 }
 
-impl DocumentEntry {
+crate::macros::impl_getters!(DocumentEntry {
     /// Returns the stable resource identity.
-    #[must_use]
-    pub const fn resource_id(&self) -> ResourceId {
-        self.resource_id
-    }
-
+    const copy resource_id -> ResourceId => resource_id;
     /// Returns the authoritative editable document identity.
-    #[must_use]
-    pub const fn document_id(&self) -> DocumentId {
-        self.document_id
-    }
-
+    const copy document_id -> DocumentId => document_id;
     /// Returns the tagged logical resource key.
-    #[must_use]
-    pub const fn resource_key(&self) -> &ResourceKey {
-        &self.resource_key
-    }
-
+    const ref resource_key -> ResourceKey => resource_key;
     /// Returns the user-facing label without using it as an identity key.
-    #[must_use]
-    pub fn display_path(&self) -> &str {
-        &self.display_path
-    }
-
+    deref display_path -> &str => display_path;
     /// Returns the authoritative revisioned buffer.
-    #[must_use]
-    pub const fn buffer(&self) -> &TextBuffer {
-        &self.buffer
-    }
+    const ref buffer -> TextBuffer => buffer;
+    /// Returns the explicit number of views owning this document.
+    const copy view_count -> usize => view_count;
+});
 
+impl DocumentEntry {
     /// Mutates the authoritative buffer while its registry identity remains stable.
     pub fn buffer_mut(&mut self) -> &mut TextBuffer {
         &mut self.buffer
-    }
-
-    /// Returns the explicit number of views owning this document.
-    #[must_use]
-    pub const fn view_count(&self) -> usize {
-        self.view_count
     }
 }
 
@@ -179,25 +132,16 @@ impl ViewEntry {
             document_id,
         }
     }
-
-    /// Returns the view identity.
-    #[must_use]
-    pub const fn view_id(&self) -> ViewId {
-        self.view_id
-    }
-
-    /// Returns the viewed resource identity.
-    #[must_use]
-    pub const fn resource_id(&self) -> ResourceId {
-        self.resource_id
-    }
-
-    /// Returns the shared document identity.
-    #[must_use]
-    pub const fn document_id(&self) -> DocumentId {
-        self.document_id
-    }
 }
+
+crate::macros::impl_getters!(ViewEntry {
+    /// Returns the view identity.
+    const copy view_id -> ViewId => view_id;
+    /// Returns the viewed resource identity.
+    const copy resource_id -> ResourceId => resource_id;
+    /// Returns the shared document identity.
+    const copy document_id -> DocumentId => document_id;
+});
 
 /// The result of opening or focusing one resource view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,31 +167,18 @@ impl OpenDocument {
             created,
         }
     }
-
-    /// Returns the opened or focused view.
-    #[must_use]
-    pub const fn view_id(&self) -> ViewId {
-        self.view_id
-    }
-
-    /// Returns the stable resource identity.
-    #[must_use]
-    pub const fn resource_id(&self) -> ResourceId {
-        self.resource_id
-    }
-
-    /// Returns the shared document identity.
-    #[must_use]
-    pub const fn document_id(&self) -> DocumentId {
-        self.document_id
-    }
-
-    /// Returns `true` only when a new buffer was registered.
-    #[must_use]
-    pub const fn was_created(&self) -> bool {
-        self.created
-    }
 }
+
+crate::macros::impl_getters!(OpenDocument {
+    /// Returns the opened or focused view.
+    const copy view_id -> ViewId => view_id;
+    /// Returns the stable resource identity.
+    const copy resource_id -> ResourceId => resource_id;
+    /// Returns the shared document identity.
+    const copy document_id -> DocumentId => document_id;
+    /// Returns `true` only when a new buffer was registered.
+    const copy was_created -> bool => created;
+});
 
 /// A rejected registry operation that leaves existing entries intact.
 #[non_exhaustive]

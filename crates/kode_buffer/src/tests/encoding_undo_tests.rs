@@ -1,13 +1,13 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! DD-03 regression tests: streaming EOL/encoding/BOM save, streaming disk fingerprint,
+//! Regression tests: streaming EOL/encoding/BOM save, streaming disk fingerprint,
 //! reopen with encoding, and semantic `UndoTree` grouping/amend/provisional primitives.
 
 use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
+
+use super::TempDir;
 
 use crate::{
     BufferError, ByteOffset, EditTransaction, EncodingSpec, ExternalReloadKind, LineEnding,
@@ -15,32 +15,10 @@ use crate::{
     stamp_file_streaming,
 };
 
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(label: &str) -> Self {
-        let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "kode-dd03-{label}-{}-{id}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
 /// Proves switching `line_ending` metadata and saving must rewrite actual disk bytes.
 #[test]
 fn set_line_ending_then_save_converts_disk_bytes_lf_to_crlf_and_back() {
-    let dir = TempDir::new("eol-save");
+    let dir = TempDir::named("eol-save");
     let path = dir.0.join("sample.txt");
     fs::write(&path, "alpha\nbeta\ngamma\n").unwrap_or_else(|e| panic!("{e}"));
 
@@ -74,7 +52,7 @@ fn set_line_ending_then_save_converts_disk_bytes_lf_to_crlf_and_back() {
 /// Verifies CRLF split cleanly across the 64 KiB streaming chunk seam during save.
 #[test]
 fn streaming_eol_conversion_handles_chunk_boundary_crlf_split() {
-    let dir = TempDir::new("eol-seam");
+    let dir = TempDir::named("eol-seam");
     let path = dir.0.join("seam.txt");
     let mut text = "a".repeat(65_535);
     text.push_str("\r\nend\r\n");
@@ -94,7 +72,7 @@ fn streaming_eol_conversion_handles_chunk_boundary_crlf_split() {
 /// Ensures `convert_line_ending_with_undo` converts bytes + metadata and round-trips via Ctrl+Z.
 #[test]
 fn convert_line_ending_with_undo_reverts_bytes_and_metadata() {
-    let dir = TempDir::new("eol-undo");
+    let dir = TempDir::named("eol-undo");
     let path = dir.0.join("doc.txt");
     fs::write(&path, "one\ntwo\nthree\n").unwrap_or_else(|e| panic!("{e}"));
 
@@ -126,7 +104,7 @@ fn convert_line_ending_with_undo_reverts_bytes_and_metadata() {
 /// Confirms streaming disk fingerprint matches in-memory bytes and handles appends cleanly.
 #[test]
 fn streaming_fingerprint_matches_bytes_and_detects_external_changes() {
-    let dir = TempDir::new("stream-fp");
+    let dir = TempDir::named("stream-fp");
     let path = dir.0.join("large.log");
     let payload = "0123456789abcdef\n".repeat(12_000);
     fs::write(&path, payload.as_bytes()).unwrap_or_else(|e| panic!("{e}"));
@@ -153,7 +131,7 @@ fn streaming_fingerprint_matches_bytes_and_detects_external_changes() {
 /// Ensures `reopen_with_encoding` re-decodes disk bytes and invalidates stale undo history.
 #[test]
 fn reopen_with_encoding_redecodes_and_rejects_stale_undo() {
-    let dir = TempDir::new("reopen");
+    let dir = TempDir::named("reopen");
     let path = dir.0.join("legacy.txt");
     let (gb_bytes, _, had_err) = encoding_rs::GB18030.encode("hello world");
     assert!(!had_err);

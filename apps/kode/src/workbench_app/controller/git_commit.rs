@@ -12,7 +12,7 @@ mod reduce;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod w9_tests;
+mod commit_tests;
 
 pub(crate) use self::branch_ops::BranchFlowUi;
 use self::commit_worker::{execute_commit_against, to_job_result};

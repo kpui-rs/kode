@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Wave D / WP-D1b regression tests: multi-cursor, soft-wrap `VisualLayoutMap`, gutter, IME, edit ops.
+//! Regression tests: multi-cursor, soft-wrap `VisualLayoutMap`, gutter, IME, and edit ops.
 
 use crate::commands::{duplicate_lines, move_lines_up};
 use crate::editing_ops::{
@@ -190,7 +190,7 @@ fn dynamic_gutter_order_and_40_percent_bottom_overscroll() {
 }
 
 #[test]
-fn idea_editing_ops_join_delete_sort_trim_semantic_select_and_wrap() {
+fn editing_ops_join_delete_sort_trim_semantic_select_and_wrap() {
     assert_eq!(
         join_lines("fn a() {\n    body\n}", 0, 1),
         "fn a() { body\n}"

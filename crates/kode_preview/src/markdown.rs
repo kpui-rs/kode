@@ -17,7 +17,7 @@ pub mod sync;
 mod tokenizer;
 
 #[cfg(test)]
-mod dd09_tests;
+mod tests_rich;
 #[cfg(test)]
 mod tests;
 

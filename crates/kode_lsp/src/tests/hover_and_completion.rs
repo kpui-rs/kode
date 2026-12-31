@@ -1,13 +1,13 @@
 // @author kongweiguang
 #![cfg(test)]
 
-//! Unit tests for Wave 9 hover dwell fencing, nav history, and atomic completion transactions.
+//! Unit tests for hover dwell fencing, nav history, and atomic completion transactions.
 
 use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use super::w9_intelligence::sample_diagnostics;
+use super::test_support::sample_diagnostics;
 use crate::{
     CompletionEditItem, CompletionEditMode, CompletionPopupState, CompletionSuppressed,
     DEFAULT_NAV_HISTORY_CAP, HOVER_DWELL_DURATION, HoverBlock, HoverDwellKey, HoverDwellTracker,

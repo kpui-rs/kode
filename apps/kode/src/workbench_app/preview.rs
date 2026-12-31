@@ -495,5 +495,5 @@ fn preview_err(key: &str, err: impl std::fmt::Display) -> String {
 #[path = "preview/tests.rs"]
 mod tests;
 #[cfg(test)]
-#[path = "preview/dd09_tests.rs"]
-mod dd09_tests;
+#[path = "preview/render_tests.rs"]
+mod render_tests;

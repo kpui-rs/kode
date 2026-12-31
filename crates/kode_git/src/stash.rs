@@ -320,32 +320,16 @@ fn parse_stash_subject(subject: &str) -> (String, String) {
 }
 
 fn git_cmd(repo: &GitCliRepo, args: &[&str], label: &'static str) -> Result<String, GitError> {
-    let arguments = args
-        .iter()
-        .copied()
-        .map(std::ffi::OsString::from)
-        .collect::<Vec<_>>();
-    let op_kind = crate::git::isolation::classify_git_operation(&arguments);
-    let mut cmd = crate::git::isolation::GitCommandIsolation::build_command(
-        op_kind, repo, false, &arguments,
-    )?;
-    cmd.env("GIT_TERMINAL_PROMPT", "0");
-    if args.first().copied() == Some("stash") && args.get(1).copied() == Some("push") {
-        // Git's internal `stash push -u` cleanup relies on non-literal pathspecs, so
-        // keeping GIT_LITERAL_PATHSPECS=1 silently leaves untracked files behind.
-        cmd.env_remove("GIT_LITERAL_PATHSPECS");
-    }
-    let output = cmd
-        .output()
-    .map_err(|err| GitError::GitUnavailable {
-        message: err.to_string(),
-    })?;
-    if !output.status.success() {
-        return Err(GitError::CommandFailed {
-            command: label,
-            status: output.status.code(),
-            stderr: redact_sensitive_text(String::from_utf8_lossy(&output.stderr).trim()),
-        });
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    let is_stash_push = args.first().copied() == Some("stash") && args.get(1).copied() == Some("push");
+    crate::git::isolation::run_isolated_git(
+        repo,
+        args,
+        label,
+        crate::git::isolation::GitRunOptions {
+            disable_prompt: true,
+            remove_literal_pathspecs: is_stash_push,
+            spawn_as_unavailable: true,
+            trim_stderr: true,
+        },
+    )
 }

@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! DD-02 regression coverage: zero-idle-CPU ConPTY, backpressure, wake coalescing, and reaping.
+//! Regression coverage: zero-idle-CPU ConPTY, backpressure, wake coalescing, and reaping.
 
 use super::TerminalSession;
 use crate::manager::{TerminalSessionManager, TerminalSessionMetadata};

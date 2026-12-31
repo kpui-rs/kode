@@ -7,86 +7,73 @@ mod tables;
 pub(crate) use self::tables::keyword_words;
 pub(super) use self::tables::{is_keyword, is_shader_semantic_or_builtin, is_type};
 
-/// Built-in source language selected by a stable extension or well-known file name.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Language {
-    Rust,
-    C,
-    Cpp,
-    CSharp,
-    Hlsl,
-    Glsl,
-    Wgsl,
-    JavaScript,
-    TypeScript,
-    Jsx,
-    Tsx,
-    Python,
-    Go,
-    Java,
-    Kotlin,
-    Lua,
-    Ruby,
-    Php,
-    Swift,
-    Zig,
-    Json,
-    Toml,
-    Yaml,
-    Ini,
-    Markdown,
-    Shell,
-    PowerShell,
-    Sql,
-    Css,
-    Html,
-    Xml,
-    GitIgnore,
-    Dockerfile,
-    Makefile,
-    CMake,
+macro_rules! define_languages {
+    ($($variant:ident => ($id:literal, $display:literal)),* $(,)?) => {
+        /// Built-in source language selected by a stable extension or well-known file name.
+        #[non_exhaustive]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Language {
+            $($variant,)*
+        }
+
+        impl Language {
+            /// Stable built-in language inventory used to seed a grammar registry.
+            pub const ALL: [Self; [$(Self::$variant,)*].len()] = [$(Self::$variant,)*];
+
+            /// Returns the human-readable language display name for the status bar.
+            #[must_use]
+            pub const fn display_name(self) -> &'static str {
+                match self { $(Self::$variant => $display,)* }
+            }
+
+            /// Returns the stable lowercase identifier used by syntax providers.
+            #[must_use]
+            pub const fn id(self) -> &'static str {
+                match self { $(Self::$variant => $id,)* }
+            }
+        }
+    };
+}
+
+define_languages! {
+    Rust => ("rust", "Rust"),
+    C => ("c", "C"),
+    Cpp => ("cpp", "C++"),
+    CSharp => ("csharp", "C#"),
+    Hlsl => ("hlsl", "HLSL"),
+    Glsl => ("glsl", "GLSL"),
+    Wgsl => ("wgsl", "WGSL"),
+    JavaScript => ("javascript", "JavaScript"),
+    TypeScript => ("typescript", "TypeScript"),
+    Jsx => ("jsx", "JSX"),
+    Tsx => ("tsx", "TSX"),
+    Python => ("python", "Python"),
+    Go => ("go", "Go"),
+    Java => ("java", "Java"),
+    Kotlin => ("kotlin", "Kotlin"),
+    Lua => ("lua", "Lua"),
+    Ruby => ("ruby", "Ruby"),
+    Php => ("php", "PHP"),
+    Swift => ("swift", "Swift"),
+    Zig => ("zig", "Zig"),
+    Json => ("json", "JSON"),
+    Toml => ("toml", "TOML"),
+    Yaml => ("yaml", "YAML"),
+    Ini => ("ini", "INI"),
+    Markdown => ("markdown", "Markdown"),
+    Shell => ("shell", "Shell"),
+    PowerShell => ("powershell", "PowerShell"),
+    Sql => ("sql", "SQL"),
+    Css => ("css", "CSS"),
+    Html => ("html", "HTML"),
+    Xml => ("xml", "XML"),
+    GitIgnore => ("gitignore", "GitIgnore"),
+    Dockerfile => ("dockerfile", "Dockerfile"),
+    Makefile => ("makefile", "Makefile"),
+    CMake => ("cmake", "CMake"),
 }
 
 impl Language {
-    /// Stable built-in language inventory used to seed a grammar registry.
-    pub const ALL: [Self; 35] = [
-        Self::Rust,
-        Self::C,
-        Self::Cpp,
-        Self::CSharp,
-        Self::Hlsl,
-        Self::Glsl,
-        Self::Wgsl,
-        Self::JavaScript,
-        Self::TypeScript,
-        Self::Jsx,
-        Self::Tsx,
-        Self::Python,
-        Self::Go,
-        Self::Java,
-        Self::Kotlin,
-        Self::Lua,
-        Self::Ruby,
-        Self::Php,
-        Self::Swift,
-        Self::Zig,
-        Self::Json,
-        Self::Toml,
-        Self::Yaml,
-        Self::Ini,
-        Self::Markdown,
-        Self::Shell,
-        Self::PowerShell,
-        Self::Sql,
-        Self::Css,
-        Self::Html,
-        Self::Xml,
-        Self::GitIgnore,
-        Self::Dockerfile,
-        Self::Makefile,
-        Self::CMake,
-    ];
 
     /// Selects a language from a path, matching exact special names before extensions.
     ///
@@ -182,90 +169,6 @@ impl Language {
         }
     }
 
-    /// Returns the human-readable language display name for the status bar.
-    #[must_use]
-    pub const fn display_name(self) -> &'static str {
-        match self {
-            Self::Rust => "Rust",
-            Self::C => "C",
-            Self::Cpp => "C++",
-            Self::CSharp => "C#",
-            Self::Hlsl => "HLSL",
-            Self::Glsl => "GLSL",
-            Self::Wgsl => "WGSL",
-            Self::JavaScript => "JavaScript",
-            Self::TypeScript => "TypeScript",
-            Self::Jsx => "JSX",
-            Self::Tsx => "TSX",
-            Self::Python => "Python",
-            Self::Go => "Go",
-            Self::Java => "Java",
-            Self::Kotlin => "Kotlin",
-            Self::Lua => "Lua",
-            Self::Ruby => "Ruby",
-            Self::Php => "PHP",
-            Self::Swift => "Swift",
-            Self::Zig => "Zig",
-            Self::Json => "JSON",
-            Self::Toml => "TOML",
-            Self::Yaml => "YAML",
-            Self::Ini => "INI",
-            Self::Markdown => "Markdown",
-            Self::Shell => "Shell",
-            Self::PowerShell => "PowerShell",
-            Self::Sql => "SQL",
-            Self::Css => "CSS",
-            Self::Html => "HTML",
-            Self::Xml => "XML",
-            Self::GitIgnore => "GitIgnore",
-            Self::Dockerfile => "Dockerfile",
-            Self::Makefile => "Makefile",
-            Self::CMake => "CMake",
-        }
-    }
-
-    /// Returns the stable lowercase identifier used by syntax providers.
-    #[must_use]
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::Rust => "rust",
-            Self::C => "c",
-            Self::Cpp => "cpp",
-            Self::CSharp => "csharp",
-            Self::Hlsl => "hlsl",
-            Self::Glsl => "glsl",
-            Self::Wgsl => "wgsl",
-            Self::JavaScript => "javascript",
-            Self::TypeScript => "typescript",
-            Self::Jsx => "jsx",
-            Self::Tsx => "tsx",
-            Self::Python => "python",
-            Self::Go => "go",
-            Self::Java => "java",
-            Self::Kotlin => "kotlin",
-            Self::Lua => "lua",
-            Self::Ruby => "ruby",
-            Self::Php => "php",
-            Self::Swift => "swift",
-            Self::Zig => "zig",
-            Self::Json => "json",
-            Self::Toml => "toml",
-            Self::Yaml => "yaml",
-            Self::Ini => "ini",
-            Self::Markdown => "markdown",
-            Self::Shell => "shell",
-            Self::PowerShell => "powershell",
-            Self::Sql => "sql",
-            Self::Css => "css",
-            Self::Html => "html",
-            Self::Xml => "xml",
-            Self::GitIgnore => "gitignore",
-            Self::Dockerfile => "dockerfile",
-            Self::Makefile => "makefile",
-            Self::CMake => "cmake",
-        }
-    }
-
     /// Reports whether this language nests block comments.
     pub(super) const fn nests_block_comments(self) -> bool {
         matches!(self, Self::Rust | Self::Kotlin | Self::Wgsl | Self::Swift)
@@ -275,24 +178,9 @@ impl Language {
     pub(crate) const fn has_slash_line_comments(self) -> bool {
         matches!(
             self,
-            Self::Rust
-                | Self::C
-                | Self::Cpp
-                | Self::CSharp
-                | Self::Hlsl
-                | Self::Glsl
-                | Self::Wgsl
-                | Self::Java
-                | Self::Kotlin
-                | Self::JavaScript
-                | Self::TypeScript
-                | Self::Jsx
-                | Self::Tsx
-                | Self::Go
-                | Self::Php
-                | Self::Swift
-                | Self::Zig
-                | Self::Json
+            Self::Rust | Self::C | Self::Cpp | Self::CSharp | Self::Hlsl | Self::Glsl
+                | Self::Wgsl | Self::Java | Self::Kotlin | Self::JavaScript | Self::TypeScript
+                | Self::Jsx | Self::Tsx | Self::Go | Self::Php | Self::Swift | Self::Zig | Self::Json
         )
     }
 
@@ -300,18 +188,9 @@ impl Language {
     pub(crate) const fn has_hash_line_comments(self) -> bool {
         matches!(
             self,
-            Self::Python
-                | Self::Ruby
-                | Self::Php
-                | Self::Toml
-                | Self::Yaml
-                | Self::Ini
-                | Self::GitIgnore
-                | Self::Shell
-                | Self::PowerShell
-                | Self::Dockerfile
-                | Self::Makefile
-                | Self::CMake
+            Self::Python | Self::Ruby | Self::Php | Self::Toml | Self::Yaml | Self::Ini
+                | Self::GitIgnore | Self::Shell | Self::PowerShell | Self::Dockerfile
+                | Self::Makefile | Self::CMake
         )
     }
 }

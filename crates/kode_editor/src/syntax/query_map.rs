@@ -125,43 +125,23 @@ pub fn capture_specificity(capture: &str) -> u8 {
 
 fn exact_capture_slot(name: &str) -> Option<u16> {
     match name {
-        // Comments and doc comments.
-        "comment" | "comment.doc" | "comment.documentation" | "comment.line" | "comment.block"
-        | "spell" => Some(TOKEN_COMMENT),
-        // Keywords, modifiers, booleans, and preprocessor directives.
-        "keyword" | "keyword.control" | "keyword.function" | "keyword.modifier"
-        | "keyword.operator" | "keyword.return" | "keyword.storage" | "keyword.directive"
-        | "keyword.import" | "keyword.type" | "keyword.coroutine" | "keyword.exception"
-        | "boolean" | "conditional" | "repeat" | "storageclass" | "include" | "exception"
-        | "preproc" | "constant.builtin" | "variable.builtin" | "lifetime" => Some(TOKEN_KEYWORD),
-        // Strings, escapes, characters, and regexes.
-        "string" | "string.special" | "string.escape" | "string.regex" | "string.quoted"
-        | "string.documentation" | "character" | "escape" | "regexp" | "link_uri" => {
-            Some(TOKEN_STRING)
-        }
-        // Numbers and named constants.
-        "number" | "number.float" | "number.integer" | "float" | "constant"
-        | "constant.numeric" | "constant.character" | "enum" | "variant" => Some(TOKEN_NUMBER),
-        // Types, constructors, namespaces, and labels.
-        "type" | "type.builtin" | "type.parameter" | "type.qualifier" | "constructor"
-        | "class" | "interface" | "namespace" | "module" | "label" | "constant.macro" => {
-            Some(TOKEN_TYPE)
-        }
-        // Functions, methods, and macros.
-        "function" | "function.method" | "function.call" | "function.builtin"
-        | "function.macro" | "method" | "function.special" => Some(TOKEN_FUNCTION),
-        // Attributes, decorators, and annotations.
+        "comment" | "comment.doc" | "comment.documentation" | "comment.line" | "comment.block" | "spell" => Some(TOKEN_COMMENT),
+        "keyword" | "keyword.control" | "keyword.function" | "keyword.modifier" | "keyword.operator"
+        | "keyword.return" | "keyword.storage" | "keyword.directive" | "keyword.import" | "keyword.type"
+        | "keyword.coroutine" | "keyword.exception" | "boolean" | "conditional" | "repeat" | "storageclass"
+        | "include" | "exception" | "preproc" | "constant.builtin" | "variable.builtin" | "lifetime" => Some(TOKEN_KEYWORD),
+        "string" | "string.special" | "string.escape" | "string.regex" | "string.quoted" | "string.documentation"
+        | "character" | "escape" | "regexp" | "link_uri" => Some(TOKEN_STRING),
+        "number" | "number.float" | "number.integer" | "float" | "constant" | "constant.numeric"
+        | "constant.character" | "enum" | "variant" => Some(TOKEN_NUMBER),
+        "type" | "type.builtin" | "type.parameter" | "type.qualifier" | "constructor" | "class"
+        | "interface" | "namespace" | "module" | "label" | "constant.macro" => Some(TOKEN_TYPE),
+        "function" | "function.method" | "function.call" | "function.builtin" | "function.macro"
+        | "method" | "function.special" => Some(TOKEN_FUNCTION),
         "attribute" | "attribute.builtin" | "decorator" | "annotation" => Some(TOKEN_ATTRIBUTE),
-        // Tags, properties, and markup keys.
-        "tag" | "tag.doctype" | "property" | "property.builtin" | "field" | "link_text" => {
-            Some(TOKEN_TAG)
-        }
-        // Markdown headings, inline code, and embedded regions.
-        "code" | "markup" | "markup.raw" | "markup.inline" | "markup.heading" | "title"
-        | "title.markup" | "text.literal" | "text.title" | "text.uri" | "embedded"
-        | "emphasis" | "emphasis.strong" => Some(TOKEN_MARKDOWN_CODE),
-        // Neutral catch-alls stay Body color so they never mask specific roles.
-        "text" | "variable" | "variable.parameter" | "punctuation" | "operator" | "none" => None,
+        "tag" | "tag.doctype" | "property" | "property.builtin" | "field" | "link_text" => Some(TOKEN_TAG),
+        "code" | "markup" | "markup.raw" | "markup.inline" | "markup.heading" | "title" | "title.markup"
+        | "text.literal" | "text.title" | "text.uri" | "embedded" | "emphasis" | "emphasis.strong" => Some(TOKEN_MARKDOWN_CODE),
         _ => None,
     }
 }

@@ -45,19 +45,14 @@ pub struct CompletionTextEdit {
     pub(crate) new_text: String,
 }
 
-impl CompletionList {
+impl_getters!(@items CompletionList {
     /// Returns whether the server truncated results and expects re-querying on further input.
-    #[must_use]
-    pub const fn is_incomplete(&self) -> bool {
-        self.is_incomplete
-    }
-
+    const copy is_incomplete -> bool => is_incomplete;
     /// Returns the decoded completion items in server order.
-    #[must_use]
-    pub fn items(&self) -> &[CompletionItem] {
-        &self.items
-    }
+    deref items -> &[CompletionItem] => items;
+});
 
+impl CompletionList {
     /// Consumes the list and returns its decoded items.
     #[must_use]
     pub fn into_items(self) -> Vec<CompletionItem> {
@@ -65,129 +60,57 @@ impl CompletionList {
     }
 }
 
-impl CompletionItem {
+impl_getters!(@items CompletionItem {
     /// Returns the completion label shown by the host.
-    #[must_use]
-    pub fn label(&self) -> &str {
-        &self.label
-    }
-
+    deref label -> &str => label;
     /// Returns the optional LSP completion kind.
-    #[must_use]
-    pub const fn kind(&self) -> Option<u32> {
-        self.kind
-    }
-
+    const copy kind -> Option<u32> => kind;
     /// Returns optional detail text.
-    #[must_use]
-    pub fn detail(&self) -> Option<&str> {
-        self.detail.as_deref()
-    }
-
+    opt_deref detail -> &str => detail;
     /// Returns optional documentation content decoded from string or `MarkupContent`.
-    #[must_use]
-    pub const fn documentation(&self) -> Option<&HoverContent> {
-        self.documentation.as_ref()
-    }
-
+    const opt_ref documentation -> HoverContent => documentation;
     /// Returns the optional server sorting key.
-    #[must_use]
-    pub fn sort_text(&self) -> Option<&str> {
-        self.sort_text.as_deref()
-    }
-
+    opt_deref sort_text -> &str => sort_text;
     /// Returns the optional server filtering key.
-    #[must_use]
-    pub fn filter_text(&self) -> Option<&str> {
-        self.filter_text.as_deref()
-    }
-
+    opt_deref filter_text -> &str => filter_text;
     /// Returns whether the server marked this item for preselection.
-    #[must_use]
-    pub const fn preselect(&self) -> bool {
-        self.preselect
-    }
-
+    const copy preselect -> bool => preselect;
     /// Returns whether the item is deprecated (`deprecated: true` or tag `1`).
-    #[must_use]
-    pub const fn deprecated(&self) -> bool {
-        self.deprecated
-    }
-
+    const copy deprecated -> bool => deprecated;
     /// Returns optional LSP `CompletionItemTag` integers.
-    #[must_use]
-    pub fn tags(&self) -> &[u32] {
-        &self.tags
-    }
-
+    deref tags -> &[u32] => tags;
     /// Returns optional insertion text.
-    #[must_use]
-    pub fn insert_text(&self) -> Option<&str> {
-        self.insert_text.as_deref()
-    }
-
+    opt_deref insert_text -> &str => insert_text;
     /// Returns the optional LSP `InsertTextFormat` (`1` = `PlainText`, `2` = `Snippet`).
-    #[must_use]
-    pub const fn insert_text_format(&self) -> Option<u32> {
-        self.insert_text_format
-    }
+    const copy insert_text_format -> Option<u32> => insert_text_format;
+    /// Returns an optional text edit with UTF-8 byte columns.
+    const opt_ref text_edit -> CompletionTextEdit => text_edit;
+    /// Returns validated additional edits (such as auto-imports) attached to this item.
+    deref additional_text_edits -> &[TextEdit] => additional_text_edits;
+    /// Returns an optional follow-up command attached to this completion item.
+    const opt_ref command -> LspCommand => command;
+    /// Returns the original wire JSON object retained for `completionItem/resolve`.
+    const ref raw_item -> Value => raw_item;
+});
 
+impl CompletionItem {
     /// Returns whether the item uses LSP snippet syntax (`insertTextFormat == 2`).
     #[must_use]
     pub const fn is_snippet(&self) -> bool {
         matches!(self.insert_text_format, Some(2))
     }
-
-    /// Returns an optional text edit with UTF-8 byte columns.
-    #[must_use]
-    pub const fn text_edit(&self) -> Option<&CompletionTextEdit> {
-        self.text_edit.as_ref()
-    }
-
-    /// Returns validated additional edits (such as auto-imports) attached to this item.
-    #[must_use]
-    pub fn additional_text_edits(&self) -> &[TextEdit] {
-        &self.additional_text_edits
-    }
-
-    /// Returns an optional follow-up command attached to this completion item.
-    #[must_use]
-    pub const fn command(&self) -> Option<&LspCommand> {
-        self.command.as_ref()
-    }
-
-    /// Returns the original wire JSON object retained for `completionItem/resolve`.
-    #[must_use]
-    pub const fn raw_item(&self) -> &Value {
-        &self.raw_item
-    }
 }
 
-impl CompletionTextEdit {
+impl_getters!(@items CompletionTextEdit {
     /// Returns the standard replacement range when the server used `TextEdit`.
-    #[must_use]
-    pub const fn range(&self) -> Option<&Utf8Range> {
-        self.range.as_ref()
-    }
-
+    const opt_ref range -> Utf8Range => range;
     /// Returns the narrower insertion range for `InsertReplaceEdit`.
-    #[must_use]
-    pub const fn insert_range(&self) -> Option<&Utf8Range> {
-        self.insert_range.as_ref()
-    }
-
+    const opt_ref insert_range -> Utf8Range => insert_range;
     /// Returns the replacement range for `InsertReplaceEdit`.
-    #[must_use]
-    pub const fn replace_range(&self) -> Option<&Utf8Range> {
-        self.replace_range.as_ref()
-    }
-
+    const opt_ref replace_range -> Utf8Range => replace_range;
     /// Returns the server replacement text.
-    #[must_use]
-    pub fn new_text(&self) -> &str {
-        &self.new_text
-    }
-}
+    deref new_text -> &str => new_text;
+});
 
 impl fmt::Debug for CompletionList {
     /// Formats incompleteness flag and item count without dumping every label.

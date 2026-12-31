@@ -19,65 +19,32 @@ pub const MIN_COMMENT_CONTRAST: f32 = 4.5;
 /// Minimum WCAG contrast ratio enforced for non-comment syntax tokens against the card background.
 pub const MIN_CODE_CONTRAST: f32 = 6.0;
 
-/// Canonical 24 semantic syntax token kinds covering every code-perception role.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum SemanticTokenKind {
-    Comment = 0,
-    DocComment = 1,
-    Keyword = 2,
-    KeywordControl = 3,
-    KeywordModifier = 4,
-    Type = 5,
-    TypeBuiltin = 6,
-    TypeParam = 7,
-    Namespace = 8,
-    Function = 9,
-    Method = 10,
-    Macro = 11,
-    Decorator = 12,
-    Variable = 13,
-    VariableMut = 14,
-    Parameter = 15,
-    Property = 16,
-    Constant = 17,
-    EnumMember = 18,
-    String = 19,
-    Escape = 20,
-    Number = 21,
-    Boolean = 22,
-    Regex = 23,
+macro_rules! define_semantic_tokens {
+    ($($variant:ident = $idx:expr),* $(,)?) => {
+        /// Canonical 24 semantic syntax token kinds covering every code-perception role.
+        #[non_exhaustive]
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        #[repr(u8)]
+        pub enum SemanticTokenKind {
+            $($variant = $idx,)*
+        }
+
+        impl SemanticTokenKind {
+            /// Complete ordered list of all 24 semantic token kinds.
+            pub const ALL: [Self; 24] = [$(Self::$variant,)*];
+        }
+    };
+}
+
+define_semantic_tokens! {
+    Comment = 0, DocComment = 1, Keyword = 2, KeywordControl = 3, KeywordModifier = 4,
+    Type = 5, TypeBuiltin = 6, TypeParam = 7, Namespace = 8, Function = 9,
+    Method = 10, Macro = 11, Decorator = 12, Variable = 13, VariableMut = 14,
+    Parameter = 15, Property = 16, Constant = 17, EnumMember = 18, String = 19,
+    Escape = 20, Number = 21, Boolean = 22, Regex = 23,
 }
 
 impl SemanticTokenKind {
-    /// Complete ordered list of all 24 semantic token kinds.
-    pub const ALL: [Self; 24] = [
-        Self::Comment,
-        Self::DocComment,
-        Self::Keyword,
-        Self::KeywordControl,
-        Self::KeywordModifier,
-        Self::Type,
-        Self::TypeBuiltin,
-        Self::TypeParam,
-        Self::Namespace,
-        Self::Function,
-        Self::Method,
-        Self::Macro,
-        Self::Decorator,
-        Self::Variable,
-        Self::VariableMut,
-        Self::Parameter,
-        Self::Property,
-        Self::Constant,
-        Self::EnumMember,
-        Self::String,
-        Self::Escape,
-        Self::Number,
-        Self::Boolean,
-        Self::Regex,
-    ];
 
     /// Returns whether this token should render in italic style by default.
     #[must_use]
