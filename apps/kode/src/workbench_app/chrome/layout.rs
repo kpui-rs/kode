@@ -19,6 +19,8 @@ pub(crate) use self::frame::TOPBAR_MENU_BUTTON_WIDTH_PX;
 pub(crate) use self::frame_mounts::MountStyles;
 pub(crate) use self::git_diff::GitDiffStyles;
 pub(crate) use self::preview_styles::PreviewStyles;
+#[cfg(test)]
+pub(crate) use self::preview_styles::compute_preview_palette;
 pub(crate) use self::settings_styles::SettingsStyles;
 
 use kpui::kernel::RegisterError;

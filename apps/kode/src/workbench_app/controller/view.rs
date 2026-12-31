@@ -112,12 +112,20 @@ impl KodeWorkbench {
 
     /// Syncs the Markdown preview scroll offset from the active editor's top line.
     pub(crate) fn sync_preview_from_source(&mut self) -> bool {
+        self.refresh_preview_sync_metrics();
         let top_line = self.active_view_state().scroll_line.saturating_add(1);
         self.preview.sync_preview_from_source(top_line)
     }
 
+    /// Jumps both Markdown preview and source latch directly to `source_line_1based`.
+    pub(crate) fn jump_preview_to_line(&mut self, source_line_1based: u64) -> bool {
+        self.refresh_preview_sync_metrics();
+        self.preview.jump_preview_to_line(source_line_1based)
+    }
+
     /// Syncs the active editor's top line from the Markdown preview scroll offset.
     pub(crate) fn sync_source_from_preview(&mut self) -> Option<u64> {
+        self.refresh_preview_sync_metrics();
         let line = self.preview.sync_source_from_preview()?;
         let target_scroll = line.saturating_sub(1);
         if let Some(vid) = self.registry.active_view() {
@@ -125,6 +133,35 @@ impl KodeWorkbench {
             entry.scroll_line = target_scroll;
         }
         Some(line)
+    }
+
+    /// Pushes live document and viewport extents into `PreviewRouter` for smooth `SplitScroll`.
+    fn refresh_preview_sync_metrics(&mut self) {
+        let doc_id = self
+            .registry
+            .active_view()
+            .map_or(0, kode_core::services::ViewId::raw);
+        let max_line = self
+            .active_tab()
+            .map_or(1, |t| t.buffer().line_count().max(1));
+        let visible = self.visible_lines_count().max(1);
+        let view_h = (f32::from(visible as u16) * self.editor_row_height_px()).max(160.0);
+        self.preview
+            .set_sync_metrics(doc_id, max_line, visible, view_h);
+    }
+
+    /// Resolves a parsed hyperlink target stored inside the active Markdown preview document.
+    pub(crate) fn preview_link_at(
+        &self,
+        block_index: usize,
+        link_index: usize,
+    ) -> Option<kode_preview::InlineLink> {
+        self.preview.link_at(block_index, link_index)
+    }
+
+    /// Resolves a `#heading-anchor` slug against all `H1..H6` headings in the active preview doc.
+    pub(crate) fn preview_heading_line_for_anchor(&self, raw_anchor: &str) -> Option<u64> {
+        self.preview.heading_line_for_anchor(raw_anchor)
     }
 
     /// Toggles the Markdown preview TOC rail.
@@ -156,7 +193,7 @@ impl KodeWorkbench {
                 .map_err(|err| format!("read task line failed: {err}"))?;
             let line_text = String::from_utf8_lossy(&raw).into_owned();
             let full_dummy = format!("{line_text}\n");
-            let next = kode_preview::toggle_task_checkbox_line(&full_dummy, 0)
+            let next = kode_preview::toggle_task_checkbox_line(&full_dummy, 1)
                 .ok_or_else(|| format!("line {} is not a task checkbox", line_idx + 1))?;
             let trimmed = next.strip_suffix('\n').unwrap_or(&next).to_owned();
             (s, e, trimmed)

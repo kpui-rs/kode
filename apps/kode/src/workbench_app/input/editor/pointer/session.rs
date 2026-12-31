@@ -356,6 +356,8 @@ pub(crate) fn poll_wheel_inertia(
     let (changed, _) = controller.scroll_active_by_px(dy_px, visible);
     if !changed {
         pointer.inertia.cancel();
+    } else if !state.shell.preview_active {
+        let _ = controller.sync_preview_from_source();
     }
     drop(controller);
     sync_scroll_mirrors(state, pointer);

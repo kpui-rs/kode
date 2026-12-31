@@ -4,10 +4,12 @@
 //! Preview pane single header, pixel-scrolled viewport, H1..H6 scale, neutral inline code
 //! capsules, real table grids, Mermaid cards, and docked/floating TOC rail styles.
 
+mod palette;
 mod toc;
 
+pub(crate) use self::palette::{PreviewPalette, compute_preview_palette};
+
 use kpui::kernel::RegisterError;
-use kpui::kit::with_alpha;
 use kpui::prelude::{
     AppSetup, ColorVal, Edges, LayoutStyle, PaintStyle, Px, Sizing, StyleEntry, StyleId,
     ValueState,
@@ -57,6 +59,10 @@ pub(crate) struct PreviewStyles {
     pub(crate) mermaid_node_row: StyleId,
     pub(crate) mermaid_node: StyleId,
     pub(crate) image_card: StyleId,
+    pub(crate) horizontal_rule: StyleId,
+    pub(crate) link_chip_row: StyleId,
+    pub(crate) link_chip: StyleId,
+    pub(crate) link_chip_text: StyleId,
     pub(crate) heading1: StyleId,
     pub(crate) heading2: StyleId,
     pub(crate) heading3: StyleId,
@@ -96,19 +102,16 @@ pub(crate) fn register(
     colors: ThemeColors,
 ) -> Result<PreviewStyles, RegisterError> {
     let fs = tokens::font_scale();
+    let pal = compute_preview_palette(colors);
     let (surface, header, body_row, stream_viewport, stream_content) =
         register_surfaces(setup, colors)?;
     let (heading1_row, blockquote_box, code_card, code_header, code_body, table_card) =
-        register_cards(setup, colors)?;
+        register_cards(setup, colors, pal)?;
     let (table_header_row, table_row_even, table_row_odd, table_cell_left, table_cell_center, table_cell_right) =
-        register_table_styles(setup, colors)?;
-    let cards = register_rich_cards(setup, colors)?;
+        register_table_styles(setup, colors, pal)?;
+    let cards = register_rich_cards(setup, colors, pal)?;
     let (toc_rail, toc_floating, toc_item, toc_item_active, toc_item_text, toc_item_text_active) =
         toc::register_toc_styles(setup, colors)?;
-    // Neutral subtle pill tint so inline code never resembles blue links.
-    let code_pill_bg = with_alpha(colors.text_body, 0.09);
-    let code_pill_border = with_alpha(colors.text_body, 0.14);
-    let strike_bg = with_alpha(colors.text_dim, 0.12);
     Ok(PreviewStyles {
         surface,
         header,
@@ -140,6 +143,10 @@ pub(crate) fn register(
         mermaid_node_row: cards.mermaid_node_row,
         mermaid_node: cards.mermaid_node,
         image_card: cards.image_card,
+        horizontal_rule: cards.horizontal_rule,
+        link_chip_row: cards.link_chip_row,
+        link_chip: cards.link_chip,
+        link_chip_text: cards.link_chip_text,
         heading1: wrapped_text(setup, colors.text_body, fs.xl(), FontWeight::BOLD)?,
         heading2: wrapped_text(setup, colors.text_body, Px(19.0), FontWeight::BOLD)?,
         heading3: wrapped_text(setup, colors.text_body, Px(16.0), FontWeight::BOLD)?,
@@ -151,12 +158,12 @@ pub(crate) fn register(
         inline_bold: inline_span_style(setup, colors.text_body, FontFamily::UiSans, FontWeight::BOLD, FontStyle::Normal, fs.base())?,
         inline_italic: inline_span_style(setup, colors.text_body, FontFamily::UiSans, FontWeight::NORMAL, FontStyle::Italic, fs.base())?,
         inline_bold_italic: inline_span_style(setup, colors.text_body, FontFamily::UiSans, FontWeight::BOLD, FontStyle::Italic, fs.base())?,
-        inline_strike: inline_span_style(setup, colors.text_dim, FontFamily::UiSans, FontWeight::NORMAL, FontStyle::Normal, fs.base())?,
+        inline_strike: inline_span_style(setup, pal.strike_fg, FontFamily::UiSans, FontWeight::NORMAL, FontStyle::Normal, fs.base())?,
         inline_code: inline_span_style(setup, colors.text_body, FontFamily::Mono, FontWeight::NORMAL, FontStyle::Normal, Px(tokens::CODE_FONT - 1.0))?,
-        inline_link: inline_span_style(setup, colors.accent, FontFamily::UiSans, FontWeight::NORMAL, FontStyle::Normal, fs.base())?,
-        inline_link_bold: inline_span_style(setup, colors.accent, FontFamily::UiSans, FontWeight::BOLD, FontStyle::Normal, fs.base())?,
-        inline_code_bg: code_capsule_style(setup, code_pill_bg, code_pill_border)?,
-        inline_strike_bg: bg_highlight_style(setup, strike_bg)?,
+        inline_link: inline_span_style(setup, pal.link_fg, FontFamily::UiSans, FontWeight::NORMAL, FontStyle::Normal, fs.base())?,
+        inline_link_bold: inline_span_style(setup, pal.link_fg, FontFamily::UiSans, FontWeight::BOLD, FontStyle::Normal, fs.base())?,
+        inline_code_bg: code_capsule_style(setup, pal.code_pill_bg, pal.code_pill_border)?,
+        inline_strike_bg: bg_highlight_style(setup, pal.strike_bg)?,
     })
 }
 
@@ -201,6 +208,7 @@ fn register_surfaces(
 fn register_cards(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    pal: PreviewPalette,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
     let sp = tokens::spacing();
     let fs = tokens::font_scale();
@@ -214,7 +222,7 @@ fn register_cards(
     let bq_border = Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(3.0));
     let blockquote_box = bordered_box(setup, bq_layout, colors.active_line, colors.text_muted, colors.accent, bq_border, Corners::all(Px(0.0)), fs.base())?;
     let code_card_layout = column(grow_min_zero(), Sizing::FitContent, Edges::new(sp.s8(), sp.s12(), sp.s12(), sp.s12()), AlignItems::Stretch).with_gap(sp.s6()).with_overflow(clip);
-    let code_card = bordered_box(setup, code_card_layout, colors.dock, colors.text_body, colors.divider, all_border, Corners::all(rad.md()), fs.sm())?;
+    let code_card = bordered_box(setup, code_card_layout, pal.code_card_bg, colors.text_body, colors.divider, all_border, Corners::all(rad.md()), fs.sm())?;
     let code_header_layout = row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Center).with_justify_content(JustifyContent::SpaceBetween).with_gap(sp.s8()).with_overflow(clip);
     let code_header = container(setup, code_header_layout, Color::TRANSPARENT, colors.text_dim, fs.sm())?;
     let code_body_layout = column(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Stretch).with_gap(Px(0.0)).with_overflow(clip);
@@ -227,17 +235,16 @@ fn register_cards(
 fn register_table_styles(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    pal: PreviewPalette,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
     let sp = tokens::spacing();
     let fs = tokens::font_scale();
     let clip = OverflowAxes::all(Overflow::Clip);
     let bottom_line = Edges::new(Px(0.0), Px(0.0), tokens::DIVIDER_PX, Px(0.0));
     let row_layout = row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Stretch).with_overflow(clip);
-    let header_bg = with_alpha(colors.accent, 0.10);
-    let odd_bg = with_alpha(colors.dock, 0.55);
-    let table_header_row = bordered_box(setup, row_layout, header_bg, colors.text_body, colors.divider, bottom_line, Corners::all(Px(0.0)), fs.sm())?;
+    let table_header_row = bordered_box(setup, row_layout, pal.table_header_bg, colors.text_body, colors.divider, bottom_line, Corners::all(Px(0.0)), fs.sm())?;
     let table_row_even = bordered_box(setup, row_layout, colors.card, colors.text_body, colors.divider, bottom_line, Corners::all(Px(0.0)), fs.sm())?;
-    let table_row_odd = bordered_box(setup, row_layout, odd_bg, colors.text_body, colors.divider, bottom_line, Corners::all(Px(0.0)), fs.sm())?;
+    let table_row_odd = bordered_box(setup, row_layout, pal.table_odd_bg, colors.text_body, colors.divider, bottom_line, Corners::all(Px(0.0)), fs.sm())?;
     let cell_pad = Edges::new(sp.s4(), sp.s8(), sp.s4(), sp.s8());
     let right_line = Edges::new(Px(0.0), tokens::DIVIDER_PX, Px(0.0), Px(0.0));
     let cell_layout = row(grow_min_zero(), Sizing::FitContent, cell_pad, AlignItems::Center).with_overflow(clip);
@@ -253,6 +260,10 @@ struct RichCardStyles {
     mermaid_node_row: StyleId,
     mermaid_node: StyleId,
     image_card: StyleId,
+    horizontal_rule: StyleId,
+    link_chip_row: StyleId,
+    link_chip: StyleId,
+    link_chip_text: StyleId,
     list_row: StyleId,
     list_marker: StyleId,
 }
@@ -260,6 +271,7 @@ struct RichCardStyles {
 fn register_rich_cards(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
+    pal: PreviewPalette,
 ) -> Result<RichCardStyles, RegisterError> {
     let sp = tokens::spacing();
     let fs = tokens::font_scale();
@@ -276,11 +288,31 @@ fn register_rich_cards(
     let mermaid_node = bordered_box(setup, node_chip, colors.active_line, colors.text_body, colors.accent, all_border, Corners::all(rad.sm()), fs.sm())?;
     let image_layout = column(grow_min_zero(), Sizing::FitContent, Edges::all(sp.s8()), AlignItems::Center).with_gap(sp.s4()).with_overflow(clip);
     let image_card = bordered_box(setup, image_layout, colors.dock, colors.text_muted, colors.divider, all_border, Corners::all(rad.md()), fs.sm())?;
+    let hr_layout = column(grow_min_zero(), fixed(Px(1.0).0), Edges::new(sp.s6(), Px(0.0), sp.s6(), Px(0.0)), AlignItems::Stretch);
+    let hr_border = Edges::new(tokens::DIVIDER_PX, Px(0.0), Px(0.0), Px(0.0));
+    let horizontal_rule = bordered_box(setup, hr_layout, Color::TRANSPARENT, pal.hr_color, pal.hr_color, hr_border, Corners::all(Px(0.0)), fs.sm())?;
+    let chip_row_layout = row(grow_min_zero(), Sizing::FitContent, Edges::new(Px(2.0), Px(0.0), Px(0.0), Px(0.0)), AlignItems::Center).with_gap(sp.s6()).with_overflow(clip);
+    let link_chip_row = container(setup, chip_row_layout, Color::TRANSPARENT, pal.link_fg, fs.xs())?;
+    let chip_layout = row(Sizing::FitContent, Sizing::FitContent, Edges::new(Px(1.0), sp.s6(), Px(1.0), sp.s6()), AlignItems::Center).with_overflow(clip);
+    let link_chip = bordered_box(setup, chip_layout, pal.link_chip_bg, pal.link_fg, colors.divider, all_border, Corners::all(rad.sm()), fs.xs())?;
+    let link_chip_text = inline_span_style(setup, pal.link_fg, FontFamily::UiSans, FontWeight::NORMAL, FontStyle::Normal, fs.xs())?;
     let list_layout = row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Start).with_gap(sp.s6()).with_overflow(clip);
     let list_row = container(setup, list_layout, Color::TRANSPARENT, colors.text_body, fs.base())?;
     let marker_layout = LayoutStyle::new().with_width(Sizing::FitContent).with_height(Sizing::FitContent);
     let list_marker = container(setup, marker_layout, Color::TRANSPARENT, colors.text_dim, fs.base())?;
-    Ok(RichCardStyles { mermaid_card, mermaid_header, mermaid_node_row, mermaid_node, image_card, list_row, list_marker })
+    Ok(RichCardStyles {
+        mermaid_card,
+        mermaid_header,
+        mermaid_node_row,
+        mermaid_node,
+        image_card,
+        horizontal_rule,
+        link_chip_row,
+        link_chip,
+        link_chip_text,
+        list_row,
+        list_marker,
+    })
 }
 
 fn table_cell_style(

@@ -226,11 +226,16 @@ pub(super) fn scan_until(bytes: &[u8], start: usize, delimiter: &[u8]) -> (usize
     }
 }
 
-/// Detects an opening Markdown fence and stores its marker and minimum width.
+/// Detects an opening Markdown fence (`0..=3` leading spaces) and stores its marker and width.
+///
+/// Four or more leading spaces denote an indented code block in `CommonMark`, never a fence.
 pub(super) fn scan_fence_open(bytes: &[u8]) -> Option<(usize, u32)> {
     let mut cursor = 0;
-    while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+    while bytes.get(cursor).is_some_and(|b| *b == b' ') {
         cursor += 1;
+    }
+    if cursor > 3 {
+        return None;
     }
     let marker = *bytes.get(cursor)?;
     if !matches!(marker, b'`' | b'~') {
@@ -241,25 +246,35 @@ pub(super) fn scan_fence_open(bytes: &[u8]) -> Option<(usize, u32)> {
         cursor += 1;
     }
     let length = cursor - start;
+    // Backtick info strings cannot contain additional backticks (that is an inline code span).
+    if marker == b'`' && bytes[cursor..].contains(&b'`') {
+        return None;
+    }
     (length >= 3).then_some((
         bytes.len(),
         u32::from(marker) | ((length.min(255) as u32) << 8),
     ))
 }
 
-/// Detects a closing Markdown fence using its marker and minimum width.
+/// Detects a closing Markdown fence using its marker, minimum width, and trailing-space rule.
+///
+/// Trailing non-whitespace (for example an embedded ` ```rust ` example) never closes the fence.
 pub(super) fn scan_fence_close(bytes: &[u8], marker: u32) -> (usize, bool) {
     let character = (marker & 0xff) as u8;
     let minimum = (marker >> 8).max(3) as usize;
     let mut cursor = 0;
-    while bytes.get(cursor).is_some_and(u8::is_ascii_whitespace) {
+    while bytes.get(cursor).is_some_and(|b| *b == b' ') {
         cursor += 1;
+    }
+    if cursor > 3 {
+        return (bytes.len(), false);
     }
     let start = cursor;
     while bytes.get(cursor) == Some(&character) {
         cursor += 1;
     }
-    (bytes.len(), cursor - start >= minimum)
+    let trailing_ok = bytes[cursor..].iter().all(u8::is_ascii_whitespace);
+    (bytes.len(), cursor - start >= minimum && trailing_ok)
 }
 
 /// Scans an HTML or XML tag and separates quoted attribute values into string spans.

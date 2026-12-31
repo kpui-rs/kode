@@ -104,6 +104,11 @@ pub enum RichMarkdownBlock {
         source_line: u64,
         y: f32,
     },
+    /// Thematic break horizontal rule (`---`, `***`, or `___`).
+    HorizontalRule {
+        source_line: u64,
+        y: f32,
+    },
 }
 
 /// Complete structured Markdown preview document with TOC and bidirectional sync anchors.
@@ -117,6 +122,34 @@ pub struct RichMarkdownDoc {
     pub anchors: Vec<PreviewSyncAnchor>,
     /// Total estimated height in logical pixels.
     pub total_height_px: f32,
+}
+
+impl RichMarkdownDoc {
+    /// Resolves a `#heading-anchor` fragment against all `H1..H6` headings in the document.
+    #[must_use]
+    pub fn heading_line_for_anchor(&self, raw_anchor: &str) -> Option<u64> {
+        let trimmed = raw_anchor.trim().trim_start_matches('#');
+        if trimmed.is_empty() {
+            return None;
+        }
+        let normalized = super::inline::heading_slug(trimmed);
+        let lower = trimmed.to_lowercase();
+        let mut fallback = None;
+        for block in &self.blocks {
+            if let RichMarkdownBlock::Heading {
+                slug, source_line, ..
+            } = block
+            {
+                if *slug == lower || (!normalized.is_empty() && *slug == normalized) {
+                    return Some(*source_line);
+                }
+                if fallback.is_none() && slug.to_lowercase() == lower {
+                    fallback = Some(*source_line);
+                }
+            }
+        }
+        fallback
+    }
 }
 
 /// Builds a full [`RichMarkdownDoc`] from a parsed [`MarkdownPreview`] with zero row truncation.
@@ -205,6 +238,13 @@ fn push_rich_block(
         MarkdownBlockKind::List { ordered } => push_list(block, *ordered, y, blocks),
         MarkdownBlockKind::Blockquote => push_blockquote(block, start_line, y, blocks),
         MarkdownBlockKind::Paragraph => push_paragraph(block, y, blocks),
+        MarkdownBlockKind::HorizontalRule => {
+            blocks.push(RichMarkdownBlock::HorizontalRule {
+                source_line: start_line,
+                y,
+            });
+            y + 20.0
+        }
     }
 }
 

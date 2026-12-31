@@ -158,14 +158,97 @@ fn scan_inline_markdown(bytes: &[u8], mut cursor: usize, out: &mut Vec<Highlight
             cursor = end;
             continue;
         }
+        if byte == b'~'
+            && let Some(end) = scan_strikethrough(bytes, cursor)
+        {
+            push_span(out, cursor, end, TOKEN_COMMENT);
+            cursor = end;
+            continue;
+        }
         if (byte == b'*' || byte == b'_')
             && let Some((end, kind)) = scan_emphasis(bytes, cursor, byte)
         {
-            push_span(out, cursor, end, kind);
+            emit_emphasis_with_code(bytes, cursor, end, kind, out);
             cursor = end;
             continue;
         }
         cursor += char_width(bytes, cursor);
+    }
+}
+
+/// Matches GFM strikethrough (`~~...~~`) on a single line.
+fn scan_strikethrough(bytes: &[u8], start: usize) -> Option<usize> {
+    if count_run(bytes, start, b'~') != 2 {
+        return None;
+    }
+    let inner_start = start + 2;
+    if inner_start >= bytes.len() || is_space(bytes[inner_start]) {
+        return None;
+    }
+    let mut cursor = inner_start;
+    while cursor < bytes.len() {
+        let byte = bytes[cursor];
+        if byte == b'\\' && cursor + 1 < bytes.len() {
+            cursor += 1 + char_width(bytes, cursor + 1);
+            continue;
+        }
+        if byte == b'`' {
+            let tick_len = count_run(bytes, cursor, b'`');
+            if let Some(code_end) = find_closing_backticks(bytes, cursor + tick_len, tick_len) {
+                cursor = code_end;
+                continue;
+            }
+            cursor += tick_len;
+            continue;
+        }
+        if byte == b'~' {
+            let close_run = count_run(bytes, cursor, b'~');
+            let prev_is_space = cursor > inner_start && is_space(bytes[cursor - 1]);
+            if close_run >= 2 && cursor > inner_start && !prev_is_space {
+                return Some(cursor + 2);
+            }
+            cursor += close_run;
+            continue;
+        }
+        cursor += char_width(bytes, cursor);
+    }
+    None
+}
+
+/// Emits sorted, non-overlapping spans for emphasis while preserving nested inline code color.
+fn emit_emphasis_with_code(
+    bytes: &[u8],
+    start: usize,
+    end: usize,
+    emphasis_kind: u16,
+    out: &mut Vec<HighlightSpan>,
+) {
+    let mut cursor = start;
+    let mut seg_start = start;
+    while cursor < end {
+        if bytes[cursor] == b'\\' && cursor + 1 < end {
+            cursor += 1 + char_width(bytes, cursor + 1);
+            continue;
+        }
+        if bytes[cursor] == b'`' {
+            let tick_len = count_run(&bytes[..end], cursor, b'`');
+            if let Some(code_end) = find_closing_backticks(&bytes[..end], cursor + tick_len, tick_len)
+            {
+                if cursor > seg_start {
+                    push_span(out, seg_start, cursor, emphasis_kind);
+                }
+                push_span(out, cursor, code_end, TOKEN_STRING);
+                cursor = code_end;
+                seg_start = code_end;
+                continue;
+            }
+            cursor += tick_len;
+            continue;
+        }
+        cursor += char_width(bytes, cursor);
+    }
+    if end > seg_start {
+        push_span(out, seg_start, end, emphasis_kind);
     }
 }
 
@@ -237,13 +320,14 @@ fn scan_inline_link(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
-/// Matches bold (`**...**` / `__...__`) or italic (`*...*` / `_..._`) spans.
+/// Matches bold (`**...**` / `__...__`), italic (`*...*` / `_..._`), or bold-italic (`***...***`).
 ///
 /// Underscore emphasis requires non-alphanumeric outer word boundaries so identifiers such as
-/// `foo_bar_baz` remain unstyled.
+/// `foo_bar_baz` remain unstyled. Inline backtick spans are skipped while searching for the
+/// closing delimiter so `*` inside code never terminates emphasis prematurely.
 fn scan_emphasis(bytes: &[u8], start: usize, marker: u8) -> Option<(usize, u16)> {
     let run = count_run(bytes, start, marker);
-    if run != 1 && run != 2 {
+    if !(1..=3).contains(&run) {
         return None;
     }
     if marker == b'_'
@@ -263,6 +347,15 @@ fn scan_emphasis(bytes: &[u8], start: usize, marker: u8) -> Option<(usize, u16)>
             cursor += 1 + char_width(bytes, cursor + 1);
             continue;
         }
+        if byte == b'`' {
+            let tick_len = count_run(bytes, cursor, b'`');
+            if let Some(code_end) = find_closing_backticks(bytes, cursor + tick_len, tick_len) {
+                cursor = code_end;
+                continue;
+            }
+            cursor += tick_len;
+            continue;
+        }
         if byte == marker {
             let close_run = count_run(bytes, cursor, marker);
             let prev_is_space = cursor > inner_start && is_space(bytes[cursor - 1]);
@@ -271,7 +364,7 @@ fn scan_emphasis(bytes: &[u8], start: usize, marker: u8) -> Option<(usize, u16)>
                     .get(cursor + run)
                     .is_none_or(|b| !b.is_ascii_alphanumeric());
             if close_run >= run && cursor > inner_start && !prev_is_space && right_boundary_ok {
-                let kind = if run == 2 {
+                let kind = if run >= 2 {
                     TOKEN_KEYWORD
                 } else {
                     TOKEN_COMMENT
