@@ -13,7 +13,7 @@ use kode_git::{CommitHandle, GitCliRepo, detect_repo_op_state};
 
 use super::GitLogController;
 use super::context_menu::{CommitMenuExecution, create_pre_reset_backup_ref};
-use super::w25_helpers::{
+use super::helpers::{
     CommitUndoTarget, REF_CANCEL_RESET_MODAL_PAYLOAD, REF_CANCEL_REWORD_PROMPT_PAYLOAD,
     REF_CONFIRM_RESET_MODAL_PAYLOAD, REF_CONFIRM_REWORD_PROMPT_PAYLOAD, create_patch_file,
     format_patch_command_summary, read_repo_head_message, read_repo_head_oid,

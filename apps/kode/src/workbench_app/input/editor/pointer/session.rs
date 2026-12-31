@@ -12,7 +12,7 @@ use kpui::prelude::CaptureRequest;
 use super::PointerSelectionState;
 use crate::workbench_app::messages::WorkbenchState;
 
-pub(crate) use super::p7_gesture::{
+pub(crate) use super::gesture::{
     PointerModKeys, try_p7_pointer_move, try_p7_pointer_up, try_p7_primary_down,
 };
 
@@ -158,7 +158,7 @@ pub(crate) fn cancel_capture_if_view_changed(
         return CaptureRequest::Keep;
     }
     state.shell.w6.editor_dragging = false;
-    let _ = super::p7_gesture::cancel_p7_gesture(state, pointer);
+    let _ = super::gesture::cancel_p7_gesture(state, pointer);
     let cap = pointer.cancel_on_ime_or_blur();
     pointer.capture_view_raw = None;
     cap

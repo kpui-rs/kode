@@ -18,7 +18,7 @@ pub(crate) mod git_multi_repo;
 pub(crate) mod lsp;
 mod lsp_auto;
 mod multi_root;
-mod p1_services;
+mod services;
 mod plugin_ctrl;
 mod search_replace;
 mod session_host;

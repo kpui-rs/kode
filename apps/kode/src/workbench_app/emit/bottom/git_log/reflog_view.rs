@@ -14,7 +14,7 @@ use super::repo_visuals::emit_repo_square;
 use super::graph_icons::{apply_fixed_h, apply_fixed_size};
 use super::graph_palette::{collect_workspace_repo_names, repo_badge_color_in_workspace};
 use crate::icons::KodeIcon;
-use crate::workbench_app::controller::git_commit::branch_ops::w23_safety::{
+use crate::workbench_app::controller::git_commit::branch_ops::safety::{
     ACTION_W23_REFLOG_CHECKOUT, ACTION_W23_REFLOG_CLEAR_FILTER, ACTION_W23_REFLOG_COPY_OID,
     ACTION_W23_REFLOG_FOCUS_FILTER, ACTION_W23_REFLOG_NEW_BRANCH, ACTION_W23_REFLOG_REFRESH,
     ACTION_W23_REFLOG_REVEAL, ACTION_W23_REFLOG_SHOW_MORE, W23GitSafetyUi, encode_w23_action,

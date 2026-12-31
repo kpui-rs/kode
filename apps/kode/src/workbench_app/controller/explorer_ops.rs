@@ -482,5 +482,5 @@ impl super::KodeWorkbench {
 mod path_hygiene_tests;
 
 #[cfg(test)]
-#[path = "explorer_ops/w24_tests.rs"]
-mod w24_tests;
+#[path = "explorer_ops/explorer_ops_tests.rs"]
+mod explorer_ops_tests;

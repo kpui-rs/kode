@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 use kode_git::{CommitDetails, GitLogCommit, GitLogFilter, GitRefEntry, GitRefKind};
 
 use super::VirtualUncommittedRow;
-use super::w22_models::format_epoch_iso_utc;
+use super::branch_models::format_epoch_iso_utc;
 use crate::workbench_app::i18n::tr;
 
 const MAX_FILTER_CANDIDATES: usize = 64;

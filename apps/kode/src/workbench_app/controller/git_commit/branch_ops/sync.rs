@@ -40,7 +40,7 @@ pub(crate) fn apply_pending_branch_flow(state: &mut WorkbenchState) -> bool {
         changed = true;
     }
     let branch_drifted = sync_external_branch_drift(state);
-    let w23_changed = super::w23_safety::poll_w23_safety(state);
+    let w23_changed = super::safety::poll_w23_safety(state);
     changed || branch_drifted || w23_changed
 }
 

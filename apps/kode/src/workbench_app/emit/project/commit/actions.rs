@@ -5,8 +5,8 @@
 
 #[path = "actions_codec.rs"]
 mod codec;
-#[path = "dd14_actions.rs"]
-pub(crate) mod dd14_actions;
+#[path = "branch_actions.rs"]
+pub(crate) mod branch_actions;
 
 use kode_git::{CommitPanelMode, MergeConflictAction};
 use kpui::kernel::RegisterError;
@@ -19,7 +19,7 @@ use super::actions_ops::{
     run_diverged_git_action, run_force_with_lease_push, toggle_stage_bucket, undo_last_commit,
 };
 use super::menus::CommitMenuKind;
-use self::dd14_actions::{
+use self::branch_actions::{
     DiffLineOp, apply_diff_selected_lines, apply_stash_at, confirm_discard_file,
     confirm_drop_stash_at, decode_stage_line, merge_apply_resolved, merge_resolve_id,
     merge_undo_id, pop_stash_at, view_stash_diff_at,
@@ -347,7 +347,7 @@ fn commit_group_for_raw(raw: u64) -> crate::workbench_app::shell_state::CommitGr
 }
 
 fn try_reduce_multi_repo_msg(state: &mut WorkbenchState, msg: CommitE2Msg) -> Option<Result<(), String>> {
-    if let Some(res) = super::actions_ops_w21::try_reduce_w21_msg(state, msg) { return Some(res); }
+    if let Some(res) = super::actions_ops_ext::try_reduce_w21_msg(state, msg) { return Some(res); }
     match msg {
         CommitE2Msg::SwitchAndOpenDiff(raw) => {
             Some(super::multi_repo_actions::switch_and_open_diff(state, raw))

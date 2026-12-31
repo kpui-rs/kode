@@ -2,10 +2,10 @@
 
 //! Overlay emitters for the 4 filter dropdowns, commit context menu, reset guard, and conflict banner.
 
-mod w22_overlays;
+mod overlays;
 
 pub(super) use super::super::super::overlays::git_log_menu::emit_commit_context_menu;
-pub(super) use self::w22_overlays::{
+pub(super) use self::overlays::{
     emit_branch_context_menu, emit_branch_delete_confirm_dialog, emit_tag_prompt_dialog,
 };
 

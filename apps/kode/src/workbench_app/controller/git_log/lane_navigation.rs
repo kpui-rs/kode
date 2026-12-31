@@ -88,7 +88,7 @@ pub(super) struct WpE4State {
     pub(super) commit_repos: std::collections::HashMap<CommitHandle, super::async_git::CommitRepoMeta>,
     pub(super) all_repo_names: Vec<String>,
     pub(super) discovered_repos: Vec<(String, std::path::PathBuf)>,
-    pub(super) dd14: super::dd14_state::GitDd14State,
+    pub(super) dd14: super::state::GitDd14State,
 }
 
 impl Default for WpE4State {
@@ -113,7 +113,7 @@ impl Default for WpE4State {
             commit_repos: std::collections::HashMap::new(),
             all_repo_names: Vec::new(),
             discovered_repos: Vec::new(),
-            dd14: super::dd14_state::GitDd14State::default(),
+            dd14: super::state::GitDd14State::default(),
         }
     }
 }

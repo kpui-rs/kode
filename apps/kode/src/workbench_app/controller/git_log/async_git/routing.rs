@@ -258,8 +258,8 @@ impl GitLogController {
             h::REF_CANCEL_TAG_PROMPT_PAYLOAD => self.cancel_tag_prompt(),
             h::REF_HIDE_CONSOLE_TAB_PAYLOAD => self.hide_console_tab(),
             h::REF_SHOW_CONSOLE_TAB_PAYLOAD => self.show_console_tab(),
-            super::super::w25_helpers::REF_CANCEL_RESET_MODAL_PAYLOAD => self.cancel_reset_modal(),
-            super::super::w25_helpers::REF_CONFIRM_RESET_MODAL_PAYLOAD => {
+            super::super::helpers::REF_CANCEL_RESET_MODAL_PAYLOAD => self.cancel_reset_modal(),
+            super::super::helpers::REF_CONFIRM_RESET_MODAL_PAYLOAD => {
                 match self.confirm_reset_modal() {
                     Ok(super::super::context_menu::CommitMenuExecution::Completed { notice })
                     | Ok(super::super::context_menu::CommitMenuExecution::Rejected {
@@ -271,10 +271,10 @@ impl GitLogController {
                     _ => {}
                 }
             }
-            super::super::w25_helpers::REF_CANCEL_REWORD_PROMPT_PAYLOAD => {
+            super::super::helpers::REF_CANCEL_REWORD_PROMPT_PAYLOAD => {
                 self.cancel_reword_prompt();
             }
-            super::super::w25_helpers::REF_CONFIRM_REWORD_PROMPT_PAYLOAD => {
+            super::super::helpers::REF_CONFIRM_REWORD_PROMPT_PAYLOAD => {
                 match self.confirm_reword_prompt() {
                     Ok(notice) | Err(notice) => self.async_git.pending_notices.push_back(notice),
                 }
@@ -289,7 +289,7 @@ impl GitLogController {
         if self.handle_stash_sentinel_payload(raw) {
             return true;
         }
-        if let Some(mode) = super::super::w25_helpers::ref_select_reset_mode_from_payload(raw) {
+        if let Some(mode) = super::super::helpers::ref_select_reset_mode_from_payload(raw) {
             self.select_reset_mode(mode);
             return true;
         }

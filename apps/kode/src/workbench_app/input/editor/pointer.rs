@@ -44,7 +44,7 @@ mod e2_tests;
 mod hit;
 mod inlay_hit;
 pub(crate) mod mouse_modes;
-pub(crate) mod p7_gesture;
+pub(crate) mod gesture;
 pub(crate) mod scrollbar;
 pub(crate) mod session;
 pub(crate) mod state;
@@ -265,7 +265,7 @@ pub(crate) fn handle_pointer_cancel_escape(
     state: &mut WorkbenchState,
     pointer: &mut PointerSelectionState,
 ) -> (bool, CaptureRequest) {
-    if p7_gesture::cancel_p7_gesture(state, pointer) {
+    if gesture::cancel_p7_gesture(state, pointer) {
         pointer.inertia.cancel();
         return (true, CaptureRequest::Release);
     }
@@ -297,7 +297,7 @@ pub(crate) fn handle_pointer_cancel_or_blur(
     let snapshot = pointer.pre_drag_snapshot.take();
     let was_dragging = pointer.is_dragging_any() || pointer.move_text_drag.is_some();
     let sb_cap = scrollbar::handle_scrollbar_cancel(state, pointer);
-    let _ = p7_gesture::cancel_p7_gesture(state, pointer);
+    let _ = gesture::cancel_p7_gesture(state, pointer);
     let ed_cap = pointer.cancel_on_ime_or_blur();
     if was_dragging && let Some(snap) = snapshot {
         session::restore_pre_drag_snapshot(state, snap);

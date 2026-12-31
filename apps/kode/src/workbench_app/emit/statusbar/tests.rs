@@ -12,15 +12,15 @@ use kpui::prelude::WindowId;
 use kpui::types::ImeComposition;
 
 #[cfg(test)]
-mod breadcrumbs_w25;
+mod breadcrumbs_tests;
 #[cfg(test)]
 mod compact_layout;
 #[cfg(test)]
 mod pickers_io;
 #[cfg(test)]
-mod w54_pickers;
+mod pickers_branch_tests;
 #[cfg(test)]
-mod w55_pickers;
+mod pickers_encoding_tests;
 
 use super::breadcrumbs::{
     BreadcrumbDropdownEntry, BreadcrumbDropdownState, CollapsedSegment,
