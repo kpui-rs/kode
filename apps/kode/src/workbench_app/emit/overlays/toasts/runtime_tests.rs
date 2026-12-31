@@ -3,98 +3,34 @@
 
 //! End-to-end headless runtime tests for Toast click absorption, drawer hit targets, and hover.
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use kpui::host::RuntimeHost;
+use kpui::platform::{MockPlatformHost, PlatformEvent, PointerButton};
+use kpui::prelude::{NodeKey, Point, Px, Size, Slot, WindowId};
 
-use kpui::host::{HostCapabilities, RuntimeHost};
-use kpui::platform::{MockPlatformHost, PlatformEvent, PlatformHost, PointerButton, WindowConfig};
-use kpui::prelude::{NodeKey, Point, Px, ScaleFactor, Size, Slot, WindowId};
-
+use super::super::test_kit::{MockWindowHost, TempWorkspace, open_mock_window_session};
 use super::layout::{
     TOAST_CLOSE_PX, TOAST_PAD_X_PX, ToastStackLayout, notification_drawer_layout,
     toast_stack_layout,
 };
 use super::*;
-use crate::fixture::host::HitTestHostExt;
-use crate::fixture::{WorkbenchSession, create_workbench_runtime_with_settings};
+use crate::fixture::WorkbenchSession;
 use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::messages::settings_h3::SettingsH3Action;
-use crate::workbench_app::shell_state::SettingsState;
 
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-#[derive(Debug)]
-struct TestHost {
-    window_id: WindowId,
-    viewport: Size<Px>,
-    platform: MockPlatformHost,
-}
-
-impl RuntimeHost for TestHost {
-    fn window_id(&self) -> Option<WindowId> {
-        Some(self.window_id)
-    }
-
-    fn viewport(&self) -> Size<Px> {
-        self.viewport
-    }
-
-    fn scale_factor(&self) -> ScaleFactor {
-        ScaleFactor::STANDARD_1X
-    }
-
-    fn platform_host(&mut self) -> Option<&mut dyn PlatformHost> {
-        Some(&mut self.platform)
-    }
-
-    fn capabilities(&self) -> HostCapabilities {
-        HostCapabilities {
-            platform_events: true,
-            text_shaping: false,
-            frame_presentation: false,
-        }
-    }
-}
-
-impl HitTestHostExt for TestHost {}
-
-fn temp_workspace(label: &str) -> PathBuf {
-    let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("kode-b0-{label}-{}-{seq}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap_or_else(|error| panic!("mkdir failed: {error}"));
+fn new_session(label: &str) -> (TempWorkspace, MockPlatformHost, WorkbenchSession<MockWindowHost>) {
     let body: String = (1..=80)
         .map(|index| format!("let line_{index:03}: usize = {index};\n"))
         .collect();
-    std::fs::write(dir.join("main.rs"), body)
-        .unwrap_or_else(|error| panic!("write main.rs failed: {error}"));
-    dir
+    let (ws, platform, _win, session) = open_mock_window_session(
+        label,
+        "b0-test",
+        Size::new(Px(1280.0), Px(820.0)),
+        &[("main.rs", &body)],
+    );
+    (ws, platform, session)
 }
 
-fn new_session(label: &str) -> (PathBuf, MockPlatformHost, WorkbenchSession<TestHost>) {
-    let dir = temp_workspace(label);
-    let viewport = Size::new(Px(1280.0), Px(820.0));
-    let mut platform = MockPlatformHost::new();
-    let window_id = platform
-        .create_window(WindowConfig::new("b0-test", viewport))
-        .unwrap_or_else(|error| panic!("create_window failed: {error}"));
-    let host = TestHost {
-        window_id,
-        viewport,
-        platform: platform.clone(),
-    };
-    let session = create_workbench_runtime_with_settings(
-        &crate::workbench_app::WorkbenchSettings::new(),
-        SettingsState::default(),
-        host,
-        &dir,
-        window_id,
-    )
-    .unwrap_or_else(|error| panic!("runtime init failed: {error}"));
-    (dir, platform, session)
-}
-
-fn push_theme_toast(session: &mut WorkbenchSession<TestHost>, preset: u8) {
+fn push_theme_toast(session: &mut WorkbenchSession<MockWindowHost>, preset: u8) {
     let _ = session.dispatch_message(WorkbenchMsg::SettingsH3(
         SettingsH3Action::SetThemePreset(preset).encode(),
     ));
@@ -119,7 +55,7 @@ fn finish(platform: &MockPlatformHost, window: WindowId) {
     platform.push_event(PlatformEvent::WindowDestroyed { window });
 }
 
-fn current_toast_layout(session: &WorkbenchSession<TestHost>) -> ToastStackLayout {
+fn current_toast_layout(session: &WorkbenchSession<MockWindowHost>) -> ToastStackLayout {
     let state = session
         .runtime
         .state()
@@ -130,7 +66,7 @@ fn current_toast_layout(session: &WorkbenchSession<TestHost>) -> ToastStackLayou
 
 #[test]
 fn toast_card_body_click_absorbs_hit_and_click_outside_reaches_editor() {
-    let (dir, platform, mut session) = new_session("absorb");
+    let (_dir, platform, mut session) = new_session("absorb");
     session
         .controller
         .borrow_mut()
@@ -163,12 +99,11 @@ fn toast_card_body_click_absorbs_hit_and_click_outside_reaches_editor() {
         .state()
         .unwrap_or_else(|error| panic!("state read failed: {error}"));
     assert_eq!(state.0.shell.notifications.visible_toasts().0.len(), 1);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn click_outside_toast_stack_reaches_editor_caret() {
-    let (dir, platform, mut session) = new_session("outside");
+    let (_dir, platform, mut session) = new_session("outside");
     session
         .controller
         .borrow_mut()
@@ -194,12 +129,11 @@ fn click_outside_toast_stack_reaches_editor_caret() {
         session.controller.borrow().cursor_line_1based() > 1,
         "clicking outside the Toast stack must still reach the editor"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn toast_close_button_dispatches_dismiss_and_removes_card() {
-    let (dir, platform, mut session) = new_session("close");
+    let (_dir, platform, mut session) = new_session("close");
     push_theme_toast(&mut session, 1);
     let layout = current_toast_layout(&session);
     let state = session
@@ -236,12 +170,11 @@ fn toast_close_button_dispatches_dismiss_and_removes_card() {
     assert!(state.0.shell.notifications.visible_toasts().0.is_empty());
     assert_eq!(state.0.shell.notifications.unread_count(), 0);
     assert_eq!(item.id, 1);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn overflow_stack_renders_four_cards_and_accurate_overflow_label() {
-    let (dir, _platform, mut session) = new_session("overflow");
+    let (_dir, _platform, mut session) = new_session("overflow");
     for preset in 1..=6 {
         push_theme_toast(&mut session, preset);
     }
@@ -279,12 +212,11 @@ fn overflow_stack_renders_four_cards_and_accurate_overflow_label() {
         })
         .count();
     assert_eq!(card_count, 4);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn pointer_hover_sets_hovered_toast_for_pause() {
-    let (dir, platform, mut session) = new_session("hover");
+    let (_dir, platform, mut session) = new_session("hover");
     push_theme_toast(&mut session, 1);
     let layout = current_toast_layout(&session);
     let window = session
@@ -310,12 +242,11 @@ fn pointer_hover_sets_hovered_toast_for_pause() {
         Some(1),
         "pointer movement over a Toast card must pause its expiry clock"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn notifications_drawer_click_mark_read_and_close_are_top_anchored() {
-    let (dir, platform, mut session) = new_session("drawer");
+    let (_dir, platform, mut session) = new_session("drawer");
     push_theme_toast(&mut session, 1);
     let _ = session.dispatch_message(WorkbenchMsg::Feedback(
         FeedbackMsg::ToggleNotificationsDrawer,
@@ -345,12 +276,11 @@ fn notifications_drawer_click_mark_read_and_close_are_top_anchored() {
         .unwrap_or_else(|error| panic!("state read failed: {error}"));
     assert!(state.0.shell.notifications.drawer_open);
     assert_eq!(state.0.shell.notifications.unread_count(), 0);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn notifications_drawer_esc_and_close_button_dismiss_cleanly() {
-    let (dir, platform, mut session) = new_session("drawer-esc");
+    let (_dir, platform, mut session) = new_session("drawer-esc");
     push_theme_toast(&mut session, 1);
     let _ = session.dispatch_message(WorkbenchMsg::Feedback(
         FeedbackMsg::ToggleNotificationsDrawer,
@@ -380,12 +310,11 @@ fn notifications_drawer_esc_and_close_button_dismiss_cleanly() {
         .state()
         .unwrap_or_else(|error| panic!("state read failed: {error}"));
     assert!(!state.0.shell.notifications.drawer_open);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn notifications_drawer_close_button_and_outside_click_dismiss() {
-    let (dir, platform, mut session) = new_session("drawer-close");
+    let (_dir, platform, mut session) = new_session("drawer-close");
     push_theme_toast(&mut session, 1);
     let _ = session.dispatch_message(WorkbenchMsg::Feedback(
         FeedbackMsg::ToggleNotificationsDrawer,
@@ -410,9 +339,8 @@ fn notifications_drawer_close_button_and_outside_click_dismiss() {
         .state()
         .unwrap_or_else(|error| panic!("state read failed: {error}"));
     assert!(!state.0.shell.notifications.drawer_open);
-    let _ = std::fs::remove_dir_all(&dir);
 
-    let (dir2, platform2, mut session2) = new_session("drawer-close-btn");
+    let (_dir2, platform2, mut session2) = new_session("drawer-close-btn");
     push_theme_toast(&mut session2, 1);
     let _ = session2.dispatch_message(WorkbenchMsg::Feedback(
         FeedbackMsg::ToggleNotificationsDrawer,
@@ -439,12 +367,11 @@ fn notifications_drawer_close_button_and_outside_click_dismiss() {
         .state()
         .unwrap_or_else(|error| panic!("state read failed: {error}"));
     assert!(!state2.0.shell.notifications.drawer_open);
-    let _ = std::fs::remove_dir_all(&dir2);
 }
 
 #[test]
 fn notification_slots_expose_close_button_binding() {
-    let (dir, _platform, mut session) = new_session("slots");
+    let (_dir, _platform, mut session) = new_session("slots");
     push_theme_toast(&mut session, 1);
     let slots = session
         .runtime
@@ -458,5 +385,4 @@ fn notification_slots_expose_close_button_binding() {
             .any(|slot| slot.key == close_key && slot.binding != Slot::NONE_INDEX),
         "Toast close button must be a committed interactive slot"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -45,10 +45,8 @@ fn quick_open_width_clamps_for_narrow_and_wide_viewports() {
 
 #[test]
 fn quick_open_dialog_style_allows_620px_and_centers_dead_on() {
-    let dir = std::env::temp_dir().join(format!("kode-qo-center-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join("main.rs"), "fn main() {}\n");
+    let ws = super::super::test_kit::TempWorkspace::new("qo-center");
+    ws.write("main.rs", "fn main() {}\n");
     let viewport_w = 1280.0_f32;
     let host = kpui::prelude::HeadlessHost::new(kpui::prelude::Size::new(
         kpui::prelude::Px(viewport_w),
@@ -57,7 +55,7 @@ fn quick_open_dialog_style_allows_620px_and_centers_dead_on() {
     let mut session = crate::fixture::create_workbench_runtime(
         &kode_core::WorkbenchSettings::new(),
         host,
-        &dir,
+        ws.path(),
         kpui::prelude::WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
@@ -108,7 +106,6 @@ fn quick_open_dialog_style_allows_620px_and_centers_dead_on() {
         viewport_w * 0.5
     );
     drop(session);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn assert_ctrl_shift_p_case(state: &mut crate::workbench_app::messages::WorkbenchState, case: u8) {
@@ -231,15 +228,14 @@ fn ctrl_shift_p_opens_command_palette_across_focus_states_and_exposes_textbox() 
 fn quick_open_selected_row_uses_solid_accent_fill_and_flush_search_input() {
     use kpui::prelude::{Px, Size, WindowId};
 
-    let dir = std::env::temp_dir().join(format!("kode-w28-qo-sel-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join("main.rs"), "fn main() {}\n");
+    let ws = super::super::test_kit::TempWorkspace::new("w28-qo-sel");
+    ws.write("main.rs", "fn main() {}\n");
+    let dir = ws.path();
     let host = kpui::prelude::HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
     let mut session = crate::fixture::create_workbench_runtime(
         &kode_core::WorkbenchSettings::new(),
         host,
-        &dir,
+        dir,
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
@@ -292,7 +288,6 @@ fn quick_open_selected_row_uses_solid_accent_fill_and_flush_search_input() {
     assert_eq!(bg, dark.accent_fill, "selected row must use solid accent_fill");
     assert_eq!(fg, kpui::types::Color::WHITE, "selected row ink must be white");
     drop(session);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -353,10 +348,9 @@ fn quick_open_active_row_uses_white_underline_instead_of_muddy_pill() {
     use kpui::platform::{MockPlatformHost, PlatformEvent, PlatformHost, WindowConfig};
     use kpui::prelude::{Px, Size};
 
-    let dir = std::env::temp_dir().join(format!("kode-w33-qo-hl-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join("main.rs"), "fn main() {}\n");
+    let ws = super::super::test_kit::TempWorkspace::new("w33-qo-hl");
+    ws.write("main.rs", "fn main() {}\n");
+    let dir = ws.path();
     let settings = kode_core::WorkbenchSettings::new();
     let mut platform = MockPlatformHost::new();
     let window = platform
@@ -367,7 +361,7 @@ fn quick_open_active_row_uses_white_underline_instead_of_muddy_pill() {
         viewport: Size::new(Px(1280.0), Px(820.0)),
         platform: platform.clone(),
     };
-    let mut session = crate::fixture::create_workbench_runtime(&settings, host, &dir, window)
+    let mut session = crate::fixture::create_workbench_runtime(&settings, host, dir, window)
         .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
     session
         .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::SetTheme(
@@ -426,5 +420,4 @@ fn quick_open_active_row_uses_white_underline_instead_of_muddy_pill() {
         );
     }
     drop(session);
-    let _ = std::fs::remove_dir_all(&dir);
 }

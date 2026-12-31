@@ -7,17 +7,20 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use kode_git::{BlameLineInfo, DiffCompareMode, DiffViewLayout, GitCliRepo};
-use kpui::kit::{Anchored, DEFAULT_POPOVER_MARGIN_PX, PopoverAnchorRect, clamp_popover_origin, mark_overlay_scrim_a11y};
+use kpui::kit::{DEFAULT_POPOVER_MARGIN_PX, PopoverAnchorRect, clamp_popover_origin};
 use kpui::platform::PlatformCommand;
-use kpui::prelude::{EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
+use kpui::prelude::{EventCtx, NodeKey, Point, Px, Rect, Size, SlotWriter};
 use super::context_menu::status_bar_safe_viewport;
+use super::menu_kit::{
+    emit_separator, emit_simple_menu_row, emit_styled_menu_card, is_pointer_inside_card,
+};
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::git_log::reveal::{is_committed_oid, reveal_commit_oid_in_active_repo_or_path, short_commit_oid};
-use crate::workbench_app::emit::common::{RenderContext, command_action};
+use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::emit::editor::blame_gutter::{BLAME_GUTTER_WIDTH_PX, BLAME_REVEAL_LINE_BASE, format_iso_date, hit_test_blame_cell_rect, lookup_blame_line};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::feedback::current_epoch_ms;
-use crate::workbench_app::messages::{Command, WorkbenchState};
+use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::services::notifications::ToastSeverity;
 use crate::workbench_app::shell_state::ShellState;
 /// Base payload routed through `gutter_popup_op` when opening/toggling a blame row popover via `on_click` / UIA `Invoke`.
@@ -165,21 +168,7 @@ pub(crate) fn keep_open_on_primary_down(
     ctx: &EventCtx<'_>,
     pos: Point<Px>,
 ) -> bool {
-    if !is_blame_popover_open(state) {
-        return false;
-    }
-    let card_key = LocalNodeKey::semantic(BLAME_POPOVER_CARD_KEY);
-    if ctx.node_bounds(card_key).is_some_and(|r| {
-        pos.x.0 >= r.origin.x.0
-            && pos.x.0 < r.origin.x.0 + r.size.width.0
-            && pos.y.0 >= r.origin.y.0
-            && pos.y.0 < r.origin.y.0 + r.size.height.0
-    }) {
-        return true;
-    }
-    ctx.hit_test(pos).is_some_and(|hit| {
-        hit.local_key() == card_key || ctx.ancestors(hit).any(|a| a.local_key() == card_key)
-    })
+    is_blame_popover_open(state) && is_pointer_inside_card(ctx, pos, BLAME_POPOVER_CARD_KEY)
 }
 
 /// Closes the blame popover on outside primary-down unless the pointer targets a blame cell
@@ -377,38 +366,43 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         context.viewport,
     );
     let route = context.routes.w10.gutter_popup_op;
-    let dismiss_label = tr("common-settings-sc-dismiss");
     let menu_label = tr("git-blame-popover-a11y");
     let uncommitted = pop.info.is_uncommitted();
-
-    writer.begin_container(BLAME_POPOVER_SCRIM_KEY, context.styles.shell.controls.popup_scrim);
-    mark_overlay_scrim_a11y(writer, &dismiss_label);
-    writer.on_click(route.bind(BlamePopoverAction::Dismiss.raw()));
-
-    writer.begin_container(BLAME_POPOVER_CARD_KEY, context.styles.shell.preview.toc_floating);
-    let _ = Anchored::apply_fixed_width(writer, origin.x.0, origin.y.0, BLAME_POPOVER_WIDTH_PX);
-    writer.a11y(SemanticRole::Menu, &menu_label);
-    writer.on_click(command_action(context, Command::Noop));
-
-    emit_metadata_header(writer, context, &pop, uncommitted);
-
-    writer.begin_container(
-        BLAME_POPOVER_CARD_KEY.child(9),
-        context.styles.shell.controls.menu_separator,
+    emit_styled_menu_card(
+        writer,
+        context,
+        BLAME_POPOVER_SCRIM_KEY,
+        BLAME_POPOVER_CARD_KEY,
+        context.styles.shell.preview.toc_floating,
+        origin,
+        Some(BLAME_POPOVER_WIDTH_PX),
+        Some(&menu_label),
+        route.bind(BlamePopoverAction::Dismiss.raw()),
+        |writer| {
+            emit_metadata_header(writer, context, &pop, uncommitted);
+            emit_separator(writer, context, BLAME_POPOVER_CARD_KEY.child(9));
+            let actions = [
+                (10_u64, BlamePopoverAction::ShowCommitInGitLog, KodeIcon::GitLog, tr("git-gutter-menu-show-commit")),
+                (11_u64, BlamePopoverAction::CopyRevisionNumber, KodeIcon::CopyPath, tr("git-blame-action-copy-revision")),
+                (12_u64, BlamePopoverAction::ShowDiff, KodeIcon::File, tr("git-blame-action-show-diff")),
+            ];
+            for (slot, action, icon, label) in actions {
+                emit_simple_menu_row(
+                    writer,
+                    context,
+                    BLAME_POPOVER_CARD_KEY.child(slot),
+                    Some(icon.source()),
+                    &label,
+                    Some(route.bind(action.raw())),
+                    !uncommitted,
+                    Some(crate::workbench_app::emit::common::command_action(
+                        context,
+                        crate::workbench_app::messages::Command::Noop,
+                    )),
+                );
+            }
+        },
     );
-    writer.end();
-
-    let actions = [
-        (10_u64, BlamePopoverAction::ShowCommitInGitLog, KodeIcon::GitLog, tr("git-gutter-menu-show-commit")),
-        (11_u64, BlamePopoverAction::CopyRevisionNumber, KodeIcon::CopyPath, tr("git-blame-action-copy-revision")),
-        (12_u64, BlamePopoverAction::ShowDiff, KodeIcon::File, tr("git-blame-action-show-diff")),
-    ];
-    for (slot, action, icon, label) in actions {
-        emit_action_row(writer, context, BLAME_POPOVER_CARD_KEY.child(slot), route, action, icon, &label, !uncommitted);
-    }
-
-    writer.end();
-    writer.end();
 }
 
 fn emit_metadata_header(
@@ -446,28 +440,6 @@ fn emit_metadata_header(
             pop.info.oid.as_str(),
         );
     }
-}
-
-#[allow(clippy::too_many_arguments, reason = "Direct slot emission without extra wrapper struct")]
-fn emit_action_row(
-    writer: &mut SlotWriter, context: &RenderContext<'_>, row: NodeKey,
-    route: kpui::prelude::Route<u64>, action: BlamePopoverAction,
-    icon: KodeIcon, label: &str, enabled: bool,
-) {
-    let fg = if enabled { context.styles.text.body } else { context.styles.text.dim };
-    let icon_fg = if enabled { context.styles.text.muted } else { context.styles.text.dim };
-    writer.begin_container(row, context.styles.shell.controls.menu_item);
-    writer.a11y(SemanticRole::MenuItem, label);
-    if enabled {
-        writer.on_click(route.bind(action.raw()));
-    } else {
-        writer.a11y_value("disabled");
-        writer.set_disabled(true);
-        writer.on_click(command_action(context, Command::Noop));
-    }
-    writer.icon_source(row.child(1), icon.source(), icon_fg);
-    writer.text_styled(row.child(2), fg, label);
-    writer.end();
 }
 
 #[cfg(test)]

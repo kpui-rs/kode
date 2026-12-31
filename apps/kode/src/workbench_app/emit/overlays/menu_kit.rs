@@ -4,7 +4,10 @@
 //! Shared menu, popover, scrim, clamp, separator, header, and row emitters for overlays.
 
 use kpui::kit::{Anchored, DEFAULT_POPOVER_MARGIN_PX, PopoverAnchorRect, clamp_popover_origin};
-use kpui::prelude::{BoundAction, NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
+use kpui::prelude::{
+    BoundAction, EventCtx, LayoutOverride, LayoutOverrideFlags, LocalNodeKey, NodeKey, Point, Px,
+    Rect, SemanticRole, Size, SlotWriter, StyleId,
+};
 use kpui::render::IconSource;
 
 use super::context_menu::status_bar_safe_viewport;
@@ -231,4 +234,99 @@ pub(crate) fn emit_menu_row(
         writer.text_styled(row_key.child(4), shortcut_ink, spec.shortcut);
     }
     writer.end();
+}
+
+/// Emits a click-outside scrim and positioned menu card with optional custom card style and width.
+#[allow(clippy::too_many_arguments, reason = "Direct declarative card spec avoiding temporary structs")]
+pub(crate) fn emit_styled_menu_card(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    scrim_key: NodeKey,
+    card_key: NodeKey,
+    card_style: StyleId,
+    origin: Point<Px>,
+    fixed_width_px: Option<f32>,
+    a11y_label: Option<&str>,
+    dismiss_action: BoundAction,
+    body: impl FnOnce(&mut SlotWriter),
+) {
+    writer.begin_container(scrim_key, context.styles.shell.controls.popup_scrim);
+    mark_scrim_a11y(writer);
+    writer.on_click(dismiss_action);
+    writer.begin_container(card_key, card_style);
+    writer.on_click(command_action(context, Command::Noop));
+    if let Some(width) = fixed_width_px
+        && let Ok(ov) = LayoutOverride::new_checked(
+            width,
+            0.0,
+            origin.x.0,
+            origin.y.0,
+            LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::OVERLAY_OFFSET,
+        )
+    {
+        writer.set_layout_override(ov);
+    } else {
+        Anchored::apply_offset(writer, origin.x.0, origin.y.0);
+    }
+    if let Some(label) = a11y_label
+        && !label.is_empty()
+    {
+        writer.a11y(SemanticRole::Menu, label);
+    }
+    body(writer);
+    writer.end();
+    writer.end();
+}
+
+/// Emits a simple `SemanticRole::MenuItem` row with icon, label, optional click, and disabled state.
+#[allow(clippy::too_many_arguments, reason = "Direct declarative row emitter")]
+pub(crate) fn emit_simple_menu_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row_key: NodeKey,
+    icon: Option<IconSource>,
+    label: &str,
+    action: Option<BoundAction>,
+    enabled: bool,
+    disabled_action: Option<BoundAction>,
+) {
+    let fg = if enabled { context.styles.text.body } else { context.styles.text.dim };
+    let icon_fg = if enabled { context.styles.text.muted } else { context.styles.text.dim };
+    writer.begin_container(row_key, context.styles.shell.controls.menu_item);
+    writer.a11y(SemanticRole::MenuItem, label);
+    if !enabled {
+        writer.a11y_value("disabled");
+        writer.set_disabled(true);
+        if let Some(act) = disabled_action {
+            writer.on_click(act);
+        }
+    } else if let Some(act) = action {
+        writer.on_click(act);
+    }
+    if let Some(src) = icon {
+        writer.icon_source(row_key.child(1), src, icon_fg);
+    }
+    writer.text_styled(row_key.child(2), fg, label);
+    writer.end();
+}
+
+/// Returns `true` when `pos` falls inside the committed bounds or hit-test subtree of `card_key`.
+#[must_use]
+pub(crate) fn is_pointer_inside_card(
+    ctx: &EventCtx<'_>,
+    pos: Point<Px>,
+    card_key: NodeKey,
+) -> bool {
+    let local_key = LocalNodeKey::semantic(card_key);
+    if ctx.node_bounds(local_key).is_some_and(|r| {
+        pos.x.0 >= r.origin.x.0
+            && pos.x.0 < r.origin.x.0 + r.size.width.0
+            && pos.y.0 >= r.origin.y.0
+            && pos.y.0 < r.origin.y.0 + r.size.height.0
+    }) {
+        return true;
+    }
+    ctx.hit_test(pos).is_some_and(|hit| {
+        hit.local_key() == local_key || ctx.ancestors(hit).any(|a| a.local_key() == local_key)
+    })
 }

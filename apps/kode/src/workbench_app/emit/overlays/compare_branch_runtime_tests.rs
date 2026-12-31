@@ -4,10 +4,6 @@
 //! `AppRuntime` end-to-end tests for Wave 40b `Compare with Branch…` overlay emit (Explorer and
 //! Editor menus) and immediate topbar branch chip refresh after async checkout.
 
-use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use kode_core::WorkbenchSettings;
@@ -16,6 +12,7 @@ use kpui::platform::PlatformEvent;
 use kpui::prelude::{HeadlessHost, NodeKey, Px, SemanticRole, Size, WindowId};
 
 use super::super::context_menu::EditorContextAction;
+use super::super::test_kit::{TempWorkspace, run_git};
 use crate::explorer::ops::ExplorerMenuAction;
 use crate::fixture::{WorkbenchSession, create_workbench_runtime_with_settings};
 use crate::workbench_app::controller::git_commit::apply_pending_commit;
@@ -25,20 +22,11 @@ use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::regions::RegionMask;
 use crate::workbench_app::shell_state::{PopupKind, SettingsState};
 
-static SEQ: AtomicU64 = AtomicU64::new(1);
-
-struct TempRepo(PathBuf);
+struct TempRepo(TempWorkspace);
 
 impl TempRepo {
     fn new(label: &str) -> Self {
-        let id = SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "kode-w40b-rt-{label}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        let repo = Self(dir);
+        let repo = Self(TempWorkspace::new(&format!("w40b-rt-{label}")));
         repo.git(&["init", "-b", "main"]);
         repo.git(&["config", "user.name", "Tester"]);
         repo.git(&["config", "user.email", "tester@example.com"]);
@@ -47,27 +35,11 @@ impl TempRepo {
     }
 
     fn git(&self, args: &[&str]) {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(&self.0)
-            .args(args)
-            .output()
-            .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
-        assert!(
-            out.status.success(),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let _ = run_git(self.0.path(), args);
     }
 
     fn write(&self, rel: &str, text: &str) {
-        fs::write(self.0.join(rel), text.as_bytes()).unwrap_or_else(|e| panic!("write: {e}"));
-    }
-}
-
-impl Drop for TempRepo {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        self.0.write(rel, text);
     }
 }
 
@@ -100,7 +72,7 @@ fn create_session(repo: &TempRepo) -> WorkbenchSession<HeadlessHost> {
         &WorkbenchSettings::new(),
         SettingsState::default(),
         host,
-        &repo.0,
+        repo.0.path(),
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("runtime init: {e}"))
@@ -254,7 +226,7 @@ fn branch_checkout_updates_topbar_branch_chip_and_invalidates_topbar_immediately
 
     // Part A: Full `apply_pending_commit` path via real Branch Popup typing `feat` + Enter.
     {
-        let wb = crate::workbench_app::controller::KodeWorkbench::new(&repo.0)
+        let wb = crate::workbench_app::controller::KodeWorkbench::new(repo.0.path())
             .unwrap_or_else(|e| panic!("open wb: {e}"));
         let controller = std::rc::Rc::new(std::cell::RefCell::new(wb));
         let mut state = WorkbenchState::new(controller, WindowId::INVALID);

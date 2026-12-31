@@ -351,84 +351,32 @@ mod tests {
         assert_eq!(&win[ws..we], "target_tok");
     }
 
-    #[derive(Debug)]
-    struct ClipTestHost {
-        window_id: WindowId,
-        viewport: Size<Px>,
-        platform: kpui::platform::MockPlatformHost,
-    }
-
-    impl kpui::host::RuntimeHost for ClipTestHost {
-        fn window_id(&self) -> Option<WindowId> {
-            Some(self.window_id)
-        }
-        fn viewport(&self) -> Size<Px> {
-            self.viewport
-        }
-        fn scale_factor(&self) -> kpui::prelude::ScaleFactor {
-            kpui::prelude::ScaleFactor::STANDARD_1X
-        }
-        fn platform_host(&mut self) -> Option<&mut dyn kpui::platform::PlatformHost> {
-            Some(&mut self.platform)
-        }
-        fn capabilities(&self) -> kpui::host::HostCapabilities {
-            kpui::host::HostCapabilities {
-                platform_events: true,
-                text_shaping: false,
-                frame_presentation: false,
-            }
-        }
-    }
-
-    impl crate::fixture::host::HitTestHostExt for ClipTestHost {}
-
-    fn poll_search_hits(session: &mut crate::fixture::WorkbenchSession<ClipTestHost>, min_hits: usize) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
-            let done = {
-                let mut c = session.controller.borrow_mut();
-                let _ = c.poll_async_services();
-                c.search_hit_count() >= min_hits
-            };
-            if done {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-    }
+    use super::super::super::test_kit::{
+        TempWorkspace, open_mock_window_session, poll_services_until,
+    };
 
     #[test]
     fn find_results_emit_dense_single_line_clipped_rows_without_file_headers() {
-        use kpui::platform::{MockPlatformHost, PlatformEvent, PlatformHost, WindowConfig};
-
-        let dir = std::env::temp_dir().join(format!("kode-w27-find-clip-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::create_dir_all(&dir);
-        for name in ["notes.txt", "a.txt", "b.txt", "c.txt", "README.md"] {
-            let _ = std::fs::write(dir.join(name), "Updated readme for summarize check.\n");
-        }
-        let mut platform = MockPlatformHost::new();
-        let window = platform
-            .create_window(WindowConfig::new("find-clip", Size::new(Px(1280.0), Px(820.0))))
-            .unwrap_or_else(|e| panic!("window create failed: {e}"));
-        let host = ClipTestHost {
-            window_id: window,
-            viewport: Size::new(Px(1280.0), Px(820.0)),
-            platform: platform.clone(),
-        };
-        let mut session = crate::fixture::create_workbench_runtime(
-            &kode_core::WorkbenchSettings::new(),
-            host,
-            &dir,
-            window,
-        )
-        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+        use kpui::platform::PlatformEvent;
+        let line = "Updated readme for summarize check.\n";
+        let (_ws, platform, window, mut session) = open_mock_window_session(
+            "w27-find-clip",
+            "find-clip",
+            Size::new(Px(1280.0), Px(820.0)),
+            &[
+                ("notes.txt", line),
+                ("a.txt", line),
+                ("b.txt", line),
+                ("c.txt", line),
+                ("README.md", line),
+            ],
+        );
 
         platform.push_event(PlatformEvent::KeyInput { window, virtual_key: 0x46, pressed: true, modifiers: 0x0003 });
         platform.push_event(PlatformEvent::TextInput { window, text: "check".to_owned(), from_ime: false });
         platform.push_event(PlatformEvent::CloseRequested { window });
         session.runtime.run_until_close().unwrap_or_else(|e| panic!("run failed: {e}"));
-        poll_search_hits(&mut session, 5);
+        poll_services_until(&mut session, |c| c.search_hit_count() >= 5);
         session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild failed: {e}"));
 
         let root_key = crate::workbench_app::emit::common::key("kode/overlay/find_in_files");
@@ -462,21 +410,17 @@ mod tests {
         // Spacers remain present.
         assert!(slots.iter().any(|s| s.key == root_key.child(98)) && slots.iter().any(|s| s.key == root_key.child(99)));
         let _ = mk_hit("a.rs", 1);
-        drop(session);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn dimmed_results_style_has_flex_col_and_overflow_clip() {
-        let dir = std::env::temp_dir().join(format!("kode-w27-dim-clip-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(dir.join("a.rs"), "fn check() {}\n");
+        let ws = TempWorkspace::new("w27-dim-clip");
+        ws.write("a.rs", "fn check() {}\n");
         let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
         let session = crate::fixture::create_workbench_runtime(
             &kode_core::WorkbenchSettings::new(),
             host,
-            &dir,
+            ws.path(),
             WindowId::INVALID,
         )
         .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
@@ -492,7 +436,5 @@ mod tests {
             })
             .count();
         assert!(dimmed_count >= 1, "expected dimmed_results style in style table");
-        drop(session);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

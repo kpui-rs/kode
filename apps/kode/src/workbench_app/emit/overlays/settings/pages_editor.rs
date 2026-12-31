@@ -234,13 +234,13 @@ pub(super) fn editor_font(writer: &mut SlotWriter, context: &RenderContext<'_>, 
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::test_kit::{EventQueueHost, TempWorkspace, bounds_map, project_snapshot};
     use super::super::schema::SettingsPageId;
     use crate::workbench_app::messages::WorkbenchMsg;
     use crate::workbench_app::messages::settings_h3::settings_draft as actions;
     use crate::workbench_app::shell_state::SettingsState;
     use kpui::prelude::{HeadlessHost, NodeKey, Px, Size, WindowId};
-    use kpui::runtime::{CommittedFrameInput, DerivedFrameSnapshot, FramePipeline};
-    use kpui::types::ScaleFactor;
+    use kpui::runtime::DerivedFrameSnapshot;
 
     const AUDITED_PAGES: [SettingsPageId; 6] = [
         SettingsPageId::EditorGeneral,
@@ -250,34 +250,6 @@ mod tests {
         SettingsPageId::LanguagesLsp,
         SettingsPageId::ToolsTerminal,
     ];
-
-    fn project_current_page<H: crate::fixture::host::HitTestHostExt>(
-        session: &mut crate::fixture::WorkbenchSession<H>,
-        viewport: Size<Px>,
-        label: &str,
-    ) -> DerivedFrameSnapshot {
-        session
-            .runtime
-            .rebuild_frame()
-            .unwrap_or_else(|e| panic!("rebuild {label}: {e}"));
-        let state = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
-        let scopes = session.scopes.all();
-        let palette = {
-            let c = state.0.controller.borrow();
-            crate::workbench_app::theme::active_palette_for_state(&c, &state.0)
-        };
-        let input = CommittedFrameInput::new(
-            session.runtime.kernel(),
-            &scopes,
-            session.runtime.style_table(),
-            &palette,
-            viewport,
-            ScaleFactor::STANDARD_1X,
-        );
-        FramePipeline::default()
-            .project_snapshot(&input)
-            .unwrap_or_else(|e| panic!("snapshot {label}: {e}"))
-    }
 
     fn snapshot_page<H: crate::fixture::host::HitTestHostExt>(
         session: &mut crate::fixture::WorkbenchSession<H>,
@@ -289,24 +261,7 @@ mod tests {
                 actions::SELECT_PAGE | page as u64,
             ))
             .unwrap_or_else(|e| panic!("select {page:?}: {e}"));
-        project_current_page(session, viewport, &format!("{page:?}"))
-    }
-
-    fn bounds_map(
-        snapshot: &DerivedFrameSnapshot,
-        kernel: &kpui::kernel::Kernel,
-        scope: kpui::types::ScopeId,
-    ) -> std::collections::HashMap<NodeKey, kpui::types::Rect<kpui::types::DevicePx>> {
-        let slots = kernel.committed_scope_slots(scope).unwrap_or(&[]);
-        let mut map = std::collections::HashMap::with_capacity(slots.len());
-        for (idx, slot) in slots.iter().enumerate() {
-            if let Some(id) = kernel.committed_scope_node_id(scope, idx)
-                && let Some((_, rect)) = snapshot.snapped_bounds().iter().find(|(nid, _)| *nid == id)
-            {
-                map.insert(slot.key, *rect);
-            }
-        }
-        map
+        project_snapshot(session, viewport, &format!("{page:?}"))
     }
 
     type RectMap = std::collections::HashMap<NodeKey, kpui::types::Rect<kpui::types::DevicePx>>;
@@ -386,28 +341,11 @@ mod tests {
         thumb.origin.y.0
     }
 
-    #[derive(Debug)]
-    struct WheelHost(Size<Px>, std::collections::VecDeque<kpui::prelude::PlatformEvent>);
-    impl kpui::host::RuntimeHost for WheelHost {
-        fn window_id(&self) -> Option<WindowId> { Some(WindowId::INVALID) }
-        fn viewport(&self) -> Size<Px> { self.0 }
-        fn scale_factor(&self) -> ScaleFactor { ScaleFactor::STANDARD_1X }
-        fn next_event(&mut self) -> Result<Option<kpui::prelude::PlatformEvent>, kpui::host::HostError> { Ok(self.1.pop_front()) }
-        fn capabilities(&self) -> kpui::host::HostCapabilities {
-            kpui::host::HostCapabilities { platform_events: true, text_shaping: false, frame_presentation: false }
-        }
-    }
-    impl crate::fixture::host::HitTestHostExt for WheelHost {}
-
-    fn temp_settings_dir(tag: &str) -> (std::path::PathBuf, SettingsState) {
-        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!("kode-{tag}-{}-{nonce}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::create_dir_all(&dir);
-        let settings_path = dir.join("settings.jsonc");
-        let _ = std::fs::write(&settings_path, "{}\n");
+    fn temp_settings_dir(tag: &str) -> (TempWorkspace, SettingsState) {
+        let ws = TempWorkspace::new(tag);
+        let settings_path = ws.write("settings.jsonc", "{}\n");
         let settings = SettingsState::load_from_file(&settings_path).unwrap_or_else(|e| panic!("{e}"));
-        (dir, settings)
+        (ws, settings)
     }
 
     #[test]
@@ -415,7 +353,7 @@ mod tests {
         let viewport = Size::new(Px(1280.0), Px(820.0));
         let (dir, settings) = temp_settings_dir("w42-settings-audit");
         let mut session = crate::fixture::create_workbench_runtime_with_settings(
-            &kode_core::WorkbenchSettings::new(), settings, HeadlessHost::new(viewport), &dir, WindowId::INVALID,
+            &kode_core::WorkbenchSettings::new(), settings, HeadlessHost::new(viewport), dir.path(), WindowId::INVALID,
         ).unwrap_or_else(|e| panic!("runtime: {e}"));
         session.dispatch_message(WorkbenchMsg::ToggleSettings).unwrap_or_else(|e| panic!("{e}"));
         let right_pane_key = NodeKey::from_str("kode/settings/card").child(2).child(2);
@@ -429,7 +367,6 @@ mod tests {
             assert_no_content_overflow(page, &map, pane_rect.origin.x.0, pane_rect.origin.x.0 + pane_rect.size.width.0);
             assert_page_alignment(page, &map, body_key);
         }
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -444,7 +381,7 @@ mod tests {
             PlatformEvent::WindowDestroyed { window: WindowId::INVALID },
         ]);
         let mut session = crate::fixture::create_workbench_runtime_with_settings(
-            &kode_core::WorkbenchSettings::new(), settings, WheelHost(viewport, wheel_events), &dir, WindowId::INVALID,
+            &kode_core::WorkbenchSettings::new(), settings, EventQueueHost::new(viewport, wheel_events), dir.path(), WindowId::INVALID,
         ).unwrap_or_else(|e| panic!("runtime: {e}"));
         session.dispatch_message(WorkbenchMsg::ToggleSettings).unwrap_or_else(|e| panic!("{e}"));
         let right_pane_key = NodeKey::from_str("kode/settings/card").child(2).child(2);
@@ -474,7 +411,7 @@ mod tests {
         session.runtime.run_until_close().unwrap_or_else(|e| panic!("wheel: {e}"));
         let wheel_scroll = session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.shell.w6.settings_body_scroll;
         assert!(wheel_scroll > 0, "wheel event must advance Keymap settings_body_scroll");
-        let scrolled = bounds_map(&project_current_page(&mut session, viewport, "keymap-wheel"), session.runtime.kernel(), scope);
+        let scrolled = bounds_map(&project_snapshot(&mut session, viewport, "keymap-wheel"), session.runtime.kernel(), scope);
         let pane = scrolled.get(&right_pane_key).unwrap_or_else(|| panic!("keymap missing right_pane"));
         let moved_y = assert_scrollbar_inside_pane(SettingsPageId::KeymapOverview, "wheel", &scrolled, body_key, pane.origin.x.0 + pane.size.width.0);
         assert!(moved_y > top_ys[0], "wheel scroll thumb did not advance: {moved_y} <= {}", top_ys[0]);
@@ -483,6 +420,5 @@ mod tests {
         let pane = lsp_map.get(&right_pane_key).unwrap_or_else(|| panic!("lsp missing right_pane"));
         assert_scrollbar_inside_pane(SettingsPageId::LanguagesLsp, "lsp-on", &lsp_map, body_key, pane.origin.x.0 + pane.size.width.0);
         assert_page_alignment(SettingsPageId::LanguagesLsp, &lsp_map, body_key);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

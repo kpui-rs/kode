@@ -23,6 +23,7 @@ pub(crate) mod lsp_popups;
 mod menu;
 pub(crate) mod menu_kit;
 pub(crate) mod modal_dialog;
+pub(crate) mod modal_kit;
 pub(crate) mod mru_switcher;
 pub(crate) mod perf_hud;
 pub(crate) mod plugin_consent;
@@ -46,6 +47,8 @@ use super::editor::ime_preedit::display_row_offset;
 
 #[cfg(test)]
 mod scrim_a11y_tests;
+#[cfg(test)]
+pub(crate) mod test_kit;
 
 /// Assigns a non-button container role to an overlay scrim so click-outside dismissal never
 /// synthesizes a UIA Button whose accessible name concatenates descendant overlay text.

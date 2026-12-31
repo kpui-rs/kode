@@ -3,12 +3,10 @@
 //! Interactive Rebase modal dialog (`640x460`), single-key actions (`p/r/e/s/f/d`), and warnings.
 
 use kode_git::{RebaseAction, RebasePlan};
-use kpui::prelude::{
-    LayoutOverride, LayoutOverrideFlags, NodeKey, Route, SlotWriter,
-};
+use kpui::prelude::{NodeKey, Route, SlotWriter};
 
-use super::super::common::{RenderContext, command_action, spacer};
-use crate::workbench_app::messages::Command;
+use super::super::common::{RenderContext, spacer};
+use super::modal_kit::{ModalShellSpec, emit_modal_shell};
 
 pub(crate) use crate::workbench_app::chrome::tokens::{REBASE_DIALOG_H_PX, REBASE_DIALOG_W_PX};
 
@@ -84,54 +82,37 @@ pub(crate) fn emit_interactive_rebase_dialog(
     state: &InteractiveRebaseState,
     routes: InteractiveRebaseRoutes,
 ) {
-    let controls = &context.styles.shell.controls;
     let styles = &context.styles.shell.git_diff;
-    writer.begin_container(node, controls.scrim);
-    super::mark_scrim_a11y(writer);
-    if let Some(cancel) = routes.cancel {
-        writer.on_click(cancel);
-    }
     let dialog = node.child(1);
-    writer.begin_container(dialog, controls.dialog);
-    if let Ok(ov) = LayoutOverride::new_checked(
-        REBASE_DIALOG_W_PX,
-        REBASE_DIALOG_H_PX,
-        0.0,
-        0.0,
-        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::FIXED_H,
-    ) {
-        writer.set_layout_override(ov);
-    }
-    writer.on_click(command_action(context, Command::Noop));
-
-    let title = crate::workbench_app::i18n::tr("common-rebase-title");
-    writer.text_styled(dialog.child(1), context.styles.text.title, &title);
-
-    let pushed = state.plan.pushed_count();
-    if pushed > 0 {
-        let warning = crate::workbench_app::i18n::tr_args(
-            "common-rebase-pushed-warning",
-            &[("count", kode_core::i18n::ArgValue::Int(pushed as i64))],
-        );
-        writer.container(dialog.child(2), styles.log_options_bar, |w| {
-            w.text_styled(dialog.child(2).child(1), context.styles.text.warn, &warning);
-        });
-    }
-
-    let list = dialog.child(3);
-    writer.container(list, styles.log_center_pane, |w| {
-        for (idx, item) in state.plan.items.iter().enumerate() {
-            emit_rebase_row(w, context, list.child(100 + idx as u64), idx, item, state.selected_row, routes);
+    let dismiss = routes
+        .cancel
+        .unwrap_or_else(|| super::super::common::command_action(context, crate::workbench_app::messages::Command::Noop));
+    let spec = ModalShellSpec::standard(context, node, dialog, dismiss, None)
+        .with_fixed_size(REBASE_DIALOG_W_PX, REBASE_DIALOG_H_PX);
+    emit_modal_shell(writer, context, spec, |writer| {
+        let title = crate::workbench_app::i18n::tr("common-rebase-title");
+        writer.text_styled(dialog.child(1), context.styles.text.title, &title);
+        let pushed = state.plan.pushed_count();
+        if pushed > 0 {
+            let warning = crate::workbench_app::i18n::tr_args(
+                "common-rebase-pushed-warning",
+                &[("count", kode_core::i18n::ArgValue::Int(pushed as i64))],
+            );
+            writer.container(dialog.child(2), styles.log_options_bar, |w| {
+                w.text_styled(dialog.child(2).child(1), context.styles.text.warn, &warning);
+            });
         }
+        let list = dialog.child(3);
+        writer.container(list, styles.log_center_pane, |w| {
+            for (idx, item) in state.plan.items.iter().enumerate() {
+                emit_rebase_row(w, context, list.child(100 + idx as u64), idx, item, state.selected_row, routes);
+            }
+        });
+        if let Some(err) = state.validation_error.as_deref() {
+            writer.text_styled(dialog.child(4), context.styles.text.error, err);
+        }
+        emit_rebase_footer(writer, context, dialog.child(5), state, routes);
     });
-
-    if let Some(err) = state.validation_error.as_deref() {
-        writer.text_styled(dialog.child(4), context.styles.text.error, err);
-    }
-
-    emit_rebase_footer(writer, context, dialog.child(5), state, routes);
-    writer.end();
-    writer.end();
 }
 
 fn emit_rebase_row(

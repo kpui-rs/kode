@@ -6,77 +6,18 @@
 //! viewport at both 100% and 150% DPI.
 
 use std::cell::RefCell;
-use std::fs;
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use kode_core::WorkbenchSettings;
-use kpui::prelude::{
-    AppRuntime, AppSetup, Application, HeadlessHost, NodeKey, Px, ScaleFactor, Size, SlotWriter,
-    ValueState, WindowId,
-};
+use kpui::prelude::{AppRuntime, HeadlessHost, NodeKey, Px, ScaleFactor, Size, WindowId};
 use kpui::types::{LocalNodeKey, ScopeId};
 
-use crate::workbench_app::WorkbenchApp;
-use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchRoutes, WorkbenchState};
+use super::super::test_kit::{SeededOverlayApp, TempWorkspace, mount_seeded_overlay};
+use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::shell_state::PopupKind;
 
-/// Minimal wrapper seeding a fixed editor right-click point before the first emitted frame.
-struct EditorMenuApp {
-    inner: WorkbenchApp,
-    click: (f32, f32),
-}
-
-impl Application for EditorMenuApp {
-    type State = ValueState<WorkbenchState>;
-    type Message = WorkbenchMsg;
-    type Routes = WorkbenchRoutes;
-
-    fn initial_state(&self) -> Self::State {
-        let mut state = <WorkbenchApp as Application>::initial_state(&self.inner);
-        state.0.shell.w6.editor_context_menu = Some(self.click);
-        state
-    }
-
-    fn register(
-        &mut self,
-        setup: &mut AppSetup<'_, Self::State, Self::Message>,
-    ) -> Result<Self::Routes, kpui::kernel::RegisterError> {
-        <WorkbenchApp as Application>::register(&mut self.inner, setup)
-    }
-
-    fn emit(
-        &self,
-        state: &Self::State,
-        routes: &Self::Routes,
-        scope: ScopeId,
-        writer: &mut SlotWriter,
-    ) {
-        <WorkbenchApp as Application>::emit(&self.inner, state, routes, scope, writer);
-    }
-
-    fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
-        <WorkbenchApp as Application>::reducer()
-    }
-}
-
-/// Creates a tiny disposable workspace so anchor tests never scan the whole crate tree.
-fn tiny_workspace(label: &str) -> PathBuf {
-    static SEQ: AtomicU64 = AtomicU64::new(1);
-    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!(
-        "kode-b10-anchor-{label}-{}-{seq}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
-    fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap_or_else(|e| panic!("write: {e}"));
-    dir
-}
-
 /// Builds a headless runtime whose first frame already has an editor right-click menu open.
-fn editor_menu_runtime(click: (f32, f32)) -> (AppRuntime<EditorMenuApp, HeadlessHost>, ScopeId) {
+fn editor_menu_runtime(click: (f32, f32)) -> (AppRuntime<SeededOverlayApp, HeadlessHost>, ScopeId) {
     editor_menu_runtime_with_size(click, Size::new(Px(1280.0), Px(820.0)))
 }
 
@@ -84,50 +25,22 @@ fn editor_menu_runtime(click: (f32, f32)) -> (AppRuntime<EditorMenuApp, Headless
 fn editor_menu_runtime_with_size(
     click: (f32, f32),
     viewport: Size<Px>,
-) -> (AppRuntime<EditorMenuApp, HeadlessHost>, ScopeId) {
-    let root = tiny_workspace("editor");
+) -> (AppRuntime<SeededOverlayApp, HeadlessHost>, ScopeId) {
+    let ws = TempWorkspace::new("b10-anchor-editor");
+    ws.write("main.rs", "fn main() {}\n");
     let controller = Rc::new(RefCell::new(
-        crate::workbench_app::controller::KodeWorkbench::new(&root)
+        crate::workbench_app::controller::KodeWorkbench::new(ws.path())
             .unwrap_or_else(|e| panic!("open workbench: {e}")),
     ));
-    let scopes_cell = Rc::new(std::cell::Cell::new(None));
-    let inner = WorkbenchApp::new(Rc::clone(&controller), &WorkbenchSettings::new()).with_regions(
-        Rc::clone(&scopes_cell),
-        std::sync::Arc::new(crate::workbench_app::regions::RegionEmitCounters::default()),
-    );
-    let app = EditorMenuApp { inner, click };
-    let host = HeadlessHost::new(viewport);
-    let mut runtime =
-        AppRuntime::new(app, host).unwrap_or_else(|e| panic!("runtime init failed: {e}"));
-    let scope = runtime
-        .create_scope()
-        .unwrap_or_else(|e| panic!("scope: {e}"));
-    runtime
-        .bind_region(crate::workbench_app::regions::REGION_OVERLAY, scope)
-        .unwrap_or_else(|e| panic!("bind overlay: {e}"));
-    let dummy = ScopeId::INVALID;
-    scopes_cell.set(Some(crate::workbench_app::regions::RegionScopes {
-        root: dummy,
-        topbar: dummy,
-        left: dummy,
-        editor: dummy,
-        bottom: dummy,
-        right: dummy,
-        status: dummy,
-        overlay: scope,
-    }));
-    runtime
-        .dispatch_message(WorkbenchMsg::Noop)
-        .unwrap_or_else(|e| panic!("noop: {e}"));
-    runtime
-        .rebuild_frame()
-        .unwrap_or_else(|e| panic!("frame: {e}"));
-    (runtime, scope)
+    let _keep = ws;
+    mount_seeded_overlay(controller, viewport, move |state| {
+        state.shell.w6.editor_context_menu = Some(click);
+    })
 }
 
 /// Reads the committed overlay offset of one node key, failing loudly when it is unanchored.
 fn committed_offset(
-    runtime: &AppRuntime<EditorMenuApp, HeadlessHost>,
+    runtime: &AppRuntime<SeededOverlayApp, HeadlessHost>,
     scope: ScopeId,
     key: NodeKey,
 ) -> (f32, f32) {
@@ -203,10 +116,12 @@ fn editor_context_menu_anchors_at_click_point_not_explorer_corner() {
 /// Branch popup aligns flush with the live measured branch pill x-origin on wide viewports.
 #[test]
 fn branch_popup_aligns_with_live_branch_pill_trigger() {
-    let root = tiny_workspace("kode-visual-baseline-branch-align");
+    let ws = TempWorkspace::new("kode-visual-baseline-branch-align");
+    ws.write("main.rs", "fn main() {}\n");
+    let root = ws.path();
     let init = std::process::Command::new("git")
         .arg("-C")
-        .arg(&root)
+        .arg(root)
         .args(["init", "-q", "-b", "main"])
         .output()
         .unwrap_or_else(|e| panic!("git init: {e}"));
@@ -215,7 +130,7 @@ fn branch_popup_aligns_with_live_branch_pill_trigger() {
     let mut session = crate::fixture::create_workbench_runtime(
         &WorkbenchSettings::new(),
         host,
-        &root,
+        root,
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
@@ -263,7 +178,6 @@ fn branch_popup_aligns_with_live_branch_pill_trigger() {
         over.offset_x_px()
     );
     drop(session);
-    let _ = fs::remove_dir_all(&root);
 }
 
 /// Builds a real runtime at the requested logical width and DPI, opens `popup`, and returns the
@@ -271,11 +185,12 @@ fn branch_popup_aligns_with_live_branch_pill_trigger() {
 fn popup_offset_at(width: f32, scale: f64, popup: PopupKind) -> (f32, f32) {
     let sf = ScaleFactor::new(scale).unwrap_or_else(|e| panic!("scale: {e}"));
     let host = HeadlessHost::new(Size::new(Px(width), Px(820.0))).with_scale_factor(sf);
-    let root = tiny_workspace("popup");
+    let ws = TempWorkspace::new("b10-anchor-popup");
+    ws.write("main.rs", "fn main() {}\n");
     let mut session = crate::fixture::create_workbench_runtime(
         &WorkbenchSettings::new(),
         host,
-        &root,
+        ws.path(),
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
