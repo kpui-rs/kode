@@ -6,7 +6,7 @@
 use std::cmp::Reverse;
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kpui::kit::mru_list::MruCycleTracker;
@@ -20,6 +20,22 @@ use crate::workbench_app::picker::KeymapPreset;
 pub(crate) const MAX_QUICK_OPEN_MRU: usize = 32;
 /// Hard ceiling on persisted command MRU file bytes read at startup.
 const MAX_COMMAND_MRU_BYTES: u64 = 16 * 1024;
+/// File name under the user data directory holding persisted Command Palette MRU IDs.
+#[cfg(not(test))]
+const COMMAND_MRU_FILE_NAME: &str = "command_palette_mru.txt";
+
+/// Resolves the per-user Command Palette MRU persistence file without touching the workspace.
+#[cfg(not(test))]
+fn default_command_mru_path() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("APPDATA"))
+        .or_else(|| std::env::var_os("XDG_STATE_HOME"))
+        .or_else(|| std::env::var_os("HOME"))?;
+    let mut path = PathBuf::from(base);
+    path.push("kode");
+    path.push(COMMAND_MRU_FILE_NAME);
+    Some(path)
+}
 
 /// Tracks most-recently-opened file paths and most-recently-executed command IDs.
 ///
@@ -29,18 +45,39 @@ const MAX_COMMAND_MRU_BYTES: u64 = 16 * 1024;
 pub(crate) struct QuickOpenMru {
     files: MruCycleTracker<String>,
     commands: MruCycleTracker<String>,
+    commands_path: Option<PathBuf>,
 }
 
 impl Default for QuickOpenMru {
     fn default() -> Self {
+        #[cfg(not(test))]
+        {
+            if let Some(path) = default_command_mru_path() {
+                return Self::with_commands_path(path);
+            }
+        }
         Self {
             files: MruCycleTracker::new(MAX_QUICK_OPEN_MRU),
             commands: MruCycleTracker::new(MAX_QUICK_OPEN_MRU),
+            commands_path: None,
         }
     }
 }
 
 impl QuickOpenMru {
+    /// Creates an MRU tracker backed by `path`, loading any persisted command history immediately.
+    #[must_use]
+    pub(crate) fn with_commands_path(path: PathBuf) -> Self {
+        let mut mru = Self {
+            files: MruCycleTracker::new(MAX_QUICK_OPEN_MRU),
+            commands: MruCycleTracker::new(MAX_QUICK_OPEN_MRU),
+            commands_path: Some(path),
+        };
+        if let Some(p) = mru.commands_path.clone() {
+            mru.load_commands_from_path(&p);
+        }
+        mru
+    }
     /// Promotes `path` to the front of recent files (normalized with `/` separators).
     pub(crate) fn record_file(&mut self, path: &str) {
         let normalized = path.replace('\\', "/");
@@ -64,23 +101,24 @@ impl QuickOpenMru {
         self.files.ordered()
     }
 
-    /// Promotes `id` to the front of recent commands.
+    /// Promotes `id` to the front of recent commands and persists when a backing path is wired.
     pub(crate) fn record_command(&mut self, id: &str) {
         if id.is_empty() {
             return;
         }
         self.commands.touch(id.to_owned());
+        if let Some(path) = self.commands_path.as_deref() {
+            let _ = self.save_commands_to_path(path);
+        }
     }
 
     /// Returns tracked recent command IDs ordered from most-recently-executed to oldest.
-    #[allow(dead_code, reason = "Used by session persistence hooks and MRU regression tests")]
     #[must_use]
     pub(crate) fn ordered_commands(&self) -> &[String] {
         self.commands.ordered()
     }
 
     /// Restores newest-first command MRU entries cleanly up to `MAX_QUICK_OPEN_MRU`.
-    #[allow(dead_code, reason = "Used by session persistence hooks and MRU regression tests")]
     pub(crate) fn restore_commands(&mut self, ids: &[String]) {
         self.commands = MruCycleTracker::new(MAX_QUICK_OPEN_MRU);
         for id in ids.iter().take(MAX_QUICK_OPEN_MRU).rev() {
@@ -92,14 +130,13 @@ impl QuickOpenMru {
     }
 
     /// Atomically persists recent command IDs (newest-first, bounded to `MAX_QUICK_OPEN_MRU`).
-    #[allow(dead_code, reason = "Used by session persistence hooks and MRU regression tests")]
     pub(crate) fn save_commands_to_path(&self, path: &Path) -> Result<(), String> {
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
             fs::create_dir_all(parent).map_err(|e| format!("create mru dir failed: {e}"))?;
         }
-        let body = self.commands.ordered().join("\n");
+        let body = self.ordered_commands().join("\n");
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
@@ -125,7 +162,6 @@ impl QuickOpenMru {
     }
 
     /// Loads persisted command IDs cleanly, degrading to empty state on missing or corrupt files.
-    #[allow(dead_code, reason = "Used by session persistence hooks and MRU regression tests")]
     pub(crate) fn load_commands_from_path(&mut self, path: &Path) {
         let Ok(meta) = fs::metadata(path) else {
             return;
@@ -369,5 +405,21 @@ mod tests {
         let mut missing = QuickOpenMru::default();
         missing.load_commands_from_path(&path);
         assert!(missing.ordered_commands().is_empty());
+
+        // Real startup + record_command auto-persistence restart path.
+        let live_path = std::env::temp_dir().join(format!(
+            "kode-w57-cmd-mru-live-{}.txt",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&live_path);
+        let mut session1 = QuickOpenMru::with_commands_path(live_path.clone());
+        session1.record_command("git.toggle_blame");
+        session1.record_command("dev.toggle_perf_hud");
+        let session2 = QuickOpenMru::with_commands_path(live_path.clone());
+        assert_eq!(
+            session2.ordered_commands(),
+            &["dev.toggle_perf_hud".to_owned(), "git.toggle_blame".to_owned()]
+        );
+        let _ = fs::remove_file(&live_path);
     }
 }

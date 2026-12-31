@@ -106,15 +106,15 @@ pub(crate) fn apply_duplicated_entry(
         state.shell.w6.tabs_ui.reveal_active_tab(active_raw);
     }
     let leaf = dest.rsplit('/').next().unwrap_or(dest);
-    let msg = format!("Duplicated {leaf}");
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
+    let msg = crate::workbench_app::i18n::tr_args(
+        "dialog-explorer-duplicated",
+        &[("path", kode_core::i18n::ArgValue::Str(leaf))],
+    );
     state.shell.notifications.push_bridged_notice(
         ToastSeverity::Success,
         &msg,
         "Explorer",
-        now_ms,
+        crate::workbench_app::messages::feedback::current_epoch_ms(),
     );
     state.shell.notice = Some(msg);
     Ok(())
