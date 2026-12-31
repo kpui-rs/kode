@@ -124,6 +124,7 @@ pub(crate) struct Wave6ShellState {
     pub(crate) multi_cursor_count: usize,
     pub(crate) editor_extra_carets: Vec<u64>,
     pub(crate) editor_extra_selections: Vec<(u64, u64)>,
+    pub(crate) smart_select_history: kode_editor::smart_select::ExtendSelectionHistory,
     pub(crate) editor_scroll_sub_line_px: f64,
     pub(crate) editor_preferred_x_px: Option<f64>,
     pub(crate) keymap_preset: crate::workbench_app::picker::KeymapPreset,

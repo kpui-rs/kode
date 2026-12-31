@@ -218,3 +218,106 @@ fn smart_home_toggles_indent_and_go_to_line_centers_viewport_and_clamps_col() {
     assert_eq!(vs.scroll_line, 59 - 15);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn ctrl_w_and_ctrl_shift_w_smart_extend_and_shrink_selection() {
+    const VK_W: u32 = 0x57;
+    let body = "fn demo() {\n    call(alpha, \"hi there\");\n}\n";
+    let (dir, mut state) = temp_editor_state("smart-select", "main.rs", body);
+    let caret = body.find("alpha").unwrap_or(0) as u64 + 2;
+    state.controller.borrow_mut().place_cursor_at_byte(caret, false);
+
+    let sel = |st: &WorkbenchState| st.controller.borrow().active_selected_text();
+
+    send_key(&mut state, VK_W, MOD_CONTROL);
+    assert_eq!(sel(&state).as_deref(), Some("alpha"));
+    send_key(&mut state, VK_W, MOD_CONTROL);
+    assert_eq!(sel(&state).as_deref(), Some("alpha, \"hi there\""));
+    send_key(&mut state, VK_W, MOD_CONTROL);
+    assert_eq!(sel(&state).as_deref(), Some("(alpha, \"hi there\")"));
+    send_key(&mut state, VK_W, MOD_CONTROL);
+    assert_eq!(sel(&state).as_deref(), Some("\n    call(alpha, \"hi there\");\n"));
+    send_key(&mut state, VK_W, MOD_CONTROL);
+    assert_eq!(sel(&state).as_deref(), Some("{\n    call(alpha, \"hi there\");\n}"));
+
+    // Shrink unwinds step-by-step back to the exact original caret.
+    send_key(&mut state, VK_W, MOD_CONTROL | MOD_SHIFT);
+    assert_eq!(sel(&state).as_deref(), Some("\n    call(alpha, \"hi there\");\n"));
+    send_key(&mut state, VK_W, MOD_CONTROL | MOD_SHIFT);
+    assert_eq!(sel(&state).as_deref(), Some("(alpha, \"hi there\")"));
+    send_key(&mut state, VK_W, MOD_CONTROL | MOD_SHIFT);
+    assert_eq!(sel(&state).as_deref(), Some("alpha, \"hi there\""));
+    send_key(&mut state, VK_W, MOD_CONTROL | MOD_SHIFT);
+    assert_eq!(sel(&state).as_deref(), Some("alpha"));
+    send_key(&mut state, VK_W, MOD_CONTROL | MOD_SHIFT);
+    assert_eq!(state.controller.borrow().active_view_state().selection_range(), None);
+    assert_eq!(state.controller.borrow().active_view_state().offset, caret);
+
+    // Manual caret movement clears prior shrink history.
+    send_key(&mut state, VK_W, MOD_CONTROL);
+    assert_eq!(sel(&state).as_deref(), Some("alpha"));
+    state.controller.borrow_mut().place_cursor_at_byte(0, false);
+    send_key(&mut state, VK_W, MOD_CONTROL | MOD_SHIFT);
+    assert_eq!(state.controller.borrow().active_view_state().offset, 0);
+    assert_eq!(state.controller.borrow().active_view_state().selection_range(), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn move_lines_crlf_no_eof_newline_multiline_repeat_and_single_undo() {
+    let body = "one\r\ntwo\r\nthree";
+    let (dir, mut state) = temp_editor_state("move-crlf", "main.rs", body);
+
+    // Select lines `two\r\nthree` (EOF line without trailing newline).
+    let start = body.find("two").unwrap_or(0) as u64;
+    let end = body.len() as u64;
+    state.controller.borrow_mut().select_byte_range(start, end);
+    assert_eq!(
+        state.controller.borrow().active_selected_text().as_deref(),
+        Some("two\r\nthree")
+    );
+
+    send_key(&mut state, VK_UP, MOD_ALT | MOD_SHIFT);
+    assert_eq!(
+        state.controller.borrow().active_buffer_text().unwrap_or_default(),
+        "two\r\nthree\r\none"
+    );
+    assert_eq!(
+        state.controller.borrow().active_selected_text().as_deref(),
+        Some("two\r\nthree")
+    );
+
+    // Move back down preserves CRLF and selection without fusing lines.
+    send_key(&mut state, VK_DOWN, MOD_ALT | MOD_SHIFT);
+    assert_eq!(
+        state.controller.borrow().active_buffer_text().unwrap_or_default(),
+        "one\r\ntwo\r\nthree"
+    );
+    assert_eq!(
+        state.controller.borrow().active_selected_text().as_deref(),
+        Some("two\r\nthree")
+    );
+
+    // Single Ctrl+Z reverts the down move atomically.
+    send_key(&mut state, VK_Z, MOD_CONTROL);
+    assert_eq!(
+        state.controller.borrow().active_buffer_text().unwrap_or_default(),
+        "two\r\nthree\r\none"
+    );
+    assert_eq!(
+        state.controller.borrow().active_selected_text().as_deref(),
+        Some("two\r\nthree")
+    );
+
+    // Second Ctrl+Z reverts the up move atomically back to original.
+    send_key(&mut state, VK_Z, MOD_CONTROL);
+    assert_eq!(
+        state.controller.borrow().active_buffer_text().unwrap_or_default(),
+        "one\r\ntwo\r\nthree"
+    );
+    assert_eq!(
+        state.controller.borrow().active_selected_text().as_deref(),
+        Some("two\r\nthree")
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

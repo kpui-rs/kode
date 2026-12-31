@@ -13,7 +13,7 @@ pub(crate) mod p7_keys;
 pub(crate) mod pointer;
 #[cfg(test)]
 mod w35_ergonomics_tests;
-mod word_select;
+pub(crate) mod word_select;
 
 pub(super) use self::clipboard::{handle_clipboard_text, handle_clipboard_write_result};
 pub(crate) use self::edit_entry::{
@@ -191,7 +191,7 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
             }
             Some(handled)
         }
-        VK_W if editor_owns_input(state) => Some(word_select::extend_selection_by_word(state)),
+        VK_W if editor_owns_input(state) => Some(word_select::extend_selection_smart(state)),
         VK_Z if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('z');
             let handled = with_notice(state, |c| c.undo_active().map(|_| ()));
@@ -321,6 +321,7 @@ fn handle_ctrl_shift_nav(state: &mut WorkbenchState, virtual_key: u32) -> Option
         VK_END => Some(edit_entry::handle_editor_doc_edge(state, DocEdgeMove::ExtendEnd)),
         VK_LEFT => Some(word_select::move_cursor_by_word(state, word_select::WordMove::ExtendPrev)),
         VK_RIGHT => Some(word_select::move_cursor_by_word(state, word_select::WordMove::ExtendNext)),
+        VK_W => Some(word_select::shrink_selection_smart(state)),
         _ => None,
     }
 }

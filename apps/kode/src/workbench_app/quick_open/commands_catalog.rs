@@ -88,6 +88,10 @@ pub(crate) enum QuickOpenAction {
     MoveLineUp,
     /// Moves the active line or selected line block down by one line.
     MoveLineDown,
+    /// Progressively expands the active selection by word, string, delimiter, block, line, and document.
+    ExtendSelection,
+    /// Unwinds the most recent smart selection expansion step.
+    ShrinkSelection,
     /// Toggles line comments for the active line or selection.
     ToggleLineComment,
     /// Toggles block comments around the active selection.
@@ -261,6 +265,8 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("editor.duplicate_line", "cmd-edit-duplicate-line", "cmd-cat-edit", "duplicate copy clone line selection", QuickOpenAction::DuplicateLine),
     def("editor.move_line_up", "cmd-edit-move-line-up", "cmd-cat-edit", "move swap line up", QuickOpenAction::MoveLineUp),
     def("editor.move_line_down", "cmd-edit-move-line-down", "cmd-cat-edit", "move swap line down", QuickOpenAction::MoveLineDown),
+    def("editor.extend_selection", "km-act-extend-selection", "cmd-cat-edit", "extend expand smart selection word block", QuickOpenAction::ExtendSelection),
+    def("editor.shrink_selection", "km-act-shrink-selection", "cmd-cat-edit", "shrink contract smart selection undo", QuickOpenAction::ShrinkSelection),
     def("editor.toggle_line_comment", "cmd-edit-line-comment", "cmd-cat-edit", "comment line toggle", QuickOpenAction::ToggleLineComment),
     def("editor.toggle_block_comment", "cmd-edit-block-comment", "cmd-cat-edit", "comment block toggle", QuickOpenAction::ToggleBlockComment),
     def("editor.fold_all", "cmd-edit-fold-all", "cmd-cat-edit", "fold collapse all regions", QuickOpenAction::FoldAll),
@@ -308,6 +314,8 @@ const fn preset_action_for_command(command_id: &str) -> Option<&'static str> {
         b"editor.toggle_case" => Some("editor.toggleCase"),
         b"editor.move_line_up" => Some("editor.moveLineUp"),
         b"editor.move_line_down" => Some("editor.moveLineDown"),
+        b"editor.extend_selection" => Some("editor.extendSelection"),
+        b"editor.shrink_selection" => Some("editor.shrinkSelection"),
         b"editor.toggle_line_comment" => Some("editor.lineComment"),
         b"editor.toggle_block_comment" => Some("editor.blockComment"),
         b"editor.goto_matching_bracket" => Some("editor.gotoMatchingBracket"),

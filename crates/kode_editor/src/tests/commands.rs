@@ -49,3 +49,26 @@ fn move_lines_preserves_existing_mixed_ending_positions() {
     let result = move_lines_down("a\r\nb\nc", 0, 0).unwrap();
     assert_eq!(result.text, "b\r\na\nc");
 }
+
+/// Moving lines up and down at EOF without a trailing newline never fuses lines together.
+#[test]
+fn move_lines_eof_without_trailing_newline_and_multiline_crlf_roundtrip() {
+    let up = move_lines_up("one\r\ntwo\r\nthree", 2, 2).unwrap();
+    assert_eq!(up.text, "one\r\nthree\r\ntwo");
+    assert_eq!(up.cursor_line, 1);
+
+    let down = move_lines_down(&up.text, 1, 1).unwrap();
+    assert_eq!(down.text, "one\r\ntwo\r\nthree");
+    assert_eq!(down.cursor_line, 2);
+    assert!(move_lines_down(&down.text, 2, 2).is_none());
+
+    let block_up = move_lines_up("a\r\nb\r\nc", 1, 2).unwrap();
+    assert_eq!(block_up.text, "b\r\nc\r\na");
+    assert_eq!(block_up.cursor_line, 0);
+    assert!(move_lines_up(&block_up.text, 0, 1).is_none());
+
+    let block_down = move_lines_down(&block_up.text, 0, 1).unwrap();
+    assert_eq!(block_down.text, "a\r\nb\r\nc");
+    assert_eq!(block_down.cursor_line, 1);
+    assert!(move_lines_down(&block_down.text, 1, 2).is_none());
+}

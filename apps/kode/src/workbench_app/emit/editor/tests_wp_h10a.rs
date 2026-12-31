@@ -278,19 +278,33 @@ fn wp_h14_goto_def_uses_ctrl_b_and_gutter_path_prevents_stale_leak() {
 
 #[test]
 fn wp_h10a_command_palette_uses_canonical_idea_shortcut_hints() {
-    for stale in [
-        "Ctrl+P",
-        "Ctrl+Shift+O",
-        "Ctrl+H",
-        "Ctrl+W",
-        "Ctrl+,",
-        "Ctrl+J",
-    ] {
+    for stale in ["Ctrl+P", "Ctrl+Shift+O", "Ctrl+H", "Ctrl+,", "Ctrl+J"] {
         assert!(
             !resolved_commands().iter().any(|c| c.shortcut == stale),
             "stale non-IDEA shortcut hint remained in catalog: {stale}"
         );
     }
+    assert_eq!(
+        resolved_commands()
+            .iter()
+            .find(|c| c.id == "file.close_tab")
+            .map(|c| c.shortcut),
+        Some("Ctrl+F4")
+    );
+    assert_eq!(
+        resolved_commands()
+            .iter()
+            .find(|c| c.id == "editor.extend_selection")
+            .map(|c| c.shortcut),
+        Some("Ctrl+W")
+    );
+    assert_eq!(
+        resolved_commands()
+            .iter()
+            .find(|c| c.id == "editor.shrink_selection")
+            .map(|c| c.shortcut),
+        Some("Ctrl+Shift+W")
+    );
     for expected in [
         "Ctrl+Shift+N",
         "Ctrl+F12",

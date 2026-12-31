@@ -163,7 +163,22 @@ pub(super) fn apply_edit_palette_action(
             show_active_file_history(state);
             Ok(())
         }
+        other if try_apply_selection_palette_action(state, other) => Ok(()),
         other => apply_secondary_palette_action(state, other),
+    }
+}
+
+fn try_apply_selection_palette_action(state: &mut WorkbenchState, action: QuickOpenAction) -> bool {
+    match action {
+        QuickOpenAction::ExtendSelection => {
+            let _ = crate::workbench_app::input::editor::word_select::extend_selection_smart(state);
+            true
+        }
+        QuickOpenAction::ShrinkSelection => {
+            let _ = crate::workbench_app::input::editor::word_select::shrink_selection_smart(state);
+            true
+        }
+        _ => false,
     }
 }
 

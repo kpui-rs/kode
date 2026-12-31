@@ -1,33 +1,70 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Word/line-wise selection extension shared by Ctrl+W.
+//! Progressive smart selection (`Extend Selection` / `Shrink Selection`) and word navigation.
 
 use crate::workbench_app::messages::WorkbenchState;
-/// Extends the editor selection by one word/line step for `Ctrl+W`.
-pub(super) fn extend_selection_by_word(state: &mut WorkbenchState) -> bool {
+
+/// Progressively expands the active editor selection (`Ctrl+W`) and records history for shrinking.
+pub(crate) fn extend_selection_smart(state: &mut WorkbenchState) -> bool {
+    state.shell.suppress_ctrl_char = Some('w');
     let Ok(mut controller) = state.controller.try_borrow_mut() else {
+        return false;
+    };
+    let Some((view_id, revision)) = controller.active_document_identity() else {
         return false;
     };
     let Ok(text) = controller.active_buffer_text() else {
         return false;
     };
     let view = controller.active_view_state();
-    let offset = (view.offset as usize).min(text.len());
-    let (start, end) = match view.selection_range() {
-        Some((s, e)) => {
-            let s = (s as usize).min(text.len());
-            let e = (e as usize).min(text.len());
-            (s, next_word_boundary(&text, e))
-        }
-        None => {
-            let s = prev_word_boundary(&text, offset);
-            (s, next_word_boundary(&text, offset.max(s)))
-        }
+    let anchor = (view.selection_anchor.unwrap_or(view.offset) as usize).min(text.len());
+    let head = (view.offset as usize).min(text.len());
+    let doc_key = (view_id.raw(), revision);
+    let (next_start, next_end) =
+        state
+            .shell
+            .w6
+            .smart_select_history
+            .extend(doc_key, &text, anchor, head);
+    if next_start == next_end {
+        controller.clear_active_selection();
+        controller.set_active_cursor_offset(next_end as u64);
+    } else {
+        controller.select_byte_range(next_start as u64, next_end as u64);
+    }
+    state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
+    true
+}
+
+/// Unwinds the most recent smart selection expansion step (`Ctrl+Shift+W`).
+pub(crate) fn shrink_selection_smart(state: &mut WorkbenchState) -> bool {
+    state.shell.suppress_ctrl_char = Some('w');
+    let Ok(mut controller) = state.controller.try_borrow_mut() else {
+        return false;
     };
-    let start = floor_char_boundary(&text, start);
-    let end = floor_char_boundary(&text, end.max(start));
-    controller.select_byte_range(start as u64, end as u64);
+    let Some((view_id, revision)) = controller.active_document_identity() else {
+        state.shell.w6.smart_select_history.clear();
+        return false;
+    };
+    let view = controller.active_view_state();
+    let anchor = view.selection_anchor.unwrap_or(view.offset) as usize;
+    let head = view.offset as usize;
+    let doc_key = (view_id.raw(), revision);
+    let Some((prev_anchor, prev_head)) = state
+        .shell
+        .w6
+        .smart_select_history
+        .shrink(doc_key, anchor, head)
+    else {
+        return true;
+    };
+    if prev_anchor == prev_head {
+        controller.clear_active_selection();
+        controller.set_active_cursor_offset(prev_head as u64);
+    } else {
+        controller.select_byte_range(prev_anchor as u64, prev_head as u64);
+    }
     state.shell.editor_scroll_line = controller.active_view_state().scroll_line;
     true
 }
@@ -41,50 +78,6 @@ fn word_class(ch: char) -> u8 {
     } else {
         3
     }
-}
-
-/// Moves backward from `offset` to the start of the current or previous token.
-fn prev_word_boundary(text: &str, offset: usize) -> usize {
-    let offset = floor_char_boundary(text, offset);
-    let mut start = offset;
-    for (idx, ch) in text[..offset].char_indices().rev() {
-        if idx >= start || word_class(ch) == 2 {
-            break;
-        }
-        start = idx;
-    }
-    if start == offset && offset > 0 {
-        let idx = text[..offset]
-            .char_indices()
-            .next_back()
-            .map_or(0, |(i, _)| i);
-        let cls = text[idx..].chars().next().map_or(0, word_class);
-        for (i, ch) in text[..idx].char_indices().rev() {
-            if word_class(ch) != cls {
-                break;
-            }
-            start = i;
-        }
-    }
-    start
-}
-
-/// Moves forward from `offset` to the end of the current or next token.
-fn next_word_boundary(text: &str, offset: usize) -> usize {
-    let offset = floor_char_boundary(text, offset);
-    let mut iter = text[offset..].char_indices();
-    let Some((_, first)) = iter.next() else {
-        return offset;
-    };
-    let mut end = offset + first.len_utf8();
-    let cls = word_class(first);
-    for (idx, ch) in iter {
-        if word_class(ch) != cls {
-            break;
-        }
-        end = offset + idx + ch.len_utf8();
-    }
-    end
 }
 
 /// Clamps an arbitrary byte offset down to a valid UTF-8 character boundary.

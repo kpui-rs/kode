@@ -26,6 +26,7 @@ pub mod navigation;
 pub mod occurrences;
 pub mod scroll_anchor;
 pub mod selection_gesture;
+pub mod smart_select;
 pub mod symbols;
 pub mod syntax;
 pub mod view;
@@ -106,6 +107,7 @@ pub use selection_gesture::{
     ClickGranularity, ContextMenuAnchor, EditorPointerSession, HorizontalStep, PendingSelection,
     PointerGestureModifiers, RowMetrics, RowXCluster, RowXLayout, SelectionMode, VerticalStep,
 };
+pub use smart_select::{ExtendSelectionHistory, compute_expanded_selection};
 pub use symbols::LocalSymbolIndex;
 pub use syntax::{
     FIRST_BATCH_LANGUAGES, FastLexer, GrammarLoadError, GrammarRegistry as TsGrammarRegistry,
