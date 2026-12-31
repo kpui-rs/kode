@@ -10,6 +10,8 @@ mod split;
 #[cfg(test)]
 mod find_and_profiles_tests;
 #[cfg(test)]
+mod find_highlight_tests;
+#[cfg(test)]
 mod split_tests;
 mod tabs;
 
