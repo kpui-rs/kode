@@ -98,6 +98,8 @@ fn daily_driver_edit_commands_resolve_with_preset_badges() {
     for (id, action, badge) in [
         ("editor.join_lines", QuickOpenAction::JoinLines, "Ctrl+Shift+J"),
         ("editor.toggle_case", QuickOpenAction::ToggleCase, "Ctrl+Shift+U"),
+        ("editor.extend_selection", QuickOpenAction::ExtendSelection, "Ctrl+W"),
+        ("editor.shrink_selection", QuickOpenAction::ShrinkSelection, "Ctrl+Shift+W"),
         ("editor.sort_asc", QuickOpenAction::SortLinesAsc, ""),
         ("editor.sort_desc", QuickOpenAction::SortLinesDesc, ""),
     ] {

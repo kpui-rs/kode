@@ -47,6 +47,7 @@
     { "key": "ctrl+shift+j", "command": "editor.join_lines", "when": "editorFocus", "label": "Ctrl+Shift+J" },
     { "key": "ctrl+shift+u", "command": "editor.toggle_case", "when": "editorFocus", "label": "Ctrl+Shift+U" },
     { "key": "ctrl+w", "command": "editor.extend_selection", "when": "editorFocus", "label": "Ctrl+W" },
+    { "key": "ctrl+shift+w", "command": "editor.shrink_selection", "when": "editorFocus", "label": "Ctrl+Shift+W" },
     { "key": "alt+j", "command": "editor.add_next_occurrence", "when": "editorFocus", "label": "Alt+J" },
     { "key": "ctrl+shift+alt+j", "command": "editor.select_all_occurrences", "when": "editorFocus", "label": "Ctrl+Shift+Alt+J" },
     { "key": "ctrl+f", "command": "editor.find", "when": "editorFocus", "label": "Ctrl+F" },
