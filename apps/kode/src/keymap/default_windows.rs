@@ -34,6 +34,8 @@ pub(crate) enum IdeaAction {
     FindUsages,
     Rename,
     DeleteLine,
+    JoinLines,
+    ToggleCase,
     ExtendSelection,
     AddNextOccurrence,
     SelectAllOccurrences,
@@ -126,6 +128,8 @@ pub(crate) const fn command_id_for_action(action: IdeaAction) -> &'static str {
         IdeaAction::FindUsages => "lsp.find_usages",
         IdeaAction::Rename => "lsp.rename",
         IdeaAction::DeleteLine => "editor.delete_line",
+        IdeaAction::JoinLines => "editor.join_lines",
+        IdeaAction::ToggleCase => "editor.toggle_case",
         IdeaAction::ExtendSelection => "editor.extend_selection",
         IdeaAction::AddNextOccurrence => "editor.add_next_occurrence",
         IdeaAction::SelectAllOccurrences => "editor.select_all_occurrences",
@@ -163,6 +167,8 @@ fn action_for_command_id(id: &str) -> Option<IdeaAction> {
         "lsp.find_usages" => Some(IdeaAction::FindUsages),
         "lsp.rename" => Some(IdeaAction::Rename),
         "editor.delete_line" => Some(IdeaAction::DeleteLine),
+        "editor.join_lines" => Some(IdeaAction::JoinLines),
+        "editor.toggle_case" => Some(IdeaAction::ToggleCase),
         "editor.extend_selection" => Some(IdeaAction::ExtendSelection),
         "editor.add_next_occurrence" => Some(IdeaAction::AddNextOccurrence),
         "editor.select_all_occurrences" => Some(IdeaAction::SelectAllOccurrences),
@@ -320,7 +326,7 @@ mod tests {
     fn default_windows_keymap_is_conflict_free_and_preserves_ctrl_w() {
         assert!(default_effective_keymap().conflicts().is_empty());
         assert!(conflicts().is_empty());
-        assert_eq!(all_bindings().len(), 31);
+        assert_eq!(all_bindings().len(), 33);
         assert_eq!(
             lookup(IdeaChord::new(IdeaMods::CTRL, IdeaKey::Letter('W'))),
             Some(IdeaAction::ExtendSelection)

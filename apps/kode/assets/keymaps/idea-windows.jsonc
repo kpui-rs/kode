@@ -44,6 +44,8 @@
     { "key": "alt+f7", "command": "lsp.find_usages", "when": "editorFocus", "label": "Alt+F7" },
     { "key": "shift+f6", "command": "lsp.rename", "when": "editorFocus", "label": "Shift+F6" },
     { "key": "ctrl+y", "command": "editor.delete_line", "when": "editorFocus", "label": "Ctrl+Y" },
+    { "key": "ctrl+shift+j", "command": "editor.join_lines", "when": "editorFocus", "label": "Ctrl+Shift+J" },
+    { "key": "ctrl+shift+u", "command": "editor.toggle_case", "when": "editorFocus", "label": "Ctrl+Shift+U" },
     { "key": "ctrl+w", "command": "editor.extend_selection", "when": "editorFocus", "label": "Ctrl+W" },
     { "key": "alt+j", "command": "editor.add_next_occurrence", "when": "editorFocus", "label": "Alt+J" },
     { "key": "ctrl+shift+alt+j", "command": "editor.select_all_occurrences", "when": "editorFocus", "label": "Ctrl+Shift+Alt+J" },

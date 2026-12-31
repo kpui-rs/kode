@@ -200,7 +200,7 @@ fn handle_ctrl_key(state: &mut WorkbenchState, virtual_key: u32) -> Option<bool>
         }
         VK_Y if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('y');
-            Some(with_notice(state, |c| c.delete_active_lines().map(|_| ())))
+            Some(edit_entry::handle_delete_line(state))
         }
         VK_A if editor_owns_input(state) => {
             state.shell.suppress_ctrl_char = Some('a');

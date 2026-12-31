@@ -95,4 +95,36 @@ fn daily_driver_edit_commands_resolve_with_preset_badges() {
         preset_shortcut_for_command(KeymapPreset::IntelliJIdea, "editor.move_line_down"),
         "Alt+Shift+Down"
     );
+    for (id, action, badge) in [
+        ("editor.join_lines", QuickOpenAction::JoinLines, "Ctrl+Shift+J"),
+        ("editor.toggle_case", QuickOpenAction::ToggleCase, "Ctrl+Shift+U"),
+        ("editor.sort_asc", QuickOpenAction::SortLinesAsc, ""),
+        ("editor.sort_desc", QuickOpenAction::SortLinesDesc, ""),
+    ] {
+        assert_eq!(cmds.iter().find(|c| c.id == id).map(|c| c.action), Some(action));
+        assert_eq!(preset_shortcut_for_command(KeymapPreset::IntelliJIdea, id), badge);
+    }
+    let en = include_str!("../../../../../crates/kode_core/locales/en-US/editor.ftl");
+    let zh = include_str!("../../../../../crates/kode_core/locales/zh-CN/editor.ftl");
+    assert!(en.contains("cmd-edit-toggle-case = Toggle Case"));
+    assert!(zh.contains("cmd-edit-toggle-case = 切换大小写"));
+}
+
+#[test]
+fn join_case_and_delete_line_chords_resolve_without_conflicts() {
+    use crate::workbench_app::input::keymap::{FocusScope, ResolvedKeyAction, resolve_chord};
+    assert_eq!(
+        resolve_chord(KeymapPreset::IntelliJIdea, &[], FocusScope::Editor, "Ctrl+Shift+J"),
+        Some(ResolvedKeyAction::JoinLines)
+    );
+    assert_eq!(
+        resolve_chord(KeymapPreset::IntelliJIdea, &[], FocusScope::Editor, "Ctrl+Shift+U"),
+        Some(ResolvedKeyAction::ToggleCase)
+    );
+    assert_eq!(
+        resolve_chord(KeymapPreset::IntelliJIdea, &[], FocusScope::Editor, "Ctrl+Y"),
+        Some(ResolvedKeyAction::DeleteLine)
+    );
+    assert!(crate::keymap::conflicts().is_empty());
+    assert!(default_effective_keymap().conflicts().is_empty());
 }

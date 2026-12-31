@@ -3,6 +3,7 @@
 
 //! Unified single-transaction `edit_each` multi-cursor editing engine (`Scope::Each/Lines/Once`).
 
+mod delete_line;
 mod planners;
 
 use kode_buffer::{ByteOffset, DocumentRevision, Edit, EditTransaction, LineEnding};
@@ -54,6 +55,8 @@ pub enum MultiCursorCommand {
     Paste(String),
     /// Duplicate each partial inline selection, or each covered line block when carets are collapsed or full-line.
     Duplicate,
+    /// Delete every line touched by active selections in one atomic step without touching the clipboard.
+    DeleteLine,
 }
 
 /// Configuration controlling how [`SelectionSet::edit_each`] formats edits.
@@ -143,7 +146,8 @@ pub fn scope_of(command: &MultiCursorCommand, text: &str, selections: &[CursorRa
         MultiCursorCommand::OutdentTab
         | MultiCursorCommand::ToggleLineComment
         | MultiCursorCommand::ToggleLineCommentWith { .. }
-        | MultiCursorCommand::Duplicate => EditScope::Lines,
+        | MultiCursorCommand::Duplicate
+        | MultiCursorCommand::DeleteLine => EditScope::Lines,
         MultiCursorCommand::IndentTab => {
             let any_multiline_or_nonempty = selections.iter().any(|sel| {
                 !sel.is_empty()
@@ -192,6 +196,8 @@ impl SelectionSet {
         };
         let planned = if matches!(command, MultiCursorCommand::Duplicate) {
             planners::plan_duplicate_units(text, &self.selections, self.primary_idx, options)
+        } else if matches!(command, MultiCursorCommand::DeleteLine) {
+            delete_line::plan_delete_line_units(text, &self.selections, self.primary_idx)
         } else {
             match scope {
                 EditScope::Each => self.plan_each(text, command, options, paste_lines.as_deref()),

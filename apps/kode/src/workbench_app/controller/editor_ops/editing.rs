@@ -380,11 +380,16 @@ impl KodeWorkbench {
                 .offset_to_line_col(ByteOffset(sel_s.min(doc_len)))
                 .map(|lc| lc.line)
                 .unwrap_or(0);
+            let end_probe = if sel_e > sel_s {
+                sel_e.saturating_sub(1).min(doc_len)
+            } else {
+                sel_e.min(doc_len)
+            };
             let line_e = buffer
-                .offset_to_line_col(ByteOffset(sel_e.min(doc_len)))
+                .offset_to_line_col(ByteOffset(end_probe))
                 .map(|lc| lc.line)
                 .unwrap_or(line_s);
-            let byte_s = buffer.line_to_offset(line_s).unwrap_or(ByteOffset(0)).0;
+            let mut byte_s = buffer.line_to_offset(line_s).unwrap_or(ByteOffset(0)).0;
             let total_lines = buffer.line_count();
             let byte_e = if line_e + 1 < total_lines {
                 buffer
@@ -394,6 +399,21 @@ impl KodeWorkbench {
             } else {
                 doc_len
             };
+            if byte_e == doc_len && byte_s > 0 {
+                let tail_has_nl = buffer
+                    .read_range(ByteOffset(byte_e.saturating_sub(1)), ByteOffset(byte_e))
+                    .is_ok_and(|b| b.as_slice() == b"\n");
+                if !tail_has_nl {
+                    let prev_start = byte_s.saturating_sub(2);
+                    if let Ok(prev) = buffer.read_range(ByteOffset(prev_start), ByteOffset(byte_s)) {
+                        if prev.ends_with(b"\r\n") {
+                            byte_s -= 2;
+                        } else if prev.ends_with(b"\n") {
+                            byte_s -= 1;
+                        }
+                    }
+                }
+            }
             (byte_s, byte_e)
         };
         if start == end {

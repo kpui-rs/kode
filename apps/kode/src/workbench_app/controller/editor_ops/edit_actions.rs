@@ -8,11 +8,14 @@
 
 use kode_buffer::ByteOffset;
 use kode_editor::edit_core::{
-    CaseTransform, ensure_final_newline, surround_selection_with_delimiter, toggle_block_comment,
-    transform_case,
+    ensure_final_newline, surround_selection_with_delimiter, toggle_block_comment,
 };
+#[cfg(test)]
+use kode_editor::edit_core::{CaseTransform, transform_case};
 use kode_editor::editing_helpers::find_matching_bracket;
-use kode_editor::editing_ops::{SortLinesOptions, join_lines, sort_lines, trim_trailing_whitespace};
+use kode_editor::editing_ops::{
+    SortLinesOptions, join_lines, sort_lines, toggle_case_selection, trim_trailing_whitespace,
+};
 
 use super::super::KodeWorkbench;
 use super::super::cursor::line_end_offset;
@@ -53,6 +56,7 @@ impl KodeWorkbench {
     }
 
     /// Applies Unicode-safe `Upper`, `Lower`, or `Title` case transformation to the selection.
+    #[cfg(test)]
     pub(crate) fn transform_case_active(&mut self, mode: CaseTransform) -> Result<(), String> {
         let (doc, start, end, _) = self.read_bounded_doc_and_selection()?;
         if start == end {
@@ -117,6 +121,16 @@ impl KodeWorkbench {
         Ok(count)
     }
 
+    /// Toggles selection (or word under caret) between `UPPERCASE` and `lowercase` atomically.
+    pub(crate) fn toggle_case_active(&mut self) -> Result<(), String> {
+        let (doc, start, end, _) = self.read_bounded_doc_and_selection()?;
+        let (next, (ns, ne)) = toggle_case_selection(&doc, start, end);
+        if next == doc {
+            return Ok(());
+        }
+        self.apply_diff_with_selection(&doc, &next, ns, ne)
+    }
+
     /// Joins the selected lines (or current + next line) in one undo step.
     pub(crate) fn join_lines_active(&mut self) -> Result<(), String> {
         let (doc, s_line, e_line) = self.read_bounded_doc_and_lines()?;
@@ -124,10 +138,15 @@ impl KodeWorkbench {
         self.apply_whole_doc_diff(&doc, &next)
     }
 
-    /// Sorts the selected lines according to `options` in one undo step.
+    /// Sorts the selected multi-line range (or whole document when single-line) in one undo step.
     pub(crate) fn sort_lines_active(&mut self, options: SortLinesOptions) -> Result<(), String> {
         let (doc, s_line, e_line) = self.read_bounded_doc_and_lines()?;
-        let next = sort_lines(&doc, s_line, e_line, options);
+        let (start, end) = if s_line < e_line {
+            (s_line, e_line)
+        } else {
+            (0, usize::MAX)
+        };
+        let next = sort_lines(&doc, start, end, options);
         self.apply_whole_doc_diff(&doc, &next)
     }
 
@@ -380,6 +399,69 @@ mod tests {
             wb.active_buffer_text().unwrap_or_default(),
             "line1\nnew_a\nnew_b\nline4\n"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn join_toggle_case_sort_and_multicursor_delete_line_undo_in_one_step() {
+        use kpui::platform::PlatformEvent;
+        use kpui::prelude::WindowId;
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        let (dir, wb) = make_wb("w54-ops", "charlie\n  alpha\nbravo\n");
+        let mut state = crate::workbench_app::messages::WorkbenchState::new(
+            Rc::new(RefCell::new(wb)),
+            WindowId::INVALID,
+        );
+        state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Editor;
+        let key = |vk: u32, mods: u16| PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: vk,
+            pressed: true,
+            modifiers: mods,
+        };
+        let cs = 1_u16 | 2_u16;
+
+        // Ctrl+Shift+J joins current + next line and Ctrl+Z reverts in one step.
+        state.controller.borrow_mut().place_cursor_at_byte(0, false);
+        assert!(crate::workbench_app::input::handle_platform_event(&mut state, &key(0x4A, cs)));
+        assert_eq!(state.controller.borrow().active_buffer_text().unwrap_or_default(), "charlie alpha\nbravo\n");
+        assert!(crate::workbench_app::input::handle_platform_event(&mut state, &key(0x5A, 2)));
+        assert_eq!(state.controller.borrow().active_buffer_text().unwrap_or_default(), "charlie\n  alpha\nbravo\n");
+
+        // Ctrl+Shift+U cycles word under caret lower -> UPPER -> lower, single-step undoable.
+        state.controller.borrow_mut().place_cursor_at_byte(2, false);
+        assert!(crate::workbench_app::input::handle_platform_event(&mut state, &key(0x55, cs)));
+        assert_eq!(state.controller.borrow().active_buffer_text().unwrap_or_default(), "CHARLIE\n  alpha\nbravo\n");
+        assert!(crate::workbench_app::input::handle_platform_event(&mut state, &key(0x55, cs)));
+        assert_eq!(state.controller.borrow().active_buffer_text().unwrap_or_default(), "charlie\n  alpha\nbravo\n");
+        assert!(crate::workbench_app::input::handle_platform_event(&mut state, &key(0x5A, 2)));
+        assert_eq!(state.controller.borrow().active_buffer_text().unwrap_or_default(), "CHARLIE\n  alpha\nbravo\n");
+        assert!(crate::workbench_app::input::handle_platform_event(&mut state, &key(0x5A, 2)));
+        assert_eq!(state.controller.borrow().active_buffer_text().unwrap_or_default(), "charlie\n  alpha\nbravo\n");
+
+        // Whole-doc sort when no multi-line selection (LF trailing newline preserved).
+        state.controller.borrow_mut().place_cursor_at_byte(0, false);
+        state.controller.borrow_mut().sort_lines_active(SortLinesOptions::default()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(state.controller.borrow().active_buffer_text().unwrap_or_default(), "  alpha\nbravo\ncharlie\n");
+        state.controller.borrow_mut().sort_lines_active(SortLinesOptions { descending: true, ..SortLinesOptions::default() }).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(state.controller.borrow().active_buffer_text().unwrap_or_default(), "charlie\nbravo\n  alpha\n");
+        assert!(crate::workbench_app::input::handle_platform_event(&mut state, &key(0x5A, 2)));
+        assert_eq!(state.controller.borrow().active_buffer_text().unwrap_or_default(), "  alpha\nbravo\ncharlie\n");
+
+        // Multi-cursor Ctrl+Y deletes both touched lines without clobbering clipboard in one undo step.
+        state.controller.borrow_mut().place_cursor_at_byte(1, false);
+        state.shell.w6.editor_extra_carets = vec![15];
+        state.shell.w6.multi_cursor_count = 2;
+        state.pending_commands.clear();
+        assert!(crate::workbench_app::input::handle_platform_event(&mut state, &key(0x59, 2)));
+        assert!(state.pending_commands.is_empty(), "Ctrl+Y must never touch the clipboard");
+        assert_eq!(state.controller.borrow().active_buffer_text().unwrap_or_default(), "bravo\n");
+        assert!(crate::workbench_app::input::handle_platform_event(&mut state, &key(0x5A, 2)));
+        assert_eq!(state.controller.borrow().active_buffer_text().unwrap_or_default(), "  alpha\nbravo\ncharlie\n");
+
+        drop(state);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -252,3 +252,104 @@ fn duplicate_command_handles_inline_selections_and_merged_line_blocks() {
     assert_eq!(two_lines.selections()[0].head, 8);
     assert_eq!(two_lines.selections()[1].head, 19);
 }
+
+#[test]
+fn join_lines_handles_whitespace_blank_lines_crlf_and_eof_newline() {
+    assert_eq!(join_lines("alpha  \n   beta\ngamma", 0, 0), "alpha beta\ngamma");
+    assert_eq!(join_lines("a\n   \nb\n   c\nd", 0, 3), "a b c\nd");
+    assert_eq!(join_lines("a  \r\n   b\r\nc\r\n", 0, 0), "a b\r\nc\r\n");
+    assert_eq!(join_lines("a\r\nb\r\n", 0, 1), "a b\r\n");
+    // Final content line with trailing EOF newline must not consume the trailing newline.
+    assert_eq!(join_lines("a\nb\n", 1, 1), "a\nb\n");
+    assert_eq!(join_lines("single", 0, 0), "single");
+}
+
+#[test]
+fn toggle_case_selection_handles_unicode_word_under_caret_and_cycles() {
+    use crate::editing_ops::toggle_case_selection;
+
+    let (t1, r1) = toggle_case_selection("let café = 1;", 6, 6);
+    assert_eq!(t1, "let CAFÉ = 1;");
+    assert_eq!(&t1[r1.0..r1.1], "CAFÉ");
+    let (t2, r2) = toggle_case_selection(&t1, r1.0, r1.1);
+    assert_eq!(t2, "let café = 1;");
+    assert_eq!(&t2[r2.0..r2.1], "café");
+
+    // Caret immediately after a word toggles that word; mixed case goes UPPER first.
+    let (m1, mr1) = toggle_case_selection("Hello world", 5, 5);
+    assert_eq!(m1, "HELLO world");
+    assert_eq!(mr1, (0, 5));
+    let (m2, mr2) = toggle_case_selection(&m1, mr1.0, mr1.1);
+    assert_eq!(m2, "hello world");
+    assert_eq!(mr2, (0, 5));
+
+    // Expanding Unicode case mapping preserves the grown selection range for round-trip toggle.
+    let (sz1, sr1) = toggle_case_selection("ß", 0, 1);
+    assert_eq!(sz1, "SS");
+    assert_eq!(sr1, (0, 2));
+    let (sz2, sr2) = toggle_case_selection(&sz1, sr1.0, sr1.1);
+    assert_eq!(sz2, "ss");
+    assert_eq!(sr2, (0, 2));
+
+    // Whitespace / uncased runs are clean no-ops.
+    assert_eq!(toggle_case_selection("   ", 1, 1), ("   ".to_owned(), (1, 1)));
+    assert_eq!(toggle_case_selection("1234", 0, 4), ("1234".to_owned(), (0, 4)));
+}
+
+#[test]
+fn sort_lines_preserves_lf_crlf_trailing_newline_and_stability() {
+    let asc = SortLinesOptions::default();
+    let desc = SortLinesOptions {
+        descending: true,
+        ..SortLinesOptions::default()
+    };
+    assert_eq!(sort_lines("c\na\nb\n", 0, usize::MAX, asc), "a\nb\nc\n");
+    assert_eq!(sort_lines("c\na\nb\n", 0, usize::MAX, desc), "c\nb\na\n");
+    assert_eq!(sort_lines("c\r\na\r\nb\r\n", 0, usize::MAX, asc), "a\r\nb\r\nc\r\n");
+    assert_eq!(sort_lines("c\r\na\r\nb", 0, usize::MAX, asc), "a\r\nb\r\nc");
+    assert_eq!(sort_lines("z\nfoo\nbar\na\n", 1, 2, asc), "z\nbar\nfoo\na\n");
+
+    let ci = SortLinesOptions {
+        case_insensitive: true,
+        ..SortLinesOptions::default()
+    };
+    assert_eq!(
+        sort_lines("B\na\nb\nA\n", 0, usize::MAX, ci),
+        "a\nA\nB\nb\n"
+    );
+}
+
+#[test]
+fn delete_line_multicursor_handles_non_adjacent_adjacent_crlf_and_eof() {
+    use crate::multicursor::{MultiCursorCommand, MultiCursorEditOptions, SelectionSet};
+    let opts = MultiCursorEditOptions::default();
+
+    // Non-adjacent lines keep distinct carets cleanly shifted.
+    let mut non_adj = SelectionSet::from_ranges(vec![(1, 1), (9, 9)], 0);
+    let out = non_adj.edit_each("aaa\nbbb\nccc\nddd\n", &MultiCursorCommand::DeleteLine, &opts);
+    assert_eq!(out.text, "bbb\nddd\n");
+    assert_eq!(non_adj.len(), 2);
+    assert_eq!(non_adj.selections()[0].head, 0);
+    assert_eq!(non_adj.selections()[1].head, 4);
+
+    // Adjacent lines including final line without trailing newline coalesce cleanly.
+    let mut adj = SelectionSet::from_ranges(vec![(4, 4), (8, 8)], 0);
+    let out_adj = adj.edit_each("aaa\nbbb\nccc", &MultiCursorCommand::DeleteLine, &opts);
+    assert_eq!(out_adj.text, "aaa");
+    assert_eq!(adj.len(), 1);
+    assert_eq!(adj.primary().head, 3);
+
+    // Two carets on the same line delete it only once.
+    let mut same = SelectionSet::from_ranges(vec![(0, 0), (2, 2)], 1);
+    let out_same = same.edit_each("one\r\ntwo\r\nthree\r\n", &MultiCursorCommand::DeleteLine, &opts);
+    assert_eq!(out_same.text, "two\r\nthree\r\n");
+    assert_eq!(same.len(), 1);
+    assert_eq!(same.primary().head, 0);
+
+    // Multi-byte UTF-8 and last line without trailing newline delete cleanly.
+    let src = "α\nβ\nγ";
+    let gamma_pos = src.find('γ').unwrap();
+    let mut utf8 = SelectionSet::from_ranges(vec![(0, 0), (gamma_pos, gamma_pos)], 0);
+    let out_utf8 = utf8.edit_each(src, &MultiCursorCommand::DeleteLine, &opts);
+    assert_eq!(out_utf8.text, "β");
+}

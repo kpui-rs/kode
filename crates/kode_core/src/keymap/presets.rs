@@ -77,6 +77,8 @@ const DEFAULT_PRESET_SPECS: &[(&str, &str, Option<&str>)] = &[
         ("Ctrl+Shift+Z", "editor.redo", Some("editorTextFocus")),
         ("Ctrl+Y", "editor.deleteLine", Some("editorTextFocus")),
         ("Ctrl+D", "editor.duplicateLine", Some("editorTextFocus")),
+        ("Ctrl+Shift+J", "editor.joinLines", Some("editorTextFocus")),
+        ("Ctrl+Shift+U", "editor.toggleCase", Some("editorTextFocus")),
         ("Ctrl+W", "editor.extendSelection", Some("editorTextFocus")),
         ("Ctrl+Shift+W", "editor.shrinkSelection", Some("editorTextFocus")),
         ("Alt+J", "editor.selectNextOccurrence", Some("editorTextFocus")),
