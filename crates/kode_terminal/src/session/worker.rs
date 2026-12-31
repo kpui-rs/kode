@@ -395,7 +395,7 @@ impl WorkerContext {
                 }
             }
             WorkerCommand::RequestFullSync => {
-                self.grid.request_full_repaint();
+                self.grid.request_full_repaint_with_scrollback();
                 self.dirty = true;
             }
             WorkerCommand::Shutdown => return true,
@@ -405,7 +405,7 @@ impl WorkerContext {
 
     fn publish_frame(&mut self) {
         if lock_recover(&self.published.latest).is_some() {
-            self.grid.request_full_repaint();
+            self.grid.request_full_repaint_with_scrollback();
         }
         if let Some(delta) = self.grid.take_delta(self.last_revision) {
             self.last_revision = delta.target_revision();

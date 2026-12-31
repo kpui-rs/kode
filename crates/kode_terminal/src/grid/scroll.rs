@@ -63,6 +63,8 @@ impl TermGrid {
         self.scrollback_reserved_bytes = 0;
         self.scrollback_head = 0;
         self.scrollback_len = 0;
+        self.scrollback_unpushed = 0;
+        self.scrollback_needs_snapshot = true;
     }
 
     fn scroll_up_full(&mut self, save_history: bool) {
@@ -95,11 +97,13 @@ impl TermGrid {
                 self.scrollback_reserved_bytes += row_bytes;
                 let slot = (self.scrollback_head + self.scrollback_len) % self.max_scrollback;
                 self.scrollback_len += 1;
+                self.scrollback_unpushed = self.scrollback_unpushed.saturating_add(1);
                 slot
             } else if self.scrollback_len > 0 {
                 let slot = self.scrollback_head;
                 self.release_scrollback_row(slot);
                 self.scrollback_head = (self.scrollback_head + 1) % self.max_scrollback;
+                self.scrollback_needs_snapshot = true;
                 slot
             } else {
                 self.release_primary_row(physical);

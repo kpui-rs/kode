@@ -294,6 +294,7 @@ impl TermGrid {
                 self.bg = saved.bg;
                 self.attrs = saved.attrs;
             }
+            self.scrollback_needs_snapshot = true;
         }
         self.request_full_repaint();
     }

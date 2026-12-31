@@ -12,6 +12,7 @@ mod keymap;
 pub(crate) mod layout_state;
 pub(crate) mod links;
 mod mirror;
+mod mirror_sync;
 pub(crate) mod palette;
 mod selection;
 mod session_io;
