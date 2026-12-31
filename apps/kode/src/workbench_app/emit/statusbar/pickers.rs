@@ -10,11 +10,11 @@ use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 mod layout;
 #[cfg(test)]
 pub(crate) use layout::{
-    PICKER_MARGIN_RIGHT_PX, compute_picker_card_width, compute_picker_origin,
-    estimated_picker_text_width,
+    EOL_FOOTER_HINT, EOL_FOOTER_HINT_ZH, PICKER_MARGIN_RIGHT_PX, compute_picker_card_width,
+    compute_picker_origin, estimated_picker_text_width,
 };
 pub(crate) use layout::{
-    ENCODING_REOPEN_HINT, ENCODING_SAVE_HINT, EOL_FOOTER_HINT, PICKER_CARD_CHROME_X_PX,
+    ENCODING_REOPEN_HINT, ENCODING_SAVE_HINT, EOL_FOOTER_PAD_X_PX, PICKER_CARD_CHROME_X_PX,
     PICKER_CARD_PAD_X_PX, PICKER_DEFAULT_CARD_W_PX, compute_picker_origin_for_font,
     picker_menu_a11y_label,
 };
@@ -278,8 +278,22 @@ fn emit_eol_picker(
                 .bind(StatusbarMsg::SetEol(idx as u8).encode()),
         );
     }
-    // Rewrites file bytes: state the impact so the user knows this is not a view-only toggle.
-    writer.text_styled(root.child(90), styles.text_dim, EOL_FOOTER_HINT);
+    // Converts in-memory buffer line endings; `4px` spacer + `4px` topbar_group gap aligns at `8px`.
+    let footer_hint = tr("statusbar-eol-footer-hint");
+    writer.begin_container(root.child(91), context.styles.shell.frame.topbar_group);
+    writer.begin_container(root.child(92), context.styles.shell.frame.fit_row);
+    if let Ok(over) = kpui::prelude::LayoutOverride::new_checked(
+        (EOL_FOOTER_PAD_X_PX - 4.0).max(0.0),
+        1.0,
+        0.0,
+        0.0,
+        kpui::prelude::LayoutOverrideFlags::FIXED_W,
+    ) {
+        writer.set_layout_override(over);
+    }
+    writer.end();
+    writer.text_styled(root.child(90), styles.text_dim, &footer_hint);
+    writer.end();
 }
 
 /// Emits split Reopen-with-Encoding and Save-with-Encoding actions with safety warnings.

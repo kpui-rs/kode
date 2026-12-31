@@ -74,10 +74,11 @@ fn busy_notice(state: &mut WorkbenchState) {
 
 /// Sets both the global notice, popup error block, and toast for a failed branch operation start.
 fn record_start_failure(state: &mut WorkbenchState, message: String, retry: Option<BranchRetry>) {
-    state.shell.notifications.push_bridged_notice(
+    state.shell.notifications.push_bridged_notice_with_key(
         crate::workbench_app::services::notifications::ToastSeverity::Error,
         &message,
         "git-branches",
+        Some(crate::workbench_app::services::notifications::GIT_BG_PROGRESS_KEY),
         crate::workbench_app::messages::feedback::current_epoch_ms(),
     );
     state.shell.notice = Some(message.clone());

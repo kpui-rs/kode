@@ -16,8 +16,6 @@ use crate::workbench_app::shell_state::ShellState;
 pub(crate) enum QuickActionId {
     UpdateProject,
     Commit,
-    Push,
-    NewBranch,
     NewWorktree,
     CheckoutTag,
 }
@@ -48,7 +46,9 @@ pub(crate) fn branch_action_matches(query: &str, label: &str, shortcut: &str) ->
 }
 
 /// Returns the ordered quick-action descriptors matching the emitter order.
-pub(crate) fn quick_action_specs(alt_held: bool) -> [(QuickActionId, String, &'static str); 6] {
+///
+/// `New Branch…` and `Push` are rendered only inside the top quick-action pill strip.
+pub(crate) fn quick_action_specs(alt_held: bool) -> [(QuickActionId, String, &'static str); 4] {
     let update_lbl = if alt_held {
         tr("git-branch-pull-rebase")
     } else {
@@ -60,16 +60,6 @@ pub(crate) fn quick_action_specs(alt_held: bool) -> [(QuickActionId, String, &'s
             QuickActionId::Commit,
             tr("git-branch-action-commit"),
             "Ctrl+K",
-        ),
-        (
-            QuickActionId::Push,
-            tr("git-branch-action-push"),
-            "Ctrl+Shift+K",
-        ),
-        (
-            QuickActionId::NewBranch,
-            tr("git-branch-action-new"),
-            "Ctrl+Alt+N",
         ),
         (
             QuickActionId::NewWorktree,

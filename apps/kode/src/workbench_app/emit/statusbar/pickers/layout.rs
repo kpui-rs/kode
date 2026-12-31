@@ -40,8 +40,12 @@ const ASCII_ADVANCE_RATIO: f32 = 6.5 / 12.0;
 /// Conservative full-width / CJK glyph advance ratio (`12.0px` at `12px` meta font).
 const WIDE_ADVANCE_RATIO: f32 = 1.0;
 
-/// Footer hint displayed inside the EOL picker popover.
-pub(crate) const EOL_FOOTER_HINT: &str = "Rewrites line endings in the file on disk";
+/// Footer hint displayed inside the EOL picker popover (English reference for width floor).
+pub(crate) const EOL_FOOTER_HINT: &str = "Converts buffer line endings (save to write to disk)";
+/// Chinese footer hint reference included in width calculation so switching locales never clips.
+pub(crate) const EOL_FOOTER_HINT_ZH: &str = "转换缓冲区换行符（保存后写入磁盘）";
+/// Left padding applied to the EOL footer row so it aligns with `picker_row` text (`8.0px`).
+pub(crate) const EOL_FOOTER_PAD_X_PX: f32 = 8.0;
 /// Footer hint displayed inside the Encoding picker in Reopen mode.
 pub(crate) const ENCODING_REOPEN_HINT: &str = "Re-decodes file bytes from disk";
 /// Footer hint displayed inside the Encoding picker in Save mode.
@@ -86,7 +90,12 @@ fn base_picker_card_width(
     let floor = match kind {
         StatusbarPickerKind::Eol => {
             let mut widest = 296.0 * scale;
-            widest = widest.max(estimated_picker_text_width(EOL_FOOTER_HINT, meta_px) + chrome);
+            let footer_chrome = chrome + EOL_FOOTER_PAD_X_PX * 2.0;
+            widest = widest.max(estimated_picker_text_width(EOL_FOOTER_HINT, meta_px) + footer_chrome);
+            widest =
+                widest.max(estimated_picker_text_width(EOL_FOOTER_HINT_ZH, meta_px) + footer_chrome);
+            let localized = tr("statusbar-eol-footer-hint");
+            widest = widest.max(estimated_picker_text_width(&localized, meta_px) + footer_chrome);
             for label in EOL_DISPLAY_LABELS {
                 // Account for the leading checkmark, space, and inner row horizontal padding.
                 widest =

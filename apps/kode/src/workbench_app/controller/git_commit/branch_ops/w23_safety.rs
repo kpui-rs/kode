@@ -368,7 +368,7 @@ pub(crate) fn dispatch_w23_action(
                 let short = crate::workbench_app::controller::git_log::reveal::short_commit_oid(&oid).to_owned();
                 state.pending_commands.push(kpui::platform::PlatformCommand::SetClipboardText { text: oid });
                 let notice = crate::workbench_app::i18n::tr_args("git-blame-copied-hash", &[("short", kode_core::i18n::ArgValue::Str(&short))]);
-                state.shell.notifications.push_bridged_notice(crate::workbench_app::services::notifications::ToastSeverity::Success, &notice, "Git", crate::workbench_app::messages::feedback::current_epoch_ms());
+                state.shell.notifications.push_bridged_notice_with_key(crate::workbench_app::services::notifications::ToastSeverity::Success, &notice, "Git", Some(crate::workbench_app::services::notifications::GIT_BG_PROGRESS_KEY), crate::workbench_app::messages::feedback::current_epoch_ms());
                 state.shell.notice = Some(notice);
             }
         }

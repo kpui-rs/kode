@@ -82,10 +82,6 @@ pub(super) const fn argb_to_color(argb: u32) -> Color {
 pub(super) enum BranchActionGlyph {
     /// Diagonal bottom-left update/pull arrow with corner L-stop (`↙`).
     UpdateDownLeft,
-    /// Diagonal top-right push arrow (`↗`).
-    PushUpRight,
-    /// Compact header update down-left arrow into an open bottom-left bracket.
-    HeaderUpdate,
 }
 
 /// Builds a closed rounded-rectangle polygon for crisp `FillPolygon` badges.
@@ -218,41 +214,6 @@ pub(super) fn emit_action_glyph(
                     Point::new(Px(9.8), Px(12.0)),
                 ],
                 stroke_width: sw,
-                color,
-            },
-        ],
-        BranchActionGlyph::PushUpRight => vec![
-            VectorCommand::Line {
-                from: Point::new(Px(3.8), Px(12.2)),
-                to: Point::new(Px(11.8), Px(4.2)),
-                stroke_width: sw,
-                color,
-            },
-            VectorCommand::StrokePolyline {
-                points: vec![
-                    Point::new(Px(6.2), Px(4.0)),
-                    Point::new(Px(12.0), Px(4.0)),
-                    Point::new(Px(12.0), Px(9.8)),
-                ],
-                stroke_width: sw,
-                color,
-            },
-        ],
-        BranchActionGlyph::HeaderUpdate => vec![
-            // Single clean down-left arrow into a bottom-left bracket for razor-sharp 14-16px rendering.
-            VectorCommand::Line {
-                from: Point::new(Px(12.0), Px(4.0)),
-                to: Point::new(Px(4.2), Px(11.8)),
-                stroke_width: Px(1.25),
-                color,
-            },
-            VectorCommand::StrokePolyline {
-                points: vec![
-                    Point::new(Px(4.0), Px(6.5)),
-                    Point::new(Px(4.0), Px(12.0)),
-                    Point::new(Px(9.5), Px(12.0)),
-                ],
-                stroke_width: Px(1.25),
                 color,
             },
         ],

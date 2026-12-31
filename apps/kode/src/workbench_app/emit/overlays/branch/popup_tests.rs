@@ -361,7 +361,7 @@ fn clicking_non_current_branch_row_opens_menu_and_checkout_switches_real_repo() 
         .kernel()
         .committed_a11y(session.scopes.overlay, submenu_idx as u32)
         .unwrap_or_else(|| panic!("submenu must expose a11y metadata"));
-    assert_eq!(submenu_role, kpui::prelude::SemanticRole::Menu);
+    assert_eq!(submenu_role, SemanticRole::Menu);
 
     let checkout_label = tr("git-branch-checkout");
     assert_eq!(checkout_label, "Checkout");
@@ -372,7 +372,7 @@ fn clicking_non_current_branch_row_opens_menu_and_checkout_switches_real_repo() 
                 .kernel()
                 .committed_a11y(session.scopes.overlay, idx as u32)
                 .is_some_and(|(role, label)| {
-                    role == kpui::prelude::SemanticRole::MenuItem && label == checkout_label
+                    role == SemanticRole::MenuItem && label == checkout_label
                 })
         })
         .unwrap_or_else(|| panic!("submenu must expose Checkout MenuItem"));

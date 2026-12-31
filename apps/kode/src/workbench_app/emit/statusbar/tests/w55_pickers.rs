@@ -8,25 +8,32 @@ use kpui::prelude::{HeadlessHost, NodeKey, Px, SemanticRole, Size, WindowId};
 
 use super::super::actions::StatusbarMsg;
 use super::super::pickers::{
-    EOL_FOOTER_HINT, INDENT_OPTIONS, StatusbarPickerKind, StatusbarPickerState,
-    compute_picker_card_width, compute_picker_origin, estimated_picker_text_width,
+    EOL_FOOTER_HINT, EOL_FOOTER_HINT_ZH, EOL_FOOTER_PAD_X_PX, INDENT_OPTIONS,
+    StatusbarPickerKind, StatusbarPickerState, compute_picker_card_width, compute_picker_origin,
+    estimated_picker_text_width,
 };
+use crate::workbench_app::i18n::tr_in;
 use crate::workbench_app::messages::WorkbenchMsg;
+use kode_core::i18n::LocaleId;
 
 /// Verifies EOL and Encoding picker cards comfortably fit EN/ZH footer hints with `>= 16px`
 /// horizontal padding and reserve a `>= 12px` right clearance from `viewport_w`.
 #[test]
 fn statusbar_picker_cards_fit_footer_hints_and_right_margin() {
     let state = StatusbarPickerState::default();
-    let eol_hint_w = estimated_picker_text_width(EOL_FOOTER_HINT, 12.0);
+    assert_eq!(tr_in(LocaleId::EnUs, "statusbar-eol-footer-hint"), EOL_FOOTER_HINT);
+    assert_eq!(tr_in(LocaleId::ZhCn, "statusbar-eol-footer-hint"), EOL_FOOTER_HINT_ZH);
     for viewport_w in [1280.0_f32, 900.0] {
         let eol_w = compute_picker_card_width(viewport_w, StatusbarPickerKind::Eol, &state);
         let (eol_x, _, _) =
             compute_picker_origin(viewport_w, 820.0, StatusbarPickerKind::Eol, &state);
-        assert!(
-            eol_w - 2.0 - eol_hint_w >= 16.0,
-            "EOL card ({eol_w}px) must fit footer ({eol_hint_w}px) with >= 16px horizontal padding"
-        );
+        for hint in [EOL_FOOTER_HINT, EOL_FOOTER_HINT_ZH] {
+            let eol_hint_w = estimated_picker_text_width(hint, 12.0);
+            assert!(
+                eol_w - 2.0 - EOL_FOOTER_PAD_X_PX - eol_hint_w >= 16.0,
+                "EOL card ({eol_w}px) must fit `{hint}` ({eol_hint_w}px) with >= 16px horizontal padding"
+            );
+        }
         assert!(
             eol_x + eol_w <= viewport_w - 12.0 + f32::EPSILON,
             "EOL card must keep >= 12px right margin at {viewport_w}px: x={eol_x}, w={eol_w}"
