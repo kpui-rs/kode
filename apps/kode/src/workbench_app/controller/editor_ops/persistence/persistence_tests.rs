@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use kode_buffer::{ByteOffset, LineEnding, TextEncoding};
-use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
+use kpui::prelude::HeadlessHost;
 
 use super::{AutoSaveMode, AutoSaveScheduler};
 use crate::workbench_app::controller::KodeWorkbench;
@@ -31,10 +31,7 @@ fn temp_ws(tag: &str) -> PathBuf {
 }
 
 fn open_session(dir: &std::path::Path) -> crate::fixture::WorkbenchSession<HeadlessHost> {
-    let settings = kode_core::WorkbenchSettings::new().with_font_size_px(14.0);
-    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
-    crate::fixture::create_workbench_runtime(&settings, host, dir, WindowId::INVALID)
-        .unwrap_or_else(|e| panic!("init: {e}"))
+    crate::test_support::open_session(dir, crate::workbench_app::theme::UiTheme::Dark)
 }
 
 #[test]

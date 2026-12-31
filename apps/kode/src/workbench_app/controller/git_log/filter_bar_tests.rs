@@ -30,22 +30,13 @@ fn init_git_repo(dir: &Path, file: &str, body: &str) {
     }
     fs::write(&full, body).unwrap_or_else(|e| panic!("write: {e}"));
     for args in [
-        vec!["init", "-b", "main"],
-        vec!["config", "user.email", "t@example.com"],
-        vec!["config", "user.name", "Tester"],
-        vec!["add", "."],
-        vec!["commit", "--quiet", "-m", "initial commit"],
+        &["init", "-b", "main"][..],
+        &["config", "user.email", "t@example.com"][..],
+        &["config", "user.name", "Tester"][..],
+        &["add", "."][..],
+        &["commit", "--quiet", "-m", "initial commit"][..],
     ] {
-        let out = std::process::Command::new("git")
-            .current_dir(dir)
-            .args(args)
-            .output()
-            .unwrap_or_else(|e| panic!("git: {e}"));
-        assert!(
-            out.status.success(),
-            "git failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let _ = crate::test_support::run_git(dir, args);
     }
 }
 

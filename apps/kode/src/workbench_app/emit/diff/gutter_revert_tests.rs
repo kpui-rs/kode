@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use kode_core::i18n::ArgValue;
 use kode_core::WorkbenchSettings;
 use kode_git::{DiffCompareMode, DiffViewLayout, HunkId};
+use kpui::kit::contrast_ratio;
 use kpui::prelude::{Color, HeadlessHost, LocalNodeKey, NodeKey, Px, SemanticRole, Size, Slot, WindowId};
 
 use super::center_gutter::{format_hunk_revert_label, hunk_arrow_color};
@@ -46,18 +47,7 @@ impl TempRepo {
     }
 
     fn git(&self, args: &[&str]) -> String {
-        let out = std::process::Command::new("git")
-            .arg("-C")
-            .arg(&self.dir)
-            .args(args)
-            .output()
-            .unwrap_or_else(|e| panic!("git {args:?} failed: {e}"));
-        assert!(
-            out.status.success(),
-            "git {args:?} stderr: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).into_owned()
+        crate::test_support::run_git(&self.dir, args)
     }
 
     fn write(&self, rel: &str, text: &str) {
@@ -135,25 +125,6 @@ fn composite_over(fg: Color, alpha_u8: u8, bg: Color) -> Color {
     let [br, bg_c, bb, _] = bg.to_rgba8_premul();
     let blend = |f: u8, b: u8| (f32::from(f) * a + f32::from(b) * (1.0 - a)).round() as u8;
     Color::from_rgba8_unpremultiplied(blend(fr, br), blend(fg_c, bg_c), blend(fb, bb), 255)
-}
-
-fn relative_luminance(c: Color) -> f32 {
-    let [r, g, b, _] = c.to_rgba8_premul();
-    let chan = |v: u8| {
-        let s = f32::from(v) / 255.0;
-        if s <= 0.04045 {
-            s / 12.92
-        } else {
-            ((s + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * chan(r) + 0.7152 * chan(g) + 0.0722 * chan(b)
-}
-
-fn contrast_ratio(a: Color, b: Color) -> f32 {
-    let (l1, l2) = (relative_luminance(a), relative_luminance(b));
-    let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
-    (hi + 0.05) / (lo + 0.05)
 }
 
 #[test]

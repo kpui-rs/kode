@@ -265,25 +265,6 @@ fn build_status_view_exposes_enclosing_local_outline_symbol_without_lsp() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn srgb_luminance(color: kpui::types::Color) -> f32 {
-    let [r, g, b, _] = color.to_rgba8_premul();
-    let lin = |ch: u8| {
-        let v = f32::from(ch) / 255.0;
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
-}
-
-fn wcag_contrast(fg: kpui::types::Color, bg: kpui::types::Color) -> f32 {
-    let l1 = srgb_luminance(fg);
-    let l2 = srgb_luminance(bg);
-    (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
-}
-
 #[derive(Debug)]
 struct PopupWakeHost {
     viewport: kpui::prelude::Size<kpui::prelude::Px>,
@@ -485,7 +466,7 @@ fn breadcrumb_popup_selected_row_uses_wcag_blue_selection_in_dark_and_light() {
                 assert_eq!(fg, theme.colors().text_body, "Light popup selected text must be dark ink");
             }
         }
-        let ratio = wcag_contrast(fg, bg);
+        let ratio = kpui::kit::contrast_ratio(fg, bg);
         assert!(
             ratio >= 4.5,
             "{theme:?} selected label contrast {ratio:.2}:1 must meet WCAG AA >= 4.5:1"
