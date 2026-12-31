@@ -133,6 +133,44 @@ fn scan_list_marker(bytes: &[u8], start: usize) -> Option<usize> {
     None
 }
 
+/// Scans inline Markdown constructs (`code`, links, strikethrough, bold, italic) on one line.
+///
+/// Reused by Tree-sitter's block-only Markdown grammar when no external `markdown_inline` DLL is
+/// installed, keeping inline highlighting identical across both backends.
+pub(super) fn tokenize_inline_markdown(bytes: &[u8], out: &mut Vec<HighlightSpan>) {
+    out.clear();
+    scan_inline_markdown(bytes, 0, out);
+}
+
+/// Scans leading blockquote (`> `) and list (`- `, `* `, `+ `, `1. `) markers before `inline_start`.
+///
+/// Tree-sitter's Markdown query marks these structural prefixes as neutral `@punctuation.special`,
+/// so emitting them here restores distinct quote/list colors without touching fenced code blocks.
+pub(super) fn tokenize_markdown_prefix_markers(
+    line_bytes: &[u8],
+    inline_start: usize,
+    out: &mut Vec<HighlightSpan>,
+) {
+    let limit = inline_start.min(line_bytes.len());
+    let Some(first) = line_bytes[..limit].iter().position(|byte| !is_space(*byte)) else {
+        return;
+    };
+    let mut cursor = first;
+    if let Some(after_quote) = scan_blockquote_prefix(&line_bytes[..limit], cursor) {
+        push_span(out, cursor, after_quote, TOKEN_TYPE);
+        cursor = after_quote;
+        while cursor < limit && is_space(line_bytes[cursor]) {
+            cursor += 1;
+        }
+    }
+    if cursor < limit
+        && let Some(marker_end) = scan_list_marker(line_bytes, cursor)
+        && marker_end <= limit
+    {
+        push_span(out, cursor, marker_end, TOKEN_NUMBER);
+    }
+}
+
 /// Scans inline code, links/images, bold, and italic spans within one line fragment.
 fn scan_inline_markdown(bytes: &[u8], mut cursor: usize, out: &mut Vec<HighlightSpan>) {
     while cursor < bytes.len() {

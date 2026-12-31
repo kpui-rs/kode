@@ -189,3 +189,61 @@ fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
     }
     idx
 }
+
+#[cfg(windows)]
+#[test]
+fn markdown_dll_overlays_inline_styles_and_prefixes_without_breaking_fences() {
+    let grammars_dir = grammars_test_dir();
+    if !grammars_dir.join("markdown.dll").is_file() {
+        return;
+    }
+    let queries_dir = workspace_root().join("apps").join("kode").join("assets").join("queries");
+    let mut registry = GrammarRegistry::new(&grammars_dir, &queries_dir);
+    let status = registry.ensure_loaded("markdown").clone();
+    assert!(matches!(status, GrammarStatus::Ready { .. }), "markdown status: {status:?}");
+    let mut doc = registry
+        .grammar("markdown")
+        .and_then(LoadedGrammar::new_document)
+        .unwrap_or_else(|| panic!("expected markdown TsDocument"));
+    let src = concat!(
+        "# Title\n\n",
+        "Mix **bold** *italic* ***both*** ~~strike~~ `code` [Go Section 2](#section-2)\n\n",
+        "> Quoted `note` here\n\n",
+        "- List item with **strong**\n\n",
+        "```rust\n",
+        "fn main() { let x = 1; }\n",
+        "```\n",
+    );
+    assert!(doc.parse(src));
+    let spans = registry.query_spans_with_injections("markdown", &doc, src, 0, src.len());
+    let span_covering = |needle: &str| {
+        let start = src.find(needle).unwrap_or_else(|| panic!("missing {needle}")) as u32;
+        let end = start + needle.len() as u32;
+        spans
+            .iter()
+            .find(|s| s.start_byte <= start && s.end_byte >= end)
+            .map(|s| s.token_kind)
+    };
+    assert_eq!(span_covering("Title"), Some(crate::TOKEN_MARKDOWN_CODE));
+    assert_eq!(span_covering("**bold**"), Some(TOKEN_KEYWORD));
+    assert_eq!(span_covering("*italic*"), Some(TOKEN_COMMENT));
+    assert_eq!(span_covering("***both***"), Some(TOKEN_KEYWORD));
+    assert_eq!(span_covering("~~strike~~"), Some(TOKEN_COMMENT));
+    assert_eq!(span_covering("`code`"), Some(TOKEN_STRING));
+    assert_eq!(span_covering("[Go Section 2](#section-2)"), Some(crate::TOKEN_ATTRIBUTE));
+    assert_eq!(span_covering(">"), Some(crate::TOKEN_TYPE));
+    let list_dash = src.find("- List item").unwrap_or(0) as u32;
+    assert_eq!(
+        spans
+            .iter()
+            .find(|s| s.start_byte <= list_dash && s.end_byte > list_dash)
+            .map(|s| s.token_kind),
+        Some(TOKEN_NUMBER)
+    );
+    // Fenced code must still be present and never polluted by markdown_inline.
+    let fn_start = src.find("fn main").unwrap_or(0) as u32;
+    assert!(
+        spans.iter().any(|s| s.start_byte <= fn_start && s.end_byte > fn_start),
+        "fenced rust code lost syntax spans: {spans:?}"
+    );
+}

@@ -8,7 +8,9 @@ pub(crate) mod language;
 pub use language::{Language, LanguageResolution};
 
 use crate::{HighlightSpan, LexerState, SyntaxBackend};
-use engine::tokenize_fragment;
+use engine::{
+    tokenize_fragment, tokenize_markdown_inline_fragment, tokenize_markdown_line_prefix,
+};
 
 /// Low-cost lexer that keeps its language fixed for an open document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +62,31 @@ impl FastLexer {
             return state_in;
         }
         self.tokenize_fragment(line, state_in, out, true)
+    }
+
+    /// Tokenizes inline Markdown spans on one bounded line without block-prefix heuristics.
+    pub(crate) fn tokenize_markdown_inline(line: &str, out: &mut Vec<HighlightSpan>) {
+        if line.len() > super::MAX_MINIFIED_LINE_CHARS.saturating_mul(4)
+            || line.chars().count() > super::MAX_MINIFIED_LINE_CHARS
+        {
+            out.clear();
+            return;
+        }
+        tokenize_markdown_inline_fragment(line, out);
+    }
+
+    /// Tokenizes leading blockquote/list markers preceding an inline Markdown region.
+    pub(crate) fn tokenize_markdown_prefix(
+        line: &str,
+        inline_col: usize,
+        out: &mut Vec<HighlightSpan>,
+    ) {
+        if line.len() > super::MAX_MINIFIED_LINE_CHARS.saturating_mul(4)
+            || line.chars().count() > super::MAX_MINIFIED_LINE_CHARS
+        {
+            return;
+        }
+        tokenize_markdown_line_prefix(line, inline_col, out);
     }
 }
 

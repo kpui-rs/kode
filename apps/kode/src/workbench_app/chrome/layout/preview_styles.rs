@@ -80,6 +80,8 @@ pub(crate) struct PreviewStyles {
     pub(crate) inline_link_bold: StyleId,
     pub(crate) inline_code_bg: StyleId,
     pub(crate) inline_strike_bg: StyleId,
+    pub(crate) inline_strike_line: StyleId,
+    pub(crate) inline_strike_wrap: StyleId,
 }
 
 impl PreviewStyles {
@@ -164,6 +166,15 @@ pub(crate) fn register(
         inline_link_bold: inline_span_style(setup, pal.link_fg, FontFamily::UiSans, FontWeight::BOLD, FontStyle::Normal, fs.base())?,
         inline_code_bg: code_capsule_style(setup, pal.code_pill_bg, pal.code_pill_border)?,
         inline_strike_bg: bg_highlight_style(setup, pal.strike_bg)?,
+        inline_strike_line: bg_highlight_style(setup, pal.strike_fg)?,
+        inline_strike_wrap: container(
+            setup,
+            column(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Stretch)
+                .with_overflow(OverflowAxes::all(Overflow::Clip)),
+            Color::TRANSPARENT,
+            colors.text_body,
+            fs.base(),
+        )?,
     })
 }
 

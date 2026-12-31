@@ -169,6 +169,17 @@ impl GrammarRegistry {
         }
         let regions = base_grammar.query_injections(doc, source, range_start, range_end);
         for region in regions {
+            if lang_id == "markdown"
+                && region.language.trim().eq_ignore_ascii_case("markdown_inline")
+            {
+                spans = apply_markdown_inline_fallback(
+                    &spans,
+                    source,
+                    region.start_byte,
+                    region.end_byte,
+                );
+                continue;
+            }
             let Some(child_lang) = canonical_injection_lang(&region.language) else {
                 continue;
             };
@@ -220,6 +231,100 @@ impl GrammarRegistry {
     pub fn grammars_dir(&self) -> &Path {
         &self.grammars_dir
     }
+}
+
+/// Overlays inline Markdown tokens and dropped quote/list prefixes for block-only grammars.
+///
+/// External `markdown.dll` omits `markdown_inline` rules and maps `>`/`-`/`1.` to neutral
+/// `@punctuation.special`. Overlaying `FastLexer`'s inline tokenizer restores `**bold**`,
+/// `*italic*`, `***bold italic***`, `~~strike~~`, `` `code` ``, `[text](url)`, and prefix
+/// markers while preserving existing heading/base spans across unstyled gaps.
+fn apply_markdown_inline_fallback(
+    base: &[HighlightSpan],
+    source: &str,
+    region_start: usize,
+    region_end: usize,
+) -> Vec<HighlightSpan> {
+    let Some(slice) = source.get(region_start..region_end) else {
+        return base.to_vec();
+    };
+    let mut injected = Vec::new();
+    let mut prefix_buf = Vec::new();
+    let mut line_buf = Vec::new();
+    let mut rel_offset = 0_usize;
+
+    for raw_line in slice.split_inclusive('\n') {
+        let abs_start = region_start.saturating_add(rel_offset);
+        let line_no_eol = raw_line.trim_end_matches(['\r', '\n']);
+        if !line_no_eol.is_empty() {
+            FastLexer::tokenize_markdown_inline(line_no_eol, &mut line_buf);
+            if let Ok(base_off) = u32::try_from(abs_start) {
+                for span in &line_buf {
+                    injected.push(HighlightSpan::new(
+                        span.start_byte.saturating_add(base_off),
+                        span.end_byte.saturating_add(base_off),
+                        span.token_kind,
+                        span.flags,
+                    ));
+                }
+            }
+        }
+        // Restore blockquote (`> `) and list (`- `, `* `, `1. `) markers on this physical line.
+        let phys_start = source[..abs_start]
+            .rfind('\n')
+            .map_or(0, |pos| pos.saturating_add(1));
+        if phys_start < abs_start
+            && let Some(line_text) = source.get(phys_start..abs_start)
+            && let Ok(phys_off) = u32::try_from(phys_start)
+        {
+            prefix_buf.clear();
+            FastLexer::tokenize_markdown_prefix(line_text, abs_start - phys_start, &mut prefix_buf);
+            for span in &prefix_buf {
+                injected.push(HighlightSpan::new(
+                    span.start_byte.saturating_add(phys_off),
+                    span.end_byte.saturating_add(phys_off),
+                    span.token_kind,
+                    span.flags,
+                ));
+            }
+        }
+        rel_offset = rel_offset.saturating_add(raw_line.len());
+    }
+
+    if injected.is_empty() {
+        return base.to_vec();
+    }
+    injected.sort_unstable_by_key(|s| (s.start_byte, s.end_byte));
+    subtract_and_merge_spans(base, &injected)
+}
+
+/// Overlays `injected` spans onto `base`, keeping `base` intact across every uncovered gap.
+fn subtract_and_merge_spans(base: &[HighlightSpan], injected: &[HighlightSpan]) -> Vec<HighlightSpan> {
+    let mut out = Vec::with_capacity(base.len() + injected.len());
+    for &b in base {
+        let mut cursor = b.start_byte;
+        for &ov in injected {
+            if ov.end_byte <= cursor {
+                continue;
+            }
+            if ov.start_byte >= b.end_byte {
+                break;
+            }
+            if ov.start_byte > cursor {
+                out.push(HighlightSpan::new(cursor, ov.start_byte, b.token_kind, b.flags));
+            }
+            cursor = cursor.max(ov.end_byte);
+            if cursor >= b.end_byte {
+                break;
+            }
+        }
+        if cursor < b.end_byte {
+            out.push(HighlightSpan::new(cursor, b.end_byte, b.token_kind, b.flags));
+        }
+    }
+    out.extend_from_slice(injected);
+    out.sort_unstable_by_key(|s| (s.start_byte, s.end_byte));
+    out
 }
 
 /// Pluggable syntax engine preferring a loaded `tree-sitter` DLL and falling back to `FastLexer`.
