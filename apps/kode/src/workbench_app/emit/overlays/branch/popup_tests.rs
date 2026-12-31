@@ -483,7 +483,7 @@ fn wave21_popup_emits_two_action_sections_multi_repo_squares_and_amber_head_tag(
     rt.rebuild_frame().unwrap_or_else(|e| panic!("frame: {e}"));
     let slots = rt.kernel().committed_scope_slots(scope).unwrap_or_else(|| panic!("slots"));
     let texts: Vec<String> = slots.iter().filter_map(|s| rt.kernel().committed_text(scope, s).map(str::to_string)).collect();
-    for expected in ["Update Project…", "Ctrl+T", "Commit…", "Ctrl+K", "Push…", "Ctrl+Shift+K", "New Branch…", "Ctrl+Alt+N", "New Worktree…", "Checkout Tag or Revision…", "kode", "kpui", "Local Branches in kode"] {
+    for expected in ["Update Project…", "Ctrl+T", "Commit…", "Ctrl+K", "Fetch", "Pull", "Push", "New Branch…", "New Worktree…", "Checkout Tag or Revision…", "kode", "kpui", "Local Branches in kode"] {
         assert!(texts.iter().any(|t| t == expected), "missing expected popup text: {expected}; got {texts:?}");
     }
     let popup = NodeKey::from_str("kode/popup/menu");
@@ -492,7 +492,7 @@ fn wave21_popup_emits_two_action_sections_multi_repo_squares_and_amber_head_tag(
     let sq_slot = slots.iter().find(|s| s.key == first_repo_square).unwrap_or_else(|| panic!("square"));
     let sq_cmds = rt.kernel().committed_canvas_commands(scope, sq_slot).unwrap_or_else(|| panic!("canvas cmds"));
     assert!(matches!(sq_cmds.first(), Some(kpui::types::VectorCommand::FillPolygon { color, .. }) if *color == widgets::argb_to_color(widgets::repo_badge_color_in_workspace_u32("kode", ["kode", "kpui"]))));
-    let hdr_slot = slots.iter().find(|s| s.key == popup.child(1).child(4).child(1)).unwrap_or_else(|| panic!("header update"));
-    let hdr_cmds = rt.kernel().committed_canvas_commands(scope, hdr_slot).unwrap_or_else(|| panic!("hdr cmds"));
-    assert_eq!(hdr_cmds.len(), 2, "HeaderUpdate must be a single down-left arrow + bracket");
+    // Redundant header Fetch icon (child 4) was removed in favor of the quick strip below; Settings gear (child 5) remains.
+    assert!(!slots.iter().any(|s| s.key == popup.child(1).child(4)), "redundant header Fetch icon must be omitted");
+    assert!(slots.iter().any(|s| s.key == popup.child(1).child(5)), "Settings gear icon must remain");
 }
