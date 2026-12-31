@@ -146,22 +146,15 @@ impl KodeWorkbench {
     /// Rebinds open document paths inside `DocumentRegistry` after rename/cut-paste/drag moves.
     ///
     /// Matches by canonical key when available and falls back to normalized `display_path`
-    /// (including descendants of moved folders) because `old_path` no longer exists on disk
-    /// after the filesystem rename completes.
+    /// (including descendants of moved folders, case-folded on Windows) because `old_path` no
+    /// longer exists on disk after the filesystem rename completes. Single-owned document buffers,
+    /// dirty state, undo history, and all split-pane view cursors/scrolls stay intact.
     pub(crate) fn apply_path_rewrites(&mut self, rewrites: &[crate::explorer::ops::PathRewrite]) {
         let root_norm = kode_core::strip_verbatim_prefix(&self.root.to_string_lossy())
             .replace('\\', "/");
         let root_trim = root_norm.trim_end_matches('/');
         let norm_rel = |raw: &str| -> String {
-            let cleaned = kode_core::strip_verbatim_prefix(raw).replace('\\', "/");
-            let trimmed = cleaned.trim().trim_start_matches("./").trim_matches('/');
-            if let Some(rest) = trimmed.strip_prefix(root_trim)
-                && (rest.is_empty() || rest.starts_with('/'))
-            {
-                rest.trim_matches('/').to_owned()
-            } else {
-                trimmed.to_owned()
-            }
+            strip_root_prefix(raw, root_trim)
         };
         let mut rebound = false;
         for rw in rewrites {
@@ -179,7 +172,7 @@ impl KodeWorkbench {
                     let display_norm = norm_rel(doc.display_path());
                     let is_exact = doc.resource_key()
                         == &kode_core::services::ResourceKey::File(old_abs.clone())
-                        || display_norm == old_norm;
+                        || paths_equal_platform(&display_norm, &old_norm);
                     if is_exact {
                         return Some((
                             doc.resource_id(),
@@ -187,7 +180,7 @@ impl KodeWorkbench {
                             new_norm.clone(),
                         ));
                     }
-                    display_norm.strip_prefix(&old_prefix).map(|suffix| {
+                    strip_dir_prefix_platform(&display_norm, &old_prefix).map(|suffix| {
                         let new_display = format!("{new_norm}/{suffix}");
                         (
                             doc.resource_id(),
@@ -209,6 +202,7 @@ impl KodeWorkbench {
         }
         if rebound {
             self.bump_tabs_gen();
+            self.git_refresh_dirty = true;
         }
     }
 
@@ -463,6 +457,30 @@ pub(super) fn lock_recover<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> 
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Strips a verbatim prefix and workspace root prefix (case-folded on Windows).
+fn strip_root_prefix(raw: &str, root_trim: &str) -> String {
+    let cleaned = kode_core::strip_verbatim_prefix(raw).replace('\\', "/");
+    let trimmed = cleaned.trim().trim_start_matches("./").trim_matches('/');
+    match strip_dir_prefix_platform(trimmed, root_trim) {
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => rest.trim_matches('/').to_owned(),
+        _ => trimmed.to_owned(),
+    }
+}
+
+/// Compares normalized relative paths using platform case semantics.
+fn paths_equal_platform(left: &str, right: &str) -> bool {
+    if cfg!(windows) { left.eq_ignore_ascii_case(right) } else { left == right }
+}
+
+/// Strips a prefix using platform case semantics without splitting UTF-8 char boundaries.
+fn strip_dir_prefix_platform<'a>(path: &'a str, prefix: &str) -> Option<&'a str> {
+    if cfg!(windows) {
+        path.get(..prefix.len()).filter(|h| h.eq_ignore_ascii_case(prefix)).map(|_| &path[prefix.len()..])
+    } else {
+        path.strip_prefix(prefix)
+    }
 }
 
 #[cfg(test)]

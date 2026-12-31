@@ -10,6 +10,7 @@ use super::super::common::{RenderContext, key};
 use crate::theme::metrics::{LEFT_DOCK, TREE_INDENT, TREE_ROW as ROW_HEIGHT_PX};
 use crate::workbench_app::chrome::tokens::{FILE_ICON_GRID_PX, UI_FONT};
 
+pub(crate) mod drag_ghost;
 mod git_dir_status;
 mod inline_widgets;
 mod label;
@@ -17,6 +18,10 @@ pub(crate) mod new_popup;
 mod row_helpers;
 pub(crate) mod view_options;
 
+pub(crate) use self::drag_ghost::{
+    DragGhostMode, DragGhostSnapshot, DropHoverValidity, set_drag_ghost_invalid,
+    set_drag_ghost_mirror, set_trash_batch_mirror, snapshot_trash_batch,
+};
 pub(crate) use self::inline_widgets::{
     InlineNameMirror, drag_impact_hash, set_cut_paths_mirror, set_drag_active_mirror,
     set_drag_copy_mirror, set_drag_hover_invalid_mirror, set_inline_name_mirror,
@@ -126,6 +131,7 @@ pub(crate) fn emit_with_context_menu(
         let dock_w = left_dock_width_px(context);
         let filter_h = crate::explorer::viewport::filter_height_px(filter_open);
         emit_tree_rows(writer, context, node, secondary_route, dock_w, filter_h + badge_h);
+        drag_ghost::emit_drag_ghost_badge(writer, context, node.child(23), dock_w, filter_h + badge_h);
         if let Some(thumb) = overlay_thumb {
             let live_left_w = left_dock_width_px(context);
             let track_x = (live_left_w
