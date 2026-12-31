@@ -15,13 +15,21 @@ use crate::workbench_app::messages::WorkbenchState;
 
 /// Rewrites the active buffer's line endings through an undoable transaction.
 pub(super) fn apply_eol_choice(state: &mut WorkbenchState, idx: u8) {
+    use crate::workbench_app::messages::feedback::current_epoch_ms;
+    use crate::workbench_app::services::notifications::ToastSeverity;
+
     state.shell.statusbar_picker.close();
     let Some(target) = line_ending_from_index(idx) else {
         let label = EOL_OPTIONS.get(idx as usize).copied().unwrap_or("unknown");
-        state.shell.notice = Some(tr_args(
+        let msg = tr_args(
             "statusbar-eol-unsupported",
             &[("label", ArgValue::Str(label))],
-        ));
+        );
+        state
+            .shell
+            .notifications
+            .push_bridged_notice(ToastSeverity::Warning, &msg, "Editor", current_epoch_ms());
+        state.shell.notice = Some(msg);
         return;
     };
     let label = EOL_OPTIONS[idx as usize];
@@ -30,10 +38,25 @@ pub(super) fn apply_eol_choice(state: &mut WorkbenchState, idx: u8) {
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_string())
         .and_then(|mut c| c.convert_active_line_ending_undoable(target));
-    state.shell.notice = Some(match result {
-        Ok(_) => tr_args("statusbar-eol-switched", &[("label", ArgValue::Str(label))]),
-        Err(err) => tr_args("statusbar-eol-failed", &[("err", ArgValue::Str(&err))]),
-    });
+    let (severity, msg) = match result {
+        Ok(true) => (
+            ToastSeverity::Success,
+            tr_args("statusbar-eol-switched", &[("label", ArgValue::Str(label))]),
+        ),
+        Ok(false) => (
+            ToastSeverity::Info,
+            tr_args("statusbar-eol-switched", &[("label", ArgValue::Str(label))]),
+        ),
+        Err(err) => (
+            ToastSeverity::Error,
+            tr_args("statusbar-eol-failed", &[("err", ArgValue::Str(&err))]),
+        ),
+    };
+    state
+        .shell
+        .notifications
+        .push_bridged_notice(severity, &msg, "Editor", current_epoch_ms());
+    state.shell.notice = Some(msg);
 }
 
 /// Dispatches legacy `SetEncoding` through the lossy-guarded Save-with-Encoding pipeline.

@@ -463,7 +463,7 @@ fn overlay_signature(state: &WorkbenchState, flags: OverlayFlags) -> u64 {
         h ^= (u64::from(x.to_bits()) << 1).rotate_left(13) ^ u64::from(y.to_bits()).rotate_left(29);
     }
     h ^= u64::from(s.notifications.drawer_open) << 29;
-    h ^= u64::from(s.statusbar_picker != crate::workbench_app::emit::statusbar::pickers::StatusbarPickerState::default()) << 30;
+    h ^= s.statusbar_picker.impact_hash().rotate_left(30);
     h ^= u64::from(state.w10.tooltip.active().is_some()) << 31;
     h ^= s.settings.open_dropdown.map_or(0, |id| 1 + id as u64) << 32;
     let (toasts, _) = s.notifications.visible_toasts();

@@ -30,6 +30,7 @@ pub(crate) enum StatusbarMsg {
     QuickCycleFontSize,
     SetFontSize(u8),
     SetTabSize(u8),
+    SetIndent { size: u8, use_tabs: bool },
     SetEol(u8),
     SetEncoding(u8),
     ReopenWithEncoding(u8),
@@ -77,6 +78,9 @@ impl StatusbarMsg {
             Self::QuickCycleFontSize => 4,
             Self::SetFontSize(size) => 100 | ((size as u64) << 8),
             Self::SetTabSize(size) => 101 | ((size as u64) << 8),
+            Self::SetIndent { size, use_tabs } => {
+                121 | ((size as u64) << 8) | ((if use_tabs { 1_u64 } else { 0_u64 }) << 16)
+            }
             Self::SetEol(idx) => 105 | ((idx as u64) << 8),
             Self::SetEncoding(idx) => 106 | ((idx as u64) << 8),
             Self::SetLanguage(idx) => 107 | ((idx as u64) << 8),
@@ -179,6 +183,10 @@ impl StatusbarMsg {
                 1 => Self::SetEncodingMode(EncodingPickerMode::Save),
                 _ => Self::Noop,
             },
+            121 => Self::SetIndent {
+                size: (arg & 0xff) as u8,
+                use_tabs: (arg >> 8) != 0,
+            },
             _ => Self::Noop,
         }
     }
@@ -207,11 +215,11 @@ pub(crate) fn reduce_statusbar(
         }
         StatusbarMsg::OpenGoToLine => {
             state.shell.statusbar_picker.close();
-            state
-                .shell
-                .w6
-                .quick_open
-                .open_with_mode(QuickOpenMode::GoToLine);
+            state.shell.breadcrumb_dropdown.close();
+            crate::workbench_app::messages::search_quick_open::open_quick_open(
+                state,
+                QuickOpenMode::GoToLine,
+            );
             state.shell.active_input = ActiveInput::Editor;
         }
         StatusbarMsg::QuickCycleFontSize => {
@@ -225,7 +233,8 @@ pub(crate) fn reduce_statusbar(
                 size.clamp(MIN_CODE_FONT_SIZE_PX, MAX_CODE_FONT_SIZE_PX),
             );
         }
-        StatusbarMsg::SetTabSize(size) => return apply_tab_size(state, size),
+        StatusbarMsg::SetTabSize(size) => return apply_indent(state, size, false),
+        StatusbarMsg::SetIndent { size, use_tabs } => return apply_indent(state, size, use_tabs),
         StatusbarMsg::SetEol(idx) => dd08::apply_eol_choice(state, idx),
         StatusbarMsg::SetEncoding(idx) => dd08::apply_encoding_for_mode(state, idx),
         StatusbarMsg::ReopenWithEncoding(idx) => dd08::apply_reopen_with_encoding(state, idx),
@@ -324,8 +333,8 @@ fn apply_language_override(state: &mut WorkbenchState, idx: u8) {
     });
 }
 
-/// Applies and persists the editor indentation width (`2`, `4`, or `8` spaces).
-fn apply_tab_size(state: &mut WorkbenchState, size: u8) -> Result<(), String> {
+/// Applies and persists the editor indentation width (`2`, `4`, or `8`) and spaces/tabs mode.
+fn apply_indent(state: &mut WorkbenchState, size: u8, use_tabs: bool) -> Result<(), String> {
     let clamped = match size {
         2 => 2,
         8 => 8,
@@ -336,6 +345,7 @@ fn apply_tab_size(state: &mut WorkbenchState, size: u8) -> Result<(), String> {
         .settings
         .apply_jsonc_update("editor.tabSize", &clamped.to_string())?;
     state.shell.settings.tab_size = clamped;
+    state.shell.statusbar_picker.indent_use_tabs = Some(use_tabs);
     state.shell.statusbar_picker.close();
     Ok(())
 }
