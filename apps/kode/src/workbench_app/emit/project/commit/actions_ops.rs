@@ -12,6 +12,16 @@ use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::PendingPushRetry;
 
+#[path = "stage_ops.rs"]
+mod stage_ops;
+#[cfg(test)]
+#[path = "tests_w53_commit_ux.rs"]
+mod tests_w53_commit_ux;
+
+pub(crate) use self::stage_ops::{
+    format_stage_batch_command, record_stage_console, toggle_stage_bucket,
+};
+use self::stage_ops::load_live_commit_entries;
 pub(crate) use super::multi_repo_actions::{active_repo_root, repo_rel_to_workspace_rel};
 
 /// Refreshes the cached `UndoRepoSnapshot` in `shell.commit_composer` from the live repo.
@@ -55,7 +65,11 @@ pub(super) fn open_commit_file_diff(
         .try_borrow_mut()
         .map_err(|_| "workbench controller is already borrowed".to_owned())?;
     let mode = preferred_diff_mode_for_entry(controller.stage_state_for(&rel_path));
-    controller.git_log_mut().open_diff_path(&rel_path, mode)?;
+    let root = controller.active_git_repo_root();
+    let repo = kode_git::GitCliRepo::open(&root).map_err(|e| e.to_string())?;
+    controller
+        .git_log_mut()
+        .open_diff_path_in_repo(&repo, &rel_path, None, mode)?;
     controller.sync_diff_active();
     Ok(())
 }
@@ -377,18 +391,6 @@ pub(super) fn request_discard_path(
     Ok(())
 }
 
-/// Loads live Git status entries for the active sub-repository (fallback workspace root).
-fn load_live_commit_entries(state: &WorkbenchState) -> Vec<kode_git::ChangeTreeEntry> {
-    let Ok(root) = active_repo_root(state) else {
-        return Vec::new();
-    };
-    kode_git::GitCliRepo::open(&root)
-        .ok()
-        .and_then(|repo| repo.status().ok())
-        .map(|snap| kode_git::build_change_entries(snap.entries()))
-        .unwrap_or_default()
-}
-
 /// Opens the discard/rollback confirmation banner for the selected (or first non-conflict) file.
 pub(super) fn rollback_selected_file(state: &mut WorkbenchState) -> Result<(), String> {
     state.shell.commit_drawers.active_menu = super::menus::CommitMenuKind::None;
@@ -443,50 +445,14 @@ pub(super) fn open_selected_file_diff(state: &mut WorkbenchState) -> Result<(), 
         let mode = preferred_diff_mode_for_entry(
             entry_state.or_else(|| controller.stage_state_for(&rel_path)),
         );
-        controller.git_log_mut().open_diff_path(&rel_path, mode)?;
+        let root = controller.active_git_repo_root();
+        let repo = kode_git::GitCliRepo::open(&root).map_err(|e| e.to_string())?;
+        controller
+            .git_log_mut()
+            .open_diff_path_in_repo(&repo, &rel_path, None, mode)?;
         controller.sync_diff_active();
         drop(controller);
         state.shell.commit_drawers.tree_nav.select_path(&rel_path);
-    }
-    Ok(())
-}
-
-/// Independently toggles staging for either `Changes` (`unversioned = false`) or `Unversioned Files`.
-///
-/// Partially staged and conflicted files are preserved untouched so bulk bucket clicks never
-/// clobber fine-grained hunk staging.
-pub(super) fn toggle_stage_bucket(
-    state: &mut WorkbenchState,
-    unversioned: bool,
-) -> Result<(), String> {
-    let entries = load_live_commit_entries(state);
-    let bucket: Vec<(String, kode_git::StageCheckState)> = entries
-        .iter()
-        .filter(|entry| entry.is_untracked() == unversioned)
-        .map(|entry| (entry.path().to_owned(), entry.stage_state()))
-        .collect();
-    if bucket.is_empty() {
-        return Ok(());
-    }
-    let has_unstaged = bucket
-        .iter()
-        .any(|(_, s)| *s == kode_git::StageCheckState::Unstaged);
-    let mut controller = state
-        .controller
-        .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())?;
-    if has_unstaged {
-        for (path, st) in bucket {
-            if st == kode_git::StageCheckState::Unstaged {
-                controller.stage_file_disk(&path)?;
-            }
-        }
-    } else {
-        for (path, st) in bucket {
-            if st == kode_git::StageCheckState::FullyStaged {
-                controller.unstage_file(&path)?;
-            }
-        }
     }
     Ok(())
 }
