@@ -454,8 +454,8 @@ mod tests {
 #[path = "tests/commands.rs"]
 mod command_acceptance;
 #[cfg(test)]
-#[path = "tests/dd03_tests.rs"]
-mod dd03_tests;
+#[path = "tests/editing_wrap_and_folding.rs"]
+mod editing_wrap_and_folding_tests;
 #[cfg(test)]
 #[path = "tests/editing_and_languages.rs"]
 mod editing_and_languages_tests;
@@ -475,8 +475,8 @@ mod syntax_acceptance;
 #[path = "tests/view.rs"]
 mod view_acceptance;
 #[cfg(test)]
-#[path = "tests/wp_d1b_multicursor.rs"]
-mod wp_d1b_tests;
+#[path = "tests/multicursor_and_layout.rs"]
+mod multicursor_and_layout_tests;
 #[cfg(test)]
-#[path = "tests/wp_d2.rs"]
-mod wp_d2_tests;
+#[path = "tests/tokens_and_folding.rs"]
+mod tokens_and_folding_tests;

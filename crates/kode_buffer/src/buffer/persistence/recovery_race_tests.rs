@@ -7,7 +7,7 @@ use std::fs;
 use std::path::Path;
 
 use super::manifest::ContentDigest;
-use super::rw3_support::{TestDir, ok, wait_degraded};
+use super::durability_support::{TestDir, ok, wait_degraded};
 #[cfg(unix)]
 use crate::buffer::persistence::save::{is_recovery_required, target_identity};
 use crate::{

@@ -155,7 +155,7 @@ struct LiveStatusDataSource<'a> {
 
 impl StatusDataSource for LiveStatusDataSource<'_> {
     fn symbol_tail(&self) -> Vec<types::BreadcrumbSegment> {
-        actions::dd11::resolve_symbol_chain(self.lsp_symbols, self.local_outline, self.cursor_line)
+        actions::breadcrumbs_outline::resolve_symbol_chain(self.lsp_symbols, self.local_outline, self.cursor_line)
     }
 }
 

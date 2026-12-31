@@ -2,49 +2,10 @@
 
 //! Unit tests for daily editor operations in `controller/editor_ops.rs`.
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use kode_buffer::SearchDirection;
 
 use super::super::KodeWorkbench;
-
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-struct TempWorkspace {
-    path: PathBuf,
-}
-
-impl TempWorkspace {
-    fn new(label: &str) -> Self {
-        let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "kode-w6-editor-{label}-{}-{seq}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap_or_else(|e| panic!("temp dir failed: {e}"));
-        Self { path }
-    }
-
-    fn write(&self, rel: &str, content: &str) {
-        let full = self.path.join(rel);
-        if let Some(parent) = full.parent() {
-            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
-        }
-        std::fs::write(full, content).unwrap_or_else(|e| panic!("write failed: {e}"));
-    }
-
-    fn open_workbench(&self) -> KodeWorkbench {
-        KodeWorkbench::new(&self.path).unwrap_or_else(|e| panic!("workbench init failed: {e}"))
-    }
-}
-
-impl Drop for TempWorkspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
+use crate::test_support::TempWorkspace;
 
 fn active_text(wb: &KodeWorkbench) -> String {
     wb.active_buffer()
@@ -226,7 +187,7 @@ fn move_lines_and_auto_save_skip_untitled_tabs() {
         .auto_save_dirty_file_backed()
         .unwrap_or_else(|e| panic!("auto_save failed: {e}"));
     assert_eq!(saved, 1);
-    let disk = std::fs::read_to_string(ws.path.join("lines.txt"))
+    let disk = std::fs::read_to_string(ws.path().join("lines.txt"))
         .unwrap_or_else(|e| panic!("read disk failed: {e}"));
     assert_eq!(disk, "two\none\nthree");
 }

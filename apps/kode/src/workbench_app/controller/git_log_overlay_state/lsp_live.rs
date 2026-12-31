@@ -131,5 +131,5 @@ impl KodeWorkbench {
 }
 
 #[cfg(test)]
-#[path = "w16_hover_tests.rs"]
-mod w16_hover_tests;
+#[path = "hover_tests.rs"]
+mod hover_tests;

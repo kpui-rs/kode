@@ -160,35 +160,12 @@ pub struct VimStatus {
 }
 
 impl VimStatus {
-    #[must_use]
-    pub const fn mode(&self) -> VimMode {
-        self.mode
-    }
-
-    #[must_use]
-    pub const fn pending(&self) -> &VimPendingState {
-        &self.pending
-    }
-
-    #[must_use]
-    pub const fn last_action(&self) -> Option<&VimAction> {
-        self.last_action.as_ref()
-    }
-
-    #[must_use]
-    pub const fn pill_label(&self) -> &'static str {
-        self.mode.pill_label()
-    }
-
-    #[must_use]
-    pub const fn command_prefix(&self) -> Option<char> {
-        self.command_prefix
-    }
-
-    #[must_use]
-    pub const fn recording_macro(&self) -> Option<char> {
-        self.recording_macro
-    }
+    #[must_use] pub const fn mode(&self) -> VimMode { self.mode }
+    #[must_use] pub const fn pending(&self) -> &VimPendingState { &self.pending }
+    #[must_use] pub const fn last_action(&self) -> Option<&VimAction> { self.last_action.as_ref() }
+    #[must_use] pub const fn pill_label(&self) -> &'static str { self.mode.pill_label() }
+    #[must_use] pub const fn command_prefix(&self) -> Option<char> { self.command_prefix }
+    #[must_use] pub const fn recording_macro(&self) -> Option<char> { self.recording_macro }
 
     /// Computes caret shape (`Bar` in Insert, `Underline` on pending operator, `Block` otherwise).
     #[must_use]

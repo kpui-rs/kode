@@ -2,50 +2,11 @@
 
 //! Wave 7B unit tests for pointer selection, atomic Replace All, and daily editing helpers.
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use kode_buffer::SearchDirection;
 
 use super::super::KodeWorkbench;
 use super::{CharInsertOutcome, FindOptions};
-
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-struct TempWorkspace {
-    path: PathBuf,
-}
-
-impl TempWorkspace {
-    fn new(label: &str) -> Self {
-        let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "kode-w7-editor-{label}-{}-{seq}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap_or_else(|e| panic!("temp dir failed: {e}"));
-        Self { path }
-    }
-
-    fn write(&self, rel: &str, content: &str) {
-        let full = self.path.join(rel);
-        if let Some(parent) = full.parent() {
-            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
-        }
-        std::fs::write(full, content).unwrap_or_else(|e| panic!("write failed: {e}"));
-    }
-
-    fn open_workbench(&self) -> KodeWorkbench {
-        KodeWorkbench::new(&self.path).unwrap_or_else(|e| panic!("workbench init failed: {e}"))
-    }
-}
-
-impl Drop for TempWorkspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
+use crate::test_support::TempWorkspace;
 
 fn active_text(wb: &KodeWorkbench) -> String {
     wb.active_buffer()

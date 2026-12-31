@@ -480,5 +480,5 @@ const fn symbol_kind_static(kind: crate::workbench_app::quick_open::SymbolKind) 
 }
 
 #[cfg(test)]
-#[path = "dd11_tests.rs"]
+#[path = "breadcrumbs_outline_tests.rs"]
 mod tests;

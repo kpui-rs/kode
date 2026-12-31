@@ -5,7 +5,7 @@
 
 use std::fs;
 
-use super::rw3_support::{TestDir, ok};
+use super::durability_support::{TestDir, ok};
 use crate::buffer::piece_table::PieceTable;
 use crate::{
     ByteOffset, DocumentId, DocumentRevision, Edit, RecoveryError, RecoveryId, RecoveryStream,

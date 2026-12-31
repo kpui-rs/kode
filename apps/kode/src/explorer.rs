@@ -491,6 +491,6 @@ impl Drop for ExplorerController {
 #[cfg(test)]
 mod d7_acceptance_tests;
 #[cfg(test)]
-mod dd12_tests;
+mod workspace_tests;
 #[cfg(test)]
 mod tests;

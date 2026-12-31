@@ -5,50 +5,15 @@
 //! close/switch/drop, oversized skip, and wake-driven analysis publication.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use kode_buffer::ByteOffset;
 
 use crate::fixture::host::AsyncWakeHandle;
+use crate::test_support::TempWorkspace;
 use crate::workbench_app::controller::KodeWorkbench;
 use crate::workbench_app::editor::MAX_ANALYSIS_SNAPSHOT_BYTES;
 use crate::workbench_app::editor::read_audit;
-
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-struct TempWorkspace {
-    path: PathBuf,
-}
-
-impl TempWorkspace {
-    fn new(label: &str) -> Self {
-        let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("kode-a2-{label}-{}-{seq}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap_or_else(|e| panic!("temp dir failed: {e}"));
-        Self { path }
-    }
-
-    fn write(&self, rel: &str, content: &str) {
-        let full = self.path.join(rel);
-        if let Some(parent) = full.parent() {
-            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
-        }
-        std::fs::write(full, content).unwrap_or_else(|e| panic!("write failed: {e}"));
-    }
-
-    fn open_workbench(&self) -> KodeWorkbench {
-        KodeWorkbench::new(&self.path).unwrap_or_else(|e| panic!("workbench init failed: {e}"))
-    }
-}
-
-impl Drop for TempWorkspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
 
 fn active_text(wb: &KodeWorkbench) -> String {
     wb.active_buffer()
@@ -242,13 +207,13 @@ fn project_switch_and_drop_shutdown_bounded_with_background_work() {
         .unwrap_or_else(|e| panic!("open big failed: {e}"));
     assert!(wb.registry.active_document_id().is_some());
     let started = Instant::now();
-    wb.switch_workspace_root(&ws2.path)
+    wb.switch_workspace_root(ws2.path())
         .unwrap_or_else(|e| panic!("switch workspace failed: {e}"));
     assert!(
         started.elapsed() < Duration::from_secs(3),
         "workspace switch with running analysis must stay bounded"
     );
-    let expected = std::fs::canonicalize(&ws2.path).unwrap_or_else(|e| panic!("{e}"));
+    let expected = std::fs::canonicalize(ws2.path()).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(PathBuf::from(wb.workspace_root_str()), expected);
     let drop_started = Instant::now();
     drop(wb);

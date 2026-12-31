@@ -55,10 +55,7 @@ pub fn parse_ex_command(raw: &str) -> Result<ExCommand, String> {
         "qa!" | "qall!" => return Ok(ExCommand::QuitAll { force: true }),
         _ => {}
     }
-    if let Some(rest) = trimmed
-        .strip_prefix("e ")
-        .or_else(|| trimmed.strip_prefix("edit "))
-    {
+    if let Some(rest) = trimmed.strip_prefix("e ").or_else(|| trimmed.strip_prefix("edit ")) {
         let path = rest.trim();
         if path.is_empty() {
             return Err("missing file path after :e".to_owned());

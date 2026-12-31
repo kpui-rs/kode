@@ -16,7 +16,7 @@ mod runtime;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod tests_wp_f5;
+mod tests_commands;
 mod types;
 
 use std::sync::{Mutex, MutexGuard};

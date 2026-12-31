@@ -44,9 +44,9 @@ pub(crate) mod splitters;
 pub(crate) mod tabs;
 mod terminal;
 #[cfg(test)]
-mod tests_w6_focus;
+mod tests_focus;
 #[cfg(test)]
-mod tests_wp_h5;
+mod tests_editor_keys;
 mod topbar_menu_key;
 mod vim;
 mod wheel;

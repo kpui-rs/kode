@@ -5,8 +5,9 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
+
+use crate::tests::TempDir as TestDir;
 
 use super::owned_temp::OwnedTempFile;
 use crate::buffer::mmap_paged;
@@ -14,30 +15,6 @@ use crate::{
     BufferError, ByteOffset, SaveFaults, SaveOutcome, SavePhase, SourceConsistencyPolicy,
     TextBuffer,
 };
-
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-struct TestDir(PathBuf);
-
-impl TestDir {
-    fn new(label: &str) -> Self {
-        let serial = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("kode-b3-{label}-{}-{serial}", std::process::id()));
-        fs::create_dir_all(&path).unwrap_or_else(|error| panic!("{error}"));
-        Self(path)
-    }
-
-    fn file(&self, name: &str) -> PathBuf {
-        self.0.join(name)
-    }
-}
-
-impl Drop for TestDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn write(path: &Path, bytes: &[u8]) {
     fs::write(path, bytes).unwrap_or_else(|error| panic!("{error}"));
@@ -55,7 +32,7 @@ fn modified(path: &Path) -> std::time::SystemTime {
 
 #[test]
 fn create_at_preserves_a_preexisting_foreign_candidate() {
-    let directory = TestDir::new("collision");
+    let directory = TestDir::named("collision");
     let target = directory.file("document.txt");
     write(&target, b"target");
     let candidate = directory.file(".document.txt.kode-1-foreign.tmp");
@@ -72,7 +49,7 @@ fn create_at_preserves_a_preexisting_foreign_candidate() {
 /// Verifies foreign pathname preservation and platform-specific owned-inode cleanup.
 #[test]
 fn drop_preserves_foreign_path_and_deletes_the_owned_handle() {
-    let directory = TestDir::new("replaced");
+    let directory = TestDir::named("replaced");
     let target = directory.file("document.txt");
     write(&target, b"target");
     let candidate = directory.file(".document.txt.kode-2-owner.tmp");
@@ -93,7 +70,7 @@ fn drop_preserves_foreign_path_and_deletes_the_owned_handle() {
 
 #[test]
 fn drop_removes_the_owned_temp_when_identity_matches() {
-    let directory = TestDir::new("cleanup");
+    let directory = TestDir::named("cleanup");
     let target = directory.file("document.txt");
     write(&target, b"target");
     let candidate = directory.file(".document.txt.kode-3-owner.tmp");
@@ -112,7 +89,7 @@ fn drop_removes_the_owned_temp_when_identity_matches() {
 
 #[test]
 fn disarm_leaves_the_path_for_atomic_publication() {
-    let directory = TestDir::new("disarm");
+    let directory = TestDir::named("disarm");
     let target = directory.file("document.txt");
     write(&target, b"target");
     let candidate = directory.file(".document.txt.kode-4-owner.tmp");
@@ -126,7 +103,7 @@ fn disarm_leaves_the_path_for_atomic_publication() {
 
 #[test]
 fn snapshot_copy_never_clobbers_an_existing_destination() {
-    let directory = TestDir::new("snapshot");
+    let directory = TestDir::named("snapshot");
     let source = directory.file("live.txt");
     let destination = directory.file("snapshot.base");
     write(&source, b"live-content");
@@ -149,7 +126,7 @@ fn snapshot_copy_never_clobbers_an_existing_destination() {
 
 #[test]
 fn same_size_same_mtime_external_edit_is_a_conflict() {
-    let directory = TestDir::new("a05");
+    let directory = TestDir::named("a05");
     let path = directory.file("same-size.txt");
     write(&path, b"aaaa");
     let original_modified = modified(&path);
@@ -180,7 +157,7 @@ fn same_size_same_mtime_external_edit_is_a_conflict() {
 
 #[test]
 fn adopt_rejects_reopened_bytes_that_differ_from_the_published_digest() {
-    let directory = TestDir::new("digest");
+    let directory = TestDir::named("digest");
     let path = directory.file("digest.txt");
     write(&path, b"start");
     let mut buffer = TextBuffer::open(&path).unwrap_or_else(|error| panic!("{error}"));
@@ -218,7 +195,7 @@ fn adopt_rejects_reopened_bytes_that_differ_from_the_published_digest() {
 
 #[test]
 fn new_file_save_publishes_without_temp_leftovers() {
-    let directory = TestDir::new("new-file");
+    let directory = TestDir::named("new-file");
     let path = directory.file("new.txt");
     let mut buffer =
         TextBuffer::create(&path, "new content").unwrap_or_else(|error| panic!("{error}"));
@@ -235,7 +212,7 @@ fn new_file_save_publishes_without_temp_leftovers() {
 
 #[test]
 fn foreign_temp_replacement_never_becomes_the_document() {
-    let directory = TestDir::new("foreign-publish");
+    let directory = TestDir::named("foreign-publish");
     let target = directory.file("document.txt");
     write(&target, b"target");
     let candidate = directory.file("owned.tmp");
@@ -267,7 +244,7 @@ fn foreign_temp_replacement_never_becomes_the_document() {
 
 #[test]
 fn large_same_size_same_mtime_edit_is_a_conflict() {
-    let directory = TestDir::new("large-digest");
+    let directory = TestDir::named("large-digest");
     let path = directory.file("large.txt");
     write(&path, &vec![b'a'; 32 * 1024 * 1024]);
     let original_modified = modified(&path);
@@ -305,7 +282,7 @@ fn large_same_size_same_mtime_edit_is_a_conflict() {
 
 #[test]
 fn large_stable_handle_save_adopts_the_verified_root() {
-    let directory = TestDir::new("large-adopt");
+    let directory = TestDir::named("large-adopt");
     let path = directory.file("large.txt");
     write(&path, &vec![b'a'; 32 * 1024 * 1024]);
     #[cfg(unix)]
@@ -349,7 +326,7 @@ fn large_stable_handle_save_adopts_the_verified_root() {
 
 #[test]
 fn hardlink_helper_reports_shared_inodes() {
-    let directory = TestDir::new("hardlink");
+    let directory = TestDir::named("hardlink");
     let first = directory.file("first.txt");
     let second = directory.file("second.txt");
     write(&first, b"shared");

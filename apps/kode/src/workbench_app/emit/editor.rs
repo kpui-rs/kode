@@ -33,11 +33,11 @@ pub(crate) mod visible_lines;
 pub(crate) mod welcome_page;
 pub(crate) mod word_highlight;
 #[cfg(test)]
-mod tests_p7w1_hotfix;
+mod tests_layout_hotfix;
 #[cfg(test)]
-mod tests_p9w2;
+mod tests_selection_gutter;
 #[cfg(test)]
-mod tests_wp_h10a;
+mod tests_diagnostics_folds;
 #[cfg(test)]
 mod tests_fold_chevron;
 

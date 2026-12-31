@@ -1,18 +1,19 @@
 // @author kongweiguang
 #![cfg(test)]
 
-//! Regression tests for DD-04: Windows batch LSP discovery, protocol fixes, snippets, and edits.
+//! Regression tests for Windows batch LSP discovery, protocol fixes, snippets, and edits.
 
 use std::collections::HashMap;
 use std::env;
 use std::ffi::OsStr;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use kode_core::services::DocumentId;
 use serde_json::{Value, json};
+
+use super::test_support::unique_temp_dir;
 
 use crate::{
     AnalysisStamp, CompletionEditItem, CompletionEditMode, CompletionSuppressed,
@@ -24,18 +25,8 @@ use crate::{
     plan_completion_transaction_with_cursor, servers_for_language,
 };
 
-fn unique_temp_dir(tag: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let dir = env::temp_dir().join(format!("kode_dd04_{tag}_{nanos}"));
-    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("temp dir create failed: {e}"));
-    dir
-}
-
 #[test]
-fn dd04_builtin_presets_include_web_lua_bash_and_markdown() {
+fn builtin_presets_include_web_lua_bash_and_markdown() {
     for (lang, expected_server) in [
         ("html", "vscode-html-language-server"),
         ("css", "vscode-css-language-server"),
@@ -54,7 +45,7 @@ fn dd04_builtin_presets_include_web_lua_bash_and_markdown() {
 
 #[cfg(windows)]
 #[test]
-fn dd04_windows_discovers_cmd_and_bat_with_pathext_and_override_priority() {
+fn windows_discovers_cmd_and_bat_with_pathext_and_override_priority() {
     let dir = unique_temp_dir("cmd_bat");
     let ts_cmd = dir.join("typescript-language-server.cmd");
     let ts_exe = dir.join("typescript-language-server.exe");
@@ -116,7 +107,7 @@ fn dd04_windows_discovers_cmd_and_bat_with_pathext_and_override_priority() {
 }
 
 #[test]
-fn dd04_windows_cmd_line_quotes_safely_and_rejects_injection_chars() {
+fn windows_cmd_line_quotes_safely_and_rejects_injection_chars() {
     let cmd_path = Path::new(r"\\?\C:\Program Files\Node Tools\ts-ls.cmd");
     let args = vec![
         "--stdio".to_owned(),
@@ -150,7 +141,7 @@ fn dd04_windows_cmd_line_quotes_safely_and_rejects_injection_chars() {
 
 #[cfg(windows)]
 #[test]
-fn dd04_windows_batch_shim_spawns_with_spaces_and_special_chars() {
+fn windows_batch_shim_spawns_with_spaces_and_special_chars() {
     let dir = unique_temp_dir("cmd spawn space");
     let script = dir.join("fake lsp.cmd");
     // Use `%1 %2` (not `%~1 %~2`) so quotes protecting `a&b` survive cmd.exe batch parsing.
@@ -170,7 +161,7 @@ fn dd04_windows_batch_shim_spawns_with_spaces_and_special_chars() {
 }
 
 #[test]
-fn dd04_diagnostics_accept_missing_version_and_reject_stale() {
+fn diagnostics_accept_missing_version_and_reject_stale() {
     let stamp = AnalysisStamp::new(
         DocumentId::new(401),
         5,
@@ -224,7 +215,7 @@ fn dd04_diagnostics_accept_missing_version_and_reject_stale() {
 }
 
 #[test]
-fn dd04_did_save_params_places_text_at_top_level() {
+fn did_save_params_places_text_at_top_level() {
     let params = DidSaveParams {
         uri: "file:///example.rs".into(),
         text: Some("fn main() {}".into()),
@@ -242,7 +233,7 @@ fn dd04_did_save_params_places_text_at_top_level() {
 }
 
 #[test]
-fn dd04_snippet_expansion_handles_choices_nested_escapes_and_caret() {
+fn snippet_expansion_handles_choices_nested_escapes_and_caret() {
     let (plain, caret, stops) =
         expand_snippet("let ${1|pub\\,ext,priv|} ${2:name} = \"\\$1\\\\${3:nested ${4:x}}\";$0!");
     assert_eq!(plain, "let pub,ext name = \"$1\\nested x\";!");
@@ -264,7 +255,7 @@ fn dd04_snippet_expansion_handles_choices_nested_escapes_and_caret() {
 }
 
 #[test]
-fn dd04_completion_insert_text_label_fallback_and_snippet_expansion() {
+fn completion_insert_text_label_fallback_and_snippet_expansion() {
     let source = "fn main() { let x = fo; }";
     let codec = PositionCodec::new(PositionEncodingKind::Utf8);
     let payload = json!({
@@ -338,7 +329,7 @@ fn dd04_completion_insert_text_label_fallback_and_snippet_expansion() {
 }
 
 #[test]
-fn dd04_workspace_edit_disk_fallback_and_resource_ops() {
+fn workspace_edit_disk_fallback_and_resource_ops() {
     let dir = unique_temp_dir("ws_edit");
     let open_path = dir.join("open.rs");
     let closed_path = dir.join("closed.rs");
@@ -402,7 +393,7 @@ fn dd04_workspace_edit_disk_fallback_and_resource_ops() {
 }
 
 #[test]
-fn dd04_workspace_edit_rejects_escape_outside_workspace_root() {
+fn workspace_edit_rejects_escape_outside_workspace_root() {
     let dir = unique_temp_dir("ws_root");
     let outside_dir = unique_temp_dir("ws_outside");
     let outside_path = outside_dir.join("secret.rs");

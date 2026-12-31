@@ -455,5 +455,5 @@ impl KodeWorkbench {
 }
 
 #[cfg(test)]
-#[path = "p1_services_tests.rs"]
+#[path = "services_tests.rs"]
 mod tests;

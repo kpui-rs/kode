@@ -26,91 +26,36 @@ pub struct DesignTokens {
     divider_physical_px: u8,
 }
 
-impl DesignTokens {
+crate::macros::impl_getters!(DesignTokens {
     /// Returns the baseline activity rail width in logical pixels.
-    #[must_use]
-    pub const fn activity_bar_width_px(self) -> u8 {
-        self.activity_bar_width_px
-    }
-
+    const val activity_bar_width_px -> u8 => activity_bar_width_px;
     /// Returns the baseline titlebar height in logical pixels.
-    #[must_use]
-    pub const fn titlebar_height_px(self) -> u8 {
-        self.titlebar_height_px
-    }
-
+    const val titlebar_height_px -> u8 => titlebar_height_px;
     /// Returns the baseline tab strip height in logical pixels.
-    #[must_use]
-    pub const fn tab_bar_height_px(self) -> u8 {
-        self.tab_bar_height_px
-    }
-
+    const val tab_bar_height_px -> u8 => tab_bar_height_px;
     /// Returns the baseline status bar height in logical pixels.
-    #[must_use]
-    pub const fn status_bar_height_px(self) -> u8 {
-        self.status_bar_height_px
-    }
-
+    const val status_bar_height_px -> u8 => status_bar_height_px;
     /// Returns the baseline resource tree row height in logical pixels.
-    #[must_use]
-    pub const fn tree_row_height_px(self) -> u8 {
-        self.tree_row_height_px
-    }
-
+    const val tree_row_height_px -> u8 => tree_row_height_px;
     /// Returns the minimum standard UI font size in logical pixels.
-    #[must_use]
-    pub const fn ui_font_min_px(self) -> u8 {
-        self.ui_font_min_px
-    }
-
+    const val ui_font_min_px -> u8 => ui_font_min_px;
     /// Returns the maximum standard UI font size in logical pixels.
-    #[must_use]
-    pub const fn ui_font_max_px(self) -> u8 {
-        self.ui_font_max_px
-    }
-
+    const val ui_font_max_px -> u8 => ui_font_max_px;
     /// Returns the default editor font size in logical pixels.
-    #[must_use]
-    pub const fn editor_font_px(self) -> u8 {
-        self.editor_font_px
-    }
-
+    const val editor_font_px -> u8 => editor_font_px;
     /// Returns the minimum editor line height multiplier.
-    #[must_use]
-    pub const fn editor_line_height_min(self) -> f32 {
-        self.editor_line_height_min
-    }
-
+    const val editor_line_height_min -> f32 => editor_line_height_min;
     /// Returns the maximum editor line height multiplier.
-    #[must_use]
-    pub const fn editor_line_height_max(self) -> f32 {
-        self.editor_line_height_max
-    }
-
+    const val editor_line_height_max -> f32 => editor_line_height_max;
     /// Returns the four baseline spacing values in logical pixels.
-    #[must_use]
-    pub const fn spacing_px(self) -> [u8; 4] {
-        self.spacing_px
-    }
-
+    const val spacing_px -> [u8; 4] => spacing_px;
     /// Returns the minimum control radius in logical pixels.
-    #[must_use]
-    pub const fn radius_min_px(self) -> u8 {
-        self.radius_min_px
-    }
-
+    const val radius_min_px -> u8 => radius_min_px;
     /// Returns the maximum control radius in logical pixels.
-    #[must_use]
-    pub const fn radius_max_px(self) -> u8 {
-        self.radius_max_px
-    }
-
+    const val radius_max_px -> u8 => radius_max_px;
     /// Returns the divider thickness in physical pixels.
-    #[must_use]
-    pub const fn divider_physical_px(self) -> u8 {
-        self.divider_physical_px
-    }
-}
+    const val divider_physical_px -> u8 => divider_physical_px;
+});
 
 /// Frozen default tokens from the workbench visual contract.
 pub const DEFAULT_DESIGN_TOKENS: DesignTokens = DesignTokens {
@@ -161,25 +106,16 @@ impl TokenColorRule {
             font_style,
         })
     }
-
-    /// Returns the scopes affected by this rule.
-    #[must_use]
-    pub fn scopes(&self) -> &[String] {
-        &self.scopes
-    }
-
-    /// Returns the foreground color, when specified.
-    #[must_use]
-    pub fn foreground(&self) -> Option<&str> {
-        self.foreground.as_deref()
-    }
-
-    /// Returns the font style, when specified.
-    #[must_use]
-    pub fn font_style(&self) -> Option<&str> {
-        self.font_style.as_deref()
-    }
 }
+
+crate::macros::impl_getters!(TokenColorRule {
+    /// Returns the scopes affected by this rule.
+    deref scopes -> &[String] => scopes;
+    /// Returns the foreground color, when specified.
+    opt_deref foreground -> &str => foreground;
+    /// Returns the font style, when specified.
+    opt_deref font_style -> &str => font_style;
+});
 
 /// A bounded VS Code JSONC theme subset with UI and semantic token palettes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,30 +157,6 @@ impl Theme {
         })
     }
 
-    /// Returns the stable theme identifier.
-    #[must_use]
-    pub fn id(&self) -> &str {
-        &self.id
-    }
-
-    /// Returns UI color tokens in stable key order.
-    #[must_use]
-    pub fn colors(&self) -> &BTreeMap<String, String> {
-        &self.colors
-    }
-
-    /// Returns text token rules in declared order.
-    #[must_use]
-    pub fn token_colors(&self) -> &[TokenColorRule] {
-        &self.token_colors
-    }
-
-    /// Returns semantic token colors in stable key order.
-    #[must_use]
-    pub fn semantic_token_colors(&self) -> &BTreeMap<String, String> {
-        &self.semantic_token_colors
-    }
-
     /// Returns the built-in dark palette used by an empty workbench.
     #[must_use]
     pub fn default_dark() -> Self {
@@ -269,6 +181,17 @@ impl Theme {
         }
     }
 }
+
+crate::macros::impl_getters!(Theme {
+    /// Returns the stable theme identifier.
+    deref id -> &str => id;
+    /// Returns UI color tokens in stable key order.
+    const ref colors -> BTreeMap<String, String> => colors;
+    /// Returns text token rules in declared order.
+    deref token_colors -> &[TokenColorRule] => token_colors;
+    /// Returns semantic token colors in stable key order.
+    const ref semantic_token_colors -> BTreeMap<String, String> => semantic_token_colors;
+});
 
 /// Rejection from the supported theme schema or its explicit budgets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

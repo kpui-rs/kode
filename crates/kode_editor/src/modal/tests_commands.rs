@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Wave F / WP-F5 deterministic regression tests for Vim mode, Ex commands, Surround,
+//! Deterministic regression tests for Vim mode, Ex commands, Surround,
 //! Visual-Block edits, `vim.handleKeys` arbitration, and macro recursion safety.
 
 use kode_core::services::{CommandId, InputDisposition, InputEvent, InputInterceptor};
@@ -16,10 +16,15 @@ use super::{
 };
 
 fn send(provider: &VimInputInterceptor, key: &str, modifiers: u8) -> InputDisposition {
-    provider.intercept(&InputEvent {
-        key: key.to_owned(),
-        modifiers,
-    })
+    provider.intercept(&InputEvent { key: key.to_owned(), modifiers })
+}
+
+fn send_expect(provider: &VimInputInterceptor, key: &str, modifiers: u8, expected: InputDisposition) {
+    assert_eq!(send(provider, key, modifiers), expected);
+}
+
+fn spec(scope: TextObjectScope, kind: VimTextObjectKind) -> VimTextObjectSpec {
+    VimTextObjectSpec { scope, kind }
 }
 
 #[test]
@@ -29,62 +34,24 @@ fn vim_ctrl_key_arbitration_preserves_ide_shortcuts() {
     // IDE shortcuts stay reachable in Normal mode.
     assert!(!table.should_vim_handle(
         VimMode::Normal,
-        &InputEvent {
-            key: "n".to_owned(),
-            modifiers: VIM_MODIFIER_CONTROL | VIM_MODIFIER_SHIFT,
-        }
+        &InputEvent { key: "n".to_owned(), modifiers: VIM_MODIFIER_CONTROL | VIM_MODIFIER_SHIFT },
     ));
-    assert_eq!(
-        send(&vim, "n", VIM_MODIFIER_CONTROL | VIM_MODIFIER_SHIFT),
-        InputDisposition::Continue
-    );
-    assert_eq!(
-        send(&vim, "a", VIM_MODIFIER_CONTROL | VIM_MODIFIER_SHIFT),
-        InputDisposition::Continue
-    );
-    assert_eq!(
-        send(&vim, "s", VIM_MODIFIER_CONTROL | VIM_MODIFIER_ALT),
-        InputDisposition::Continue
-    );
-    assert_eq!(
-        send(&vim, "s", VIM_MODIFIER_CONTROL),
-        InputDisposition::Continue
-    );
-    assert_eq!(
-        send(&vim, "e", VIM_MODIFIER_CONTROL),
-        InputDisposition::Continue
-    );
-    assert_eq!(
-        send(&vim, "Tab", VIM_MODIFIER_CONTROL),
-        InputDisposition::Continue
-    );
+    for (key, mods) in [
+        ("n", VIM_MODIFIER_CONTROL | VIM_MODIFIER_SHIFT),
+        ("a", VIM_MODIFIER_CONTROL | VIM_MODIFIER_SHIFT),
+        ("s", VIM_MODIFIER_CONTROL | VIM_MODIFIER_ALT),
+        ("s", VIM_MODIFIER_CONTROL),
+        ("e", VIM_MODIFIER_CONTROL),
+        ("Tab", VIM_MODIFIER_CONTROL),
+    ] {
+        send_expect(&vim, key, mods, InputDisposition::Continue);
+    }
     // Vim scrolling / redo / visual-block chords remain active when enabled.
-    assert_eq!(
-        send(&vim, "d", VIM_MODIFIER_CONTROL),
-        InputDisposition::Dispatch(CommandId::new("editor.vim.motion"))
-    );
-    assert_eq!(
-        vim.take_action(),
-        Some(VimAction::Motion {
-            motion: VimMotion::HalfPageDown,
-            count: None,
-        })
-    );
-    assert_eq!(
-        send(&vim, "u", VIM_MODIFIER_CONTROL),
-        InputDisposition::Dispatch(CommandId::new("editor.vim.motion"))
-    );
-    assert_eq!(
-        vim.take_action(),
-        Some(VimAction::Motion {
-            motion: VimMotion::HalfPageUp,
-            count: None,
-        })
-    );
-    assert_eq!(
-        send(&vim, "v", VIM_MODIFIER_CONTROL),
-        InputDisposition::Dispatch(CommandId::new("editor.vim.visual"))
-    );
+    for (key, motion) in [("d", VimMotion::HalfPageDown), ("u", VimMotion::HalfPageUp)] {
+        send_expect(&vim, key, VIM_MODIFIER_CONTROL, InputDisposition::Dispatch(CommandId::new("editor.vim.motion")));
+        assert_eq!(vim.take_action(), Some(VimAction::Motion { motion, count: None }));
+    }
+    send_expect(&vim, "v", VIM_MODIFIER_CONTROL, InputDisposition::Dispatch(CommandId::new("editor.vim.visual")));
     assert_eq!(vim.status().mode(), VimMode::VisualBlock);
     assert_eq!(vim.status().pill_label(), "V-BLOCK");
     assert_eq!(vim.status().cursor_shape(), CursorShape::Block);
@@ -157,64 +124,30 @@ fn vim_macro_recursion_depth_cap_16() {
 fn vim_text_objects_and_surround_nested_brackets() {
     let vim = VimInputInterceptor::new();
     // ci"
-    assert_eq!(send(&vim, "c", 0), InputDisposition::Pending);
+    send_expect(&vim, "c", 0, InputDisposition::Pending);
     assert_eq!(vim.status().cursor_shape(), CursorShape::Underline);
-    assert_eq!(send(&vim, "i", 0), InputDisposition::Pending);
-    assert_eq!(
-        send(&vim, "\"", VIM_MODIFIER_SHIFT),
-        InputDisposition::Dispatch(CommandId::new("editor.vim.change"))
-    );
+    send_expect(&vim, "i", 0, InputDisposition::Pending);
+    send_expect(&vim, "\"", VIM_MODIFIER_SHIFT, InputDisposition::Dispatch(CommandId::new("editor.vim.change")));
     assert_eq!(vim.status().mode(), VimMode::Insert);
     assert_eq!(vim.status().cursor_shape(), CursorShape::Bar);
-    assert_eq!(
-        vim.take_action(),
-        Some(VimAction::TextObjectOperator {
-            operator: VimOperator::Change,
-            spec: VimTextObjectSpec {
-                scope: TextObjectScope::Inner,
-                kind: VimTextObjectKind::DoubleQuote,
-            },
-            count: 1,
-        })
-    );
+    assert_eq!(vim.take_action(), Some(VimAction::TextObjectOperator {
+        operator: VimOperator::Change,
+        spec: spec(TextObjectScope::Inner, VimTextObjectKind::DoubleQuote),
+        count: 1,
+    }));
 
     // Nested parentheses pairing
     let nested = "fn call(a, (b + c), d)";
-    let inner = find_text_object_range(
-        nested,
-        13,
-        VimTextObjectSpec {
-            scope: TextObjectScope::Inner,
-            kind: VimTextObjectKind::Paren,
-        },
-    )
-    .unwrap();
+    let inner = find_text_object_range(nested, 13, spec(TextObjectScope::Inner, VimTextObjectKind::Paren)).unwrap();
     assert_eq!(&nested[inner.0..inner.1], "b + c");
 
     // HTML/XML tag text object
     let html = "<span>hello</span>";
-    let tag_inner = find_text_object_range(
-        html,
-        8,
-        VimTextObjectSpec {
-            scope: TextObjectScope::Inner,
-            kind: VimTextObjectKind::Tag,
-        },
-    )
-    .unwrap();
+    let tag_inner = find_text_object_range(html, 8, spec(TextObjectScope::Inner, VimTextObjectKind::Tag)).unwrap();
     assert_eq!(&html[tag_inner.0..tag_inner.1], "hello");
 
     // Surround add / change / delete
-    let added = apply_surround_add(
-        "hello world",
-        1,
-        VimTextObjectSpec {
-            scope: TextObjectScope::Inner,
-            kind: VimTextObjectKind::Word,
-        },
-        '"',
-    )
-    .unwrap();
+    let added = apply_surround_add("hello world", 1, spec(TextObjectScope::Inner, VimTextObjectKind::Word), '"').unwrap();
     assert_eq!(added, "\"hello\" world");
     assert_eq!(apply_surround_change(&added, 2, '"', '[').unwrap(), "[hello] world");
     assert_eq!(apply_surround_delete("[hello] world", 2, '[').unwrap(), "hello world");

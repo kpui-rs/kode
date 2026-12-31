@@ -27,9 +27,9 @@ mod commit_ux_tests;
 #[cfg(test)]
 mod tests_b9;
 #[cfg(test)]
-mod tests_wp_e2;
+mod tests_panel;
 #[cfg(test)]
-mod tests_wp_e2_ops;
+mod tests_ops;
 
 use self::actions::CommitE2Msg;
 use self::menus::CommitMenuKind;

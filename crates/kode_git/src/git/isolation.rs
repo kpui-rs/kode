@@ -387,6 +387,58 @@ pub(crate) fn classify_git_operation(arguments: &[OsString]) -> GitOpKind {
     }
 }
 
+/// Execution flags controlling prompt suppression, pathspecs, and error formatting.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GitRunOptions {
+    pub(crate) disable_prompt: bool,
+    pub(crate) remove_literal_pathspecs: bool,
+    pub(crate) spawn_as_unavailable: bool,
+    pub(crate) trim_stderr: bool,
+}
+
+/// Executes an isolated Git command and returns UTF-8 stdout, redacting stderr on failure.
+pub(crate) fn run_isolated_git(
+    repo: &GitCliRepo,
+    args: &[&str],
+    label: &'static str,
+    opts: GitRunOptions,
+) -> Result<String, GitError> {
+    let arguments: Vec<OsString> = args.iter().copied().map(OsString::from).collect();
+    let op_kind = classify_git_operation(&arguments);
+    let mut cmd = GitCommandIsolation::build_command(op_kind, repo, false, &arguments)?;
+    if opts.disable_prompt {
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
+    }
+    if opts.remove_literal_pathspecs {
+        // Git's internal `stash push -u` cleanup relies on non-literal pathspecs, so
+        // keeping GIT_LITERAL_PATHSPECS=1 silently leaves untracked files behind.
+        cmd.env_remove("GIT_LITERAL_PATHSPECS");
+    }
+    let output = cmd.output().map_err(|err| {
+        if opts.spawn_as_unavailable {
+            GitError::GitUnavailable {
+                message: err.to_string(),
+            }
+        } else {
+            GitError::CommandFailed {
+                command: label,
+                status: None,
+                stderr: crate::redact_sensitive_text(&err.to_string()),
+            }
+        }
+    })?;
+    if !output.status.success() {
+        let raw = String::from_utf8_lossy(&output.stderr);
+        let stderr = if opts.trim_stderr { raw.trim() } else { raw.as_ref() };
+        return Err(GitError::CommandFailed {
+            command: label,
+            status: output.status.code(),
+            stderr: crate::redact_sensitive_text(stderr),
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{GitOpKind, add_readonly_diff_options, classify_git_operation};

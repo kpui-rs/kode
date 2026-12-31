@@ -27,7 +27,7 @@ mod style_runs;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod tests_wp_g1;
+mod tests_pty;
 pub(crate) mod truecolor;
 mod view_types;
 

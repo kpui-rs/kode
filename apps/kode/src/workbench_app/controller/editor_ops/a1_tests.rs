@@ -3,9 +3,7 @@
 
 //! A1 regressions: edit deltas, deferred rebuild equivalence, multi-edit composition, and zero-read typing.
 
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use kode_buffer::{ByteOffset, TextBuffer};
@@ -17,42 +15,8 @@ use kode_editor::{
 
 use super::super::KodeWorkbench;
 use super::FindOptions;
+use crate::test_support::TempWorkspace;
 use crate::workbench_app::editor::read_audit;
-
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-struct TempWorkspace {
-    path: PathBuf,
-}
-
-impl TempWorkspace {
-    fn new(label: &str) -> Self {
-        let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("kode-a1-{label}-{}-{seq}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap_or_else(|e| panic!("temp dir failed: {e}"));
-        Self { path }
-    }
-
-    fn write(&self, rel: &str, content: &str) {
-        let full = self.path.join(rel);
-        if let Some(parent) = full.parent() {
-            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
-        }
-        std::fs::write(full, content).unwrap_or_else(|e| panic!("write failed: {e}"));
-    }
-
-    fn open_workbench(&self) -> KodeWorkbench {
-        KodeWorkbench::new(&self.path).unwrap_or_else(|e| panic!("workbench init failed: {e}"))
-    }
-}
-
-impl Drop for TempWorkspace {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.path);
-    }
-}
 
 fn rust_provider() -> Arc<GrammarRegistry> {
     let registry = GrammarRegistry::new();

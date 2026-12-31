@@ -3,65 +3,32 @@
 
 //! Unit tests for Explorer drag lifecycle, reachable inline filter toggle, and view options.
 
-use std::cell::RefCell;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use kpui::prelude::WindowId;
+
 
 use super::{
     encode_drag_begin, encode_drag_drop, encode_drag_hover, encode_drag_hover_clear,
     encode_drag_release, encode_filter_toggle, encode_toggle_dotfiles, encode_toggle_sort_mode,
     reduce_explorer_drag,
 };
-use crate::workbench_app::controller::KodeWorkbench;
 use crate::workbench_app::emit::project::explorer::view_options::{
     ExplorerSortMode, ExplorerViewOptions,
 };
 use crate::workbench_app::input::dismiss_overlays;
-use crate::workbench_app::messages::WorkbenchState;
+use crate::test_support::{TempWorkspace, make_state};
 use crate::workbench_app::shell_state::PopupKind;
 
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(tag: &str) -> Self {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let dir = std::env::temp_dir().join(format!(
-            "kode-drag-msg-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        let _ = fs::create_dir_all(&dir);
-        Self(dir)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn make_state(root: &Path) -> WorkbenchState {
-    let controller = KodeWorkbench::new(root).unwrap_or_else(|e| panic!("{e}"));
-    let win_gen = std::num::NonZeroU32::new(1).unwrap_or_else(|| panic!("nonzero"));
-    WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::new(1, win_gen))
-}
 
 #[test]
 fn reducer_handles_drag_move_hover_reject_and_escape_cancel() {
-    let tmp = Scratch::new("lifecycle");
-    let _ = fs::create_dir_all(tmp.0.join("src/nested"));
-    let _ = fs::create_dir_all(tmp.0.join("dst"));
-    let _ = fs::write(tmp.0.join("src/item.rs"), "fn f() {}\n");
+    let tmp = TempWorkspace::new("lifecycle");
+    let _ = fs::create_dir_all(tmp.path().join("src/nested"));
+    let _ = fs::create_dir_all(tmp.path().join("dst"));
+    let _ = fs::write(tmp.path().join("src/item.rs"), "fn f() {}\n");
 
-    let mut state = make_state(&tmp.0);
+    let mut state = make_state(tmp.path());
     let src_id = state.paths.borrow_mut().intern("src/item.rs");
     let dir_src_id = state.paths.borrow_mut().intern("src");
     let nested_id = state.paths.borrow_mut().intern("src/nested");
@@ -87,7 +54,7 @@ fn reducer_handles_drag_move_hover_reject_and_escape_cancel() {
     reduce_explorer_drag(&mut state, encode_drag_release())
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!state.controller.borrow().explorer_ops().drag_is_active());
-    assert!(tmp.0.join("src/item.rs").exists());
+    assert!(tmp.path().join("src/item.rs").exists());
 
     reduce_explorer_drag(&mut state, encode_drag_begin(src_id))
         .unwrap_or_else(|e| panic!("{e}"));
@@ -103,15 +70,15 @@ fn reducer_handles_drag_move_hover_reject_and_escape_cancel() {
     reduce_explorer_drag(&mut state, encode_drag_release())
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(state.shell.w6.explorer_drag_hover.is_none());
-    assert!(tmp.0.join("dst/item.rs").exists());
-    assert!(!tmp.0.join("src/item.rs").exists());
+    assert!(tmp.path().join("dst/item.rs").exists());
+    assert!(!tmp.path().join("src/item.rs").exists());
 }
 
 #[test]
 fn normal_folder_click_cancels_silently_without_notice() {
-    let tmp = Scratch::new("folder-click");
-    let _ = fs::create_dir_all(tmp.0.join("crates"));
-    let mut state = make_state(&tmp.0);
+    let tmp = TempWorkspace::new("folder-click");
+    let _ = fs::create_dir_all(tmp.path().join("crates"));
+    let mut state = make_state(tmp.path());
     let dir_id = state.paths.borrow_mut().intern("crates");
 
     reduce_explorer_drag(&mut state, encode_drag_begin(dir_id))
@@ -120,7 +87,7 @@ fn normal_folder_click_cancels_silently_without_notice() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(!state.controller.borrow().explorer_ops().drag_is_active());
     assert!(state.shell.notice.is_none());
-    assert!(tmp.0.join("crates").is_dir());
+    assert!(tmp.path().join("crates").is_dir());
 
     reduce_explorer_drag(&mut state, encode_drag_begin(dir_id))
         .unwrap_or_else(|e| panic!("{e}"));
@@ -129,15 +96,15 @@ fn normal_folder_click_cancels_silently_without_notice() {
     assert!(!state.controller.borrow().explorer_ops().drag_is_active());
     assert!(state.shell.w6.explorer_drag_hover.is_none());
     assert!(state.shell.notice.is_none());
-    assert!(tmp.0.join("crates").is_dir());
+    assert!(tmp.path().join("crates").is_dir());
 }
 
 #[test]
 fn normal_file_click_does_not_leave_sticky_drag() {
-    let tmp = Scratch::new("file-click");
-    let _ = fs::create_dir_all(tmp.0.join("dst"));
-    let _ = fs::write(tmp.0.join("Cargo.toml"), "[package]\n");
-    let mut state = make_state(&tmp.0);
+    let tmp = TempWorkspace::new("file-click");
+    let _ = fs::create_dir_all(tmp.path().join("dst"));
+    let _ = fs::write(tmp.path().join("Cargo.toml"), "[package]\n");
+    let mut state = make_state(tmp.path());
     let file_id = state.paths.borrow_mut().intern("Cargo.toml");
     let dst_id = state.paths.borrow_mut().intern("dst");
 
@@ -151,14 +118,14 @@ fn normal_file_click_does_not_leave_sticky_drag() {
         .unwrap_or_else(|e| panic!("{e}"));
     assert!(state.shell.w6.explorer_drag_hover.is_none());
     assert!(state.shell.notice.is_none());
-    assert!(tmp.0.join("Cargo.toml").exists());
-    assert!(!tmp.0.join("dst/Cargo.toml").exists());
+    assert!(tmp.path().join("Cargo.toml").exists());
+    assert!(!tmp.path().join("dst/Cargo.toml").exists());
 }
 
 #[test]
 fn more_menu_toggles_filter_bar_sort_mode_and_dotfiles_and_dismisses_popup() {
-    let tmp = Scratch::new("more-menu");
-    let mut state = make_state(&tmp.0);
+    let tmp = TempWorkspace::new("more-menu");
+    let mut state = make_state(tmp.path());
     assert_eq!(state.shell.w6.explorer_view_options, ExplorerViewOptions::default());
     assert_eq!(
         state.controller.borrow().explorer_view_options(),
@@ -200,14 +167,14 @@ fn more_menu_toggles_filter_bar_sort_mode_and_dotfiles_and_dismisses_popup() {
 
 #[test]
 fn drag_move_of_file_and_folder_updates_open_tabs_preserving_dirty_cursor_and_scroll() {
-    let tmp = Scratch::new("tab-sync");
-    let _ = fs::create_dir_all(tmp.0.join("src/sub"));
-    let _ = fs::create_dir_all(tmp.0.join("dst"));
+    let tmp = TempWorkspace::new("tab-sync");
+    let _ = fs::create_dir_all(tmp.path().join("src/sub"));
+    let _ = fs::create_dir_all(tmp.path().join("dst"));
     let initial = (0..40).map(|i| format!("line {i}\n")).collect::<String>();
-    let _ = fs::write(tmp.0.join("src/moved.rs"), &initial);
-    let _ = fs::write(tmp.0.join("src/sub/deep.rs"), &initial);
+    let _ = fs::write(tmp.path().join("src/moved.rs"), &initial);
+    let _ = fs::write(tmp.path().join("src/sub/deep.rs"), &initial);
 
-    let mut state = make_state(&tmp.0);
+    let mut state = make_state(tmp.path());
     {
         let mut c = state.controller.borrow_mut();
         let _ = c.open_file("src/moved.rs").unwrap_or_else(|e| panic!("{e}"));
@@ -266,10 +233,10 @@ fn drop_target_validation_rejects_cycles_and_invalidates_left_region() {
     assert!(super::is_drop_target_valid(&sources, "dst", false));
     assert!(super::is_drop_target_valid(&sources, "", true));
 
-    let tmp = Scratch::new("impact-toast");
-    let _ = fs::create_dir_all(tmp.0.join("src/nested"));
-    let _ = fs::create_dir_all(tmp.0.join("dst"));
-    let mut state = make_state(&tmp.0);
+    let tmp = TempWorkspace::new("impact-toast");
+    let _ = fs::create_dir_all(tmp.path().join("src/nested"));
+    let _ = fs::create_dir_all(tmp.path().join("dst"));
+    let mut state = make_state(tmp.path());
     state.shell.activate_panel(PanelId::Project);
     let src_id = state.paths.borrow_mut().intern("src");
     let nested_id = state.paths.borrow_mut().intern("src/nested");
@@ -295,7 +262,7 @@ fn drop_target_validation_rejects_cycles_and_invalidates_left_region() {
     let (toasts, _) = state.shell.notifications.visible_toasts();
     assert_eq!(toasts.len(), 1, "cycle drop rejection must emit a warning toast");
     assert_eq!(toasts[0].severity, ToastSeverity::Warning);
-    assert!(tmp.0.join("src/nested").is_dir());
+    assert!(tmp.path().join("src/nested").is_dir());
 }
 
 #[test]
@@ -326,14 +293,14 @@ fn sort_mode_and_folders_first_persist_validate_and_hydrate_on_restart() {
     use kode_core::workbench::ConfigTier5;
     use kpui::prelude::{HeadlessHost, Px, Size};
 
-    let tmp = Scratch::new("sort-persist");
-    let _ = fs::create_dir_all(tmp.0.join("zeta_dir"));
-    let _ = fs::write(tmp.0.join("alpha.toml"), "a = 1\n");
-    let _ = fs::write(tmp.0.join("beta.rs"), "fn b() {}\n");
-    let _ = fs::write(tmp.0.join("gamma.md"), "# g\n");
-    let settings_path = tmp.0.join("settings.jsonc");
+    let tmp = TempWorkspace::new("sort-persist");
+    let _ = fs::create_dir_all(tmp.path().join("zeta_dir"));
+    let _ = fs::write(tmp.path().join("alpha.toml"), "a = 1\n");
+    let _ = fs::write(tmp.path().join("beta.rs"), "fn b() {}\n");
+    let _ = fs::write(tmp.path().join("gamma.md"), "# g\n");
+    let settings_path = tmp.path().join("settings.jsonc");
 
-    let mut state = make_state(&tmp.0);
+    let mut state = make_state(tmp.path());
     state.shell.activate_panel(PanelId::Project);
     state.shell.settings = SettingsState::default().with_file_path(settings_path.clone());
 
@@ -371,7 +338,7 @@ fn sort_mode_and_folders_first_persist_validate_and_hydrate_on_restart() {
         &WorkbenchSettings::new(),
         reloaded,
         HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-        &tmp.0,
+        tmp.path(),
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("{e}"));

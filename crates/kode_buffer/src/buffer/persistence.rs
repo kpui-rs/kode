@@ -11,20 +11,20 @@ pub mod manifest;
 mod manifest_tests;
 pub mod recovery_id;
 #[cfg(test)]
-#[path = "persistence/rw3_replay_tests.rs"]
-mod rw3_replay_tests;
+#[path = "persistence/replay_tests.rs"]
+mod replay_tests;
 #[cfg(test)]
-#[path = "persistence/rw3_support.rs"]
-mod rw3_support;
+#[path = "persistence/durability_support.rs"]
+mod durability_support;
 #[cfg(test)]
-#[path = "persistence/rw3_tests.rs"]
-mod rw3_tests;
+#[path = "persistence/durability_tests.rs"]
+mod durability_tests;
 #[cfg(test)]
-#[path = "persistence/rw4_commit_tests.rs"]
-mod rw4_commit_tests;
+#[path = "persistence/commit_tests.rs"]
+mod commit_tests;
 #[cfg(test)]
-#[path = "persistence/rw4_tests.rs"]
-mod rw4_tests;
+#[path = "persistence/recovery_race_tests.rs"]
+mod recovery_race_tests;
 mod save;
 #[cfg(test)]
 #[path = "persistence/save_recovery_tests.rs"]

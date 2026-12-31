@@ -268,7 +268,7 @@ pub const fn scan_csv_record_chunk(
 }
 
 #[cfg(test)]
-mod tests_wp_g2;
+mod tests_preview;
 
 /// Returns the record end for a contiguous slice, including both bytes of a CRLF terminator.
 #[must_use]

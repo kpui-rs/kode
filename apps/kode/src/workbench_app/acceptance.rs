@@ -2,9 +2,7 @@
 
 //! End-to-end acceptance for workspace, editor, preview, Git, LSP, and KPUI composition.
 
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use kode_buffer::{ByteOffset, SaveOutcome, SavePhase};
@@ -16,19 +14,19 @@ use kpui::prelude::{HeadlessHost, Size, WindowId};
 
 use super::KodeWorkbench;
 use crate::fixture::create_workbench_runtime;
+use crate::test_support::{TempWorkspace as SharedTempWorkspace, run_git};
 
 mod close_negotiation;
 mod command_queue;
 mod git_fixture;
 mod matrix;
 mod os_primitives;
-mod p1;
+mod editor_settings;
 mod registry;
 mod save_reconciliation;
 mod v7;
-mod wp_c3_tabs;
+mod tab_lifecycle;
 
-static NEXT_WORKSPACE: AtomicU64 = AtomicU64::new(1);
 const ONE_PIXEL_PNG: &[u8] = &[
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
     0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
@@ -38,15 +36,13 @@ const ONE_PIXEL_PNG: &[u8] = &[
 ];
 
 /// Owns a temporary on-disk project and removes it after each acceptance flow.
-struct TempWorkspace {
-    root: PathBuf,
-}
+struct TempWorkspace(SharedTempWorkspace);
 
 impl TempWorkspace {
     /// Creates a Git-backed project with editor, Markdown, CSV, binary, and raster inputs.
     fn new() -> Result<Self, String> {
-        let id = NEXT_WORKSPACE.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!("kode-wp27-{}-{id}", std::process::id()));
+        let inner = SharedTempWorkspace::new("wp27");
+        let root = inner.path();
         std::fs::create_dir_all(root.join("src"))
             .map_err(|error| format!("test workspace directory creation failed: {error}"))?;
         write_file(
@@ -60,20 +56,13 @@ impl TempWorkspace {
         write_file(&root.join("data.csv"), "name,value\nalpha,1\nbeta,2\n")?;
         write_file(&root.join("blob.bin"), [0x4b, 0x4f, 0x44, 0x45])?;
         write_file(&root.join("pixel.png"), ONE_PIXEL_PNG)?;
-        initialize_git(&root)?;
-        Ok(Self { root })
+        initialize_git(root)?;
+        Ok(Self(inner))
     }
 
     /// Returns the root used by real workspace, buffer, preview, and Git adapters.
     fn root(&self) -> &Path {
-        &self.root
-    }
-}
-
-impl Drop for TempWorkspace {
-    /// Removes only this test-owned directory after every service has been dropped.
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
+        self.0.path()
     }
 }
 
@@ -85,20 +74,13 @@ fn write_file(path: &Path, bytes: impl AsRef<[u8]>) -> Result<(), String> {
 /// Creates a local baseline commit so Git worktree and staged diffs have real source blobs.
 fn initialize_git(root: &Path) -> Result<(), String> {
     for arguments in [
-        vec!["init"],
-        vec!["config", "user.name", "Kode Acceptance"],
-        vec!["config", "user.email", "kode-acceptance@example.invalid"],
-        vec!["add", "--", "."],
-        vec!["commit", "-m", "baseline"],
+        &["init"][..],
+        &["config", "user.name", "Kode Acceptance"],
+        &["config", "user.email", "kode-acceptance@example.invalid"],
+        &["add", "--", "."],
+        &["commit", "-m", "baseline"],
     ] {
-        let output = Command::new("git")
-            .current_dir(root)
-            .args(arguments)
-            .output()
-            .map_err(|error| format!("test Git command failed to start: {error}"))?; // I18N-ALLOW: acceptance test harness
-        if !output.status.success() {
-            return Err("test Git repository setup failed".to_owned());
-        }
+        let _ = run_git(root, arguments);
     }
     Ok(())
 }

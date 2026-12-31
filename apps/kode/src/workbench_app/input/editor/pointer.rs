@@ -362,4 +362,4 @@ mod tests;
 #[cfg(test)]
 mod tests_ed1ab;
 #[cfg(test)]
-mod tests_p7_mouse;
+mod tests_mouse;

@@ -57,19 +57,14 @@ impl PhysicalFileId {
             file_index,
         }
     }
-
-    /// Returns the volume serial on Windows or device ID on Unix.
-    #[must_use]
-    pub const fn volume_serial(self) -> u64 {
-        self.volume_serial
-    }
-
-    /// Returns the file index on Windows or inode number on Unix.
-    #[must_use]
-    pub const fn file_index(self) -> u64 {
-        self.file_index
-    }
 }
+
+crate::macros::impl_getters!(PhysicalFileId {
+    /// Returns the volume serial on Windows or device ID on Unix.
+    const val volume_serial -> u64 => volume_serial;
+    /// Returns the file index on Windows or inode number on Unix.
+    const val file_index -> u64 => file_index;
+});
 
 /// Mutable-identity evidence captured without following the final symbolic link.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,36 +94,6 @@ impl FileIdentity {
         }
     }
 
-    /// Returns the captured entry kind.
-    #[must_use]
-    pub const fn kind(&self) -> FileKind {
-        self.kind
-    }
-
-    /// Returns the captured native metadata length.
-    #[must_use]
-    pub const fn size(&self) -> u64 {
-        self.size
-    }
-
-    /// Returns the captured creation time when the host provided one.
-    #[must_use]
-    pub const fn created(&self) -> Option<SystemTime> {
-        self.created
-    }
-
-    /// Returns the captured modification time when the host provided one.
-    #[must_use]
-    pub const fn modified(&self) -> Option<SystemTime> {
-        self.modified
-    }
-
-    /// Returns the stable physical ID when exposed by the safe platform API.
-    #[must_use]
-    pub const fn physical_id(&self) -> Option<PhysicalFileId> {
-        self.physical_id
-    }
-
     /// Compares only physical IDs; unavailable IDs never compare as equal.
     #[must_use]
     pub fn same_physical_file(&self, other: &Self) -> bool {
@@ -138,6 +103,19 @@ impl FileIdentity {
         }
     }
 }
+
+crate::macros::impl_getters!(FileIdentity {
+    /// Returns the captured entry kind.
+    const copy kind -> FileKind => kind;
+    /// Returns the captured native metadata length.
+    const copy size -> u64 => size;
+    /// Returns the captured creation time when the host provided one.
+    const copy created -> Option<SystemTime> => created;
+    /// Returns the captured modification time when the host provided one.
+    const copy modified -> Option<SystemTime> => modified;
+    /// Returns the stable physical ID when exposed by the safe platform API.
+    const copy physical_id -> Option<PhysicalFileId> => physical_id;
+});
 
 /// Path-bound identity captured before a confirmation dialog or destructive operation.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -17,7 +17,7 @@ use crate::workbench_app::shell_state::PanelId;
 mod p9w4;
 mod r2;
 mod r3;
-mod w13;
+mod history_ops;
 mod details_tabs_tests;
 mod caps_tests;
 mod parity_tests;
@@ -25,7 +25,7 @@ mod filters_tests;
 mod stash_tests;
 mod commit_menu_multi_repo_tests;
 mod menu_depth_multi_repo_tests;
-mod w9;
+mod graph_filters;
 mod reveal_tests;
 
 struct TempRepo {

@@ -35,7 +35,7 @@ pub mod log_graph;
 pub mod merge;
 pub mod multi_repo;
 #[cfg(test)]
-mod p7_git_tests;
+mod history_remote_tests;
 pub mod push_preview;
 pub mod rebase;
 pub mod rebase_onto;
@@ -44,14 +44,14 @@ pub mod remotes_tags;
 pub mod service;
 pub mod stash;
 #[cfg(test)]
-mod tests_wp_e1;
+mod service_trust_tests;
 pub mod trust;
 pub mod watcher;
 #[cfg(test)]
 mod workflow_tests;
 pub mod worktree;
 #[cfg(test)]
-mod wp_e3_tests;
+mod staging_merge_tests;
 
 pub use blame::{
     BLAME_IDLE_REFRESH_MS, BlameLineInfo, LiveBlameCache, MAX_BLAME_FILE_BYTES, MAX_BLAME_LINES,

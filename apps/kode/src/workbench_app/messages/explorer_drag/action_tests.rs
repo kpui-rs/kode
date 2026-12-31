@@ -3,56 +3,26 @@
 
 //! Integration tests for Explorer copy-path toasts, terminal CWD handoff, and reveal errors.
 
-use std::cell::RefCell;
 use std::fs;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+
+use kpui::prelude::WindowId;
 
 use kode_core::workspace::FileOpLifecycle;
 use kpui::platform::PlatformCommand;
-use kpui::prelude::WindowId;
 
 use super::helpers::{apply_open_terminal_at, focus_terminal_from_explorer};
 use super::reduce_explorer_action;
 use crate::explorer::ops::ExplorerMenuAction;
-use crate::workbench_app::controller::KodeWorkbench;
 use crate::workbench_app::controller::explorer_ops::{
     ExplorerMenuDispatch, ExplorerOpsController, resolve_display_rel_path,
 };
+use crate::test_support::{TempWorkspace, make_state};
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::services::notifications::ToastSeverity;
 use crate::workbench_app::shell_state::{ActiveInput, PanelId};
 
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new(tag: &str) -> Self {
-        let seq = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let root = std::env::temp_dir().join(format!(
-            "kode-w48-explorer-{tag}-{}-{seq}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        Self(root)
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn make_state(root: &Path) -> WorkbenchState {
-    let controller = KodeWorkbench::new(root).unwrap_or_else(|e| panic!("wb: {e}"));
-    let win_gen = NonZeroU32::new(1).unwrap_or_else(|| panic!("nonzero"));
-    WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::new(1, win_gen))
-}
 
 fn run_menu_action(state: &mut WorkbenchState, target: &str, action: ExplorerMenuAction) {
     state.shell.w6.explorer_menu_target = Some(target.to_owned());
@@ -61,18 +31,18 @@ fn run_menu_action(state: &mut WorkbenchState, target: &str, action: ExplorerMen
 
 #[test]
 fn copy_path_and_relative_path_emit_exact_payloads_and_success_toasts() {
-    let ws = Scratch::new("copy-paths");
+    let ws = TempWorkspace::new("copy-paths");
     let chain = "src/main/pkg/sub pkg";
     let file_rel = "src/main/pkg/sub pkg/模块.rs";
-    fs::create_dir_all(ws.0.join(chain)).unwrap_or_else(|e| panic!("mkdir chain: {e}"));
-    fs::write(ws.0.join(file_rel), "pub fn ok() {}\n").unwrap_or_else(|e| panic!("write: {e}"));
+    fs::create_dir_all(ws.path().join(chain)).unwrap_or_else(|e| panic!("mkdir chain: {e}"));
+    fs::write(ws.path().join(file_rel), "pub fn ok() {}\n").unwrap_or_else(|e| panic!("write: {e}"));
 
-    let canonical_root = fs::canonicalize(&ws.0).unwrap_or_else(|e| panic!("canon root: {e}"));
+    let canonical_root = fs::canonicalize(ws.path()).unwrap_or_else(|e| panic!("canon root: {e}"));
     let expected_abs_file = kode_core::format_display_path(
-        &fs::canonicalize(ws.0.join(file_rel)).unwrap_or_else(|e| panic!("canon file: {e}")),
+        &fs::canonicalize(ws.path().join(file_rel)).unwrap_or_else(|e| panic!("canon file: {e}")),
     );
     let expected_abs_dir = kode_core::format_display_path(
-        &fs::canonicalize(ws.0.join(chain)).unwrap_or_else(|e| panic!("canon dir: {e}")),
+        &fs::canonicalize(ws.path().join(chain)).unwrap_or_else(|e| panic!("canon dir: {e}")),
     );
 
     let mut state = make_state(&canonical_root);
@@ -125,15 +95,15 @@ fn copy_path_and_relative_path_emit_exact_payloads_and_success_toasts() {
 
 #[test]
 fn open_in_terminal_resolves_parent_for_file_exact_dir_for_folder_and_transfers_focus() {
-    let ws = Scratch::new("open-terminal");
+    let ws = TempWorkspace::new("open-terminal");
     let chain = "crates/core/nested dir";
     let file_rel = "crates/core/nested dir/lib.rs";
-    fs::create_dir_all(ws.0.join(chain)).unwrap_or_else(|e| panic!("mkdir: {e}"));
-    fs::write(ws.0.join(file_rel), "pub fn lib() {}\n").unwrap_or_else(|e| panic!("write: {e}"));
+    fs::create_dir_all(ws.path().join(chain)).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    fs::write(ws.path().join(file_rel), "pub fn lib() {}\n").unwrap_or_else(|e| panic!("write: {e}"));
 
-    let canonical_root = fs::canonicalize(&ws.0).unwrap_or_else(|e| panic!("canon root: {e}"));
+    let canonical_root = fs::canonicalize(ws.path()).unwrap_or_else(|e| panic!("canon root: {e}"));
     let expected_dir = PathBuf::from(kode_core::format_display_path(
-        &fs::canonicalize(ws.0.join(chain)).unwrap_or_else(|e| panic!("canon dir: {e}")),
+        &fs::canonicalize(ws.path().join(chain)).unwrap_or_else(|e| panic!("canon dir: {e}")),
     ));
     let expected_root = PathBuf::from(kode_core::format_display_path(&canonical_root));
     let ops = FileOpLifecycle::new(canonical_root.clone());
@@ -195,18 +165,18 @@ fn open_in_terminal_resolves_parent_for_file_exact_dir_for_folder_and_transfers_
 
 #[test]
 fn reveal_in_file_explorer_handles_spaces_unicode_and_missing_target_error_toast() {
-    let ws = Scratch::new("reveal");
+    let ws = TempWorkspace::new("reveal");
     let dir_rel = "folder with spaces/中文目录";
     let file_rel = "folder with spaces/中文目录/示例 file.rs";
-    fs::create_dir_all(ws.0.join(dir_rel)).unwrap_or_else(|e| panic!("mkdir: {e}"));
-    fs::write(ws.0.join(file_rel), "fn hi() {}\n").unwrap_or_else(|e| panic!("write: {e}"));
+    fs::create_dir_all(ws.path().join(dir_rel)).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    fs::write(ws.path().join(file_rel), "fn hi() {}\n").unwrap_or_else(|e| panic!("write: {e}"));
 
-    let canonical_root = fs::canonicalize(&ws.0).unwrap_or_else(|e| panic!("canon root: {e}"));
+    let canonical_root = fs::canonicalize(ws.path()).unwrap_or_else(|e| panic!("canon root: {e}"));
     let expected_file = kode_core::format_display_path(
-        &fs::canonicalize(ws.0.join(file_rel)).unwrap_or_else(|e| panic!("canon file: {e}")),
+        &fs::canonicalize(ws.path().join(file_rel)).unwrap_or_else(|e| panic!("canon file: {e}")),
     );
     let expected_dir = kode_core::format_display_path(
-        &fs::canonicalize(ws.0.join(dir_rel)).unwrap_or_else(|e| panic!("canon dir: {e}")),
+        &fs::canonicalize(ws.path().join(dir_rel)).unwrap_or_else(|e| panic!("canon dir: {e}")),
     );
 
     let mut state = make_state(&canonical_root);

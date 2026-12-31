@@ -3,10 +3,11 @@
 
 //! Statusbar messages, lossless route encoding, and reducer handlers.
 
-mod dd08;
-pub(crate) mod dd11;
+mod encoding_conflict;
+pub(crate) mod breadcrumbs_outline;
+pub(crate) use self::breadcrumbs_outline as dd11;
 
-pub(crate) use self::dd08::sync_conflict_banner;
+pub(crate) use self::encoding_conflict::sync_conflict_banner;
 
 use kode_core::i18n::ArgValue;
 use kpui::kernel::RegisterError;
@@ -235,21 +236,21 @@ pub(crate) fn reduce_statusbar(
         }
         StatusbarMsg::SetTabSize(size) => return apply_indent(state, size, false),
         StatusbarMsg::SetIndent { size, use_tabs } => return apply_indent(state, size, use_tabs),
-        StatusbarMsg::SetEol(idx) => dd08::apply_eol_choice(state, idx),
-        StatusbarMsg::SetEncoding(idx) => dd08::apply_encoding_for_mode(state, idx),
-        StatusbarMsg::ReopenWithEncoding(idx) => dd08::apply_reopen_with_encoding(state, idx),
-        StatusbarMsg::SaveWithEncoding(idx) => dd08::apply_save_with_encoding(state, idx),
-        StatusbarMsg::SetEncodingMode(mode) => dd08::set_encoding_mode(state, mode),
-        StatusbarMsg::ConfirmReopenDirtyEncoding => dd08::confirm_reopen_dirty_encoding(state),
-        StatusbarMsg::ConfirmLossySaveEncoding => dd08::confirm_lossy_save_encoding(state),
-        StatusbarMsg::CancelEncodingConfirm => dd08::cancel_encoding_confirm(state),
-        StatusbarMsg::ConflictCompare => dd08::handle_conflict_compare(state),
-        StatusbarMsg::ConflictReloadDisk => dd08::handle_conflict_reload_disk(state),
-        StatusbarMsg::ConflictKeepMine => dd08::handle_conflict_keep_mine(state),
-        StatusbarMsg::ConflictSaveAs => dd08::handle_conflict_save_as(state),
-        StatusbarMsg::ConflictDismiss => dd08::handle_conflict_dismiss(state),
-        StatusbarMsg::PermanentDeleteConfirm => dd08::handle_permanent_delete_confirm(state),
-        StatusbarMsg::PermanentDeleteCancel => dd08::handle_permanent_delete_cancel(state),
+        StatusbarMsg::SetEol(idx) => encoding_conflict::apply_eol_choice(state, idx),
+        StatusbarMsg::SetEncoding(idx) => encoding_conflict::apply_encoding_for_mode(state, idx),
+        StatusbarMsg::ReopenWithEncoding(idx) => encoding_conflict::apply_reopen_with_encoding(state, idx),
+        StatusbarMsg::SaveWithEncoding(idx) => encoding_conflict::apply_save_with_encoding(state, idx),
+        StatusbarMsg::SetEncodingMode(mode) => encoding_conflict::set_encoding_mode(state, mode),
+        StatusbarMsg::ConfirmReopenDirtyEncoding => encoding_conflict::confirm_reopen_dirty_encoding(state),
+        StatusbarMsg::ConfirmLossySaveEncoding => encoding_conflict::confirm_lossy_save_encoding(state),
+        StatusbarMsg::CancelEncodingConfirm => encoding_conflict::cancel_encoding_confirm(state),
+        StatusbarMsg::ConflictCompare => encoding_conflict::handle_conflict_compare(state),
+        StatusbarMsg::ConflictReloadDisk => encoding_conflict::handle_conflict_reload_disk(state),
+        StatusbarMsg::ConflictKeepMine => encoding_conflict::handle_conflict_keep_mine(state),
+        StatusbarMsg::ConflictSaveAs => encoding_conflict::handle_conflict_save_as(state),
+        StatusbarMsg::ConflictDismiss => encoding_conflict::handle_conflict_dismiss(state),
+        StatusbarMsg::PermanentDeleteConfirm => encoding_conflict::handle_permanent_delete_confirm(state),
+        StatusbarMsg::PermanentDeleteCancel => encoding_conflict::handle_permanent_delete_cancel(state),
         StatusbarMsg::SetLanguage(idx) => apply_language_override(state, idx),
         StatusbarMsg::TogglePicker(kind) => {
             state.shell.breadcrumb_dropdown.close();
@@ -277,7 +278,7 @@ pub(crate) fn reduce_statusbar(
         StatusbarMsg::PluginItem(idx) => dispatch_plugin_item(state, idx),
         StatusbarMsg::DismissNotice => state.shell.notice = None,
         StatusbarMsg::Noop => {}
-        other => dd11::reduce_dd11_statusbar(state, other),
+        other => breadcrumbs_outline::reduce_dd11_statusbar(state, other),
     }
     Ok(())
 }

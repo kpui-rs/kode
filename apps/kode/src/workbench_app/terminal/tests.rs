@@ -3,13 +3,13 @@
 
 //! Unit tests for `TermScreenMirror`, key encoding, and loopback `TerminalSlot` end-to-end flow.
 
-mod dd15;
+mod shell_ops;
 mod domain_f;
 mod domain_f_real;
 mod menu_and_rename;
 mod scrollback;
 mod scrollback_find;
-mod wave7;
+mod sessions;
 
 use std::time::{Duration, Instant};
 

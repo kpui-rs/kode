@@ -106,7 +106,7 @@ pub(super) fn handle_editor_key(
         return match virtual_key {
             VK_UP => Some(with_notice(state, |c| c.move_active_lines_up().map(|_| ()))),
             VK_DOWN => Some(with_notice(state, |c| c.move_active_lines_down().map(|_| ()))),
-            VK_Z => Some(crate::workbench_app::messages::reduce_p1::toggle_word_wrap_with_notice(state).map_or_else(|e| { state.shell.notice = Some(e); true }, |()| true)),
+            VK_Z => Some(crate::workbench_app::messages::reduce_editor_settings::toggle_word_wrap_with_notice(state).map_or_else(|e| { state.shell.notice = Some(e); true }, |()| true)),
             _ => None,
         };
     }

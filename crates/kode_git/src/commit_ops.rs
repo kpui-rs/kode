@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::git::isolation::{GitCommandIsolation, GitOpKind, classify_git_operation};
+use crate::git::isolation::{GitCommandIsolation, GitOpKind};
 use crate::{GitCliRepo, GitError, redact_sensitive_text};
 
 /// Structured outcome of a `cherry-pick` or `revert` operation.
@@ -253,28 +253,17 @@ fn unmerged_paths(repo: &GitCliRepo) -> Result<Vec<String>, GitError> {
 }
 
 fn run_git(repo: &GitCliRepo, args: &[&str], label: &'static str) -> Result<String, GitError> {
-    let arguments = args
-        .iter()
-        .copied()
-        .map(std::ffi::OsString::from)
-        .collect::<Vec<_>>();
-    let op_kind = classify_git_operation(&arguments);
-    let output = GitCommandIsolation::build_command(op_kind, repo, false, &arguments)?
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .output()
-        .map_err(|err| GitError::CommandFailed {
-            command: label,
-            status: None,
-            stderr: redact_sensitive_text(&err.to_string()),
-        })?;
-    if !output.status.success() {
-        return Err(GitError::CommandFailed {
-            command: label,
-            status: output.status.code(),
-            stderr: redact_sensitive_text(&String::from_utf8_lossy(&output.stderr)),
-        });
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    crate::git::isolation::run_isolated_git(
+        repo,
+        args,
+        label,
+        crate::git::isolation::GitRunOptions {
+            disable_prompt: true,
+            remove_literal_pathspecs: false,
+            spawn_as_unavailable: false,
+            trim_stderr: false,
+        },
+    )
 }
 
 /// Stages exactly one diff hunk into the Git index without touching sibling hunks in the same file.

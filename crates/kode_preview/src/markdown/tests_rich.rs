@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! DD-09 unit tests: `SplitScroll` bottom alignment, rich inline spans, GFM tables,
+//! Unit tests for `SplitScroll` bottom alignment, rich inline spans, GFM tables,
 //! ordered list numbering, Mermaid parsing, CRLF task toggles, and path traversal guards.
 
 use std::path::Path;
@@ -16,31 +16,26 @@ use crate::media::{
     resolve_local_markdown_link,
 };
 
+fn anchor(source_line: u64, preview_y: f32) -> PreviewSyncAnchor {
+    PreviewSyncAnchor { source_line, preview_y }
+}
+
+fn ordered_numbers(doc: &crate::markdown::RichMarkdownDoc) -> Vec<u64> {
+    doc.blocks.iter().filter_map(|b| match b {
+        RichMarkdownBlock::ListItem { ordered: true, order_index, .. } => Some(*order_index),
+        _ => None,
+    }).collect()
+}
+
 #[test]
 fn split_scroll_interpolates_aligns_bottom_and_roundtrips_without_oscillation() {
-    let anchors = vec![
-        PreviewSyncAnchor {
-            source_line: 1,
-            preview_y: 0.0,
-        },
-        PreviewSyncAnchor {
-            source_line: 50,
-            preview_y: 900.0,
-        },
-        PreviewSyncAnchor {
-            source_line: 200,
-            preview_y: 3600.0,
-        },
-    ];
+    let anchors = [anchor(1, 0.0), anchor(50, 900.0), anchor(200, 3600.0)];
     let split = SplitScroll::new(&anchors, 200.0, 40.0, 4200.0);
     // Midpoint stays strictly between surrounding anchor coordinates.
     let mid_y = split.preview_y_for_source_line(25.0);
     assert!(mid_y > 0.0 && mid_y < 900.0, "unexpected mid_y={mid_y}");
     let back_mid = split.source_line_for_preview_y(mid_y);
-    assert!(
-        (back_mid - 25.0).abs() <= 1.0,
-        "mid roundtrip drifted: {back_mid}"
-    );
+    assert!((back_mid - 25.0).abs() <= 1.0, "mid roundtrip drifted: {back_mid}");
     // Bottom alignment: both panes reach exact max scroll together despite 600 px tail surplus.
     assert_eq!(split.preview_y_for_source_line(200.0), 4200.0);
     assert_eq!(split.source_line_for_preview_y(4200.0), 200.0);
@@ -49,16 +44,11 @@ fn split_scroll_interpolates_aligns_bottom_and_roundtrips_without_oscillation() 
     let y190 = split.preview_y_for_source_line(190.0);
     assert!(y170 < y190 && y190 < 4200.0);
     let back_190 = split.source_line_for_preview_y(y190);
-    assert!(
-        (back_190 - 190.0).abs() <= 2.5,
-        "tail roundtrip drifted: {back_190}"
-    );
+    assert!((back_190 - 190.0).abs() <= 2.5, "tail roundtrip drifted: {back_190}");
     // Quantized latch suppresses sub-pixel jitter ping-pong.
     let a = SyncLatch::from_state(7, 42.001, 4200.0);
-    let b = SyncLatch::from_state(7, 42.012, 4200.1);
-    assert_eq!(a, b);
-    let c = SyncLatch::from_state(7, 43.0, 4200.0);
-    assert_ne!(a, c);
+    assert_eq!(a, SyncLatch::from_state(7, 42.012, 4200.1));
+    assert_ne!(a, SyncLatch::from_state(7, 43.0, 4200.0));
 }
 
 #[test]
@@ -83,33 +73,20 @@ fn rich_inline_preserves_nested_emphasis_strike_code_and_links() {
     assert!(inline.text.contains("old"));
     assert!(inline.text.contains("let x = 1;"));
     assert!(!inline.text.contains("https://example.com/docs"));
-    assert!(
-        inline
-            .spans
-            .iter()
-            .any(|s| s.has(INLINE_BOLD) && s.has(INLINE_ITALIC) && &inline.text[s.start..s.end] == "both")
-    );
-    assert!(
-        inline
-            .spans
-            .iter()
-            .any(|s| s.has(INLINE_STRIKE) && &inline.text[s.start..s.end] == "old")
-    );
-    assert!(
-        inline
-            .spans
-            .iter()
-            .any(|s| s.has(INLINE_CODE) && &inline.text[s.start..s.end] == "let x = 1;")
-    );
+    let has_span = |flag, needle| {
+        inline.spans.iter().any(|s| s.has(flag) && &inline.text[s.start..s.end] == needle)
+    };
+    assert!(inline.spans.iter().any(|s| {
+        s.has(INLINE_BOLD) && s.has(INLINE_ITALIC) && &inline.text[s.start..s.end] == "both"
+    }));
+    assert!(has_span(INLINE_STRIKE, "old"));
+    assert!(has_span(INLINE_CODE, "let x = 1;"));
     let links: Vec<_> = inline.links.iter().map(|l| (l.kind, l.url.as_str())).collect();
-    assert_eq!(
-        links,
-        vec![
-            (LinkKind::External, "https://example.com/docs"),
-            (LinkKind::LocalFile, "./guide.md#intro"),
-            (LinkKind::Anchor, "#sec-1"),
-        ]
-    );
+    assert_eq!(links, vec![
+        (LinkKind::External, "https://example.com/docs"),
+        (LinkKind::LocalFile, "./guide.md#intro"),
+        (LinkKind::Anchor, "#sec-1"),
+    ]);
     assert!(inline.spans.iter().any(|s| s.has(INLINE_LINK) && s.link_index == Some(0)));
 }
 
@@ -151,57 +128,29 @@ fn rich_markdown_keeps_h1_to_h6_ordered_numbers_table_alignments_and_mermaid() {
     assert_eq!(heading_slug("中文 标题 v2!"), "中文-标题-v2");
     assert_eq!(active_toc_index(&doc.toc, doc.toc[1].preview_y), Some(1));
 
-    let order_nums: Vec<u64> = doc
-        .blocks
-        .iter()
-        .filter_map(|b| match b {
-            RichMarkdownBlock::ListItem {
-                ordered: true,
-                order_index,
-                ..
-            } => Some(*order_nums_helper(order_index)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(order_nums, vec![3, 4, 5]);
+    assert_eq!(ordered_numbers(&doc), vec![3, 4, 5]);
 
-    let table = doc.blocks.iter().find_map(|b| match b {
-        RichMarkdownBlock::Table {
-            alignments,
-            header_inlines,
-            row_inlines,
-            ..
-        } => Some((alignments, header_inlines, row_inlines)),
+    let (alignments, headers, rows) = doc.blocks.iter().find_map(|b| match b {
+        RichMarkdownBlock::Table { alignments, header_inlines, row_inlines, .. } => {
+            Some((alignments, header_inlines, row_inlines))
+        }
         _ => None,
-    });
-    let (alignments, headers, rows) = table.unwrap_or_else(|| panic!("expected table"));
-    assert_eq!(
-        alignments,
-        &vec![
-            TableColumnAlign::Left,
-            TableColumnAlign::Center,
-            TableColumnAlign::Right
-        ]
-    );
+    }).expect("expected table");
+    assert_eq!(alignments, &vec![TableColumnAlign::Left, TableColumnAlign::Center, TableColumnAlign::Right]);
     assert_eq!(headers[0].text, "Name");
     assert!(rows[0][0].spans.iter().any(|s| s.has(INLINE_BOLD)));
     assert!(rows[0][1].spans.iter().any(|s| s.has(INLINE_CODE)));
     assert!(rows[0][2].spans.iter().any(|s| s.has(INLINE_STRIKE)));
 
-    let mermaid = doc.blocks.iter().find_map(|b| match b {
+    let diagram = doc.blocks.iter().find_map(|b| match b {
         RichMarkdownBlock::Mermaid { diagram, .. } => Some(diagram),
         _ => None,
-    });
-    let diagram = mermaid.unwrap_or_else(|| panic!("expected mermaid block"));
+    }).expect("expected mermaid block");
     assert_eq!(diagram.kind, MermaidKind::Flowchart);
     assert_eq!(diagram.direction.as_deref(), Some("LR"));
     assert_eq!(diagram.nodes.len(), 2);
     assert_eq!(diagram.edges.len(), 2);
     assert_eq!(diagram.edges[1].label.as_deref(), Some("sync"));
-}
-
-const fn order_nums_helper(v: &u64) -> &u64 {
-    v
 }
 
 #[test]
@@ -284,23 +233,9 @@ fn long_ordered_list_item_never_repeats_number_on_continuation_chunks() {
     let md = format!("1. {long}\n2. second item\n");
     let preview = parse_markdown(&md).unwrap_or_else(|e| panic!("{e}"));
     let doc = build_rich_markdown(&preview);
-    let order_nums: Vec<u64> = doc
-        .blocks
-        .iter()
-        .filter_map(|b| match b {
-            RichMarkdownBlock::ListItem {
-                ordered: true,
-                order_index,
-                ..
-            } => Some(*order_index),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(order_nums, vec![1, 2]);
+    assert_eq!(ordered_numbers(&doc), vec![1, 2]);
     assert!(
-        doc.blocks
-            .iter()
-            .any(|b| matches!(b, RichMarkdownBlock::Paragraph { .. })),
+        doc.blocks.iter().any(|b| matches!(b, RichMarkdownBlock::Paragraph { .. })),
         "continuation chunk must emit a plain Paragraph without repeating item marker"
     );
 }

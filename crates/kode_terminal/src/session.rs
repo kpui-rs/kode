@@ -7,7 +7,7 @@ mod send;
 mod worker;
 
 #[cfg(test)]
-mod dd02_tests;
+mod tests_lifecycle;
 #[cfg(test)]
 mod tests;
 

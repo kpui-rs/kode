@@ -60,37 +60,20 @@ impl RecoveryEntry {
             reason,
         })
     }
-
-    /// Returns the stable document identifier.
-    #[must_use]
-    pub fn document_id(&self) -> &str {
-        &self.document_id
-    }
-
-    /// Returns the persisted path spelling.
-    #[must_use]
-    pub fn path(&self) -> &str {
-        &self.path
-    }
-
-    /// Returns the revision last known to be saved.
-    #[must_use]
-    pub const fn saved_revision(&self) -> u64 {
-        self.saved_revision
-    }
-
-    /// Returns the latest dirty revision captured by the session.
-    #[must_use]
-    pub const fn current_revision(&self) -> u64 {
-        self.current_revision
-    }
-
-    /// Returns the reason for asking the user to recover or reconcile this document.
-    #[must_use]
-    pub const fn reason(&self) -> RecoveryReason {
-        self.reason
-    }
 }
+
+crate::macros::impl_getters!(RecoveryEntry {
+    /// Returns the stable document identifier.
+    deref document_id -> &str => document_id;
+    /// Returns the persisted path spelling.
+    deref path -> &str => path;
+    /// Returns the revision last known to be saved.
+    const copy saved_revision -> u64 => saved_revision;
+    /// Returns the latest dirty revision captured by the session.
+    const copy current_revision -> u64 => current_revision;
+    /// Returns the reason for asking the user to recover or reconcile this document.
+    const copy reason -> RecoveryReason => reason;
+});
 
 /// A persisted dock split share used when rebuilding the workbench layout.
 #[derive(Clone, Debug, PartialEq)]
@@ -110,18 +93,6 @@ impl SessionSplit {
         Ok(Self { panel_id, ratio })
     }
 
-    /// Returns the persistent panel id.
-    #[must_use]
-    pub fn panel_id(&self) -> &str {
-        &self.panel_id
-    }
-
-    /// Returns the split ratio.
-    #[must_use]
-    pub const fn ratio(&self) -> f64 {
-        self.ratio
-    }
-
     /// Returns whether this slot is an explicit or unavailable-panel placeholder.
     #[must_use]
     pub fn is_placeholder_panel(&self) -> bool {
@@ -129,6 +100,13 @@ impl SessionSplit {
             || !super::dock::is_known_panel(&self.panel_id)
     }
 }
+
+crate::macros::impl_getters!(SessionSplit {
+    /// Returns the persistent panel id.
+    deref panel_id -> &str => panel_id;
+    /// Returns the split ratio.
+    const copy ratio -> f64 => ratio;
+});
 
 /// Versioned session state; fields are validated before serialization or publication.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -161,30 +139,6 @@ impl SessionSnapshot {
         })
     }
 
-    /// Returns tab paths in their persisted order.
-    #[must_use]
-    pub fn open_tabs(&self) -> &[String] {
-        &self.open_tabs
-    }
-
-    /// Returns the active panel id, when one was selected.
-    #[must_use]
-    pub fn active_panel(&self) -> Option<&str> {
-        self.active_panel.as_deref()
-    }
-
-    /// Returns split layout data in serialization order.
-    #[must_use]
-    pub fn split_layout(&self) -> &[SessionSplit] {
-        &self.split_layout
-    }
-
-    /// Returns captured dirty document recovery entries.
-    #[must_use]
-    pub fn dirty_recovery(&self) -> &[RecoveryEntry] {
-        &self.dirty_recovery
-    }
-
     /// Shares collection bounds across constructor and serializer paths.
     pub(super) fn validate_parts(
         tabs: &[String],
@@ -203,6 +157,17 @@ impl SessionSnapshot {
         Ok(())
     }
 }
+
+crate::macros::impl_getters!(SessionSnapshot {
+    /// Returns tab paths in their persisted order.
+    deref open_tabs -> &[String] => open_tabs;
+    /// Returns the active panel id, when one was selected.
+    opt_deref active_panel -> &str => active_panel;
+    /// Returns split layout data in serialization order.
+    deref split_layout -> &[SessionSplit] => split_layout;
+    /// Returns captured dirty document recovery entries.
+    deref dirty_recovery -> &[RecoveryEntry] => dirty_recovery;
+});
 
 /// Thread-safe in-memory session store with parse-before-replace loading semantics.
 #[derive(Clone, Debug, Default)]
@@ -250,25 +215,14 @@ pub struct RecoveryPrompt {
     reason: RecoveryReason,
 }
 
-impl RecoveryPrompt {
+crate::macros::impl_getters!(RecoveryPrompt {
     /// Returns the document id requiring user attention.
-    #[must_use]
-    pub fn document_id(&self) -> &str {
-        &self.document_id
-    }
-
+    deref document_id -> &str => document_id;
     /// Returns the path displayed in the prompt.
-    #[must_use]
-    pub fn path(&self) -> &str {
-        &self.path
-    }
-
+    deref path -> &str => path;
     /// Returns whether the prompt concerns a crash or an external edit.
-    #[must_use]
-    pub const fn reason(&self) -> RecoveryReason {
-        self.reason
-    }
-}
+    const copy reason -> RecoveryReason => reason;
+});
 
 /// Builds explicit, non-destructive prompts for crash and external-change recovery.
 #[derive(Clone, Copy, Debug, Default)]

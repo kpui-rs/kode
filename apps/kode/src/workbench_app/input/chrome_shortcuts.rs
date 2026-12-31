@@ -352,5 +352,5 @@ pub(super) fn handle_shortcuts_modal_key(state: &mut WorkbenchState, virtual_key
 }
 
 #[cfg(test)]
-#[path = "w10_bridge_tests.rs"]
+#[path = "chrome_shortcuts_tests.rs"]
 mod tests;

@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! WP-G2 deterministic tests for bomb guards, SVG security, rich Markdown, CSV 50k+, and Hex LRU.
+//! Deterministic tests for bomb guards, SVG security, rich Markdown, CSV 50k+, and Hex LRU.
 
 use std::sync::Arc;
 

@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::num::NonZeroU32;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use kode_core::workspace::FileOpLifecycle;
 use kpui::platform::PlatformCommand;
@@ -15,28 +15,12 @@ use super::{
     ExplorerMenuAction, ExplorerMenuDispatch, ExplorerOpsController, build_reveal_command,
     resolve_display_abs_path, resolve_display_rel_path,
 };
+use crate::test_support::TempWorkspace;
 
-struct TempWorkspace {
-    root: PathBuf,
-}
-
-impl TempWorkspace {
-    fn new(label: &str) -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "kode-w10-path-hygiene-{label}-{}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        let _ = fs::create_dir_all(root.join("src"));
-        let _ = fs::write(root.join("src/main.rs"), "fn main() {}\n");
-        Self { root }
-    }
-}
-
-impl Drop for TempWorkspace {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.root);
-    }
+fn setup_workspace(label: &str) -> TempWorkspace {
+    let ws = TempWorkspace::new(&format!("w10-path-hygiene-{label}"));
+    ws.write("src/main.rs", "fn main() {}\n");
+    ws
 }
 
 fn test_window() -> WindowId {
@@ -45,8 +29,8 @@ fn test_window() -> WindowId {
 
 #[test]
 fn explorer_copy_path_and_reveal_strip_verbatim_prefixes() {
-    let ws = TempWorkspace::new("explorer");
-    let canonical = fs::canonicalize(&ws.root).unwrap_or_else(|e| panic!("canonicalize: {e}"));
+    let ws = setup_workspace("explorer");
+    let canonical = fs::canonicalize(ws.path()).unwrap_or_else(|e| panic!("canonicalize: {e}"));
     let mut ctrl = ExplorerOpsController::new(canonical.clone(), 1);
     let ops = FileOpLifecycle::new(canonical);
 

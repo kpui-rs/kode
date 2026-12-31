@@ -24,7 +24,9 @@ use crate::workbench_app::i18n::tr;
 use crate::workbench_app::shell_state::ListViewport;
 
 use crate::workbench_app::chrome::tokens::OUTLINE_HEADER_OVERHEAD_PX;
-use crate::workbench_app::emit::statusbar::actions::{StatusbarMsg, dd11 as outline_actions};
+use crate::workbench_app::emit::statusbar::actions::{
+    StatusbarMsg, breadcrumbs_outline as outline_actions,
+};
 
 /// Dynamically formats `(kind_with_gap, truncated_name, line_suffix)` from live dock width.
 #[must_use]

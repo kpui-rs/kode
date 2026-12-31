@@ -4,32 +4,9 @@
 //! Unit tests for `.editorconfig` parsing, globs, and parent-directory inheritance.
 
 use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;
-
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(label: &str) -> Self {
-        let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "kode-editorconfig-{label}-{}-{id}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{e}"));
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use crate::tests::TempDir;
 
 #[test]
 fn parses_core_fields_and_brace_globs() {
@@ -117,7 +94,7 @@ trim_trailing_whitespace = false
 
 #[test]
 fn inheritance_respects_root_true_and_child_override() {
-    let tmp = TempDir::new("inherit");
+    let tmp = TempDir::named("inherit");
     let root_dir = tmp.0.join("outer");
     let project_dir = root_dir.join("project");
     let sub_dir = project_dir.join("sub");

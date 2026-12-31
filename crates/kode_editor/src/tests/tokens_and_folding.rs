@@ -1,6 +1,6 @@
 // @author kongweiguang
 
-//! WP-D2 deterministic tests: 24 OKLCH tokens, incremental convergence, folding, sticky scroll, and color literals.
+//! Deterministic tests: 24 OKLCH tokens, incremental convergence, folding, sticky scroll, and color literals.
 
 use kode_buffer::{ByteOffset, DocumentRevision, TextBuffer};
 

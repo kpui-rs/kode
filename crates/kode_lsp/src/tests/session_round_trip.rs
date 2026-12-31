@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![cfg(test)]
 
-//! Mock protocol round-trip tests for DD-04 session capabilities, diagnostics, and requests.
+//! Mock protocol round-trip tests for session capabilities, diagnostics, and requests.
 
 use std::sync::Arc;
 use std::thread;
@@ -85,7 +85,7 @@ fn reply(peer: &ChannelPeer, expected_method: &str, result: serde_json::Value) {
 }
 
 #[test]
-fn dd04_session_retains_capabilities_and_dispatches_unversioned_diagnostics() {
+fn session_retains_capabilities_and_dispatches_unversioned_diagnostics() {
     let (session, ws, peer) = start_with_caps();
     assert_eq!(session.sync_kind(), TextDocumentSyncKind::Incremental);
     assert_eq!(session.completion_triggers(), vec!['.', ':']);
@@ -145,7 +145,7 @@ fn open_demo_snapshot(
 }
 
 #[test]
-fn dd04_feature_client_round_trips_completion_list_and_resolve() {
+fn feature_client_round_trips_completion_list_and_resolve() {
     let (session, ws, peer) = start_with_caps();
     let (stamp, snapshot) = open_demo_snapshot(&session, &ws, &peer, 411);
     let client = LspFeatureClient::new(Arc::clone(&session), TIMEOUT);
@@ -196,7 +196,7 @@ fn dd04_feature_client_round_trips_completion_list_and_resolve() {
 }
 
 #[test]
-fn dd04_feature_client_round_trips_type_def_prepare_rename_exec_and_sig_help() {
+fn feature_client_round_trips_type_def_prepare_rename_exec_and_sig_help() {
     let (session, ws, peer) = start_with_caps();
     let (stamp, snapshot) = open_demo_snapshot(&session, &ws, &peer, 412);
     let client = LspFeatureClient::new(Arc::clone(&session), TIMEOUT);
@@ -282,7 +282,7 @@ fn dd04_feature_client_round_trips_type_def_prepare_rename_exec_and_sig_help() {
 }
 
 #[test]
-fn dd04_lsp_request_cancel_does_not_race_with_dispatcher_sweep() {
+fn lsp_request_cancel_does_not_race_with_dispatcher_sweep() {
     let (session, _ws, peer) = start_with_caps();
     // Continuously issue and immediately cancel requests while the dispatcher actively sweeps.
     // Prior to making cancel_pending remove before setting the token, sweep_pending could steal

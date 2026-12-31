@@ -1,7 +1,7 @@
 // @author kongweiguang
-#![deny(unsafe_code)]
+#![cfg(test)]
 
-//! Wave F / WP-F1 tests: strict-order LSP 3.17 lifecycle, UTF-16 codec, URI canonicalization,
+//! Tests for strict-order LSP 3.17 lifecycle, UTF-16 codec, URI canonicalization,
 //! dual-channel diagnostics merge, request tickets, crash backoff, and idle eviction.
 
 use std::path::{Path, PathBuf};
