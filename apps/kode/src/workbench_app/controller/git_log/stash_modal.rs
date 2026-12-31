@@ -3,6 +3,7 @@
 
 //! Wave 36 controller actions for the centered Git Stash / Unstash modal and sentinel routing.
 
+mod preview;
 mod worker;
 
 use std::path::PathBuf;
@@ -10,6 +11,7 @@ use std::path::PathBuf;
 use kode_core::i18n::ArgValue;
 use kode_git::{GitCliRepo, StashEntry, list_stashes};
 
+pub(super) use self::preview::StashPreviewPayload;
 pub(super) use self::worker::{StashOpKind, StashOpPayload};
 use super::GitLogController;
 use super::p9w4_helpers::REF_GROUP_COLLAPSE_BASE;
@@ -25,6 +27,8 @@ pub(crate) const REF_STASH_SWITCH_TO_PUSH_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE
 pub(crate) const REF_STASH_APPLY_SELECTED_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 45;
 pub(crate) const REF_STASH_POP_SELECTED_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 46;
 pub(crate) const REF_STASH_DROP_SELECTED_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 47;
+pub(crate) const REF_STASH_CONFIRM_DROP_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 48;
+pub(crate) const REF_STASH_CANCEL_DROP_PAYLOAD: u64 = REF_GROUP_COLLAPSE_BASE + 49;
 pub(crate) const REF_STASH_SELECT_BASE: u64 = REF_GROUP_COLLAPSE_BASE + 100;
 const REF_STASH_SELECT_SPAN: u64 = 256;
 
@@ -78,9 +82,19 @@ impl GitLogController {
         REF_STASH_POP_SELECTED_PAYLOAD
     }
 
-    /// Sentinel payload dropping the selected stash entry.
+    /// Sentinel payload arming inline confirmation before dropping the selected stash entry.
     pub(crate) const fn ref_stash_drop_selected_payload() -> u64 {
         REF_STASH_DROP_SELECTED_PAYLOAD
+    }
+
+    /// Sentinel payload confirming permanent removal of the armed stash entry.
+    pub(crate) const fn ref_stash_confirm_drop_payload() -> u64 {
+        REF_STASH_CONFIRM_DROP_PAYLOAD
+    }
+
+    /// Sentinel payload cancelling inline drop confirmation without touching the stash list.
+    pub(crate) const fn ref_stash_cancel_drop_payload() -> u64 {
+        REF_STASH_CANCEL_DROP_PAYLOAD
     }
 
     /// Encodes selecting one stash row index in the Unstash modal list.
@@ -111,6 +125,7 @@ impl GitLogController {
         self.w9.commit_menu = None;
         self.w9.branch_menu = None;
         self.w9.stash_modal = Some(StashModalState::new_unstash(root, repo_name, entries));
+        self.request_selected_stash_preview();
         Ok(())
     }
 
@@ -173,30 +188,51 @@ impl GitLogController {
 
     /// Selects a row inside the open Unstash list modal, clamped to valid bounds.
     pub(crate) fn stash_modal_select_index(&mut self, index: usize) {
-        if let Some(modal) = self.w9.stash_modal.as_mut()
+        let should_reload = if let Some(modal) = self.w9.stash_modal.as_mut()
             && let StashDialogMode::Unstash {
                 entries,
                 selected_index,
                 error,
+                preview,
+                confirm_drop_selector,
+                ..
             } = &mut modal.mode
             && !entries.is_empty()
         {
-            *selected_index = index.min(entries.len() - 1);
+            let target = index.min(entries.len() - 1);
+            let changed = *selected_index != target;
+            *selected_index = target;
             *error = None;
+            *confirm_drop_selector = None;
+            changed
+                || matches!(
+                    preview,
+                    crate::workbench_app::emit::bottom::git_log::log_models::StashPreviewState::Idle
+                )
+        } else {
+            false
+        };
+        if should_reload {
+            self.request_selected_stash_preview();
         }
     }
 
     /// Moves selection up or down inside the open Unstash list modal.
     pub(crate) fn stash_modal_move_selection(&mut self, delta: isize) {
-        if let Some(modal) = self.w9.stash_modal.as_mut()
+        let target = if let Some(modal) = self.w9.stash_modal.as_ref()
             && let StashDialogMode::Unstash {
                 entries,
                 selected_index,
                 ..
-            } = &mut modal.mode
+            } = &modal.mode
             && !entries.is_empty()
         {
-            *selected_index = selected_index.saturating_add_signed(delta).min(entries.len() - 1);
+            Some(selected_index.saturating_add_signed(delta).min(entries.len() - 1))
+        } else {
+            None
+        };
+        if let Some(idx) = target {
+            self.stash_modal_select_index(idx);
         }
     }
 
@@ -238,6 +274,7 @@ impl GitLogController {
     /// Dispatches applying the selected entry in the open Unstash modal without dropping it.
     pub(crate) fn apply_selected_stash_async(&mut self) -> Result<String, String> {
         let (root, entry) = self.selected_unstash_target()?;
+        self.cancel_drop_confirm();
         let selector = entry.selector.clone();
         self.spawn_stash_op(
             root,
@@ -256,6 +293,7 @@ impl GitLogController {
     /// Dispatches popping the selected entry in the open Unstash modal safely.
     pub(crate) fn pop_selected_stash_async(&mut self) -> Result<String, String> {
         let (root, entry) = self.selected_unstash_target()?;
+        self.cancel_drop_confirm();
         let selector = entry.selector.clone();
         self.spawn_stash_op(
             root,
@@ -271,9 +309,46 @@ impl GitLogController {
         ))
     }
 
-    /// Dispatches dropping the selected entry in the open Unstash modal.
-    pub(crate) fn drop_selected_stash_async(&mut self) -> Result<String, String> {
+    /// Arms explicit inline confirmation for dropping the selected stash without mutating Git.
+    pub(crate) fn arm_drop_selected_stash(&mut self) -> Result<(), String> {
+        let (_, entry) = self.selected_unstash_target()?;
+        if let Some(modal) = self.w9.stash_modal.as_mut()
+            && let StashDialogMode::Unstash {
+                confirm_drop_selector,
+                error,
+                ..
+            } = &mut modal.mode
+        {
+            *confirm_drop_selector = Some(entry.selector);
+            *error = None;
+        }
+        Ok(())
+    }
+
+    /// Clears any armed destructive drop confirmation while keeping the Unstash modal open.
+    pub(crate) fn cancel_drop_confirm(&mut self) {
+        if let Some(modal) = self.w9.stash_modal.as_mut()
+            && let StashDialogMode::Unstash {
+                confirm_drop_selector,
+                ..
+            } = &mut modal.mode
+        {
+            *confirm_drop_selector = None;
+        }
+    }
+
+    /// Dispatches dropping the selected stash only when inline confirmation matches its selector.
+    pub(crate) fn confirm_drop_selected_stash_async(&mut self) -> Result<String, String> {
         let (root, entry) = self.selected_unstash_target()?;
+        let armed = self
+            .w9
+            .stash_modal
+            .as_ref()
+            .is_some_and(|m| m.is_confirming_drop(&entry.selector));
+        if !armed {
+            return Err(tr("git-stash-modal-none-selected"));
+        }
+        self.cancel_drop_confirm();
         let selector = entry.selector.clone();
         self.spawn_stash_op(
             root,
@@ -313,9 +388,15 @@ impl GitLogController {
                 self.push_stash_result(res);
             }
             REF_STASH_DROP_SELECTED_PAYLOAD => {
-                let res = self.drop_selected_stash_async();
+                if let Err(err) = self.arm_drop_selected_stash() {
+                    self.async_git.pending_notices.push_back(err);
+                }
+            }
+            REF_STASH_CONFIRM_DROP_PAYLOAD => {
+                let res = self.confirm_drop_selected_stash_async();
                 self.push_stash_result(res);
             }
+            REF_STASH_CANCEL_DROP_PAYLOAD => self.cancel_drop_confirm(),
             _ => return false,
         }
         true

@@ -3,11 +3,14 @@
 
 //! Centered floating modal for Git `Stash Changes…` and `Unstash Changes…` workflows.
 
+#[path = "git_stash_preview.rs"]
+mod git_stash_preview;
+
 use kode_core::i18n::ArgValue;
 use kode_git::StashEntry;
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
-use crate::workbench_app::emit::bottom::git_log::log_models::StashDialogMode;
+use crate::workbench_app::emit::bottom::git_log::log_models::{StashDialogMode, StashPreviewState};
 use crate::workbench_app::emit::common::{RenderContext, command_action, key, spacer, text_button};
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::GitLogController;
@@ -58,17 +61,18 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         StashDialogMode::Unstash {
             entries,
             selected_index,
-            error,
+            confirm_drop_selector,
+            ..
         } => {
-            emit_unstash_body(
-                writer,
-                context,
-                dialog.child(2),
-                entries,
-                *selected_index,
-                error.as_deref(),
-            );
-            emit_unstash_footer(writer, context, dialog.child(3), !entries.is_empty());
+            let active_confirm = confirm_drop_selector
+                .as_deref()
+                .filter(|sel| entries.get(*selected_index).is_some_and(|e| e.selector == *sel));
+            emit_unstash_body(writer, context, dialog.child(2), &modal.mode, active_confirm);
+            if active_confirm.is_some() {
+                git_stash_preview::emit_drop_confirm_footer(writer, context, dialog.child(3));
+            } else {
+                emit_unstash_footer(writer, context, dialog.child(3), !entries.is_empty());
+            }
         }
     }
 
@@ -184,10 +188,19 @@ fn emit_unstash_body(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     body: NodeKey,
-    entries: &[StashEntry],
-    selected_index: usize,
-    error: Option<&str>,
+    mode: &StashDialogMode,
+    confirm_drop_selector: Option<&str>,
 ) {
+    let StashDialogMode::Unstash {
+        entries,
+        selected_index,
+        error,
+        preview,
+        ..
+    } = mode
+    else {
+        return;
+    };
     let styles = &context.styles.shell.git_diff;
     let list_node = body.child(1);
     writer.container(list_node, styles.log_meta_box, |writer| {
@@ -206,13 +219,21 @@ fn emit_unstash_body(
                 list_node.child(10 + slot as u64),
                 entry,
                 real_index,
-                real_index == selected_index,
+                real_index == *selected_index,
             );
         }
     });
 
-    if let Some(err) = error {
-        writer.text_styled(body.child(2), context.styles.text.error, err);
+    if !entries.is_empty() && !matches!(preview, StashPreviewState::Idle) {
+        git_stash_preview::emit_preview_pane(writer, context, body.child(2), preview);
+    }
+
+    if let Some(selector) = confirm_drop_selector {
+        git_stash_preview::emit_drop_confirm_banner(writer, context, body.child(3), selector);
+    }
+
+    if let Some(err) = error.as_deref() {
+        writer.text_styled(body.child(4), context.styles.text.error, err);
     }
 }
 
@@ -387,6 +408,10 @@ mod tests {
             "git-stash-modal-drop-btn",
             "git-stash-modal-close-btn",
             "git-stash-modal-empty",
+            "git-stash-modal-preview-empty",
+            "git-stash-modal-preview-binary",
+            "git-stash-modal-drop-confirm-desc",
+            "git-stash-modal-drop-confirm-btn",
         ] {
             let val = tr(key);
             assert!(!val.trim().is_empty(), "empty translation for {key}");

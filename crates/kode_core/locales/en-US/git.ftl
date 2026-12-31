@@ -861,6 +861,14 @@ git-stash-op-busy = Wait for the current Git operation to finish.
 git-stash-apply-failed = Failed to apply { $selector }: { $err }
 git-stash-pop-failed = Failed to pop { $selector }: { $err }
 git-stash-drop-failed = Failed to drop { $selector }: { $err }
+git-stash-modal-preview-header = Preview · { $selector }
+git-stash-modal-preview-loading = Loading diff preview for { $selector }…
+git-stash-modal-preview-empty = No file changes reported in this stash.
+git-stash-modal-preview-more = +{ $count } more files
+git-stash-modal-preview-binary = binary
+git-stash-modal-drop-confirm-title = Confirm Drop { $selector }?
+git-stash-modal-drop-confirm-desc = This permanently removes the selected stash entry from the repository.
+git-stash-modal-drop-confirm-btn = Drop Stash
 
 # Wave 37 File History
 git-show-file-history = Show File History

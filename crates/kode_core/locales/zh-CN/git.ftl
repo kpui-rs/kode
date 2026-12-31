@@ -819,6 +819,14 @@ git-stash-op-busy = 请等待当前 Git 操作完成。
 git-stash-apply-failed = 应用 { $selector } 失败：{ $err }
 git-stash-pop-failed = 弹出 { $selector } 失败：{ $err }
 git-stash-drop-failed = 删除 { $selector } 失败：{ $err }
+git-stash-modal-preview-header = 预览 · { $selector }
+git-stash-modal-preview-loading = 正在加载 { $selector } 的差异预览…
+git-stash-modal-preview-empty = 此储藏记录不包含文件更改。
+git-stash-modal-preview-more = 另有 { $count } 个文件
+git-stash-modal-preview-binary = 二进制
+git-stash-modal-drop-confirm-title = 确认删除 { $selector }？
+git-stash-modal-drop-confirm-desc = 此操作将永久删除选中的储藏记录，无法撤销。
+git-stash-modal-drop-confirm-btn = 删除储藏
 
 # Wave 40 Diff Hunks & Compare with Branch
 git-diff-unstage-hunk = 取消暂存块
