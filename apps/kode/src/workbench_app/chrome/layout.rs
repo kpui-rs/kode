@@ -6,17 +6,16 @@ mod controls;
 pub(crate) mod docks;
 mod editor;
 mod frame;
-mod frame_mounts;
 mod git_diff;
 mod preview_styles;
 pub(crate) mod settings_styles;
+mod spec;
 
 pub(crate) use self::editor::register_row_tier;
 pub(in crate::workbench_app::chrome) use self::editor::{
     tab_layout, tab_underline_layout, tabbar_layout,
 };
-pub(crate) use self::frame::TOPBAR_MENU_BUTTON_WIDTH_PX;
-pub(crate) use self::frame_mounts::MountStyles;
+pub(crate) use self::frame::{MountStyles, TOPBAR_MENU_BUTTON_WIDTH_PX};
 pub(crate) use self::git_diff::GitDiffStyles;
 pub(crate) use self::preview_styles::PreviewStyles;
 #[cfg(test)]

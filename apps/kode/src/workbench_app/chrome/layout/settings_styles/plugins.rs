@@ -1,22 +1,22 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Header, inline search, master list, and icon-tile styles for Settings -> Plugins.
+//! Header, inline search, master list, icon tiles, detail pane, and gear popover styles for Settings -> Plugins.
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
-    AppSetup, ColorVal, CursorIcon, Edges, Px, Sizing, StyleEntry, StyleId, TransitionSpec,
-    ValueState, VariantSet,
+    AppSetup, ColorVal, CursorIcon, Edges, PaintStyle, Px, Sizing, StyleEntry, StyleId,
+    TransitionSpec, ValueState, VariantSet,
 };
-use kpui::style::{
-    AlignItems, JustifyContent, Overflow, OverflowAxes, PaintOverride, PaintStyle,
-};
-use kpui::types::{Color, Corners, FontWeight, StateMask};
+use kpui::style::{AlignItems, Elevation, JustifyContent};
+use kpui::types::{Color, Corners, FontWeight, StateMask, WhiteSpace};
 
 use super::super::super::tokens::{self, CONTROL_GAP, FONT_STATUS};
 use super::super::super::{column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
-use super::forms::{nowrap_text, ui_font, wrap_text};
-use super::plugins_detail::{ellipsis_text, register_detail_and_popover};
+use super::super::spec::{
+    bordered, bottom_line, clip_all, edges, elevated, icon_btn, interactive, is_dark, ov_bg,
+    ov_bg_fg, ov_fg, pad_lr, pad_vh, paint_box, paint_card, text_role, ui_font,
+};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
@@ -68,399 +68,51 @@ pub(crate) struct PluginPageStyles {
 }
 
 /// Registers every style required by the two-column Plugins master-detail page and gear popover.
+#[allow(clippy::too_many_lines, reason = "Flat table registering all Settings Plugins page styles")]
 pub(super) fn register_plugin_styles(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
     metrics: tokens::UiScaleMetrics,
 ) -> Result<PluginPageStyles, RegisterError> {
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
     let font_px = ui_font(metrics);
     let meta_px = Px((font_px.0 - 1.5).max(10.5));
-    let clip = OverflowAxes::all(Overflow::Clip);
+    let clip = clip_all();
+    let fg = colors.text_body;
 
-    let (header_bar, header_left, header_right) =
-        register_plugin_header(setup, colors, font_px, clip)?;
-    let (search_box, search_box_active, search_text_wrap, funnel_btn, funnel_btn_active) =
-        register_plugin_search(setup, colors, font_px, clip)?;
-    let (gear_btn, gear_btn_open) = register_gear_buttons(setup, colors, font_px, clip)?;
-    let m = register_master_layout(setup, colors, font_px, meta_px, clip)?;
-    let (row_card, row_card_selected) = register_plugin_rows(setup, colors, font_px, clip)?;
-    let tile_styles = register_icon_tiles(setup, clip)?;
-    let d = register_detail_and_popover(setup, colors, font_px, meta_px, clip)?;
-
-    Ok(PluginPageStyles {
-        header_bar,
-        header_left,
-        header_right,
-        search_box,
-        search_box_active,
-        search_text_wrap,
-        funnel_btn,
-        funnel_btn_active,
-        gear_btn,
-        gear_btn_open,
-        split_row: m.split_row,
-        master_col: m.master_col,
-        master_scroll: m.master_scroll,
-        group_header: m.group_header,
-        group_title: nowrap_text(setup, colors.text_body, font_px, FontWeight::BOLD)?,
-        group_toggle: m.group_toggle,
-        row_pad: m.row_pad,
-        row_card,
-        row_card_selected,
-        row_text_col: m.row_text_col,
-        row_title: ellipsis_text(setup, colors.text_body, font_px, FontWeight::BOLD)?,
-        row_meta: ellipsis_text(setup, colors.text_dim, meta_px, FontWeight::NORMAL)?,
-        row_error: wrap_text(setup, colors.err, meta_px, FontWeight::NORMAL)?,
-        tile_styles,
-        tile_icon: intern(
+    let header_bar = bordered(
+        setup,
+        row(grow(), fixed(40.0), pad_lr(12.0, 10.0), AlignItems::Center)
+            .with_justify_content(JustifyContent::SpaceBetween).with_gap(Px(8.0)).with_overflow(clip),
+        colors.card, fg, colors.divider, bottom_line(1.0), Px(0.0), font_px,
+    )?;
+    let header_left = container(setup, row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Center).with_gap(Px(10.0)), Color::TRANSPARENT, fg, font_px)?;
+    let header_right = container(setup, row(Sizing::FitContent, Sizing::FitContent, no_padding(), AlignItems::Center).with_gap(Px(6.0)), Color::TRANSPARENT, fg, font_px)?;
+    let search_l = row(Sizing::MinMax { min: Px(140.0), max: Px(270.0) }, fixed(26.0), pad_lr(8.0, 4.0), AlignItems::Center).with_gap(CONTROL_GAP).with_overflow(clip);
+    let sbox = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, b| {
+        intern(setup, StyleEntry::new().with_layout(search_l).with_paint(paint_card(colors.input_bg, fg, b, Edges::all(Px(1.0)), rad.md(), font_px)).with_cursor(CursorIcon::Text).with_transition(TransitionSpec::fast()))
+    };
+    let funnel = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, active: bool| {
+        let (bg, ink) = if active { (colors.accent_soft, colors.accent) } else { (Color::TRANSPARENT, colors.text_muted) };
+        icon_btn(setup, 20.0, 20.0, rad.sm(), FONT_STATUS, bg, ink, ov_bg(colors.list_hover), None, TransitionSpec::fast())
+    };
+    let gear = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, open: bool| {
+        let bg = if open { colors.active_row } else { Color::TRANSPARENT };
+        icon_btn(setup, 26.0, 26.0, rad.sm(), font_px, bg, fg, ov_bg(colors.active_row), None, TransitionSpec::fast())
+    };
+    let sel_bg = kpui::kit::mix(colors.accent_fill, colors.card, if is_dark(colors.card) { 0.28 } else { 0.14 });
+    let prow = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, selected: bool| {
+        let (bg, hbg) = if selected { (sel_bg, sel_bg) } else { (Color::TRANSPARENT, colors.list_hover) };
+        interactive(
             setup,
-            StyleEntry::new().with_paint(
-                PaintStyle::new()
-                    .with_foreground(ColorVal::literal(Color::WHITE))
-                    .with_font_size(Px(18.0)),
-            ),
-        )?,
-        detail_col: d.detail_col,
-        detail_header: d.detail_header,
-        detail_title: d.detail_title,
-        detail_author: d.detail_author,
-        detail_actions: d.detail_actions,
-        tab_bar: d.tab_bar,
-        tab: d.tab,
-        tab_active: d.tab_active,
-        detail_body: d.detail_body,
-        detail_heading: d.detail_heading,
-        detail_text: d.detail_text,
-        detail_meta_row: d.detail_meta_row,
-        popover_card: d.popover_card,
-        popover_item: d.popover_item,
-    })
-}
-
-struct MasterLayoutSet {
-    split_row: StyleId,
-    master_col: StyleId,
-    master_scroll: StyleId,
-    group_header: StyleId,
-    group_toggle: StyleId,
-    row_pad: StyleId,
-    row_text_col: StyleId,
-}
-
-fn register_master_layout(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    font_px: Px,
-    meta_px: Px,
-    clip: OverflowAxes,
-) -> Result<MasterLayoutSet, RegisterError> {
-    let sp = tokens::spacing();
-    let split_row = container(
-        setup,
-        row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip),
-        colors.card,
-        colors.text_body,
-        font_px,
-    )?;
-    let master_col = container(
-        setup,
-        column(Sizing::Percent(0.42), grow_min_zero(), no_padding(), AlignItems::Stretch)
-            .with_overflow(clip),
-        colors.card,
-        colors.text_body,
-        font_px,
-    )?;
-    let master_scroll = container(
-        setup,
-        column(grow(), grow_min_zero(), Edges::new(Px(6.0), Px(0.0), Px(10.0), Px(0.0)), AlignItems::Stretch)
-            .with_gap(Px(2.0))
-            .with_overflow(clip),
-        Color::TRANSPARENT,
-        colors.text_body,
-        font_px,
-    )?;
-    let group_header = container(
-        setup,
-        row(grow(), fixed(28.0), Edges::new(Px(4.0), Px(10.0), Px(2.0), Px(12.0)), AlignItems::Center)
-            .with_justify_content(JustifyContent::SpaceBetween)
-            .with_gap(sp.s6())
-            .with_overflow(clip),
-        Color::TRANSPARENT,
-        colors.text_body,
-        font_px,
-    )?;
-    let row_pad = container(
-        setup,
-        row(grow(), Sizing::FitContent, Edges::new(Px(1.0), Px(8.0), Px(1.0), Px(8.0)), AlignItems::Stretch),
-        Color::TRANSPARENT,
-        colors.text_body,
-        font_px,
-    )?;
-    let row_text_col = container(
-        setup,
-        column(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Stretch)
-            .with_gap(Px(1.0))
-            .with_overflow(clip),
-        Color::TRANSPARENT,
-        colors.text_body,
-        font_px,
-    )?;
-    Ok(MasterLayoutSet {
-        split_row,
-        master_col,
-        master_scroll,
-        group_header,
-        group_toggle: register_group_toggle(setup, colors, meta_px)?,
-        row_pad,
-        row_text_col,
-    })
-}
-
-fn register_group_toggle(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    meta_px: Px,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(
-                row(Sizing::FitContent, fixed(22.0), Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(4.0)), AlignItems::Center)
-                    .with_gap(Px(3.0)),
-            )
-            .with_paint(
-                PaintStyle::new()
-                    .with_background(ColorVal::literal(Color::TRANSPARENT))
-                    .with_foreground(ColorVal::literal(colors.text_muted))
-                    .with_corner_radii(Corners::all(tokens::radii().sm()))
-                    .with_font_size(meta_px),
-            )
-            .with_variants(VariantSet::new().with_rule(
-                StateMask::HOVER,
-                PaintOverride::new()
-                    .with_background(ColorVal::literal(colors.list_hover))
-                    .with_foreground(ColorVal::literal(colors.text_body)),
-            ))
-            .with_cursor(CursorIcon::Pointer)
-            .with_transition(TransitionSpec::fast()),
-    )
-}
-
-fn register_plugin_header(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    font_px: Px,
-    clip: OverflowAxes,
-) -> Result<(StyleId, StyleId, StyleId), RegisterError> {
-    let header_bar = intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(
-                row(
-                    grow(),
-                    fixed(40.0),
-                    Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(12.0)),
-                    AlignItems::Center,
-                )
-                .with_justify_content(JustifyContent::SpaceBetween)
-                .with_gap(Px(8.0))
-                .with_overflow(clip),
-            )
-            .with_paint(
-                PaintStyle::new()
-                    .with_background(ColorVal::literal(colors.card))
-                    .with_foreground(ColorVal::literal(colors.text_body))
-                    .with_border_color(ColorVal::literal(colors.divider))
-                    .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(1.0), Px(0.0)))
-                    .with_font_size(font_px),
-            ),
-    )?;
-    let header_left = container(
-        setup,
-        row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Center)
-            .with_gap(Px(10.0)),
-        Color::TRANSPARENT,
-        colors.text_body,
-        font_px,
-    )?;
-    let header_right = container(
-        setup,
-        row(Sizing::FitContent, Sizing::FitContent, no_padding(), AlignItems::Center)
-            .with_gap(Px(6.0)),
-        Color::TRANSPARENT,
-        colors.text_body,
-        font_px,
-    )?;
-    Ok((header_bar, header_left, header_right))
-}
-
-fn register_plugin_search(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    font_px: Px,
-    clip: OverflowAxes,
-) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
-    let rad = tokens::radii();
-    let search_layout = row(
-        Sizing::MinMax {
-            min: Px(140.0),
-            max: Px(270.0),
-        },
-        fixed(26.0),
-        Edges::new(Px(0.0), Px(4.0), Px(0.0), Px(8.0)),
-        AlignItems::Center,
-    )
-    .with_gap(CONTROL_GAP)
-    .with_overflow(clip);
-    let make_box = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, border| {
-        intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(search_layout)
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(colors.input_bg))
-                        .with_foreground(ColorVal::literal(colors.text_body))
-                        .with_border_color(ColorVal::literal(border))
-                        .with_border_widths(Edges::all(Px(1.0)))
-                        .with_corner_radii(Corners::all(rad.md()))
-                        .with_font_size(font_px),
-                )
-                .with_cursor(CursorIcon::Text)
-                .with_transition(TransitionSpec::fast()),
+            row(grow(), Sizing::FitContent, pad_vh(7.0, 10.0), AlignItems::Center).with_gap(Px(10.0)).with_overflow(clip),
+            paint_box(bg, fg, font_px).with_corner_radii(Corners::all(Px(6.0))),
+            VariantSet::new().with_rule(StateMask::HOVER, ov_bg(hbg)),
+            CursorIcon::Pointer, Some(TransitionSpec::fast()),
         )
     };
-    let search_text_wrap = container(
-        setup,
-        row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Center)
-            .with_overflow(clip),
-        Color::TRANSPARENT,
-        colors.text_body,
-        font_px,
-    )?;
-    let make_funnel = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, active| {
-        intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(
-                    row(fixed(20.0), fixed(20.0), no_padding(), AlignItems::Center)
-                        .with_justify_content(JustifyContent::Center),
-                )
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(if active {
-                            colors.accent_soft
-                        } else {
-                            Color::TRANSPARENT
-                        }))
-                        .with_foreground(ColorVal::literal(if active {
-                            colors.accent
-                        } else {
-                            colors.text_muted
-                        }))
-                        .with_corner_radii(Corners::all(rad.sm()))
-                        .with_font_size(FONT_STATUS),
-                )
-                .with_variants(VariantSet::new().with_rule(
-                    StateMask::HOVER,
-                    PaintOverride::new().with_background(ColorVal::literal(colors.list_hover)),
-                ))
-                .with_cursor(CursorIcon::Pointer),
-        )
-    };
-    Ok((
-        make_box(setup, colors.input_border)?,
-        make_box(setup, colors.accent)?,
-        search_text_wrap,
-        make_funnel(setup, false)?,
-        make_funnel(setup, true)?,
-    ))
-}
-
-fn register_gear_buttons(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    font_px: Px,
-    clip: OverflowAxes,
-) -> Result<(StyleId, StyleId), RegisterError> {
-    let make = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, open| {
-        intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(
-                    row(fixed(26.0), fixed(26.0), no_padding(), AlignItems::Center)
-                        .with_justify_content(JustifyContent::Center)
-                        .with_overflow(clip),
-                )
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(if open {
-                            colors.active_row
-                        } else {
-                            Color::TRANSPARENT
-                        }))
-                        .with_foreground(ColorVal::literal(colors.text_body))
-                        .with_corner_radii(Corners::all(tokens::radii().sm()))
-                        .with_font_size(font_px),
-                )
-                .with_variants(VariantSet::new().with_rule(
-                    StateMask::HOVER,
-                    PaintOverride::new().with_background(ColorVal::literal(colors.active_row)),
-                ))
-                .with_cursor(CursorIcon::Pointer)
-                .with_transition(TransitionSpec::fast()),
-        )
-    };
-    Ok((make(setup, false)?, make(setup, true)?))
-}
-
-fn register_plugin_rows(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    font_px: Px,
-    clip: OverflowAxes,
-) -> Result<(StyleId, StyleId), RegisterError> {
-    let dark = is_dark(colors.card);
-    let sel_bg = kpui::kit::mix(colors.accent_fill, colors.card, if dark { 0.28 } else { 0.14 });
-    let make = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, selected| {
-        let base_bg = if selected { sel_bg } else { Color::TRANSPARENT };
-        let hover_bg = if selected { sel_bg } else { colors.list_hover };
-        intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(
-                    row(
-                        grow(),
-                        Sizing::FitContent,
-                        Edges::new(Px(7.0), Px(10.0), Px(7.0), Px(10.0)),
-                        AlignItems::Center,
-                    )
-                    .with_gap(Px(10.0))
-                    .with_overflow(clip),
-                )
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(base_bg))
-                        .with_foreground(ColorVal::literal(colors.text_body))
-                        .with_corner_radii(Corners::all(Px(6.0)))
-                        .with_font_size(font_px),
-                )
-                .with_variants(VariantSet::new().with_rule(
-                    StateMask::HOVER,
-                    PaintOverride::new().with_background(ColorVal::literal(hover_bg)),
-                ))
-                .with_cursor(CursorIcon::Pointer)
-                .with_transition(TransitionSpec::fast()),
-        )
-    };
-    Ok((make(setup, false)?, make(setup, true)?))
-}
-
-fn register_icon_tiles(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    clip: OverflowAxes,
-) -> Result<[StyleId; PLUGIN_TILE_COUNT], RegisterError> {
-    let palette = [
+    let tile_palette = [
         Color::from_rgba8_premul(0xE0, 0x46, 0x64, 0xFF),
         Color::from_rgba8_premul(0x35, 0x74, 0xF0, 0xFF),
         Color::from_rgba8_premul(0x21, 0x9E, 0x6A, 0xFF),
@@ -468,28 +120,82 @@ fn register_icon_tiles(
         Color::from_rgba8_premul(0x7B, 0x5C, 0xE6, 0xFF),
         Color::from_rgba8_premul(0x18, 0x9D, 0xB8, 0xFF),
     ];
-    let mut out = [StyleId::DEFAULT; PLUGIN_TILE_COUNT];
-    for (idx, bg) in palette.into_iter().enumerate() {
-        out[idx] = intern(
+    let mut tile_styles = [StyleId::DEFAULT; PLUGIN_TILE_COUNT];
+    for (i, bg) in tile_palette.into_iter().enumerate() {
+        tile_styles[i] = intern(
             setup,
             StyleEntry::new()
-                .with_layout(
-                    row(fixed(32.0), fixed(32.0), no_padding(), AlignItems::Center)
-                        .with_justify_content(JustifyContent::Center)
-                        .with_overflow(clip),
-                )
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(bg))
-                        .with_foreground(ColorVal::literal(Color::WHITE))
-                        .with_corner_radii(Corners::all(Px(7.0))),
-                ),
+                .with_layout(row(fixed(32.0), fixed(32.0), no_padding(), AlignItems::Center).with_justify_content(JustifyContent::Center).with_overflow(clip))
+                .with_paint(paint_box(bg, Color::WHITE, font_px).with_corner_radii(Corners::all(Px(7.0)))),
         )?;
     }
-    Ok(out)
-}
+    let detail_tab = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, active: bool| {
+        let (ink, border, bw, w) = if active { (fg, colors.accent_fill, 2.0, FontWeight::BOLD) } else { (colors.text_muted, Color::TRANSPARENT, 0.0, FontWeight::NORMAL) };
+        interactive(
+            setup,
+            row(Sizing::FitContent, grow(), no_padding(), AlignItems::Center).with_overflow(clip),
+            paint_box(Color::TRANSPARENT, ink, font_px).with_border_color(ColorVal::literal(border)).with_border_widths(bottom_line(bw)).with_font_weight(w),
+            VariantSet::new().with_rule(StateMask::HOVER, ov_fg(fg)),
+            CursorIcon::Pointer, Some(TransitionSpec::fast()),
+        )
+    };
+    let group_toggle = interactive(
+        setup,
+        row(Sizing::FitContent, fixed(22.0), pad_lr(4.0, 4.0), AlignItems::Center).with_gap(Px(3.0)),
+        paint_box(Color::TRANSPARENT, colors.text_muted, meta_px).with_corner_radii(Corners::all(rad.sm())),
+        VariantSet::new().with_rule(StateMask::HOVER, ov_bg_fg(colors.list_hover, fg)),
+        CursorIcon::Pointer, Some(TransitionSpec::fast()),
+    )?;
+    let popover_card = elevated(
+        setup,
+        column(fixed(210.0), Sizing::FitContent, Edges::all(Px(4.0)), AlignItems::Stretch).with_gap(Px(2.0)).with_overflow(clip),
+        colors.popup, fg, colors.popup_border, rad.md(), font_px, Elevation::Medium,
+    )?;
+    let popover_item = interactive(
+        setup,
+        row(grow(), fixed(26.0), pad_lr(10.0, 10.0), AlignItems::Center).with_overflow(clip),
+        paint_box(Color::TRANSPARENT, fg, font_px).with_corner_radii(Corners::all(rad.sm())),
+        VariantSet::new().with_rule(StateMask::HOVER, ov_bg_fg(colors.accent_fill, Color::WHITE)),
+        CursorIcon::Pointer, Some(TransitionSpec::fast()),
+    )?;
 
-fn is_dark(bg: Color) -> bool {
-    let [r, g, b, _] = bg.to_rgba8_premul();
-    0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b) < 128.0
+    Ok(PluginPageStyles {
+        header_bar, header_left, header_right,
+        search_box: sbox(setup, colors.input_border)?,
+        search_box_active: sbox(setup, colors.accent)?,
+        search_text_wrap: container(setup, row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Center).with_overflow(clip), Color::TRANSPARENT, fg, font_px)?,
+        funnel_btn: funnel(setup, false)?,
+        funnel_btn_active: funnel(setup, true)?,
+        gear_btn: gear(setup, false)?,
+        gear_btn_open: gear(setup, true)?,
+        split_row: container(setup, row(grow(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip), colors.card, fg, font_px)?,
+        master_col: container(setup, column(Sizing::Percent(0.42), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip), colors.card, fg, font_px)?,
+        master_scroll: container(setup, column(grow(), grow_min_zero(), edges(6.0, 0.0, 10.0, 0.0), AlignItems::Stretch).with_gap(Px(2.0)).with_overflow(clip), Color::TRANSPARENT, fg, font_px)?,
+        group_header: container(setup, row(grow(), fixed(28.0), edges(4.0, 10.0, 2.0, 12.0), AlignItems::Center).with_justify_content(JustifyContent::SpaceBetween).with_gap(sp.s6()).with_overflow(clip), Color::TRANSPARENT, fg, font_px)?,
+        group_title: text_role(setup, fg, font_px, FontWeight::BOLD, WhiteSpace::NoWrap, false)?,
+        group_toggle,
+        row_pad: container(setup, row(grow(), Sizing::FitContent, pad_vh(1.0, 8.0), AlignItems::Stretch), Color::TRANSPARENT, fg, font_px)?,
+        row_card: prow(setup, false)?,
+        row_card_selected: prow(setup, true)?,
+        row_text_col: container(setup, column(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Stretch).with_gap(Px(1.0)).with_overflow(clip), Color::TRANSPARENT, fg, font_px)?,
+        row_title: text_role(setup, fg, font_px, FontWeight::BOLD, WhiteSpace::NoWrap, true)?,
+        row_meta: text_role(setup, colors.text_dim, meta_px, FontWeight::NORMAL, WhiteSpace::NoWrap, true)?,
+        row_error: text_role(setup, colors.err, meta_px, FontWeight::NORMAL, WhiteSpace::Normal, false)?,
+        tile_styles,
+        tile_icon: intern(setup, StyleEntry::new().with_paint(PaintStyle::new().with_foreground(ColorVal::literal(Color::WHITE)).with_font_size(Px(18.0))))?,
+        detail_col: container(setup, column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip), colors.card, fg, font_px)?,
+        detail_header: container(setup, column(grow(), Sizing::FitContent, edges(16.0, 20.0, 10.0, 20.0), AlignItems::Stretch).with_gap(Px(6.0)).with_overflow(clip), Color::TRANSPARENT, fg, font_px)?,
+        detail_title: text_role(setup, fg, Px(font_px.0 + 6.0), FontWeight::BOLD, WhiteSpace::Normal, false)?,
+        detail_author: text_role(setup, colors.text_muted, font_px, FontWeight::NORMAL, WhiteSpace::NoWrap, false)?,
+        detail_actions: container(setup, row(grow(), Sizing::FitContent, edges(4.0, 0.0, 0.0, 0.0), AlignItems::Center).with_gap(Px(10.0)), Color::TRANSPARENT, fg, font_px)?,
+        tab_bar: bordered(setup, row(grow(), fixed(32.0), pad_lr(20.0, 20.0), AlignItems::Stretch).with_gap(Px(18.0)).with_overflow(clip), Color::TRANSPARENT, fg, colors.divider, bottom_line(1.0), Px(0.0), font_px)?,
+        tab: detail_tab(setup, false)?,
+        tab_active: detail_tab(setup, true)?,
+        detail_body: container(setup, column(grow(), grow_min_zero(), pad_vh(14.0, 20.0), AlignItems::Stretch).with_gap(Px(10.0)).with_overflow(clip), Color::TRANSPARENT, fg, font_px)?,
+        detail_heading: text_role(setup, fg, Px(font_px.0 + 1.5), FontWeight::BOLD, WhiteSpace::NoWrap, false)?,
+        detail_text: text_role(setup, fg, font_px, FontWeight::NORMAL, WhiteSpace::Normal, false)?,
+        detail_meta_row: container(setup, row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Center).with_gap(Px(8.0)).with_overflow(clip), Color::TRANSPARENT, colors.text_muted, meta_px)?,
+        popover_card,
+        popover_item,
+    })
 }

@@ -1,9 +1,8 @@
 // @author kongweiguang
 
-//! Editor card, tab bar, gutter, caret, scrollbar, and code-surface style registration.
+//! Editor card, tab bar, gutter, caret, sticky scroll, and code-surface style registration.
 
 pub(crate) mod find_bar;
-mod sticky_styles;
 mod tabs;
 pub(in crate::workbench_app::chrome) use self::tabs::{
     tab_layout, tab_underline_layout, tabbar_layout,
@@ -12,194 +11,19 @@ pub(in crate::workbench_app::chrome) use self::tabs::{
 use kpui::kernel::RegisterError;
 use kpui::kit::with_alpha;
 use kpui::prelude::{
-    AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, PaintStyle, Px, Sizing, StyleEntry,
-    StyleId, ValueState,
+    AppSetup, ColorVal, CursorIcon, DisplayMode, Edges, LayoutStyle, PaintStyle, Px, Sizing,
+    StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet,
 };
-use kpui::style::{AlignItems, JustifyContent, OverflowAxes};
-use kpui::types::Color;
+use kpui::style::{AlignItems, JustifyContent, Overflow, OverflowAxes};
+use kpui::types::{Color, Corners, StateMask};
 
-use super::super::tokens::{self};
+use super::super::tokens;
 use super::super::{column, container, fixed, grow_min_zero, intern, no_padding, row};
 use super::EditorStyles;
+use super::spec::{bottom_line, edges, interactive, left_line, ov_bg, paint_box};
 use crate::workbench_app::geometry::{PANEL_GAP, RADIUS_PANEL};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
-
-type SurfaceStyles = (
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-    StyleId,
-);
-
-type ExtraStyles = (
-    StyleId, StyleId, StyleId, StyleId, find_bar::DockedFindBarStyles,
-    StyleId, StyleId, StyleId, StyleId, StyleId,
-);
-
-/// Registers editor surfaces, tabs, caret, scrollbar, and find bar styles.
-pub(crate) fn register(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<EditorStyles, RegisterError> {
-    let (area, card, surface, lines_col, row, row_active, code_layer) =
-        register_surfaces(setup, colors)?;
-    let t = tabs::register_tabs(setup, colors)?;
-    let (
-        caret,
-        caret_block,
-        caret_underline,
-        selection_bg,
-        fb,
-        _fold_slot,
-        indent_guide,
-        indent_guide_active,
-        column_ruler,
-        overview_ruler_track,
-    ) = register_extras(setup, colors)?;
-    Ok(EditorStyles {
-        area,
-        card,
-        tabbar: t.tabbar,
-        tabs_scroll: t.tabs_scroll,
-        tab: t.tab,
-        tab_active: t.tab_active,
-        tab_active_inactive: t.tab_active_inactive,
-        tab_accent: t.tab_accent,
-        tab_accent_inactive: t.tab_accent_inactive,
-        tab_accent_idle: t.tab_accent_idle,
-        tab_content: t.tab_content,
-        tab_label: t.tab_label,
-        tab_label_italic: t.tab_label_italic,
-        tab_close: t.tab_close,
-        tab_dirty_dot: t.tab_dirty_dot,
-        tab_divider: t.tab_divider,
-        tab_nav_btn: t.tab_nav_btn,
-        tab_actions: t.tab_actions,
-        seg_track: t.seg_track,
-        seg_btn: t.seg_btn,
-        seg_btn_active: t.seg_btn_active,
-        seg_btn_disabled: t.seg_btn_disabled,
-        rename_input: t.rename_input,
-        mru_card: t.mru_card,
-        mru_row: t.mru_row,
-        mru_row_selected: t.mru_row_selected,
-        surface,
-        lines_col,
-        row,
-        row_active,
-        code_layer,
-        caret,
-        caret_block,
-        caret_underline,
-        selection_bg,
-        find_bar: fb.root,
-        find_bar_row: fb.find_row,
-        find_bar_replace_row: fb.replace_row,
-        find_bar_input: fb.input,
-        find_bar_input_focused: fb.input_focused,
-        find_bar_leading_slot: fb.leading_slot,
-        find_bar_chip: fb.chip,
-        find_bar_chip_active: fb.chip_active,
-        find_bar_btn: fb.action_btn,
-        find_bar_error_row: fb.error_row,
-        indent_guide,
-        indent_guide_active,
-        column_ruler,
-        overview_ruler_track,
-    })
-}
-
-/// Registers the editor island, horizontal surface row, lines column, 22px rows, and 56px gutter.
-#[allow(
-    clippy::too_many_lines,
-    reason = "Flat editor surface style registration"
-)]
-fn register_surfaces(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<SurfaceStyles, RegisterError> {
-    let sp = tokens::spacing();
-    let fs = tokens::font_scale();
-    let clip = OverflowAxes::all(kpui::style::Overflow::Hidden);
-    let area = container(
-        setup,
-        row(
-            grow_min_zero(),
-            grow_min_zero(),
-            no_padding(),
-            AlignItems::Stretch,
-        )
-        .with_gap(Px(PANEL_GAP)),
-        colors.frame,
-        colors.text_body,
-        fs.base(),
-    )?;
-    // Flat recessed card: adjacent docks/tabbar own dividers, so the card draws no border.
-    let card_style = container(
-        setup,
-        column(
-            grow_min_zero(),
-            grow_min_zero(),
-            no_padding(),
-            AlignItems::Stretch,
-        )
-        .with_overflow(clip),
-        colors.card,
-        colors.text_body,
-        fs.base(),
-    )?;
-    let surface = default_surface(
-        setup,
-        row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip),
-        colors.card,
-        colors.text_body,
-    )?;
-    // Clip the code viewport to whole code_line_height_px rows so no partial line bleeds.
-    let row_h = crate::theme::metrics::code_line_height_px(tokens::CODE_FONT);
-    let lines_col = default_surface(
-        setup,
-        column(
-            grow_min_zero(),
-            grow_min_zero(),
-            Edges::new(sp.s4(), Px(0.0), sp.s4(), Px(0.0)),
-            AlignItems::Stretch,
-        )
-        .with_overflow(clip),
-        colors.card,
-        colors.text_body,
-    )?;
-    let row_style = default_surface(
-        setup,
-        row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
-        Color::TRANSPARENT,
-        colors.text_body,
-    )?;
-    let row_active = default_surface(
-        setup,
-        row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
-        colors.active_line,
-        colors.text_body,
-    )?;
-    let code_layer = text_surface(
-        setup,
-        row(
-            grow_min_zero(),
-            fixed(row_h),
-            Edges::new(Px(0.0), sp.s16(), Px(0.0), sp.s6()),
-            AlignItems::Center,
-        )
-        .with_overflow(clip),
-        Color::TRANSPARENT,
-        colors.text_body,
-    )?;
-    Ok((
-        area, card_style, surface, lines_col, row_style, row_active, code_layer,
-    ))
-}
 
 /// Pre-registered row geometry styles matching one integer editor font-size tier.
 #[derive(Clone, Copy, Debug)]
@@ -217,149 +41,30 @@ pub(crate) struct EditorRowTierStyles {
     pub(crate) sticky_code_layer: StyleId,
 }
 
-/// Registers row, gutter, code layer, fold slot, caret, and sticky-header wrapper for one tier.
-#[allow(
-    clippy::too_many_lines,
-    reason = "Flat editor row tier style registration"
-)]
-pub(crate) fn register_row_tier(
+/// Registers editor surfaces, tabs, caret, scrollbar, and find bar styles.
+pub(crate) fn register(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-    row_h: f32,
-    font_px: Px,
-) -> Result<EditorRowTierStyles, RegisterError> {
+) -> Result<EditorStyles, RegisterError> {
     let sp = tokens::spacing();
-    let clip = OverflowAxes::all(kpui::style::Overflow::Hidden);
-    let row_style = surface_sized(
-        setup,
-        row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
-        Color::TRANSPARENT,
-        colors.text_body,
-        font_px,
-        CursorIcon::Default,
-    )?;
-    let row_active = surface_sized(
-        setup,
-        row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip),
-        colors.active_line,
-        colors.text_body,
-        font_px,
-        CursorIcon::Default,
-    )?;
-    let gutter = surface_sized(
-        setup,
-        row(
-            fixed(54.0),
-            fixed(row_h),
-            Edges::new(Px(0.0), sp.s4(), Px(0.0), Px(0.0)),
-            AlignItems::Center,
-        )
-        .with_gap(sp.s6())
-        .with_justify_content(JustifyContent::End),
-        Color::TRANSPARENT,
-        colors.gutter_dim,
-        font_px,
-        CursorIcon::Default,
-    )?;
-    let code_layout = row(
-        grow_min_zero(),
-        fixed(row_h),
-        Edges::new(Px(0.0), Px(0.0), Px(0.0), sp.s6()),
-        AlignItems::Center,
-    )
-    .with_overflow(clip);
-    let code_layer = surface_sized(setup, code_layout, Color::TRANSPARENT, colors.text_body, font_px, CursorIcon::Text)?;
-    let code_layer_link = surface_sized(setup, code_layout, Color::TRANSPARENT, colors.text_body, font_px, CursorIcon::Pointer)?;
-    let fold_slot = container(
-        setup,
-        row(fixed(16.0), fixed(row_h), no_padding(), AlignItems::Center)
-            .with_justify_content(JustifyContent::Center),
-        Color::TRANSPARENT,
-        colors.gutter_dim,
-        tokens::font_scale().sm(),
-    )?;
-    let caret = container(
-        setup,
-        column(
-            fixed(2.0),
-            fixed((row_h - 2.0).max(12.0)),
-            no_padding(),
-            AlignItems::Stretch,
-        ),
-        colors.accent,
-        colors.accent,
-        font_px,
-    )?;
-    // Ensure sticky headers stay visually distinct from editor body rows in both Dark and Light
-    // themes and provide pointer cursor + hover highlight with zero extra canvas barriers.
-    let sticky = sticky_styles::register_sticky_tier(setup, colors, row_h, font_px)?;
-    Ok(EditorRowTierStyles {
-        row: row_style,
-        row_active,
-        gutter,
-        code_layer,
-        code_layer_link,
-        fold_slot,
-        caret,
-        sticky_root: sticky.root,
-        sticky_row: sticky.row,
-        sticky_gutter: sticky.gutter,
-        sticky_code_layer: sticky.code_layer,
-    })
-}
+    let fs = tokens::font_scale();
+    let clip = OverflowAxes::all(Overflow::Hidden);
+    let row_h = crate::theme::metrics::code_line_height_px(tokens::CODE_FONT);
+    let fg = colors.text_body;
+    let area = container(setup, row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_gap(Px(PANEL_GAP)), colors.frame, fg, fs.base())?;
+    // Flat recessed card: adjacent docks/tabbar own dividers, so the card draws no border.
+    let card_style = container(setup, column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip), colors.card, fg, fs.base())?;
+    let surface = surface_sized(setup, row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip), colors.card, fg, Px(tokens::CODE_FONT), CursorIcon::Default)?;
+    let lines_col = surface_sized(setup, column(grow_min_zero(), grow_min_zero(), edges(sp.s4().0, 0.0, sp.s4().0, 0.0), AlignItems::Stretch).with_overflow(clip), colors.card, fg, Px(tokens::CODE_FONT), CursorIcon::Default)?;
+    let row_l = row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip);
+    let row_style = surface_sized(setup, row_l, Color::TRANSPARENT, fg, Px(tokens::CODE_FONT), CursorIcon::Default)?;
+    let row_active = surface_sized(setup, row_l, colors.active_line, fg, Px(tokens::CODE_FONT), CursorIcon::Default)?;
+    let code_layer = surface_sized(setup, row(grow_min_zero(), fixed(row_h), edges(0.0, sp.s16().0, 0.0, sp.s6().0), AlignItems::Center).with_overflow(clip), Color::TRANSPARENT, fg, Px(tokens::CODE_FONT), CursorIcon::Text)?;
 
-/// Registers a non-text editor container style with the default arrow cursor.
-fn default_surface(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    layout: kpui::prelude::LayoutStyle,
-    background: Color,
-    foreground: Color,
-) -> Result<StyleId, RegisterError> {
-    surface_sized(setup, layout, background, foreground, Px(tokens::CODE_FONT), CursorIcon::Default)
-}
-
-/// Registers a code-layer style with the declarative text I-beam cursor.
-fn text_surface(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    layout: kpui::prelude::LayoutStyle,
-    background: Color,
-    foreground: Color,
-) -> Result<StyleId, RegisterError> {
-    surface_sized(setup, layout, background, foreground, Px(tokens::CODE_FONT), CursorIcon::Text)
-}
-
-/// Registers an editor surface style with an explicit monospace font size and cursor icon.
-fn surface_sized(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    layout: kpui::prelude::LayoutStyle,
-    background: Color,
-    foreground: Color,
-    font_px: Px,
-    cursor: CursorIcon,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(layout)
-            .with_paint(
-                PaintStyle::new()
-                    .with_background(ColorVal::literal(background))
-                    .with_foreground(ColorVal::literal(foreground))
-                    .with_corner_radii(kpui::types::Corners::all(Px(RADIUS_PANEL)))
-                    .with_font_size(font_px)
-                    .with_font_family(crate::workbench_app::typography::code_font_family_spec()),
-            )
-            .with_cursor(cursor),
-    )
-}
-
-/// Registers caret bar, selection highlight, dirty tab dot, scrollbar, and find bar.
-fn register_extras(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<ExtraStyles, RegisterError> {
-    let (caret, selection_bg) = register_caret_and_selection(setup, colors)?;
-    // Translucent bordered block caret keeps the glyph underneath readable (`#1066`).
+    let t = tabs::register_tabs(setup, colors)?;
+    let caret = container(setup, column(fixed(2.0), fixed((row_h - 2.0).max(12.0)), no_padding(), AlignItems::Stretch), colors.accent, colors.accent, fs.md())?;
+    let selection_bg = container(setup, row(Sizing::FitContent, fixed(row_h), no_padding(), AlignItems::Center), colors.accent_soft, colors.selection_fg, fs.md())?;
+    // Translucent bordered block caret keeps the glyph underneath readable.
     let caret_block = intern(
         setup,
         StyleEntry::new().with_paint(
@@ -376,30 +81,15 @@ fn register_extras(
             PaintStyle::new()
                 .with_background(ColorVal::literal(with_alpha(colors.accent, 0.08)))
                 .with_border_color(ColorVal::literal(colors.accent))
-                .with_border_widths(Edges::new(Px(0.0), Px(0.0), tokens::TIGHT_GAP, Px(0.0))),
+                .with_border_widths(bottom_line(tokens::TIGHT_GAP.0)),
         ),
     )?;
-    let find_bar = find_bar::register_docked_find_bar(setup, colors)?;
-    let row_h = crate::theme::metrics::code_line_height_px(tokens::CODE_FONT);
-    let fold_slot = container(
-        setup,
-        row(fixed(16.0), fixed(row_h), no_padding(), AlignItems::Center)
-            .with_justify_content(JustifyContent::Center),
-        Color::TRANSPARENT,
-        colors.gutter_dim,
-        tokens::font_scale().sm(),
-    )?;
-    let hairline = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-                    color: Color| {
+    let fb = find_bar::register_docked_find_bar(setup, colors)?;
+    let hairline = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, color: Color| {
         intern(
             setup,
             StyleEntry::new()
-                .with_layout(
-                    kpui::prelude::LayoutStyle::new()
-                        .with_display(DisplayMode::Overlay)
-                        .with_width(Sizing::Fixed(Px(1.0)))
-                        .with_height(Sizing::Fixed(Px(row_h))),
-                )
+                .with_layout(LayoutStyle::new().with_display(DisplayMode::Overlay).with_width(fixed(1.0)).with_height(fixed(row_h)))
                 .with_paint(PaintStyle::new().with_background(ColorVal::literal(color))),
         )
     };
@@ -412,53 +102,138 @@ fn register_extras(
             PaintStyle::new()
                 .with_background(ColorVal::literal(with_alpha(colors.card, 0.65)))
                 .with_border_color(ColorVal::literal(with_alpha(colors.divider, 0.65)))
-                .with_border_widths(Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(1.0))),
+                .with_border_widths(left_line(1.0)),
         ),
     )?;
-    Ok((
-        caret,
-        caret_block,
-        caret_underline,
-        selection_bg,
-        find_bar,
-        fold_slot,
-        indent_guide,
-        indent_guide_active,
-        column_ruler,
-        overview_ruler_track,
-    ))
+    Ok(EditorStyles {
+        area, card: card_style,
+        tabbar: t.tabbar, tabs_scroll: t.tabs_scroll, tab: t.tab, tab_active: t.tab_active,
+        tab_active_inactive: t.tab_active_inactive, tab_accent: t.tab_accent,
+        tab_accent_inactive: t.tab_accent_inactive, tab_accent_idle: t.tab_accent_idle,
+        tab_content: t.tab_content, tab_label: t.tab_label, tab_label_italic: t.tab_label_italic,
+        tab_close: t.tab_close, tab_dirty_dot: t.tab_dirty_dot, tab_divider: t.tab_divider,
+        tab_nav_btn: t.tab_nav_btn, tab_actions: t.tab_actions,
+        seg_track: t.seg_track, seg_btn: t.seg_btn, seg_btn_active: t.seg_btn_active,
+        seg_btn_disabled: t.seg_btn_disabled, rename_input: t.rename_input,
+        mru_card: t.mru_card, mru_row: t.mru_row, mru_row_selected: t.mru_row_selected,
+        surface, lines_col, row: row_style, row_active, code_layer,
+        caret, caret_block, caret_underline, selection_bg,
+        find_bar: fb.root, find_bar_row: fb.find_row, find_bar_replace_row: fb.replace_row,
+        find_bar_input: fb.input, find_bar_input_focused: fb.input_focused,
+        find_bar_leading_slot: fb.leading_slot, find_bar_chip: fb.chip,
+        find_bar_chip_active: fb.chip_active, find_bar_btn: fb.action_btn,
+        find_bar_error_row: fb.error_row,
+        indent_guide, indent_guide_active, column_ruler, overview_ruler_track,
+    })
 }
 
-/// Registers the 2px accent caret bar and translucent selection fill.
-fn register_caret_and_selection(
+/// Registers row, gutter, code layer, fold slot, caret, and sticky-header wrapper for one tier.
+pub(crate) fn register_row_tier(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<(StyleId, StyleId), RegisterError> {
-    let fs = tokens::font_scale();
-    let row_h = crate::theme::metrics::code_line_height_px(tokens::CODE_FONT);
+    row_h: f32,
+    font_px: Px,
+) -> Result<EditorRowTierStyles, RegisterError> {
+    let sp = tokens::spacing();
+    let clip = OverflowAxes::all(Overflow::Hidden);
+    let row_l = row(grow_min_zero(), fixed(row_h), no_padding(), AlignItems::Center).with_overflow(clip);
+    let gutter_l = row(fixed(54.0), fixed(row_h), edges(0.0, sp.s4().0, 0.0, 0.0), AlignItems::Center)
+        .with_gap(sp.s6())
+        .with_justify_content(JustifyContent::End);
+    let code_l = row(grow_min_zero(), fixed(row_h), edges(0.0, 0.0, 0.0, sp.s6().0), AlignItems::Center).with_overflow(clip);
+
+    let row_style = surface_sized(setup, row_l, Color::TRANSPARENT, colors.text_body, font_px, CursorIcon::Default)?;
+    let row_active = surface_sized(setup, row_l, colors.active_line, colors.text_body, font_px, CursorIcon::Default)?;
+    let gutter = surface_sized(setup, gutter_l, Color::TRANSPARENT, colors.gutter_dim, font_px, CursorIcon::Default)?;
+    let code_layer = surface_sized(setup, code_l, Color::TRANSPARENT, colors.text_body, font_px, CursorIcon::Text)?;
+    let code_layer_link = surface_sized(setup, code_l, Color::TRANSPARENT, colors.text_body, font_px, CursorIcon::Pointer)?;
+    let fold_slot = container(
+        setup,
+        row(fixed(16.0), fixed(row_h), no_padding(), AlignItems::Center).with_justify_content(JustifyContent::Center),
+        Color::TRANSPARENT,
+        colors.gutter_dim,
+        tokens::font_scale().sm(),
+    )?;
     let caret = container(
         setup,
-        column(
-            fixed(2.0),
-            fixed((row_h - 2.0).max(12.0)),
-            no_padding(),
-            AlignItems::Stretch,
-        ),
+        column(fixed(2.0), fixed((row_h - 2.0).max(12.0)), no_padding(), AlignItems::Stretch),
         colors.accent,
         colors.accent,
-        fs.md(),
+        font_px,
     )?;
-    let selection_bg = container(
+
+    // Ensure sticky headers stay visually distinct from editor body rows across all 12 themes.
+    let sticky_bg = if colors.card_elevated == colors.card {
+        with_alpha(kpui::kit::mix(colors.card, colors.divider, 0.45), 1.0)
+    } else {
+        colors.card_elevated
+    };
+    let sticky_hover_bg = if colors.hover_row == sticky_bg {
+        kpui::kit::mix(sticky_bg, colors.text_body, 0.08)
+    } else {
+        colors.hover_row
+    };
+    let sticky_root = intern(
         setup,
-        row(
-            Sizing::FitContent,
-            fixed(row_h),
-            no_padding(),
-            AlignItems::Center,
-        ),
-        colors.accent_soft,
-        colors.selection_fg,
-        fs.md(),
+        StyleEntry::new()
+            .with_layout(column(grow_min_zero(), Sizing::FitContent, bottom_line(1.0), AlignItems::Stretch).with_overflow(clip))
+            .with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(sticky_bg))
+                    .with_border_color(ColorVal::literal(colors.popup_border))
+                    .with_border_widths(bottom_line(1.0)),
+            ),
     )?;
-    Ok((caret, selection_bg))
+    let sticky_row = interactive(
+        setup,
+        row_l,
+        paint_box(Color::TRANSPARENT, colors.text_body, font_px),
+        VariantSet::new().with_rule(StateMask::HOVER, ov_bg(sticky_hover_bg)),
+        CursorIcon::Pointer,
+        Some(TransitionSpec::fast()),
+    )?;
+    let sticky_gutter = pointer_surface(setup, gutter_l, colors.gutter_dim, font_px)?;
+    let sticky_code_layer = pointer_surface(setup, code_l, colors.text_body, font_px)?;
+
+    Ok(EditorRowTierStyles {
+        row: row_style, row_active, gutter, code_layer, code_layer_link, fold_slot, caret,
+        sticky_root, sticky_row, sticky_gutter, sticky_code_layer,
+    })
+}
+
+/// Registers an editor surface style with an explicit monospace font size and cursor icon.
+fn surface_sized(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    layout: LayoutStyle,
+    background: Color,
+    foreground: Color,
+    font_px: Px,
+    cursor: CursorIcon,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(layout)
+            .with_paint(
+                paint_box(background, foreground, font_px)
+                    .with_corner_radii(Corners::all(Px(RADIUS_PANEL)))
+                    .with_font_family(crate::workbench_app::typography::code_font_family_spec()),
+            )
+            .with_cursor(cursor),
+    )
+}
+
+fn pointer_surface(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    layout: LayoutStyle,
+    fg: Color,
+    font_px: Px,
+) -> Result<StyleId, RegisterError> {
+    intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(layout)
+            .with_paint(paint_box(Color::TRANSPARENT, fg, font_px))
+            .with_cursor(CursorIcon::Pointer),
+    )
 }
