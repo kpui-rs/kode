@@ -78,6 +78,9 @@ pub trait PtyTransport: core::fmt::Debug + Send {
 mod integration_tests;
 #[cfg(test)]
 mod tests_wp_g1;
+#[cfg(test)]
+#[path = "tests/fuzz_vt.rs"]
+mod fuzz_vt_tests;
 
 /// Terminal cell visual/wide-character attribute flag: bold.
 pub const TERM_ATTR_BOLD: u16 = 1 << 0;

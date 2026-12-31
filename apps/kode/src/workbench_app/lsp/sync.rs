@@ -25,6 +25,8 @@ pub(crate) const DID_CHANGE_COALESCE: Duration = Duration::from_millis(100);
 pub(crate) const FORMAT_ON_SAVE_TIMEOUT: Duration = Duration::from_millis(2_000);
 /// Threshold beyond which incremental change batches fall back to a single `Full` sync.
 pub(crate) const FULL_SYNC_EDIT_THRESHOLD: usize = 500;
+/// Bounded capacity for guarded format-on-save result channels.
+const FORMAT_ON_SAVE_CHANNEL_CAP: usize = 64;
 
 /// Normalized diagnostic severity used consistently across all 6 workbench consumers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -141,11 +143,11 @@ pub(crate) fn run_format_on_save_guarded<F>(
 where
     F: FnOnce() -> Result<Option<String>, String> + Send + 'static,
 {
-    let (tx, rx) = std::sync::mpsc::channel();
+    let (tx, rx) = std::sync::mpsc::sync_channel(FORMAT_ON_SAVE_CHANNEL_CAP);
     let _ = std::thread::Builder::new()
         .name("kode-format-save".to_owned())
         .spawn(move || {
-            let _ = tx.send(op());
+            let _ = tx.try_send(op());
         });
     match rx.recv_timeout(timeout) {
         Ok(Ok(edited)) => Ok(edited),

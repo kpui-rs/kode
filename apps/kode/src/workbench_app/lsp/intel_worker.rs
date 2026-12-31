@@ -16,6 +16,8 @@ use super::LspIntegration;
 const LIVE_INDEX_QUERY_TIMEOUT: Duration = Duration::from_millis(2_000);
 const INTEL_POLL_ATTEMPTS: usize = 12;
 const INTEL_POLL_INTERVAL: Duration = Duration::from_millis(450);
+/// Bounded capacity for background inlay-hint and document-symbol batches.
+const INTEL_CHANNEL_CAP: usize = 64;
 
 /// Decoded background inlay-hint and document-symbol batch tied to one document revision.
 #[derive(Clone, Debug, Default)]
@@ -45,7 +47,7 @@ impl LspIntegration {
         self.intel_requested_for = Some(key);
         let client = LspFeatureClient::new(Arc::clone(&self.session), LIVE_INDEX_QUERY_TIMEOUT);
         let wake = self.wake.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::sync_channel(INTEL_CHANNEL_CAP);
         self.pending_intel = Some(rx);
         let _ = std::thread::Builder::new()
             .name("kode-lsp-intel".to_owned())
@@ -70,7 +72,7 @@ impl LspIntegration {
                         symbols = items;
                     }
                     if !hints.is_empty() || !symbols.is_empty() {
-                        let _ = tx.send(IntelBatch {
+                        let _ = tx.try_send(IntelBatch {
                             rev: key.1,
                             hints: hints.clone(),
                             symbols: symbols.clone(),
@@ -139,4 +141,30 @@ fn full_document_range(text: &str) -> Result<Utf8Range, String> {
         Utf8Position::new(last_line, last_col),
     )
     .map_err(|e| format!("{e:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn intel_channel_is_bounded_and_disconnects_cleanly() {
+        let (tx, rx) = mpsc::sync_channel::<IntelBatch>(INTEL_CHANNEL_CAP);
+        for rev in 0..INTEL_CHANNEL_CAP {
+            assert!(tx.try_send(IntelBatch {
+                rev: rev as u64,
+                ..IntelBatch::default()
+            }).is_ok());
+        }
+        assert!(matches!(
+            tx.try_send(IntelBatch::default()),
+            Err(mpsc::TrySendError::Full(_))
+        ));
+        drop(rx);
+        assert!(matches!(
+            tx.try_send(IntelBatch::default()),
+            Err(mpsc::TrySendError::Disconnected(_))
+        ));
+    }
 }

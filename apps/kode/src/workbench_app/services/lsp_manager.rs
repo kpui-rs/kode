@@ -19,6 +19,9 @@ use kode_lsp::{
 
 use crate::fixture::host::AsyncWakeHandle;
 
+/// Bounded capacity for background LSP PATH probe results.
+const LSP_PROBE_CHANNEL_CAP: usize = 64;
+
 /// UI-ready snapshot for one active or most recent one-click installation job.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ActiveInstallSnapshot {
@@ -112,7 +115,7 @@ impl LspProbeService {
             self.probe_dirty = true;
             return;
         }
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(LSP_PROBE_CHANNEL_CAP);
         let wake = self.wake.clone();
         let spawned = thread::Builder::new()
             .name("kode-lsp-probe".to_owned())
@@ -128,7 +131,7 @@ impl LspProbeService {
                     &running_servers,
                     &BTreeSet::new(),
                 );
-                let _ = tx.send(entries);
+                let _ = tx.try_send(entries);
                 if let Some(wake) = wake {
                     wake.notify();
                 }

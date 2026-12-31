@@ -460,6 +460,9 @@ mod dd03_tests;
 #[path = "tests/editing_and_languages.rs"]
 mod editing_and_languages_tests;
 #[cfg(test)]
+#[path = "tests/fuzz_editing.rs"]
+mod fuzz_editing_tests;
+#[cfg(test)]
 #[path = "tests/host.rs"]
 mod host_acceptance;
 #[cfg(test)]

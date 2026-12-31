@@ -15,6 +15,9 @@ use kode_git::{
 use super::{MultiRepoSummaryBatch, OpenedRepoPayload, RepoSummaryItem};
 use crate::workbench_app::controller::KodeWorkbench;
 
+/// Bounded capacity for multi-repo background result channels.
+const MULTI_REPO_CHANNEL_CAP: usize = 64;
+
 impl KodeWorkbench {
     /// Installs discovered repositories after startup or manual re-scan and kicks off async summaries.
     pub(crate) fn apply_discovered_repos(
@@ -122,13 +125,13 @@ impl KodeWorkbench {
         self.git_multi.open_gen = self.git_multi.open_gen.wrapping_add(1);
         let generation = self.git_multi.open_gen;
         let wake = self.wake.clone();
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(MULTI_REPO_CHANNEL_CAP);
         self.git_multi.open_rx = Some(rx);
         let spawn = std::thread::Builder::new()
             .name("kode-git-open".to_owned())
             .spawn(move || {
                 let opened = GitCliRepo::open(&root).ok();
-                let _ = tx.send(OpenedRepoPayload {
+                let _ = tx.try_send(OpenedRepoPayload {
                     generation,
                     root,
                     repo: opened,
@@ -207,7 +210,7 @@ impl KodeWorkbench {
         self.git_multi.mark_dirty();
         let root = self.root.clone();
         let wake = self.wake.clone();
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(MULTI_REPO_CHANNEL_CAP);
         self.git_multi.init_rx = Some(rx);
         let spawn = std::thread::Builder::new()
             .name("kode-git-init".to_owned())
@@ -218,7 +221,7 @@ impl KodeWorkbench {
                         (dirs, opened)
                     })
                     .map_err(|e| e.to_string());
-                let _ = tx.send(res);
+                let _ = tx.try_send(res);
                 if let Some(handle) = wake.as_ref() {
                     handle.notify();
                 }
@@ -244,7 +247,7 @@ impl KodeWorkbench {
             .map(|r| r.dirs.worktree_root.clone())
             .collect();
         let wake = self.wake.clone();
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(MULTI_REPO_CHANNEL_CAP);
         self.git_multi.summary_rx = Some(rx);
         let _ = std::thread::Builder::new()
             .name("kode-git-multi-sum".to_owned())
@@ -281,7 +284,7 @@ impl KodeWorkbench {
                         entries,
                     });
                 }
-                let _ = tx.send(MultiRepoSummaryBatch { generation, items });
+                let _ = tx.try_send(MultiRepoSummaryBatch { generation, items });
                 if let Some(handle) = wake.as_ref() {
                     handle.notify();
                 }

@@ -7,7 +7,7 @@ use std::env;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::thread;
 use std::time::Duration;
 
@@ -18,6 +18,11 @@ use kode_lsp::{
 
 use crate::fixture::host::AsyncWakeHandle;
 use crate::workbench_app::shell_state::lsp_config::FormatterConfig;
+
+/// Bounded capacity for async external format completion notifications.
+const FORMAT_RESULT_CHANNEL_CAP: usize = 64;
+/// Bounded capacity for formatter PATH probe results.
+const FORMAT_PROBE_CHANNEL_CAP: usize = 64;
 
 /// Input snapshot captured on the UI thread for one asynchronous external format run.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,7 +70,7 @@ pub(crate) struct FormatterProbeService {
     active_installer: Option<InstallHandle>,
     next_format_job_id: u64,
     pending_format: Option<PendingFormatJob>,
-    format_tx: Sender<ExternalFormatResult>,
+    format_tx: SyncSender<ExternalFormatResult>,
     format_rx: Receiver<ExternalFormatResult>,
     wake: Option<AsyncWakeHandle>,
 }
@@ -73,7 +78,7 @@ pub(crate) struct FormatterProbeService {
 impl Default for FormatterProbeService {
     /// Initializes an idle service with a private non-blocking external format completion channel.
     fn default() -> Self {
-        let (format_tx, format_rx) = mpsc::channel();
+        let (format_tx, format_rx) = mpsc::sync_channel(FORMAT_RESULT_CHANNEL_CAP);
         Self {
             snapshot: FormatServiceSnapshot::default(),
             pending_probe: None,
@@ -124,7 +129,7 @@ impl FormatterProbeService {
         if self.pending_probe.is_some() {
             return;
         }
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(FORMAT_PROBE_CHANNEL_CAP);
         let wake = self.wake.clone();
         let spawned = thread::Builder::new()
             .name("kode-fmt-probe".to_owned())
@@ -132,7 +137,7 @@ impl FormatterProbeService {
                 let path_var = env::var_os("PATH");
                 let pathext_var = env::var_os("PATHEXT");
                 let entries = probe_formatters(path_var.as_deref(), pathext_var.as_deref());
-                let _ = tx.send(entries);
+                let _ = tx.try_send(entries);
                 if let Some(wake) = wake {
                     wake.notify();
                 }
@@ -216,7 +221,7 @@ impl FormatterProbeService {
                         &worker_cancel,
                         request.timeout,
                     );
-                let _ = tx.send(ExternalFormatResult {
+                let _ = tx.try_send(ExternalFormatResult {
                     job_id,
                     doc_id: request.doc_id,
                     base_rev: request.base_rev,
@@ -429,5 +434,38 @@ mod tests {
         // Disabling clears the dynamic catalog so custom formatters stop resolving immediately.
         catalog.clear();
         assert!(resolve_formatter_command_with_plugins("{}", "demo.acme", Some(&catalog)).is_none());
+    }
+
+    #[test]
+    fn format_result_channel_is_bounded_and_drop_cancels_pending_job() {
+        let mut service = FormatterProbeService::new();
+        for i in 0..FORMAT_RESULT_CHANNEL_CAP {
+            let res = ExternalFormatResult {
+                job_id: i as u64,
+                doc_id: None,
+                base_rev: 0,
+                source: String::new(),
+                outcome: Ok(String::new()),
+            };
+            assert!(service.format_tx.try_send(res).is_ok());
+        }
+        let overflow = ExternalFormatResult {
+            job_id: 999,
+            doc_id: None,
+            base_rev: 0,
+            source: String::new(),
+            outcome: Ok(String::new()),
+        };
+        assert!(matches!(
+            service.format_tx.try_send(overflow),
+            Err(mpsc::TrySendError::Full(_))
+        ));
+        let cancel = Arc::new(AtomicBool::new(false));
+        service.pending_format = Some(PendingFormatJob {
+            job_id: 1,
+            cancel: Arc::clone(&cancel),
+        });
+        drop(service);
+        assert!(cancel.load(Ordering::Acquire));
     }
 }
