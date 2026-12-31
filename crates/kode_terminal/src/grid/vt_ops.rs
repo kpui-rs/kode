@@ -260,8 +260,7 @@ impl VtSink for TermGrid {
     }
 
     fn set_title(&mut self, title: &str) {
-        self.title.clear();
-        self.title.extend(title.chars().take(256));
+        self.title = crate::vt_parser::sanitize_osc_title(title);
     }
 
     fn set_hyperlink(&mut self, uri: Option<&str>) {

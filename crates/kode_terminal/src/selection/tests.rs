@@ -6,7 +6,8 @@
 
 use super::{
     BRACKETED_PASTE_END, BRACKETED_PASTE_START, TerminalPos, TerminalSelection,
-    ViewportScrollState, encode_paste, extract_selection_text,
+    ViewportScrollState, encode_paste, extract_selection_text, is_terminal_word_delimiter,
+    line_selection_span, word_selection_span,
 };
 use crate::grid::TermGrid;
 use crate::vt_parser::VtParser;
@@ -72,9 +73,75 @@ fn bracketed_paste_mode_toggles_and_sanitizes_closing_marker() {
     let nested_inner = &nested[BRACKETED_PASTE_START.len()..nested.len() - BRACKETED_PASTE_END.len()];
     assert_eq!(nested_inner, b"ab");
 
+    // Windows CRLF normalizes to bare CR in both bracketed and raw modes, including when an
+    // embedded closing marker splits the CRLF sequence.
+    let crlf_bracketed = encode_paste("line1\r\nline2\r\x1b[201~\nline3", true);
+    let crlf_inner =
+        &crlf_bracketed[BRACKETED_PASTE_START.len()..crlf_bracketed.len() - BRACKETED_PASTE_END.len()];
+    assert_eq!(crlf_inner, b"line1\rline2\rline3");
+
     parser.feed_ascii(b"\x1b[?2004l", &mut grid);
     assert!(!grid.bracketed_paste());
     assert_eq!(encode_paste("plain", grid.bracketed_paste()), b"plain");
+    assert_eq!(encode_paste("a\r\nb\nc", false), b"a\rb\nc");
+}
+
+#[test]
+fn double_click_word_and_triple_click_line_spans_respect_delimiters_and_wide_cells() {
+    let row = ascii_row("run \"src/main.rs\" --check-policy (alpha_1)   ");
+    let rows: [&[TermCell]; 1] = [row.as_slice()];
+
+    // Clicking inside a quoted path selects the entire path and stops at quotes.
+    assert!(is_terminal_word_delimiter('"'));
+    assert!(is_terminal_word_delimiter('('));
+    assert!(!is_terminal_word_delimiter('/'));
+    assert!(!is_terminal_word_delimiter('-'));
+    assert!(!is_terminal_word_delimiter('_'));
+    let path_sel = word_selection_span(&row, 0, 10)
+        .unwrap_or_else(|| panic!("expected path word selection"));
+    assert_eq!(extract_selection_text(&rows, path_sel), "src/main.rs");
+
+    // CLI flags stay intact.
+    let flag_sel = word_selection_span(&row, 0, 22)
+        .unwrap_or_else(|| panic!("expected flag word selection"));
+    assert_eq!(extract_selection_text(&rows, flag_sel), "--check-policy");
+
+    // Parenthesized identifier stops cleanly at parens.
+    let paren_sel = word_selection_span(&row, 0, 36)
+        .unwrap_or_else(|| panic!("expected identifier word selection"));
+    assert_eq!(extract_selection_text(&rows, paren_sel), "alpha_1");
+
+    // Whitespace returns None.
+    assert!(word_selection_span(&row, 0, 3).is_none());
+    assert!(word_selection_span(&[], 0, 0).is_none());
+
+    // Triple-click line selection trims trailing spaces.
+    let line_sel =
+        line_selection_span(&row, 0).unwrap_or_else(|| panic!("expected line selection"));
+    assert_eq!(
+        extract_selection_text(&rows, line_sel),
+        "run \"src/main.rs\" --check-policy (alpha_1)"
+    );
+    let blank = ascii_row("     ");
+    assert!(line_selection_span(&blank, 0).is_none());
+
+    // Wide CJK spacer cell steps back onto its lead cell and trailing spacer stays included.
+    let cjk = vec![
+        TermCell::from_char('你', 0xFFFF_FFFF, 0, TERM_ATTR_WIDE_LEAD),
+        TermCell::from_char(' ', 0xFFFF_FFFF, 0, TERM_ATTR_WIDE_SPACER),
+        TermCell::from_char('好', 0xFFFF_FFFF, 0, TERM_ATTR_WIDE_LEAD),
+        TermCell::from_char(' ', 0xFFFF_FFFF, 0, TERM_ATTR_WIDE_SPACER),
+        TermCell::BLANK,
+    ];
+    let cjk_rows: [&[TermCell]; 1] = [cjk.as_slice()];
+    let cjk_word = word_selection_span(&cjk, 0, 1)
+        .unwrap_or_else(|| panic!("expected CJK word selection"));
+    assert_eq!((cjk_word.anchor, cjk_word.head), (TerminalPos::new(0, 0), TerminalPos::new(0, 3)));
+    assert_eq!(extract_selection_text(&cjk_rows, cjk_word), "你好");
+    let cjk_line = line_selection_span(&cjk, 0)
+        .unwrap_or_else(|| panic!("expected CJK line selection"));
+    assert_eq!(cjk_line.head, TerminalPos::new(0, 3));
+    assert_eq!(extract_selection_text(&cjk_rows, cjk_line), "你好");
 }
 
 #[test]

@@ -3,7 +3,7 @@
 
 //! Unit tests for `VtParser`, `OSC 133` shell integration, and `> 4 KiB` OSC truncation guard.
 
-use super::{Osc133Event, VtParser, VtSink, printable_ascii_prefix};
+use super::{MAX_OSC_TITLE_CHARS, Osc133Event, VtParser, VtSink, printable_ascii_prefix};
 
 #[derive(Default)]
 struct MockSink {
@@ -13,6 +13,7 @@ struct MockSink {
     cursors: Vec<(u16, u16)>,
     osc133: Vec<Osc133Event>,
     links: Vec<Option<String>>,
+    titles: Vec<String>,
     printed: Vec<u8>,
 }
 
@@ -42,7 +43,9 @@ impl VtSink for MockSink {
     fn set_private_mode(&mut self, m: u16, e: bool) {
         self.private_modes.push((m, e));
     }
-    fn set_title(&mut self, _: &str) {}
+    fn set_title(&mut self, title: &str) {
+        self.titles.push(title.to_owned());
+    }
     fn set_hyperlink(&mut self, uri: Option<&str>) {
         self.links.push(uri.map(str::to_owned));
     }
@@ -112,4 +115,27 @@ fn osc133_events_and_unterminated_4kib_guard() {
     assert!(sink.links.is_empty());
     assert_eq!(parser.buffered_osc_len(), 0);
     assert_eq!(sink.printed, b"ok");
+}
+
+#[test]
+fn osc_titles_sanitize_control_chars_trim_and_clamp_length() {
+    let mut parser = VtParser::new();
+    let mut sink = MockSink::default();
+    parser.feed_ascii(b"\x1b]0;  hi\r\n\t\x7f\xc2\x85kode  \x07", &mut sink);
+    assert_eq!(sink.titles, vec!["hikode"]);
+
+    let long = "T".repeat(MAX_OSC_TITLE_CHARS + 50);
+    let seq = format!("\x1b]2;{long}\x1b\\");
+    parser.feed_ascii(seq.as_bytes(), &mut sink);
+    assert_eq!(
+        sink.titles.last().map(String::as_str),
+        Some("T".repeat(MAX_OSC_TITLE_CHARS).as_str())
+    );
+
+    // Direct TermGrid::set_title enforces identical sanitization and clamping.
+    let mut grid = crate::grid::TermGrid::new(20, 4);
+    let dirty_long = format!(" \x08{}\x7f ", "X".repeat(MAX_OSC_TITLE_CHARS + 20));
+    grid.set_title(&dirty_long);
+    assert_eq!(grid.title().chars().count(), MAX_OSC_TITLE_CHARS);
+    assert!(grid.title().chars().all(|ch| ch == 'X'));
 }

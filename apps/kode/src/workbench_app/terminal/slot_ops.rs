@@ -94,6 +94,7 @@ impl TerminalSlot {
         self.extras.command_blocks = kode_terminal::CommandBlockTracker::new(512);
         self.extras.last_grid_scrollback = 0;
         let cleared = self.manager.active_session_id().and_then(|id| self.mirrors.get_mut(&id)).is_some_and(TermScreenMirror::clear_buffer);
+        let _ = self.write_active_bytes(b"\x0c");
         if self.extras.find.open { self.rescan_find_preserving_cursor(); }
         if cleared || sel_cleared { self.delta_gen = self.delta_gen.saturating_add(1); }
         cleared || sel_cleared
@@ -126,18 +127,18 @@ impl TerminalSlot {
             return CaptureRequest::Keep;
         };
         let now = std::time::Instant::now();
-        let is_double_click = self.last_click.is_some_and(|(prev_id, prev_row, prev_col, at)| {
-            prev_id == target
-                && prev_row == abs_row
-                && prev_col == col
-                && now.duration_since(at) <= std::time::Duration::from_millis(400)
-        });
-        if is_double_click {
-            self.last_click = None;
+        let count = super::selection::next_click_count(self.last_click, target, abs_row, col, now);
+        if count == 2 {
+            self.last_click = Some((target, abs_row, col, count, now));
             let _ = self.select_word_at(target, visible_row, col, max_rows);
             return CaptureRequest::Keep;
         }
-        self.last_click = Some((target, abs_row, col, now));
+        if count == 3 {
+            self.last_click = None;
+            let _ = self.select_line_at(target, visible_row, max_rows);
+            return CaptureRequest::Keep;
+        }
+        self.last_click = Some((target, abs_row, col, 1, now));
         self.begin_selection_drag_for(target, visible_row, col, max_rows)
     }
 
@@ -197,8 +198,14 @@ impl TerminalSlot {
 
     /// Clears the active mouse selection and releases pointer capture when held.
     pub(crate) fn clear_selection(&mut self) -> CaptureRequest {
+        let had = self.selection_session.is_some() || self.selection.is_active();
         self.selection_session = None;
-        self.selection.clear()
+        self.last_click = None;
+        let req = self.selection.clear();
+        if had {
+            self.delta_gen = self.delta_gen.saturating_add(1);
+        }
+        req
     }
 
     /// Extracts the currently selected Unicode text from the pane owning `selection_session`.
