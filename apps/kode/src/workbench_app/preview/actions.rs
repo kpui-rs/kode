@@ -26,6 +26,12 @@ pub(super) fn markdown_max_scroll_px(total_height_px: f32, viewport_height_px: f
 }
 
 impl PreviewRouter {
+    /// Returns `true` when the active preview content is a parsed Markdown document.
+    #[must_use]
+    pub(crate) fn is_markdown_active(&self) -> bool {
+        matches!(self.active.as_ref(), Some(PreviewContent::Markdown { .. }))
+    }
+
     /// Updates live source-pane and preview-viewport extents used by `SplitScroll` math.
     pub(crate) fn set_sync_metrics(
         &mut self,

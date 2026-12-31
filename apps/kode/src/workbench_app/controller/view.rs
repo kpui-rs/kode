@@ -112,6 +112,10 @@ impl KodeWorkbench {
 
     /// Syncs the Markdown preview scroll offset from the active editor's top line.
     pub(crate) fn sync_preview_from_source(&mut self) -> bool {
+        // Skip querying buffer/viewport metrics on non-Markdown scroll ticks.
+        if !self.preview.is_markdown_active() {
+            return false;
+        }
         self.refresh_preview_sync_metrics();
         let top_line = self.active_view_state().scroll_line.saturating_add(1);
         self.preview.sync_preview_from_source(top_line)
