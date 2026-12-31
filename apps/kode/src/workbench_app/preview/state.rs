@@ -3,7 +3,9 @@
 
 //! Preview state machine, scroll origin lock, bitmap lifecycle, and async ticket fencing.
 
+#[cfg(test)]
 use kode_preview::PreviewSyncAnchor;
+use kode_preview::SyncLatch;
 
 #[cfg(test)]
 use crate::workbench_app::tabs_state::PreviewMode;
@@ -151,6 +153,12 @@ pub(crate) struct PreviewRenderHandle {
     pub(crate) scroll_y: f32,
     pub(crate) scroll_origin_lock: Option<ScrollOrigin>,
     pub(crate) last_source_line: Option<f64>,
+    pub(crate) last_sync_latch: Option<SyncLatch>,
+    pub(crate) last_sync_origin: Option<ScrollOrigin>,
+    pub(crate) source_doc_id: u64,
+    pub(crate) source_max_line: u64,
+    pub(crate) source_visible_lines: u64,
+    pub(crate) viewport_height_px: f32,
     pub(crate) toc_pinned: bool,
     pub(crate) toc_expanded: bool,
     #[cfg(test)]
@@ -171,6 +179,7 @@ impl PreviewRenderHandle {
     }
 
     /// Applies a scroll update from `origin` only if no opposite origin lock blocks it.
+    #[cfg(test)]
     pub(crate) fn sync_scroll_with_lock(
         &mut self,
         origin: ScrollOrigin,

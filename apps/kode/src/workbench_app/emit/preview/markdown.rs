@@ -10,7 +10,7 @@ mod toc;
 
 use std::collections::BTreeMap;
 
-use kode_preview::{LinkKind, RichInline, RichMarkdownBlock, SvgValidation, TocItem};
+use kode_preview::{RichInline, RichMarkdownBlock, SvgValidation, TocItem};
 use kpui::kit::LocalOffset;
 use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 use kpui::types::ImageKey;
@@ -19,7 +19,7 @@ use self::blocks::{
     emit_code_copy_chip, emit_grid_table, emit_highlighted_code_block, emit_markdown_image,
     emit_mermaid_card,
 };
-use self::inline_emit::emit_rich_inline;
+use self::inline_emit::{InteractiveInlineTarget, emit_interactive_inline};
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::emit::scrollbar::{
     SCROLLBAR_THUMB_INSET_PX, SCROLLBAR_TRACK_WIDTH_PX, compute_thumb,
@@ -64,7 +64,12 @@ pub(crate) fn emit_markdown(
 ) {
     let ps = &context.styles.shell.preview;
     let pane_w = preview_pane_width(context);
-    let view_h = (context.viewport.height.0 - 100.0).max(120.0);
+    let body_h = context.view.pane_heights.editor_surface_height_px(
+        context.viewport.height.0,
+        context.drawer,
+        context.diff_toolbar,
+    );
+    let view_h = body_h.max(120.0);
     let show_toc = props.toc_expanded && !props.toc.is_empty();
     let dock_toc = show_toc && props.toc_pinned && pane_w >= DOCKED_TOC_MIN_PANE_W;
     let stream_w = if dock_toc {
@@ -219,42 +224,27 @@ fn emit_block(
 ) {
     let preview_styles = &context.styles.shell.preview;
     match block {
-        RichMarkdownBlock::Heading {
-            level,
-            inline,
-            source_line,
-            ..
-        } => {
+        RichMarkdownBlock::Heading { level, inline, source_line, .. } => {
+            let target = InteractiveInlineTarget { block_idx, source_line: *source_line, base_style: preview_styles.heading(*level) };
             if *level == 1 {
                 writer.begin_container(node, preview_styles.heading1_row);
-                writer.on_click(context.routes.preview_action.bind(preview_actions::encode_jump_heading(*source_line)));
-                emit_rich_inline(writer, node.child(1), inline, preview_styles.heading1, preview_styles);
+                emit_interactive_inline(writer, context, node.child(1), target, inline, preview_styles);
                 writer.end();
             } else {
-                emit_rich_inline(writer, node, inline, preview_styles.heading(*level), preview_styles);
+                emit_interactive_inline(writer, context, node, target, inline, preview_styles);
             }
         }
-        RichMarkdownBlock::Paragraph { inline, .. } => {
-            emit_clickable_inline_block(writer, context, node, inline, preview_styles.paragraph, preview_styles);
+        RichMarkdownBlock::Paragraph { inline, source_line, .. } => {
+            let target = InteractiveInlineTarget { block_idx, source_line: *source_line, base_style: preview_styles.paragraph };
+            emit_interactive_inline(writer, context, node, target, inline, preview_styles);
         }
-        RichMarkdownBlock::ListItem {
-            ordered,
-            order_index,
-            depth,
-            inline,
-            task,
-            source_line,
-            ..
-        } => emit_list_item(
-            writer,
-            context,
-            node,
-            (*ordered, *order_index, *depth, *task, *source_line),
-            inline,
-        ),
-        RichMarkdownBlock::Blockquote { inline, .. } => {
+        RichMarkdownBlock::ListItem { ordered, order_index, depth, inline, task, source_line, .. } => {
+            emit_list_item(writer, context, node, block_idx, (*ordered, *order_index, *depth, *task, *source_line), inline);
+        }
+        RichMarkdownBlock::Blockquote { inline, source_line, .. } => {
+            let target = InteractiveInlineTarget { block_idx, source_line: *source_line, base_style: preview_styles.blockquote_text };
             writer.container(node, preview_styles.blockquote_box, |writer| {
-                emit_rich_inline(writer, node.child(1), inline, preview_styles.blockquote_text, preview_styles);
+                emit_interactive_inline(writer, context, node.child(1), target, inline, preview_styles);
             });
         }
         RichMarkdownBlock::CodeBlock { language, code, .. } => {
@@ -263,16 +253,15 @@ fn emit_block(
         RichMarkdownBlock::Mermaid { raw, diagram, .. } => {
             emit_mermaid_card(writer, context, node, raw, diagram);
         }
-        RichMarkdownBlock::Table {
-            alignments,
-            header_inlines,
-            row_inlines,
-            ..
-        } => {
+        RichMarkdownBlock::Table { alignments, header_inlines, row_inlines, .. } => {
             emit_grid_table(writer, context, node, alignments, header_inlines, row_inlines);
         }
         RichMarkdownBlock::Image { alt, src, .. } => {
             emit_markdown_image(writer, context, node, alt, src, props.local_images, props.local_svgs);
+        }
+        RichMarkdownBlock::HorizontalRule { .. } => {
+            writer.begin_container(node, preview_styles.horizontal_rule);
+            writer.end();
         }
     }
 }
@@ -304,6 +293,7 @@ fn emit_list_item(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     node: NodeKey,
+    block_idx: usize,
     meta: (bool, u64, u8, Option<bool>, u64),
     inline: &RichInline,
 ) {
@@ -333,10 +323,12 @@ fn emit_list_item(
                 writer.text_styled(node.child(1).child(1), marker_style, &marker);
             });
         }
-        emit_clickable_inline_block(writer, context, node.child(2), inline, ps.paragraph, ps);
+        let target = InteractiveInlineTarget { block_idx, source_line, base_style: ps.paragraph };
+        emit_interactive_inline(writer, context, node.child(2), target, inline, ps);
     });
 }
 
+#[cfg(test)]
 pub(super) fn resolve_relative_link_target(
     workspace_root: &str,
     active_path: &str,
@@ -361,29 +353,6 @@ pub(super) fn resolve_relative_link_target(
     kode_preview::resolve_local_markdown_link(root, &md_dir, href).map(|(rel, _)| rel)
 }
 
-fn emit_clickable_inline_block(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    inline: &RichInline,
-    base_style: kpui::prelude::StyleId,
-    ps: &crate::workbench_app::chrome::layout::PreviewStyles,
-) {
-    if let Some(link) = inline.primary_link()
-        && link.kind == LinkKind::LocalFile
-        && let Some(resolved_rel) =
-            resolve_relative_link_target(context.workspace_root, &context.view.active_path, &link.url)
-    {
-        let path_id = context.intern(&resolved_rel);
-        writer.begin_container(node, ps.list_row);
-        writer.on_click(context.routes.open_file.bind(path_id));
-        emit_rich_inline(writer, node.child(1), inline, base_style, ps);
-        writer.end();
-        return;
-    }
-    emit_rich_inline(writer, node, inline, base_style, ps);
-}
-
 fn block_intersects_viewport(block_y: f32, block_bottom: f32, view_top: f32, view_bottom: f32) -> bool {
     block_bottom >= view_top && block_y <= view_bottom
 }
@@ -397,9 +366,12 @@ fn block_y_offset(block: &RichMarkdownBlock) -> f32 {
         | RichMarkdownBlock::CodeBlock { y, .. }
         | RichMarkdownBlock::Mermaid { y, .. }
         | RichMarkdownBlock::Table { y, .. }
-        | RichMarkdownBlock::Image { y, .. } => *y,
+        | RichMarkdownBlock::Image { y, .. }
+        | RichMarkdownBlock::HorizontalRule { y, .. } => *y,
     }
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod w56_tests;

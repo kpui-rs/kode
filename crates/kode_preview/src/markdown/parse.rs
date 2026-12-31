@@ -16,6 +16,15 @@ pub(super) fn parse_blocks(source: &str) -> Vec<MarkdownBlock> {
     let mut active: Option<BlockBuilder> = None;
 
     for (event, range) in parser {
+        if matches!(event, Event::Rule) && active.is_none() {
+            let builder = BlockBuilder::new(
+                MarkdownBlockKind::HorizontalRule,
+                TagEnd::Paragraph,
+                range,
+            );
+            blocks.push(builder.finish(source, &line_starts));
+            continue;
+        }
         if let Event::Start(tag) = &event
             && active.is_none()
             && let Some((kind, expected_end)) = block_kind(tag)

@@ -72,7 +72,8 @@ impl PreviewRouter {
         let preview =
             parse_markdown(source).map_err(|e| preview_err("editor-err-md-preview-parse", e))?;
         let doc = build_rich_markdown(&preview);
-        let max_scroll = (doc.total_height_px - 240.0).max(0.0);
+        let max_scroll =
+            actions::markdown_max_scroll_px(doc.total_height_px, self.handle.viewport_height_px);
         let was_markdown = self.handle.kind == ActivePreviewKind::Markdown
             && matches!(self.active.as_ref(), Some(PreviewContent::Markdown { .. }));
         let prev_line = if was_markdown {
@@ -82,12 +83,26 @@ impl PreviewRouter {
         };
         self.handle.kind = ActivePreviewKind::Markdown;
         self.handle.release_scroll_lock();
+        self.handle.last_sync_latch = None;
+        self.handle.last_sync_origin = None;
         if let Some(line) = prev_line {
-            let _ = self
+            let max_line = self
                 .handle
-                .sync_scroll_with_lock(ScrollOrigin::Source, &doc.anchors, line as f32);
-            self.handle.scroll_y = self.handle.scroll_y.clamp(0.0, max_scroll);
-            self.handle.release_scroll_lock();
+                .source_max_line
+                .max(doc.anchors.last().map_or(1, |a| a.source_line))
+                .max(1);
+            let screen = self.handle.source_visible_lines.max(1).min(max_line);
+            let split = kode_preview::SplitScroll::new(
+                &doc.anchors,
+                max_line as f64,
+                screen as f64,
+                max_scroll,
+            );
+            let next_y = split
+                .preview_y_for_source_line(line.max(1.0))
+                .clamp(0.0, max_scroll);
+            self.handle.scroll_y = next_y;
+            self.handle.last_source_line = Some(line.max(1.0));
         } else {
             self.handle.scroll_y = 0.0;
             self.handle.last_source_line = Some(1.0);
@@ -270,6 +285,8 @@ impl PreviewRouter {
         self.source_path = None;
         self.md_assets.clear();
         self.handle.last_source_line = None;
+        self.handle.last_sync_latch = None;
+        self.handle.last_sync_origin = None;
         self.handle.release_scroll_lock();
         self.handle.bump_content_gen();
     }
@@ -318,23 +335,41 @@ impl PreviewRouter {
                 } else {
                     0.0
                 };
-                let max_scroll = if doc.total_height_px.is_finite() {
-                    (doc.total_height_px - 240.0).max(0.0)
-                } else {
-                    0.0
-                };
+                let max_scroll = actions::markdown_max_scroll_px(
+                    doc.total_height_px,
+                    self.handle.viewport_height_px,
+                );
                 let raw_next = before + delta_lines as f32 * 36.0;
                 if !raw_next.is_finite() {
                     self.handle.release_scroll_lock();
                     return false;
                 }
                 let next_y = raw_next.clamp(0.0, max_scroll);
-                self.handle.release_scroll_lock();
-                let _ = self
+                let max_line = self
                     .handle
-                    .sync_scroll_with_lock(ScrollOrigin::Preview, &doc.anchors, next_y);
+                    .source_max_line
+                    .max(doc.anchors.last().map_or(1, |a| a.source_line))
+                    .max(1);
+                let screen = self.handle.source_visible_lines.max(1).min(max_line);
+                let split = kode_preview::SplitScroll::new(
+                    &doc.anchors,
+                    max_line as f64,
+                    screen as f64,
+                    max_scroll,
+                );
+                let line = split
+                    .source_line_for_preview_y(next_y)
+                    .clamp(1.0, max_line as f64);
+                self.handle.scroll_y = next_y;
+                self.handle.last_source_line = Some(line);
+                self.handle.last_sync_latch = Some(kode_preview::SyncLatch::from_state(
+                    self.handle.source_doc_id,
+                    line,
+                    max_scroll,
+                ));
+                self.handle.last_sync_origin = Some(ScrollOrigin::Preview);
                 self.handle.release_scroll_lock();
-                (self.handle.scroll_y - before).abs() > 0.01
+                (next_y - before).abs() > 0.01
             }
             Some(PreviewContent::Csv(view)) => {
                 let before = self.handle.csv_row_offset;

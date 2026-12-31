@@ -60,6 +60,8 @@ pub enum MarkdownBlockKind {
     Table,
     /// A fenced or indented code block and its language hint.
     FencedCode { language: String },
+    /// A thematic break (`---`, `***`, or `___`).
+    HorizontalRule,
 }
 
 /// One display line retained inside a virtual Markdown block.

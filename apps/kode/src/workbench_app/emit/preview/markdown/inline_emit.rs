@@ -5,15 +5,138 @@
 //! using KPUI `TextPaintSpan` and validated `TextHighlight` runs.
 
 use kode_preview::{
-    INLINE_BOLD, INLINE_CODE, INLINE_ITALIC, INLINE_LINK, INLINE_STRIKE, RichInline,
+    INLINE_BOLD, INLINE_CODE, INLINE_ITALIC, INLINE_LINK, INLINE_STRIKE, InlineLink, LinkKind,
+    RichInline,
 };
 use kpui::prelude::{
-    NodeKey, SlotWriter, StyleId, TextHighlight, TextPaintSpan, validate_text_paint_spans,
+    NodeKey, SemanticRole, SlotWriter, StyleId, TextHighlight, TextPaintSpan,
+    validate_text_paint_spans,
 };
 use kpui::types::text_highlight::{TextHighlightKind, validate_text_highlights};
 use kpui::types::text_span::compute_grapheme_boundaries;
 
 use crate::workbench_app::chrome::layout::PreviewStyles;
+use crate::workbench_app::emit::common::RenderContext;
+use crate::workbench_app::messages::preview_actions;
+
+/// Maximum compact link chips rendered beneath a multi-link Markdown line.
+const MAX_LINK_CHIPS: usize = 6;
+
+/// Target metadata for binding clicks on an emitted Markdown inline block.
+#[derive(Clone, Copy)]
+pub(super) struct InteractiveInlineTarget {
+    pub(super) block_idx: usize,
+    pub(super) source_line: u64,
+    pub(super) base_style: StyleId,
+}
+
+/// Emits one clickable inline block routing `#anchor`, relative file, and external links.
+///
+/// Single-link lines bind directly on the text wrapper; multi-link lines also emit compact
+/// link chips underneath so every destination stays individually clickable and inspectable.
+pub(super) fn emit_interactive_inline(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    target: InteractiveInlineTarget,
+    inline: &RichInline,
+    ps: &PreviewStyles,
+) {
+    let InteractiveInlineTarget {
+        block_idx,
+        source_line,
+        base_style,
+    } = target;
+    let Some(first) = inline.links.first() else {
+        writer.begin_container(node, ps.list_row);
+        writer.on_click(
+            context
+                .routes
+                .preview_action
+                .bind(preview_actions::encode_jump_heading(source_line)),
+        );
+        emit_rich_inline(writer, node.child(1), inline, base_style, ps);
+        writer.end();
+        return;
+    };
+    if inline.links.len() == 1 {
+        writer.begin_container(node, ps.list_row);
+        writer.a11y(SemanticRole::Button, &link_a11y_label(first));
+        writer.on_click(
+            context
+                .routes
+                .preview_action
+                .bind(preview_actions::encode_activate_link(block_idx, 0)),
+        );
+        emit_rich_inline(writer, node.child(1), inline, base_style, ps);
+        writer.end();
+        return;
+    }
+    writer.begin_container(node, ps.code_body);
+    writer.begin_container(node.child(1), ps.list_row);
+    writer.a11y(SemanticRole::Button, &link_a11y_label(first));
+    writer.on_click(
+        context
+            .routes
+            .preview_action
+            .bind(preview_actions::encode_activate_link(block_idx, 0)),
+    );
+    emit_rich_inline(writer, node.child(1).child(1), inline, base_style, ps);
+    writer.end();
+    let chip_row = node.child(2);
+    writer.container(chip_row, ps.link_chip_row, |writer| {
+        for (link_idx, link) in inline.links.iter().take(MAX_LINK_CHIPS).enumerate() {
+            let chip = chip_row.child(1 + link_idx as u64);
+            let label = compact_link_chip_label(link);
+            writer.begin_container(chip, ps.link_chip);
+            writer.a11y(SemanticRole::Button, &link_a11y_label(link));
+            writer.on_click(
+                context
+                    .routes
+                    .preview_action
+                    .bind(preview_actions::encode_activate_link(block_idx, link_idx)),
+            );
+            writer.text_styled(chip.child(1), ps.link_chip_text, &label);
+            writer.end();
+        }
+    });
+    writer.end();
+}
+
+fn link_a11y_label(link: &InlineLink) -> String {
+    match link.title.as_deref() {
+        Some(title) if !title.is_empty() => format!("{title} ({})", link.url),
+        _ => link.url.clone(),
+    }
+}
+
+fn compact_link_chip_label(link: &InlineLink) -> String {
+    let raw = match link.kind {
+        LinkKind::Anchor => link.url.as_str(),
+        LinkKind::LocalFile => link.url.rsplit('/').next().unwrap_or(&link.url),
+        LinkKind::External => link
+            .url
+            .strip_prefix("https://")
+            .or_else(|| link.url.strip_prefix("http://"))
+            .unwrap_or(&link.url)
+            .split('/')
+            .next()
+            .unwrap_or(&link.url),
+    };
+    let mut out = String::new();
+    for (idx, ch) in raw.chars().enumerate() {
+        if idx >= 28 {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+    }
+    if out.is_empty() {
+        link.url.clone()
+    } else {
+        out
+    }
+}
 
 /// Emits one [`RichInline`] run preserving bold, italic, strikethrough, neutral monospace
 /// inline code capsules (never link-blue underlined), and underlined clickable links.

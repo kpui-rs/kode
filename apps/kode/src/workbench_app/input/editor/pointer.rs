@@ -212,7 +212,10 @@ pub(crate) fn handle_pointer_move(
                 .map_or(0, |c| c.active_view_state().scroll_line);
             if let Ok(mut controller) = state.controller.try_borrow_mut() {
                 let visible = controller.visible_lines_count().max(1);
-                controller.scroll_active_by_px(delta_px, visible);
+                let (changed, _) = controller.scroll_active_by_px(delta_px, visible);
+                if changed && !state.shell.preview_active {
+                    let _ = controller.sync_preview_from_source();
+                }
             }
             let new_line = state
                 .controller

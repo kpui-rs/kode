@@ -78,6 +78,10 @@ editor-preview-svg-title = SVG · { $nodes } nodes · { $paths } paths · { $cou
 editor-preview-svg-meta = Backdrop: { $backdrop } · Safe offline vector mode
 editor-preview-fit = Fit
 editor-preview-image-alt = [Image: { $alt }] ({ $src })
+editor-preview-link-copied = Copied link: { $url }
+editor-preview-link-anchor-missing = Heading anchor not found: { $anchor }
+editor-preview-link-file-missing = Linked file not found: { $path }
+editor-preview-link-blocked = Blocked link outside workspace: { $path }
 
 editor-md-mode-source = Source only
 editor-md-mode-split = Split preview
