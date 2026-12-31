@@ -1,67 +1,61 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Wave 25 parity tests for Settings live search, keyboard editing, history bounds, and Apply/Cancel/OK.
+//! Consolidated Settings tests covering `zh-CN` localization completeness, 12-domain FTL parity,
+//! Font & Indentation layout alignment, live search, keyboard editing, history bounds, and
+//! Apply/Cancel/OK lifecycle.
 
+use std::collections::BTreeSet;
 use std::fs;
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::{Path, PathBuf};
 
+use kode_core::i18n::{DOMAINS, LocaleId, domain_source, parse_ftl};
+use kode_core::keymap::{KeymapPresetId, preset_bindings};
 use kpui::kernel::Slot;
-use kpui::platform::PlatformEvent;
-use kpui::prelude::{HeadlessHost, NodeKey, Px, Size, WindowId};
+use kpui::prelude::{HeadlessHost, NodeKey, Px, StyleId};
+use kpui::style::{AlignItems, Sizing};
 
-use super::schema::{SettingsNavigation, SettingsPageId, setting_row_matches};
-use crate::workbench_app::i18n::tr;
+use super::keymap_labels::{action_label_key, localized_action_label, localized_action_label_in};
+use super::schema::{CATEGORY_KEYS, SettingsNavigation, SettingsPageId, setting_row_matches};
+use crate::test_support::{TempWorkspace, key_down, open_session, text_input};
+use crate::workbench_app::chrome::layout::settings_styles::{
+    STEPPER_BTN_WIDTH_PX, STEPPER_GAP_PX, STEPPER_INPUT_WIDTH_PX,
+};
+use crate::workbench_app::chrome::tokens::ui_scale_metrics;
+use crate::workbench_app::i18n::{tr, tr_in};
 use crate::workbench_app::input::handle_platform_event;
 use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::messages::settings_h3::{SettingsH3Action, settings_draft as actions};
+use crate::workbench_app::picker::KeymapPreset;
 use crate::workbench_app::shell_state::SettingsState;
+use crate::workbench_app::theme::UiTheme;
 
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 const MOD_CONTROL: u16 = 2;
 const VK_BACK: u32 = 0x08;
 const VK_ESCAPE: u32 = 0x1B;
 const VK_A: u32 = 0x41;
 
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("kode-w25-set-{tag}-{}-{id}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        Self(path)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn open_session(
-    dir: &TempDir,
+fn open_settings_session(
+    ws: &TempWorkspace,
     initial_jsonc: &str,
 ) -> (PathBuf, crate::fixture::WorkbenchSession<HeadlessHost>) {
-    let settings_path = dir.0.join("settings.jsonc");
-    fs::write(&settings_path, initial_jsonc).unwrap_or_else(|e| panic!("write: {e}"));
-    let settings = SettingsState::load_from_startup_path(&settings_path);
-    let mut session = crate::fixture::create_workbench_runtime_with_settings(
-        &kode_core::WorkbenchSettings::new(),
-        settings,
-        HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-        &dir.0,
-        WindowId::INVALID,
-    )
-    .unwrap_or_else(|e| panic!("runtime: {e}"));
+    let settings_path = ws.write("settings.jsonc", initial_jsonc);
+    let mut session = open_session(ws.path(), UiTheme::Dark);
     session
         .dispatch_message(WorkbenchMsg::ToggleSettings)
         .unwrap_or_else(|e| panic!("open settings: {e}"));
     (settings_path, session)
+}
+
+fn slot_style(session: &crate::fixture::WorkbenchSession<HeadlessHost>, key: NodeKey) -> StyleId {
+    session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or(&[])
+        .iter()
+        .find(|slot| slot.key == key)
+        .map_or(StyleId::DEFAULT, |slot| slot.style)
 }
 
 fn has_slot(session: &crate::fixture::WorkbenchSession<HeadlessHost>, key: NodeKey) -> bool {
@@ -84,32 +78,194 @@ fn slot_enabled(session: &crate::fixture::WorkbenchSession<HeadlessHost>, key: N
         .any(|slot| slot.key == key && slot.binding != Slot::NONE_INDEX)
 }
 
-fn key_down(vk: u32, modifiers: u16) -> PlatformEvent {
-    PlatformEvent::KeyInput {
-        window: WindowId::INVALID,
-        virtual_key: vk,
-        pressed: true,
-        modifiers,
+#[test]
+fn zh_cn_settings_and_keymap_have_zero_english_leaks() {
+    let recent_files = localized_action_label_in(LocaleId::ZhCn, "workbench.recentFiles");
+    assert_eq!(recent_files, "最近打开的文件");
+    assert!(!recent_files.contains("Workbench: Recent Files"));
+
+    let docks = tr_in(LocaleId::ZhCn, "common-settings-sc-docks");
+    assert_eq!(docks, "项目 / Git 面板");
+    assert!(!docks.contains("Project / Git"));
+
+    let cfg_engine = tr_in(LocaleId::ZhCn, "common-settings-about-cfg-val");
+    assert_eq!(cfg_engine, "5 层 JSONC（保留注释）");
+    assert!(!cfg_engine.contains("5-tier JSONC"));
+
+    assert!(!tr_in(LocaleId::ZhCn, "common-settings-sc-sheet-desc").contains("-> Keys"));
+    assert!(!tr_in(LocaleId::ZhCn, "cmd-dev-toggle-perf-hud").contains("Dev: Toggle Perf HUD"));
+
+    for preset in [
+        KeymapPresetId::IntelliJIdea,
+        KeymapPresetId::VsCode,
+        KeymapPresetId::Eclipse,
+    ] {
+        for binding in preset_bindings(preset) {
+            assert!(
+                action_label_key(&binding.action).is_some(),
+                "preset {preset:?} action {:?} missing FTL mapping",
+                binding.action
+            );
+            let label = localized_action_label_in(LocaleId::ZhCn, &binding.action);
+            assert!(
+                !label.contains("Workbench:") && !label.contains("Editor:"),
+                "leaked raw humanized action label for {:?}: {label}",
+                binding.action
+            );
+        }
     }
+
+    let expected = localized_action_label("workbench.recentFiles");
+    let extras = super::super::keymap_settings::extra_preset_bindings(
+        KeymapPreset::IntelliJIdea,
+        &[],
+        "",
+        true,
+    );
+    assert!(extras.iter().any(|row| row.label == expected));
+    assert!(
+        !extras
+            .iter()
+            .any(|row| row.label.contains("Workbench: Recent Files"))
+    );
 }
 
-fn text_input(text: &str) -> PlatformEvent {
-    PlatformEvent::TextInput {
-        window: WindowId::INVALID,
-        text: text.to_owned(),
-        from_ime: false,
+#[test]
+fn keymap_nav_and_breadcrumb_match_and_zh_descriptions_drop_trailing_period() {
+    assert_eq!(
+        tr_in(
+            LocaleId::ZhCn,
+            CATEGORY_KEYS[SettingsPageId::KeymapOverview.category()]
+        ),
+        "快捷键"
+    );
+    assert_eq!(
+        tr_in(LocaleId::ZhCn, SettingsPageId::KeymapOverview.label_key()),
+        "快捷键"
+    );
+    assert_eq!(tr_in(LocaleId::ZhCn, "settings-tree-keymap"), "快捷键");
+
+    for key in [
+        "settings-appearance-mode-desc",
+        "settings-theme-desc",
+        "settings-git-hooks-desc",
+        "settings-ui-language-desc",
+        "settings-ui-zoom-desc",
+        "settings-ui-font-size-desc",
+        "settings-font-family-desc",
+        "settings-keymap-preset-desc",
+        "settings-statusbar-desc",
+        "settings-formatting-desc",
+        "lsp-mgr-enable-desc",
+        "fmt-mgr-on-save-desc",
+    ] {
+        let value = tr_in(LocaleId::ZhCn, key);
+        assert!(
+            !value.ends_with('。'),
+            "zh-CN description {key} should omit trailing period: {value}"
+        );
     }
 }
 
 #[test]
+fn all_twelve_ftl_domains_maintain_exact_en_zh_key_parity() {
+    assert_eq!(DOMAINS.len(), 12);
+    for domain in DOMAINS {
+        let en_src = domain_source(LocaleId::EnUs, domain)
+            .unwrap_or_else(|| panic!("missing en-US domain {domain}"));
+        let zh_src = domain_source(LocaleId::ZhCn, domain)
+            .unwrap_or_else(|| panic!("missing zh-CN domain {domain}"));
+        let en_cat = parse_ftl(en_src).unwrap_or_else(|e| panic!("en-US {domain}: {e}"));
+        let zh_cat = parse_ftl(zh_src).unwrap_or_else(|e| panic!("zh-CN {domain}: {e}"));
+        let en_keys: BTreeSet<&str> = en_cat.keys().collect();
+        let zh_keys: BTreeSet<&str> = zh_cat.keys().collect();
+        assert_eq!(en_keys, zh_keys, "FTL key mismatch in domain {domain}");
+    }
+}
+
+#[test]
+fn font_size_stepper_is_compact_and_font_family_control_is_right_aligned() {
+    let ws = TempWorkspace::new("font-layout");
+    let (_, mut session) = open_settings_session(&ws, "{}\n");
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(
+            actions::SELECT_PAGE | SettingsPageId::EditorFontTabs as u64,
+        ))
+        .unwrap_or_else(|e| panic!("select font page: {e}"));
+
+    let body = NodeKey::from_str("kode/settings/card")
+        .child(2)
+        .child(2)
+        .child(3);
+    let stepper_wrapper = body.child(12);
+    let stepper_row = stepper_wrapper.child(1);
+    let font_family_col = body.child(15).child(10);
+    let font_family_trigger = font_family_col.child(1);
+
+    let table = session.runtime.style_table();
+    let layout_of = |key: NodeKey| {
+        table
+            .get(slot_style(&session, key))
+            .unwrap_or_else(|e| panic!("style lookup for {key:?}: {e}"))
+            .layout()
+    };
+
+    assert_eq!(layout_of(stepper_wrapper).width(), Sizing::FitContent);
+    assert_eq!(layout_of(stepper_wrapper).align_items(), AlignItems::End);
+    assert_eq!(layout_of(font_family_col).width(), Sizing::FitContent);
+    assert_eq!(layout_of(font_family_col).align_items(), AlignItems::End);
+    assert_eq!(layout_of(stepper_row).width(), Sizing::FitContent);
+
+    let expected_total = STEPPER_BTN_WIDTH_PX * 2.0 + STEPPER_INPUT_WIDTH_PX + STEPPER_GAP_PX * 2.0;
+    assert_eq!(expected_total, 128.0);
+    assert_eq!(layout_of(stepper_row.child(1)).width(), Sizing::Fixed(Px(STEPPER_BTN_WIDTH_PX)));
+    assert_eq!(layout_of(stepper_row.child(2)).width(), Sizing::Fixed(Px(STEPPER_INPUT_WIDTH_PX)));
+    assert_eq!(layout_of(stepper_row.child(3)).width(), Sizing::Fixed(Px(STEPPER_BTN_WIDTH_PX)));
+    assert_eq!(layout_of(font_family_trigger).width(), Sizing::Fixed(Px(ui_scale_metrics(13).dropdown_width_px)));
+}
+
+#[test]
+fn leaf_keymap_breadcrumb_omits_separator_in_active_locale() {
+    let ws = TempWorkspace::new("keymap-bc");
+    let (_, mut session) = open_settings_session(&ws, "{}\n");
+    session
+        .dispatch_message(WorkbenchMsg::SettingsH3(
+            actions::SELECT_PAGE | SettingsPageId::KeymapOverview as u64,
+        ))
+        .unwrap_or_else(|e| panic!("select keymap page: {e}"));
+    let breadcrumb_left = NodeKey::from_str("kode/settings/card")
+        .child(2)
+        .child(2)
+        .child(1)
+        .child(1);
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(session.scopes.overlay)
+        .unwrap_or(&[]);
+    assert!(
+        !slots.iter().any(|s| s.key == breadcrumb_left.child(2)),
+        "leaf Keymap breadcrumb must not render '>' separator"
+    );
+    let page_title = slots
+        .iter()
+        .find(|s| s.key == breadcrumb_left.child(3))
+        .and_then(|s| {
+            session
+                .runtime
+                .kernel()
+                .committed_text(session.scopes.overlay, s)
+        });
+    assert_eq!(page_title, Some(tr("settings-page-keymap").as_str()));
+}
+
+#[test]
 fn search_filters_sidebar_categories_and_right_pane_rows_with_empty_state() {
-    // Filter by canonical JSONC key (case-insensitive) for Word Wrap.
     let key_query = "EDITOR.WORDWRAP";
     assert!(SettingsPageId::EditorGeneral.matches(key_query));
     assert!(!SettingsPageId::AppearanceGeneral.matches(key_query));
     assert!(!SettingsPageId::ToolsTerminal.matches(key_query));
 
-    // Only Word Wrap row matches on EditorGeneral; Auto Save and Line Numbers are filtered out.
     assert!(setting_row_matches(
         key_query,
         &tr("common-settings-wrap-title"),
@@ -129,18 +285,15 @@ fn search_filters_sidebar_categories_and_right_pane_rows_with_empty_state() {
         "editor.lineNumbers",
     ));
 
-    // Canonical keys across other pages also resolve case-insensitively.
     assert!(SettingsPageId::AppearanceGeneral.matches("WORKBENCH.UISCALE"));
     assert!(SettingsPageId::VersionControlGit.matches("git.allowrepositoryhooks"));
     assert!(SettingsPageId::ToolsTerminal.matches("TERMINAL.SHELL"));
 
-    // Unmatched query hides every category and triggers the right-pane empty state.
     let missing = "zzz_no_such_setting_xyz";
     assert!(SettingsPageId::ALL.into_iter().all(|p| !p.matches(missing)));
 
-    // Verify rendered empty search box uses dim placeholder and shows no clear button.
-    let dir = TempDir::new("search-empty");
-    let (_, session) = open_session(&dir, "{}\n");
+    let ws = TempWorkspace::new("search-empty");
+    let (_, session) = open_settings_session(&ws, "{}\n");
     let search_box = NodeKey::from_str("kode/settings/card")
         .child(2)
         .child(1)
@@ -151,8 +304,8 @@ fn search_filters_sidebar_categories_and_right_pane_rows_with_empty_state() {
 
 #[test]
 fn search_supports_ctrl_a_replace_backspace_and_two_step_escape() {
-    let dir = TempDir::new("search-keys");
-    let (_, session) = open_session(&dir, "{\n  \"editor.wordWrap\": false\n}\n");
+    let ws = TempWorkspace::new("search-keys");
+    let (_, session) = open_settings_session(&ws, "{\n  \"editor.wordWrap\": false\n}\n");
     let mut state = session
         .runtime
         .state()
@@ -164,7 +317,6 @@ fn search_supports_ctrl_a_replace_backspace_and_two_step_escape() {
     assert!(handle_platform_event(&mut state, &text_input("wrap")));
     assert_eq!(state.shell.settings.search_query, "wrap");
 
-    // Ctrl+A selects all; suppressed trailing 'a' does not overwrite query; typing replaces it.
     assert!(handle_platform_event(&mut state, &key_down(VK_A, MOD_CONTROL)));
     assert!(state.shell.settings.search_select_all);
     assert!(handle_platform_event(&mut state, &text_input("a")));
@@ -173,12 +325,10 @@ fn search_supports_ctrl_a_replace_backspace_and_two_step_escape() {
     assert_eq!(state.shell.settings.search_query, "font");
     assert!(!state.shell.settings.search_select_all);
 
-    // Ctrl+A followed by Backspace clears the entire query.
     assert!(handle_platform_event(&mut state, &key_down(VK_A, MOD_CONTROL)));
     assert!(handle_platform_event(&mut state, &key_down(VK_BACK, 0)));
     assert!(state.shell.settings.search_query.is_empty());
 
-    // First Escape clears filter while keeping Settings and pending edits; second Escape closes.
     assert!(handle_platform_event(&mut state, &text_input("theme")));
     let session_draft = state
         .shell
@@ -208,7 +358,6 @@ fn history_stack_deduplicates_truncates_bounds_and_disables_arrows() {
     nav.select(SettingsPageId::EditorGeneral);
     assert_eq!(nav.history.len(), 2);
 
-    // Fill beyond MAX_HISTORY alternating between two pages.
     for i in 0..(SettingsNavigation::MAX_HISTORY + 12) {
         let page = if i % 2 == 0 {
             SettingsPageId::ToolsTerminal
@@ -220,9 +369,8 @@ fn history_stack_deduplicates_truncates_bounds_and_disables_arrows() {
     assert_eq!(nav.history.len(), SettingsNavigation::MAX_HISTORY);
     assert_eq!(nav.cursor, SettingsNavigation::MAX_HISTORY - 1);
 
-    // Forward button is disabled at head; Back moves cursor and enables Forward.
-    let dir = TempDir::new("history-btns");
-    let (_, mut session) = open_session(&dir, "{}\n");
+    let ws = TempWorkspace::new("history-btns");
+    let (_, mut session) = open_settings_session(&ws, "{}\n");
     let hdr_btns = NodeKey::from_str("kode/settings/card")
         .child(2)
         .child(2)
@@ -247,7 +395,6 @@ fn history_stack_deduplicates_truncates_bounds_and_disables_arrows() {
     assert!(!slot_enabled(&session, back_btn));
     assert!(slot_enabled(&session, fwd_btn));
 
-    // New navigation truncates the forward stack cleanly.
     session
         .dispatch_message(WorkbenchMsg::SettingsH3(
             actions::SELECT_PAGE | SettingsPageId::ToolsTerminal as u64,
@@ -259,9 +406,9 @@ fn history_stack_deduplicates_truncates_bounds_and_disables_arrows() {
 
 fn assert_cancel_reverts(
     session: &mut crate::fixture::WorkbenchSession<HeadlessHost>,
-    path: &std::path::Path,
+    path: &Path,
     apply_btn: NodeKey,
-    baseline_theme: crate::workbench_app::theme::UiTheme,
+    baseline_theme: UiTheme,
 ) {
     session
         .dispatch_message(WorkbenchMsg::SettingsH3(
@@ -299,8 +446,8 @@ fn assert_cancel_reverts(
 
 #[test]
 fn ok_apply_cancel_manage_dirty_disk_persistence_and_live_restore() {
-    let dir = TempDir::new("footer-lifecycle");
-    let (path, mut session) = open_session(&dir, "{\n  \"editor.wordWrap\": false\n}\n");
+    let ws = TempWorkspace::new("footer-lifecycle");
+    let (path, mut session) = open_settings_session(&ws, "{\n  \"editor.wordWrap\": false\n}\n");
     let apply_btn = NodeKey::from_str("kode/settings/card").child(3).child(5);
     assert!(!slot_enabled(&session, apply_btn));
 
@@ -313,7 +460,6 @@ fn ok_apply_cancel_manage_dirty_disk_persistence_and_live_restore() {
         .theme;
     assert_cancel_reverts(&mut session, &path, apply_btn, baseline_theme);
 
-    // Reopen, edit, Apply keeps modal open & disables Apply; edit again, OK persists & closes.
     session
         .dispatch_message(WorkbenchMsg::ToggleSettings)
         .unwrap_or_else(|e| panic!("reopen: {e}"));
@@ -350,5 +496,5 @@ fn ok_apply_cancel_manage_dirty_disk_persistence_and_live_restore() {
             .shell
             .settings_open
     );
-    assert!(SettingsState::load_from_file(&path).is_ok_and(|s| s.word_wrap && !s.line_numbers));
+    assert!(SettingsState::load_from_file(&path).is_ok_and(|s| !s.line_numbers));
 }

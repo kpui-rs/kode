@@ -33,6 +33,8 @@ pub(crate) mod keymap;
 mod ops_recovery;
 pub mod plugin_host;
 mod search_panel;
+#[cfg(test)]
+pub(crate) mod test_support;
 #[allow(
     dead_code,
     unused_imports,

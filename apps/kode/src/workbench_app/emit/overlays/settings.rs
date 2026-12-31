@@ -34,11 +34,9 @@ mod tests_phase9_w3;
 #[cfg(test)]
 mod tests_plugins;
 #[cfg(test)]
-mod tests_w17_zh;
+mod settings_contrast_tests;
 #[cfg(test)]
-mod tests_w25_parity;
-#[cfg(test)]
-mod tests_w41_light_contrast;
+mod settings_parity_tests;
 #[cfg(test)]
 mod tests_wp_g3;
 #[cfg(test)]
