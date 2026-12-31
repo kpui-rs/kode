@@ -355,3 +355,100 @@ fn find_in_files_suppresses_empty_hints_while_regex_error_is_active() {
     drop(session);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn assert_regex_error_cleared_modal(
+    session: &crate::fixture::WorkbenchSession<LightModalTestHost>,
+) {
+    use kpui::prelude::NodeKey;
+    let (search_state, hit_count, rx_err, stale, repl_ok) = {
+        let c = session.controller.borrow();
+        let (e, s, r) = c.search_validation_state();
+        (c.search_state(), c.all_search_hits().len(), e.map(str::to_owned), s, r)
+    };
+    assert_ne!(search_state, SearchPanelState::Searching, "invalid regex must stop searching");
+    assert_eq!(hit_count, 0, "stale hits must be cleared on invalid regex");
+    assert!(rx_err.is_some(), "regex_error must be populated");
+    assert!(!stale, "results_stale must be false after clearing stale hits");
+    assert!(!repl_ok, "replace must remain disabled on invalid regex");
+
+    let root_key = crate::workbench_app::emit::common::key("kode/overlay/find_in_files");
+    let overlay = session.scopes.overlay;
+    let slots = session
+        .runtime
+        .kernel()
+        .committed_scope_slots(overlay)
+        .unwrap_or_else(|| panic!("missing overlay slots"));
+    let has_node = |k: NodeKey| slots.iter().any(|s| s.key == k);
+    assert!(has_node(root_key.child(60)), "expected regex error banner");
+    assert!(!has_node(root_key.child(100)), "stale result row must not render");
+    assert!(!has_node(root_key.child(21)), "stale preview header must not render");
+    assert!(!has_node(root_key.child(200)), "stale preview lines must not render");
+    let summary_text = slots
+        .iter()
+        .find(|s| s.key == root_key.child(16))
+        .and_then(|slot| session.runtime.kernel().committed_text(overlay, slot))
+        .unwrap_or_default();
+    assert!(
+        !summary_text.contains("updating") && !summary_text.contains("1 match"),
+        "header summary must be blank on regex error, got: {summary_text:?}"
+    );
+}
+
+/// Regression test: transitioning from a valid regex search (`"foo"`, 1 match) to an invalid
+/// regex (`"foo("`) immediately cancels searching, clears stale hits/preview, and hides the
+/// match summary and `(updating...)` badge while keeping the inline regex error banner visible.
+#[test]
+fn find_in_files_clears_stale_hits_updating_badge_and_preview_on_regex_error() {
+    use kpui::platform::{MockPlatformHost, PlatformEvent, PlatformHost, WindowConfig};
+    let _guard = crate::workbench_app::i18n::test_locale_guard();
+    let prev = crate::workbench_app::i18n::app_locale();
+    crate::workbench_app::i18n::set_app_locale(kode_core::i18n::LocaleId::EnUs);
+    let dir = std::env::temp_dir().join(format!("kode-w50-regex-stale-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::write(dir.join("sample.rs"), "pub fn foo() {}\n");
+
+    let mut platform = MockPlatformHost::new();
+    let window = platform
+        .create_window(WindowConfig::new("find-stale-regex", Size::new(Px(1280.0), Px(820.0))))
+        .unwrap_or_else(|e| panic!("window create failed: {e}"));
+    let host = LightModalTestHost {
+        window_id: window,
+        viewport: Size::new(Px(1280.0), Px(820.0)),
+        platform: platform.clone(),
+    };
+    let mut session = crate::fixture::create_workbench_runtime(
+        &kode_core::WorkbenchSettings::new(),
+        host,
+        &dir,
+        window,
+    )
+    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    session
+        .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::ToggleSearchRegex)
+        .unwrap_or_else(|e| panic!("toggle regex failed: {e}"));
+
+    // Seed a completed valid regex search (`"foo"` -> 1 match) before typing `"foo("` in the modal.
+    let valid_query = kode_core::search::SearchQuery::new("foo").with_regex(true);
+    let started = session
+        .controller
+        .borrow_mut()
+        .start_live_search(valid_query)
+        .unwrap_or_else(|e| panic!("valid search failed: {e}"));
+    assert!(started);
+    poll_search_settled(&mut session, 1);
+    assert_eq!(session.controller.borrow().all_search_hits().len(), 1);
+
+    platform.push_event(PlatformEvent::KeyInput {
+        window, virtual_key: 0x46, pressed: true, modifiers: 0x0003,
+    });
+    platform.push_event(PlatformEvent::TextInput { window, text: "foo(".to_owned(), from_ime: false });
+    platform.push_event(PlatformEvent::CloseRequested { window });
+    session.runtime.run_until_close().unwrap_or_else(|e| panic!("run invalid failed: {e}"));
+    session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild failed: {e}"));
+    assert_regex_error_cleared_modal(&session);
+
+    crate::workbench_app::i18n::set_app_locale(prev);
+    drop(session);
+    let _ = std::fs::remove_dir_all(&dir);
+}

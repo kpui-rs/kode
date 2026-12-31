@@ -192,7 +192,11 @@ pub(crate) fn emit_overlay_scrim(writer: &mut SlotWriter, context: &RenderContex
         regex_error: modal.regex_error.as_deref(),
         results_stale: modal.results_stale,
         replace_enabled: modal.replace_enabled,
-        preview_context: modal.preview_context.as_ref(),
+        preview_context: if modal.regex_error.is_some() {
+            None
+        } else {
+            modal.preview_context.as_ref()
+        },
     };
     let actions = FindDialogActions {
         open_in_dock: Some(command_action(context, Command::FocusSearch)),
@@ -219,6 +223,9 @@ fn collect_visible_modal_hits(
     context: &RenderContext<'_>,
 ) -> (Vec<SearchHit>, usize, Option<BoundAction>) {
     let view_state = &context.shell.w6.search_view;
+    if view_state.modal.regex_error.is_some() {
+        return (Vec::new(), 0, None);
+    }
     let projected_hits: Vec<SearchHit> = context
         .view
         .search
@@ -330,6 +337,9 @@ pub(super) fn is_results_updating(
     search_state: crate::search_panel::SearchPanelState,
     state: &FindInFilesDialogState<'_>,
 ) -> bool {
+    if state.regex_error.is_some() {
+        return false;
+    }
     state.results_stale
         || (state.view_state.refreshing
             && search_state == crate::search_panel::SearchPanelState::Searching)
@@ -340,12 +350,11 @@ pub(super) fn format_header_match_summary(
     state: &FindInFilesDialogState<'_>,
     search_state: crate::search_panel::SearchPanelState,
 ) -> String {
+    if state.regex_error.is_some() {
+        return String::new();
+    }
     if state.hits.is_empty() {
-        return if state.regex_error.is_some() {
-            String::new()
-        } else {
-            crate::workbench_app::i18n::tr("search-summary-no-matches")
-        };
+        return crate::workbench_app::i18n::tr("search-summary-no-matches");
     }
     let mut unique_files = std::collections::BTreeSet::new();
     for hit in state.hits {

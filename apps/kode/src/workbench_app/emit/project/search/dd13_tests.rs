@@ -141,7 +141,7 @@ fn unsaved_dirty_buffer_is_searchable_and_replace_is_undoable() {
 }
 
 #[test]
-fn invalid_regex_preserves_stale_hits_surfaces_detail_and_disables_replace() {
+fn invalid_regex_clears_hits_surfaces_detail_and_disables_replace() {
     let ws = TempWs::new("regex-err");
     ws.write("lib.rs", "pub fn alpha() {}\npub fn beta() {}\n");
     let host = HeadlessHost::new(Size::new(Px(1280.0), Px(800.0)));
@@ -169,14 +169,16 @@ fn invalid_regex_preserves_stale_hits_surfaces_detail_and_disables_replace() {
         .search_with_options(kode_core::search::SearchQuery::new("[unclosed").with_regex(true));
     assert!(err.is_err());
 
-    let (rx_err, stale, repl_ok) = {
+    let (rx_err, stale, repl_ok, hit_count, search_state) = {
         let c = session.controller.borrow();
         let (e, s, r) = c.search_validation_state();
-        (e.map(str::to_owned), s, r)
+        (e.map(str::to_owned), s, r, c.all_search_hits().len(), c.search_state())
     };
     let msg = rx_err.unwrap_or_default();
     assert!(msg.contains("unclosed character class"), "got: {msg}");
-    assert!(stale, "prior valid hits must be marked stale");
+    assert_eq!(hit_count, 0, "stale hits must be cleared on invalid regex");
+    assert_ne!(search_state, SearchPanelState::Searching);
+    assert!(!stale, "results_stale must be false after clearing stale hits");
     assert!(!repl_ok, "replace must be disabled on invalid regex");
 
     state
@@ -189,7 +191,7 @@ fn invalid_regex_preserves_stale_hits_surfaces_detail_and_disables_replace() {
             results_stale: stale,
             replace_enabled: repl_ok,
         });
-    assert!(!state.shell.w6.search_view.modal.can_replace_all(1));
+    assert!(!state.shell.w6.search_view.modal.can_replace_all(0));
 }
 
 #[test]

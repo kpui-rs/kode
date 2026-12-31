@@ -4,14 +4,44 @@
 //! Docked full-width inline Find & Replace bar emission directly below the editor tab bar.
 
 use crate::icons::KodeIcon;
-use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter};
 
-use super::super::common::{RenderContext, command_action, icon_button_a11y, text_button};
-use super::find_bar_layout::{budget_find_row, budget_replace_row, find_ui_font_px};
-use crate::workbench_app::font_metrics::truncate_prefix_with_ellipsis;
+use super::super::common::{RenderContext, command_action, icon_button_a11y, spacer, text_button};
+use super::find_bar_layout::{FIND_ROW_GAP_PX, budget_find_row, budget_replace_row, find_ui_font_px};
+use crate::workbench_app::font_metrics::{text_width_px, truncate_prefix_with_ellipsis};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
 use crate::workbench_app::shell_state::ActiveInput;
+
+/// Minimum reserved pixel width for the live counter slot so option chips never jitter.
+pub(crate) const FIND_COUNTER_SLOT_MIN_PX: f32 = 72.0;
+
+/// Formats compact `N/M` match counters with crisp spaces (`N / M`) while leaving labels intact.
+#[must_use]
+pub(crate) fn format_find_bar_status(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some((cur, total)) = trimmed.split_once('/')
+        && !cur.is_empty()
+        && !total.is_empty()
+        && cur.bytes().all(|b| b.is_ascii_digit())
+        && total.trim_end_matches('+').bytes().all(|b| b.is_ascii_digit())
+    {
+        return format!("{cur} / {total}");
+    }
+    trimmed.to_owned()
+}
+
+/// Computes the fixed counter slot width accommodating `N / M` and localized `No results`.
+#[must_use]
+pub(crate) fn find_counter_slot_width_px() -> f32 {
+    let font_px = find_ui_font_px();
+    let zero_dyn = crate::workbench_app::input::find_no_results_label();
+    let zero_key = tr("search-no-results");
+    let max_text = text_width_px("999 / 999", font_px)
+        .max(text_width_px(&zero_dyn, font_px))
+        .max(text_width_px(&zero_key, font_px));
+    (max_text + 8.0).ceil().max(FIND_COUNTER_SLOT_MIN_PX)
+}
 
 /// Optional route bindings for interactive Find & Replace controls.
 #[derive(Clone, Copy, Debug, Default)]
@@ -79,84 +109,83 @@ pub(crate) fn emit_find_replace_bar_docked(
     props: &FindBarProps<'_>,
     bar_width_px: f32,
 ) {
-    let es = &context.styles.shell.editor;
     let find_owns_ime = context.shell.active_input == ActiveInput::EditorFind;
+    writer.begin_container(find_node, context.styles.shell.editor.find_bar);
+    emit_find_query_row(writer, context, find_node, props, bar_width_px, find_owns_ime);
+    if props.replace_open {
+        emit_find_replace_row(writer, context, find_replace_row_key(find_node), props, bar_width_px, find_owns_ime && props.focus_replace);
+    }
+    if let Some(error) = props.error {
+        emit_find_error_row(writer, context, find_error_row_key(find_node), error);
+    }
+    writer.end();
+}
+
+/// Emits Row 1 (`32px`): search icon, Find input, toggle chips, fixed-width counter, nav, close.
+fn emit_find_query_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    find_node: NodeKey,
+    props: &FindBarProps<'_>,
+    bar_width_px: f32,
+    find_owns_ime: bool,
+) {
+    let es = &context.styles.shell.editor;
     let show_in_selection = bar_width_px >= 400.0;
     let control_count = if show_in_selection { 7 } else { 6 };
-    let status = if props.error.is_none() {
-        props.match_status
-    } else {
-        None
-    };
-    let budget = budget_find_row(bar_width_px, props.query, status, control_count);
+    let status = props.match_status.filter(|_| props.error.is_none());
+    let display_status = status.filter(|t| !t.trim().is_empty()).map(format_find_bar_status);
+    let reserve_counter = bar_width_px >= 340.0;
+    let counter_slot_w = if reserve_counter { find_counter_slot_width_px() } else { 0.0 };
+    let query_budget_w = if reserve_counter { (bar_width_px - counter_slot_w - FIND_ROW_GAP_PX).max(0.0) } else { bar_width_px };
+    let budget = budget_find_row(query_budget_w, props.query, None, control_count);
     let clipped: String = props.query.chars().take(120).collect();
     let find_placeholder = tr("search-find-short");
-    let placeholder_text =
-        truncate_prefix_with_ellipsis(&find_placeholder, budget.query_width_px, find_ui_font_px());
-    let query_text = if props.query.is_empty() {
-        placeholder_text.as_str()
-    } else {
-        budget.query.as_str()
-    };
-    let query_fg = if props.query.is_empty() {
-        context.styles.text.dim
-    } else if !props.focus_replace {
-        context.styles.text.body
-    } else {
-        context.styles.text.muted
-    };
-    let query_input_style = if find_owns_ime && !props.focus_replace {
-        es.find_bar_input_focused
-    } else {
-        es.find_bar_input
-    };
+    let placeholder_text = truncate_prefix_with_ellipsis(&find_placeholder, budget.query_width_px, find_ui_font_px());
+    let query_text = if props.query.is_empty() { placeholder_text.as_str() } else { budget.query.as_str() };
+    let query_fg = if props.query.is_empty() { context.styles.text.dim } else if !props.focus_replace { context.styles.text.body } else { context.styles.text.muted };
+    let query_input_style = if find_owns_ime && !props.focus_replace { es.find_bar_input_focused } else { es.find_bar_input };
 
-    writer.begin_container(find_node, es.find_bar);
-    // Row 1 (32px): leading search icon | recessed Find input | Cc W .* | X/Y | up down | x.
     writer.container(find_node.child(20), es.find_bar_row, |writer| {
         writer.container(find_node.child(2), es.find_bar_leading_slot, |writer| {
-            writer.icon_source(
-                find_node.child(2).child(1),
-                KodeIcon::Search.source(),
-                context.styles.text.muted,
-            );
+            writer.icon_source(find_node.child(2).child(1), KodeIcon::Search.source(), context.styles.text.muted);
         });
         writer.begin_container(find_node.child(1), query_input_style);
         writer.a11y(SemanticRole::TextBox, &find_placeholder);
-        if let Some(bound) = props.actions.focus_query {
-            writer.on_click(bound);
-        }
-        emit_find_input_text(
-            writer,
-            context,
-            find_node.child(1).child(1),
-            clipped.as_str(),
-            query_text,
-            query_fg,
-            find_owns_ime && !props.focus_replace,
-        );
+        if let Some(bound) = props.actions.focus_query { writer.on_click(bound); }
+        emit_find_input_text(writer, context, find_node.child(1).child(1), clipped.as_str(), query_text, query_fg, find_owns_ime && !props.focus_replace);
         writer.end();
         emit_option_chips(writer, context, find_node, props, show_in_selection);
-        if let Some(status_text) = budget.status.as_deref() {
-            let status_style = find_bar_status_style(context, props.query, status);
-            writer.text_styled(find_node.child(4), status_style, status_text);
+        if reserve_counter {
+            emit_find_counter_slot(writer, context, find_node, props.query, status, display_status.as_deref(), counter_slot_w);
         }
         emit_action_icon(writer, context, find_node.child(13), KodeIcon::ArrowUp, "editor-find-prev", props.actions.prev_match);
         emit_action_icon(writer, context, find_node.child(14), KodeIcon::ArrowDown, "editor-find-next", props.actions.next_match);
         emit_action_icon(writer, context, find_node.child(17), KodeIcon::Close, "editor-find-close", props.actions.close);
     });
-    if props.replace_open {
-        emit_find_replace_row(
-            writer,
-            context,
-            find_replace_row_key(find_node),
-            props,
-            bar_width_px,
-            find_owns_ime && props.focus_replace,
-        );
+}
+
+/// Emits the constant-width right-aligned counter slot so `Cc/W/.*/Sel` never jitter horizontally.
+fn emit_find_counter_slot(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    find_node: NodeKey,
+    query: &str,
+    raw_status: Option<&str>,
+    display_status: Option<&str>,
+    slot_w: f32,
+) {
+    writer.begin_container(find_node.child(40), context.styles.shell.frame.fit_row);
+    if let Ok(ov) =
+        LayoutOverride::new_checked(slot_w, 0.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_W)
+    {
+        writer.set_layout_override(ov);
     }
-    if let Some(error) = props.error {
-        emit_find_error_row(writer, context, find_error_row_key(find_node), error);
+    spacer(writer, context, find_node.child(40).child(1));
+    if let Some(text) = display_status {
+        let status_text = truncate_prefix_with_ellipsis(text, slot_w, find_ui_font_px());
+        let status_style = find_bar_status_style(context, query, raw_status);
+        writer.text_styled(find_node.child(4), status_style, &status_text);
     }
     writer.end();
 }
@@ -420,72 +449,5 @@ fn emit_replace_button(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn find_error_row_uses_separate_key_and_truncates_safely() {
-        let base = NodeKey::from_str("kode/editor/find-card");
-        assert_ne!(find_error_row_key(base), base);
-        assert_ne!(find_error_row_key(base), base.child(4));
-        assert_ne!(find_replace_row_key(base), base);
-        assert_ne!(find_replace_row_key(base), find_error_row_key(base));
-
-        let long_err = "Invalid regex or document exceeds limit: search pattern is malformed with trailing bracket";
-        let clipped = truncate_find_error(long_err, 64);
-        assert!(clipped.ends_with('…'));
-        assert_eq!(clipped.chars().count(), 64);
-
-        let cjk_err = "正则表达式无效：请检查方括号与转义字符是否完整闭合再重试";
-        let clipped_cjk = truncate_find_error(cjk_err, 10);
-        assert!(clipped_cjk.ends_with('…'));
-        assert_eq!(clipped_cjk.chars().count(), 10);
-    }
-
-    #[test]
-    fn no_results_status_detection_distinguishes_zero_match_from_normal_counter() {
-        let zero = crate::workbench_app::input::find_no_results_label();
-        assert!(is_no_results_status("missing", Some(&zero)));
-        assert!(is_no_results_status("missing", Some("0/0")));
-        assert!(is_no_results_status("missing", Some("0 / 0")));
-        assert!(!is_no_results_status("", Some(&zero)));
-        assert!(!is_no_results_status("alpha", Some("3/17")));
-        assert!(!is_no_results_status("alpha", None));
-    }
-
-    #[test]
-    fn find_bar_tokens_meet_wcag_aa_in_dark_and_light_themes() {
-        use crate::workbench_app::theme::{DARK, LIGHT};
-        use kpui::types::Color;
-        let lum = |c: Color| {
-            let [r, g, b, _] = c.to_rgba8_premul();
-            let chan = |v: u8| {
-                let s = f64::from(v) / 255.0;
-                if s <= 0.04045 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) }
-            };
-            0.2126 * chan(r) + 0.7152 * chan(g) + 0.0722 * chan(b)
-        };
-        let blend = |fg: Color, bg: Color| {
-            let [fr, fg_, fb, fa] = fg.to_rgba8_premul();
-            let [br, bg_, bb, _] = bg.to_rgba8_premul();
-            let inv = 1.0 - f64::from(fa) / 255.0;
-            let mix = |f: u8, b: u8| (f64::from(f) + f64::from(b) * inv).round().clamp(0.0, 255.0) as u8;
-            Color::from_rgba8_premul(mix(fr, br), mix(fg_, bg_), mix(fb, bb), 255)
-        };
-        let ratio = |a: Color, b: Color| {
-            let (l1, l2) = (lum(a), lum(b));
-            (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
-        };
-        for (name, c) in [("dark", DARK), ("light", LIGHT)] {
-            let chip_bg = blend(c.accent_soft, c.dock);
-            let err_r = ratio(c.err, c.dock);
-            let chip_active_r = ratio(c.text_body, chip_bg);
-            let chip_r = ratio(c.text_muted, c.dock);
-            let input_r = ratio(c.text_body, c.input_bg);
-            assert!(err_r >= 4.5, "{name} error_row contrast {err_r:.2}");
-            assert!(chip_active_r >= 4.5, "{name} chip_active contrast {chip_active_r:.2}");
-            assert!(chip_r >= 4.5, "{name} chip contrast {chip_r:.2}");
-            assert!(input_r >= 4.5, "{name} input contrast {input_r:.2}");
-        }
-    }
-}
+#[path = "find_bar_tests.rs"]
+mod tests;

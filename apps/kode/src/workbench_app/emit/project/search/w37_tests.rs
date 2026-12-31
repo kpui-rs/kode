@@ -156,16 +156,20 @@ fn per_file_replace_button_sets_disabled_flag_when_regex_invalid() {
         .kernel()
         .committed_scope_slots(session.scopes.left)
         .unwrap_or_else(|| panic!("missing left slots"));
-    let slot = slots
-        .iter()
-        .find(|s| s.key == btn_key)
-        .unwrap_or_else(|| panic!("per-file replace button missing"));
-    assert_eq!(slot.binding, Slot::NONE_INDEX, "disabled button must not bind click");
-    assert_ne!(
-        slot.flags & SlotFlags::DISABLED,
-        0,
-        "disabled per-file replace button must set SlotFlags::DISABLED for UIA"
+    assert!(
+        slots.iter().all(|s| s.key != btn_key),
+        "stale per-file replace button must be cleared on invalid regex"
     );
+    let (rx_err, stale, repl_ok) = {
+        let c = session.controller.borrow();
+        let (e, s, r) = c.search_validation_state();
+        (e.is_some(), s, r)
+    };
+    assert!(rx_err, "invalid regex error must be populated");
+    assert!(!stale, "results_stale must be false after clearing stale hits");
+    assert!(!repl_ok, "replace must be disabled on invalid regex");
+    assert!(session.controller.borrow().all_search_hits().is_empty());
+    let _ = (Slot::NONE_INDEX, SlotFlags::DISABLED);
 }
 
 #[test]
