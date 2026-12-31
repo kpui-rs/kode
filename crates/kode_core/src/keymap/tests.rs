@@ -243,6 +243,7 @@ fn default_preset_includes_wave35_to_40_daily_driver_shortcuts_without_conflicts
         ("Ctrl+Shift+=", &["editorTextFocus"], "editor.expandFold"),
         ("Ctrl+Shift+[", &["editorTextFocus"], "editor.foldAll"),
         ("Ctrl+Shift+]", &["editorTextFocus"], "editor.unfoldAll"),
+        ("Ctrl+Shift+M", &["editorTextFocus"], "editor.gotoMatchingBracket"),
         ("Ctrl+/", &["editorTextFocus"], "editor.lineComment"),
         ("Shift+Alt+F", &["editorTextFocus"], "editor.formatDocument"),
         ("Ctrl+Alt+L", &["editorTextFocus"], "editor.formatDocument"),

@@ -92,6 +92,7 @@ const DEFAULT_PRESET_SPECS: &[(&str, &str, Option<&str>)] = &[
         ("Ctrl+Shift+=", "editor.expandFold", Some("editorTextFocus")),
         ("Ctrl+Shift+[", "editor.foldAll", Some("editorTextFocus")),
         ("Ctrl+Shift+]", "editor.unfoldAll", Some("editorTextFocus")),
+        ("Ctrl+Shift+M", "editor.gotoMatchingBracket", Some("editorTextFocus")),
         ("Alt+Z", "editor.toggleWordWrap", Some("editorTextFocus")),
         ("Ctrl+F", "find.open", Some("editorTextFocus")),
         ("Ctrl+R", "find.replace", Some("editorTextFocus")),

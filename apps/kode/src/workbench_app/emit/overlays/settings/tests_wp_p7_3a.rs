@@ -245,12 +245,12 @@ fn assert_keymap_conflict_detection() {
         &[
             RecordedBinding {
                 action_id: "custom.dup_a".to_owned(),
-                chord: "Ctrl+Shift+M".to_owned(),
+                chord: "Ctrl+Shift+Alt+Q".to_owned(),
                 when: String::new(),
             },
             RecordedBinding {
                 action_id: "custom.dup_b".to_owned(),
-                chord: "Ctrl+Shift+M".to_owned(),
+                chord: "Ctrl+Shift+Alt+Q".to_owned(),
                 when: String::new(),
             },
         ],
@@ -284,7 +284,7 @@ fn keymap_page_reports_live_conflicts_and_binds_record_and_restore() {
 
     let dir = make_temp_dir("keymap-ui");
     let settings_path = dir.join("settings.jsonc");
-    fs::write(&settings_path, r#"{"keyboard.keymap":{"preset":"intellij-idea","bindings":[{"action":"custom.dup_a","chord":"Ctrl+Shift+M","when":""},{"action":"custom.dup_b","chord":"Ctrl+Shift+M","when":""}]}}"#).unwrap_or_else(|e| panic!("{e}"));
+    fs::write(&settings_path, r#"{"keyboard.keymap":{"preset":"intellij-idea","bindings":[{"action":"custom.dup_a","chord":"Ctrl+Shift+Alt+Q","when":""},{"action":"custom.dup_b","chord":"Ctrl+Shift+Alt+Q","when":""}]}}"#).unwrap_or_else(|e| panic!("{e}"));
     let settings = crate::workbench_app::shell_state::SettingsState::load_from_file(&settings_path)
         .unwrap_or_else(|e| panic!("{e}"));
     let mut session = crate::fixture::create_workbench_runtime_with_settings(

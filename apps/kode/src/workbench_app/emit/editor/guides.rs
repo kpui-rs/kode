@@ -92,6 +92,26 @@ pub(crate) fn exceeds_ruler_column(display_cols: usize, ruler_col: usize) -> boo
     ruler_col > 0 && display_cols >= ruler_col
 }
 
+/// Computes per-row indent guides with active emphasis restricted to the enclosing scope.
+#[must_use]
+pub(crate) fn compute_visible_indent_guides(
+    lines: &[&str],
+    cursor_line_idx: usize,
+    tab_spaces: usize,
+) -> Vec<Vec<super::folding_minimap::IndentGuide>> {
+    kode_editor::compute_indent_guides_with_active_scope(lines, cursor_line_idx, tab_spaces)
+        .into_iter()
+        .map(|row| {
+            row.into_iter()
+                .map(|mark| super::folding_minimap::IndentGuide {
+                    column: mark.column,
+                    active: mark.active,
+                })
+                .collect()
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,5 +197,120 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn write_guide_bracket_fixture(tag: &str) -> (std::path::PathBuf, &'static str) {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("kode-w51-{tag}-{}-{nonce}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
+        let src = concat!(
+            "fn demo() {\n",
+            "    let a = \"}\";\n",
+            "    /* } */\n",
+            "    let b = 1;\n",
+            "    let c = 2;\n",
+            "    let d = 3;\n",
+            "    let e = a;\n",
+            "    let _ = (b, c, d, e);\n",
+            "}\n",
+        );
+        std::fs::write(dir.join("main.rs"), src).unwrap_or_else(|e| panic!("write: {e}"));
+        (dir, src)
+    }
+
+    #[test]
+    fn ctrl_shift_m_jumps_matching_brackets_and_records_nav_history() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        use kpui::platform::PlatformEvent;
+        use kpui::prelude::WindowId;
+
+        use crate::workbench_app::controller::KodeWorkbench;
+        use crate::workbench_app::input::handle_platform_event;
+        use crate::workbench_app::messages::WorkbenchState;
+        use crate::workbench_app::shell_state::ActiveInput;
+
+        const MOD_SHIFT: u16 = 1;
+        const MOD_CONTROL: u16 = 2;
+        const MOD_ALT: u16 = 4;
+        let (dir, src) = write_guide_bracket_fixture("jump");
+        let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("wb: {e}"));
+        wb.open_file("main.rs").unwrap_or_else(|e| panic!("open: {e}"));
+        let open_pos = src.find('{').unwrap_or(0) as u64;
+        let close_pos = src.rfind('}').unwrap_or(0) as u64;
+        wb.place_cursor_at_byte(open_pos, false);
+        let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
+        state.shell.active_input = ActiveInput::Editor;
+        state.shell.w6.explorer_tree_focused = false;
+        crate::workbench_app::input::tabs::nav::reset_nav_order_for_test();
+
+        let key = |vk: u32, mods: u16| PlatformEvent::KeyInput {
+            window: WindowId::INVALID,
+            virtual_key: vk,
+            pressed: true,
+            modifiers: mods,
+        };
+        assert!(handle_platform_event(&mut state, &key(0x4D, MOD_CONTROL | MOD_SHIFT)));
+        assert_eq!(state.shell.suppress_ctrl_char, Some('m'));
+        assert_eq!(state.controller.borrow().active_view_state().offset, close_pos);
+        assert_eq!(state.controller.borrow().cursor_line_1based(), 9);
+        assert!(handle_platform_event(&mut state, &key(0x4D, MOD_CONTROL | MOD_SHIFT)));
+        assert_eq!(state.controller.borrow().active_view_state().offset, open_pos);
+        assert!(handle_platform_event(&mut state, &key(0x4D, MOD_CONTROL | MOD_SHIFT)));
+        assert_eq!(state.controller.borrow().active_view_state().offset, close_pos);
+        assert!(handle_platform_event(&mut state, &key(0x25, MOD_CONTROL | MOD_ALT)));
+        assert_eq!(state.controller.borrow().cursor_line_1based(), 1);
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn active_indent_guide_is_distinct_from_inactive_in_dark_and_light_themes() {
+        use kpui::prelude::{ColorVal, HeadlessHost, NodeKey, Px, Size, StateMask, WindowId};
+
+        use crate::theme::KodeThemeId;
+        use crate::workbench_app::messages::WorkbenchMsg;
+        use crate::workbench_app::shell_state::SettingsState;
+        use crate::workbench_app::theme::{UiTheme, palette_for_preset, theme_colors_for_preset};
+
+        let (dir, src) = write_guide_bracket_fixture("theme");
+        let mut session = crate::fixture::create_workbench_runtime_with_settings(
+            &kode_core::WorkbenchSettings::new(),
+            SettingsState::default(),
+            HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+            &dir,
+            WindowId::INVALID,
+        )
+        .unwrap_or_else(|e| panic!("runtime: {e}"));
+        let id = session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0.paths.borrow_mut().intern("main.rs");
+        session.dispatch_message(WorkbenchMsg::OpenFile(id)).unwrap_or_else(|e| panic!("open: {e}"));
+        {
+            let st = session.runtime.state().unwrap_or_else(|e| panic!("{e}"));
+            let inner = src.find("let b = 1;").unwrap_or(0) as u64;
+            st.0.controller.borrow_mut().place_cursor_at_byte(inner, false);
+        }
+        let active_row = kode_editor::visual_row_node_key(NodeKey::from_str("kode/editor/surface").child(10), 4, 0);
+        for (ui_theme, preset) in [(UiTheme::Dark, KodeThemeId::KodeDark), (UiTheme::Light, KodeThemeId::KodeLight)] {
+            session.dispatch_message(WorkbenchMsg::SetTheme(ui_theme)).unwrap_or_else(|e| panic!("{preset:?}: {e}"));
+            session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild: {e}"));
+            let palette = palette_for_preset(preset);
+            let slot = session
+                .runtime
+                .kernel()
+                .committed_scope_slots(session.scopes.editor)
+                .and_then(|slots| slots.iter().find(|s| s.key == active_row.child(3).child(100)).copied())
+                .unwrap_or_else(|| panic!("{preset:?}: missing active indent guide slot"));
+            let resolved = session.runtime.style_table().resolve(slot.style, StateMask::NONE, &palette).unwrap_or_else(|e| panic!("resolve: {e:?}"));
+            let colors = theme_colors_for_preset(preset);
+            let inactive_bg = ColorVal::literal(kpui::kit::with_alpha(colors.text_muted, 0.14)).resolve(&palette).unwrap_or_else(|e| panic!("{e:?}"));
+            let active_bg = ColorVal::literal(kpui::kit::with_alpha(colors.text_muted, 0.34)).resolve(&palette).unwrap_or_else(|e| panic!("{e:?}"));
+            assert_eq!(resolved.background(), active_bg, "{preset:?} must emit active guide tint");
+            assert_ne!(resolved.background(), inactive_bg, "{preset:?} active and inactive guides must differ");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

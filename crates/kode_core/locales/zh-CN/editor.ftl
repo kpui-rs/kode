@@ -99,3 +99,4 @@ editor-word-wrap-on = 自动换行：开启
 editor-word-wrap-off = 自动换行：关闭
 editor-nav-history-oldest = 已位于最早的导航位置
 editor-nav-history-newest = 已位于最新的导航位置
+km-act-goto-matching-bracket = 跳转到匹配的括号

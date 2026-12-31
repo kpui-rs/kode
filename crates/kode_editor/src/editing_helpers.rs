@@ -4,12 +4,17 @@
 
 mod brackets;
 mod comments;
+mod indent_guides;
 pub mod pairs;
 
 pub use brackets::find_matching_bracket;
 pub use comments::{
     LinePrefixDelta, comment_prefix_for, comment_prefix_for_path, map_block_offsets,
     toggle_line_comments, toggle_line_comments_with_deltas,
+};
+pub use indent_guides::{
+    ActiveScopeGuide, IndentGuideMark, MAX_ACTIVE_SCOPE_SCAN_LINES, compute_active_scope_guide,
+    compute_indent_guides_with_active_scope,
 };
 pub use pairs::{
     AutoPairDecision, CJK_PAIRS, before_gap, closing_pair_for, closing_pair_for_language,

@@ -54,6 +54,7 @@
     { "key": "ctrl+shift+f", "command": "search.workspace", "when": "", "label": "Ctrl+Shift+F" },
     { "key": "ctrl+shift+r", "command": "search.replace_in_files", "when": "", "label": "Ctrl+Shift+R" },
     { "key": "ctrl+alt+l", "command": "editor.reformat_code", "when": "editorFocus", "label": "Ctrl+Alt+L" },
+    { "key": "ctrl+shift+m", "command": "editor.goto_matching_bracket", "when": "editorFocus", "label": "Ctrl+Shift+M" },
     { "key": "alt+z", "command": "view.word_wrap", "when": "editorFocus", "label": "Alt+Z" },
 
     // --- Appearance & Dev ---
