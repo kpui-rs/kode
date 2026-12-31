@@ -244,8 +244,8 @@ fn branch_popup_matches_idea_header_actions_and_expandable_submenu() {
         .kernel()
         .committed_scope_slots(session.scopes.overlay)
         .unwrap_or_else(|| panic!("missing overlay slots"));
-    // Header has both Fetch (child 4) and Settings gear (child 5).
-    assert!(slots.iter().any(|s| s.key == popup.child(1).child(4)));
+    // Header omits redundant Fetch icon (child 4) and keeps Settings gear (child 5) with quick strip below.
+    assert!(!slots.iter().any(|s| s.key == popup.child(1).child(4)));
     assert!(slots.iter().any(|s| s.key == popup.child(1).child(5)));
     let texts: Vec<String> = slots
         .iter()
