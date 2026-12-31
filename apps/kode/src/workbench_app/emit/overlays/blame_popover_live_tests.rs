@@ -227,3 +227,203 @@ fn live_runtime_blame_click_switch_toggle_escape_and_scrim_close() {
     assert!(p.scrim_closed, "clicking outside scrim must close blame popover");
     drop(p); drop(rt); let _ = fs::remove_dir_all(&root);
 }
+
+#[derive(Debug, Default)]
+struct CopyClickProbe {
+    step: u8,
+    root: PathBuf,
+    oid: String,
+    rev: u64,
+    tooltip_dismissed_on_open: bool,
+    card_bounds: Option<Rect<Px>>,
+    copy_bounds: Option<Rect<Px>>,
+    diff_bounds: Option<Rect<Px>>,
+    tooltip_suppressed: bool,
+    queued: std::collections::VecDeque<PlatformEvent>,
+}
+
+struct CopyClickApp {
+    inner: WorkbenchApp,
+    probe: Rc<RefCell<CopyClickProbe>>,
+}
+
+impl Application for CopyClickApp {
+    type State = ValueState<WorkbenchState>;
+    type Message = WorkbenchMsg;
+    type Routes = WorkbenchRoutes;
+    fn initial_state(&self) -> Self::State { self.inner.initial_state() }
+    fn register(&mut self, setup: &mut AppSetup<'_, Self::State, Self::Message>) -> Result<Self::Routes, kpui::kernel::RegisterError> { self.inner.register(setup) }
+    fn emit(&self, state: &Self::State, routes: &Self::Routes, scope: kpui::types::ScopeId, writer: &mut SlotWriter) { self.inner.emit(state, routes, scope, writer); }
+    fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> { WorkbenchApp::reducer() }
+    fn on_platform_event_with_ctx(&mut self, state: &mut Self::State, event: &PlatformEvent, ctx: &EventCtx<'_>) -> kpui::Invalidation {
+        if matches!(event, PlatformEvent::IdleTimeout) {
+            let step = self.probe.borrow().step;
+            if step == 0 {
+                let (root, oid, rev) = {
+                    let p = self.probe.borrow();
+                    (p.root.clone(), p.oid.clone(), p.rev)
+                };
+                let lines = vec![(
+                    1,
+                    blame_entry(&oid, "Alice Dev", 1_798_588_800, "feat: initial line"),
+                    1_798_588_800,
+                )];
+                state.0.shell.w6.git_gutter_sync.blame_store_for_test("demo.rs", rev, lines);
+                state.0.shell.w6.blame_visible = true;
+                let _ = state.0.w10.tooltip.on_hover_enter_with_text(
+                    crate::workbench_app::emit::overlays::tooltip::TooltipTargetId::BlameGutterLine(1),
+                    Rect::from_xywh(60.0, 120.0, 176.0, 22.0),
+                    Some("a28cec4 · Alice Dev · 2026-12-31".to_owned()),
+                    std::time::Instant::now() - std::time::Duration::from_secs(1),
+                );
+                let _ = state.0.w10.tooltip.poll_due(std::time::Instant::now());
+                let had_tooltip = state.0.w10.tooltip.active().is_some();
+                open_blame_popover(
+                    &mut state.0,
+                    BlamePopoverState {
+                        line_number: 1,
+                        anchor_rect: Rect::from_xywh(60.0, 120.0, 176.0, 22.0),
+                        repo_root: Some(root),
+                        repo_rel_path: "demo.rs".to_owned(),
+                        display_path: "demo.rs".to_owned(),
+                        info: blame_entry(&oid, "Alice Dev", 1_798_588_800, "feat: initial line"),
+                    },
+                );
+                let mut p = self.probe.borrow_mut();
+                p.tooltip_dismissed_on_open = had_tooltip && state.0.w10.tooltip.active().is_none();
+                p.step = 1;
+                return kpui::Invalidation::all();
+            }
+            if step == 1 {
+                let mut p = self.probe.borrow_mut();
+                p.step = 2;
+                p.card_bounds = ctx.node_bounds(LocalNodeKey::semantic(BLAME_POPOVER_CARD_KEY));
+                p.copy_bounds = ctx.node_bounds(LocalNodeKey::semantic(BLAME_POPOVER_CARD_KEY.child(11)));
+                p.diff_bounds = ctx.node_bounds(LocalNodeKey::semantic(BLAME_POPOVER_CARD_KEY.child(12)));
+                p.tooltip_suppressed = crate::workbench_app::emit::editor::blame_gutter::hit_test_blame_tooltip(
+                    &state.0,
+                    ctx,
+                    Point::new(Px(100.0), Px(130.0)),
+                )
+                .is_none();
+                if let Some(copy_b) = p.copy_bounds {
+                    let click_pos = Point::new(
+                        Px(copy_b.origin.x.0 + copy_b.size.width.0 * 0.5),
+                        Px(copy_b.origin.y.0 + copy_b.size.height.0 * 0.5),
+                    );
+                    for pressed in [true, false] {
+                        p.queued.push_back(PlatformEvent::PointerButton {
+                            window: WindowId::INVALID,
+                            button: PointerButton::Primary,
+                            pressed,
+                            position: click_pos,
+                        });
+                    }
+                }
+                p.queued.push_back(PlatformEvent::WindowDestroyed { window: WindowId::INVALID });
+                return kpui::Invalidation::none();
+            }
+        }
+        self.inner.on_platform_event_with_ctx(state, event, ctx)
+    }
+}
+
+#[derive(Debug)]
+struct RealClickHost(Rc<RefCell<CopyClickProbe>>);
+
+impl RuntimeHost for RealClickHost {
+    fn window_id(&self) -> Option<WindowId> { Some(WindowId::INVALID) }
+    fn viewport(&self) -> Size<Px> { Size::new(Px(1280.0), Px(820.0)) }
+    fn scale_factor(&self) -> ScaleFactor { ScaleFactor::STANDARD_1X }
+    fn present(&mut self, _plan: &FramePlan) -> Result<(), HostError> { Ok(()) }
+    fn capabilities(&self) -> HostCapabilities {
+        HostCapabilities {
+            platform_events: true,
+            text_shaping: false,
+            frame_presentation: false,
+        }
+    }
+    fn next_event(&mut self) -> Result<Option<PlatformEvent>, HostError> {
+        let mut p = self.0.borrow_mut();
+        if p.step < 2 {
+            Ok(Some(PlatformEvent::IdleTimeout))
+        } else {
+            Ok(p.queued.pop_front())
+        }
+    }
+}
+
+#[test]
+fn live_runtime_copy_revision_pointer_click_suppresses_tooltip_and_hugs_content() {
+    use kpui::platform::PlatformCommand;
+    use crate::workbench_app::services::notifications::ToastSeverity;
+
+    let root = temp_dir("copy-click");
+    let (oid1, _) = init_two_commit_repo(&root, "demo.rs");
+    let mut wb = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb: {e}"));
+    wb.open_file("demo.rs").unwrap_or_else(|e| panic!("open: {e}"));
+    let rev = wb.active_tab().map_or(0, |t| t.buffer().revision().raw());
+
+    let scopes_cell = Rc::new(Cell::new(None));
+    let inner = WorkbenchApp::new(Rc::new(RefCell::new(wb)), &WorkbenchSettings::default())
+        .with_regions(Rc::clone(&scopes_cell), Arc::new(RegionEmitCounters::default()));
+    let probe = Rc::new(RefCell::new(CopyClickProbe {
+        root: root.clone(),
+        oid: oid1.clone(),
+        rev,
+        ..CopyClickProbe::default()
+    }));
+    let mut rt = AppRuntime::new(
+        CopyClickApp { inner, probe: Rc::clone(&probe) },
+        RealClickHost(Rc::clone(&probe)),
+    )
+    .unwrap_or_else(|e| panic!("rt: {e}"));
+    let mk = |rt: &mut AppRuntime<CopyClickApp, RealClickHost>, r| {
+        let s = rt.create_scope().unwrap_or_else(|e| panic!("scope: {e}"));
+        rt.bind_region(r, s).unwrap_or_else(|e| panic!("bind: {e}"));
+        s
+    };
+    scopes_cell.set(Some(RegionScopes {
+        root: mk(&mut rt, REGION_ROOT), topbar: mk(&mut rt, REGION_TOPBAR), left: mk(&mut rt, REGION_LEFT),
+        editor: mk(&mut rt, REGION_EDITOR), bottom: mk(&mut rt, REGION_BOTTOM), right: mk(&mut rt, REGION_RIGHT),
+        status: mk(&mut rt, REGION_STATUS), overlay: mk(&mut rt, REGION_OVERLAY),
+    }));
+
+    rt.rebuild_frame().unwrap_or_else(|e| panic!("init frame: {e}"));
+    let _ = rt.run_until_close();
+
+    let p = probe.borrow();
+    assert!(p.tooltip_dismissed_on_open, "opening blame popover must dismiss active tooltip");
+    let card_bounds = p.card_bounds.unwrap_or_else(|| panic!("missing blame popover card bounds"));
+    let diff_bounds = p.diff_bounds.unwrap_or_else(|| panic!("missing Show Diff bounds"));
+    let trailing_gap = (card_bounds.origin.y.0 + card_bounds.size.height.0)
+        - (diff_bounds.origin.y.0 + diff_bounds.size.height.0);
+    assert!(p.tooltip_suppressed, "blame hover tooltip must be suppressed while popover is open");
+    assert!(
+        trailing_gap <= 12.0,
+        "card height {} leaves excessive dead space ({trailing_gap}px) below Show Diff",
+        card_bounds.size.height.0
+    );
+    drop(p);
+
+    let st = rt.state().unwrap_or_else(|e| panic!("state: {e}"));
+    assert!(
+        !is_blame_popover_open(&st.0),
+        "clicking Copy Revision Number must close blame popover"
+    );
+    let copied = st.0.pending_commands.iter().any(|cmd| {
+        matches!(cmd, PlatformCommand::SetClipboardText { text } if text == &oid1)
+    });
+    assert!(
+        copied,
+        "clicking Copy Revision Number must emit SetClipboardText for {oid1}; commands={:?}",
+        st.0.pending_commands
+    );
+    let (toasts, _) = st.0.shell.notifications.visible_toasts();
+    assert!(
+        toasts.iter().any(|t| t.severity == ToastSeverity::Success && t.body.contains(&oid1[..7])),
+        "clicking Copy Revision Number must push Success toast; toasts={toasts:?}"
+    );
+    drop(rt);
+    let _ = fs::remove_dir_all(&root);
+}

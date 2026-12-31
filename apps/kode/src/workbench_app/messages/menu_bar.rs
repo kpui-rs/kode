@@ -94,7 +94,7 @@ pub(crate) fn toggle_popup(state: &mut WorkbenchState, popup: PopupKind) -> Resu
         state.shell.branch_flow.selected_row = None;
         reduce::with_controller(state, |controller| {
             let _ = controller.sync_active_repo_to_active_editor();
-            controller.ensure_branch_inventory_loaded();
+            controller.hydrate_branch_inventory_on_popup_open();
             Ok(())
         })?;
         crate::workbench_app::controller::git_multi_repo::force_sync_git_multi_ui(state);

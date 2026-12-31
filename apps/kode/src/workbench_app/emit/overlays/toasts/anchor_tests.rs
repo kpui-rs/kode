@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use kpui::host::{HostCapabilities, RuntimeHost};
 use kpui::platform::{MockPlatformHost, PlatformEvent, PlatformHost, PointerButton, WindowConfig};
-use kpui::prelude::{LocalNodeKey, Point, Px, ScaleFactor, Size, WindowId};
+use kpui::prelude::{LocalNodeKey, NodeKey, Point, Px, ScaleFactor, Size, WindowId};
 
 use super::TOAST_ROOT_KEY;
 use super::layout::{
@@ -280,4 +280,99 @@ fn wrapped_multi_line_toast_stays_above_statusbar_and_left_of_right_rail() {
         (layout.x + layout.width - (1280.0 - TOAST_RIGHT_INSET_PX)).abs() < 0.01,
         "layout={layout:?}"
     );
+}
+
+#[test]
+fn toast_emits_strictly_before_statusbar_eol_picker_and_interactive_overlays() {
+    use crate::workbench_app::emit::statusbar::pickers::StatusbarPickerKind;
+    use crate::workbench_app::shell_state::PopupKind;
+
+    let viewport = Size::new(Px(1280.0), Px(820.0));
+    let (dir, _platform, mut session) = new_anchor_session("zorder-eol-picker", viewport);
+    push_notice(&mut session);
+
+    let assert_toast_behind = |session: &mut WorkbenchSession<AnchorTestHost>, target: NodeKey, label: &str| {
+        session
+            .runtime
+            .rebuild_frame()
+            .unwrap_or_else(|e| panic!("rebuild failed for {label}: {e}"));
+        let slots = session
+            .runtime
+            .kernel()
+            .committed_scope_slots(session.scopes.overlay)
+            .unwrap_or(&[]);
+        let toast_idx = slots
+            .iter()
+            .position(|slot| slot.key == TOAST_ROOT_KEY)
+            .unwrap_or_else(|| panic!("missing toast slot for {label}"));
+        let target_idx = slots
+            .iter()
+            .position(|slot| slot.key == target)
+            .unwrap_or_else(|| panic!("missing {label} slot"));
+        assert!(
+            toast_idx < target_idx,
+            "passive toast ({toast_idx}) must emit strictly BEFORE {label} ({target_idx}) so {label} paints on top"
+        );
+    };
+
+    // 1. Statusbar EOL picker paints strictly on top of an active Toast.
+    let _ = session.dispatch_message(WorkbenchMsg::Statusbar(
+        crate::workbench_app::emit::statusbar::actions::StatusbarMsg::TogglePicker(
+            StatusbarPickerKind::Eol,
+        ),
+    ));
+    assert_toast_behind(
+        &mut session,
+        NodeKey::from_str("kode/statusbar/picker/scrim"),
+        "statusbar EOL picker scrim",
+    );
+    assert_toast_behind(
+        &mut session,
+        NodeKey::from_str("kode/statusbar/picker"),
+        "statusbar EOL picker card",
+    );
+
+    // 2. Branch popup paints strictly on top of an active Toast.
+    let _ = session.dispatch_message(WorkbenchMsg::Statusbar(
+        crate::workbench_app::emit::statusbar::actions::StatusbarMsg::ClosePicker,
+    ));
+    let _ = session.dispatch_message(WorkbenchMsg::TogglePopup(PopupKind::Branch));
+    assert_toast_behind(
+        &mut session,
+        NodeKey::from_str("kode/popup/scrim"),
+        "branch popup scrim",
+    );
+
+    // 3. Blame popover paints strictly on top of an active Toast.
+    let _ = session.dispatch_message(WorkbenchMsg::TogglePopup(PopupKind::Branch));
+    {
+        let st = session.runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
+        st.0.shell.w6.git_gutter_sync.set_blame_popover(Some(
+            crate::workbench_app::emit::overlays::blame_popover::BlamePopoverState {
+                line_number: 1,
+                anchor_rect: kpui::prelude::Rect::from_xywh(60.0, 120.0, 176.0, 22.0),
+                repo_root: None,
+                repo_rel_path: "main.rs".to_owned(),
+                display_path: "main.rs".to_owned(),
+                info: kode_git::BlameLineInfo::uncommitted(),
+            },
+        ));
+    }
+    assert_toast_behind(
+        &mut session,
+        crate::workbench_app::emit::overlays::blame_popover::BLAME_POPOVER_CARD_KEY,
+        "blame popover card",
+    );
+
+    // Verify scene FramePlan contains committed overlay quads in paint order.
+    let plan = session
+        .runtime
+        .rebuild_frame()
+        .unwrap_or_else(|e| panic!("frame plan: {e}"));
+    assert!(
+        !plan.quads().is_empty(),
+        "expected non-empty scene quads for toast + blame popover frame"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

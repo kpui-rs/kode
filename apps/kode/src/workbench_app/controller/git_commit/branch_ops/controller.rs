@@ -89,6 +89,29 @@ impl KodeWorkbench {
         self.git.branch()
     }
 
+    /// Populates the active repository's local branches immediately when opening the Branch Popup.
+    ///
+    /// After `sync_active_repo_to_active_editor()` switches sub-repositories, `switch_active_git_repo`
+    /// clears `git.repo` and `git.branches` while opening the new repo asynchronously. Hydrating on
+    /// popup open avoids rendering "No branches found" until the user manually clicks Fetch.
+    pub(crate) fn hydrate_branch_inventory_on_popup_open(&mut self) {
+        let needs_sync_open = self.git.repo().is_none() && self.git_multi.active_index.is_some();
+        let needs_branches = self.git.branches().local().is_empty();
+        if needs_sync_open {
+            let root = self.active_branch_repo_root();
+            if let Ok(repo) = kode_git::GitCliRepo::open(&root) {
+                self.git
+                    .set_repo_and_service(Some(repo), self.git_service.clone());
+                self.git.refresh_commit_metadata();
+                self.ensure_branch_inventory_loaded();
+                return;
+            }
+        } else if needs_branches && self.git.repo().is_some() {
+            self.git.refresh_commit_metadata();
+        }
+        self.ensure_branch_inventory_loaded();
+    }
+
     #[cfg(test)]
     pub(crate) fn set_multi_repo_for_branch_test(
         &mut self,
