@@ -27,7 +27,7 @@ pub(crate) use self::inline_widgets::{
     drop_target_colors, has_cut_path_mirror_for_test, has_inline_name_mirror_for_test,
 };
 use self::inline_widgets::{
-    emit_drag_copy_badge, emit_drop_target_highlight, emit_inline_filter_bar,
+    count_filter_matches, emit_drag_copy_badge, emit_drop_target_highlight, emit_inline_filter_bar,
     emit_inline_name_input, emit_speed_search_badge, is_cut_row, is_drag_active,
     is_drag_copy_active, is_drag_hover_invalid, snapshot_inline_name,
     snapshot_speed_search_badge, split_inline_rename_preview,
@@ -106,7 +106,8 @@ pub(crate) fn emit_with_context_menu(
     writer.a11y(SemanticRole::Tree, &tree_a11y);
     {
         if filter_open {
-            emit_inline_filter_bar(writer, context, node.child(20), filter_query, context.view.explorer_total_rows);
+            let match_count = count_filter_matches(rows, filter_query);
+            emit_inline_filter_bar(writer, context, node.child(20), filter_query, match_count);
         }
         let speed_badge = snapshot_speed_search_badge();
         let badge_h = if speed_badge.is_some() { 22.0 } else { 0.0 };

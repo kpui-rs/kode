@@ -8,7 +8,7 @@ mod git_stash_preview;
 
 use kode_core::i18n::ArgValue;
 use kode_git::StashEntry;
-use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter};
 
 use crate::workbench_app::emit::bottom::git_log::log_models::{StashDialogMode, StashPreviewState};
 use crate::workbench_app::emit::common::{RenderContext, command_action, key, spacer, text_button};
@@ -19,6 +19,16 @@ use crate::workbench_app::messages::Command;
 
 /// Maximum visible stash rows inside the Unstash modal list container.
 const MAX_VISIBLE_STASH_ROWS: usize = 12;
+/// Fixed logical width of the Unstash modal card so confirmation banners retain generous padding.
+const UNSTASH_MODAL_WIDTH_PX: f32 = 560.0;
+/// Combined horizontal chrome inside the Unstash confirm banner (`18px` card pad + `1px` border + `10px` box pad per side).
+#[cfg(test)]
+const UNSTASH_CONFIRM_BANNER_CHROME_PX: f32 = (18.0 + 1.0 + 10.0) * 2.0;
+
+/// Returns the clamped logical width for the Unstash modal card on the current viewport.
+fn unstash_modal_width_px(viewport_width_px: f32) -> f32 {
+    (viewport_width_px - 48.0).clamp(320.0, UNSTASH_MODAL_WIDTH_PX)
+}
 
 /// Emits the centered Stash / Unstash modal when active on `GitLogController`.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -38,6 +48,17 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         StashDialogMode::Unstash { .. } => tr("git-stash-modal-unstash-title"),
     };
     writer.begin_container(dialog, controls.dialog);
+    if matches!(&modal.mode, StashDialogMode::Unstash { .. })
+        && let Ok(ov) = LayoutOverride::new_checked(
+            unstash_modal_width_px(context.viewport.width.0),
+            0.0,
+            0.0,
+            0.0,
+            LayoutOverrideFlags::FIXED_W,
+        )
+    {
+        writer.set_layout_override(ov);
+    }
     writer.a11y(SemanticRole::Dialog, &title);
     writer.on_click(command_action(context, Command::Noop));
 
@@ -419,5 +440,26 @@ mod tests {
         }
         let state = StashModalState::new_unstash(std::path::PathBuf::new(), "repo".to_owned(), Vec::new());
         assert!(state.selected_entry().is_none());
+    }
+
+    /// Estimates rendered single-line width conservatively for ASCII and wide CJK glyphs at `12px`.
+    fn conservative_text_width_px(text: &str) -> f32 {
+        text.chars()
+            .map(|ch| if ch.is_ascii() { 7.2 } else { 12.5 })
+            .sum()
+    }
+
+    #[test]
+    fn unstash_confirm_banner_leaves_generous_right_padding() {
+        let banner_inner_w = UNSTASH_MODAL_WIDTH_PX - UNSTASH_CONFIRM_BANNER_CHROME_PX;
+        let desc = tr("git-stash-modal-drop-confirm-desc");
+        let estimated_w = conservative_text_width_px(&desc);
+        let spare_px = banner_inner_w - estimated_w;
+        assert!(
+            spare_px >= 16.0,
+            "confirm desc {desc:?} estimated {estimated_w:.1}px leaves only {spare_px:.1}px in {banner_inner_w:.1}px box"
+        );
+        assert_eq!(unstash_modal_width_px(1280.0), UNSTASH_MODAL_WIDTH_PX);
+        assert_eq!(unstash_modal_width_px(400.0), 352.0);
     }
 }

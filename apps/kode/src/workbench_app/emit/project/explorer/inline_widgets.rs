@@ -365,6 +365,44 @@ pub(super) fn emit_inline_name_input(
     writer.end();
 }
 
+/// Counts visible rows whose own name matches `query`, excluding ancestor folders kept only
+/// to preserve hierarchy around a matching descendant.
+///
+/// Multi-term and path-qualified queries still honor `matches_tree_filter` while requiring the
+/// row's own label to match the leaf segment (or at least one term) so intermediate folders are
+/// never double-counted.
+#[must_use]
+pub(super) fn count_filter_matches(rows: &[crate::explorer::ExplorerRow], query: &str) -> usize {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return rows.len();
+    }
+    let query_lower = trimmed.to_ascii_lowercase();
+    let terms: Vec<&str> = query_lower.split_whitespace().collect();
+    let path_leaf = (query_lower.contains('/') || query_lower.contains('\\')).then(|| {
+        let normalized = query_lower.replace('\\', "/");
+        normalized
+            .rsplit('/')
+            .find(|seg| !seg.is_empty())
+            .unwrap_or("")
+            .to_owned()
+    });
+    rows.iter()
+        .filter(|row| {
+            let label_lower = row.label.to_ascii_lowercase();
+            if let Some(ref leaf) = path_leaf {
+                return kode_core::workspace::matches_tree_filter(&row.path, &row.label, trimmed)
+                    && label_lower.contains(leaf);
+            }
+            if terms.len() <= 1 {
+                return label_lower.contains(&query_lower);
+            }
+            kode_core::workspace::matches_tree_filter(&row.path, &row.label, trimmed)
+                && terms.iter().any(|term| label_lower.contains(term))
+        })
+        .count()
+}
+
 /// Returns the localized concise badge text for the inline Explorer filter bar.
 ///
 /// Renders `"No matches"` when zero rows match and the numeric count otherwise.

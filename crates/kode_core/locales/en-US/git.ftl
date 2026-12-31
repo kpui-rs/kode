@@ -867,7 +867,7 @@ git-stash-modal-preview-empty = No file changes reported in this stash.
 git-stash-modal-preview-more = +{ $count } more files
 git-stash-modal-preview-binary = binary
 git-stash-modal-drop-confirm-title = Confirm Drop { $selector }?
-git-stash-modal-drop-confirm-desc = This permanently removes the selected stash entry from the repository.
+git-stash-modal-drop-confirm-desc = Permanently removes this stash entry from the repository.
 git-stash-modal-drop-confirm-btn = Drop Stash
 
 # Wave 37 File History
