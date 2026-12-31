@@ -467,3 +467,33 @@ fn show_diff_action_opens_side_by_side_diff_for_selected_commit_first_file() {
     assert_eq!(sec_proj.layout, DiffViewLayout::SideBySide);
     assert!(sec_proj.is_commit_diff);
 }
+
+#[test]
+fn probe_worktree_summary_reports_exact_size_for_oversized_and_binary_untracked_files() {
+    use kode_git::DiffSummaryReason;
+    let temp = init_multi_hunk_repo("oversized-untracked");
+    let huge_len = 16 * 1024 * 1024 + 4096;
+    let huge = vec![b'x'; huge_len];
+    std::fs::write(temp.0.join("huge.txt"), &huge).unwrap_or_else(|e| panic!("write huge: {e}"));
+    let mut bin = vec![b'a'; 128];
+    bin.push(0);
+    std::fs::write(temp.0.join("raw.bin"), &bin).unwrap_or_else(|e| panic!("write bin: {e}"));
+
+    let huge_doc = super::probe_worktree_summary_doc(
+        &temp.0, 1, "huge.txt", &DiffCompareMode::IndexVsWorktree,
+        kode_git::DiffWhitespacePolicy::Exact,
+    ).unwrap_or_else(|| panic!("expected oversized summary doc"));
+    let huge_summary = huge_doc.summary().unwrap_or_else(|| panic!("missing summary"));
+    assert_eq!(huge_summary.reason, DiffSummaryReason::TextBudgetExceeded);
+    assert_eq!(huge_summary.old_bytes, 0);
+    assert_eq!(huge_summary.new_bytes, huge_len);
+    assert_ne!(huge_summary.reason, DiffSummaryReason::BinaryContent);
+
+    let bin_doc = super::probe_worktree_summary_doc(
+        &temp.0, 2, "raw.bin", &DiffCompareMode::IndexVsWorktree,
+        kode_git::DiffWhitespacePolicy::Exact,
+    ).unwrap_or_else(|| panic!("expected binary summary doc"));
+    let bin_summary = bin_doc.summary().unwrap_or_else(|| panic!("missing bin summary"));
+    assert_eq!(bin_summary.reason, DiffSummaryReason::BinaryContent);
+    assert_eq!(bin_summary.new_bytes, bin.len());
+}

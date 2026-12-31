@@ -84,6 +84,7 @@ pub(crate) fn register(
         settings_card,
         settings_body,
         dialog: overlays.dialog,
+        wide_dialog: overlays.wide_dialog,
         quick_open_dialog: overlays.quick_open_dialog,
         menu: overlays.menu,
         button: btns.button,

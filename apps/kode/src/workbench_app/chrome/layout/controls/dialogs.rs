@@ -16,16 +16,19 @@ use crate::workbench_app::theme::ThemeColors;
 
 /// Maximum width for the unified Quick Open / Command Palette modal card.
 const QUICK_OPEN_DIALOG_MAX_W: f32 = 640.0;
+/// Maximum width for wide confirmation and preview modal dialogs such as Unstash Changes.
+const WIDE_DIALOG_MAX_W: f32 = 560.0;
 
-/// Style handles returned for overlay scrims, standard dialogs, Quick Open, and menus.
+/// Style handles returned for overlay scrims, standard dialogs, wide dialogs, Quick Open, and menus.
 pub(super) struct OverlayStyles {
     pub(super) scrim: StyleId,
     pub(super) dialog: StyleId,
+    pub(super) wide_dialog: StyleId,
     pub(super) quick_open_dialog: StyleId,
     pub(super) menu: StyleId,
 }
 
-/// Registers full-viewport scrims, standard 420px dialogs, 640px Quick Open cards, and menus.
+/// Registers full-viewport scrims, 420px/560px dialogs, 640px Quick Open cards, and menus.
 pub(super) fn register_overlays(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
@@ -47,6 +50,7 @@ pub(super) fn register_overlays(
             fs.base(),
         )?,
         dialog: register_dialog_card(setup, colors, 420.0)?,
+        wide_dialog: register_dialog_card(setup, colors, WIDE_DIALOG_MAX_W)?,
         quick_open_dialog: register_dialog_card(setup, colors, QUICK_OPEN_DIALOG_MAX_W)?,
         menu: elevated_card(
             setup,

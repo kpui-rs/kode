@@ -184,6 +184,7 @@ pub(crate) struct ControlStyles {
     pub(crate) settings_card: StyleId,
     pub(crate) settings_body: StyleId,
     pub(crate) dialog: StyleId,
+    pub(crate) wide_dialog: StyleId,
     pub(crate) quick_open_dialog: StyleId,
     pub(crate) menu: StyleId,
     pub(crate) button: StyleId,

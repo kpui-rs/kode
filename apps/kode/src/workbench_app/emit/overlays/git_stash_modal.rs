@@ -47,7 +47,11 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         StashDialogMode::Push { .. } => tr("git-stash-modal-title"),
         StashDialogMode::Unstash { .. } => tr("git-stash-modal-unstash-title"),
     };
-    writer.begin_container(dialog, controls.dialog);
+    let dialog_style = match &modal.mode {
+        StashDialogMode::Push { .. } => controls.dialog,
+        StashDialogMode::Unstash { .. } => controls.wide_dialog,
+    };
+    writer.begin_container(dialog, dialog_style);
     if matches!(&modal.mode, StashDialogMode::Unstash { .. })
         && let Ok(ov) = LayoutOverride::new_checked(
             unstash_modal_width_px(context.viewport.width.0),
@@ -461,5 +465,34 @@ mod tests {
         );
         assert_eq!(unstash_modal_width_px(1280.0), UNSTASH_MODAL_WIDTH_PX);
         assert_eq!(unstash_modal_width_px(400.0), 352.0);
+    }
+
+    #[test]
+    fn unstash_modal_card_lays_out_at_560px_in_1280x820_viewport() {
+        let dir = std::env::temp_dir().join(format!("kode-w54-stash-w-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir); let _ = std::fs::create_dir_all(&dir); let _ = std::fs::write(dir.join("main.rs"), "fn main() {}\n");
+        let _ = std::process::Command::new("git").args(["init", "-q"]).current_dir(&dir).status();
+        let host = kpui::prelude::HeadlessHost::new(kpui::prelude::Size::new(kpui::prelude::Px(1280.0), kpui::prelude::Px(820.0)));
+        let mut session = crate::fixture::create_workbench_runtime(&kode_core::WorkbenchSettings::new(), host, &dir, kpui::prelude::WindowId::INVALID)
+            .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+        session.controller.borrow_mut().git_log_mut().open_unstash_modal(dir.clone()).unwrap_or_else(|e| panic!("open unstash modal failed: {e}"));
+        let _ = session.runtime.rebuild_frame();
+        let overlay = session.scopes.overlay;
+        let card_key = key("kode/git_log/stash_modal_overlay").child(1);
+        let slot = session.runtime.kernel().committed_scope_slots(overlay).unwrap_or_default().iter().find(|s| s.key == card_key)
+            .unwrap_or_else(|| panic!("missing unstash modal card slot"));
+        let style = session.runtime.style_table().get(slot.style).unwrap_or_else(|e| panic!("missing style: {e}"));
+        let max_w = match style.layout().width() {
+            kpui::prelude::Sizing::Grow { max: Some(m), .. } | kpui::prelude::Sizing::MinMax { max: m, .. } => m.0,
+            other => panic!("expected bounded max width, got {other:?}"),
+        };
+        assert!((max_w - UNSTASH_MODAL_WIDTH_PX).abs() < 0.01, "max_w={max_w}");
+        let over = session.runtime.kernel().committed_layout_override(overlay, kpui::types::LocalNodeKey::semantic(card_key))
+            .unwrap_or_else(|| panic!("missing unstash layout override"));
+        assert!((over.width_px() - UNSTASH_MODAL_WIDTH_PX).abs() < 0.01);
+        let popup_bg = crate::workbench_app::theme::DARK.popup.0;
+        assert!(session.runtime.frame_plan().quads().iter().any(|q| q.bg_color_a == popup_bg && (q.bounds[2] - UNSTASH_MODAL_WIDTH_PX).abs() < 0.5));
+        drop(session);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
