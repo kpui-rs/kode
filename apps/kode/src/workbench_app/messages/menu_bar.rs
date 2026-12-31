@@ -180,78 +180,34 @@ fn open_find_card(state: &mut WorkbenchState, replace: bool) {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::path::{Path, PathBuf};
-    use std::process::Command;
     use std::rc::Rc;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     use super::toggle_popup;
-    use crate::workbench_app::controller::KodeWorkbench;
+    use crate::test_support::{TempWorkspace, run_git};
     use crate::workbench_app::messages::WorkbenchState;
     use crate::workbench_app::shell_state::PopupKind;
 
-    static NEXT_REPO_ID: AtomicU64 = AtomicU64::new(1);
-
-    struct TempRepo(PathBuf);
-
-    impl TempRepo {
-        /// Creates an unborn repository so the workbench starts with an empty branch inventory.
-        fn unborn() -> Self {
-            let id = NEXT_REPO_ID.fetch_add(1, Ordering::Relaxed);
-            let path =
-                std::env::temp_dir().join(format!("kode-branch-popup-{}-{id}", std::process::id()));
-            std::fs::create_dir_all(&path)
-                .unwrap_or_else(|error| panic!("create temp repo: {error}"));
-            let repo = Self(path);
-            repo.git(&["init", "--quiet"]);
-            repo.git(&["config", "user.name", "Kode Popup Test"]);
-            repo.git(&["config", "user.email", "popup-test@example.invalid"]);
-            repo
-        }
-
-        /// Writes and commits one file so Git creates the repository's first local branch.
-        fn commit(&self) {
-            std::fs::write(self.0.join("first.txt"), b"first branch\n")
-                .unwrap_or_else(|error| panic!("write temp file: {error}"));
-            self.git(&["add", "first.txt"]);
-            self.git(&["commit", "--quiet", "-m", "initial branch"]);
-        }
-
-        /// Runs one Git command in the disposable repository and returns standard output.
-        fn git(&self, args: &[&str]) -> String {
-            run_git(&self.0, args)
-        }
+    fn unborn_repo(tag: &str) -> TempWorkspace {
+        let ws = TempWorkspace::new(tag);
+        run_git(ws.path(), &["init", "--quiet"]);
+        run_git(ws.path(), &["config", "user.name", "Kode Popup Test"]);
+        run_git(ws.path(), &["config", "user.email", "popup-test@example.invalid"]);
+        ws
     }
 
-    impl Drop for TempRepo {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    /// Runs a Git command and reports its stderr when the process fails.
-    fn run_git(root: &Path, args: &[&str]) -> String {
-        let output = Command::new("git")
-            .current_dir(root)
-            .args(args)
-            .output()
-            .unwrap_or_else(|error| panic!("run git {args:?}: {error}"));
-        assert!(
-            output.status.success(),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    fn commit_first(ws: &TempWorkspace) {
+        ws.write("first.txt", "first branch\n");
+        run_git(ws.path(), &["add", "first.txt"]);
+        run_git(ws.path(), &["commit", "--quiet", "-m", "initial branch"]);
     }
 
     /// Loads a newly created local branch into the picker on the first popup open.
     #[test]
     fn branch_popup_refreshes_local_branches_when_opened() {
-        let repo = TempRepo::unborn();
-        let controller =
-            KodeWorkbench::new(&repo.0).unwrap_or_else(|error| panic!("open workbench: {error}"));
-        repo.commit();
-        let branch = repo.git(&["branch", "--show-current"]);
+        let repo = unborn_repo("branch-popup-refresh");
+        let controller = repo.open_workbench();
+        commit_first(&repo);
+        let branch = run_git(repo.path(), &["branch", "--show-current"]).trim().to_owned();
         let mut state = WorkbenchState::new(
             Rc::new(RefCell::new(controller)),
             kpui::types::WindowId::INVALID,
@@ -291,10 +247,9 @@ mod tests {
         use crate::workbench_app::emit::project::commit::menus::CommitMenuKind;
         use crate::workbench_app::messages::G3Command;
 
-        let repo = TempRepo::unborn();
-        repo.commit();
-        let controller =
-            KodeWorkbench::new(&repo.0).unwrap_or_else(|error| panic!("open workbench: {error}"));
+        let repo = unborn_repo("branch-popup-dismiss");
+        commit_first(&repo);
+        let controller = repo.open_workbench();
         let mut state = WorkbenchState::new(
             Rc::new(RefCell::new(controller)),
             kpui::types::WindowId::INVALID,

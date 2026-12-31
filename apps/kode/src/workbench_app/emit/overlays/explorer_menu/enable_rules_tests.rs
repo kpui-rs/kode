@@ -1,7 +1,7 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! Wave 24 tests for disabled context-menu items, right-click mirrors, and Ctrl+Shift+E filter.
+//! Explorer context-menu enable rules, right-click mirrors, and Ctrl+Shift+E filter tests.
 
 use std::rc::Rc;
 
@@ -21,7 +21,7 @@ const TEST_MOD_SHIFT: u16 = 1;
 const TEST_MOD_CONTROL: u16 = 2;
 
 fn temp_ws(tag: &str) -> TempWorkspace {
-    let ws = TempWorkspace::new(&format!("w24-menu-{tag}"));
+    let ws = TempWorkspace::new(&format!("explorer-menu-{tag}"));
     ws.write("sample.rs", "pub fn s() {}\n");
     ws
 }

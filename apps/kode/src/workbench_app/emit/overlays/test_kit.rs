@@ -333,20 +333,19 @@ pub(crate) fn viewport_of<H: RuntimeHost>(host: &H) -> Size<Px> {
     host.viewport()
 }
 
-/// Mounts a seeded `RegionOverlayApp` against an existing controller and binds `REGION_OVERLAY`.
-pub(crate) fn mount_seeded_overlay(
+/// Mounts a seeded `SeededOverlayApp` against an existing controller and binds `REGION_OVERLAY`.
+pub(crate) fn mount_seeded_overlay_with_host<H: RuntimeHost>(
     controller: Rc<RefCell<KodeWorkbench>>,
-    viewport: Size<Px>,
+    host: H,
     seed: impl FnOnce(&mut WorkbenchState) + 'static,
-) -> (AppRuntime<SeededOverlayApp, HeadlessHost>, ScopeId) {
+) -> (AppRuntime<SeededOverlayApp, H>, ScopeId) {
     let scopes_cell = Rc::new(Cell::new(None));
     let inner = WorkbenchApp::new(controller, &WorkbenchSettings::new()).with_regions(
         Rc::clone(&scopes_cell),
         Arc::new(RegionEmitCounters::default()),
     );
     let app = SeededOverlayApp { inner, seed: RefCell::new(Some(Box::new(seed))) };
-    let mut rt =
-        AppRuntime::new(app, HeadlessHost::new(viewport)).unwrap_or_else(|e| panic!("rt: {e}"));
+    let mut rt = AppRuntime::new(app, host).unwrap_or_else(|e| panic!("rt: {e}"));
     let scope = rt.create_scope().unwrap_or_else(|e| panic!("scope: {e}"));
     rt.bind_region(REGION_OVERLAY, scope).unwrap_or_else(|e| panic!("bind overlay: {e}"));
     let dummy = ScopeId::INVALID;
@@ -357,6 +356,15 @@ pub(crate) fn mount_seeded_overlay(
     rt.dispatch_message(WorkbenchMsg::Noop).unwrap_or_else(|e| panic!("noop: {e}"));
     rt.rebuild_frame().unwrap_or_else(|e| panic!("frame: {e}"));
     (rt, scope)
+}
+
+/// Mounts a seeded `SeededOverlayApp` against an existing controller and binds `REGION_OVERLAY`.
+pub(crate) fn mount_seeded_overlay(
+    controller: Rc<RefCell<KodeWorkbench>>,
+    viewport: Size<Px>,
+    seed: impl FnOnce(&mut WorkbenchState) + 'static,
+) -> (AppRuntime<SeededOverlayApp, HeadlessHost>, ScopeId) {
+    mount_seeded_overlay_with_host(controller, HeadlessHost::new(viewport), seed)
 }
 
 type SeedFn = Box<dyn FnOnce(&mut WorkbenchState)>;
@@ -387,18 +395,21 @@ impl Application for SeededOverlayApp {
         <WorkbenchApp as Application>::register(&mut self.inner, setup)
     }
 
-    fn emit(
-        &self,
-        state: &Self::State,
-        routes: &Self::Routes,
-        scope: ScopeId,
-        writer: &mut SlotWriter,
-    ) {
+    fn emit(&self, state: &Self::State, routes: &Self::Routes, scope: ScopeId, writer: &mut SlotWriter) {
         <WorkbenchApp as Application>::emit(&self.inner, state, routes, scope, writer);
     }
 
     fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
         <WorkbenchApp as Application>::reducer()
+    }
+
+    fn on_platform_event_with_ctx(
+        &mut self,
+        state: &mut Self::State,
+        event: &kpui::platform::PlatformEvent,
+        ctx: &kpui::prelude::EventCtx<'_>,
+    ) -> kpui::Invalidation {
+        self.inner.on_platform_event_with_ctx(state, event, ctx)
     }
 }
 
@@ -411,21 +422,10 @@ pub(crate) struct MockWindowHost {
 }
 
 impl RuntimeHost for MockWindowHost {
-    fn window_id(&self) -> Option<WindowId> {
-        Some(self.window_id)
-    }
-
-    fn viewport(&self) -> Size<Px> {
-        self.viewport
-    }
-
-    fn scale_factor(&self) -> ScaleFactor {
-        ScaleFactor::STANDARD_1X
-    }
-
-    fn platform_host(&mut self) -> Option<&mut dyn kpui::platform::PlatformHost> {
-        Some(&mut self.platform)
-    }
+    fn window_id(&self) -> Option<WindowId> { Some(self.window_id) }
+    fn viewport(&self) -> Size<Px> { self.viewport }
+    fn scale_factor(&self) -> ScaleFactor { ScaleFactor::STANDARD_1X }
+    fn platform_host(&mut self) -> Option<&mut dyn kpui::platform::PlatformHost> { Some(&mut self.platform) }
 
     fn capabilities(&self) -> kpui::host::HostCapabilities {
         kpui::host::HostCapabilities {

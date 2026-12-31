@@ -8,20 +8,17 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use kode_core::WorkbenchSettings;
 use kode_core::i18n::LocaleId;
 use kode_git::{DiscoveredRepo, GitCliRepo, discover_workspace_repos, list_worktrees};
 use kpui::kit::contrast_ratio;
 use kpui::prelude::{
-    AppRuntime, AppSetup, Application, HeadlessHost, NodeKey, Point, Px, Rect, SemanticRole, Size,
-    SlotWriter, ValueState, WindowId,
+    AppRuntime, HeadlessHost, NodeKey, Point, Px, Rect, SemanticRole, Size, WindowId,
 };
 use kpui::types::ScopeId;
 
 use super::super::branch_actions::BRANCH_LIST_WIDTH_PX;
 use super::quick_strip::{STRIP_ICON_TEXT_GAP_PX, compute_strip_button_widths};
 use crate::test_support::{TempGitRepo, TempWorkspace, init_git_repo, key_down, make_state, open_session, run_git, text_input};
-use crate::workbench_app::WorkbenchApp;
 use crate::workbench_app::controller::KodeWorkbench;
 use crate::workbench_app::controller::git_commit::branch_ops::apply_pending_branch_flow;
 use crate::workbench_app::controller::git_commit::branch_ops::ui::BranchInlineForm;
@@ -34,7 +31,7 @@ use crate::workbench_app::i18n::{tr, tr_in};
 use crate::workbench_app::input::handle_platform_event;
 use crate::workbench_app::messages::git_log_lsp::W9Msg;
 use crate::workbench_app::messages::menu_bar::toggle_popup;
-use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchRoutes, WorkbenchState};
+use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::services::notifications::{GIT_BG_PROGRESS_KEY, ToastSeverity};
 use crate::workbench_app::shell_state::PopupKind;
 use crate::workbench_app::theme::UiTheme;
@@ -62,46 +59,24 @@ fn poll_branch_flow_until(state: &mut WorkbenchState, mut pred: impl FnMut(&Work
     false
 }
 
-struct SeededBranchApp {
-    inner: WorkbenchApp,
+fn build_seeded_runtime(
+    root: &Path,
     repos: Vec<GitRepoUiEntry>,
-}
-
-impl Application for SeededBranchApp {
-    type State = ValueState<WorkbenchState>;
-    type Message = WorkbenchMsg;
-    type Routes = WorkbenchRoutes;
-    fn initial_state(&self) -> Self::State {
-        let mut s = <WorkbenchApp as Application>::initial_state(&self.inner);
-        s.0.shell.open_popup = Some(PopupKind::Branch);
-        s.0.shell.w6.git_multi.active_index = Some(self.repos.iter().position(|r| r.is_active).unwrap_or(0));
-        s.0.shell.w6.git_multi.repos = self.repos.clone();
-        s
-    }
-    fn register(&mut self, setup: &mut AppSetup<'_, Self::State, Self::Message>) -> Result<Self::Routes, kpui::kernel::RegisterError> {
-        <WorkbenchApp as Application>::register(&mut self.inner, setup)
-    }
-    fn emit(&self, state: &Self::State, routes: &Self::Routes, scope: ScopeId, writer: &mut SlotWriter) {
-        <WorkbenchApp as Application>::emit(&self.inner, state, routes, scope, writer);
-    }
-    fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
-        <WorkbenchApp as Application>::reducer()
-    }
-}
-
-fn build_seeded_runtime(root: &Path, repos: Vec<GitRepoUiEntry>) -> (AppRuntime<SeededBranchApp, HeadlessHost>, ScopeId) {
-    let controller = std::rc::Rc::new(std::cell::RefCell::new(KodeWorkbench::new(root).unwrap_or_else(|e| panic!("open wb: {e}"))));
+) -> (AppRuntime<super::super::test_kit::SeededOverlayApp, HeadlessHost>, ScopeId) {
+    let controller = std::rc::Rc::new(std::cell::RefCell::new(
+        KodeWorkbench::new(root).unwrap_or_else(|e| panic!("open wb: {e}")),
+    ));
     controller.borrow_mut().ensure_branch_inventory_loaded();
-    let scopes_cell = std::rc::Rc::new(std::cell::Cell::new(None));
-    let inner = WorkbenchApp::new(std::rc::Rc::clone(&controller), &WorkbenchSettings::new())
-        .with_regions(std::rc::Rc::clone(&scopes_cell), std::sync::Arc::new(crate::workbench_app::regions::RegionEmitCounters::default()));
-    let mut rt = AppRuntime::new(SeededBranchApp { inner, repos }, HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)))).unwrap_or_else(|e| panic!("rt: {e}"));
-    let scope = rt.create_scope().unwrap_or_else(|e| panic!("scope: {e}"));
-    rt.bind_region(crate::workbench_app::regions::REGION_OVERLAY, scope).unwrap_or_else(|e| panic!("bind: {e}"));
-    let d = ScopeId::INVALID;
-    scopes_cell.set(Some(crate::workbench_app::regions::RegionScopes { root: d, topbar: d, left: d, editor: d, bottom: d, right: d, status: d, overlay: scope }));
-    rt.rebuild_frame().unwrap_or_else(|e| panic!("frame: {e}"));
-    (rt, scope)
+    super::super::test_kit::mount_seeded_overlay(
+        controller,
+        Size::new(Px(1280.0), Px(820.0)),
+        move |s| {
+            s.shell.open_popup = Some(PopupKind::Branch);
+            s.shell.w6.git_multi.active_index =
+                Some(repos.iter().position(|r| r.is_active).unwrap_or(0));
+            s.shell.w6.git_multi.repos = repos;
+        },
+    )
 }
 
 #[test]

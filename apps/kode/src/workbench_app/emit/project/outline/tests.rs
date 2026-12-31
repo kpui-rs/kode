@@ -166,7 +166,7 @@ fn outline_stable_path_ids_persist_collapse_across_line_edits_and_prefer_lsp_for
     assert_eq!(fallback_nodes[0].name, "fallback_fn");
 
     // Live breadcrumb symbol chain resolves nested Type > Fn.
-    let chain = crate::workbench_app::emit::statusbar::actions::dd11::resolve_symbol_chain(
+    let chain = crate::workbench_app::emit::statusbar::actions::breadcrumbs_outline::resolve_symbol_chain(
         &after_edit,
         &local,
         49,

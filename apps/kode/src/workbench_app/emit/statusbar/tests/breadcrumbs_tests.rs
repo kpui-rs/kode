@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::super::actions::dd11::resolve_symbol_chain;
+use super::super::actions::breadcrumbs_outline::resolve_symbol_chain;
 use super::super::actions::{StatusbarMsg, reduce_statusbar};
 use super::super::breadcrumbs::{
     CollapsedSegment, collapse_breadcrumb_segments, is_untitled_path, parse_breadcrumb_segments,

@@ -5,7 +5,6 @@
 
 mod encoding_conflict;
 pub(crate) mod breadcrumbs_outline;
-pub(crate) use self::breadcrumbs_outline as dd11;
 
 pub(crate) use self::encoding_conflict::sync_conflict_banner;
 

@@ -6,11 +6,11 @@
 
 use std::cell::{Cell, RefCell};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::super::test_kit::{TempWorkspace, run_git};
 use kode_core::WorkbenchSettings;
 use kode_git::BlameLineInfo;
 use kpui::host::{HostCapabilities, HostError, RuntimeHost};
@@ -30,40 +30,24 @@ use crate::workbench_app::regions::{
     REGION_STATUS, REGION_TOPBAR, RegionEmitCounters, RegionScopes,
 };
 
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-fn temp_dir(label: &str) -> PathBuf {
-    let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("kode-w56-blame-live-{label}-{}-{id}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
-    dir
-}
-
-fn run_git(dir: &Path, args: &[&str], author: &str, email: &str) -> String {
-    let out = std::process::Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", author)
-        .env("GIT_AUTHOR_EMAIL", email)
-        .env("GIT_COMMITTER_NAME", author)
-        .env("GIT_COMMITTER_EMAIL", email)
-        .output()
-        .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+fn run_git_as(dir: &Path, args: &[&str], author: &str, email: &str) -> String {
+    let name_cfg = format!("user.name={author}");
+    let email_cfg = format!("user.email={email}");
+    let mut full = vec!["-c", &name_cfg, "-c", &email_cfg];
+    full.extend_from_slice(args);
+    run_git(dir, &full).trim().to_owned()
 }
 
 fn init_two_commit_repo(dir: &Path, rel_file: &str) -> (String, String) {
-    run_git(dir, &["init", "-b", "main"], "Alice Dev", "alice@example.com");
+    run_git_as(dir, &["init", "-b", "main"], "Alice Dev", "alice@example.com");
     fs::write(dir.join(rel_file), "pub fn one() -> i32 { 1 }\n").unwrap_or_else(|e| panic!("w1: {e}"));
-    run_git(dir, &["add", rel_file], "Alice Dev", "alice@example.com");
-    run_git(dir, &["commit", "--quiet", "-m", "feat: initial line"], "Alice Dev", "alice@example.com");
-    let oid1 = run_git(dir, &["rev-parse", "HEAD"], "Alice Dev", "alice@example.com");
+    run_git_as(dir, &["add", rel_file], "Alice Dev", "alice@example.com");
+    run_git_as(dir, &["commit", "--quiet", "-m", "feat: initial line"], "Alice Dev", "alice@example.com");
+    let oid1 = run_git(dir, &["rev-parse", "HEAD"]).trim().to_owned();
     fs::write(dir.join(rel_file), "pub fn one() -> i32 { 1 }\npub fn two() -> i32 { 2 }\n").unwrap_or_else(|e| panic!("w2: {e}"));
-    run_git(dir, &["add", rel_file], "Bob Eng", "bob@example.com");
-    run_git(dir, &["commit", "--quiet", "-m", "feat: add second line"], "Bob Eng", "bob@example.com");
-    let oid2 = run_git(dir, &["rev-parse", "HEAD"], "Bob Eng", "bob@example.com");
+    run_git_as(dir, &["add", rel_file], "Bob Eng", "bob@example.com");
+    run_git_as(dir, &["commit", "--quiet", "-m", "feat: add second line"], "Bob Eng", "bob@example.com");
+    let oid2 = run_git(dir, &["rev-parse", "HEAD"]).trim().to_owned();
     (oid1, oid2)
 }
 
@@ -178,9 +162,10 @@ impl RuntimeHost for LiveBlameHost {
 
 #[test]
 fn live_runtime_blame_click_switch_toggle_escape_and_scrim_close() {
-    let root = temp_dir("runtime");
-    let (oid1, oid2) = init_two_commit_repo(&root, "demo.rs");
-    let mut wb = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb: {e}"));
+    let ws = TempWorkspace::new("blame-live-runtime");
+    let root = ws.path();
+    let (oid1, oid2) = init_two_commit_repo(root, "demo.rs");
+    let mut wb = KodeWorkbench::new(root).unwrap_or_else(|e| panic!("wb: {e}"));
     wb.open_file("demo.rs").unwrap_or_else(|e| panic!("open: {e}"));
     let rev = wb.active_tab().map_or(0, |t| t.buffer().revision().raw());
     let scopes_cell = Rc::new(Cell::new(None));
@@ -225,7 +210,7 @@ fn live_runtime_blame_click_switch_toggle_escape_and_scrim_close() {
     assert!(p.toggled_closed, "re-clicking line 2 blame cell must toggle popover closed");
     assert!(p.esc_closed, "Escape must close blame popover");
     assert!(p.scrim_closed, "clicking outside scrim must close blame popover");
-    drop(p); drop(rt); let _ = fs::remove_dir_all(&root);
+    drop(p); drop(rt); drop(ws);
 }
 
 #[derive(Debug, Default)]
@@ -355,9 +340,10 @@ fn live_runtime_copy_revision_pointer_click_suppresses_tooltip_and_hugs_content(
     use kpui::platform::PlatformCommand;
     use crate::workbench_app::services::notifications::ToastSeverity;
 
-    let root = temp_dir("copy-click");
-    let (oid1, _) = init_two_commit_repo(&root, "demo.rs");
-    let mut wb = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb: {e}"));
+    let ws = TempWorkspace::new("blame-live-copy-click");
+    let root = ws.path();
+    let (oid1, _) = init_two_commit_repo(root, "demo.rs");
+    let mut wb = KodeWorkbench::new(root).unwrap_or_else(|e| panic!("wb: {e}"));
     wb.open_file("demo.rs").unwrap_or_else(|e| panic!("open: {e}"));
     let rev = wb.active_tab().map_or(0, |t| t.buffer().revision().raw());
 
@@ -420,5 +406,5 @@ fn live_runtime_copy_revision_pointer_click_suppresses_tooltip_and_hugs_content(
     assert!(card_bounds.size.height.0 <= 165.0, "blame popover height {} must hug <= 165px", card_bounds.size.height.0);
     let _ = st;
     drop(rt);
-    let _ = fs::remove_dir_all(&root);
+    drop(ws);
 }

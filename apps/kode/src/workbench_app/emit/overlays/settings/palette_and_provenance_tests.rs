@@ -6,10 +6,9 @@
 
 use std::cell::RefCell;
 use std::fs;
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::super::test_kit::TempWorkspace;
 use kode_core::workbench::config::sync_validation::validate_settings_jsonc;
 use kpui::prelude::{HeadlessHost, NodeKey, Size, Slot, WindowId};
 use kpui::types::Px;
@@ -27,14 +26,8 @@ use crate::workbench_app::quick_open::{
     QuickOpenAccept, QuickOpenAction, QuickOpenItemKind, QuickOpenMode,
 };
 
-fn make_temp_dir(tag: &str) -> PathBuf {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!("kode-p7-3a-{tag}-{}-{nonce}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
-    dir
+fn make_temp_dir(tag: &str) -> TempWorkspace {
+    TempWorkspace::new(&format!("settings-palette-{tag}"))
 }
 
 fn palette_badge_for_files(st: &WorkbenchState) -> Option<&str> {
@@ -57,11 +50,12 @@ fn palette_badge_for_files(st: &WorkbenchState) -> Option<&str> {
 
 #[test]
 fn palette_syncs_badges_with_keymap_preset() {
-    let dir = make_temp_dir("palette");
+    let ws = make_temp_dir("palette");
+    let dir = ws.path();
     let mut session = crate::fixture::create_workbench_runtime(
         &kode_core::WorkbenchSettings::new(),
         HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-        &dir,
+        dir,
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -89,13 +83,14 @@ fn palette_syncs_badges_with_keymap_preset() {
         palette_badge_for_files(&session.runtime.state().unwrap_or_else(|e| panic!("{e}")).0),
         Some("Ctrl+Shift+R")
     );
-    let _ = fs::remove_dir_all(&dir);
+    let _ = ws;
 }
 
 #[test]
 fn palette_mru_pins_command_and_switches_modes_and_locales() {
-    let dir = make_temp_dir("palette-mru");
-    let wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let ws = make_temp_dir("palette-mru");
+    let dir = ws.path();
+    let wb = KodeWorkbench::new(dir).unwrap_or_else(|e| panic!("{e}"));
     let mut direct_state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
     apply_quick_open_accept(
         &mut direct_state,
@@ -154,16 +149,17 @@ fn palette_mru_pins_command_and_switches_modes_and_locales() {
         assert!(en_ftl.contains(key), "missing en-US key: {key}");
         assert!(zh_ftl.contains(key), "missing zh-CN key: {key}");
     }
-    let _ = fs::remove_dir_all(&dir);
+    let _ = ws;
 }
 
 #[test]
 fn settings_per_key_reset_preserves_comments_and_validates_jsonc_schema() {
-    let dir = make_temp_dir("settings");
+    let ws = make_temp_dir("settings");
+    let dir = ws.path();
     let mut session = crate::fixture::create_workbench_runtime(
         &kode_core::WorkbenchSettings::new(),
         HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-        &dir,
+        dir,
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -232,7 +228,7 @@ fn settings_per_key_reset_preserves_comments_and_validates_jsonc_schema() {
     assert_eq!(errors[0].key, "editor.fontSize");
     assert_eq!(errors[1].key, "files.autoSave");
 
-    let _ = fs::remove_dir_all(&dir);
+    let _ = ws;
 }
 
 /// Ensures both built-in presets and explicit collisions feed the conflict summary.
@@ -282,7 +278,8 @@ fn assert_keymap_conflict_detection() {
 fn keymap_page_reports_live_conflicts_and_binds_record_and_restore() {
     assert_keymap_conflict_detection();
 
-    let dir = make_temp_dir("keymap-ui");
+    let ws = make_temp_dir("keymap-ui");
+    let dir = ws.path();
     let settings_path = dir.join("settings.jsonc");
     fs::write(&settings_path, r#"{"keyboard.keymap":{"preset":"intellij-idea","bindings":[{"action":"custom.dup_a","chord":"Ctrl+Shift+Alt+Q","when":""},{"action":"custom.dup_b","chord":"Ctrl+Shift+Alt+Q","when":""}]}}"#).unwrap_or_else(|e| panic!("{e}"));
     let settings = crate::workbench_app::shell_state::SettingsState::load_from_file(&settings_path)
@@ -291,7 +288,7 @@ fn keymap_page_reports_live_conflicts_and_binds_record_and_restore() {
         &kode_core::WorkbenchSettings::new(),
         settings,
         HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-        &dir,
+        dir,
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -354,7 +351,7 @@ fn keymap_page_reports_live_conflicts_and_binds_record_and_restore() {
         2
     );
     drop(session);
-    let _ = fs::remove_dir_all(&dir);
+    let _ = ws;
 }
 
 /// Checks that the visible Keymap controls carry real actions.
@@ -413,8 +410,9 @@ fn assert_keymap_recorder_layer(session: &crate::fixture::WorkbenchSession<Headl
 
 #[test]
 fn keymap_recorder_confirm_syncs_palette_and_reset_restores_default() {
-    let dir = make_temp_dir("keymap-rec");
-    let wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("{e}"));
+    let ws = make_temp_dir("keymap-rec");
+    let dir = ws.path();
+    let wb = KodeWorkbench::new(dir).unwrap_or_else(|e| panic!("{e}"));
     let mut direct_state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
     direct_state
         .shell
@@ -434,7 +432,7 @@ fn keymap_recorder_confirm_syncs_palette_and_reset_restores_default() {
     let mut session = crate::fixture::create_workbench_runtime(
         &kode_core::WorkbenchSettings::new(),
         HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-        &dir,
+        dir,
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -461,5 +459,5 @@ fn keymap_recorder_confirm_syncs_palette_and_reset_restores_default() {
             .jsonc_source
             .contains("\"git.inlineBlame\": true")
     );
-    let _ = fs::remove_dir_all(&dir);
+    let _ = ws;
 }

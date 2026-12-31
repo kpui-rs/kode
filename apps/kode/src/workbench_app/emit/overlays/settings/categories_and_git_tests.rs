@@ -3,15 +3,13 @@
 
 //! Headless acceptance tests for the seven Settings categories and Git watcher gating.
 
-use std::fs;
-use std::process::Command as ProcessCommand;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use kode_core::workbench::BUILTIN_KODE_THEMES;
 
+use super::super::test_kit::{TempWorkspace, run_git};
 use super::schema::{CATEGORY_KEYS, SettingsPageId};
 use crate::theme::KodeThemeId;
-use crate::workbench_app::KodeWorkbench;
 
 #[test]
 fn settings_tree_has_seven_real_categories_and_searches_both_languages() {
@@ -33,24 +31,10 @@ fn settings_builtin_theme_ids_match_kode_theme_catalog() {
 
 #[test]
 fn settings_git_auto_refresh_stops_background_poll() {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!(
-        "kode-wp-g3-git-autorefresh-{}-{nonce}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
-    let init = ProcessCommand::new("git")
-        .arg("-C")
-        .arg(&dir)
-        .args(["init", "-b", "main"])
-        .output()
-        .unwrap_or_else(|e| panic!("git init failed: {e}"));
-    assert!(init.status.success(), "git init returned non-zero status");
+    let ws = TempWorkspace::new("settings-git-autorefresh");
+    run_git(ws.path(), &["init", "-b", "main"]);
 
-    let mut wb = KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("workbench init failed: {e}"));
+    let mut wb = ws.open_workbench();
     let svc = wb
         .git_service_for_test()
         .unwrap_or_else(|| panic!("expected shared git service"));
@@ -66,6 +50,4 @@ fn settings_git_auto_refresh_stops_background_poll() {
         !actions.refresh_status,
         "git.autoRefresh=false must stop watcher-triggered status refreshes"
     );
-
-    let _ = fs::remove_dir_all(&dir);
 }
