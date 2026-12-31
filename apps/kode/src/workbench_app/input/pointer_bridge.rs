@@ -165,13 +165,20 @@ pub(crate) fn handle_event_with_ctx(
     let (link_changed, link_consumed) = super::editor::hover::handle_event(state, bridge.ctrl_held, event, ctx);
     let link_changed = link_changed || (!link_consumed && super::pointer_terminal::sync_hover_for_event(state, ctx, event, bridge.ctrl_held));
     if link_consumed { return (true, CaptureRequest::Keep); }
+    let down = matches!(event, PlatformEvent::PointerButton { button: PointerButton::Primary, pressed: true, .. });
+    let had_tip = down && state.w10.tooltip.current_target().is_some();
+    let mut tip_gone = false;
     if let Some((rebuild, cap)) = super::chrome_shortcuts::try_handle_w10_event(state, Some(ctx), event) {
-        let reset_changed = state.w10.splitter_drag.take_pending_reset().is_some_and(|prefs| {
-            state.w10.layout_prefs = prefs; true
-        });
-        session::sync_scroll_mirrors(state, &mut bridge.editor);
-        return (rebuild || reset_changed || link_changed || overlay_changed, cap);
+        let reset = state.w10.splitter_drag.take_pending_reset().is_some_and(|p| { state.w10.layout_prefs = p; true });
+        // Tooltip dismissal on primary press must mark redraw without swallowing the click.
+        if down && had_tip && cap == CaptureRequest::Keep && state.w10.splitter_drag.active_drag().is_none() {
+            tip_gone = rebuild || reset;
+        } else {
+            session::sync_scroll_mirrors(state, &mut bridge.editor);
+            return (rebuild || reset || link_changed || overlay_changed, cap);
+        }
     }
+    let overlay_changed = overlay_changed || tip_gone;
     let w10_idle = matches!(event, PlatformEvent::IdleTimeout | PlatformEvent::WakeRequested)
         && super::chrome_shortcuts::poll_w10_idle(state)
         || matches!(event, PlatformEvent::IdleTimeout)
@@ -202,35 +209,14 @@ pub(crate) fn handle_event_with_ctx(
         PlatformEvent::PointerMoved { position, .. } => {
             handle_pointer_moved(state, bridge, ctx, now_ms, *position, &mut capture)
         }
-        PlatformEvent::PointerButton {
-            button: PointerButton::Primary,
-            pressed: false,
-            position,
-            ..
-        } => handle_primary_up(state, bridge, ctx, *position, &mut capture),
-        PlatformEvent::PointerButton {
-            button: PointerButton::Middle,
-            pressed: true,
-            position,
-            ..
-        } if !super::has_blocking_overlay(state) => {
+        PlatformEvent::PointerButton { button: PointerButton::Primary, pressed: false, position, .. } => handle_primary_up(state, bridge, ctx, *position, &mut capture),
+        PlatformEvent::PointerButton { button: PointerButton::Middle, pressed: true, position, .. } if !super::has_blocking_overlay(state) => {
             bridge.middle_down_tab = resolve_tab_hit(state, ctx, *position);
             bridge.middle_down_tab.is_some()
         }
-        PlatformEvent::PointerButton {
-            button: PointerButton::Middle,
-            pressed: false,
-            position,
-            ..
-        } => {
-            let down = bridge.middle_down_tab.take();
-            down.filter(|&id| resolve_tab_hit(state, ctx, *position) == Some(id))
-                .is_some_and(|id| {
-                    super::tabs::handle_middle_click_close(
-                        state,
-                        kode_core::services::ViewId::new(id),
-                    )
-                })
+        PlatformEvent::PointerButton { button: PointerButton::Middle, pressed: false, position, .. } => {
+            bridge.middle_down_tab.take().filter(|&id| resolve_tab_hit(state, ctx, *position) == Some(id))
+                .is_some_and(|id| super::tabs::handle_middle_click_close(state, kode_core::services::ViewId::new(id)))
         }
         PlatformEvent::PointerCaptureLost { .. }
         | PlatformEvent::Focused { focused: false, .. } => {
@@ -332,6 +318,7 @@ fn handle_primary_down(
         if let Some(sp_cap) = wheel_route::try_handle_split_pane_down(state, bridge, ctx, now_ms, position) {
             *capture = sp_cap; return true;
         }
+        crate::workbench_app::emit::overlays::blame_popover::record_pointer_down_handled_line(0);
         if crate::workbench_app::emit::editor::blame_gutter::try_handle_blame_primary_click(state, ctx, position) { return true; }
         let visible = visible_editor_line_numbers(state);
         if crate::workbench_app::emit::editor::gutter_diff_popup::is_git_hunk_bar_hit(state, ctx, position, &visible) { return canceled_rename; }

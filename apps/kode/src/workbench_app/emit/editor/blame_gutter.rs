@@ -247,11 +247,13 @@ pub(crate) fn emit_blame_gutter_cell(
             age_shade_color(bucket, is_dark, colors)
         };
         emit_cell_background(writer, cell_node.child(0), row_h, tint, !continuation, colors);
-        // Bind Noop on click so pointer-up never double-fires after `try_handle_blame_primary_click`.
-        writer.on_click(crate::workbench_app::emit::common::command_action(
-            context,
-            crate::workbench_app::messages::Command::Noop,
-        ));
+        // Bind a real blame open/toggle command so UIA Invoke works; `record_pointer_down_handled_line` prevents mouse double-toggle.
+        let click_action = crate::workbench_app::emit::overlays::blame_popover::blame_open_op(line_number)
+            .map_or_else(
+                || crate::workbench_app::emit::common::command_action(context, crate::workbench_app::messages::Command::Noop),
+                |op| context.routes.w10.gutter_popup_op.bind(op),
+            );
+        writer.on_click(click_action);
         let a11y = if committed {
             let short = short_commit_oid(info.oid.as_str());
             tr_args(
@@ -403,6 +405,7 @@ pub(crate) fn try_handle_blame_primary_click(
         display_path: target.display_path,
         info: info.clone(),
     };
+    crate::workbench_app::emit::overlays::blame_popover::record_pointer_down_handled_line(line_number);
     let _ = crate::workbench_app::emit::overlays::blame_popover::toggle_or_switch_blame_popover(
         state, popover,
     );

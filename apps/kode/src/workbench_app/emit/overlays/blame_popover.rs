@@ -5,31 +5,38 @@
 //! `Show Commit in Git Log`, `Copy Revision Number`, and `Show Diff`.
 
 use std::path::PathBuf;
-
+use std::sync::atomic::{AtomicU64, Ordering};
 use kode_git::{BlameLineInfo, DiffCompareMode, DiffViewLayout, GitCliRepo};
-use kpui::kit::{
-    Anchored, DEFAULT_POPOVER_MARGIN_PX, PopoverAnchorRect, clamp_popover_origin,
-    mark_overlay_scrim_a11y,
-};
+use kpui::kit::{Anchored, DEFAULT_POPOVER_MARGIN_PX, PopoverAnchorRect, clamp_popover_origin, mark_overlay_scrim_a11y};
 use kpui::platform::PlatformCommand;
-use kpui::prelude::{
-    EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter,
-};
-
+use kpui::prelude::{EventCtx, LocalNodeKey, NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
 use super::context_menu::status_bar_safe_viewport;
 use crate::icons::KodeIcon;
-use crate::workbench_app::controller::git_log::reveal::{
-    is_committed_oid, reveal_commit_oid_in_active_repo_or_path, short_commit_oid,
-};
+use crate::workbench_app::controller::git_log::reveal::{is_committed_oid, reveal_commit_oid_in_active_repo_or_path, short_commit_oid};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
-use crate::workbench_app::emit::editor::blame_gutter::{
-    format_iso_date, hit_test_blame_cell_rect,
-};
+use crate::workbench_app::emit::editor::blame_gutter::{BLAME_GUTTER_WIDTH_PX, BLAME_REVEAL_LINE_BASE, format_iso_date, hit_test_blame_cell_rect, lookup_blame_line};
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::feedback::current_epoch_ms;
 use crate::workbench_app::messages::{Command, WorkbenchState};
 use crate::workbench_app::services::notifications::ToastSeverity;
 use crate::workbench_app::shell_state::ShellState;
+/// Base payload routed through `gutter_popup_op` when opening/toggling a blame row popover via `on_click` / UIA `Invoke`.
+pub(crate) const BLAME_OPEN_LINE_BASE: u64 = 500_000;
+/// Tracks the 1-based blame line already toggled on `PointerDown` so `PointerUp` `on_click` never double-toggles.
+static SUPPRESSED_BLAME_CLICK_LINE: AtomicU64 = AtomicU64::new(0);
+/// Encodes a 1-based blame row open/toggle action payload strictly below `BLAME_REVEAL_LINE_BASE`.
+pub(crate) const fn blame_open_op(line_number: u64) -> Option<u64> {
+    let max_line = BLAME_REVEAL_LINE_BASE - BLAME_OPEN_LINE_BASE;
+    if line_number >= 1 && line_number < max_line { Some(BLAME_OPEN_LINE_BASE + line_number) } else { None }
+}
+/// Records a 1-based blame line already handled on `PointerDown` (pass `0` to clear).
+pub(crate) fn record_pointer_down_handled_line(line_number: u64) {
+    SUPPRESSED_BLAME_CLICK_LINE.store(line_number, Ordering::Relaxed);
+}
+fn take_pointer_down_handled_line() -> Option<u64> {
+    let line = SUPPRESSED_BLAME_CLICK_LINE.swap(0, Ordering::Relaxed);
+    (line >= 1).then_some(line)
+}
 
 /// Stable semantic key for the click-outside scrim covering the workbench viewport.
 pub(crate) const BLAME_POPOVER_SCRIM_KEY: NodeKey =
@@ -242,11 +249,22 @@ pub(crate) fn clamp_blame_popover_origin(
         )
 }
 
-/// Handles `gutter_popup_op` payloads owned by the blame commit popover (`2100..=2103`).
+/// Handles `gutter_popup_op` payloads owned by the blame commit popover (`2100..=2103` and `BLAME_OPEN_LINE_BASE..BLAME_REVEAL_LINE_BASE`).
 pub(crate) fn try_reduce_blame_popover_op(state: &mut WorkbenchState, op: u64) -> bool {
-    let Some(action) = BlamePopoverAction::from_raw(op) else {
-        return false;
-    };
+    if (BLAME_OPEN_LINE_BASE..BLAME_REVEAL_LINE_BASE).contains(&op) {
+        let line_number = op - BLAME_OPEN_LINE_BASE;
+        if take_pointer_down_handled_line() == Some(line_number) { return true; }
+        if !state.shell.w6.blame_visible { return true; }
+        let Some(target) = crate::workbench_app::emit::editor::blame_ui::resolve_active_blame_target(state) else { return true; };
+        if !state.shell.w6.git_gutter_sync.blame_matches_active(&target.display_path) { return true; }
+        let Some((_, info, _)) = lookup_blame_line(&state.shell.w6.blame_lines, line_number) else { return true; };
+        let anchor_rect = Rect::from_xywh(48.0, 96.0 + (line_number.saturating_sub(1) as f32) * 20.0, BLAME_GUTTER_WIDTH_PX, 20.0);
+        let popover = BlamePopoverState { line_number, anchor_rect, repo_root: Some(target.repo_root), repo_rel_path: target.repo_rel_path, display_path: target.display_path, info: info.clone() };
+        let _ = toggle_or_switch_blame_popover(state, popover);
+        return true;
+    }
+    let Some(action) = BlamePopoverAction::from_raw(op) else { return false; };
+    record_pointer_down_handled_line(0);
     let snapshot = state.shell.w6.git_gutter_sync.blame_popover();
     state.shell.w6.git_gutter_sync.set_blame_popover(None);
     let Some(pop) = snapshot else {
@@ -381,36 +399,12 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     writer.end();
 
     let actions = [
-        (
-            10_u64,
-            BlamePopoverAction::ShowCommitInGitLog,
-            KodeIcon::GitLog,
-            tr("git-gutter-menu-show-commit"),
-        ),
-        (
-            11_u64,
-            BlamePopoverAction::CopyRevisionNumber,
-            KodeIcon::CopyPath,
-            tr("git-blame-action-copy-revision"),
-        ),
-        (
-            12_u64,
-            BlamePopoverAction::ShowDiff,
-            KodeIcon::File,
-            tr("git-blame-action-show-diff"),
-        ),
+        (10_u64, BlamePopoverAction::ShowCommitInGitLog, KodeIcon::GitLog, tr("git-gutter-menu-show-commit")),
+        (11_u64, BlamePopoverAction::CopyRevisionNumber, KodeIcon::CopyPath, tr("git-blame-action-copy-revision")),
+        (12_u64, BlamePopoverAction::ShowDiff, KodeIcon::File, tr("git-blame-action-show-diff")),
     ];
     for (slot, action, icon, label) in actions {
-        emit_action_row(
-            writer,
-            context,
-            BLAME_POPOVER_CARD_KEY.child(slot),
-            route,
-            action,
-            icon,
-            &label,
-            !uncommitted,
-        );
+        emit_action_row(writer, context, BLAME_POPOVER_CARD_KEY.child(slot), route, action, icon, &label, !uncommitted);
     }
 
     writer.end();
@@ -456,25 +450,12 @@ fn emit_metadata_header(
 
 #[allow(clippy::too_many_arguments, reason = "Direct slot emission without extra wrapper struct")]
 fn emit_action_row(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    row: NodeKey,
-    route: kpui::prelude::Route<u64>,
-    action: BlamePopoverAction,
-    icon: KodeIcon,
-    label: &str,
-    enabled: bool,
+    writer: &mut SlotWriter, context: &RenderContext<'_>, row: NodeKey,
+    route: kpui::prelude::Route<u64>, action: BlamePopoverAction,
+    icon: KodeIcon, label: &str, enabled: bool,
 ) {
-    let fg = if enabled {
-        context.styles.text.body
-    } else {
-        context.styles.text.dim
-    };
-    let icon_fg = if enabled {
-        context.styles.text.muted
-    } else {
-        context.styles.text.dim
-    };
+    let fg = if enabled { context.styles.text.body } else { context.styles.text.dim };
+    let icon_fg = if enabled { context.styles.text.muted } else { context.styles.text.dim };
     writer.begin_container(row, context.styles.shell.controls.menu_item);
     writer.a11y(SemanticRole::MenuItem, label);
     if enabled {

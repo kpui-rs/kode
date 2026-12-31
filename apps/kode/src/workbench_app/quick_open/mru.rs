@@ -21,20 +21,26 @@ pub(crate) const MAX_QUICK_OPEN_MRU: usize = 32;
 /// Hard ceiling on persisted command MRU file bytes read at startup.
 const MAX_COMMAND_MRU_BYTES: u64 = 16 * 1024;
 /// File name under the user data directory holding persisted Command Palette MRU IDs.
-#[cfg(not(test))]
 const COMMAND_MRU_FILE_NAME: &str = "command_palette_mru.txt";
 
-/// Resolves the per-user Command Palette MRU persistence file without touching the workspace.
+/// Resolves the per-user Command Palette MRU persistence file via the canonical user-data-dir
+/// resolver (`--user-data-dir` -> `KODE_HOME` -> OS default) so isolated profiles never share MRU.
 #[cfg(not(test))]
 fn default_command_mru_path() -> Option<PathBuf> {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .or_else(|| std::env::var_os("APPDATA"))
-        .or_else(|| std::env::var_os("XDG_STATE_HOME"))
-        .or_else(|| std::env::var_os("HOME"))?;
-    let mut path = PathBuf::from(base);
-    path.push("kode");
-    path.push(COMMAND_MRU_FILE_NAME);
-    Some(path)
+    kode_core::workbench::resolve_user_data_dir().map(|dir| dir.join(COMMAND_MRU_FILE_NAME))
+}
+
+#[cfg(test)]
+fn command_mru_path_for<F>(
+    profile: kode_core::workbench::TargetOsProfile,
+    environment: F,
+) -> Option<PathBuf>
+where
+    F: FnMut(&str) -> Option<std::ffi::OsString>,
+{
+    kode_core::workbench::resolve_user_data_dir_for(profile, environment)
+        .ok()
+        .map(|dir| dir.join(COMMAND_MRU_FILE_NAME))
 }
 
 /// Tracks most-recently-opened file paths and most-recently-executed command IDs.
@@ -421,5 +427,46 @@ mod tests {
             &["dev.toggle_perf_hud".to_owned(), "git.toggle_blame".to_owned()]
         );
         let _ = fs::remove_file(&live_path);
+    }
+
+    #[test]
+    fn command_mru_path_respects_kode_home_and_falls_back_to_os_user_data_dir() {
+        use kode_core::workbench::TargetOsProfile;
+        use std::ffi::OsString;
+
+        let env_with = |pairs: &'static [(&'static str, &'static str)]| {
+            move |key: &str| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| OsString::from(v))
+            }
+        };
+
+        let isolated = command_mru_path_for(
+            TargetOsProfile::Windows,
+            env_with(&[
+                ("KODE_HOME", r"C:\isolated\profile-a"),
+                ("LOCALAPPDATA", r"C:\Users\real\AppData\Local"),
+                ("APPDATA", r"C:\Users\real\AppData\Roaming"),
+            ]),
+        );
+        assert_eq!(
+            isolated,
+            Some(PathBuf::from(r"C:\isolated\profile-a").join(COMMAND_MRU_FILE_NAME))
+        );
+
+        let fallback = command_mru_path_for(
+            TargetOsProfile::Windows,
+            env_with(&[("APPDATA", r"C:\Users\real\AppData\Roaming")]),
+        );
+        assert_eq!(
+            fallback,
+            Some(
+                PathBuf::from(r"C:\Users\real\AppData\Roaming")
+                    .join("kode")
+                    .join(COMMAND_MRU_FILE_NAME)
+            )
+        );
     }
 }
