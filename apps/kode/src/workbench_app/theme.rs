@@ -331,7 +331,9 @@ mod tests {
         );
         let styles_src = include_str!("chrome/layout/preview_styles.rs");
         assert!(
-            styles_src.contains("heading1: wrapped_text(setup, colors.text_body"),
+            styles_src.contains("heading1: wrapped_text(setup, colors.text_body")
+                || (styles_src.contains("let fg = colors.text_body;")
+                    && styles_src.contains("heading1: wrapped(setup, fg,")),
             "preview_styles::heading1 must derive from colors.text_body"
         );
         assert!(
