@@ -11,7 +11,7 @@ use kode_git::{GitCliRepo, default_worktree_sibling_path, list_branches};
 
 use super::flow::{reduce_push_current, reduce_update_project};
 use super::ui::BranchInlineForm;
-pub(crate) use super::w22_exec::{
+pub(crate) use super::exec::{
     build_branch_compare_doc, execute_add_worktree, execute_branch_push, execute_checkout_ref,
     execute_rename_branch,
 };
@@ -122,7 +122,7 @@ pub(crate) fn dispatch_tagged_branch_action(
         ACTION_WT_FOCUS_PATH => set_worktree_focus(state, true),
         ACTION_WT_TOGGLE_CREATE => toggle_worktree_create_branch(state),
         ACTION_QUICK_FETCH => super::flow::reduce_fetch_active_repo(state)?,
-        other => return super::w23_safety::dispatch_w23_action(state, other, payload),
+        other => return super::safety::dispatch_w23_action(state, other, payload),
     }
     Ok(true)
 }

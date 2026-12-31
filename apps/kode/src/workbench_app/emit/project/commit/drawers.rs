@@ -207,7 +207,7 @@ fn emit_active_op_banner_if_active(
     context: &RenderContext<'_>,
     node: NodeKey,
 ) {
-    use crate::workbench_app::controller::git_commit::branch_ops::w23_safety::{
+    use crate::workbench_app::controller::git_commit::branch_ops::safety::{
         ACTION_W23_MARK_RESOLVED, encode_w23_action,
     };
     use kode_git::RepoOpState;
@@ -293,7 +293,7 @@ fn build_active_op_banner_config(
     route: Route<u64>,
     labels: (&str, &str, &str),
 ) -> ActionBannerConfig {
-    use crate::workbench_app::controller::git_commit::branch_ops::w23_safety::{
+    use crate::workbench_app::controller::git_commit::branch_ops::safety::{
         ACTION_W23_OP_ABORT, ACTION_W23_OP_CONTINUE, ACTION_W23_OP_SKIP, encode_w23_action,
     };
     let (continue_lbl, skip_lbl, abort_lbl) = labels;
@@ -330,7 +330,7 @@ fn build_active_op_banner_config(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workbench_app::controller::git_commit::branch_ops::w23_safety::{
+    use crate::workbench_app::controller::git_commit::branch_ops::safety::{
         ACTION_W23_OP_ABORT, ACTION_W23_OP_CONTINUE, ACTION_W23_OP_SKIP, encode_w23_action,
     };
     use kode_git::RepoOpState;

@@ -61,7 +61,7 @@ pub(crate) struct BranchFlowUi {
     pub(crate) last_op: Option<BranchOpResultRecord>,
     pub(crate) inline_form: Option<BranchInlineForm>,
     pub(crate) selected_row: Option<usize>,
-    pub(crate) w23: super::w23_safety::W23GitSafetyUi,
+    pub(crate) w23: super::safety::W23GitSafetyUi,
 }
 
 impl BranchFlowUi {

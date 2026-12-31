@@ -50,14 +50,14 @@ pub(crate) fn emit_toolbar_menu(writer: &mut SlotWriter, context: &RenderContext
         CommitMenuKind::StashList => {
             let extra = (context.shell.commit_drawers.stash_items.len().min(12) as f32) * 24.0;
             emit_floating_menu_box(writer, context, node, (8.0, menu_y, menu_w, (96.0 + extra).min(280.0)), |w| {
-                super::w22_menus::emit_stash_list_menu(w, context, node.child(100));
+                super::menus_ext::emit_stash_list_menu(w, context, node.child(100));
             });
         }
         CommitMenuKind::PreCommitChecks => emit_floating_menu_box(writer, context, node, (8.0, menu_y, menu_w, 132.0), |w| {
-            super::w22_menus::emit_pre_commit_checks_menu(w, context, node.child(100));
+            super::menus_ext::emit_pre_commit_checks_menu(w, context, node.child(100));
         }),
         CommitMenuKind::FileHistory { path } => emit_floating_menu_box(writer, context, node, (8.0, menu_y, menu_w, 220.0), |w| {
-            super::w22_menus::emit_file_history_menu(w, context, node.child(100), path);
+            super::menus_ext::emit_file_history_menu(w, context, node.child(100), path);
         }),
         CommitMenuKind::LastCommitHistory => {
             let count = context.shell.commit_drawers.recent_commits.len().clamp(1, 8);

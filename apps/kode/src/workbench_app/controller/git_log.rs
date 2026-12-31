@@ -6,7 +6,7 @@ mod async_git;
 mod branch_and_tag_ops;
 pub(crate) mod console_log;
 mod context_menu;
-mod dd14_state;
+mod state;
 mod diff;
 mod filter_and_actions;
 mod filters;
@@ -19,8 +19,8 @@ use self::p9w4_helpers as file_nodes;
 #[cfg(test)] mod tests;
 mod types;
 mod virtual_row;
-mod w25_actions;
-mod w25_helpers;
+mod actions;
+mod helpers;
 
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 

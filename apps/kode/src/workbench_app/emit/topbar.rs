@@ -427,7 +427,7 @@ pub(crate) use self::topbar_layout::plan_pills as plan_pills_for_test;
 mod tests;
 
 #[cfg(test)]
-mod w23_tests {
+mod diff_merge_tests {
     use super::*;
 
     #[test]

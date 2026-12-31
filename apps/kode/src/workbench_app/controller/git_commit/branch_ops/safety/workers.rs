@@ -238,7 +238,7 @@ pub(super) fn spawn_reflog_checkout(state: &mut WorkbenchState, root: PathBuf, t
     let _ = std::thread::Builder::new()
         .name("kode-git-reflog-co".to_owned())
         .spawn(move || {
-            let res = super::super::w22_exec::execute_checkout_ref(&root, &target);
+            let res = super::super::exec::execute_checkout_ref(&root, &target);
             let (notice, exit_code, output) = match res {
                 Ok(()) => (
                     tr_args(

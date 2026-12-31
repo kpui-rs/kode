@@ -3,9 +3,9 @@
 //! Shared pure Wave 9 Git Log view-model types consumed by both controller and emitters.
 
 mod filter_models;
-mod w22_models;
-mod w25_models;
-mod w36_stash_models;
+mod branch_models;
+mod commit_models;
+mod stash_models;
 
 use std::path::PathBuf;
 
@@ -15,15 +15,15 @@ pub(crate) use self::filter_models::{
 };
 #[cfg(test)]
 pub(crate) use self::filter_models::top_level_folder;
-pub(crate) use self::w22_models::{
+pub(crate) use self::branch_models::{
     BranchDeleteConfirmState, BranchMenuAction, BranchMenuState, GitLogSortOrder, TagPromptState,
 };
 #[cfg(test)]
-pub(crate) use self::w22_models::format_epoch_iso_utc;
-pub(crate) use self::w25_models::{
+pub(crate) use self::branch_models::format_epoch_iso_utc;
+pub(crate) use self::commit_models::{
     CommitContextMenuState, CommitMenuAction, ResetBranchModalState, ResetMode, RewordPromptState,
 };
-pub(crate) use self::w36_stash_models::{
+pub(crate) use self::stash_models::{
     StashDialogMode, StashModalState, StashPreviewFile, StashPreviewState,
 };
 

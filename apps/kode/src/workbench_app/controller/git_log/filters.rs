@@ -306,5 +306,5 @@ fn compute_repo_relative_path(repo_root: &Path, abs_target: &Path) -> String {
 }
 
 #[cfg(test)]
-#[path = "filters_w37_tests.rs"]
+#[path = "filter_bar_tests.rs"]
 mod w37_tests;

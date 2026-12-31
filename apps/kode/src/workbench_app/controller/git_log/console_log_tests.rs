@@ -17,7 +17,7 @@ use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
 use super::CONSOLE_RING_CAP;
 use crate::fixture::create_workbench_runtime;
 use crate::workbench_app::controller::git_commit::apply::apply_commit_completion;
-use crate::workbench_app::controller::git_commit::branch_ops::w23_safety::{
+use crate::workbench_app::controller::git_commit::branch_ops::safety::{
     ACTION_W23_REFLOG_COPY_OID, ACTION_W23_REFLOG_REVEAL, dispatch_w23_action,
 };
 use crate::workbench_app::git::{CommitJobOutcome, CommitJobResult};

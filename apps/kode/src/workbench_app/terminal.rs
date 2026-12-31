@@ -18,7 +18,7 @@ mod selection;
 mod session_io;
 pub(crate) mod shell_escape;
 mod shell_selector;
-mod slot_dd15;
+mod slot;
 mod slot_extras;
 mod slot_ops;
 mod slot_restart;

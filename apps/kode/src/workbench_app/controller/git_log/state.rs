@@ -455,8 +455,8 @@ impl GitLogController {
 }
 
 #[cfg(test)]
-#[path = "dd14_tests.rs"]
-mod dd14_tests;
+#[path = "state_tests.rs"]
+mod state_tests;
 
 fn write_file_atomic(root: &Path, rel_path: &str, bytes: &[u8]) -> Result<(), String> {
     let normalized = rel_path.replace('\\', "/");

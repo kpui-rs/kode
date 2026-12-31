@@ -21,9 +21,9 @@ use super::super::KodeWorkbench;
 
 mod auto_save;
 #[cfg(test)]
-mod dd08_tests;
+mod persistence_tests;
 #[cfg(test)]
-mod dd08_trash_tests;
+mod trash_tests;
 #[cfg(test)]
 mod e4_tests;
 mod encoding_ops;

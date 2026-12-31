@@ -380,7 +380,7 @@ fn emit_unified_segment(
                 .flatten()
                 .map(|line| {
                     use crate::workbench_app::emit::project::commit::actions::{
-                        CommitE2Msg, dd14_actions::encode_stage_line,
+                        CommitE2Msg, branch_actions::encode_stage_line,
                     };
                     context.routes.commit_e2.bind(CommitE2Msg::DiffToggleLine(encode_stage_line(line, false)).encode())
                 });

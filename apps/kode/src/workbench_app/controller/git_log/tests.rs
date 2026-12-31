@@ -18,15 +18,15 @@ mod p9w4;
 mod r2;
 mod r3;
 mod w13;
-mod w15_details_tabs;
-mod w22_caps;
-mod w25_parity;
-mod w33_filters;
-mod w36_stash;
-mod w46_commit_menu_multi_repo;
-mod w50_git_log_menu_depth_multi_repo;
+mod details_tabs_tests;
+mod caps_tests;
+mod parity_tests;
+mod filters_tests;
+mod stash_tests;
+mod commit_menu_multi_repo_tests;
+mod menu_depth_multi_repo_tests;
 mod w9;
-mod wp_e4;
+mod reveal_tests;
 
 struct TempRepo {
     dir: PathBuf,

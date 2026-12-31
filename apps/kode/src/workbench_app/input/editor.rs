@@ -9,10 +9,11 @@ mod find_replace;
 mod find_replace_apply;
 pub(crate) mod hover;
 pub(crate) mod ime_clipboard_wire;
-pub(crate) mod p7_keys;
+pub(crate) mod keys;
+pub(crate) use self::keys as p7_keys;
 pub(crate) mod pointer;
 #[cfg(test)]
-mod w35_ergonomics_tests;
+mod ergonomics_tests;
 pub(crate) mod word_select;
 
 pub(super) use self::clipboard::{handle_clipboard_text, handle_clipboard_write_result};

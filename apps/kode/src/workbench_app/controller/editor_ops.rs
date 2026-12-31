@@ -17,7 +17,7 @@ mod pointer;
 mod search;
 mod search_scan;
 #[cfg(test)]
-mod wp_p7_6c_tests;
+mod cursor_scroll_tests;
 
 pub(crate) use self::multicursor_ops::detect_buffer_uses_tabs;
 pub(crate) use self::persistence::{AutoSaveMode, AutoSaveScheduler, SaveActionsPolicy};
@@ -440,10 +440,10 @@ impl KodeWorkbench {
 #[cfg(test)]
 mod a1_tests;
 #[cfg(test)]
-mod dd06_tests;
+mod edit_actions_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_ed1cd;
 #[cfg(test)]
-mod w7_tests;
+mod editing_tests;

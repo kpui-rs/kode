@@ -211,7 +211,7 @@ fn emit_git_header_tabs(
     context: &RenderContext<'_>,
     parent: kpui::prelude::NodeKey,
 ) {
-    use crate::workbench_app::controller::git_commit::branch_ops::w23_safety::{
+    use crate::workbench_app::controller::git_commit::branch_ops::safety::{
         ACTION_W23_CONSOLE_TAB, ACTION_W23_LOG_TAB, ACTION_W23_REFLOG_TAB, encode_w23_action,
     };
     let console_hidden = context.view.git_log.console_tab_hidden;

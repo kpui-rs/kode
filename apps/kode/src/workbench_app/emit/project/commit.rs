@@ -4,7 +4,7 @@
 
 pub(crate) mod actions;
 pub(crate) mod actions_ops;
-mod actions_ops_w21;
+mod actions_ops_ext;
 pub(crate) mod composer;
 pub(crate) mod drawers;
 mod file_actions;
@@ -15,7 +15,7 @@ pub(crate) mod repo_palette;
 pub(crate) mod stash_history;
 pub(crate) mod tree;
 mod tree_rows;
-mod w22_menus;
+mod menus_ext;
 pub(crate) mod widgets;
 
 #[cfg(test)]

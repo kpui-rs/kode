@@ -27,9 +27,9 @@ mod toolbar;
 pub(crate) mod unified;
 mod viewport;
 #[cfg(test)]
-mod w23_tests;
+mod diff_merge_tests;
 #[cfg(test)]
-mod wp_e3_tests;
+mod diff_view_tests;
 
 use kpui::prelude::{NodeKey, SlotWriter};
 
