@@ -20,11 +20,11 @@
     "dim": "#565C68",
     "accent": "#1F53BC",
     "accent_fill": "#2B62D2",
-    "error": "#C41A16",
+    "error": "#B41814",
     "close_hover": "#C41A16",
     "warning": "#7A5400",
     "gutter": {
-      "idle": "#686E7A",
+      "idle": "#5A606B",
       "current": "#1E2026",
     },
     "git": {

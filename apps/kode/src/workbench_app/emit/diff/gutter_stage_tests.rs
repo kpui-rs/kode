@@ -25,7 +25,6 @@ use crate::workbench_app::messages::impact::{ImpactSnapshot, classify_message_im
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::regions::RegionMask;
 use crate::workbench_app::services::notifications::ToastSeverity;
-use crate::workbench_app::theme::UiTheme;
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -294,13 +293,15 @@ fn readonly_diff_modes_never_emit_gutter_stage_checkboxes() {
 
 #[test]
 fn dark_and_light_stage_checkbox_contrast_passes_wcag_aa() {
-    for theme in [UiTheme::Dark, UiTheme::Light] {
-        let colors = theme.colors();
+    let presets = std::iter::once(crate::theme::KodeThemeId::KodeDark)
+        .chain(crate::theme::KodeThemeId::for_polarity(false));
+    for preset in presets {
+        let colors = crate::workbench_app::theme::theme_colors_for_preset(preset);
         let (accent_fill, border_fg, check_fg) = hunk_stage_checkbox_colors(colors);
         let checked_ratio = contrast_ratio(check_fg, accent_fill);
         assert!(
             checked_ratio >= 4.5,
-            "{theme:?} checked checkmark contrast must be >= 4.5:1, got {checked_ratio:.2}:1"
+            "{preset:?} checked checkmark contrast must be >= 4.5:1, got {checked_ratio:.2}:1"
         );
         let surfaces = [
             ("card", colors.card),
@@ -312,7 +313,7 @@ fn dark_and_light_stage_checkbox_contrast_passes_wcag_aa() {
             let ratio = contrast_ratio(border_fg, bg);
             assert!(
                 ratio >= 4.5,
-                "{theme:?} unchecked checkbox border contrast on {name} must be >= 4.5:1, got {ratio:.2}:1"
+                "{preset:?} unchecked checkbox border contrast on {name} must be >= 4.5:1, got {ratio:.2}:1"
             );
         }
     }

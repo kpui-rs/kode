@@ -289,7 +289,7 @@ fn kode_dark_and_light_surface_hierarchy_contrast_and_list_steps() {
     assert_eq!(idea_dark.syntax.fn_name, rgb(0x56, 0xA8, 0xF5));
     assert_eq!(idea_dark.syntax.str_lit, rgb(0x6A, 0xAB, 0x73));
     assert_eq!(idea_light.syntax.kw, rgb(0x00, 0x33, 0xB3));
-    assert_eq!(idea_light.syntax.str_lit, rgb(0x06, 0x7D, 0x17));
+    assert_eq!(idea_light.syntax.str_lit, rgb(0x05, 0x71, 0x15));
 
     for (name, raw) in [("Kode Dark", dark), ("Kode Light", light), ("IDEA Dark", idea_dark), ("IDEA Light", idea_light)] {
         assert_ne!(raw.list_selected_focused, raw.selected, "{name}: list vs editor selection");

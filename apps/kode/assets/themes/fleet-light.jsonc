@@ -20,11 +20,11 @@
     "dim": "#525863",
     "accent": "#1E54C0",
     "accent_fill": "#285DC7",
-    "error": "#C41A16",
+    "error": "#B41814",
     "close_hover": "#C41A16",
     "warning": "#7A5400",
     "gutter": {
-      "idle": "#6A707C",
+      "idle": "#5C626E",
       "current": "#1F2328",
     },
     "git": {
@@ -49,7 +49,7 @@
       "attr": "#7E5B00",
       "builtin": "#005A8D",
       "macro": "#6F34A8",
-      "cmt": "#646A73",
+      "cmt": "#5E646D",
     },
     "lanes": [
       "#0066D6", "#1F7A38", "#8A6200", "#9B2393", "#5B21B6",

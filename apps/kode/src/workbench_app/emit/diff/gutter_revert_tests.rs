@@ -22,7 +22,6 @@ use crate::workbench_app::messages::impact::{ImpactSnapshot, classify_message_im
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::regions::RegionMask;
 use crate::workbench_app::services::notifications::ToastSeverity;
-use crate::workbench_app::theme::UiTheme;
 
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -263,8 +262,10 @@ fn readonly_commit_diff_never_emits_gutter_revert_arrows() {
 
 #[test]
 fn dark_and_light_gutter_arrow_contrast_passes_wcag_aa() {
-    for theme in [UiTheme::Dark, UiTheme::Light] {
-        let colors = theme.colors();
+    let presets = std::iter::once(crate::theme::KodeThemeId::KodeDark)
+        .chain(crate::theme::KodeThemeId::for_polarity(false));
+    for preset in presets {
+        let colors = crate::workbench_app::theme::theme_colors_for_preset(preset);
         let fg = hunk_arrow_color(colors);
         let surfaces = [
             ("card", colors.card),
@@ -276,7 +277,7 @@ fn dark_and_light_gutter_arrow_contrast_passes_wcag_aa() {
             let ratio = contrast_ratio(fg, bg);
             assert!(
                 ratio >= 4.5,
-                "{theme:?} >> chevron contrast on {name} must be >= 4.5:1, got {ratio:.2}:1"
+                "{preset:?} >> chevron contrast on {name} must be >= 4.5:1, got {ratio:.2}:1"
             );
         }
     }

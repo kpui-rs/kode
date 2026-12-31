@@ -19,6 +19,8 @@ pub(crate) mod theme_catalog;
 pub(crate) mod theme_watch;
 
 #[cfg(test)]
+mod light_wcag_tests;
+#[cfg(test)]
 mod tests;
 
 pub(crate) use kode_theme_family::KodeThemeFamily;

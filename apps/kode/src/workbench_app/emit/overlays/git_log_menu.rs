@@ -107,16 +107,10 @@ fn emit_menu_row(
 ) {
     let label = action.label_for(short_oid);
     let shortcut = action.shortcut();
-    let icon_style = if enabled {
-        context.styles.text.muted
-    } else {
-        context.styles.text.dim
-    };
-    let text_style = if enabled {
-        context.styles.text.body
-    } else {
-        context.styles.text.dim
-    };
+    // `set_disabled(true)` already applies `StateMask::DISABLED` opacity (`0.45`); keep normal
+    // foreground tokens so disabled items are never double-dimmed on light menu surfaces.
+    let icon_style = context.styles.text.muted;
+    let text_style = context.styles.text.body;
     let bound = match (enabled, routes.commit_menu_action) {
         (true, Some(route)) => route.bind(action.raw()),
         _ => command_action(context, Command::Noop),
