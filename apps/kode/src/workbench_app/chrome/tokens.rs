@@ -320,7 +320,6 @@ pub(crate) const GUTTER_POPUP_MIN_WIDTH_PX: f32 = 360.0;
 pub(crate) const GUTTER_POPUP_MAX_WIDTH_PX: f32 = 540.0;
 pub(crate) const SPLIT_DIVIDER_WIDTH_PX: f32 = SPLITTER_LINE_PX;
 pub(crate) const TAB_MENU_WIDTH_PX: f32 = 236.0;
-pub(crate) const TAB_MENU_HEIGHT_PX: f32 = 412.0;
 pub(crate) const BRANCH_PICKER_MIN_WIDTH_PX: f32 = 260.0;
 pub(crate) const BRANCH_PICKER_MAX_WIDTH_PX: f32 = 420.0;
 pub(crate) const BRANCH_PICKER_MAX_HEIGHT_PX: f32 = 520.0;

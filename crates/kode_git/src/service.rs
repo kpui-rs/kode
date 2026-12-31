@@ -273,9 +273,11 @@ impl SharedGitService {
         self.heavy_gen.load(Ordering::Acquire) == ticket.0
     }
 
-    /// Appends a sanitized command audit entry to the shared 2,000-entry `GitConsoleLog`.
-    pub fn record_console(
+    /// Appends a sanitized command audit entry attributed to `repo_name`, falling back to
+    /// this service's root repo name when `repo_name` is `None` or empty.
+    pub fn record_console_for_repo(
         &self,
+        repo_name: Option<&str>,
         timestamp_ms: u64,
         command_label: &str,
         duration_ms: u64,
@@ -285,9 +287,31 @@ impl SharedGitService {
         let Ok(mut log) = self.console.lock() else {
             return 0;
         };
+        let target_repo = repo_name
+            .filter(|name| !name.is_empty())
+            .map_or_else(|| self.repo_name.clone(), str::to_owned);
         log.record(
             timestamp_ms,
-            self.repo_name.clone(),
+            target_repo,
+            command_label,
+            duration_ms,
+            exit_code,
+            raw_stderr,
+        )
+    }
+
+    /// Appends a sanitized command audit entry to the shared 2,000-entry `GitConsoleLog`.
+    pub fn record_console(
+        &self,
+        timestamp_ms: u64,
+        command_label: &str,
+        duration_ms: u64,
+        exit_code: Option<i32>,
+        raw_stderr: &str,
+    ) -> u64 {
+        self.record_console_for_repo(
+            None,
+            timestamp_ms,
             command_label,
             duration_ms,
             exit_code,
@@ -362,5 +386,40 @@ where
             }
             Err(err) => return Err(err),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn record_console_for_repo_overrides_primary_repo_name() {
+        let root = PathBuf::from("workspace/primary_repo");
+        let dirs = ResolvedGitDirs {
+            git_dir: root.join(".git"),
+            common_dir: root.join(".git"),
+            worktree_root: root,
+            is_linked_worktree: false,
+        };
+        let service = SharedGitService::new(RepoId::new(1), dirs);
+        let _ = service.record_console_for_repo(Some("secondary_repo"), 10, "git tag v1", 5, Some(0), "");
+        let _ = service.record_console_for_repo(Some(""), 20, "git status", 4, Some(0), "");
+        let _ = service.record_console(30, "git log", 3, Some(0), "");
+
+        let snapshot = service.console_snapshot();
+        let entries: Vec<_> = snapshot
+            .entries()
+            .iter()
+            .map(|e| (e.repo_name.as_str(), e.command_label.as_str()))
+            .collect();
+        assert_eq!(
+            entries,
+            vec![
+                ("secondary_repo", "git tag v1"),
+                ("primary_repo", "git status"),
+                ("primary_repo", "git log"),
+            ]
+        );
     }
 }

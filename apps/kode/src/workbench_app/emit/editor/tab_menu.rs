@@ -15,11 +15,12 @@ use kpui::render::IconSource;
 use crate::icons::KodeIcon;
 
 use super::super::common::{RenderContext, command_action, key, spacer};
+use super::super::overlays::context_menu::{estimate_menu_height, status_bar_safe_viewport};
 use crate::workbench_app::controller::split_groups::EditorGroupId;
 use crate::workbench_app::messages::Command;
 
-/// Logical dimensions reserved when clamping the tab context menu inside the viewport.
-pub(crate) use crate::workbench_app::chrome::tokens::{TAB_MENU_HEIGHT_PX, TAB_MENU_WIDTH_PX};
+/// Logical width reserved when clamping the tab context menu inside the viewport.
+pub(crate) use crate::workbench_app::chrome::tokens::TAB_MENU_WIDTH_PX;
 
 /// Stable semantic node keys for click-outside dismissal and the floating context menu card.
 pub(crate) const TAB_MENU_SCRIM_KEY: NodeKey = NodeKey::from_str("kode/editor/tab-menu/scrim");
@@ -317,10 +318,19 @@ pub(crate) fn build_tab_menu_popup(state: &TabContextMenuState) -> ContextMenuPo
     ContextMenuPopup::new(entries).with_a11y_name("Tab Context Menu")
 }
 
-/// Computes a viewport-clamped logical origin via `kpui::kit::DropdownAnchor::solve`.
+/// Returns the rendered outer height of the editor tab context menu from its live entry layout.
+pub(crate) fn tab_menu_height_px() -> f32 {
+    let separators = TabContextMenuAction::ALL
+        .iter()
+        .filter(|action| action.has_separator_before())
+        .count();
+    estimate_menu_height(TabContextMenuAction::ALL.len(), separators)
+}
+
+/// Computes a status-bar-safe viewport-clamped logical origin via `kpui::kit::DropdownAnchor::solve`.
 ///
-/// Uses the exact `TAB_MENU_WIDTH_PX` x `TAB_MENU_HEIGHT_PX` card reservation (slightly taller
-/// than `ContextMenuPopup::estimate_height_px`) so scaled menu borders never clip at the bottom.
+/// Uses [`tab_menu_height_px`] (derived from `estimate_menu_height`) and `status_bar_safe_viewport`
+/// so the menu never clips at the viewport edge or overlaps the bottom status bar chrome.
 pub(crate) fn clamp_menu_origin(
     anchor_pos: Option<(f32, f32)>,
     viewport: Size<Px>,
@@ -331,15 +341,16 @@ pub(crate) fn clamp_menu_origin(
         Some((x, y)) if x.is_finite() && y.is_finite() => (x, y),
         _ => (0.0, 32.0),
     };
+    let safe_vp = status_bar_safe_viewport(viewport);
     let vp_rect = Rect::from_xywh(
         0.0,
         0.0,
-        viewport.width.0.max(0.0),
-        viewport.height.0.max(0.0),
+        safe_vp.width.0.max(0.0),
+        safe_vp.height.0.max(0.0),
     );
     DropdownAnchor::solve(
         Rect::from_xywh(raw_x, raw_y, 0.0, 0.0),
-        Size::new(Px(TAB_MENU_WIDTH_PX), Px(TAB_MENU_HEIGHT_PX)),
+        Size::new(Px(TAB_MENU_WIDTH_PX), Px(tab_menu_height_px())),
         vp_rect,
         Px(0.0),
         Px(8.0),

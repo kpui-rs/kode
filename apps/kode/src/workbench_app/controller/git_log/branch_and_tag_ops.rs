@@ -414,7 +414,14 @@ impl GitLogController {
             .unwrap_or(0);
         let duration_ms = started.elapsed().as_millis() as u64;
         if let Some(svc) = self.service.as_deref() {
-            let _ = svc.record_console(timestamp_ms, label, duration_ms, exit_code, stderr);
+            let _ = svc.record_console_for_repo(
+                repo_name,
+                timestamp_ms,
+                label,
+                duration_ms,
+                exit_code,
+                stderr,
+            );
         } else {
             let name = repo_name
                 .filter(|s| !s.is_empty())

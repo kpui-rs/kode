@@ -12,8 +12,8 @@ use kpui::platform::{MockPlatformHost, PlatformCommand, PlatformHost, WindowConf
 use kpui::prelude::{NodeKey, Px, SemanticRole, Size, WindowId};
 
 use super::{
-    DIFF_TAB_MENU_VIEW_RAW, TAB_MENU_CARD_KEY, TAB_MENU_HEIGHT_PX, TAB_MENU_WIDTH_PX,
-    TabContextMenuAction, TabContextMenuState, clamp_menu_origin,
+    DIFF_TAB_MENU_VIEW_RAW, TAB_MENU_CARD_KEY, TAB_MENU_WIDTH_PX, TabContextMenuAction,
+    TabContextMenuState, clamp_menu_origin, tab_menu_height_px,
 };
 use crate::workbench_app::controller::split_groups::EditorGroupId;
 use kode_core::services::ViewId;
@@ -279,10 +279,29 @@ fn state_open_close_and_path_enablement() {
 #[test]
 fn clamp_menu_origin_keeps_card_inside_viewport() {
     let vp = Size::new(Px(1280.0), Px(720.0));
+    let status_h = crate::workbench_app::chrome::tokens::STATUS_HEIGHT;
+    let menu_h = tab_menu_height_px();
     let edge = clamp_menu_origin(Some((1250.0, 700.0)), vp, 1.0);
     assert!(edge.x.0 >= 0.0 && edge.y.0 >= 0.0);
     assert!(edge.x.0 + TAB_MENU_WIDTH_PX <= vp.width.0 + 0.5);
-    assert!(edge.y.0 + TAB_MENU_HEIGHT_PX <= vp.height.0 + 0.5);
+    assert!(edge.y.0 + menu_h <= vp.height.0 - status_h + 0.5);
+}
+
+#[test]
+fn clamp_menu_origin_bottom_right_never_overlaps_status_bar() {
+    let vp = Size::new(Px(1280.0), Px(720.0));
+    let status_h = crate::workbench_app::chrome::tokens::STATUS_HEIGHT;
+    let menu_h = tab_menu_height_px();
+    assert!((menu_h - 471.0).abs() < 0.01, "expected 15 items + 3 dividers height 471px, got {menu_h}");
+    let edge = clamp_menu_origin(Some((1279.0, 719.0)), vp, 1.25);
+    assert!(edge.x.0 >= 0.0 && edge.y.0 >= 0.0);
+    assert!(edge.x.0 + TAB_MENU_WIDTH_PX <= vp.width.0 + 0.5);
+    assert!(
+        edge.y.0 + menu_h <= vp.height.0 - status_h + 0.5,
+        "menu bottom ({}) must stay above status bar top ({})",
+        edge.y.0 + menu_h,
+        vp.height.0 - status_h
+    );
 }
 
 fn open_four_tabs(
