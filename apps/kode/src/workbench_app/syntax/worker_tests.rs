@@ -453,14 +453,12 @@ fn syntax_worker_rus_typescript_markdown_ready_and_java_falls_back() {
         assert_ts_chunk(&chunk);
     }
 
+    let java_dll = PathBuf::from(&config.grammars_dir).join("java.dll").is_file();
     let mut java_worker = TreeSitterWorker::new(config);
     let java = "public class Main { public static void main(String[] args) {} }\n";
     let java_chunk = process_full(&mut java_worker, document, 1, "Main.java", java);
-    assert_eq!(
-        java_chunk.engine,
-        SyntaxEngineKind::Fallback,
-        "missing Java DLL must fall back to FastLexer"
-    );
+    let expected = if java_dll { SyntaxEngineKind::TreeSitter } else { SyntaxEngineKind::Fallback };
+    assert_eq!(java_chunk.engine, expected, "Java engine must match java.dll presence");
     let buffer =
         TextBuffer::new(java).unwrap_or_else(|error| panic!("java buffer failed: {error}"));
     let lines = visible_editor_lines_window(
