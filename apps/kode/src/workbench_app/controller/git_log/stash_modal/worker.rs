@@ -14,8 +14,9 @@ use kode_git::{
 
 use super::super::GitLogController;
 use super::super::async_git::{AsyncGitEvent, AsyncGitPollResult, AsyncGitState};
-use crate::workbench_app::emit::bottom::git_log::log_models::StashDialogMode;
+use crate::workbench_app::emit::bottom::git_log::log_models::{StashDialogMode, StashPreviewState};
 use crate::workbench_app::i18n::{tr, tr_args};
+use crate::workbench_app::services::notifications::ToastSeverity;
 
 /// Typed background stash operation executed off the UI thread.
 #[derive(Clone, Debug)]
@@ -76,6 +77,7 @@ struct ClassifiedOutcome {
     stderr: String,
     console_output: String,
     notice: String,
+    toast_severity: ToastSeverity,
     reload_buffers: bool,
     refresh_panel: bool,
 }
@@ -121,14 +123,25 @@ impl GitLogController {
         payload: StashOpPayload,
     ) -> AsyncGitPollResult {
         let classified = classify_stash_outcome(payload.outcome);
-        self.record_git_console(
+        self.record_git_console_in_repo(
+            Some(&payload.repo_root),
             &payload.console_label,
             payload.started,
             classified.exit_code,
             &classified.console_output,
         );
         self.last_error = (classified.exit_code != Some(0)).then(|| classified.notice.clone());
-        self.refresh_open_unstash_list(&payload.repo_root, payload.refreshed_entries, &classified);
+        let reload_preview = self.refresh_open_unstash_list(
+            &payload.repo_root,
+            payload.refreshed_entries,
+            &classified,
+        );
+        if reload_preview {
+            self.request_selected_stash_preview();
+        }
+        self.async_git
+            .pending_toasts
+            .push_back((classified.toast_severity, classified.notice.clone()));
         self.async_git.pending_notices.push_back(classified.notice);
         if classified.reload_buffers {
             self.async_git.pending_buffer_reload = true;
@@ -147,7 +160,7 @@ impl GitLogController {
         repo_root: &Path,
         refreshed_entries: Option<Vec<StashEntry>>,
         classified: &ClassifiedOutcome,
-    ) {
+    ) -> bool {
         if let Some(entries) = refreshed_entries
             && let Some(modal) = self.w9.stash_modal.as_mut()
             && modal.repo_root == repo_root
@@ -155,14 +168,28 @@ impl GitLogController {
                 entries: dst,
                 selected_index,
                 error,
+                preview,
+                preview_req_gen,
+                confirm_drop_selector,
             } = &mut modal.mode
         {
+            let prev_len = dst.len();
+            let prev_selector = dst.get(*selected_index).map(|e| e.selector.clone());
             *dst = entries;
             *selected_index = (*selected_index).min(dst.len().saturating_sub(1));
+            *confirm_drop_selector = None;
             *error = (classified.exit_code != Some(0))
                 .then(|| classified.stderr.clone())
                 .filter(|s| !s.is_empty());
+            let new_selector = dst.get(*selected_index).map(|e| e.selector.clone());
+            if new_selector.is_none() {
+                *preview_req_gen = preview_req_gen.saturating_add(1);
+                *preview = StashPreviewState::Idle;
+                return false;
+            }
+            return new_selector != prev_selector || dst.len() != prev_len;
         }
+        false
     }
 }
 
@@ -179,6 +206,7 @@ fn classify_stash_outcome(outcome: StashOpOutcome) -> ClassifiedOutcome {
                     stderr: String::new(),
                     console_output: notice.clone(),
                     notice,
+                    toast_severity: ToastSeverity::Info,
                     reload_buffers: false,
                     refresh_panel: false,
                 }
@@ -196,6 +224,7 @@ fn classify_stash_outcome(outcome: StashOpOutcome) -> ClassifiedOutcome {
                     stderr: String::new(),
                     console_output: notice.clone(),
                     notice,
+                    toast_severity: ToastSeverity::Success,
                     reload_buffers: true,
                     refresh_panel: true,
                 }
@@ -216,6 +245,7 @@ fn classify_stash_outcome(outcome: StashOpOutcome) -> ClassifiedOutcome {
                 stderr: String::new(),
                 console_output: notice.clone(),
                 notice,
+                toast_severity: ToastSeverity::Success,
                 reload_buffers: false,
                 refresh_panel: true,
             }
@@ -227,6 +257,7 @@ fn classify_stash_outcome(outcome: StashOpOutcome) -> ClassifiedOutcome {
                 stderr: String::new(),
                 console_output: notice.clone(),
                 notice,
+                toast_severity: ToastSeverity::Info,
                 reload_buffers: false,
                 refresh_panel: false,
             }
@@ -236,6 +267,7 @@ fn classify_stash_outcome(outcome: StashOpOutcome) -> ClassifiedOutcome {
             console_output: err.clone(),
             stderr: err,
             notice: label,
+            toast_severity: ToastSeverity::Error,
             reload_buffers: false,
             refresh_panel: false,
         },
@@ -260,6 +292,7 @@ fn classify_apply_outcome(
                 stderr: String::new(),
                 console_output: notice.clone(),
                 notice,
+                toast_severity: ToastSeverity::Success,
                 reload_buffers: true,
                 refresh_panel: true,
             }
@@ -272,6 +305,7 @@ fn classify_apply_outcome(
                 console_output: msg.clone(),
                 stderr: msg.clone(),
                 notice: msg,
+                toast_severity: ToastSeverity::Warning,
                 reload_buffers: false,
                 refresh_panel: false,
             }
@@ -284,6 +318,7 @@ fn classify_apply_outcome(
                 console_output: msg.clone(),
                 stderr: msg.clone(),
                 notice: msg,
+                toast_severity: ToastSeverity::Warning,
                 reload_buffers: true,
                 refresh_panel: true,
             }

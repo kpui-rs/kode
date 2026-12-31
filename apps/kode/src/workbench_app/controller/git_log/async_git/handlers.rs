@@ -22,6 +22,7 @@ impl GitLogController {
             AsyncGitEvent::CommitDetails(payload) => self.finish_commit_details(*payload),
             AsyncGitEvent::MenuOp(payload) => self.finish_menu_op(*payload),
             AsyncGitEvent::StashOp(payload) => self.finish_stash_op(*payload),
+            AsyncGitEvent::StashPreview(payload) => self.finish_stash_preview(*payload),
             AsyncGitEvent::CommitOp {
                 label,
                 cmd_summary,

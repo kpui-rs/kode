@@ -69,6 +69,7 @@ pub(super) enum AsyncGitEvent {
     CommitDetails(Box<routing::CommitDetailsPayload>),
     MenuOp(Box<MenuOpPayload>),
     StashOp(Box<super::stash_modal::StashOpPayload>),
+    StashPreview(Box<super::stash_modal::StashPreviewPayload>),
     CommitOp {
         label: String,
         cmd_summary: String,

@@ -265,6 +265,103 @@ impl super::GitLogController {
             }
         }
         h = mix(h, u64::from(self.w9.stash_modal.is_some()));
+        if let Some(sm) = self.w9.stash_modal.as_ref() {
+            h = hash_stash_modal(h, sm);
+        }
         mix(h, u64::from(self.e4.overflow_ref_popover.is_some()))
+    }
+}
+
+fn hash_stash_modal(
+    mut h: u64,
+    sm: &crate::workbench_app::emit::bottom::git_log::log_models::StashModalState,
+) -> u64 {
+    use crate::workbench_app::emit::bottom::git_log::log_models::StashDialogMode;
+    fn mix(h: u64, v: u64) -> u64 {
+        h.rotate_left(7) ^ v.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    }
+    fn mix_bytes(mut h: u64, bytes: &[u8]) -> u64 {
+        for &b in bytes {
+            h = h.wrapping_mul(1_099_511_628_211) ^ u64::from(b);
+        }
+        h
+    }
+    h = mix_bytes(h, sm.repo_root.to_string_lossy().as_bytes());
+    match &sm.mode {
+        StashDialogMode::Push {
+            message,
+            include_untracked,
+            error,
+        } => {
+            h = mix_bytes(mix(h, 1), message.as_bytes());
+            h = mix(h, u64::from(*include_untracked));
+            if let Some(err) = error.as_deref() {
+                h = mix_bytes(h, err.as_bytes());
+            }
+        }
+        StashDialogMode::Unstash {
+            entries,
+            selected_index,
+            error,
+            preview,
+            preview_req_gen,
+            confirm_drop_selector,
+        } => {
+            h = mix(mix(mix(h, 2), entries.len() as u64), *selected_index as u64);
+            h = mix(h, *preview_req_gen);
+            for entry in entries {
+                h = mix(mix_bytes(h, entry.selector.as_bytes()), entry.file_count as u64);
+            }
+            if let Some(sel) = confirm_drop_selector.as_deref() {
+                h = mix_bytes(mix(h, 1), sel.as_bytes());
+            }
+            if let Some(err) = error.as_deref() {
+                h = mix_bytes(h, err.as_bytes());
+            }
+            h = hash_stash_preview(h, preview);
+        }
+    }
+    h
+}
+
+fn hash_stash_preview(
+    mut h: u64,
+    preview: &crate::workbench_app::emit::bottom::git_log::log_models::StashPreviewState,
+) -> u64 {
+    use crate::workbench_app::emit::bottom::git_log::log_models::StashPreviewState;
+    fn mix(h: u64, v: u64) -> u64 {
+        h.rotate_left(7) ^ v.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    }
+    fn mix_bytes(mut h: u64, bytes: &[u8]) -> u64 {
+        for &b in bytes {
+            h = h.wrapping_mul(1_099_511_628_211) ^ u64::from(b);
+        }
+        h
+    }
+    match preview {
+        StashPreviewState::Idle => mix(h, 10),
+        StashPreviewState::Loading { selector } => mix_bytes(mix(h, 11), selector.as_bytes()),
+        StashPreviewState::Loaded {
+            selector,
+            files,
+            total_added,
+            total_deleted,
+            snippet_lines,
+            truncated_files,
+        } => {
+            h = mix_bytes(mix(h, 12), selector.as_bytes());
+            h = mix(mix(h, files.len() as u64), *total_added as u64);
+            h = mix(mix(h, *total_deleted as u64), *truncated_files as u64);
+            for f in files {
+                h = mix(
+                    mix_bytes(h, f.path.as_bytes()),
+                    (f.added as u64) ^ ((f.deleted as u64) << 16),
+                );
+            }
+            mix(h, snippet_lines.len() as u64)
+        }
+        StashPreviewState::Failed { selector, message } => {
+            mix_bytes(mix_bytes(mix(h, 13), selector.as_bytes()), message.as_bytes())
+        }
     }
 }
