@@ -68,7 +68,7 @@ fn emit_empty_detail(writer: &mut SlotWriter, context: &RenderContext<'_>, node:
                 );
             }
             if let Some(ws_dir) = snap.workspace_plugins_dir.as_deref()
-                && ws_dir.is_dir()
+                && snap.workspace_plugins_dir_exists
             {
                 writer.text_styled(
                     node.child(4),

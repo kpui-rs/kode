@@ -4,7 +4,13 @@
 //! Project Switcher backed by recent workspaces and the native folder picker.
 
 
+#[path = "project_switcher/path_cache.rs"]
+mod path_cache;
+
 use kode_core::recent_workspaces::RecentWorkspaceEntry;
+
+pub(crate) use self::path_cache::refresh_path_cache;
+use self::path_cache::cached_entry_flags;
 use kpui::platform::PlatformCommand;
 use kpui::prelude::{
     BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter, WindowId,
@@ -163,16 +169,19 @@ pub(crate) fn emit_contents(
         menu.child(4),
         &context.view.title,
         active_root,
-        true,
+        WorkspaceRowKind::Current,
         None,
     );
     emit_separator(writer, context, menu.child(5));
 
     let recent_heading = tr("explorer-project-recent");
     writer.text_styled(menu.child(6), context.styles.text.dim, &recent_heading);
-    let recent: Vec<&RecentWorkspaceEntry> = entries
+    let recent: Vec<(&RecentWorkspaceEntry, bool)> = entries
         .iter()
-        .filter(|entry| !is_active_workspace(&entry.path, active_root))
+        .filter_map(|entry| {
+            let (is_active, missing) = cached_entry_flags(&entry.path, active_root);
+            (!is_active).then_some((entry, missing))
+        })
         .collect();
     let total = recent.len();
     if total == 0 {
@@ -188,7 +197,7 @@ fn emit_recent_list(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
     menu: NodeKey,
-    recent: &[&RecentWorkspaceEntry],
+    recent: &[(&RecentWorkspaceEntry, bool)],
     routes: ProjectSwitcherRoutes,
 ) {
     let total = recent.len();
@@ -205,14 +214,14 @@ fn emit_recent_list(
         overflow.then(|| project_list_height(visible_rows)),
     );
     for absolute_index in window {
-        let entry = recent[absolute_index];
+        let (entry, missing) = recent[absolute_index];
         emit_workspace_row(
             writer,
             context,
             list_node.child(100 + absolute_index as u64),
             &entry.display_name,
             &entry.path,
-            false,
+            WorkspaceRowKind::Recent { missing },
             Some(routes.select_recent.bind(context.intern(&entry.path))),
         );
     }
@@ -250,6 +259,12 @@ fn emit_header_action_row(
     writer.end();
 }
 
+#[derive(Clone, Copy)]
+enum WorkspaceRowKind {
+    Current,
+    Recent { missing: bool },
+}
+
 /// Emits a colored project badge, bold name, and left-truncated full path.
 fn emit_workspace_row(
     writer: &mut SlotWriter,
@@ -257,7 +272,7 @@ fn emit_workspace_row(
     row: NodeKey,
     display_name: &str,
     path: &str,
-    current: bool,
+    kind: WorkspaceRowKind,
     action: Option<BoundAction>,
 ) {
     let badge = kode_core::derive_project_badge(display_name);
@@ -280,14 +295,11 @@ fn emit_workspace_row(
         PROJECT_NAME_FONT_PX,
         false,
     );
-    let missing = !current && path_missing(path);
-    let name_style = if current {
-        context.styles.text.title
-    } else if missing {
+    let name_style = match kind {
+        WorkspaceRowKind::Current => context.styles.text.title,
         // A stale recent path is dimmed (never deleted) so it reads as unavailable at a glance.
-        context.styles.text.dim
-    } else {
-        context.styles.text.body
+        WorkspaceRowKind::Recent { missing: true } => context.styles.text.dim,
+        WorkspaceRowKind::Recent { missing: false } => context.styles.text.body,
     };
     writer.text_styled(text_column.child(1), name_style, &name);
     let dimmed_path = truncate_path_from_left(path, PROJECT_LABEL_BUDGET_PX, PROJECT_PATH_FONT_PX);
@@ -323,6 +335,7 @@ fn normalize_workspace_key(path: &str) -> String {
 }
 
 /// Compares normalized path spellings (and canonical paths when distinct) to deduplicate Current.
+#[cfg(test)]
 fn is_active_workspace(path: &str, active_root: &str) -> bool {
     let candidate = normalize_workspace_key(path);
     let active = normalize_workspace_key(active_root);

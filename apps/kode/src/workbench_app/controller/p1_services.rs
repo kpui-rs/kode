@@ -398,6 +398,12 @@ impl KodeWorkbench {
         Ok(outcome)
     }
 
+    /// Returns the monotonic diagnostics publication generation for cache invalidation.
+    #[must_use]
+    pub(crate) const fn diagnostics_gen(&self) -> u64 {
+        self.lsp.diagnostics_gen()
+    }
+
     /// Returns a bounded view of freshness-gated diagnostics for current-file or project scope.
     pub(crate) fn problems_projection(
         &self,

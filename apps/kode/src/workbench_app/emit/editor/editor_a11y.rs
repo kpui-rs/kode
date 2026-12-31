@@ -3,11 +3,69 @@
 
 //! Editor UIA naming and bounded accessibility text projection helpers.
 
+use std::cell::RefCell;
+
 use kpui::prelude::{SemanticRole, SlotWriter};
 
 use super::split::SplitPaneProps;
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::model::EditorLineView;
+
+struct CachedA11yValue {
+    key: (u64, u64, u64, usize, u64),
+    value: String,
+}
+
+thread_local! {
+    static A11Y_VALUE_CACHE: RefCell<Option<CachedA11yValue>> = const { RefCell::new(None) };
+}
+
+fn fnv1a_bytes(hash: &mut u64, bytes: &[u8]) {
+    for &b in bytes {
+        *hash ^= u64::from(b);
+        *hash = hash.wrapping_mul(0x0100_0000_01B3_u64);
+    }
+}
+
+fn a11y_cache_key(
+    active_path: &str,
+    cursor_line: u64,
+    cursor_col: u64,
+    lines: &[EditorLineView],
+) -> (u64, u64, u64, usize, u64) {
+    let mut path_hash = 0xCBF2_9CE4_8422_2325_u64;
+    fnv1a_bytes(&mut path_hash, active_path.as_bytes());
+    let mut content_hash = 0xCBF2_9CE4_8422_2325_u64;
+    for line in lines {
+        fnv1a_bytes(&mut content_hash, &line.number.to_le_bytes());
+        fnv1a_bytes(&mut content_hash, line.text.as_bytes());
+    }
+    (path_hash, cursor_line, cursor_col, lines.len(), content_hash)
+}
+
+/// Calls `f` with a cached bounded UTF-8 UIA preview, rebuilding only when content/key changes.
+pub(crate) fn with_cached_editor_a11y_value(
+    active_path: &str,
+    cursor_line: u64,
+    cursor_col: u64,
+    lines: &[EditorLineView],
+    f: impl FnOnce(&str),
+) {
+    let key = a11y_cache_key(active_path, cursor_line, cursor_col, lines);
+    A11Y_VALUE_CACHE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let needs_rebuild = borrow.as_ref().is_none_or(|entry| entry.key != key);
+        if needs_rebuild {
+            *borrow = Some(CachedA11yValue {
+                key,
+                value: collect_editor_a11y_value(lines),
+            });
+        }
+        if let Some(entry) = borrow.as_ref() {
+            f(&entry.value);
+        }
+    });
+}
 
 /// Returns the active document title for UIA `Document` naming without concatenating code text.
 pub(crate) fn editor_document_name(context: &RenderContext<'_>) -> String {

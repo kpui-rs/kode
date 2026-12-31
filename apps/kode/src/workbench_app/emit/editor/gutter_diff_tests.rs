@@ -175,3 +175,30 @@ fn w37_blame_caches_per_path_and_rev_clears_on_off_and_blocks_cross_file_leak() 
     assert_eq!(state.shell.w6.blame_lines, lines);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn stale_head_blob_from_other_tab_or_gen_cannot_overwrite_active_base_blob() {
+    let base_a = "fn a() {}\n";
+    let base_b = "pub fn other() {}\n";
+    let (root, mut state) = temp_repo(base_a);
+    {
+        let mut c = state.controller.borrow_mut();
+        c.open_file("other.rs").unwrap_or_else(|e| panic!("open other: {e}"));
+    }
+    // Load valid HEAD blob for active tab B (`other.rs`).
+    enqueue_head_blob_for_test(&state, "other.rs", base_b);
+    assert!(poll_gutter_async(&mut state));
+    assert_eq!(
+        cached_base_blob_entry(&state),
+        Some(("other.rs".to_owned(), Some(base_b.to_owned())))
+    );
+    // Inject stale HEAD blob from tab A (older gen 0) and wrong-path blob (newer gen).
+    enqueue_stale_head_blob_for_test(&state, "perf_500.rs", 0, base_a);
+    enqueue_stale_head_blob_for_test(&state, "other.rs", 0, "STALE_WRONG_GEN\n");
+    assert!(!poll_gutter_async(&mut state));
+    assert_eq!(
+        cached_base_blob_entry(&state),
+        Some(("other.rs".to_owned(), Some(base_b.to_owned())))
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

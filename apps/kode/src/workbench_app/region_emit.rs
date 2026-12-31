@@ -3,7 +3,49 @@
 
 //! Per-region emit dispatch reading exclusively the D5 view belonging to the dirty `ScopeId`.
 
+use std::cell::RefCell;
+
 use kpui::prelude::{Px, RegionId, Size, SlotWriter};
+
+struct EditorProjectionCache {
+    key: (u64, u64, u64),
+    fanout: super::lsp::DiagnosticsFanoutSnapshot,
+    problems: Vec<super::lsp::ProblemItemView>,
+    missing_views: Vec<u64>,
+}
+
+thread_local! {
+    static EDITOR_PROJ_CACHE: RefCell<Option<EditorProjectionCache>> = const { RefCell::new(None) };
+}
+
+fn with_cached_editor_projections<R>(
+    controller: &KodeWorkbench,
+    f: impl FnOnce(
+        &super::lsp::DiagnosticsFanoutSnapshot,
+        &[super::lsp::ProblemItemView],
+        &[u64],
+    ) -> R,
+) -> R {
+    let key = (
+        controller.diagnostics_gen(),
+        controller.active_view_id().map_or(0, kode_core::services::ViewId::raw),
+        controller.missing_on_disk_signature(),
+    );
+    EDITOR_PROJ_CACHE.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        let build = || EditorProjectionCache {
+            key,
+            fanout: controller.diagnostics_fanout(),
+            problems: controller.problems_projection(false),
+            missing_views: controller.missing_on_disk_view_ids(),
+        };
+        let entry = borrow.get_or_insert_with(build);
+        if entry.key != key {
+            *entry = build();
+        }
+        f(&entry.fanout, &entry.problems, &entry.missing_views)
+    })
+}
 
 use super::chrome::ThemeStyleSets;
 use super::controller::KodeWorkbench;
@@ -174,21 +216,28 @@ pub(super) fn emit_region(writer: &mut SlotWriter, region: RegionId, inputs: &Em
         }
         REGION_EDITOR => {
             let editor = inputs.controller.build_editor_area_view(&params);
-            let fanout = inputs.controller.diagnostics_fanout();
-            let problems_current = inputs.controller.problems_projection(false);
-            let missing_views = inputs.controller.missing_on_disk_view_ids();
-            let view = WorkbenchView::for_editor(&editor, problems_current);
-            let mut ctx = with_view(&view, false, base_notice);
-            ctx.editor_selection = editor.editor_selection;
-            ctx.editor_bracket_pair = editor.editor_bracket_pair;
-            ctx.editor_find_matches = &editor.editor_find_matches;
-            ctx.editor_active_find = editor.editor_active_find;
-            ctx.recent_workspaces = &editor.recent_workspaces;
-            ctx.workspace_root = &editor.workspace_root;
-            ctx.split_secondary = editor.split_secondary.as_ref();
-            ctx.diagnostics_fanout = Some(&fanout);
-            ctx.missing_on_disk_views = &missing_views;
-            emit::editor::emit(writer, &ctx);
+            with_cached_editor_projections(
+                inputs.controller,
+                |fanout, problems_current, missing_views| {
+                    let view = WorkbenchView::for_editor(&editor, problems_current.to_vec());
+                    let mut ctx = RenderContext {
+                        view: &view,
+                        has_commit_changes: false,
+                        notice: base_notice,
+                        ..base_ctx
+                    };
+                    ctx.editor_selection = editor.editor_selection;
+                    ctx.editor_bracket_pair = editor.editor_bracket_pair;
+                    ctx.editor_find_matches = &editor.editor_find_matches;
+                    ctx.editor_active_find = editor.editor_active_find;
+                    ctx.recent_workspaces = &editor.recent_workspaces;
+                    ctx.workspace_root = &editor.workspace_root;
+                    ctx.split_secondary = editor.split_secondary.as_ref();
+                    ctx.diagnostics_fanout = Some(fanout);
+                    ctx.missing_on_disk_views = missing_views;
+                    emit::editor::emit(writer, &ctx);
+                },
+            );
         }
         REGION_BOTTOM => {
             if params.drawer == DrawerMode::Hidden {
