@@ -390,7 +390,7 @@ fn begin_explorer_rename(state: &mut WorkbenchState, path: &str) -> Result<(), S
 
 /// Opens batch trash confirmation for multi-selected deduplicated roots.
 fn begin_explorer_trash_batch(state: &mut WorkbenchState, paths: &[String]) -> Result<(), String> {
-    let (first, is_dir, count) = {
+    let (first, is_dir, roots) = {
         let mut c = state.controller.try_borrow_mut()
             .map_err(|_| "workbench controller is already borrowed".to_string())?;
         let expected_gen = c.workspace_gen();
@@ -398,10 +398,15 @@ fn begin_explorer_trash_batch(state: &mut WorkbenchState, paths: &[String]) -> R
             .map_err(|e| e.to_string())?;
         let Some(first) = roots.first().cloned() else { return Ok(()); };
         let is_dir = std::path::Path::new(&c.workspace_root_str()).join(&first).is_dir();
-        (first, is_dir, roots.len())
+        (first, is_dir, roots)
     };
+    let count = roots.len();
+    crate::workbench_app::emit::project::explorer::set_trash_batch_mirror(roots);
     state.shell.w6.explorer_trash_confirm = Some((first, is_dir));
-    state.shell.notice = Some(format!("Confirm moving {count} selected item(s) to Recycle Bin"));
+    state.shell.notice = Some(crate::workbench_app::i18n::tr_args(
+        "explorer-trash-confirm-batch-notice",
+        &[("count", kode_core::i18n::ArgValue::Int(count as i64))],
+    ));
     Ok(())
 }
 
@@ -416,6 +421,7 @@ fn begin_explorer_trash(state: &mut WorkbenchState, path: &str) -> Result<(), St
             .map_err(|e| e.to_string())?;
         is_dir
     };
+    crate::workbench_app::emit::project::explorer::set_trash_batch_mirror(Vec::new());
     state.shell.w6.explorer_trash_confirm = Some((path.to_owned(), is_dir));
     Ok(())
 }

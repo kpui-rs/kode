@@ -66,9 +66,10 @@ pub(super) fn is_drag_hover_invalid() -> bool {
 pub(crate) fn drag_impact_hash() -> u64 {
     EXPLORER_UI_MIRROR.with(|cell| {
         let m = cell.borrow();
-        u64::from(m.drag_active)
+        let base = u64::from(m.drag_active)
             | (u64::from(m.drag_copy_active) << 1)
-            | (u64::from(m.drag_hover_invalid) << 2)
+            | (u64::from(m.drag_hover_invalid) << 2);
+        base ^ super::drag_ghost::drag_ghost_impact_hash()
     })
 }
 

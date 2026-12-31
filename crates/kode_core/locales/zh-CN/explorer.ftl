@@ -83,3 +83,23 @@ explorer-menu-folders-first = 文件夹始终置顶
 explorer-setting-sort-by = 资源管理器排序方式
 explorer-setting-sort-by-desc = 按名称或文件扩展名对项目树中的同级项排序。
 explorer-setting-folders-first-desc = 排序项目树时将目录固定显示在文件上方。
+
+# Wave 56 Explorer multi-select drag-and-drop and delete safety
+explorer-drag-same-parent = 项目已在当前文件夹中
+explorer-drag-moved-one = 已移动 { $name }
+explorer-drag-moved-batch = 已将 { $count } 项移至 { $dest }
+explorer-drag-copied-one = 已复制 { $name }
+explorer-drag-copied-batch = 已将 { $count } 项复制到 { $dest }
+explorer-drag-ghost-move-one = 正在移动 { $name }
+explorer-drag-ghost-move-many = 正在移动 { $count } 项
+explorer-drag-ghost-copy-one = 正在复制 { $name }
+explorer-drag-ghost-copy-many = 正在复制 { $count } 项
+explorer-drag-root-label = 项目根目录
+explorer-trash-confirm-batch-msg = 确认删除选中的 { $count } 项？
+explorer-trash-confirm-batch-more = …及其他 { $count } 项
+explorer-trash-confirm-batch-notice = 请确认将选中的 { $count } 项移至回收站
+explorer-permanent-delete-title = 确认永久删除{ $label }「{ $path }」？
+explorer-permanent-delete-warning = 当前卷不支持回收站，永久删除后无法恢复。
+explorer-permanent-delete-action = 永久删除
+explorer-permanent-delete-skipped = 回收站不可用；请确认永久删除或取消（其余 { $remaining } 项已跳过）
+explorer-permanent-delete-unavailable = 当前卷不支持回收站；请确认永久删除或取消

@@ -130,7 +130,11 @@ impl KodeWorkbench {
     }
 
     /// Closes clean views backed by the deleted path and clears stale stamps/conflicts.
-    fn reconcile_deleted_path(&mut self, relative_path: &str, is_dir: bool) {
+    pub(in crate::workbench_app::controller) fn reconcile_deleted_path(
+        &mut self,
+        relative_path: &str,
+        is_dir: bool,
+    ) {
         let normalized = relative_path.replace('\\', "/");
         let affected_docs: Vec<(DocumentId, bool)> = self
             .registry
@@ -149,6 +153,8 @@ impl KodeWorkbench {
                 }
             }
         }
+        self.explorer.remove_deleted_selection(&normalized, is_dir);
+        self.git_refresh_dirty = true;
         self.sync_split_layout();
     }
 }

@@ -95,10 +95,21 @@ impl KodeWorkbench {
     }
 
     /// Records application-initiated path rewrites before asynchronous refresh publishes rows.
+    ///
+    /// Also rebinds Explorer selection paths and marks Git badges dirty so moved/renamed items
+    /// (single or multi-select) remain highlighted and trigger a fresh Git status scan.
     pub(crate) fn note_explorer_renames(&mut self, rewrites: &[crate::explorer::ops::PathRewrite]) {
+        let pairs: Vec<(String, String)> = rewrites
+            .iter()
+            .map(|rw| (rw.old_path.clone(), rw.new_path.clone()))
+            .collect();
         for rewrite in rewrites {
             self.explorer
                 .note_path_rename(&rewrite.old_path, &rewrite.new_path);
+        }
+        if !pairs.is_empty() {
+            self.explorer.rebind_selection_paths(&pairs);
+            self.git_refresh_dirty = true;
         }
     }
 

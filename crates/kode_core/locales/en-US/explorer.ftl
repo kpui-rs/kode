@@ -83,3 +83,23 @@ explorer-menu-folders-first = Folders Always on Top
 explorer-setting-sort-by = Explorer Sort Order
 explorer-setting-sort-by-desc = Sort siblings in the Project tree by name or file extension.
 explorer-setting-folders-first-desc = Keep directories grouped above files when sorting the Project tree.
+
+# Wave 56 Explorer multi-select drag-and-drop and delete safety
+explorer-drag-same-parent = Item is already in this folder
+explorer-drag-moved-one = Moved { $name }
+explorer-drag-moved-batch = Moved { $count } items to { $dest }
+explorer-drag-copied-one = Copied { $name }
+explorer-drag-copied-batch = Copied { $count } items to { $dest }
+explorer-drag-ghost-move-one = Moving { $name }
+explorer-drag-ghost-move-many = Moving { $count } items
+explorer-drag-ghost-copy-one = Copying { $name }
+explorer-drag-ghost-copy-many = Copying { $count } items
+explorer-drag-root-label = project root
+explorer-trash-confirm-batch-msg = Delete { $count } selected items?
+explorer-trash-confirm-batch-more = …and { $count } more
+explorer-trash-confirm-batch-notice = Confirm moving { $count } selected items to Recycle Bin
+explorer-permanent-delete-title = Permanently delete { $label } "{ $path }"?
+explorer-permanent-delete-warning = Recycle Bin is unavailable on this volume. Deleting permanently cannot be undone.
+explorer-permanent-delete-action = Permanently Delete
+explorer-permanent-delete-skipped = Recycle Bin unavailable; confirm permanent delete or cancel ({ $remaining } remaining skipped)
+explorer-permanent-delete-unavailable = Recycle Bin is unavailable on this volume; confirm permanent delete or cancel

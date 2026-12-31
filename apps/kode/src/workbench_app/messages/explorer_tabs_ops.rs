@@ -48,6 +48,7 @@ pub(super) fn try_reduce_w8_ops(
         }
         WorkbenchMsg::ExplorerTrashCancel => {
             state.shell.w6.explorer_trash_confirm = None;
+            crate::workbench_app::emit::project::explorer::set_trash_batch_mirror(Vec::new());
             let _ = super::reduce::with_controller(state, |c| {
                 c.explorer_ops_mut().clear_pending_trash_batch();
                 c.explorer_ops_mut().state_mut().cancel_trash();
@@ -177,6 +178,7 @@ pub(crate) fn confirm_explorer_trash(state: &mut WorkbenchState) -> Result<(), S
     use crate::workbench_app::controller::explorer_ops::ExplorerBatchTrashOutcome;
     use crate::workbench_app::emit::statusbar::pickers::PermanentDeleteConfirmState;
     let _ = state.shell.w6.explorer_trash_confirm.take();
+    crate::workbench_app::emit::project::explorer::set_trash_batch_mirror(Vec::new());
     let (expected_gen, outcome) = {
         let mut c = super::reduce::controller_mut(state)?;
         let expected_gen = c.workspace_gen();
@@ -201,9 +203,9 @@ pub(crate) fn confirm_explorer_trash(state: &mut WorkbenchState) -> Result<(), S
                 path, is_dir, expected_gen, focused_cancel: true,
             });
             let text = if remaining > 0 {
-                format!("Recycle Bin unavailable; confirm permanent delete or cancel ({remaining} remaining skipped)")
+                tr_args("explorer-permanent-delete-skipped", &[("remaining", ArgValue::Int(remaining as i64))])
             } else {
-                "Recycle Bin is unavailable on this volume; confirm permanent delete or cancel".to_string()
+                tr("explorer-permanent-delete-unavailable")
             };
             set_typed_notice(state, ToastSeverity::Warning, text, "Explorer");
             Ok(())

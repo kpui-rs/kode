@@ -151,6 +151,109 @@ impl ExplorerSelection {
         let all = self.paths();
         selection_roots(&all)
     }
+
+    /// Rewrites selected, primary, and anchor paths after renames or folder moves.
+    ///
+    /// Keeps multi-selection intact across both exact file moves and parent-folder prefix moves.
+    pub(crate) fn rebind_paths(&mut self, rewrites: &[(String, String)]) -> bool {
+        if rewrites.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        let updated: BTreeSet<String> = self
+            .selected_set
+            .iter()
+            .map(|existing| match rewrite_path_once(existing, rewrites) {
+                Some(next) => {
+                    changed = true;
+                    next
+                }
+                None => existing.clone(),
+            })
+            .collect();
+        if changed {
+            self.selected_set = updated;
+        }
+        if let Some(ref primary) = self.primary_selected
+            && let Some(next) = rewrite_path_once(primary, rewrites)
+        {
+            self.primary_selected = Some(next);
+            changed = true;
+        }
+        if let Some(ref anchor) = self.range_anchor
+            && let Some(next) = rewrite_path_once(anchor, rewrites)
+        {
+            self.range_anchor = Some(next);
+            changed = true;
+        }
+        changed
+    }
+
+    /// Removes a deleted file or every descendant under a deleted folder from selection state.
+    pub(crate) fn remove_deleted_path(&mut self, deleted_path: &str, is_dir: bool) -> bool {
+        let matches = |candidate: &str| {
+            let norm = candidate.replace('\\', "/");
+            if is_dir {
+                super::ops::is_same_or_descendant(deleted_path, &norm)
+            } else {
+                #[cfg(windows)]
+                {
+                    norm.eq_ignore_ascii_case(deleted_path)
+                }
+                #[cfg(not(windows))]
+                {
+                    norm == deleted_path
+                }
+            }
+        };
+        let before = self.selected_set.len();
+        self.selected_set.retain(|p| !matches(p));
+        let mut changed = self.selected_set.len() != before;
+        if self.primary_selected.as_deref().is_some_and(matches) {
+            self.primary_selected = self.selected_set.iter().next_back().cloned();
+            changed = true;
+        }
+        if self.range_anchor.as_deref().is_some_and(matches) {
+            self.range_anchor = self.primary_selected.clone();
+            changed = true;
+        }
+        changed
+    }
+}
+
+/// Maps one relative path through the first matching rename or folder-prefix rewrite.
+fn rewrite_path_once(path: &str, rewrites: &[(String, String)]) -> Option<String> {
+    let norm = path.trim().replace('\\', "/");
+    let norm = norm.trim_matches('/');
+    for (old_raw, new_raw) in rewrites {
+        let old_norm = old_raw.trim().replace('\\', "/");
+        let old_norm = old_norm.trim_matches('/');
+        let new_norm = new_raw.trim().replace('\\', "/");
+        let new_norm = new_norm.trim_matches('/');
+        if old_norm.is_empty() || new_norm.is_empty() {
+            continue;
+        }
+        #[cfg(windows)]
+        let matches_exact = norm.eq_ignore_ascii_case(old_norm);
+        #[cfg(not(windows))]
+        let matches_exact = norm == old_norm;
+        if matches_exact {
+            return Some(new_norm.to_owned());
+        }
+        let prefix = format!("{old_norm}/");
+        #[cfg(windows)]
+        let suffix = {
+            let norm_low = norm.to_ascii_lowercase();
+            let prefix_low = prefix.to_ascii_lowercase();
+            norm_low.starts_with(&prefix_low).then(|| &norm[prefix.len()..])
+        };
+        #[cfg(not(windows))]
+        let suffix = norm.strip_prefix(&prefix);
+        if let Some(rest) = suffix {
+            return Some(format!("{new_norm}/{rest}"));
+        }
+    }
+    None
 }
 
 impl super::ExplorerController {
@@ -185,6 +288,20 @@ impl super::ExplorerController {
         self.index_gen = self.index_gen.saturating_add(1);
     }
 
+    /// Rebinds selection entries after move/rename operations and bumps `index_gen` if changed.
+    pub(crate) fn rebind_selection_paths(&mut self, rewrites: &[(String, String)]) {
+        if self.selection.rebind_paths(rewrites) {
+            self.index_gen = self.index_gen.saturating_add(1);
+        }
+    }
+
+    /// Strips a deleted file or folder subtree from selection and bumps `index_gen` if changed.
+    pub(crate) fn remove_deleted_selection(&mut self, deleted_path: &str, is_dir: bool) {
+        if self.selection.remove_deleted_path(deleted_path, is_dir) {
+            self.index_gen = self.index_gen.saturating_add(1);
+        }
+    }
+
     /// Returns all currently selected paths in deterministic order.
     #[must_use]
     pub(crate) fn selected_paths(&self) -> Vec<String> {
@@ -195,5 +312,28 @@ impl super::ExplorerController {
     #[must_use]
     pub(crate) fn selection_roots(&self) -> Vec<String> {
         self.selection.roots()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selection_rebind_and_delete_preserve_valid_entries_and_drop_stale_ones() {
+        let mut sel = ExplorerSelection::default();
+        sel.select_single(Some("src/old".to_owned()));
+        sel.toggle("src/old/a.rs");
+        sel.toggle("keep.rs");
+        assert!(sel.rebind_paths(&[("src/old".to_owned(), "dst/new".to_owned())]));
+        assert_eq!(
+            sel.paths(),
+            vec!["dst/new".to_owned(), "dst/new/a.rs".to_owned(), "keep.rs".to_owned()]
+        );
+        assert_eq!(sel.primary(), Some("keep.rs"));
+        assert!(sel.remove_deleted_path("dst/new", true));
+        assert_eq!(sel.paths(), vec!["keep.rs".to_owned()]);
+        assert_eq!(sel.primary(), Some("keep.rs"));
+        assert!(!sel.remove_deleted_path("missing.rs", false));
     }
 }

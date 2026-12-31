@@ -26,8 +26,95 @@ pub(super) fn format_drop_reject_reason(reason: &DropRejectReason) -> String {
         DropRejectReason::StaleWorkspaceGeneration { .. } => tr("explorer-drag-stale"),
         DropRejectReason::RootProtected => tr("explorer-drag-root-protected"),
         DropRejectReason::InvalidDestination(_) => tr("explorer-drag-invalid-dest"),
-        DropRejectReason::SameParentNoOp { .. } | DropRejectReason::NoActiveDrag => String::new(),
+        DropRejectReason::SameParentNoOp { .. } => tr("explorer-drag-same-parent"),
+        DropRejectReason::NoActiveDrag => String::new(),
     }
+}
+
+/// Clears all transient Explorer drag mirrors atomically so overlays never linger stale.
+pub(super) fn clear_drag_mirrors() {
+    use crate::workbench_app::emit::project::explorer::{
+        set_drag_active_mirror, set_drag_copy_mirror, set_drag_ghost_mirror,
+        set_drag_hover_invalid_mirror,
+    };
+    set_drag_active_mirror(false);
+    set_drag_copy_mirror(false);
+    set_drag_hover_invalid_mirror(false);
+    set_drag_ghost_mirror(None);
+}
+
+/// User-facing toast feedback emitted after a drag-and-drop move or copy batch finishes.
+pub(super) enum DragCommitFeedback {
+    Success(String),
+    Warning(String),
+}
+
+/// Formats a concise `Success` (or `Warning` if partial source retained) drag commit toast.
+pub(super) fn format_drag_commit_feedback(
+    outcome: &crate::explorer::ops::DragDropOutcome,
+    target_dir: &str,
+    copy_mode: bool,
+) -> Option<DragCommitFeedback> {
+    if let Some(warning) = outcome.warnings.first() {
+        return Some(DragCommitFeedback::Warning(warning.clone()));
+    }
+    let clean_dest = target_dir.trim().replace('\\', "/");
+    let dest_trim = clean_dest.trim_matches('/');
+    let dest_label = if dest_trim.is_empty() || dest_trim == "." {
+        tr("explorer-drag-root-label")
+    } else {
+        dest_trim.to_owned()
+    };
+    let (count, single_path) = if copy_mode {
+        (outcome.copied.len(), outcome.copied.first().map(String::as_str))
+    } else {
+        (
+            outcome.rewrites.len(),
+            outcome.rewrites.first().map(|rw| rw.new_path.as_str()),
+        )
+    };
+    if count == 0 {
+        return None;
+    }
+    let text = if count == 1 {
+        let raw = single_path.unwrap_or("");
+        let leaf = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
+        let key = if copy_mode {
+            "explorer-drag-copied-one"
+        } else {
+            "explorer-drag-moved-one"
+        };
+        tr_args(key, &[("name", ArgValue::Str(leaf))])
+    } else {
+        let key = if copy_mode {
+            "explorer-drag-copied-batch"
+        } else {
+            "explorer-drag-moved-batch"
+        };
+        tr_args(
+            key,
+            &[
+                ("count", ArgValue::Int(count as i64)),
+                ("dest", ArgValue::Str(&dest_label)),
+            ],
+        )
+    };
+    Some(DragCommitFeedback::Success(text))
+}
+
+/// Publishes drag completion feedback to both toast notifications and `shell.notice`.
+pub(super) fn notify_drag_committed(state: &mut WorkbenchState, feedback: DragCommitFeedback) {
+    let (severity, text) = match feedback {
+        DragCommitFeedback::Success(text) => (ToastSeverity::Success, text),
+        DragCommitFeedback::Warning(text) => (ToastSeverity::Warning, text),
+    };
+    state.shell.notifications.push_bridged_notice(
+        severity,
+        &text,
+        "Explorer",
+        feedback::current_epoch_ms(),
+    );
+    state.shell.notice = Some(text);
 }
 
 /// Returns whether hovering `target_dir` is a valid drop destination for `sources`.

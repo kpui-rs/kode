@@ -151,6 +151,7 @@ impl KodeWorkbench {
                 .confirm_trash_with(expected_gen, |p| trash_fn(p))
             {
                 Ok(path) => {
+                    self.reconcile_deleted_path(&path, self.root.join(&path).is_dir());
                     self.invalidate_quick_open_index();
                     let _ = self.refresh_workspace();
                     ExplorerBatchTrashOutcome::Trashed(vec![path])
@@ -193,6 +194,7 @@ impl KodeWorkbench {
                 .confirm_trash_with(expected_gen, |p| trash_fn(p))
             {
                 Ok(done) => {
+                    self.reconcile_deleted_path(&done, is_dir);
                     self.invalidate_quick_open_index();
                     let _ = self.refresh_workspace();
                     trashed.push(done);

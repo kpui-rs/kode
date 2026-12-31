@@ -11,6 +11,7 @@ use kode_core::workspace::FileOpLifecycle;
 use super::WorkbenchState;
 use crate::explorer::ops::DropRejectReason;
 use crate::workbench_app::controller::KodeWorkbench;
+use crate::workbench_app::emit::project::explorer as ex_ui;
 use crate::workbench_app::i18n::tr_args;
 
 mod helpers;
@@ -125,22 +126,27 @@ pub(crate) const fn encode_row_click(path_id: u64, directory: bool) -> u64 {
 }
 
 /// Updates pointer coordinates for a pending or active Explorer drag (4px arming threshold).
-pub(crate) fn update_drag_pointer(
-    state: &mut WorkbenchState,
-    x: f32,
-    y: f32,
-    copy_mode: bool,
-) -> bool {
-    let Ok(mut c) = state.controller.try_borrow_mut() else {
-        return false;
-    };
+pub(crate) fn update_drag_pointer(state: &mut WorkbenchState, x: f32, y: f32, copy_mode: bool) -> bool {
+    let Ok(mut c) = state.controller.try_borrow_mut() else { return false; };
     let armed = c.explorer_ops_mut().drag_mut().update_pointer(x, y, copy_mode);
     let copy_active = armed && c.explorer_ops().drag().is_copy_mode();
-    crate::workbench_app::emit::project::explorer::set_drag_copy_mirror(copy_active);
+    let mut hover_invalid = false;
+    ex_ui::set_drag_copy_mirror(copy_active);
     if let Some(hover) = c.explorer_ops().drag_hover_dir() {
-        let valid = is_drop_target_valid(c.explorer_ops().drag_sources(), hover, copy_active);
-        crate::workbench_app::emit::project::explorer::set_drag_hover_invalid_mirror(!valid);
+        hover_invalid = !is_drop_target_valid(c.explorer_ops().drag_sources(), hover, copy_active);
+        ex_ui::set_drag_hover_invalid_mirror(hover_invalid);
     }
+    let ghost = armed
+        .then(|| {
+            ex_ui::DragGhostSnapshot::from_sources(
+                c.explorer_ops().drag_sources(),
+                ex_ui::DragGhostMode::from_copy_flag(copy_active),
+                Some((x, y)),
+                ex_ui::DropHoverValidity::from_invalid_flag(hover_invalid),
+            )
+        })
+        .flatten();
+    ex_ui::set_drag_ghost_mirror(ghost);
     armed
 }
 
@@ -176,14 +182,8 @@ pub(crate) fn poll_drag_tick(
 /// Dispatches Explorer pointer drag begin, hover, leave, release, drop, cancel, and filter payloads.
 pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Result<(), String> {
     let (tag, path_id) = (raw & 0xFF, raw >> 8);
-    if tag == 21 {
-        let _ = crate::workbench_app::emit::project::explorer::new_popup::close_new_popup();
-        return Ok(());
-    }
-    if tag == 22 {
-        let _ = crate::workbench_app::emit::project::explorer::new_popup::select_item(path_id as usize);
-        return Ok(());
-    }
+    if tag == 21 { let _ = ex_ui::new_popup::close_new_popup(); return Ok(()); }
+    if tag == 22 { let _ = ex_ui::new_popup::select_item(path_id as usize); return Ok(()); }
     if matches!(tag, 10..=13 | 19 | 20 | 23..=25) {
         return reduce_explorer_filter_action(state, tag, path_id);
     }
@@ -192,9 +192,7 @@ pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Resu
     }
     if tag == 0 {
         state.shell.w6.explorer_drag_hover = None;
-        crate::workbench_app::emit::project::explorer::set_drag_active_mirror(false);
-        crate::workbench_app::emit::project::explorer::set_drag_copy_mirror(false);
-        crate::workbench_app::emit::project::explorer::set_drag_hover_invalid_mirror(false);
+        helpers::clear_drag_mirrors();
         return super::reduce::with_controller(state, |c| {
             c.explorer_ops_mut().cancel_drag();
             Ok(())
@@ -205,18 +203,18 @@ pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Resu
         return Ok(());
     }
     let origin = state.shell.w6.last_pointer_pos.map(|p| (p.x.0, p.y.0));
-    let (next_hover, rejected) = apply_drag_tag(state, tag, path, origin)?;
+    let (next_hover, outcome) = apply_drag_tag(state, tag, path, origin)?;
     if tag == 1 {
-        crate::workbench_app::emit::project::explorer::set_drag_active_mirror(true);
-        crate::workbench_app::emit::project::explorer::set_drag_hover_invalid_mirror(false);
+        ex_ui::set_drag_active_mirror(true);
+        ex_ui::set_drag_hover_invalid_mirror(false);
     } else if matches!(tag, 3 | 4) {
-        crate::workbench_app::emit::project::explorer::set_drag_active_mirror(false);
-        crate::workbench_app::emit::project::explorer::set_drag_copy_mirror(false);
-        crate::workbench_app::emit::project::explorer::set_drag_hover_invalid_mirror(false);
+        helpers::clear_drag_mirrors();
     }
     state.shell.w6.explorer_drag_hover = next_hover;
-    if let Some(detail) = rejected {
-        helpers::notify_drag_rejected(state, &detail);
+    match outcome {
+        DragTagOutcome::None => {}
+        DragTagOutcome::Committed(feedback) => helpers::notify_drag_committed(state, feedback),
+        DragTagOutcome::Rejected(detail) => helpers::notify_drag_rejected(state, &detail),
     }
     Ok(())
 }
@@ -234,10 +232,7 @@ fn dispatch_click_or_mode(state: &mut WorkbenchState, tag: u64, path_id: u64) ->
             };
             select_row_with_mode(state, path_id, mode).map(Some)
         }
-        16 => {
-            crate::workbench_app::emit::project::explorer::set_drag_copy_mirror(path_id != 0);
-            super::reduce::with_controller(state, |c| { c.explorer_ops_mut().drag_mut().set_copy_mode(path_id != 0); Ok(()) }).map(Some)
-        }
+        16 => { ex_ui::set_drag_copy_mirror(path_id != 0); super::reduce::with_controller(state, |c| { c.explorer_ops_mut().drag_mut().set_copy_mode(path_id != 0); Ok(()) }).map(Some) }
         17 => select_row_with_mode(state, path_id, ExplorerClickMode::Toggle).map(Some),
         18 => select_row_with_mode(state, path_id, ExplorerClickMode::Range).map(Some),
         _ => Ok(None),
@@ -256,13 +251,20 @@ fn resolve_drag_path(state: &WorkbenchState, tag: u64, path_id: u64) -> Option<S
         .and_then(|p| p.get(path_id).map(str::to_owned))
 }
 
+/// Side-effect feedback emitted after applying one Explorer drag lifecycle tag.
+enum DragTagOutcome {
+    None,
+    Committed(helpers::DragCommitFeedback),
+    Rejected(String),
+}
+
 /// Applies one drag lifecycle tag inside a scoped controller borrow.
 fn apply_drag_tag(
     state: &mut WorkbenchState,
     tag: u64,
     path: Option<String>,
     pointer_origin: Option<(f32, f32)>,
-) -> Result<(Option<String>, Option<String>), String> {
+) -> Result<(Option<String>, DragTagOutcome), String> {
     let mut c = super::reduce::controller_mut(state)?;
     match tag {
         1 => {
@@ -276,53 +278,62 @@ fn apply_drag_tag(
                 };
                 if let Some(origin) = pointer_origin {
                     let _ = c.explorer_ops_mut().begin_drag_pending(sources, origin, false, ws_gen);
+                    ex_ui::set_drag_ghost_mirror(None);
                 } else {
                     let _ = c.explorer_ops_mut().begin_drag(sources, ws_gen);
+                    ex_ui::set_drag_ghost_mirror(ex_ui::DragGhostSnapshot::from_sources(
+                        c.explorer_ops().drag_sources(),
+                        ex_ui::DragGhostMode::Move,
+                        None,
+                        ex_ui::DropHoverValidity::Valid,
+                    ));
                 }
             }
-            Ok((None, None))
+            Ok((None, DragTagOutcome::None))
         }
         2 => {
-            if let Some(dir) = path {
+            if let Some(dir) = path && c.explorer_ops().drag().is_active() {
                 let copy_mode = c.explorer_ops().drag().is_copy_mode();
                 let valid = is_drop_target_valid(c.explorer_ops().drag_sources(), &dir, copy_mode);
-                crate::workbench_app::emit::project::explorer::set_drag_hover_invalid_mirror(!valid);
+                ex_ui::set_drag_hover_invalid_mirror(!valid);
+                ex_ui::set_drag_ghost_invalid(!valid);
                 let collapsed = valid && c.explorer_is_collapsed_dir(&dir);
                 c.explorer_ops_mut().drag_mut().update_hover_timed(Some(dir), collapsed, std::time::Instant::now());
             }
-            Ok((c.explorer_ops().drag_hover_dir().map(str::to_owned), None))
+            Ok((c.explorer_ops().drag_hover_dir().map(str::to_owned), DragTagOutcome::None))
         }
-        3 => path.map_or(Ok((None, None)), |target| commit_or_cancel_self(&mut c, &target)),
+        3 => path.map_or(Ok((None, DragTagOutcome::None)), |target| commit_or_cancel_self(&mut c, &target)),
         4 => {
             if !c.explorer_ops().drag().is_armed() {
                 c.explorer_ops_mut().cancel_drag();
-                return Ok((None, None));
+                return Ok((None, DragTagOutcome::None));
             }
             match c.explorer_ops().drag_hover_dir().map(str::to_owned) {
                 Some(target) => commit_or_cancel_self(&mut c, &target),
-                None => { c.explorer_ops_mut().cancel_drag(); Ok((None, None)) }
+                None => { c.explorer_ops_mut().cancel_drag(); Ok((None, DragTagOutcome::None)) }
             }
         }
         5 => {
             if let Some(dir) = path && c.explorer_ops().drag_hover_dir() == Some(dir.as_str()) {
                 c.explorer_ops_mut().hover_drop_target(None);
-                crate::workbench_app::emit::project::explorer::set_drag_hover_invalid_mirror(false);
+                ex_ui::set_drag_hover_invalid_mirror(false);
+                ex_ui::set_drag_ghost_invalid(false);
             }
-            Ok((c.explorer_ops().drag_hover_dir().map(str::to_owned), None))
+            Ok((c.explorer_ops().drag_hover_dir().map(str::to_owned), DragTagOutcome::None))
         }
-        _ => Ok((None, None)),
+        _ => Ok((None, DragTagOutcome::None)),
     }
 }
 
-/// Cancels silently when moving onto the single dragged source; copies when copy mode is active.
+/// Cancels silently when clicking a single folder; commits moves/copies and reports feedback.
 fn commit_or_cancel_self(
     c: &mut KodeWorkbench,
     target_dir: &str,
-) -> Result<(Option<String>, Option<String>), String> {
+) -> Result<(Option<String>, DragTagOutcome), String> {
     let copy_mode = c.explorer_ops().drag().is_copy_mode();
     if !copy_mode && c.explorer_ops().drag_sources() == [target_dir] {
         c.explorer_ops_mut().cancel_drag();
-        return Ok((None, None));
+        return Ok((None, DragTagOutcome::None));
     }
     let ws_gen = c.workspace_gen();
     let ops = FileOpLifecycle::new(PathBuf::from(c.workspace_root_str()));
@@ -337,12 +348,11 @@ fn commit_or_cancel_self(
             if let Some(first_copy) = outcome.copied.first() {
                 c.select_explorer_path(first_copy.clone());
             }
-            Ok((None, None))
+            let feedback = helpers::format_drag_commit_feedback(&outcome, target_dir, copy_mode);
+            Ok((None, feedback.map_or(DragTagOutcome::None, DragTagOutcome::Committed)))
         }
-        Err(DropRejectReason::SameParentNoOp { .. } | DropRejectReason::NoActiveDrag) => {
-            Ok((None, None))
-        }
-        Err(reason) => Ok((None, Some(helpers::format_drop_reject_reason(&reason)))),
+        Err(DropRejectReason::NoActiveDrag) => Ok((None, DragTagOutcome::None)),
+        Err(reason) => Ok((None, DragTagOutcome::Rejected(helpers::format_drop_reject_reason(&reason)))),
     }
 }
 
@@ -431,7 +441,7 @@ fn apply_explorer_dispatch(
             state.shell.w6.explorer_rename_prompt = Some((target, base_name));
             crate::workbench_app::input::explorer_view::sync_inline_name_mirror(state);
         }
-        D::TrashConfirmationOpened => state.shell.w6.explorer_trash_confirm = Some((target, is_dir)),
+        D::TrashConfirmationOpened => { ex_ui::set_trash_batch_mirror(Vec::new()); state.shell.w6.explorer_trash_confirm = Some((target, is_dir)); }
         D::ClipboardStaged(mode) => {
             let is_cut = mode == ExplorerClipboardMode::Cut;
             let key = if is_cut { "dialog-explorer-cut" } else { "dialog-explorer-copied" };
@@ -480,3 +490,7 @@ mod action_tests;
 #[cfg(test)]
 #[path = "explorer_drag/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "explorer_drag/w56_tests.rs"]
+mod w56_tests;
