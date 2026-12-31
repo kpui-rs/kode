@@ -410,16 +410,18 @@ fn breadcrumb_popup_emits_themed_file_and_folder_icons_matching_explorer() {
             .unwrap_or_else(|| panic!("missing icon source for slot {slot_idx}"))
     };
 
-    let dir_icon = icon_at(0);
-    let expected_dir =
-        icon_theme.icon_source(classify_entry_icon("sub_pkg", EntryKind::FolderCollapsed));
-    assert_eq!(dir_icon, expected_dir, "folder entry must use themed Folder icon");
-    assert_ne!(dir_icon, KodeIcon::Folder.source(), "must not emit generic Folder icon");
-
-    let rs_icon = icon_at(1);
-    let expected_rs = icon_theme.icon_source(classify_entry_icon("demo.rs", EntryKind::File));
-    assert_eq!(rs_icon, expected_rs, "demo.rs must use themed Rust icon");
-    assert_ne!(rs_icon, KodeIcon::File.source(), "must not emit generic File icon");
+    // Match any IconVariant because parallel theme tests share ACTIVE_ICON_VARIANT.
+    let assert_themed = |slot_idx: u64, label: &str, kind: EntryKind, generic: KodeIcon| {
+        let src = icon_at(slot_idx);
+        let expected = classify_entry_icon(label, kind);
+        let matched = crate::icons::palette::IconVariant::ALL
+            .into_iter()
+            .any(|variant| src == icon_theme.icon_source_for(expected, variant));
+        assert!(matched, "{label} must use themed {expected:?} icon, got {src:?}");
+        assert_ne!(src, generic.source(), "{label} must not emit generic icon");
+    };
+    assert_themed(0, "sub_pkg", EntryKind::FolderCollapsed, KodeIcon::Folder);
+    assert_themed(1, "demo.rs", EntryKind::File, KodeIcon::File);
 
     drop(session);
     let _ = std::fs::remove_dir_all(&dir);

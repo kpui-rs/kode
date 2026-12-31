@@ -339,14 +339,18 @@ fn apply_commit_menu_outcome(state: &mut WorkbenchState, outcome: CommitMenuExec
     };
     match outcome {
         CommitMenuExecution::CopiedToClipboard { label, text } => {
-            let notice = if label == "git-w25-patch-created" {
-                tr_args(label, &[("path", ArgValue::Str(&text))])
+            // Show only the patch basename in the toast body so 96-char toast elision never clips `.patch`.
+            let (notice, toast) = if label == "git-w25-patch-created" {
+                let name = std::path::Path::new(&text).file_name().and_then(std::ffi::OsStr::to_str).unwrap_or(&text);
+                (tr_args(label, &[("path", ArgValue::Str(&text))]), tr_args(label, &[("path", ArgValue::Str(name))]))
             } else {
                 let item = tr(label);
-                tr_args("git-copied-item", &[("label", ArgValue::Str(&item))])
+                let msg = tr_args("git-copied-item", &[("label", ArgValue::Str(&item))]);
+                (msg.clone(), msg)
             };
             state.pending_commands.push(PlatformCommand::SetClipboardText { text });
-            push_toast(state, ToastSeverity::Success, &notice);
+            state.shell.notifications.push_bridged_notice(ToastSeverity::Success, &toast, "Git", super::feedback::current_epoch_ms());
+            state.shell.notice = Some(notice);
         }
         CommitMenuExecution::RequestCreateBranch { target_oid, short_oid, repo_root } => {
             state.shell.open_popup = Some(PopupKind::Branch);
