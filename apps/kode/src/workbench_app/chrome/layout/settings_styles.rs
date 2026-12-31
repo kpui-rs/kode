@@ -9,44 +9,33 @@ mod dropdown;
 mod forms;
 mod frame;
 mod plugins;
-mod plugins_detail;
-mod scroll;
-mod stepper;
-mod switches;
 
 pub(crate) use self::dropdown::DropdownStyles;
-pub(crate) use self::forms::FormStyles;
-pub(crate) use self::plugins::{PLUGIN_TILE_COUNT, PluginPageStyles};
-pub(crate) use self::stepper::StepperStyles;
+pub(crate) use self::forms::{FormStyles, StepperStyles};
 #[cfg(test)]
-pub(crate) use self::stepper::{
-    STEPPER_BTN_WIDTH_PX, STEPPER_GAP_PX, STEPPER_INPUT_WIDTH_PX,
-};
+pub(crate) use self::forms::{STEPPER_BTN_WIDTH_PX, STEPPER_GAP_PX, STEPPER_INPUT_WIDTH_PX};
+pub(crate) use self::plugins::{PLUGIN_TILE_COUNT, PluginPageStyles};
 
 use kpui::kernel::RegisterError;
 use kpui::prelude::{
     AppSetup, ColorVal, CursorIcon, Edges, LayoutStyle, Px, Sizing, StyleEntry, StyleId,
-    TransitionSpec, ValueState,
+    TransitionSpec, ValueState, VariantSet,
 };
-use kpui::style::{
-    AlignItems, JustifyContent, Overflow, OverflowAxes, PaintOverride, PaintStyle, VariantSet,
-};
+use kpui::style::{AlignItems, JustifyContent, PaintOverride, PaintStyle};
 use kpui::types::{Color, Corners, StateMask};
 
 use super::super::tokens::{
-    self, CONTROL_GAP, FONT_STATUS, FONT_SUB_XS, FONT_TITLE, HEADER_TITLE_MAX_W,
+    self, CONTROL_GAP, FONT_MICRO, FONT_SUB_XS, FONT_TITLE, HEADER_TITLE_MAX_W,
     HEADER_TITLE_MIN_W, MICRO_GAP, PANEL_INSET, SETTINGS_SIDEBAR_MAX_W, SETTINGS_SIDEBAR_MIN_W,
     TIGHT_GAP,
 };
 use super::super::{card, column, container, fixed, grow, grow_min_zero, intern, no_padding, row};
+use super::spec::{clip_all, edges, hover_active, interactive, ov_bg_fg, pad_lr, paint_card, ui_font};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
 
 /// Style handles shared by current and retained Settings render helpers.
-#[allow(
-    dead_code,
-    reason = "Legacy settings render helpers retain their style handles"
-)]
+#[allow(dead_code, reason = "Legacy settings render helpers retain their style handles")]
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SettingsStyles {
     pub(crate) dialog: StyleId,
@@ -112,19 +101,6 @@ pub(crate) struct SettingsStyles {
     pub(crate) plugins: PluginPageStyles,
 }
 
-struct SidebarStyles {
-    header: StyleId,
-    header_group: StyleId,
-    header_title: StyleId,
-    header_btn: StyleId,
-    sidebar: StyleId,
-    search_box: StyleId,
-    search_box_active: StyleId,
-    group_label: StyleId,
-    nav_item: StyleId,
-    nav_item_active: StyleId,
-}
-
 /// Registers every Settings card, 2×4 theme swatch grid, switch, badge, and sidebar style.
 pub(crate) fn register(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
@@ -134,333 +110,137 @@ pub(crate) fn register(
 }
 
 /// Registers Settings styles scaled to one `ui_font_size` tier (`12..=16 px`).
+#[allow(clippy::too_many_lines, reason = "Flat table registering all Settings style handles")]
 pub(crate) fn register_for_ui_font(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
     ui_font_size: u8,
 ) -> Result<SettingsStyles, RegisterError> {
     let metrics = tokens::ui_scale_metrics(ui_font_size);
-    let nav = register_sidebar(setup, colors, metrics)?;
+    let sp = tokens::spacing();
+    let rad = tokens::radii();
+    let fs = tokens::font_scale();
+    let clip = clip_all();
+    let font_px = ui_font(metrics);
+
     let shell = frame::register(setup, colors)?;
     let body = content::register_content_for_metrics(setup, colors, metrics)?;
-    let scroll = scroll::register(setup, colors)?;
-    let buttons = buttons::register_for_metrics(setup, colors, metrics)?;
-    let (switch_track_off, switch_track_on, switch_knob, segmented_group) =
-        register_controls(setup, colors)?;
+    let btns = buttons::register_for_metrics(setup, colors, metrics)?;
     let dropdown = dropdown::register_for_metrics(setup, colors, metrics)?;
-    let stepper = stepper::register_for_metrics(setup, colors, metrics)?;
-    let form = forms::register_form_styles(setup, colors, metrics)?;
+    let (form, stepper) = forms::register_form_and_stepper(setup, colors, metrics)?;
     let plugins = plugins::register_plugin_styles(setup, colors, metrics)?;
-    Ok(SettingsStyles {
-        dialog: shell.dialog,
-        right_pane: shell.right_pane,
-        body: shell.body,
-        pane_divider: shell.pane_divider,
-        breadcrumb: shell.breadcrumb,
-        breadcrumb_left: shell.breadcrumb_left,
-        breadcrumb_page: shell.breadcrumb_page,
-        history_btn: shell.history_btn,
-        titlebar: shell.titlebar,
-        title_group: shell.title_group,
-        title_text: shell.title_text,
-        title_close: shell.title_close,
-        scroll_content: scroll.content,
-        scroll_track: scroll.track,
-        scroll_thumb: scroll.thumb,
-        sidebar_tree_viewport: scroll.sidebar_tree_viewport,
-        scroll_row: scroll.scroll_row,
-        keymap_row: buttons.keymap_row,
-        provenance_badge: buttons.provenance_badge,
-        provenance_badge_override: buttons.provenance_badge_override,
-        title_badge_group: buttons.title_badge_group,
-        segment_btn: buttons.segment,
-        segment_btn_active: buttons.segment_active,
-        action_btn: buttons.action,
-        action_btn_primary: buttons.action_primary,
-        action_btn_disabled: buttons.action_disabled,
-        footer_link: buttons.footer_link,
-        footer_primary: buttons.footer_primary,
-        footer_secondary: buttons.footer_secondary,
-        footer_secondary_disabled: buttons.footer_secondary_disabled,
-        footer: shell.footer,
-        header: nav.header,
-        header_group: nav.header_group,
-        header_title: nav.header_title,
-        header_btn: nav.header_btn,
-        sidebar: nav.sidebar,
-        search_box: nav.search_box,
-        search_box_active: nav.search_box_active,
-        group_label: nav.group_label,
-        nav_item: nav.nav_item,
-        nav_item_active: nav.nav_item_active,
-        main_col: body.main_col,
-        section_card: body.section_card,
-        setting_row: body.setting_row,
-        setting_row_highlighted: body.setting_row_highlighted,
-        setting_text_col: body.setting_text_col,
-        setting_desc: body.setting_desc,
-        grid_col: body.grid_col,
-        grid_row: body.grid_row,
-        control_col: body.control_col,
-        compact_btn: body.compact_btn,
-        compact_btn_active: body.compact_btn_active,
-        switch_track_off,
-        switch_track_on,
-        switch_knob,
-        segmented_group,
-        quota_row: body.quota_row,
-        dropdown,
-        stepper,
-        form,
-        plugins,
-    })
-}
 
-/// Registers the compact `44px` header and `200px` clipped sidebar fitting all 16 categories.
-fn register_sidebar(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    metrics: tokens::UiScaleMetrics,
-) -> Result<SidebarStyles, RegisterError> {
-    let sp = tokens::spacing();
-    let fs = tokens::font_scale();
-    let (header, header_group, header_title, header_btn) = register_header(setup, colors)?;
-    let clip = OverflowAxes::all(Overflow::Clip);
-    // A fixed 240px IDE-style tree column leaves the content pane a stable two-tone edge.
-    let nav_width = Sizing::Fixed(Px(
-        240.0_f32.max(SETTINGS_SIDEBAR_MAX_W.0.max(SETTINGS_SIDEBAR_MIN_W.0))
-    ));
-    // Keep zero horizontal padding so the selected navigation bar spans edge-to-edge.
-    let sidebar = container(
-        setup,
-        column(
-            nav_width,
-            grow_min_zero(),
-            Edges::new(sp.s8(), Px(0.0), sp.s8(), Px(0.0)),
-            AlignItems::Stretch,
-        )
-        .with_gap(sp.s8())
-        .with_overflow(OverflowAxes::all(Overflow::Clip)),
-        colors.dock,
-        colors.text_body,
-        fs.sm(),
-    )?;
-    let (search_box, search_box_active) = register_search_boxes(setup, colors, metrics)?;
-    let group_label = intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(
-                row(
-                    grow(),
-                    fixed(15.0),
-                    Edges::new(TIGHT_GAP, sp.s6(), Px(0.0), sp.s8()),
-                    AlignItems::Center,
-                )
-                .with_overflow(clip),
-            )
-            .with_paint(
-                PaintStyle::new()
-                    .with_foreground(ColorVal::literal(colors.text_dim))
-                    .with_font_size(FONT_SUB_XS),
-            ),
-    )?;
-    let (nav_item, nav_item_active) = register_nav_items(setup, colors, metrics)?;
-    Ok(SidebarStyles {
-        header,
-        header_group,
-        header_title,
-        header_btn,
-        sidebar,
-        search_box,
-        search_box_active,
-        group_label,
-        nav_item,
-        nav_item_active,
-    })
-}
-
-fn register_header(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<(StyleId, StyleId, StyleId, StyleId), RegisterError> {
-    let sp = tokens::spacing();
-    let fs = tokens::font_scale();
-    let clip = OverflowAxes::all(Overflow::Clip);
+    // Header & sidebar
     let header = card(
         setup,
-        row(
-            grow(),
-            fixed(44.0),
-            Edges::new(Px(0.0), PANEL_INSET, Px(0.0), sp.s16()),
-            AlignItems::Center,
-        )
-        .with_justify_content(JustifyContent::SpaceBetween)
-        .with_overflow(clip),
-        colors.dock,
-        colors.text_body,
-        fs.base(),
-        colors.divider,
-        Px(0.0),
+        row(grow(), fixed(44.0), pad_lr(sp.s16().0, PANEL_INSET.0), AlignItems::Center)
+            .with_justify_content(JustifyContent::SpaceBetween).with_overflow(clip),
+        colors.dock, colors.text_body, fs.base(), colors.divider, Px(0.0),
     )?;
-    let header_group = container(
-        setup,
-        row(
-            Sizing::FitContent,
-            Sizing::FitContent,
-            no_padding(),
-            AlignItems::Center,
-        )
-        .with_gap(sp.s6()),
-        Color::TRANSPARENT,
-        colors.text_body,
-        FONT_TITLE,
-    )?;
+    let header_group = container(setup, row(Sizing::FitContent, Sizing::FitContent, no_padding(), AlignItems::Center).with_gap(sp.s6()), Color::TRANSPARENT, colors.text_body, FONT_TITLE)?;
     let header_title = intern(
         setup,
         StyleEntry::new()
-            .with_layout(
-                LayoutStyle::new()
-                    .with_width(Sizing::MinMax {
-                        min: HEADER_TITLE_MIN_W,
-                        max: HEADER_TITLE_MAX_W,
-                    })
-                    .with_height(Sizing::FitContent),
-            )
-            .with_paint(
-                PaintStyle::new()
-                    .with_foreground(ColorVal::literal(colors.text_body))
-                    .with_font_size(fs.base()),
-            ),
+            .with_layout(LayoutStyle::new().with_width(Sizing::MinMax { min: HEADER_TITLE_MIN_W, max: HEADER_TITLE_MAX_W }).with_height(Sizing::FitContent))
+            .with_paint(PaintStyle::new().with_foreground(ColorVal::literal(colors.text_body)).with_font_size(fs.base())),
     )?;
-    let header_btn =
-        content::compact_button_style(setup, colors, false, Sizing::FitContent, 24.0, 8.0)?;
-    Ok((header, header_group, header_title, header_btn))
-}
+    let header_btn = content::compact_button_style(setup, colors, false, Sizing::FitContent, 24.0, 8.0)?;
+    let nav_w = Sizing::Fixed(Px(240.0_f32.max(SETTINGS_SIDEBAR_MAX_W.0.max(SETTINGS_SIDEBAR_MIN_W.0))));
+    let sidebar = container(
+        setup,
+        column(nav_w, grow_min_zero(), edges(sp.s8().0, 0.0, sp.s8().0, 0.0), AlignItems::Stretch).with_gap(sp.s8()).with_overflow(clip),
+        colors.dock, colors.text_body, fs.sm(),
+    )?;
+    let search_l = row(grow(), fixed(metrics.settings_search_height_px), pad_lr(sp.s8().0, sp.s6().0), AlignItems::Center).with_gap(CONTROL_GAP).with_overflow(clip);
+    let search_box = interactive(
+        setup, search_l,
+        paint_card(colors.input_bg, colors.text_body, colors.input_border, Edges::all(Px(1.0)), rad.md(), font_px),
+        VariantSet::new().with_rule(StateMask::HOVER, PaintOverride::new().with_border_color(ColorVal::literal(colors.border_hover))),
+        CursorIcon::Text, Some(TransitionSpec::fast()),
+    )?;
+    let search_box_active = intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(search_l)
+            .with_paint(paint_card(colors.input_bg, colors.text_body, colors.accent, Edges::all(Px(1.0)), rad.md(), font_px))
+            .with_cursor(CursorIcon::Text)
+            .with_transition(TransitionSpec::fast()),
+    )?;
+    let group_label = intern(
+        setup,
+        StyleEntry::new()
+            .with_layout(row(grow(), fixed(15.0), edges(TIGHT_GAP.0, sp.s6().0, 0.0, sp.s8().0), AlignItems::Center).with_overflow(clip))
+            .with_paint(PaintStyle::new().with_foreground(ColorVal::literal(colors.text_dim)).with_font_size(FONT_SUB_XS)),
+    )?;
+    let nav_l = row(grow(), fixed((metrics.settings_nav_item_height_px - 2.0).max(24.0)), pad_lr(8.0, 10.0), AlignItems::Center).with_gap(Px(6.0)).with_overflow(clip);
+    let nav_item = interactive(
+        setup, nav_l,
+        super::spec::paint_box(Color::TRANSPARENT, colors.text_body, font_px).with_corner_radii(Corners::all(Px(0.0))),
+        hover_active(ov_bg_fg(colors.list_hover, colors.text_body), Some(ov_bg_fg(colors.active_surface, colors.text_body))),
+        CursorIcon::Pointer, Some(TransitionSpec::fast()),
+    )?;
+    let nav_item_active = interactive(
+        setup, nav_l,
+        super::spec::paint_box(colors.accent_fill, Color::WHITE, font_px).with_corner_radii(Corners::all(Px(0.0))),
+        hover_active(ov_bg_fg(colors.accent_hover, Color::WHITE), Some(ov_bg_fg(colors.accent_active, Color::WHITE))),
+        CursorIcon::Pointer, Some(TransitionSpec::fast()),
+    )?;
 
-/// Registers idle and focused compact sidebar search input styles.
-fn register_search_boxes(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    metrics: tokens::UiScaleMetrics,
-) -> Result<(StyleId, StyleId), RegisterError> {
-    let sp = tokens::spacing();
-    let rad = tokens::radii();
-    let font_px = if metrics.ui_font_px == 13 { FONT_STATUS } else { Px(f32::from(metrics.ui_font_px)) };
-    let search_layout = row(
-        grow(),
-        fixed(metrics.settings_search_height_px),
-        Edges::new(Px(0.0), sp.s6(), Px(0.0), sp.s8()),
-        AlignItems::Center,
-    )
-    .with_gap(CONTROL_GAP)
-    .with_overflow(OverflowAxes::all(Overflow::Clip));
-    Ok((
-        intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(search_layout)
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(colors.input_bg))
-                        .with_foreground(ColorVal::literal(colors.text_body))
-                        .with_border_color(ColorVal::literal(colors.input_border))
-                        .with_border_widths(Edges::all(Px(1.0)))
-                        .with_corner_radii(Corners::all(rad.md()))
-                        .with_font_size(font_px),
-                )
-                .with_variants(VariantSet::new().with_rule(
-                    StateMask::HOVER,
-                    PaintOverride::new().with_border_color(ColorVal::literal(colors.border_hover)),
-                ))
-                .with_cursor(CursorIcon::Text)
-                .with_transition(TransitionSpec::fast()),
-        )?,
-        intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(search_layout)
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(colors.input_bg))
-                        .with_foreground(ColorVal::literal(colors.text_body))
-                        .with_border_color(ColorVal::literal(colors.accent))
-                        .with_border_widths(Edges::all(Px(1.0)))
-                        .with_corner_radii(Corners::all(rad.md()))
-                        .with_font_size(font_px),
-                )
-                .with_cursor(CursorIcon::Text)
-                .with_transition(TransitionSpec::fast()),
-        )?,
-    ))
-}
-
-/// Registers full-bleed edge-to-edge sidebar navigation rows scaled to `metrics` (`12..=16 px`).
-fn register_nav_items(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    metrics: tokens::UiScaleMetrics,
-) -> Result<(StyleId, StyleId), RegisterError> {
-    let font_px = if metrics.ui_font_px == 13 { tokens::font_scale().sm() } else { Px(f32::from(metrics.ui_font_px)) };
-    let row_h = (metrics.settings_nav_item_height_px - 2.0).max(24.0);
-    let nav_layout = row(grow(), fixed(row_h), Edges::new(Px(0.0), Px(10.0), Px(0.0), Px(8.0)), AlignItems::Center)
-        .with_gap(Px(6.0))
-        .with_overflow(OverflowAxes::all(Overflow::Clip));
-    let item = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, bg, fg, hover_bg, active_bg| {
-        intern(
-            setup,
-            StyleEntry::new()
-                .with_layout(nav_layout)
-                .with_paint(
-                    PaintStyle::new()
-                        .with_background(ColorVal::literal(bg))
-                        .with_foreground(ColorVal::literal(fg))
-                        .with_corner_radii(Corners::all(Px(0.0)))
-                        .with_font_size(font_px),
-                )
-                .with_variants(
-                    VariantSet::new()
-                        .with_rule(StateMask::HOVER, PaintOverride::new().with_background(ColorVal::literal(hover_bg)).with_foreground(ColorVal::literal(fg)))
-                        .with_rule(StateMask::ACTIVE, PaintOverride::new().with_background(ColorVal::literal(active_bg)).with_foreground(ColorVal::literal(fg))),
-                )
-                .with_cursor(CursorIcon::Pointer)
-                .with_transition(TransitionSpec::fast()),
-        )
-    };
-    Ok((
-        item(setup, Color::TRANSPARENT, colors.text_body, colors.list_hover, colors.active_surface)?,
-        item(setup, colors.accent_fill, Color::WHITE, colors.accent_hover, colors.accent_active)?,
-    ))
-}
-
-/// Registers pill toggle switch tracks, knob, and segmented selector container.
-fn register_controls(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-) -> Result<(StyleId, StyleId, StyleId, StyleId), RegisterError> {
-    let sp = tokens::spacing();
-    let rad = tokens::radii();
-    let (switch_track_off, switch_track_on, switch_knob) =
-        switches::register_switches(setup, colors)?;
+    // Switches & segmented group
+    let on_hover = kpui::kit::mix(Color::WHITE, colors.switch_on, 0.08);
+    let switch_track_off = switch_track(setup, JustifyContent::Start, colors.switch_off, colors.input_border, colors.switch_off, colors.border_hover)?;
+    let switch_track_on = switch_track(setup, JustifyContent::End, colors.switch_on, colors.switch_on, on_hover, on_hover)?;
+    let switch_knob = card(setup, row(fixed(16.0), fixed(16.0), no_padding(), AlignItems::Center), Color::WHITE, Color::WHITE, FONT_MICRO, Color::WHITE, rad.lg())?;
     let segmented_group = card(
         setup,
-        row(
-            Sizing::FitContent,
-            Sizing::FitContent,
-            Edges::all(MICRO_GAP),
-            AlignItems::Center,
-        )
-        .with_gap(sp.s4())
-        .with_overflow(OverflowAxes::all(Overflow::Clip)),
-        colors.input_bg,
-        colors.text_body,
-        FONT_STATUS,
-        colors.input_border,
-        rad.lg(),
+        row(Sizing::FitContent, Sizing::FitContent, Edges::all(MICRO_GAP), AlignItems::Center).with_gap(sp.s4()).with_overflow(clip),
+        colors.input_bg, colors.text_body, font_px, colors.input_border, rad.lg(),
     )?;
-    Ok((
-        switch_track_off,
-        switch_track_on,
-        switch_knob,
-        segmented_group,
-    ))
+
+    Ok(SettingsStyles {
+        dialog: shell.dialog, right_pane: shell.right_pane, body: shell.body,
+        pane_divider: shell.pane_divider, breadcrumb: shell.breadcrumb,
+        breadcrumb_left: shell.breadcrumb_left, breadcrumb_page: shell.breadcrumb_page,
+        history_btn: shell.history_btn, titlebar: shell.titlebar, title_group: shell.title_group,
+        title_text: shell.title_text, title_close: shell.title_close,
+        scroll_content: shell.scroll_content, scroll_track: shell.scroll_track,
+        scroll_thumb: shell.scroll_thumb, sidebar_tree_viewport: shell.sidebar_tree_viewport,
+        scroll_row: shell.scroll_row, keymap_row: btns.keymap_row,
+        provenance_badge: btns.provenance_badge,
+        provenance_badge_override: btns.provenance_badge_override,
+        title_badge_group: btns.title_badge_group,
+        segment_btn: btns.segment, segment_btn_active: btns.segment_active,
+        action_btn: btns.action, action_btn_primary: btns.action_primary,
+        action_btn_disabled: btns.action_disabled, footer_link: btns.footer_link,
+        footer_primary: btns.footer_primary, footer_secondary: btns.footer_secondary,
+        footer_secondary_disabled: btns.footer_secondary_disabled, footer: shell.footer,
+        header, header_group, header_title, header_btn, sidebar, search_box, search_box_active,
+        group_label, nav_item, nav_item_active,
+        main_col: body.main_col, section_card: body.section_card,
+        setting_row: body.setting_row, setting_row_highlighted: body.setting_row_highlighted,
+        setting_text_col: body.setting_text_col, setting_desc: body.setting_desc,
+        grid_col: body.grid_col, grid_row: body.grid_row, control_col: body.control_col,
+        compact_btn: body.compact_btn, compact_btn_active: body.compact_btn_active,
+        switch_track_off, switch_track_on, switch_knob, segmented_group,
+        quota_row: body.quota_row, dropdown, stepper, form, plugins,
+    })
+}
+
+/// Builds one pill switch track with hover feedback and a 150ms color transition.
+fn switch_track(
+    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
+    justify: JustifyContent,
+    bg: Color,
+    border: Color,
+    hover_bg: Color,
+    hover_border: Color,
+) -> Result<StyleId, RegisterError> {
+    interactive(
+        setup,
+        row(fixed(36.0), fixed(20.0), Edges::all(TIGHT_GAP), AlignItems::Center).with_justify_content(justify),
+        paint_card(bg, Color::WHITE, border, Edges::all(Px(1.0)), PANEL_INSET, FONT_MICRO),
+        VariantSet::new().with_rule(StateMask::HOVER, super::spec::ov_bg_border(hover_bg, hover_border)),
+        CursorIcon::Pointer,
+        Some(TransitionSpec::normal()),
+    )
 }

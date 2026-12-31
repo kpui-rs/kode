@@ -5,23 +5,23 @@
 //! capsules, real table grids, Mermaid cards, and docked/floating TOC rail styles.
 
 mod palette;
-mod toc;
 
-pub(crate) use self::palette::{PreviewPalette, compute_preview_palette};
+pub(crate) use self::palette::compute_preview_palette;
 
 use kpui::kernel::RegisterError;
-use kpui::prelude::{
-    AppSetup, ColorVal, Edges, LayoutStyle, PaintStyle, Px, Sizing, StyleEntry, StyleId,
-    ValueState,
-};
+use kpui::prelude::{AppSetup, Edges, LayoutStyle, Px, Sizing, StyleId, ValueState};
 use kpui::style::{
-    AlignItems, FontFamily, FontStyle, JustifyContent, Overflow, OverflowAxes, TextAlign,
+    AlignItems, Elevation, FontFamily, FontStyle, JustifyContent, TextAlign, TextOverflow,
     WhiteSpace,
 };
-use kpui::types::{Color, Corners, FontWeight};
+use kpui::types::{Color, FontWeight};
 
 use super::super::tokens;
-use super::super::{column, container, fixed, grow_min_zero, intern, no_padding, row};
+use super::super::{column, container, fixed, grow_min_zero, no_padding, row};
+use super::spec::{
+    bg_only, bordered, bottom_line, clip_all, edges, elevated, inline_span, left_line, pad_lr,
+    pad_vh, right_line, table_cell, text_role, top_line,
+};
 use crate::workbench_app::geometry::PANEL_HEADER_H;
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::theme::ThemeColors;
@@ -103,344 +103,139 @@ pub(crate) fn register(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
 ) -> Result<PreviewStyles, RegisterError> {
-    let fs = tokens::font_scale();
+    let (sp, fs, rad) = (tokens::spacing(), tokens::font_scale(), tokens::radii());
+    let clip = clip_all();
     let pal = compute_preview_palette(colors);
-    let (surface, header, body_row, stream_viewport, stream_content) =
-        register_surfaces(setup, colors)?;
-    let (heading1_row, blockquote_box, code_card, code_header, code_body, table_card) =
-        register_cards(setup, colors, pal)?;
-    let (table_header_row, table_row_even, table_row_odd, table_cell_left, table_cell_center, table_cell_right) =
-        register_table_styles(setup, colors, pal)?;
-    let cards = register_rich_cards(setup, colors, pal)?;
+    let fg = colors.text_body;
+    let div = colors.divider;
+    let b1 = Edges::all(tokens::DIVIDER_PX);
+    let bl = bottom_line(tokens::DIVIDER_PX.0);
+    let rl = right_line(tokens::DIVIDER_PX.0);
+    let ll = left_line(tokens::DIVIDER_PX.0);
+    let col_fit = column(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Stretch).with_overflow(clip);
+    let row_fit = row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Stretch).with_overflow(clip);
+
+    let surface = container(setup, column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip), colors.card, fg, fs.base())?;
+    let header = bordered(
+        setup,
+        row(grow_min_zero(), fixed(PANEL_HEADER_H), pad_lr(sp.s12().0, sp.s12().0), AlignItems::Center)
+            .with_justify_content(JustifyContent::SpaceBetween).with_gap(sp.s8()).with_overflow(clip),
+        colors.dock, fg, div, bl, Px(0.0), fs.sm(),
+    )?;
+    let body_row = container(setup, row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip), colors.card, fg, fs.base())?;
+    let stream_viewport = container(setup, column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip), Color::TRANSPARENT, fg, fs.base())?;
+    let stream_content = container(
+        setup,
+        column(grow_min_zero(), Sizing::FitContent, edges(sp.s12().0, tokens::SCROLLBAR_HIT + 12.0, sp.s16().0, sp.s16().0), AlignItems::Stretch)
+            .with_gap(sp.s8()).with_overflow(clip),
+        Color::TRANSPARENT, fg, fs.base(),
+    )?;
     let (toc_rail, toc_floating, toc_item, toc_item_active, toc_item_text, toc_item_text_active) =
-        toc::register_toc_styles(setup, colors)?;
+        register_toc_styles(setup, colors, ll)?;
+
+    let cell_l = row(grow_min_zero(), Sizing::FitContent, pad_vh(sp.s4().0, sp.s8().0), AlignItems::Center).with_overflow(clip);
+    let wrapped = |setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>, c, s, w| {
+        text_role(setup, c, s, w, WhiteSpace::Normal, false)
+    };
+    let code_capsule = bordered(setup, LayoutStyle::new(), pal.code_pill_bg, Color::TRANSPARENT, pal.code_pill_border, Edges::all(Px(1.0)), Px(0.0), fs.sm())?;
+
     Ok(PreviewStyles {
-        surface,
-        header,
-        body_row,
-        stream_viewport,
-        stream_content,
-        toc_rail,
-        toc_floating,
-        toc_item,
-        toc_item_active,
-        toc_item_text,
-        toc_item_text_active,
-        heading1_row,
-        blockquote_box,
-        code_card,
-        code_header,
-        code_body,
-        table_card,
-        table_header_row,
-        table_row_even,
-        table_row_odd,
-        table_cell_left,
-        table_cell_center,
-        table_cell_right,
-        list_row: cards.list_row,
-        list_marker: cards.list_marker,
-        mermaid_card: cards.mermaid_card,
-        mermaid_header: cards.mermaid_header,
-        mermaid_node_row: cards.mermaid_node_row,
-        mermaid_node: cards.mermaid_node,
-        image_card: cards.image_card,
-        horizontal_rule: cards.horizontal_rule,
-        link_chip_row: cards.link_chip_row,
-        link_chip: cards.link_chip,
-        link_chip_text: cards.link_chip_text,
-        heading1: wrapped_text(setup, colors.text_body, fs.xl(), FontWeight::BOLD)?,
-        heading2: wrapped_text(setup, colors.text_body, Px(19.0), FontWeight::BOLD)?,
-        heading3: wrapped_text(setup, colors.text_body, Px(16.0), FontWeight::BOLD)?,
-        heading4: wrapped_text(setup, colors.text_body, Px(14.5), FontWeight::BOLD)?,
-        heading5: wrapped_text(setup, colors.text_muted, fs.base(), FontWeight::BOLD)?,
-        heading6: wrapped_text(setup, colors.text_dim, fs.sm(), FontWeight::BOLD)?,
-        paragraph: wrapped_text(setup, colors.text_body, fs.base(), FontWeight::NORMAL)?,
-        blockquote_text: wrapped_text(setup, colors.text_muted, fs.base(), FontWeight::NORMAL)?,
-        inline_bold: inline_span_style(setup, colors.text_body, FontFamily::UiSans, FontWeight::BOLD, FontStyle::Normal, fs.base())?,
-        inline_italic: inline_span_style(setup, colors.text_body, FontFamily::UiSans, FontWeight::NORMAL, FontStyle::Italic, fs.base())?,
-        inline_bold_italic: inline_span_style(setup, colors.text_body, FontFamily::UiSans, FontWeight::BOLD, FontStyle::Italic, fs.base())?,
-        inline_strike: inline_span_style(setup, pal.strike_fg, FontFamily::UiSans, FontWeight::NORMAL, FontStyle::Normal, fs.base())?,
-        inline_code: inline_span_style(setup, colors.text_body, FontFamily::Mono, FontWeight::NORMAL, FontStyle::Normal, Px(tokens::CODE_FONT - 1.0))?,
-        inline_link: inline_span_style(setup, pal.link_fg, FontFamily::UiSans, FontWeight::NORMAL, FontStyle::Normal, fs.base())?,
-        inline_link_bold: inline_span_style(setup, pal.link_fg, FontFamily::UiSans, FontWeight::BOLD, FontStyle::Normal, fs.base())?,
-        inline_code_bg: code_capsule_style(setup, pal.code_pill_bg, pal.code_pill_border)?,
-        inline_strike_bg: bg_highlight_style(setup, pal.strike_bg)?,
-        inline_strike_line: bg_highlight_style(setup, pal.strike_fg)?,
-        inline_strike_wrap: container(
-            setup,
-            column(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Stretch)
-                .with_overflow(OverflowAxes::all(Overflow::Clip)),
-            Color::TRANSPARENT,
-            colors.text_body,
-            fs.base(),
-        )?,
+        surface, header, body_row, stream_viewport, stream_content,
+        toc_rail, toc_floating, toc_item, toc_item_active, toc_item_text, toc_item_text_active,
+        heading1_row: bordered(setup, column(grow_min_zero(), Sizing::FitContent, edges(4.0, 0.0, 6.0, 0.0), AlignItems::Stretch).with_overflow(clip), Color::TRANSPARENT, fg, div, bl, Px(0.0), fs.xl())?,
+        blockquote_box: bordered(setup, column(grow_min_zero(), Sizing::FitContent, pad_vh(sp.s6().0, sp.s12().0), AlignItems::Stretch).with_overflow(clip), colors.active_line, colors.text_muted, colors.accent, left_line(3.0), Px(0.0), fs.base())?,
+        code_card: bordered(setup, column(grow_min_zero(), Sizing::FitContent, edges(sp.s8().0, sp.s12().0, sp.s12().0, sp.s12().0), AlignItems::Stretch).with_gap(sp.s6()).with_overflow(clip), pal.code_card_bg, fg, div, b1, rad.md(), fs.sm())?,
+        code_header: container(setup, row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Center).with_justify_content(JustifyContent::SpaceBetween).with_gap(sp.s8()).with_overflow(clip), Color::TRANSPARENT, colors.text_dim, fs.sm())?,
+        code_body: container(setup, col_fit.with_gap(Px(0.0)), Color::TRANSPARENT, fg, Px(tokens::CODE_FONT))?,
+        table_card: bordered(setup, col_fit.with_gap(Px(0.0)), colors.card, fg, div, b1, rad.md(), fs.sm())?,
+        table_header_row: bordered(setup, row_fit, pal.table_header_bg, fg, div, bl, Px(0.0), fs.sm())?,
+        table_row_even: bordered(setup, row_fit, colors.card, fg, div, bl, Px(0.0), fs.sm())?,
+        table_row_odd: bordered(setup, row_fit, pal.table_odd_bg, fg, div, bl, Px(0.0), fs.sm())?,
+        table_cell_left: table_cell(setup, cell_l, fg, div, rl, TextAlign::Start, fs.sm())?,
+        table_cell_center: table_cell(setup, cell_l, fg, div, rl, TextAlign::Center, fs.sm())?,
+        table_cell_right: table_cell(setup, cell_l, fg, div, rl, TextAlign::End, fs.sm())?,
+        list_row: container(setup, row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Start).with_gap(sp.s6()).with_overflow(clip), Color::TRANSPARENT, fg, fs.base())?,
+        list_marker: container(setup, LayoutStyle::new().with_width(Sizing::FitContent).with_height(Sizing::FitContent), Color::TRANSPARENT, colors.text_dim, fs.base())?,
+        mermaid_card: bordered(setup, column(grow_min_zero(), Sizing::FitContent, Edges::all(sp.s8()), AlignItems::Stretch).with_gap(sp.s6()).with_overflow(clip), colors.dock, fg, div, b1, rad.md(), fs.sm())?,
+        mermaid_header: container(setup, row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Center).with_justify_content(JustifyContent::SpaceBetween).with_gap(sp.s8()).with_overflow(clip), Color::TRANSPARENT, colors.accent, fs.sm())?,
+        mermaid_node_row: container(setup, row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Center).with_gap(sp.s6()).with_overflow(clip), Color::TRANSPARENT, fg, fs.sm())?,
+        mermaid_node: bordered(setup, row(Sizing::FitContent, Sizing::FitContent, pad_vh(3.0, sp.s8().0), AlignItems::Center).with_overflow(clip), colors.active_line, fg, colors.accent, b1, rad.sm(), fs.sm())?,
+        image_card: bordered(setup, column(grow_min_zero(), Sizing::FitContent, Edges::all(sp.s8()), AlignItems::Center).with_gap(sp.s4()).with_overflow(clip), colors.dock, colors.text_muted, div, b1, rad.md(), fs.sm())?,
+        horizontal_rule: bordered(setup, column(grow_min_zero(), fixed(1.0), pad_vh(sp.s6().0, 0.0), AlignItems::Stretch), Color::TRANSPARENT, pal.hr_color, pal.hr_color, top_line(tokens::DIVIDER_PX.0), Px(0.0), fs.sm())?,
+        link_chip_row: container(setup, row(grow_min_zero(), Sizing::FitContent, edges(2.0, 0.0, 0.0, 0.0), AlignItems::Center).with_gap(sp.s6()).with_overflow(clip), Color::TRANSPARENT, pal.link_fg, fs.xs())?,
+        link_chip: bordered(setup, row(Sizing::FitContent, Sizing::FitContent, pad_vh(1.0, sp.s6().0), AlignItems::Center).with_overflow(clip), pal.link_chip_bg, pal.link_fg, div, b1, rad.sm(), fs.xs())?,
+        link_chip_text: inline_span(setup, pal.link_fg, FontFamily::UiSans, FontWeight::NORMAL, FontStyle::Normal, fs.xs())?,
+        heading1: wrapped(setup, fg, fs.xl(), FontWeight::BOLD)?,
+        heading2: wrapped(setup, fg, Px(19.0), FontWeight::BOLD)?,
+        heading3: wrapped(setup, fg, Px(16.0), FontWeight::BOLD)?,
+        heading4: wrapped(setup, fg, Px(14.5), FontWeight::BOLD)?,
+        heading5: wrapped(setup, colors.text_muted, fs.base(), FontWeight::BOLD)?,
+        heading6: wrapped(setup, colors.text_dim, fs.sm(), FontWeight::BOLD)?,
+        paragraph: wrapped(setup, fg, fs.base(), FontWeight::NORMAL)?,
+        blockquote_text: wrapped(setup, colors.text_muted, fs.base(), FontWeight::NORMAL)?,
+        inline_bold: inline_span(setup, fg, FontFamily::UiSans, FontWeight::BOLD, FontStyle::Normal, fs.base())?,
+        inline_italic: inline_span(setup, fg, FontFamily::UiSans, FontWeight::NORMAL, FontStyle::Italic, fs.base())?,
+        inline_bold_italic: inline_span(setup, fg, FontFamily::UiSans, FontWeight::BOLD, FontStyle::Italic, fs.base())?,
+        inline_strike: inline_span(setup, pal.strike_fg, FontFamily::UiSans, FontWeight::NORMAL, FontStyle::Normal, fs.base())?,
+        inline_code: inline_span(setup, fg, FontFamily::Mono, FontWeight::NORMAL, FontStyle::Normal, Px(tokens::CODE_FONT - 1.0))?,
+        inline_link: inline_span(setup, pal.link_fg, FontFamily::UiSans, FontWeight::NORMAL, FontStyle::Normal, fs.base())?,
+        inline_link_bold: inline_span(setup, pal.link_fg, FontFamily::UiSans, FontWeight::BOLD, FontStyle::Normal, fs.base())?,
+        inline_code_bg: code_capsule,
+        inline_strike_bg: bg_only(setup, pal.strike_bg)?,
+        inline_strike_line: bg_only(setup, pal.strike_fg)?,
+        inline_strike_wrap: container(setup, col_fit, Color::TRANSPARENT, fg, fs.base())?,
     })
 }
 
-fn register_surfaces(
+fn register_toc_styles(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     colors: ThemeColors,
-) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
-    let sp = tokens::spacing();
-    let fs = tokens::font_scale();
-    let clip = OverflowAxes::all(Overflow::Clip);
-    let surface_layout = column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip);
-    let surface = container(setup, surface_layout, colors.card, colors.text_body, fs.base())?;
-    let header_layout = row(
-        grow_min_zero(),
-        fixed(PANEL_HEADER_H),
-        Edges::new(Px(0.0), sp.s12(), Px(0.0), sp.s12()),
-        AlignItems::Center,
-    )
-    .with_justify_content(JustifyContent::SpaceBetween)
-    .with_gap(sp.s8())
-    .with_overflow(clip);
-    let bottom_line = Edges::new(Px(0.0), Px(0.0), tokens::DIVIDER_PX, Px(0.0));
-    let header = bordered_box(setup, header_layout, colors.dock, colors.text_body, colors.divider, bottom_line, Corners::all(Px(0.0)), fs.sm())?;
-    let body_layout = row(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip);
-    let body_row = container(setup, body_layout, colors.card, colors.text_body, fs.base())?;
-    let viewport_layout = column(grow_min_zero(), grow_min_zero(), no_padding(), AlignItems::Stretch).with_overflow(clip);
-    let stream_viewport = container(setup, viewport_layout, Color::TRANSPARENT, colors.text_body, fs.base())?;
-    // Reserve explicit right gutter for the overlay scrollbar so borders never touch the thumb.
-    let right_gutter = Px(tokens::SCROLLBAR_HIT + 12.0);
-    let content_layout = column(
-        grow_min_zero(),
-        Sizing::FitContent,
-        Edges::new(sp.s12(), right_gutter, sp.s16(), sp.s16()),
-        AlignItems::Stretch,
-    )
-    .with_gap(sp.s8())
-    .with_overflow(clip);
-    let stream_content = container(setup, content_layout, Color::TRANSPARENT, colors.text_body, fs.base())?;
-    Ok((surface, header, body_row, stream_viewport, stream_content))
-}
-
-fn register_cards(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    pal: PreviewPalette,
+    ll: Edges<Px>,
 ) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
-    let sp = tokens::spacing();
-    let fs = tokens::font_scale();
-    let rad = tokens::radii();
-    let clip = OverflowAxes::all(Overflow::Clip);
-    let all_border = Edges::all(tokens::DIVIDER_PX);
-    let h1_layout = column(grow_min_zero(), Sizing::FitContent, Edges::new(Px(4.0), Px(0.0), Px(6.0), Px(0.0)), AlignItems::Stretch).with_overflow(clip);
-    let h1_border = Edges::new(Px(0.0), Px(0.0), tokens::DIVIDER_PX, Px(0.0));
-    let heading1_row = bordered_box(setup, h1_layout, Color::TRANSPARENT, colors.text_body, colors.divider, h1_border, Corners::all(Px(0.0)), fs.xl())?;
-    let bq_layout = column(grow_min_zero(), Sizing::FitContent, Edges::new(sp.s6(), sp.s12(), sp.s6(), sp.s12()), AlignItems::Stretch).with_overflow(clip);
-    let bq_border = Edges::new(Px(0.0), Px(0.0), Px(0.0), Px(3.0));
-    let blockquote_box = bordered_box(setup, bq_layout, colors.active_line, colors.text_muted, colors.accent, bq_border, Corners::all(Px(0.0)), fs.base())?;
-    let code_card_layout = column(grow_min_zero(), Sizing::FitContent, Edges::new(sp.s8(), sp.s12(), sp.s12(), sp.s12()), AlignItems::Stretch).with_gap(sp.s6()).with_overflow(clip);
-    let code_card = bordered_box(setup, code_card_layout, pal.code_card_bg, colors.text_body, colors.divider, all_border, Corners::all(rad.md()), fs.sm())?;
-    let code_header_layout = row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Center).with_justify_content(JustifyContent::SpaceBetween).with_gap(sp.s8()).with_overflow(clip);
-    let code_header = container(setup, code_header_layout, Color::TRANSPARENT, colors.text_dim, fs.sm())?;
-    let code_body_layout = column(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Stretch).with_gap(Px(0.0)).with_overflow(clip);
-    let code_body = container(setup, code_body_layout, Color::TRANSPARENT, colors.text_body, Px(tokens::CODE_FONT))?;
-    let table_layout = column(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Stretch).with_gap(Px(0.0)).with_overflow(clip);
-    let table_card = bordered_box(setup, table_layout, colors.card, colors.text_body, colors.divider, all_border, Corners::all(rad.md()), fs.sm())?;
-    Ok((heading1_row, blockquote_box, code_card, code_header, code_body, table_card))
-}
-
-fn register_table_styles(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    pal: PreviewPalette,
-) -> Result<(StyleId, StyleId, StyleId, StyleId, StyleId, StyleId), RegisterError> {
-    let sp = tokens::spacing();
-    let fs = tokens::font_scale();
-    let clip = OverflowAxes::all(Overflow::Clip);
-    let bottom_line = Edges::new(Px(0.0), Px(0.0), tokens::DIVIDER_PX, Px(0.0));
-    let row_layout = row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Stretch).with_overflow(clip);
-    let table_header_row = bordered_box(setup, row_layout, pal.table_header_bg, colors.text_body, colors.divider, bottom_line, Corners::all(Px(0.0)), fs.sm())?;
-    let table_row_even = bordered_box(setup, row_layout, colors.card, colors.text_body, colors.divider, bottom_line, Corners::all(Px(0.0)), fs.sm())?;
-    let table_row_odd = bordered_box(setup, row_layout, pal.table_odd_bg, colors.text_body, colors.divider, bottom_line, Corners::all(Px(0.0)), fs.sm())?;
-    let cell_pad = Edges::new(sp.s4(), sp.s8(), sp.s4(), sp.s8());
-    let right_line = Edges::new(Px(0.0), tokens::DIVIDER_PX, Px(0.0), Px(0.0));
-    let cell_layout = row(grow_min_zero(), Sizing::FitContent, cell_pad, AlignItems::Center).with_overflow(clip);
-    let table_cell_left = table_cell_style(setup, cell_layout, colors, right_line, TextAlign::Start, fs.sm())?;
-    let table_cell_center = table_cell_style(setup, cell_layout, colors, right_line, TextAlign::Center, fs.sm())?;
-    let table_cell_right = table_cell_style(setup, cell_layout, colors, right_line, TextAlign::End, fs.sm())?;
-    Ok((table_header_row, table_row_even, table_row_odd, table_cell_left, table_cell_center, table_cell_right))
-}
-
-struct RichCardStyles {
-    mermaid_card: StyleId,
-    mermaid_header: StyleId,
-    mermaid_node_row: StyleId,
-    mermaid_node: StyleId,
-    image_card: StyleId,
-    horizontal_rule: StyleId,
-    link_chip_row: StyleId,
-    link_chip: StyleId,
-    link_chip_text: StyleId,
-    list_row: StyleId,
-    list_marker: StyleId,
-}
-
-fn register_rich_cards(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    colors: ThemeColors,
-    pal: PreviewPalette,
-) -> Result<RichCardStyles, RegisterError> {
-    let sp = tokens::spacing();
-    let fs = tokens::font_scale();
-    let rad = tokens::radii();
-    let clip = OverflowAxes::all(Overflow::Clip);
-    let all_border = Edges::all(tokens::DIVIDER_PX);
-    let mermaid_layout = column(grow_min_zero(), Sizing::FitContent, Edges::all(sp.s8()), AlignItems::Stretch).with_gap(sp.s6()).with_overflow(clip);
-    let mermaid_card = bordered_box(setup, mermaid_layout, colors.dock, colors.text_body, colors.divider, all_border, Corners::all(rad.md()), fs.sm())?;
-    let m_header = row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Center).with_justify_content(JustifyContent::SpaceBetween).with_gap(sp.s8()).with_overflow(clip);
-    let mermaid_header = container(setup, m_header, Color::TRANSPARENT, colors.accent, fs.sm())?;
-    let m_nodes = row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Center).with_gap(sp.s6()).with_overflow(clip);
-    let mermaid_node_row = container(setup, m_nodes, Color::TRANSPARENT, colors.text_body, fs.sm())?;
-    let node_chip = row(Sizing::FitContent, Sizing::FitContent, Edges::new(Px(3.0), sp.s8(), Px(3.0), sp.s8()), AlignItems::Center).with_overflow(clip);
-    let mermaid_node = bordered_box(setup, node_chip, colors.active_line, colors.text_body, colors.accent, all_border, Corners::all(rad.sm()), fs.sm())?;
-    let image_layout = column(grow_min_zero(), Sizing::FitContent, Edges::all(sp.s8()), AlignItems::Center).with_gap(sp.s4()).with_overflow(clip);
-    let image_card = bordered_box(setup, image_layout, colors.dock, colors.text_muted, colors.divider, all_border, Corners::all(rad.md()), fs.sm())?;
-    let hr_layout = column(grow_min_zero(), fixed(Px(1.0).0), Edges::new(sp.s6(), Px(0.0), sp.s6(), Px(0.0)), AlignItems::Stretch);
-    let hr_border = Edges::new(tokens::DIVIDER_PX, Px(0.0), Px(0.0), Px(0.0));
-    let horizontal_rule = bordered_box(setup, hr_layout, Color::TRANSPARENT, pal.hr_color, pal.hr_color, hr_border, Corners::all(Px(0.0)), fs.sm())?;
-    let chip_row_layout = row(grow_min_zero(), Sizing::FitContent, Edges::new(Px(2.0), Px(0.0), Px(0.0), Px(0.0)), AlignItems::Center).with_gap(sp.s6()).with_overflow(clip);
-    let link_chip_row = container(setup, chip_row_layout, Color::TRANSPARENT, pal.link_fg, fs.xs())?;
-    let chip_layout = row(Sizing::FitContent, Sizing::FitContent, Edges::new(Px(1.0), sp.s6(), Px(1.0), sp.s6()), AlignItems::Center).with_overflow(clip);
-    let link_chip = bordered_box(setup, chip_layout, pal.link_chip_bg, pal.link_fg, colors.divider, all_border, Corners::all(rad.sm()), fs.xs())?;
-    let link_chip_text = inline_span_style(setup, pal.link_fg, FontFamily::UiSans, FontWeight::NORMAL, FontStyle::Normal, fs.xs())?;
-    let list_layout = row(grow_min_zero(), Sizing::FitContent, no_padding(), AlignItems::Start).with_gap(sp.s6()).with_overflow(clip);
-    let list_row = container(setup, list_layout, Color::TRANSPARENT, colors.text_body, fs.base())?;
-    let marker_layout = LayoutStyle::new().with_width(Sizing::FitContent).with_height(Sizing::FitContent);
-    let list_marker = container(setup, marker_layout, Color::TRANSPARENT, colors.text_dim, fs.base())?;
-    Ok(RichCardStyles {
-        mermaid_card,
-        mermaid_header,
-        mermaid_node_row,
-        mermaid_node,
-        image_card,
-        horizontal_rule,
-        link_chip_row,
-        link_chip,
-        link_chip_text,
-        list_row,
-        list_marker,
-    })
-}
-
-fn table_cell_style(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    layout: LayoutStyle,
-    colors: ThemeColors,
-    border_widths: Edges<Px>,
-    align: TextAlign,
-    font_size: Px,
-) -> Result<StyleId, RegisterError> {
-    intern(
+    let (sp, rad, fs) = (tokens::spacing(), tokens::radii(), tokens::font_scale());
+    let clip = clip_all();
+    let rail = bordered(
         setup,
-        StyleEntry::new().with_layout(layout).with_paint(
-            PaintStyle::new()
-                .with_background(ColorVal::literal(Color::TRANSPARENT))
-                .with_foreground(ColorVal::literal(colors.text_body))
-                .with_border_color(ColorVal::literal(colors.divider))
-                .with_border_widths(border_widths)
-                .with_font_size(font_size)
-                .with_text_align(align)
-                .with_white_space(WhiteSpace::Normal),
-        ),
-    )
+        column(fixed(200.0), grow_min_zero(), Edges::all(sp.s8()), AlignItems::Stretch).with_gap(Px(2.0)).with_overflow(clip),
+        colors.dock, colors.text_muted, colors.divider, ll, Px(0.0), fs.sm(),
+    )?;
+    // Force alpha 255 on floating TOC popups so underlying GFM tables never bleed through.
+    let floating = elevated(
+        setup,
+        column(grow_min_zero(), Sizing::FitContent, pad_vh(8.0, sp.s8().0), AlignItems::Stretch).with_gap(Px(2.0)).with_overflow(clip),
+        opaque_rgb(colors.popup), colors.text_muted, colors.popup_border, rad.md(), fs.sm(), Elevation::Medium,
+    )?;
+    let item_l = row(grow_min_zero(), fixed(24.0), pad_lr(sp.s6().0, sp.s6().0), AlignItems::Center)
+        .with_overflow(clip).with_text_overflow(TextOverflow::Ellipsis);
+    let item = bordered(setup, item_l, Color::TRANSPARENT, colors.text_muted, Color::TRANSPARENT, left_line(2.0), rad.sm(), fs.sm())?;
+    let item_active = bordered(setup, item_l, colors.active_line, colors.accent, colors.accent, left_line(2.0), rad.sm(), fs.sm())?;
+    let item_text = text_role(setup, colors.text_muted, fs.sm(), FontWeight::NORMAL, WhiteSpace::NoWrap, true)?;
+    let item_text_active = text_role(setup, colors.accent, fs.sm(), FontWeight::BOLD, WhiteSpace::NoWrap, true)?;
+    Ok((rail, floating, item, item_active, item_text, item_text_active))
 }
 
-#[allow(clippy::too_many_arguments, reason = "Flat style helper keeping border, radius, and typography explicit")]
-fn bordered_box(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    layout: LayoutStyle,
-    background: Color,
-    foreground: Color,
-    border_color: Color,
-    border_widths: Edges<Px>,
-    corner_radii: Corners<Px>,
-    font_size: Px,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new().with_layout(layout).with_paint(
-            PaintStyle::new()
-                .with_background(ColorVal::literal(background))
-                .with_foreground(ColorVal::literal(foreground))
-                .with_border_color(ColorVal::literal(border_color))
-                .with_border_widths(border_widths)
-                .with_corner_radii(corner_radii)
-                .with_font_size(font_size),
-        ),
-    )
+/// Returns an opaque copy of `color` by inverting premultiplication when `alpha` is in `1..255`.
+fn opaque_rgb(color: Color) -> Color {
+    let [pr, pg, pb, a] = color.to_rgba8_premul();
+    if a == 255 { return color; }
+    if a == 0 { return Color::from_rgba8_unpremultiplied(0, 0, 0, 255); }
+    let unpremul = |c: u8| -> u8 {
+        (((u32::from(c) * 255) + (u32::from(a) / 2)) / u32::from(a)).min(255) as u8
+    };
+    Color::from_rgba8_unpremultiplied(unpremul(pr), unpremul(pg), unpremul(pb), 255)
 }
 
-fn wrapped_text(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    foreground: Color,
-    font_size: Px,
-    weight: FontWeight,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new()
-            .with_layout(
-                LayoutStyle::new()
-                    .with_width(grow_min_zero())
-                    .with_height(Sizing::FitContent),
-            )
-            .with_paint(
-                PaintStyle::new()
-                    .with_foreground(ColorVal::literal(foreground))
-                    .with_font_size(font_size)
-                    .with_font_weight(weight)
-                    .with_white_space(WhiteSpace::Normal),
-            ),
-    )
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn inline_span_style(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    foreground: Color,
-    family: FontFamily,
-    weight: FontWeight,
-    style: FontStyle,
-    font_size: Px,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new().with_paint(
-            PaintStyle::new()
-                .with_foreground(ColorVal::literal(foreground))
-                .with_font_family(family)
-                .with_font_weight(weight)
-                .with_font_style(style)
-                .with_font_size(font_size),
-        ),
-    )
-}
-
-fn code_capsule_style(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    background: Color,
-    border: Color,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new().with_paint(
-            PaintStyle::new()
-                .with_background(ColorVal::literal(background))
-                .with_border_color(ColorVal::literal(border))
-                .with_border_widths(Edges::all(Px(1.0))),
-        ),
-    )
-}
-
-fn bg_highlight_style(
-    setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
-    background: Color,
-) -> Result<StyleId, RegisterError> {
-    intern(
-        setup,
-        StyleEntry::new().with_paint(PaintStyle::new().with_background(ColorVal::literal(background))),
-    )
+    #[test]
+    fn opaque_rgb_preserves_straight_channels_for_translucent_and_opaque_popups() {
+        let opaque = Color::from_rgba8_unpremultiplied(30, 34, 42, 255);
+        assert_eq!(opaque_rgb(opaque), opaque);
+        let [r, g, b, a] = opaque_rgb(Color::from_rgba8_unpremultiplied(200, 100, 50, 128)).to_rgba8_premul();
+        assert_eq!(a, 255);
+        assert!(r.abs_diff(200) <= 1 && g.abs_diff(100) <= 1 && b.abs_diff(50) <= 1);
+        assert_eq!(opaque_rgb(Color::TRANSPARENT), Color::BLACK);
+    }
 }
