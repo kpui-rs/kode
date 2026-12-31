@@ -28,7 +28,7 @@ mod settings_keymap_and_layout_tests;
 #[cfg(test)]
 mod tests_workbench;
 #[cfg(test)]
-mod tests_k3;
+mod sidebar_and_zoom_tests;
 #[cfg(test)]
 mod settings_controls_and_hooks_tests;
 #[cfg(test)]
@@ -38,11 +38,11 @@ mod settings_contrast_tests;
 #[cfg(test)]
 mod settings_parity_tests;
 #[cfg(test)]
-mod tests_wp_g3;
+mod categories_and_git_tests;
 #[cfg(test)]
-mod tests_wp_h3;
+mod themes_and_controls_tests;
 #[cfg(test)]
-mod tests_wp_p7_3a;
+mod palette_and_provenance_tests;
 mod widgets;
 
 use crate::icons::KodeIcon;

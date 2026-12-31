@@ -5,59 +5,26 @@
 //! (never a default `SemanticRole::Button` concatenating descendant text) while keeping
 //! interactive items and click-outside dismissal intact.
 
-use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
-use std::fs;
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
-use kode_core::WorkbenchSettings;
 use kode_core::services::ViewId;
-use kpui::host::{HostCapabilities, HostError, RuntimeHost};
-use kpui::kernel::{Slot, SlotWriter};
+use kpui::kernel::Slot;
 use kpui::platform::{PlatformEvent, PointerButton};
 use kpui::prelude::{
-    AppRuntime, AppSetup, Application, EventCtx, FramePlan, HeadlessHost, NodeKey, Point, Px,
-    ScaleFactor, ScopeId, SemanticRole, Size, ValueState, WindowId,
+    AppRuntime, HeadlessHost, NodeKey, Point, Px, ScopeId, SemanticRole, Size, SlotWriter,
+    WindowId,
 };
 
 use super::compare_branch::CompareBranchItem;
 use super::file_structure::{FILE_STRUCTURE_SCRIM_KEY, FileStructureEntry};
 use super::gutter_menu::{GUTTER_MENU_SCRIM_KEY, open_gutter_menu};
 use super::recent_files::{RECENT_FILES_SCRIM_KEY, RecentFileEntry};
-use crate::workbench_app::WorkbenchApp;
-use crate::workbench_app::controller::KodeWorkbench;
+use super::test_kit::{EventQueueHost, SeededOverlayApp, TempWorkspace, mount_seeded_overlay, mount_seeded_overlay_with_host};
 use crate::workbench_app::emit::bottom::git_log::log_models::GitLogFilterDropdown;
 use crate::workbench_app::emit::editor::tab_menu::TAB_MENU_SCRIM_KEY;
 use crate::workbench_app::i18n::tr;
-use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchRoutes, WorkbenchState};
-use crate::workbench_app::regions::{REGION_OVERLAY, RegionEmitCounters, RegionScopes};
-
-static SEQ: AtomicU64 = AtomicU64::new(1);
-
-struct TempWorkspace(PathBuf);
-
-impl TempWorkspace {
-    fn new(label: &str) -> Self {
-        let id = SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "kode-w43-scrim-a11y-{label}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        fs::write(dir.join("main.rs"), "fn main() {}\n").unwrap_or_else(|e| panic!("write: {e}"));
-        Self(dir)
-    }
-}
-
-impl Drop for TempWorkspace {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use crate::workbench_app::messages::WorkbenchState;
 
 #[derive(Clone, Copy, Debug)]
 enum OverlayCase {
@@ -264,156 +231,39 @@ fn assert_overlay_scrim_region_and_items(case: OverlayCase, ws: &TempWorkspace) 
     );
 }
 
-struct SeededOverlayApp {
-    inner: WorkbenchApp,
-    case: OverlayCase,
-    root: PathBuf,
-    queue: Rc<RefCell<VecDeque<PlatformEvent>>>,
-}
-
-impl Application for SeededOverlayApp {
-    type State = ValueState<WorkbenchState>;
-    type Message = WorkbenchMsg;
-    type Routes = WorkbenchRoutes;
-
-    fn initial_state(&self) -> Self::State {
-        let mut st = <WorkbenchApp as Application>::initial_state(&self.inner);
-        self.case.open(&mut st.0, &self.root);
-        st
-    }
-
-    fn register(
-        &mut self,
-        setup: &mut AppSetup<'_, Self::State, Self::Message>,
-    ) -> Result<Self::Routes, kpui::kernel::RegisterError> {
-        <WorkbenchApp as Application>::register(&mut self.inner, setup)
-    }
-
-    fn emit(
-        &self,
-        state: &Self::State,
-        routes: &Self::Routes,
-        scope: ScopeId,
-        writer: &mut SlotWriter,
-    ) {
-        <WorkbenchApp as Application>::emit(&self.inner, state, routes, scope, writer);
-    }
-
-    fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
-        <WorkbenchApp as Application>::reducer()
-    }
-
-    fn on_platform_event_with_ctx(
-        &mut self,
-        state: &mut Self::State,
-        event: &PlatformEvent,
-        ctx: &EventCtx<'_>,
-    ) -> kpui::Invalidation {
-        let _ = self.queue.borrow().len();
-        self.inner.on_platform_event_with_ctx(state, event, ctx)
-    }
-}
-
-#[derive(Debug)]
-struct ScrimQueueHost {
-    viewport: Size<Px>,
-    queue: Rc<RefCell<VecDeque<PlatformEvent>>>,
-}
-
-impl RuntimeHost for ScrimQueueHost {
-    fn window_id(&self) -> Option<WindowId> {
-        Some(WindowId::INVALID)
-    }
-    fn viewport(&self) -> Size<Px> {
-        self.viewport
-    }
-    fn scale_factor(&self) -> ScaleFactor {
-        ScaleFactor::STANDARD_1X
-    }
-    fn present(&mut self, _plan: &FramePlan) -> Result<(), HostError> {
-        Ok(())
-    }
-    fn capabilities(&self) -> HostCapabilities {
-        HostCapabilities {
-            platform_events: true,
-            text_shaping: false,
-            frame_presentation: false,
-        }
-    }
-    fn next_event(&mut self) -> Result<Option<PlatformEvent>, HostError> {
-        if let Some(ev) = self.queue.borrow_mut().pop_front() {
-            return Ok(Some(ev));
-        }
-        Ok(Some(PlatformEvent::WindowDestroyed {
-            window: WindowId::INVALID,
-        }))
-    }
-}
-
 fn open_case_runtime(
     case: OverlayCase,
     ws: &TempWorkspace,
-) -> (AppRuntime<super::test_kit::SeededOverlayApp, HeadlessHost>, ScopeId) {
-    let controller = Rc::new(RefCell::new(
-        KodeWorkbench::new(&ws.0).unwrap_or_else(|e| panic!("open workbench: {e}")),
-    ));
-    let root = ws.0.clone();
-    super::test_kit::mount_seeded_overlay(
-        controller,
-        Size::new(Px(1440.0), Px(900.0)),
-        move |st| case.open(st, &root),
-    )
+) -> (AppRuntime<SeededOverlayApp, HeadlessHost>, ScopeId) {
+    let controller = Rc::new(std::cell::RefCell::new(ws.open_workbench()));
+    let root = ws.path().to_path_buf();
+    mount_seeded_overlay(controller, Size::new(Px(1440.0), Px(900.0)), move |st| {
+        case.open(st, &root);
+    })
 }
 
 fn click_outside_and_assert_dismissed(case: OverlayCase, ws: &TempWorkspace) {
-    let controller = Rc::new(RefCell::new(
-        KodeWorkbench::new(&ws.0).unwrap_or_else(|e| panic!("open workbench: {e}")),
-    ));
-    let scopes_cell = Rc::new(Cell::new(None));
-    let inner = WorkbenchApp::new(controller, &WorkbenchSettings::new())
-        .with_regions(scopes_cell.clone(), Arc::new(RegionEmitCounters::default()));
-    let mut queue = VecDeque::new();
+    let controller = Rc::new(std::cell::RefCell::new(ws.open_workbench()));
     let outside = Point::new(Px(4.0), Px(4.0));
-    queue.push_back(PlatformEvent::PointerButton {
-        window: WindowId::INVALID,
-        button: PointerButton::Primary,
-        pressed: true,
-        position: outside,
+    let events = VecDeque::from([
+        PlatformEvent::PointerButton {
+            window: WindowId::INVALID,
+            button: PointerButton::Primary,
+            pressed: true,
+            position: outside,
+        },
+        PlatformEvent::PointerButton {
+            window: WindowId::INVALID,
+            button: PointerButton::Primary,
+            pressed: false,
+            position: outside,
+        },
+    ]);
+    let host = EventQueueHost::new(Size::new(Px(1440.0), Px(900.0)), events);
+    let root = ws.path().to_path_buf();
+    let (mut rt, _) = mount_seeded_overlay_with_host(controller, host, move |st| {
+        case.open(st, &root);
     });
-    queue.push_back(PlatformEvent::PointerButton {
-        window: WindowId::INVALID,
-        button: PointerButton::Primary,
-        pressed: false,
-        position: outside,
-    });
-    let queue = Rc::new(RefCell::new(queue));
-    let app = SeededOverlayApp {
-        inner,
-        case,
-        root: ws.0.clone(),
-        queue: Rc::clone(&queue),
-    };
-    let host = ScrimQueueHost {
-        viewport: Size::new(Px(1440.0), Px(900.0)),
-        queue,
-    };
-    let mut rt = AppRuntime::new(app, host).unwrap_or_else(|e| panic!("runtime init: {e}"));
-    let overlay = rt.create_scope().unwrap_or_else(|e| panic!("scope: {e}"));
-    rt.bind_region(REGION_OVERLAY, overlay)
-        .unwrap_or_else(|e| panic!("bind overlay: {e}"));
-    let dummy = ScopeId::INVALID;
-    scopes_cell.set(Some(RegionScopes {
-        root: dummy,
-        topbar: dummy,
-        left: dummy,
-        editor: dummy,
-        bottom: dummy,
-        right: dummy,
-        status: dummy,
-        overlay,
-    }));
-    rt.rebuild_frame()
-        .unwrap_or_else(|e| panic!("{}: initial rebuild: {e}", case.name()));
     assert!(
         case.is_open(&rt.state().unwrap_or_else(|e| panic!("state: {e}")).0),
         "{}: overlay must start open before scrim click",
@@ -429,7 +279,8 @@ fn click_outside_and_assert_dismissed(case: OverlayCase, ws: &TempWorkspace) {
 
 #[test]
 fn all_key_overlay_scrims_expose_region_role_and_dismiss_on_outside_click() {
-    let ws = TempWorkspace::new("all");
+    let ws = TempWorkspace::new("scrim-a11y-all");
+    ws.write("main.rs", "fn main() {}\n");
     for case in OverlayCase::ALL {
         assert_overlay_scrim_region_and_items(case, &ws);
         click_outside_and_assert_dismissed(case, &ws);

@@ -186,13 +186,17 @@ pub(crate) fn emit_lsp_page(
     callbacks: &LspPageCallbacks,
 ) {
     let s = &context.styles.shell.settings;
-    let f = &s.form;
     writer.container(node.child(10), s.section_card, |writer| {
-        writer.container(node.child(10).child(1), f.section_header_row, |writer| {
-            writer.text_styled(node.child(10).child(1).child(1), f.section_title, &tr("lsp-mgr-title"));
-            writer.container(node.child(10).child(1).child(2), f.section_rule, |_| {});
-        });
-        emit_master_row(writer, context, node.child(11), view, callbacks);
+        super::widgets::section_header(writer, context, node.child(10).child(1), &tr("lsp-mgr-title"));
+        super::widgets::checkbox_row_opt(
+            writer,
+            context,
+            node.child(11),
+            &tr("lsp-mgr-enable-title"),
+            Some(&tr("lsp-mgr-enable-desc")),
+            view.master_enabled,
+            callbacks.toggle_master,
+        );
         emit_status_summary_row(writer, context, node.child(12), view, callbacks);
         if !view.master_enabled {
             writer.text_styled(node.child(13), s.setting_desc, &tr("lsp-mgr-lightweight-note"));
@@ -206,43 +210,6 @@ pub(crate) fn emit_lsp_page(
         writer.container(node.child(22), context.styles.shell.controls.menu_separator, |_| {});
         for (idx, entry) in view.snapshot.entries.iter().enumerate() {
             emit_server_row(writer, context, node.child(100 + idx as u64), entry, view.master_enabled, callbacks);
-        }
-    });
-}
-
-fn emit_master_row(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    view: &LspPageView<'_>,
-    callbacks: &LspPageCallbacks,
-) {
-    let f = &context.styles.shell.settings.form;
-    let title = tr("lsp-mgr-enable-title");
-    let desc = tr("lsp-mgr-enable-desc");
-    writer.begin_container(node, context.styles.shell.settings.grid_col);
-    writer.a11y(SemanticRole::Region, &title);
-    let row_key = node.child(10);
-    writer.begin_container(row_key, f.checkbox_row);
-    if let Some(action) = callbacks.toggle_master {
-        writer.on_click(action);
-    }
-    writer.a11y(SemanticRole::CheckBox, &title);
-    writer.a11y_value(if view.master_enabled { "ON" } else { "OFF" });
-    emit_check_box(writer, context, row_key.child(1), view.master_enabled);
-    writer.text_styled(row_key.child(2), f.checkbox_label, &title);
-    writer.end();
-    writer.container(node.child(11), f.form_desc_indent, |writer| {
-        writer.text_styled(node.child(11).child(1), f.form_desc, &desc);
-    });
-    writer.end();
-}
-
-fn emit_check_box(writer: &mut SlotWriter, context: &RenderContext<'_>, key: NodeKey, on: bool) {
-    let f = &context.styles.shell.settings.form;
-    writer.container(key, if on { f.checkbox_box_on } else { f.checkbox_box_off }, |writer| {
-        if on {
-            writer.icon_source(key.child(1), crate::icons::KodeIcon::Check.source(), context.styles.text.white);
         }
     });
 }
@@ -413,7 +380,7 @@ fn emit_server_row(
             }
             writer.a11y(SemanticRole::CheckBox, &a11y_label);
             writer.a11y_value(if on { "ON" } else { "OFF" });
-            emit_check_box(writer, context, node.child(7).child(1), on);
+            super::widgets::checkbox_glyph(writer, context, node.child(7).child(1), on);
             writer.end();
             writer.begin_container(node.child(8), context.styles.shell.frame.fit_row);
             apply_fixed_width(writer, ACTION_COL_WIDTH_PX);

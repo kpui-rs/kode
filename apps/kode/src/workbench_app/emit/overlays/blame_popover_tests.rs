@@ -5,11 +5,11 @@
 
 use std::cell::RefCell;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::super::test_kit::{TempWorkspace, run_git};
 use kode_core::WorkbenchSettings;
 use kode_git::{BlameLineInfo, DiffCompareMode, DiffViewLayout};
 use kpui::platform::PlatformCommand;
@@ -27,28 +27,12 @@ use crate::workbench_app::services::notifications::ToastSeverity;
 use crate::workbench_app::shell_state::PanelId;
 use crate::workbench_app::theme::UiTheme;
 
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-fn temp_dir(label: &str) -> PathBuf {
-    let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("kode-w56-blame-{label}-{}-{id}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
-    dir
-}
-
-fn run_git(dir: &Path, args: &[&str], author: &str, email: &str) -> String {
-    let out = std::process::Command::new("git")
-        .current_dir(dir)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", author)
-        .env("GIT_AUTHOR_EMAIL", email)
-        .env("GIT_COMMITTER_NAME", author)
-        .env("GIT_COMMITTER_EMAIL", email)
-        .output()
-        .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
-    assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+fn run_git_as(dir: &Path, args: &[&str], author: &str, email: &str) -> String {
+    let name_cfg = format!("user.name={author}");
+    let email_cfg = format!("user.email={email}");
+    let mut full = vec!["-c", &name_cfg, "-c", &email_cfg];
+    full.extend_from_slice(args);
+    run_git(dir, &full).trim().to_owned()
 }
 
 fn init_two_commit_repo(dir: &Path, rel_file: &str) -> (String, String) {
@@ -56,15 +40,15 @@ fn init_two_commit_repo(dir: &Path, rel_file: &str) -> (String, String) {
     if let Some(parent) = full.parent() {
         fs::create_dir_all(parent).unwrap_or_else(|e| panic!("mkdir parent: {e}"));
     }
-    run_git(dir, &["init", "-b", "main"], "Alice Dev", "alice@example.com");
+    run_git_as(dir, &["init", "-b", "main"], "Alice Dev", "alice@example.com");
     fs::write(&full, "pub fn one() -> i32 { 1 }\n").unwrap_or_else(|e| panic!("w1: {e}"));
-    run_git(dir, &["add", rel_file], "Alice Dev", "alice@example.com");
-    run_git(dir, &["commit", "--quiet", "-m", "feat: initial line"], "Alice Dev", "alice@example.com");
-    let oid1 = run_git(dir, &["rev-parse", "HEAD"], "Alice Dev", "alice@example.com");
+    run_git_as(dir, &["add", rel_file], "Alice Dev", "alice@example.com");
+    run_git_as(dir, &["commit", "--quiet", "-m", "feat: initial line"], "Alice Dev", "alice@example.com");
+    let oid1 = run_git(dir, &["rev-parse", "HEAD"]).trim().to_owned();
     fs::write(&full, "pub fn one() -> i32 { 1 }\npub fn two() -> i32 { 2 }\n").unwrap_or_else(|e| panic!("w2: {e}"));
-    run_git(dir, &["add", rel_file], "Bob Eng", "bob@example.com");
-    run_git(dir, &["commit", "--quiet", "-m", "feat: add second line"], "Bob Eng", "bob@example.com");
-    let oid2 = run_git(dir, &["rev-parse", "HEAD"], "Bob Eng", "bob@example.com");
+    run_git_as(dir, &["add", rel_file], "Bob Eng", "bob@example.com");
+    run_git_as(dir, &["commit", "--quiet", "-m", "feat: add second line"], "Bob Eng", "bob@example.com");
+    let oid2 = run_git(dir, &["rev-parse", "HEAD"]).trim().to_owned();
     (oid1, oid2)
 }
 
@@ -101,13 +85,14 @@ fn popover_clamps_strictly_inside_status_bar_safe_viewport() {
 
 #[test]
 fn headless_overlay_emits_menu_card_items_and_uncommitted_disabled_state() {
-    let root = temp_dir("a11y");
-    let (oid1, _) = init_two_commit_repo(&root, "main.rs");
+    let ws_dir = TempWorkspace::new("blame-a11y");
+    let root = ws_dir.path();
+    let (oid1, _) = init_two_commit_repo(root, "main.rs");
     let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
     let mut session = crate::fixture::create_workbench_runtime(
         &WorkbenchSettings::default(),
         host,
-        &root,
+        root,
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("runtime: {e}"));
@@ -118,7 +103,7 @@ fn headless_overlay_emits_menu_card_items_and_uncommitted_disabled_state() {
         st.0.shell.w6.git_gutter_sync.set_blame_popover(Some(BlamePopoverState {
             line_number: 1,
             anchor_rect: Rect::from_xywh(60.0, 120.0, 176.0, 22.0),
-            repo_root: Some(root.clone()),
+            repo_root: Some(root.to_path_buf()),
             repo_rel_path: "main.rs".to_owned(),
             display_path: "main.rs".to_owned(),
             info: blame_entry(&oid1, "Alice Dev", 1_798_588_800, "feat: initial line"),
@@ -152,7 +137,7 @@ fn headless_overlay_emits_menu_card_items_and_uncommitted_disabled_state() {
         st.0.shell.w6.git_gutter_sync.set_blame_popover(Some(BlamePopoverState {
             line_number: 2,
             anchor_rect: Rect::from_xywh(60.0, 142.0, 176.0, 22.0),
-            repo_root: Some(root.clone()),
+            repo_root: Some(root.to_path_buf()),
             repo_rel_path: "main.rs".to_owned(),
             display_path: "main.rs".to_owned(),
             info: BlameLineInfo::uncommitted(),
@@ -180,7 +165,7 @@ fn headless_overlay_emits_menu_card_items_and_uncommitted_disabled_state() {
     assert!(saw_uncommitted_text, "expected Not Committed Yet label in popover");
 
     drop(session);
-    let _ = fs::remove_dir_all(&root);
+    drop(ws_dir);
 }
 
 fn open_test_popover(state: &mut WorkbenchState, root: &Path, line: u64, info: BlameLineInfo) {
@@ -199,16 +184,17 @@ fn open_test_popover(state: &mut WorkbenchState, root: &Path, line: u64, info: B
 
 #[test]
 fn popover_actions_copy_reveal_diff_and_handle_uncommitted_fallback() {
-    let root = temp_dir("actions");
-    let (oid1, oid2) = init_two_commit_repo(&root, "main.rs");
-    let mut wb = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("wb: {e}"));
+    let ws_dir = TempWorkspace::new("blame-actions");
+    let root = ws_dir.path();
+    let (oid1, oid2) = init_two_commit_repo(root, "main.rs");
+    let mut wb = KodeWorkbench::new(root).unwrap_or_else(|e| panic!("wb: {e}"));
     wb.open_file("main.rs").unwrap_or_else(|e| panic!("open: {e}"));
     let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
     state.controller.borrow_mut().git_log_mut().refresh().unwrap_or_else(|e| panic!("refresh: {e}"));
     let child_info = blame_entry(&oid2, "Bob Eng", 1_798_588_800, "feat: add second line");
 
     // 1. Copy Revision Number emits clipboard command + Success toast.
-    open_test_popover(&mut state, &root, 2, child_info.clone());
+    open_test_popover(&mut state, root, 2, child_info.clone());
     assert!(try_reduce_gutter_menu_op(&mut state, BlamePopoverAction::CopyRevisionNumber.raw()));
     assert!(!is_blame_popover_open(&state));
     assert!(state.pending_commands.iter().any(|cmd| matches!(
@@ -218,14 +204,14 @@ fn popover_actions_copy_reveal_diff_and_handle_uncommitted_fallback() {
     assert!(toasts.iter().any(|t| t.severity == ToastSeverity::Success && t.body.contains(&oid2[..7])));
 
     // 2. Show Commit in Git Log opens bottom Git panel and selects commit.
-    open_test_popover(&mut state, &root, 2, child_info.clone());
+    open_test_popover(&mut state, root, 2, child_info.clone());
     assert!(try_reduce_gutter_menu_op(&mut state, BlamePopoverAction::ShowCommitInGitLog.raw()));
     assert!(state.shell.bottom.open);
     assert_eq!(state.shell.bottom.active, PanelId::Git);
     assert!(state.controller.borrow().git_log().selected_handle_for_ui().is_some());
 
     // 3. Show Diff opens Side-by-Side CommitVsParent diff for both child and root commit.
-    open_test_popover(&mut state, &root, 2, child_info);
+    open_test_popover(&mut state, root, 2, child_info);
     assert!(try_reduce_gutter_menu_op(&mut state, BlamePopoverAction::ShowDiff.raw()));
     let (diff_path, diff_mode) = state
         .controller
@@ -238,7 +224,7 @@ fn popover_actions_copy_reveal_diff_and_handle_uncommitted_fallback() {
     assert!(matches!(diff_mode, DiffCompareMode::CommitVsParent { commit, parent: Some(p) } if commit.as_str() == oid2 && p.as_str() == oid1));
 
     // Root commit works cleanly with parent: None.
-    open_test_popover(&mut state, &root, 1, blame_entry(&oid1, "Alice Dev", 1_798_588_800, "feat: initial line"));
+    open_test_popover(&mut state, root, 1, blame_entry(&oid1, "Alice Dev", 1_798_588_800, "feat: initial line"));
     assert!(try_reduce_gutter_menu_op(&mut state, BlamePopoverAction::ShowDiff.raw()));
     assert!(matches!(
         state.controller.borrow().git_log().active_diff_target().map(|(_, m)| m),
@@ -246,25 +232,26 @@ fn popover_actions_copy_reveal_diff_and_handle_uncommitted_fallback() {
     ));
 
     // Uncommitted action emits Error toast gracefully.
-    open_test_popover(&mut state, &root, 3, BlameLineInfo::uncommitted());
+    open_test_popover(&mut state, root, 3, BlameLineInfo::uncommitted());
     assert!(try_reduce_gutter_menu_op(&mut state, BlamePopoverAction::ShowDiff.raw()));
     let (toasts, _) = state.shell.notifications.visible_toasts();
     assert!(toasts.iter().any(|t| t.severity == ToastSeverity::Error));
 
     drop(state);
-    let _ = fs::remove_dir_all(&root);
+    drop(ws_dir);
 }
 
 #[test]
 fn multi_repo_blame_targets_owning_sub_repo_for_all_actions() {
-    let ws = temp_dir("multirepo");
+    let ws_dir = TempWorkspace::new("blame-multirepo");
+    let ws = ws_dir.path();
     let repo_a = ws.join("repo-a");
     let repo_b = ws.join("repo-b");
     let (_a1, _a2) = init_two_commit_repo(&repo_a, "src/a.rs");
     let (b1, b2) = init_two_commit_repo(&repo_b, "src/b.rs");
 
-    let mut wb = KodeWorkbench::new(&ws).unwrap_or_else(|e| panic!("wb: {e}"));
-    let repos = kode_git::discover_workspace_repos(&ws, kode_git::DEFAULT_REPO_SCAN_DEPTH);
+    let mut wb = KodeWorkbench::new(ws).unwrap_or_else(|e| panic!("wb: {e}"));
+    let repos = kode_git::discover_workspace_repos(ws, kode_git::DEFAULT_REPO_SCAN_DEPTH);
     assert_eq!(repos.len(), 2, "expected 2 discovered sub-repos");
     let b_idx = repos
         .iter()
@@ -323,7 +310,7 @@ fn multi_repo_blame_targets_owning_sub_repo_for_all_actions() {
     assert_eq!(state.shell.w6.git_multi.log_filter_repo_index, Some(b_idx));
 
     drop(state);
-    let _ = fs::remove_dir_all(&ws);
+    drop(ws_dir);
 }
 
 fn srgb_lin(c: u8) -> f32 {

@@ -6,7 +6,7 @@
 use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::pages_workbench::toggle;
-use super::widgets::{self, form_row, section_card, segmented_selector};
+use super::widgets::{self, emit_select_row, form_row, section_card};
 use crate::workbench_app::emit::common::{RenderContext, command_action};
 use crate::workbench_app::i18n::tr;
 use crate::workbench_app::messages::Command;
@@ -36,138 +36,34 @@ pub(super) fn editor_general(writer: &mut SlotWriter, context: &RenderContext<'_
         let (t, d, k) = EDITOR_GENERAL_ROWS[idx];
         widgets::row_visible(context, filter, t, d, k)
     };
-    section_card(
-        writer,
-        context,
-        node.child(10),
-        &tr("settings-page-editor-general"),
-        |writer| {
-            if show(0) {
-                toggle(
-                    writer,
-                    context,
-                    node.child(11),
-                    ("common-settings-wrap-title", "common-settings-wrap-desc"),
-                    s.word_wrap,
-                    command_action(context, Command::SettingsToggleWordWrap),
-                );
-            }
-            if show(1) {
-                toggle(
-                    writer,
-                    context,
-                    node.child(12),
-                    (
-                        "common-settings-autosave-title",
-                        "common-settings-autosave-desc",
-                    ),
-                    s.auto_save,
-                    command_action(context, Command::SettingsToggleAutoSave),
-                );
-            }
-            if show(2) {
-                toggle(
-                    writer,
-                    context,
-                    node.child(13),
-                    (
-                        "common-settings-linenum-title",
-                        "common-settings-linenum-desc",
-                    ),
-                    s.line_numbers,
-                    command_action(context, Command::SettingsToggleLineNumbers),
-                );
-            }
-            if show(3) {
-                whitespace_row(writer, context, node, &s.v5.render_whitespace);
-            }
-            if show(4) {
-                cursor_style_row(writer, context, node, &s.v5.cursor_style);
-            }
-            if show(5) {
-                toggle(writer, context, node.child(18), ("settings-trim-trailing-ws-title", "settings-trim-trailing-ws-desc"), s.trim_trailing_whitespace_on_save, context.routes.settings_h3.bind(draft_actions::TOGGLE_TRIM_TRAILING_WHITESPACE_ON_SAVE));
-            }
-            if show(6) {
-                toggle(writer, context, node.child(19), ("settings-insert-final-newline-title", "settings-insert-final-newline-desc"), s.insert_final_newline, context.routes.settings_h3.bind(draft_actions::TOGGLE_INSERT_FINAL_NEWLINE));
-            }
-        },
-    );
-}
-
-fn whitespace_row(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    render_whitespace: &str,
-) {
-    form_row(
-        writer,
-        context,
-        node.child(14),
-        &tr("settings-whitespace-title"),
-        Some(&tr("settings-whitespace-desc")),
-        |writer| {
-            let none_lbl = tr("settings-whitespace-none");
-            let sel_lbl = tr("settings-whitespace-selection");
-            let all_lbl = tr("settings-whitespace-all");
-            let options = [
-                (
-                    none_lbl.as_str(),
-                    render_whitespace == "none",
-                    widgets::h3_action(context, SettingsH3Action::SetRenderWhitespace(0)),
-                ),
-                (
-                    sel_lbl.as_str(),
-                    render_whitespace == "selection",
-                    widgets::h3_action(context, SettingsH3Action::SetRenderWhitespace(1)),
-                ),
-                (
-                    all_lbl.as_str(),
-                    render_whitespace == "all",
-                    widgets::h3_action(context, SettingsH3Action::SetRenderWhitespace(2)),
-                ),
-            ];
-            segmented_selector(writer, context, node.child(15), &options);
-        },
-    );
-}
-
-fn cursor_style_row(
-    writer: &mut SlotWriter,
-    context: &RenderContext<'_>,
-    node: NodeKey,
-    cursor_style: &str,
-) {
-    form_row(
-        writer,
-        context,
-        node.child(16),
-        &tr("settings-cursor-style-title"),
-        Some(&tr("settings-cursor-style-desc")),
-        |writer| {
-            let line_lbl = tr("settings-cursor-style-line");
-            let block_lbl = tr("settings-cursor-style-block");
-            let under_lbl = tr("settings-cursor-style-underline");
-            let options = [
-                (
-                    line_lbl.as_str(),
-                    cursor_style == "line",
-                    widgets::h3_action(context, SettingsH3Action::SetCursorStyle(0)),
-                ),
-                (
-                    block_lbl.as_str(),
-                    cursor_style == "block",
-                    widgets::h3_action(context, SettingsH3Action::SetCursorStyle(1)),
-                ),
-                (
-                    under_lbl.as_str(),
-                    cursor_style == "underline",
-                    widgets::h3_action(context, SettingsH3Action::SetCursorStyle(2)),
-                ),
-            ];
-            segmented_selector(writer, context, node.child(17), &options);
-        },
-    );
+    let h3 = |a: SettingsH3Action| widgets::h3_action(context, a);
+    section_card(writer, context, node.child(10), &tr("settings-page-editor-general"), |writer| {
+        if show(0) {
+            toggle(writer, context, node.child(11), ("common-settings-wrap-title", "common-settings-wrap-desc"), s.word_wrap, command_action(context, Command::SettingsToggleWordWrap));
+        }
+        if show(1) {
+            toggle(writer, context, node.child(12), ("common-settings-autosave-title", "common-settings-autosave-desc"), s.auto_save, command_action(context, Command::SettingsToggleAutoSave));
+        }
+        if show(2) {
+            toggle(writer, context, node.child(13), ("common-settings-linenum-title", "common-settings-linenum-desc"), s.line_numbers, command_action(context, Command::SettingsToggleLineNumbers));
+        }
+        if show(3) {
+            let (none_lbl, sel_lbl, all_lbl) = (tr("settings-whitespace-none"), tr("settings-whitespace-selection"), tr("settings-whitespace-all"));
+            let opts = [(none_lbl.as_str(), s.v5.render_whitespace == "none", h3(SettingsH3Action::SetRenderWhitespace(0))), (sel_lbl.as_str(), s.v5.render_whitespace == "selection", h3(SettingsH3Action::SetRenderWhitespace(1))), (all_lbl.as_str(), s.v5.render_whitespace == "all", h3(SettingsH3Action::SetRenderWhitespace(2)))];
+            emit_select_row(writer, context, node.child(14), node.child(15), &tr("settings-whitespace-title"), Some(&tr("settings-whitespace-desc")), &opts);
+        }
+        if show(4) {
+            let (line_lbl, block_lbl, under_lbl) = (tr("settings-cursor-style-line"), tr("settings-cursor-style-block"), tr("settings-cursor-style-underline"));
+            let opts = [(line_lbl.as_str(), s.v5.cursor_style == "line", h3(SettingsH3Action::SetCursorStyle(0))), (block_lbl.as_str(), s.v5.cursor_style == "block", h3(SettingsH3Action::SetCursorStyle(1))), (under_lbl.as_str(), s.v5.cursor_style == "underline", h3(SettingsH3Action::SetCursorStyle(2)))];
+            emit_select_row(writer, context, node.child(16), node.child(17), &tr("settings-cursor-style-title"), Some(&tr("settings-cursor-style-desc")), &opts);
+        }
+        if show(5) {
+            toggle(writer, context, node.child(18), ("settings-trim-trailing-ws-title", "settings-trim-trailing-ws-desc"), s.trim_trailing_whitespace_on_save, context.routes.settings_h3.bind(draft_actions::TOGGLE_TRIM_TRAILING_WHITESPACE_ON_SAVE));
+        }
+        if show(6) {
+            toggle(writer, context, node.child(19), ("settings-insert-final-newline-title", "settings-insert-final-newline-desc"), s.insert_final_newline, context.routes.settings_h3.bind(draft_actions::TOGGLE_INSERT_FINAL_NEWLINE));
+        }
+    });
 }
 
 /// Places the numeric font control and tab size selector on consistently aligned rows.
@@ -197,33 +93,12 @@ pub(super) fn editor_font(writer: &mut SlotWriter, context: &RenderContext<'_>, 
                 );
             }
             if show(1) {
-                form_row(
-                    writer,
-                    context,
-                    node.child(13),
-                    &tr("common-settings-tabsize-title"),
-                    Some(&tr("common-settings-tabsize-desc")),
-                    |writer| {
-                        let options = [
-                            (
-                                "2",
-                                s.tab_size == 2,
-                                command_action(context, Command::SettingsTabSize2),
-                            ),
-                            (
-                                "4",
-                                s.tab_size == 4,
-                                command_action(context, Command::SettingsTabSize4),
-                            ),
-                            (
-                                "8",
-                                s.tab_size == 8,
-                                command_action(context, Command::SettingsTabSize8),
-                            ),
-                        ];
-                        segmented_selector(writer, context, node.child(14), &options);
-                    },
-                );
+                let options = [
+                    ("2", s.tab_size == 2, command_action(context, Command::SettingsTabSize2)),
+                    ("4", s.tab_size == 4, command_action(context, Command::SettingsTabSize4)),
+                    ("8", s.tab_size == 8, command_action(context, Command::SettingsTabSize8)),
+                ];
+                emit_select_row(writer, context, node.child(13), node.child(14), &tr("common-settings-tabsize-title"), Some(&tr("common-settings-tabsize-desc")), &options);
             }
             if show(2) {
                 super::font_family::emit_font_family_row(writer, context, node.child(15));

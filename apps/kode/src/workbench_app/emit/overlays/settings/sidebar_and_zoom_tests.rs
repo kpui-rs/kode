@@ -1,10 +1,8 @@
 // @author kongweiguang
 #![deny(unsafe_code)]
 
-//! K3 regression tests: aligned Settings sidebar slots, dropdown lifecycle, UI zoom & UI font size.
+//! Settings sidebar slot alignment, dropdown lifecycle, UI zoom, and UI font size tests.
 
-use std::fs;
-use std::path::PathBuf;
 use super::super::test_kit::TempWorkspace;
 
 use kpui::platform::PlatformEvent;
@@ -18,34 +16,16 @@ use crate::workbench_app::messages::settings_h3::{SettingsH3Action, settings_dra
 use crate::workbench_app::regions::RegionMask;
 use crate::workbench_app::shell_state::SettingsState;
 
-struct TempDir(PathBuf, TempWorkspace);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        let ws = TempWorkspace::new(&format!("k3-{tag}"));
-        let path = ws.path().to_path_buf();
-        Self(path, ws)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = self.1.path();
-    }
-}
-
 fn session_with(
-    dir: &TempDir,
+    dir: &TempWorkspace,
     initial_jsonc: &str,
-) -> (PathBuf, crate::fixture::WorkbenchSession<HeadlessHost>) {
-    let settings_path = dir.0.join("settings.jsonc");
-    fs::write(&settings_path, initial_jsonc).unwrap_or_else(|e| panic!("write: {e}"));
-    let settings = SettingsState::load_from_startup_path(&settings_path);
+) -> (std::path::PathBuf, crate::fixture::WorkbenchSession<HeadlessHost>) {
+    let settings_path = dir.write("settings.jsonc", initial_jsonc);
     let session = crate::fixture::create_workbench_runtime_with_settings(
         &kode_core::WorkbenchSettings::new(),
-        settings,
+        SettingsState::load_from_startup_path(&settings_path),
         HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-        &dir.0,
+        dir.path(),
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("runtime: {e}"));
@@ -54,7 +34,7 @@ fn session_with(
 
 #[test]
 fn all_top_level_sidebar_categories_reserve_fixed_16px_leading_chevron_slot() {
-    let dir = TempDir::new("sidebar-align");
+    let dir = TempWorkspace::new("settings-sidebar-align");
     let (_, mut session) = session_with(&dir, "{}\n");
     session
         .dispatch_message(WorkbenchMsg::ToggleSettings)
@@ -114,7 +94,7 @@ fn all_top_level_sidebar_categories_reserve_fixed_16px_leading_chevron_slot() {
 #[test]
 fn dropdown_open_select_escape_outside_click_and_overlay_region_mask() {
     let _typo_guard = crate::workbench_app::typography::test_lock();
-    let dir = TempDir::new("dropdown");
+    let dir = TempWorkspace::new("settings-dropdown");
     let (_, mut session) = session_with(&dir, "{}\n");
     session
         .dispatch_message(WorkbenchMsg::ToggleSettings)
@@ -227,7 +207,7 @@ fn assert_esc_and_page_switch_close_dropdown(
 
 #[test]
 fn ui_zoom_and_ui_font_size_persist_and_wire_to_runtime_zoom() {
-    let dir = TempDir::new("zoom-uifont");
+    let dir = TempWorkspace::new("settings-zoom-uifont");
     let (settings_path, mut session) = session_with(&dir, "{}\n");
     assert!((session.runtime.user_zoom() - 1.0).abs() < 1e-6);
 
@@ -279,7 +259,7 @@ fn ui_zoom_and_ui_font_size_persist_and_wire_to_runtime_zoom() {
         &kode_core::WorkbenchSettings::new(),
         reloaded,
         HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-        &dir.0,
+        dir.path(),
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("reload runtime: {e}"));

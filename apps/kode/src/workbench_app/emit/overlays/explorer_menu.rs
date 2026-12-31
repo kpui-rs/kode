@@ -321,5 +321,5 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "explorer_menu/w24_tests.rs"]
-mod w24_tests;
+#[path = "explorer_menu/enable_rules_tests.rs"]
+mod enable_rules_tests;

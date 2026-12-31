@@ -2,57 +2,13 @@
 
 //! Committed-slot tests for Branch popup prompts, live validation, and recent search groups.
 
-use kode_core::WorkbenchSettings;
-use kpui::prelude::{
-    AppRuntime, AppSetup, Application, HeadlessHost, Px, Size, SlotWriter, ValueState, WindowId,
-};
-use kpui::types::ScopeId;
+use kpui::prelude::{Px, Size, WindowId};
 
 use super::tests::UiTempRepo;
 use super::*;
-use crate::workbench_app::WorkbenchApp;
 use crate::workbench_app::controller::git_commit::branch_ops::ui::CheckoutPromptUi;
-use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchRoutes, WorkbenchState};
+use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::shell_state::{ActiveInput, PopupKind};
-
-/// Minimal application wrapper seeding shell state before the first emitted frame.
-struct SeededBranchApp {
-    inner: WorkbenchApp,
-    seed: fn(&mut WorkbenchState),
-}
-
-impl Application for SeededBranchApp {
-    type State = ValueState<WorkbenchState>;
-    type Message = WorkbenchMsg;
-    type Routes = WorkbenchRoutes;
-
-    fn initial_state(&self) -> Self::State {
-        let mut state = <WorkbenchApp as Application>::initial_state(&self.inner);
-        (self.seed)(&mut state.0);
-        state
-    }
-
-    fn register(
-        &mut self,
-        setup: &mut AppSetup<'_, Self::State, Self::Message>,
-    ) -> Result<Self::Routes, kpui::kernel::RegisterError> {
-        <WorkbenchApp as Application>::register(&mut self.inner, setup)
-    }
-
-    fn emit(
-        &self,
-        state: &Self::State,
-        routes: &Self::Routes,
-        scope: ScopeId,
-        writer: &mut SlotWriter,
-    ) {
-        <WorkbenchApp as Application>::emit(&self.inner, state, routes, scope, writer);
-    }
-
-    fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
-        <WorkbenchApp as Application>::reducer()
-    }
-}
 
 /// Emits one seeded frame and returns all committed text labels in the popup.
 fn emit_seeded_texts(tmp: &UiTempRepo, seed: fn(&mut WorkbenchState)) -> Vec<String> {
@@ -61,36 +17,11 @@ fn emit_seeded_texts(tmp: &UiTempRepo, seed: fn(&mut WorkbenchState)) -> Vec<Str
             .unwrap_or_else(|error| panic!("open workbench: {error}")),
     ));
     controller.borrow_mut().ensure_branch_inventory_loaded();
-    let scopes_cell = std::rc::Rc::new(std::cell::Cell::new(None));
-    let inner = WorkbenchApp::new(std::rc::Rc::clone(&controller), &WorkbenchSettings::new())
-        .with_regions(
-            std::rc::Rc::clone(&scopes_cell),
-            std::sync::Arc::new(crate::workbench_app::regions::RegionEmitCounters::default()),
-        );
-    let app = SeededBranchApp { inner, seed };
-    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
-    let mut runtime =
-        AppRuntime::new(app, host).unwrap_or_else(|error| panic!("runtime init failed: {error}"));
-    let scope = runtime
-        .create_scope()
-        .unwrap_or_else(|error| panic!("scope: {error}"));
-    runtime
-        .bind_region(crate::workbench_app::regions::REGION_OVERLAY, scope)
-        .unwrap_or_else(|error| panic!("bind overlay: {error}"));
-    let dummy = ScopeId::INVALID;
-    scopes_cell.set(Some(crate::workbench_app::regions::RegionScopes {
-        root: dummy,
-        topbar: dummy,
-        left: dummy,
-        editor: dummy,
-        bottom: dummy,
-        right: dummy,
-        status: dummy,
-        overlay: scope,
-    }));
-    runtime
-        .rebuild_frame()
-        .unwrap_or_else(|error| panic!("frame: {error}"));
+    let (runtime, scope) = super::super::test_kit::mount_seeded_overlay(
+        controller,
+        Size::new(Px(1280.0), Px(820.0)),
+        seed,
+    );
     let slots = runtime
         .kernel()
         .committed_scope_slots(scope)

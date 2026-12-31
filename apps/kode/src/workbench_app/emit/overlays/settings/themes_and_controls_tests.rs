@@ -6,9 +6,9 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
 
+use super::super::test_kit::TempWorkspace;
 use kode_core::workbench::{FONT_SIZE_PRESETS, MONO_FONT_PRESETS, UiDensity};
 use kpui::prelude::{HeadlessHost, NodeKey, Size, Slot, WindowId};
 use kpui::types::Px;
@@ -18,14 +18,8 @@ use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::messages::settings_h3::SettingsH3Action;
 use crate::workbench_app::theme::theme_colors_for_preset;
 
-fn make_temp_dir(tag: &str) -> PathBuf {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!("kode-h3-{tag}-{}-{nonce}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
-    dir
+fn make_temp_dir(tag: &str) -> TempWorkspace {
+    TempWorkspace::new(&format!("settings-theme-{tag}"))
 }
 
 #[test]
@@ -69,11 +63,12 @@ fn wp_h3_zero_command_noop_in_settings_emit_modules() {
 
 #[test]
 fn settings_modal_binds_eight_swatches_and_seven_tree_categories() {
-    let dir = make_temp_dir("bounds");
+    let ws = make_temp_dir("bounds");
+    let dir = ws.path();
     let mut session = crate::fixture::create_workbench_runtime(
         &kode_core::WorkbenchSettings::new(),
         HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-        &dir,
+        dir,
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -131,16 +126,17 @@ fn settings_modal_binds_eight_swatches_and_seven_tree_categories() {
             && q.bounds[3] <= 640.5
     });
     assert!(has_dialog, "expected clamped <= 960x640 settings modal quad");
-    let _ = fs::remove_dir_all(&dir);
+    let _ = ws;
 }
 
 #[test]
 fn wp_h3_all_settings_controls_mutate_real_state() {
-    let dir = make_temp_dir("controls");
+    let ws = make_temp_dir("controls");
+    let dir = ws.path();
     let mut session = crate::fixture::create_workbench_runtime(
         &kode_core::WorkbenchSettings::new(),
         HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-        &dir,
+        dir,
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -198,7 +194,7 @@ fn wp_h3_all_settings_controls_mutate_real_state() {
     assert_eq!(st.0.shell.settings.v5.ui_density, UiDensity::Compact);
     assert!(!st.0.shell.settings.v5.modules.git);
     assert!(!st.0.shell.settings.git_auto_refresh);
-    let _ = fs::remove_dir_all(&dir);
+    let _ = ws;
 }
 
 #[test]
@@ -207,11 +203,12 @@ fn appearance_mode_and_six_theme_families_are_completely_orthogonal() {
     use crate::workbench_app::messages::settings_h3::settings_draft as actions;
     use crate::workbench_app::theme::UiTheme;
 
-    let dir = make_temp_dir("appearance-2level");
+    let ws = make_temp_dir("appearance-2level");
+    let dir = ws.path();
     let mut session = crate::fixture::create_workbench_runtime(
         &kode_core::WorkbenchSettings::new(),
         HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-        &dir,
+        dir,
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -258,7 +255,7 @@ fn appearance_mode_and_six_theme_families_are_completely_orthogonal() {
     assert_eq!(st.0.shell.theme, UiTheme::Dark);
     assert!(!st.0.shell.settings.v5.follow_system_theme);
     assert_plugins_and_formatting_pages(&mut session);
-    let _ = fs::remove_dir_all(&dir);
+    let _ = ws;
 }
 
 fn assert_plugins_and_formatting_pages(
@@ -295,7 +292,8 @@ fn saved_custom_font_settings_survive_reload_and_missing_family_falls_back() {
     use crate::workbench_app::shell_state::SettingsState;
     use kode_core::workbench::EditorTypography;
 
-    let dir = make_temp_dir("font-persist");
+    let ws = make_temp_dir("font-persist");
+    let dir = ws.path();
 
     let saved = dir.join("saved.jsonc");
     fs::write(
@@ -329,18 +327,19 @@ fn saved_custom_font_settings_survive_reload_and_missing_family_falls_back() {
     assert_eq!(resolved.resolved(), "JetBrains Mono");
     assert!(resolved.is_fallback());
 
-    let _ = fs::remove_dir_all(&dir);
+    let _ = ws;
 }
 
 #[test]
 fn settings_modal_card_exposes_region_role_not_button() {
     use kpui::prelude::SemanticRole;
 
-    let dir = make_temp_dir("card-a11y");
+    let ws = make_temp_dir("card-a11y");
+    let dir = ws.path();
     let mut session = crate::fixture::create_workbench_runtime(
         &kode_core::WorkbenchSettings::new(),
         HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
-        &dir,
+        dir,
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("{e}"));
@@ -366,5 +365,5 @@ fn settings_modal_card_exposes_region_role_not_button() {
     assert_ne!(a11y.0, SemanticRole::Button, "settings modal card must not expose Button role");
     assert_eq!(a11y.0, SemanticRole::Region);
     assert_eq!(a11y.1, crate::workbench_app::i18n::tr("settings-title"));
-    let _ = fs::remove_dir_all(&dir);
+    let _ = ws;
 }

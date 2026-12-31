@@ -13,7 +13,7 @@ use crate::icons::file_icons::EntryKind;
 use crate::workbench_app::chrome::tokens::{FILE_ICON_GRID_PX, UI_FONT};
 use crate::workbench_app::emit::common::{RenderContext, key};
 use crate::workbench_app::emit::statusbar::actions::StatusbarMsg;
-use crate::workbench_app::emit::statusbar::actions::dd11;
+use crate::workbench_app::emit::statusbar::actions::breadcrumbs_outline;
 use crate::workbench_app::emit::statusbar::breadcrumbs::BreadcrumbDropdownState;
 use crate::workbench_app::messages::WorkbenchState;
 use crate::workbench_app::theme::UiTheme;
@@ -195,7 +195,7 @@ pub(crate) fn handle_breadcrumb_popup_key(state: &mut WorkbenchState, virtual_ke
     if !state.shell.breadcrumb_dropdown.open {
         return false;
     }
-    let _ = dd11::poll_breadcrumb_loads(state);
+    let _ = breadcrumbs_outline::poll_breadcrumb_loads(state);
     match virtual_key {
         VK_ESCAPE => {
             state.shell.breadcrumb_dropdown.close();

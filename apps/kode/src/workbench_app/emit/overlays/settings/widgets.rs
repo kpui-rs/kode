@@ -81,6 +81,20 @@ pub(super) fn h3_action(context: &RenderContext<'_>, action: SettingsH3Action) -
 }
 
 /// Emits a section heading with a single horizontal rule stretching right (matching classic forms).
+pub(super) fn section_header(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    title: &str,
+) {
+    let f = &context.styles.shell.settings.form;
+    writer.container(node, f.section_header_row, |writer| {
+        writer.text_styled(node.child(1), f.section_title, title);
+        writer.container(node.child(2), f.section_rule, |_| {});
+    });
+}
+
+/// Emits a section heading with a single horizontal rule stretching right (matching classic forms).
 pub(super) fn section_card(
     writer: &mut SlotWriter,
     context: &RenderContext<'_>,
@@ -88,14 +102,72 @@ pub(super) fn section_card(
     title: &str,
     body: impl FnOnce(&mut SlotWriter),
 ) {
-    let f = &context.styles.shell.settings.form;
     writer.container(node, context.styles.shell.settings.section_card, |writer| {
-        writer.container(node.child(1), f.section_header_row, |writer| {
-            writer.text_styled(node.child(1).child(1), f.section_title, title);
-            writer.container(node.child(1).child(2), f.section_rule, |_| {});
-        });
+        section_header(writer, context, node.child(1), title);
         body(writer);
     });
+}
+
+/// Emits the 16x16 checkbox glyph shared by form rows and server/formatter tables.
+pub(super) fn checkbox_glyph(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    key: NodeKey,
+    checked: bool,
+) {
+    let f = &context.styles.shell.settings.form;
+    writer.container(
+        key,
+        if checked { f.checkbox_box_on } else { f.checkbox_box_off },
+        |writer| {
+            if checked {
+                writer.icon_source(
+                    key.child(1),
+                    crate::icons::KodeIcon::Check.source(),
+                    context.styles.text.white,
+                );
+            }
+        },
+    );
+}
+
+/// Emits a labeled checkbox row with an optional click binding and indented description.
+pub(super) fn checkbox_row_opt(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    node: NodeKey,
+    label: &str,
+    description: Option<&str>,
+    checked: bool,
+    action: Option<BoundAction>,
+) {
+    let f = &context.styles.shell.settings.form;
+    let query = active_search_query(context);
+    let wrapper = if setting_row_matches(query, label, description.unwrap_or(""), "") {
+        context.styles.shell.settings.setting_row_highlighted
+    } else {
+        context.styles.shell.settings.grid_col
+    };
+    writer.begin_container(node, wrapper);
+    if action.is_none() {
+        writer.a11y(kpui::prelude::SemanticRole::Region, label);
+    }
+    let row_key = node.child(10);
+    writer.begin_container(row_key, f.checkbox_row);
+    if let Some(act) = action {
+        writer.on_click(act);
+    }
+    writer.a11y(kpui::prelude::SemanticRole::CheckBox, label);
+    writer.a11y_value(if checked { "ON" } else { "OFF" });
+    checkbox_glyph(writer, context, row_key.child(1), checked);
+    writer.text_styled(row_key.child(2), f.checkbox_label, label);
+    writer.end();
+    if let Some(desc) = description.filter(|d| !d.is_empty()) {
+        writer.container(node.child(11), f.form_desc_indent, |writer| {
+            writer.text_styled(node.child(11).child(1), f.form_desc, desc);
+        });
+    }
+    writer.end();
 }
 
 /// Emits a compact left-aligned `Label: [Control]` row with optional muted description below.
@@ -137,39 +209,21 @@ pub(super) fn checkbox_row(
     checked: bool,
     action: BoundAction,
 ) {
-    let f = &context.styles.shell.settings.form;
-    let query = active_search_query(context);
-    let wrapper = if setting_row_matches(query, label, description.unwrap_or(""), "") {
-        context.styles.shell.settings.setting_row_highlighted
-    } else {
-        context.styles.shell.settings.grid_col
-    };
-    writer.container(node, wrapper, |writer| {
-        let row_key = node.child(10);
-        writer.begin_container(row_key, f.checkbox_row);
-        writer.on_click(action);
-        writer.a11y(kpui::prelude::SemanticRole::CheckBox, label);
-        writer.a11y_value(if checked { "ON" } else { "OFF" });
-        writer.container(
-            row_key.child(1),
-            if checked { f.checkbox_box_on } else { f.checkbox_box_off },
-            |writer| {
-                if checked {
-                    writer.icon_source(
-                        row_key.child(1).child(1),
-                        crate::icons::KodeIcon::Check.source(),
-                        context.styles.text.white,
-                    );
-                }
-            },
-        );
-        writer.text_styled(row_key.child(2), f.checkbox_label, label);
-        writer.end();
-        if let Some(desc) = description.filter(|d| !d.is_empty()) {
-            writer.container(node.child(11), f.form_desc_indent, |writer| {
-                writer.text_styled(node.child(11).child(1), f.form_desc, desc);
-            });
-        }
+    checkbox_row_opt(writer, context, node, label, description, checked, Some(action));
+}
+
+/// Emits a labeled `form_row` hosting a segmented selector bar.
+pub(super) fn emit_select_row(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    row_node: NodeKey,
+    control_node: NodeKey,
+    label: &str,
+    description: Option<&str>,
+    options: &[(&str, bool, BoundAction)],
+) {
+    form_row(writer, context, row_node, label, description, |writer| {
+        segmented_selector(writer, context, control_node, options);
     });
 }
 
