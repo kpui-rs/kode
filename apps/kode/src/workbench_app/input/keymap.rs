@@ -201,6 +201,7 @@ pub(crate) fn canonical_action_id(id: &str) -> &str {
         "editor.toggle_block_comment" => "editor.blockComment",
         "editor.select_next_occurrence" => "editor.selectNextOccurrence",
         "editor.select_all_occurrences" => "editor.selectAllOccurrences",
+        "editor.goto_matching_bracket" => "editor.gotoMatchingBracket",
         "lsp.goto_definition" => "lsp.gotoDefinition",
         "lsp.completion" => "lsp.triggerCompletion",
         "lsp.references" => "lsp.findReferences",

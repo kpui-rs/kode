@@ -116,6 +116,8 @@ pub(crate) enum QuickOpenAction {
     NextDiagnostic,
     /// Jumps the editor caret to the previous highlighted diagnostic (`Shift+F2`).
     PrevDiagnostic,
+    /// Jumps the editor caret to the matching bracket (`Ctrl+Shift+M`).
+    JumpToMatchingBracket,
 }
 
 impl QuickOpenAction {
@@ -261,6 +263,7 @@ const COMMAND_DEFS: &[CommandEntryDef] = &[
     def("editor.fold_all", "cmd-edit-fold-all", "cmd-cat-edit", "fold collapse all regions", QuickOpenAction::FoldAll),
     def("editor.unfold_all", "cmd-edit-unfold-all", "cmd-cat-edit", "unfold expand all regions", QuickOpenAction::UnfoldAll),
     def("editor.fold_level_2", "cmd-edit-fold-level-2", "cmd-cat-edit", "fold level 2 depth", QuickOpenAction::FoldLevel2),
+    def("editor.goto_matching_bracket", "km-act-goto-matching-bracket", "cmd-cat-edit", "jump match bracket brace paren pair", QuickOpenAction::JumpToMatchingBracket),
     def("git.toggle_blame", "cmd-git-toggle-blame", "cmd-cat-git", "git blame inline annotate gutter", QuickOpenAction::ToggleGitBlame),
     def("dev.toggle_perf_hud", "cmd-dev-toggle-perf-hud", "cmd-cat-dev", "perf hud profiler telemetry fps", QuickOpenAction::TogglePerfHud),
 ];
@@ -302,6 +305,7 @@ const fn preset_action_for_command(command_id: &str) -> Option<&'static str> {
         b"editor.move_line_down" => Some("editor.moveLineDown"),
         b"editor.toggle_line_comment" => Some("editor.lineComment"),
         b"editor.toggle_block_comment" => Some("editor.blockComment"),
+        b"editor.goto_matching_bracket" => Some("editor.gotoMatchingBracket"),
         b"view.settings" => Some("settings.open"),
         b"view.toggle_left_dock" => Some("view.toggleProject"),
         b"view.toggle_bottom_dock" => Some("view.toggleTerminal"),

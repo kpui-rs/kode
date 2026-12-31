@@ -11,8 +11,7 @@ use kpui::prelude::{NodeKey, SlotWriter};
 
 use super::super::common::RenderContext;
 use super::{
-    EditorHighlightStyles, EditorOverlayInput, HighlightBudget, editor_row_budget, emit_line,
-    folding_minimap,
+    EditorHighlightStyles, EditorOverlayInput, HighlightBudget, editor_row_budget, emit_line, guides,
 };
 
 /// Emits the bounded visible code rows after subtracting pinned sticky-header rows.
@@ -40,7 +39,7 @@ pub(crate) fn emit_visible_lines(
         }
         vis_texts.push(line.text.as_str());
     }
-    let guides = folding_minimap::compute_indent_guides(
+    let guides = guides::compute_visible_indent_guides(
         &vis_texts,
         cursor_vis_idx,
         usize::from(context.tab_spaces.max(1)),

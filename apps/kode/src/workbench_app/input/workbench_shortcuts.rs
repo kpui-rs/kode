@@ -16,6 +16,7 @@ const VK_F: u32 = 0x46;
 const VK_H: u32 = 0x48;
 const VK_J: u32 = 0x4A;
 const VK_K: u32 = 0x4B;
+const VK_M: u32 = 0x4D;
 const VK_R: u32 = 0x52;
 const VK_S: u32 = 0x53;
 const VK_F12: u32 = 0x7B;
@@ -122,6 +123,9 @@ fn handle_ctrl_shift_shortcut(state: &mut WorkbenchState, virtual_key: u32) -> O
             open_find_in_files_modal(state, true);
             Some(true)
         }
+        VK_M if super::filter::editor_owns_input(state) => {
+            Some(jump_to_matching_bracket(state, 'm'))
+        }
         VK_S => {
             state.shell.suppress_ctrl_char = Some('s');
             Some(super::with_notice(state, |c| {
@@ -167,6 +171,20 @@ fn handle_ctrl_workbench_shortcut(state: &mut WorkbenchState, virtual_key: u32) 
         }
         _ => None,
     }
+}
+
+/// Jumps to the matching bracket pair and records navigation history so `Ctrl+Alt+Left` returns.
+pub(crate) fn jump_to_matching_bracket(state: &mut WorkbenchState, suppress_ch: char) -> bool {
+    state.shell.suppress_ctrl_char = Some(suppress_ch);
+    let has_match = state
+        .controller
+        .try_borrow()
+        .is_ok_and(|c| c.matching_bracket_for_active().is_some());
+    if !has_match {
+        return false;
+    }
+    super::tabs::nav::record_nav_location(state);
+    super::with_notice(state, |c| c.jump_to_matching_bracket_active().map(|_| ()))
 }
 
 fn toggle_left_panel(state: &mut WorkbenchState, panel: PanelId) -> bool {

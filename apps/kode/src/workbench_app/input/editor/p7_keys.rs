@@ -124,12 +124,7 @@ fn handle_ctrl_shift_chord(state: &mut WorkbenchState, virtual_key: u32) -> Opti
         VK_OEM_6 => fold_cmd(state, ']', crate::workbench_app::controller::fold_layout::FoldCommand::UnfoldAll),
         VK_OEM_MINUS => fold_cmd(state, '-', crate::workbench_app::controller::fold_layout::FoldCommand::FoldCurrent),
         VK_OEM_PLUS => fold_cmd(state, '=', crate::workbench_app::controller::fold_layout::FoldCommand::UnfoldCurrent),
-        VK_OEM_5 => {
-            state.shell.suppress_ctrl_char = Some('\\');
-            Some(with_notice(state, |c| {
-                c.jump_to_matching_bracket_active().map(|_| ())
-            }))
-        }
+        VK_OEM_5 => Some(super::super::workbench_shortcuts::jump_to_matching_bracket(state, '\\')),
         VK_L => handle_select_all_occurrences_with_suppress(state, 'l'),
         _ => None,
     }

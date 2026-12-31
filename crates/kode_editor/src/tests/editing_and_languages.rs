@@ -4,9 +4,10 @@
 
 use crate::editing_helpers::{map_block_offsets, toggle_line_comments_with_deltas};
 use crate::{
-    FastLexer, Language, LexerState, SyntaxBackend, TOKEN_COMMENT, TOKEN_KEYWORD, TOKEN_NUMBER,
-    TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE, auto_indent_after_newline, closing_pair_for,
-    comment_prefix_for, comment_prefix_for_path, find_matching_bracket, toggle_line_comments,
+    FastLexer, Language, LexerState, MAX_ACTIVE_SCOPE_SCAN_LINES, SyntaxBackend, TOKEN_COMMENT,
+    TOKEN_KEYWORD, TOKEN_NUMBER, TOKEN_STRING, TOKEN_TAG, TOKEN_TYPE, auto_indent_after_newline,
+    closing_pair_for, comment_prefix_for, comment_prefix_for_path, compute_active_scope_guide,
+    compute_indent_guides_with_active_scope, find_matching_bracket, toggle_line_comments,
     word_bounds_at,
 };
 
@@ -319,4 +320,116 @@ fn lex_all(language: Language, text: &str) -> Vec<u16> {
 
 fn has_kind(kinds: &[u16], expected: u16) -> bool {
     kinds.contains(&expected)
+}
+
+/// Ensures brackets inside strings, raw strings, and comments never pair with real code brackets.
+#[test]
+fn matching_bracket_skips_trivia_and_stays_symmetric_with_round_trip() {
+    let tricky = "fn call(a: &str) { let s = \")\"; let r = r#\"\\\"}\"#; /* } */ // )\n    let _ = a; }";
+    let open_paren = tricky.find('(').unwrap();
+    let close_paren = tricky.find("a: &str)").unwrap() + "a: &str".len();
+    assert_eq!(
+        find_matching_bracket(tricky, open_paren),
+        Some((open_paren, close_paren))
+    );
+    assert_eq!(
+        find_matching_bracket(tricky, close_paren + 1),
+        Some((open_paren, close_paren))
+    );
+
+    let open_brace = tricky.find('{').unwrap();
+    let close_brace = tricky.rfind('}').unwrap();
+    assert_eq!(
+        find_matching_bracket(tricky, open_brace),
+        Some((open_brace, close_brace))
+    );
+    assert_eq!(
+        find_matching_bracket(tricky, close_brace + 1),
+        Some((open_brace, close_brace))
+    );
+
+    // Lone closing bracket inside a string must not escape to match a real opening paren.
+    let call_with_str = "call(\")\");";
+    let str_close = call_with_str.find(')').unwrap();
+    let real_open = call_with_str.find('(').unwrap();
+    let real_close = call_with_str.rfind(')').unwrap();
+    assert_eq!(find_matching_bracket(call_with_str, str_close), None);
+    assert_eq!(find_matching_bracket(call_with_str, str_close + 1), None);
+    assert_eq!(
+        find_matching_bracket(call_with_str, real_open),
+        Some((real_open, real_close))
+    );
+    assert_eq!(
+        find_matching_bracket(call_with_str, real_close + 1),
+        Some((real_open, real_close))
+    );
+
+    // Lone opening bracket inside a string must not escape to match a later closing bracket.
+    let stray_open = "let s = \"(\"; call(\")\");";
+    assert_eq!(find_matching_bracket(stray_open, stray_open.find('(').unwrap()), None);
+
+    // Jump-to-matching-bracket round-trip flips open -> close -> open cleanly.
+    let pair = find_matching_bracket(call_with_str, real_open).unwrap();
+    let jump_from = |pos: usize| {
+        if pos == pair.0 || pos == pair.0 + 1 {
+            pair.1
+        } else {
+            pair.0
+        }
+    };
+    let after_forward = jump_from(real_open);
+    assert_eq!(after_forward, real_close);
+    assert_eq!(jump_from(after_forward), real_open);
+}
+
+/// Validates active scope indent guide column, range isolation, blank lines, and 20k-line bound.
+#[test]
+fn active_scope_indent_guide_handles_nesting_siblings_blanks_and_large_files() {
+    let sample = [
+        "impl Worker {",          // 0: depth 0
+        "    fn run(&self) {",    // 1: depth 1
+        "        if self.ok {",   // 2: depth 2
+        "            step_a();",  // 3: depth 3
+        "",                       // 4: blank -> depth 3
+        "            step_b();",  // 5: depth 3
+        "        }",              // 6: depth 2
+        "        step_c();",      // 7: depth 2
+        "    }",                  // 8: depth 1
+        "    fn other(&self) {",  // 9: depth 1
+        "        other_work();",  // 10: depth 2
+        "    }",                  // 11: depth 1
+        "}",                      // 12: depth 0
+    ];
+
+    assert_eq!(compute_active_scope_guide(&sample, 0, 4), None);
+
+    let inner = compute_active_scope_guide(&sample, 3, 4).unwrap();
+    assert_eq!((inner.column, inner.start_line, inner.end_line), (8, 3, 5));
+
+    let blank_in_inner = compute_active_scope_guide(&sample, 4, 4).unwrap();
+    assert_eq!(blank_in_inner, inner);
+
+    let outer = compute_active_scope_guide(&sample, 7, 4).unwrap();
+    assert_eq!((outer.column, outer.start_line, outer.end_line), (4, 2, 7));
+
+    let guides = compute_indent_guides_with_active_scope(&sample, 7, 4);
+    assert!(guides[2].iter().any(|g| g.column == 4 && g.active));
+    assert!(guides[7].iter().any(|g| g.column == 4 && g.active));
+    // Sibling method at the same column stays strictly inactive.
+    assert!(guides[10].iter().all(|g| !g.active));
+    // Outer guide column remains inactive while focused on the inner method body.
+    assert!(guides[7].iter().any(|g| g.column == 0 && !g.active));
+
+    // Bounded performance check on a 20,000-line file with a very tall indented region.
+    let mut big = Vec::with_capacity(20_000);
+    big.push("fn huge() {");
+    big.extend(std::iter::repeat_n("    work();", 19_998));
+    big.push("}");
+    let caret = 10_000;
+    let t0 = std::time::Instant::now();
+    let scope = compute_active_scope_guide(&big, caret, 4).unwrap();
+    assert!(t0.elapsed() < std::time::Duration::from_millis(50));
+    assert_eq!(scope.column, 0);
+    assert_eq!(scope.start_line, caret - MAX_ACTIVE_SCOPE_SCAN_LINES);
+    assert_eq!(scope.end_line, caret + MAX_ACTIVE_SCOPE_SCAN_LINES);
 }

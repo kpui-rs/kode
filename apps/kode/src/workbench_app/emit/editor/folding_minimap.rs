@@ -9,7 +9,9 @@
 
 mod indent_guides;
 
-pub(crate) use self::indent_guides::{IndentGuide, compute_indent_guides};
+#[cfg(test)]
+pub(crate) use self::indent_guides::compute_indent_guides;
+pub(crate) use self::indent_guides::IndentGuide;
 
 /// One foldable document range expressed in 1-based inclusive document lines.
 ///
@@ -24,6 +26,7 @@ pub(crate) struct FoldRange {
 }
 
 /// Returns leading whitespace width in columns, or `None` for blank/whitespace-only lines.
+#[cfg(test)]
 pub(super) fn non_blank_indent(line: &str, tab_spaces: usize) -> Option<usize> {
     let step = tab_spaces.max(1);
     let mut col = 0_usize;

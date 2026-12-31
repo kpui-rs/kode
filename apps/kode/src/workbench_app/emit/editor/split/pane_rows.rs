@@ -6,7 +6,7 @@
 use kpui::prelude::{NodeKey, SlotWriter, TextHighlight};
 
 use super::super::decorations::emit_row_indent_guides;
-use super::super::folding_minimap::{self, IndentGuide};
+use super::super::folding_minimap::IndentGuide;
 use super::super::gutter_bars::{GitLineStatus, emit_gutter_bar};
 use super::super::helpers::{
     clip_line_window_with_bounds, resolve_line_scroll_col, wrap_line_window_with_bounds,
@@ -73,7 +73,7 @@ pub(super) fn emit_pane_lines(
     };
     let vis_texts: Vec<&str> = pane.lines.iter().filter(|l| !is_hidden(l.number)).map(|l| l.text.as_str()).collect();
     let cursor_vis_idx = pane.lines.iter().filter(|l| !is_hidden(l.number)).position(|l| l.number == pane.cursor_line).unwrap_or(0);
-    let guides = folding_minimap::compute_indent_guides(
+    let guides = super::super::guides::compute_visible_indent_guides(
         &vis_texts,
         cursor_vis_idx,
         usize::from(context.tab_spaces.max(1)),

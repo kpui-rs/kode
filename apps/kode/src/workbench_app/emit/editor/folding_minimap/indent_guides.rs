@@ -11,6 +11,7 @@ pub(crate) struct IndentGuide {
 }
 
 /// Computes active/inactive 1px indent guides for each row, spanning enclosed blank lines.
+#[cfg(test)]
 #[must_use]
 pub(crate) fn compute_indent_guides(
     lines: &[&str],

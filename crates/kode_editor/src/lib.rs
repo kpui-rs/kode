@@ -44,9 +44,10 @@ pub use edit_core::{
     surround_selection_with_delimiter, toggle_block_comment, transform_case,
 };
 pub use editing_helpers::{
-    AutoPairDecision, CJK_PAIRS, auto_indent_after_newline, before_gap, closing_pair_for,
-    closing_pair_for_language, comment_prefix_for, comment_prefix_for_path,
-    find_matching_bracket, follows_word_or_quote,
+    ActiveScopeGuide, AutoPairDecision, CJK_PAIRS, IndentGuideMark, MAX_ACTIVE_SCOPE_SCAN_LINES,
+    auto_indent_after_newline, before_gap, closing_pair_for, closing_pair_for_language,
+    comment_prefix_for, comment_prefix_for_path, compute_active_scope_guide,
+    compute_indent_guides_with_active_scope, find_matching_bracket, follows_word_or_quote,
     inside_empty_pair, newline_between_brackets, plan_pair_insert, should_auto_close,
     should_skip_close, toggle_line_comments, word_bounds_at,
 };
