@@ -12,21 +12,13 @@ pub(crate) mod tree;
 #[cfg(test)]
 mod d4_tests;
 #[cfg(test)]
-mod dd13_tests;
+mod search_filter_tests;
+#[cfg(test)]
+mod search_panel_tests;
+#[cfg(test)]
+mod search_replace_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod w24_tests;
-#[cfg(test)]
-mod w26_tests;
-#[cfg(test)]
-mod w35_tests;
-#[cfg(test)]
-mod w36_tests;
-#[cfg(test)]
-mod w37_tests;
-#[cfg(test)]
-mod w48_tests;
 
 use std::collections::BTreeMap;
 

@@ -19,19 +19,17 @@ mod w22_menus;
 pub(crate) mod widgets;
 
 #[cfg(test)]
+mod commit_caps_tests;
+#[cfg(test)]
+mod commit_panel_tests;
+#[cfg(test)]
+mod commit_ux_tests;
+#[cfg(test)]
 mod tests_b9;
-#[cfg(test)]
-mod tests_w6_commit_panel;
-#[cfg(test)]
-mod tests_w22_commit_caps;
 #[cfg(test)]
 mod tests_wp_e2;
 #[cfg(test)]
 mod tests_wp_e2_ops;
-#[cfg(test)]
-mod tests_w9_interactive;
-#[cfg(test)]
-mod tests_w43_commit_ux;
 
 use self::actions::CommitE2Msg;
 use self::menus::CommitMenuKind;
