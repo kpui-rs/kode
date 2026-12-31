@@ -131,6 +131,8 @@ impl TermGrid {
         self.primary_cursor.row = self.primary_cursor.row.min(new_rows - 1);
         self.primary_cursor.col = self.primary_cursor.col.min(new_cols - 1);
         self.primary_cursor.wrap_pending = false;
+        self.scrollback_unpushed = 0;
+        self.scrollback_needs_snapshot = true;
     }
 }
 

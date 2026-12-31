@@ -13,6 +13,7 @@
 //!    with zero implicit padding and natural 128-bit SIMD copy alignment.
 
 pub mod conpty_win32;
+mod delta_scrollback;
 pub mod driver;
 pub mod grid;
 pub mod helper;
@@ -26,6 +27,7 @@ pub mod utf8_stream;
 pub mod vt_parser;
 
 pub use conpty_win32::{ConPty, ConPtyError};
+pub use delta_scrollback::MAX_DELTA_SCROLLBACK_ROWS;
 pub use driver::{TerminalDriver, TerminalProps, TerminalTransportConfig, TerminalViewState};
 pub use grid::{
     CommandBlock, CommandBlockTracker, DEFAULT_CHUNK_ROWS, MAX_SCROLLBACK_LINES,
@@ -310,6 +312,9 @@ pub struct GridDelta {
     packed_cells: Vec<TermCell>,
     graphemes: Vec<GraphemeClusterSnapshot>,
     osc_133_events: Vec<Osc133Record>,
+    scrollback_start: u32,
+    scrollback_snapshot: bool,
+    scrollback_cells: Vec<TermCell>,
     full_repaint: bool,
 }
 
@@ -324,6 +329,9 @@ impl GridDelta {
             packed_cells: Vec::new(),
             graphemes: Vec::new(),
             osc_133_events: Vec::new(),
+            scrollback_start: 0,
+            scrollback_snapshot: false,
+            scrollback_cells: Vec::new(),
             full_repaint: false,
         }
     }

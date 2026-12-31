@@ -25,18 +25,18 @@ pub(crate) struct TermScreenMirror {
     cursor_col: u16,
     cursor_row: u16,
     last_revision: TerminalRevision,
-    lines: Vec<String>,
-    style_runs: Vec<Vec<AnsiStyleRun>>,
-    scroll_state: ViewportScrollState,
-    saved_primary_scrollback: Vec<String>,
-    saved_primary_style_runs: Vec<Vec<AnsiStyleRun>>,
+    pub(super) lines: Vec<String>,
+    pub(super) style_runs: Vec<Vec<AnsiStyleRun>>,
+    pub(super) scroll_state: ViewportScrollState,
+    pub(super) saved_primary_scrollback: Vec<String>,
+    pub(super) saved_primary_style_runs: Vec<Vec<AnsiStyleRun>>,
     saved_primary_cols: u16,
-    saved_primary_scroll_offset: usize,
-    saved_primary_scrollback_lines: u32,
-    last_scrollback_lines: u32,
-    alternate_screen: bool,
+    pub(super) saved_primary_scroll_offset: usize,
+    pub(super) saved_primary_scrollback_lines: u32,
+    pub(super) last_scrollback_lines: u32,
+    pub(super) alternate_screen: bool,
     bracketed_paste: bool,
-    has_applied_frame: bool,
+    pub(super) has_applied_frame: bool,
 }
 
 impl TermScreenMirror {
@@ -93,6 +93,16 @@ impl TermScreenMirror {
     #[cfg(test)]
     pub(crate) const fn cursor_row(&self) -> u16 {
         self.cursor_row
+    }
+
+    /// Returns the mirrored visible screen height in rows.
+    pub(super) const fn rows_raw(&self) -> u16 {
+        self.rows
+    }
+
+    /// Returns the mirrored grid width in columns.
+    pub(super) const fn cols_raw(&self) -> u16 {
+        self.cols
     }
 
     /// Returns the latest applied `TerminalRevision`.
@@ -249,32 +259,8 @@ impl TermScreenMirror {
                 || meta.is_alternate_screen() != self.alternate_screen);
 
         let new_rows_usize = usize::from(new_rows);
-        let old_rows_usize = usize::from(self.rows);
-        let scrollback_delta = meta
-            .scrollback_lines()
-            .saturating_sub(self.last_scrollback_lines) as usize;
-        let height_shrank_rows = old_rows_usize.saturating_sub(new_rows_usize);
-        let full_screen_update =
-            delta.is_full_repaint() || delta.dirty_rows().len() == new_rows_usize;
-        let same_width_primary = self.has_applied_frame
-            && !self.alternate_screen
-            && !meta.is_alternate_screen()
-            && new_cols == self.cols
-            && full_screen_update
-            && meta.scrollback_lines() > 0;
-        let promote_rows = if same_width_primary {
-            scrollback_delta.max(height_shrank_rows).min(old_rows_usize)
-        } else {
-            0
-        };
-
-        if promote_rows > 0 {
-            let max_prefix = MAX_SCROLLBACK_LINES.min(meta.scrollback_lines() as usize);
-            self.promote_top_rows_to_scrollback(promote_rows, new_rows_usize, max_prefix);
-            let max_scroll = self.screen_start();
-            self.scroll_state.on_lines_appended(promote_rows, max_scroll);
-        } else {
-            self.reconcile_resized_region(delta);
+        if !self.apply_authoritative_scrollback(delta) {
+            self.apply_legacy_scrollback_delta(delta);
         }
 
         let screen_start = self.lines.len().saturating_sub(new_rows_usize);
@@ -381,8 +367,23 @@ impl TermScreenMirror {
     }
 
     /// Computes the starting index of the active screen region within `self.lines`.
-    fn screen_start(&self) -> usize {
+    pub(super) fn screen_start(&self) -> usize {
         self.lines.len().saturating_sub(usize::from(self.rows))
+    }
+
+    /// Replaces `lines` and `style_runs` atomically so lengths stay locked 1-to-1.
+    pub(super) fn replace_buffers(
+        &mut self,
+        lines: Vec<String>,
+        style_runs: Vec<Vec<AnsiStyleRun>>,
+    ) {
+        self.lines = lines;
+        self.style_runs = style_runs;
+    }
+
+    /// Updates `scroll_state` from sibling mirror sync helpers.
+    pub(super) fn set_scroll_offset_sync(&mut self, offset: usize, max_scrollback: usize) {
+        self.set_scroll_offset(offset, max_scrollback);
     }
 
     /// Resizes both `lines` and `style_runs` together so lengths can never drift.
@@ -405,7 +406,7 @@ impl TermScreenMirror {
     }
 
     /// Promotes displaced top rows into the bounded scrollback prefix and allocates fresh screen rows.
-    fn promote_top_rows_to_scrollback(
+    pub(super) fn promote_top_rows_to_scrollback(
         &mut self,
         retain_from_screen: usize,
         new_rows: usize,
@@ -425,7 +426,7 @@ impl TermScreenMirror {
     }
 
     /// Reconciles retained scrollback against resized grid metadata and alt-screen transitions.
-    fn reconcile_resized_region(&mut self, delta: &GridDelta) {
+    pub(super) fn reconcile_resized_region(&mut self, delta: &GridDelta) {
         let meta = delta.meta();
         let new_cols = meta.cols().max(1);
         let new_rows = usize::from(meta.rows().max(1));

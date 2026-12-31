@@ -4,6 +4,7 @@
 
 mod cells;
 mod command_blocks;
+mod delta;
 mod metadata;
 mod reflow;
 mod screen;
@@ -22,8 +23,7 @@ pub use self::scrollback::{
     ScrollbackPolicy, global_scrollback_budget,
 };
 use crate::{
-    GraphemeClusterSnapshot, GridDelta, Osc133Record, TermCell, TerminalRevision,
-    TerminalSnapshotMeta,
+    Osc133Record, TermCell, TerminalRevision,
 };
 use std::sync::Arc;
 
@@ -94,6 +94,8 @@ pub struct TermGrid {
     scrollback_wrap: Vec<bool>,
     scrollback_head: usize,
     scrollback_len: usize,
+    scrollback_unpushed: usize,
+    scrollback_needs_snapshot: bool,
     max_scrollback: usize,
     scrollback_byte_limit: usize,
     scrollback_reserved_bytes: usize,
@@ -212,6 +214,8 @@ impl TermGrid {
             scrollback_wrap: vec![false; max_scrollback],
             scrollback_head: 0,
             scrollback_len: 0,
+            scrollback_unpushed: 0,
+            scrollback_needs_snapshot: false,
             max_scrollback,
             scrollback_byte_limit,
             scrollback_reserved_bytes: 0,
@@ -296,44 +300,6 @@ impl TermGrid {
     pub fn request_full_repaint(&mut self) {
         self.full_repaint = true;
         self.dirty.fill(true);
-    }
-
-    /// Packs materialized dirty rows into one immutable revision delta.
-    pub fn take_delta(&mut self, base_rev: TerminalRevision) -> Option<GridDelta> {
-        if !self.full_repaint && !self.meta_dirty && !self.dirty.iter().any(|value| *value) {
-            return None;
-        }
-        let revision = self.revision.next()?;
-        self.revision = revision;
-        let meta = TerminalSnapshotMeta::new(revision, self.cols(), self.rows())
-            .with_cursor(self.cursor().col as u16, self.cursor().row as u16)
-            .with_scrollback_lines(u32::try_from(self.scrollback_len).unwrap_or(u32::MAX))
-            .with_alternate_screen(self.alternate_active)
-            .with_bracketed_paste(self.bracketed_paste);
-        let mut delta = GridDelta::new(base_rev, meta).with_full_repaint(self.full_repaint);
-        for row in 0..self.rows {
-            if self.full_repaint || self.dirty[row] {
-                self.materialize_active_row(row);
-                let cells = self.active_row(row);
-                let _ = delta.push_dirty_row(row as u16, cells);
-                for cell in cells.iter().copied() {
-                    if let Some(text) = self.grapheme_text(&cell) {
-                        delta.push_grapheme(GraphemeClusterSnapshot {
-                            scalar_or_cluster_id: cell.scalar_or_cluster_id,
-                            generation: cell.hyperlink_or_cluster_tag,
-                            text: text.to_owned(),
-                        });
-                    }
-                }
-            }
-        }
-        for record in self.pending_osc_133.drain(..) {
-            delta.push_osc_133(record);
-        }
-        self.dirty.fill(false);
-        self.full_repaint = false;
-        self.meta_dirty = false;
-        Some(delta)
     }
 
     /// Resizes screens and reflows primary logical rows marked as wrapped.

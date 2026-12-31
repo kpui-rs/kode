@@ -8,6 +8,7 @@ mod domain_f;
 mod domain_f_real;
 mod menu_and_rename;
 mod scrollback;
+mod scrollback_find;
 mod wave7;
 
 use std::time::{Duration, Instant};

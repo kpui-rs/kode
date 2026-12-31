@@ -3,6 +3,8 @@
 //! End-to-end tests for streaming decode, parser security, grid ownership, and PTY pacing.
 
 mod throughput;
+#[cfg(windows)]
+mod scrollback_tests;
 
 use crate::grid::{ScrollbackBudget, TermGrid};
 use crate::session::TerminalSession;
