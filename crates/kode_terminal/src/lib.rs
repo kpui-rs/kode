@@ -33,25 +33,16 @@ pub use grid::{
     ScrollbackPolicy, TermGrid, global_scrollback_budget,
 };
 pub use helper::{HelperError, HelperMessage, PtyHelperClient, maybe_run_pty_helper_from_args};
-pub use links::{
-    MAX_LINK_SCAN_BYTES, MAX_LINKS_PER_LINE, TerminalLink, TerminalLinkKind,
-    detect_terminal_links, terminal_link_at_byte,
-};
+pub use links::{MAX_LINK_SCAN_BYTES, MAX_LINKS_PER_LINE, TerminalLink, TerminalLinkKind, detect_terminal_links, terminal_link_at_byte};
 pub use manager::*;
 #[cfg(unix)]
 pub use pty_unix::UnixPty;
 pub use pty_unix::UnixPtyError;
-pub use selection::{
-    BRACKETED_PASTE_END, BRACKETED_PASTE_START, TerminalPos, TerminalSelection,
-    ViewportScrollState, encode_paste, extract_selection_text,
-};
-pub use session::{
-    CancellationToken, TerminalCommand, TerminalSession, TerminalSessionState, WRITE_CREDIT_BYTES,
-    WriteReport,
-};
+pub use selection::{BRACKETED_PASTE_END, BRACKETED_PASTE_START, TerminalPos, TerminalSelection, ViewportScrollState, encode_paste, extract_selection_text, is_terminal_word_delimiter, line_selection_span, word_selection_span};
+pub use session::{CancellationToken, TerminalCommand, TerminalSession, TerminalSessionState, WRITE_CREDIT_BYTES, WriteReport};
 pub use shell::{detect_available_shells, resolve_working_dir};
 pub use utf8_stream::{Utf8Output, Utf8StreamDecoder};
-pub use vt_parser::{Osc133Event, VtParser, VtSink, sanitize_osc_link};
+pub use vt_parser::{MAX_OSC_TITLE_CHARS, Osc133Event, VtParser, VtSink, sanitize_osc_link, sanitize_osc_title};
 
 /// Minimal blocking-free operations required by the terminal worker.
 pub trait PtyTransport: core::fmt::Debug + Send {

@@ -4,7 +4,8 @@
 
 const CSI_CAPACITY: usize = 128;
 const OSC_CAPACITY: usize = 4096;
-const TITLE_CAPACITY: usize = 256;
+/// Maximum Unicode scalar length retained for OSC `0`/`2` terminal window/tab titles.
+pub const MAX_OSC_TITLE_CHARS: usize = 128;
 
 mod osc133;
 pub use self::osc133::Osc133Event;
@@ -301,11 +302,7 @@ impl VtParser {
         if let Some((command, payload)) = text.split_once(';') {
             match command {
                 "0" | "2" => {
-                    let title: String = payload
-                        .chars()
-                        .filter(|value| !value.is_control())
-                        .take(TITLE_CAPACITY)
-                        .collect();
+                    let title = sanitize_osc_title(payload);
                     sink.set_title(&title);
                 }
                 "8" => {
@@ -329,6 +326,13 @@ impl VtParser {
             }
         }
     }
+}
+
+/// Strips control characters, trims edge whitespace, and clamps an OSC `0`/`2` title length.
+#[must_use]
+pub fn sanitize_osc_title(input: &str) -> String {
+    let cleaned: String = input.chars().filter(|value| !value.is_control()).collect();
+    cleaned.trim().chars().take(MAX_OSC_TITLE_CHARS).collect()
 }
 
 /// Removes control bytes and accepts only web URLs or safe normalized relative paths.

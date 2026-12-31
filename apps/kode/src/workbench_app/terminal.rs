@@ -95,7 +95,7 @@ pub(crate) struct TerminalSlot {
     pub(self) pending_paste: Mutex<Option<dialogs::PendingMultilinePaste>>,
     pub(self) paste_confirm_suppressed: Mutex<BTreeSet<TerminalSessionId>>,
     pub(self) hit_pane: Mutex<Option<TerminalSessionId>>,
-    pub(self) last_click: Option<(TerminalSessionId, usize, usize, std::time::Instant)>,
+    pub(self) last_click: Option<(TerminalSessionId, usize, usize, u8, std::time::Instant)>,
 }
 
 impl TerminalSlot {
@@ -473,6 +473,21 @@ impl TerminalSlot {
     #[cfg(test)]
     pub(crate) const fn manager(&self) -> &TerminalSessionManager {
         &self.manager
+    }
+
+    /// Inserts a pre-built test session (e.g. a spy `PtyTransport`) and selects it.
+    #[cfg(test)]
+    pub(crate) fn insert_session_for_test(&mut self, session: TerminalSession) -> TerminalSessionId {
+        let id = self.manager.insert_session(session);
+        let _ = self.manager.set_active_session(id);
+        let (cols, rows) = self.desired_size;
+        self.mirrors
+            .entry(id)
+            .or_insert_with(|| TermScreenMirror::new(cols, rows));
+        if !self.tab_order.contains(&id) {
+            self.tab_order.push(id);
+        }
+        id
     }
 }
 fn ensure_defined_id(id: TerminalSessionId) -> Result<TerminalSessionId, String> {

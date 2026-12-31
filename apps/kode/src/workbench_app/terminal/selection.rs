@@ -251,13 +251,86 @@ pub(crate) fn terminal_col_x_px(line: &str, byte_offset: usize, cell_w: f32) -> 
 }
 
 /// Computes the total terminal cell column width of `line`.
-#[cfg(test)]
 pub(crate) fn line_cell_width(line: &str) -> usize {
     let boundaries = compute_grapheme_boundaries(line);
     boundaries
         .windows(2)
         .map(|pair| cluster_cell_width(&line[pair[0]..pair[1]]))
         .sum()
+}
+
+/// Multi-click interval matching native desktop double- and triple-click detection.
+pub(super) const MULTI_CLICK_WINDOW: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// Advances click count for single (1), double-click word (2), and triple-click line (3) gestures.
+pub(super) fn next_click_count<Id: PartialEq>(
+    prev: Option<(Id, usize, usize, u8, std::time::Instant)>,
+    target: Id,
+    abs_row: usize,
+    col: usize,
+    now: std::time::Instant,
+) -> u8 {
+    let Some((prev_id, prev_row, prev_col, prev_count, at)) = prev else {
+        return 1;
+    };
+    if prev_id != target || prev_row != abs_row || now.duration_since(at) > MULTI_CLICK_WINDOW {
+        return 1;
+    }
+    match prev_count {
+        1 if prev_col == col => 2,
+        2 => 3,
+        _ => 1,
+    }
+}
+
+/// Computes the half-open cell-column span of the token at `target_col` inside `line`.
+///
+/// Reuses `kode_terminal::is_terminal_word_delimiter` so paths, identifiers, URLs, and CLI flags
+/// stay intact on double-click while whitespace, quotes, brackets, and separators split tokens.
+pub(super) fn word_cell_span_at(line: &str, target_col: usize) -> Option<(usize, usize)> {
+    if line.is_empty() {
+        return None;
+    }
+    let mut cells: Vec<(usize, usize, char)> = Vec::new();
+    let mut col = 0_usize;
+    for ch in line.chars() {
+        let mut buf = [0_u8; 4];
+        let w = cluster_cell_width(ch.encode_utf8(&mut buf));
+        cells.push((col, col.saturating_add(w.max(1)), ch));
+        col = col.saturating_add(w);
+    }
+    let hit_idx = cells
+        .iter()
+        .position(|&(s, e, _)| target_col >= s && target_col < e)
+        .or_else(|| cells.len().checked_sub(1))?;
+    let hit_ch = cells[hit_idx].2;
+    if hit_ch.is_whitespace() || hit_ch.is_control() {
+        return None;
+    }
+    let is_delim = kode_terminal::is_terminal_word_delimiter(hit_ch);
+    let matches_class = |ch: char| {
+        !ch.is_whitespace()
+            && !ch.is_control()
+            && kode_terminal::is_terminal_word_delimiter(ch) == is_delim
+    };
+    let mut left = hit_idx;
+    while left > 0 && matches_class(cells[left - 1].2) {
+        left -= 1;
+    }
+    let mut right = hit_idx;
+    while right + 1 < cells.len() && matches_class(cells[right + 1].2) {
+        right += 1;
+    }
+    Some((cells[left].0, cells[right].1))
+}
+
+/// Computes the half-open cell-column span covering the non-blank logical line.
+pub(super) fn line_cell_span(line: &str) -> Option<(usize, usize)> {
+    let trimmed = line.trim_end();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some((0, line_cell_width(trimmed)))
 }
 
 /// Computes the cell display width of one Unicode grapheme cluster.

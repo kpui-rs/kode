@@ -131,15 +131,16 @@ pub fn extract_selection_text(rows: &[&[TermCell]], selection: TerminalSelection
 
 /// Encodes pasted clipboard text for transmission to a PTY transport.
 ///
-/// When `bracketed` is `true` (`DEC ?2004h`), strips any embedded closing
-/// `ESC [ 201 ~` marker before wrapping with `ESC [ 200 ~ ... ESC [ 201 ~`
-/// so untrusted clipboard text cannot escape bracketed paste mode.
+/// Normalizes Windows CRLF (`\r\n`) sequences to `\r` in both modes. When `bracketed` is `true`
+/// (`DEC ?2004h`), recursively strips any embedded closing `ESC [ 201 ~` marker before normalizing
+/// line endings and wrapping with `ESC [ 200 ~ ... ESC [ 201 ~` so untrusted clipboard text cannot
+/// escape bracketed paste mode.
 #[must_use]
 pub fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
     if !bracketed {
-        return text.as_bytes().to_vec();
+        return normalize_crlf(text.as_bytes());
     }
-    let sanitized = strip_subslice(text.as_bytes(), BRACKETED_PASTE_END);
+    let sanitized = normalize_crlf(&strip_subslice(text.as_bytes(), BRACKETED_PASTE_END));
     let mut out = Vec::with_capacity(
         BRACKETED_PASTE_START.len() + sanitized.len() + BRACKETED_PASTE_END.len(),
     );
@@ -147,6 +148,122 @@ pub fn encode_paste(text: &str, bracketed: bool) -> Vec<u8> {
     out.extend_from_slice(&sanitized);
     out.extend_from_slice(BRACKETED_PASTE_END);
     out
+}
+
+/// Returns `true` for smart terminal word delimiters (whitespace, control characters, quotes,
+/// brackets, and shell separators) while keeping paths, identifiers, URLs, and flags intact.
+#[must_use]
+pub fn is_terminal_word_delimiter(ch: char) -> bool {
+    ch.is_whitespace()
+        || ch.is_control()
+        || matches!(
+            ch,
+            '"' | '\''
+                | '`'
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '{'
+                | '}'
+                | '<'
+                | '>'
+                | ','
+                | ';'
+                | '|'
+                | '&'
+        )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CellWordClass {
+    Whitespace,
+    Delimiter,
+    Word,
+}
+
+fn cell_word_class(cell: TermCell) -> CellWordClass {
+    if cell.scalar_or_cluster_id & 0x8000_0000 != 0 {
+        return CellWordClass::Word;
+    }
+    match char::from_u32(cell.scalar_or_cluster_id) {
+        Some(ch) if ch.is_whitespace() || ch.is_control() => CellWordClass::Whitespace,
+        Some(ch) if is_terminal_word_delimiter(ch) => CellWordClass::Delimiter,
+        Some(_) => CellWordClass::Word,
+        None => CellWordClass::Whitespace,
+    }
+}
+
+/// Computes the inclusive cell selection covering the word/token at `(row, col)` in `row_cells`.
+///
+/// Steps left from a trailing `TERM_ATTR_WIDE_SPACER` onto its lead cell so double-clicking either
+/// half of a double-width character selects the entire surrounding token. Returns `None` for empty
+/// rows or whitespace cells.
+#[must_use]
+pub fn word_selection_span(
+    row_cells: &[TermCell],
+    row: usize,
+    col: usize,
+) -> Option<TerminalSelection> {
+    if row_cells.is_empty() {
+        return None;
+    }
+    let mut hit = col.min(row_cells.len() - 1);
+    if row_cells[hit].attr_flags & TERM_ATTR_WIDE_SPACER != 0 && hit > 0 {
+        hit -= 1;
+    }
+    let target_class = cell_word_class(row_cells[hit]);
+    if target_class == CellWordClass::Whitespace {
+        return None;
+    }
+    let mut left = hit;
+    while left > 0 {
+        let mut prev = left - 1;
+        if row_cells[prev].attr_flags & TERM_ATTR_WIDE_SPACER != 0 && prev > 0 {
+            prev -= 1;
+        }
+        if cell_word_class(row_cells[prev]) != target_class {
+            break;
+        }
+        left = prev;
+    }
+    let mut right = hit;
+    if right + 1 < row_cells.len() && row_cells[right + 1].attr_flags & TERM_ATTR_WIDE_SPACER != 0 {
+        right += 1;
+    }
+    while right + 1 < row_cells.len() {
+        let next = right + 1;
+        if cell_word_class(row_cells[next]) != target_class {
+            break;
+        }
+        right = next;
+        if right + 1 < row_cells.len()
+            && row_cells[right + 1].attr_flags & TERM_ATTR_WIDE_SPACER != 0
+        {
+            right += 1;
+        }
+    }
+    Some(TerminalSelection::new(
+        TerminalPos::new(row, left),
+        TerminalPos::new(row, right),
+    ))
+}
+
+/// Computes the inclusive cell selection covering the entire non-blank logical line at `row`.
+///
+/// Preserves trailing `TERM_ATTR_WIDE_SPACER` cells belonging to a final wide character while
+/// trimming unused blank cell padding. Returns `None` when the row contains only blank spaces.
+#[must_use]
+pub fn line_selection_span(row_cells: &[TermCell], row: usize) -> Option<TerminalSelection> {
+    let last_col = row_cells.iter().rposition(|cell| {
+        cell.attr_flags & TERM_ATTR_WIDE_SPACER != 0
+            || cell.scalar_or_cluster_id & 0x8000_0000 != 0
+            || cell.scalar_or_cluster_id != u32::from(b' ')
+    })?;
+    Some(TerminalSelection::new(
+        TerminalPos::new(row, 0),
+        TerminalPos::new(row, last_col),
+    ))
 }
 
 /// Tracks viewport scrollback offset and snap-to-bottom behavior on live output.
@@ -228,6 +345,22 @@ impl ViewportScrollState {
     pub fn snap_on_user_input(&mut self) {
         self.offset_from_bottom = 0;
     }
+}
+
+/// Normalizes Windows CRLF (`\r\n`) line endings to bare `\r` for PTY input delivery.
+fn normalize_crlf(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if bytes[idx] == b'\r' && idx + 1 < bytes.len() && bytes[idx + 1] == b'\n' {
+            out.push(b'\r');
+            idx += 2;
+        } else {
+            out.push(bytes[idx]);
+            idx += 1;
+        }
+    }
+    out
 }
 
 /// Repeatedly removes all occurrences of `needle` until no nested sequence can

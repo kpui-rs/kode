@@ -59,12 +59,36 @@ impl TerminalSlot {
         let Some(line) = self.mirrors.get(&session_id).and_then(|m| m.line_at(abs_row)) else {
             return false;
         };
-        let Some((start_col, end_col)) = word_cell_span_at(line, col) else {
+        let Some((start_col, end_col)) = super::selection::word_cell_span_at(line, col) else {
             return false;
         };
         self.selection_session = Some(session_id);
         let _ = self.selection.begin_drag(TermPos::new(abs_row, start_col));
         let _ = self.selection.end_drag(TermPos::new(abs_row, end_col));
+        self.delta_gen = self.delta_gen.saturating_add(1);
+        true
+    }
+
+    /// Selects the entire non-blank logical line at `visible_row` inside `session_id`.
+    pub(crate) fn select_line_at(
+        &mut self,
+        session_id: TerminalSessionId,
+        visible_row: usize,
+        max_rows: usize,
+    ) -> bool {
+        let Some(abs_row) = self.visible_row_to_abs(session_id, visible_row, max_rows) else {
+            return false;
+        };
+        let Some(line) = self.mirrors.get(&session_id).and_then(|m| m.line_at(abs_row)) else {
+            return false;
+        };
+        let Some((start_col, end_col)) = super::selection::line_cell_span(line) else {
+            return false;
+        };
+        self.selection_session = Some(session_id);
+        let _ = self.selection.begin_drag(TermPos::new(abs_row, start_col));
+        let _ = self.selection.end_drag(TermPos::new(abs_row, end_col));
+        self.delta_gen = self.delta_gen.saturating_add(1);
         true
     }
 
@@ -302,45 +326,6 @@ impl TerminalSlot {
             .map(|m| (m, active_match == Some(m)))
             .collect()
     }
-}
-
-/// Computes the half-open cell-column span of the word token at `target_col` inside `line`.
-fn word_cell_span_at(line: &str, target_col: usize) -> Option<(usize, usize)> {
-    if line.is_empty() {
-        return None;
-    }
-    let mut cells: Vec<(usize, usize, char)> = Vec::new();
-    let mut col = 0_usize;
-    for ch in line.chars() {
-        let mut buf = [0_u8; 4];
-        let w = super::selection::cluster_cell_width(ch.encode_utf8(&mut buf));
-        cells.push((col, col.saturating_add(w.max(1)), ch));
-        col = col.saturating_add(w);
-    }
-    let hit_idx = cells
-        .iter()
-        .position(|&(s, e, _)| target_col >= s && target_col < e)
-        .or_else(|| cells.len().checked_sub(1))?;
-    let is_word = |ch: char| ch.is_alphanumeric() || ch == '_';
-    let target_kind = is_word(cells[hit_idx].2);
-    if !target_kind && cells[hit_idx].2.is_whitespace() {
-        return None;
-    }
-    let mut left = hit_idx;
-    while left > 0
-        && is_word(cells[left - 1].2) == target_kind
-        && !cells[left - 1].2.is_whitespace()
-    {
-        left -= 1;
-    }
-    let mut right = hit_idx;
-    while right + 1 < cells.len()
-        && is_word(cells[right + 1].2) == target_kind
-        && !cells[right + 1].2.is_whitespace()
-    {
-        right += 1;
-    }
-    Some((cells[left].0, cells[right].1))
 }
 
 #[cfg(test)]
