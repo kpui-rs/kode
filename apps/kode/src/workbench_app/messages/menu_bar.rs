@@ -77,6 +77,15 @@ pub(crate) fn toggle_popup(state: &mut WorkbenchState, popup: PopupKind) -> Resu
     state.shell.overflow_zone = None;
     state.shell.tab_overflow_page = 0;
     state.shell.open_popup = opening_popup.then_some(popup);
+    if popup == PopupKind::Project && opening_popup {
+        let _ = reduce::with_controller(state, |controller| {
+            crate::workbench_app::emit::overlays::project_switcher::refresh_path_cache(
+                controller.explorer_ops().recent().entries(),
+                &controller.workspace_root_str(),
+            );
+            Ok(())
+        });
+    }
     if opening_branch_popup {
         if !state.shell.focus_overlay_open {
             state.shell.focus_origin = Some(

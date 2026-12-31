@@ -190,10 +190,15 @@ pub(crate) fn emit_code_with_overlays(
     let doc_name = editor_a11y::editor_document_name(context);
     writer.a11y(SemanticRole::Document, &doc_name);
     if context.view.has_active_document && context.view.editor_error.is_none() {
-        let preview = editor_a11y::collect_editor_a11y_value(&context.view.editor_lines);
-        if !preview.is_empty() {
-            writer.a11y_value(&preview);
-        }
+        editor_a11y::with_cached_editor_a11y_value(
+            &context.view.active_path,
+            context.view.cursor_line,
+            context.view.cursor_column,
+            &context.view.editor_lines,
+            |preview| {
+                if !preview.is_empty() { writer.a11y_value(preview); }
+            },
+        );
     }
     let cell_w = crate::workbench_app::font_metrics::TextMetrics::for_font_size(f32::from(
         context.shell.settings.font_size.max(8),
@@ -263,19 +268,19 @@ fn emit_line(
     writer: &mut SlotWriter, context: &RenderContext<'_>, line: &EditorLineView,
     parent: kpui::prelude::NodeKey, max_rows: usize, overlay: &EditorOverlayInput<'_>,
     hl_styles: &EditorHighlightStyles, hl_budget: &mut HighlightBudget,
-    remaining_word_hits: &mut usize,
+    word_occurrence: Option<&str>, remaining_word_hits: &mut usize,
+    scratch: &mut visible_lines::RowScratch,
     fold_chevron: Option<(bool, usize)>, indent_guides: &[folding_minimap::IndentGuide], cell_w: f32,
     conflict_row_style: Option<kpui::prelude::StyleId>,
 ) -> usize {
     let active = line.number == context.view.cursor_line;
     let max_cols = overlay.split_width_px.map_or_else(|| visible_editor_columns(context), helpers::visible_editor_columns_for_surface_width);
     let git_status = overlay.git_gutter.and_then(|snap| snap.status_for_line(overlay.active_doc_rev, overlay.active_repo_gen, line.number));
-    let word_occurrence = if *remaining_word_hits > 0 { word_highlight::resolve_caret_word_for_emission(context, overlay.selection) } else { None };
     let mut line_overlays = LineOverlayRanges {
         selection: overlay.selection,
         extra_selections: &context.shell.w6.editor_extra_selections,
         selection_focused: context.shell.window_focused,
-        word_occurrence: word_occurrence.as_deref(),
+        word_occurrence: (*remaining_word_hits > 0).then_some(word_occurrence).flatten(),
         max_word_hits: Some(*remaining_word_hits),
         find_matches: overlay.find_matches,
         active_find: overlay.active_find,
@@ -310,7 +315,7 @@ fn emit_line(
                 indent_guides: if seg_idx == 0 { indent_guides } else { &[] }, scroll_col: 0, cell_w,
                 conflict_row_style, diag_dot: (seg_idx == 0).then_some(diag_dot).flatten(),
                 hover_link: line_overlays.hover_link,
-            });
+            }, scratch);
         }
         return count;
     }
@@ -328,7 +333,7 @@ fn emit_line(
         spans: &visible_spans, highlights: &row_highlights, local_cursor, git_status, hl_styles, fold_chevron,
         indent_guides, scroll_col, cell_w, conflict_row_style, diag_dot,
         hover_link: line_overlays.hover_link,
-    });
+    }, scratch);
     1
 }
 
@@ -363,7 +368,7 @@ fn active_caret_offset(line: &EditorLineView, byte_start: usize, byte_end: usize
 }
 
 /// Emits a single 22px editor row with gutter, Git bar, syntax spans, highlights, and caret bar.
-fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: RowEmission<'_>) {
+fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: RowEmission<'_>, scratch: &mut visible_lines::RowScratch) {
     writer.begin_container(row.node, row.conflict_row_style.unwrap_or(if row.active { context.editor_font_tier.row_active } else { context.editor_font_tier.row }));
     let blame_open = blame_gutter::is_blame_gutter_active(context);
     let base_gutter_w = guides::gutter_width_px(context.view.editor_total_lines, row.cell_w);
@@ -381,37 +386,19 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
             line_number: row.line_number, show_number: row.show_number, col_w: line_num_col_w, row_h, container_style: row.hl_styles.line_num_col, text_style: style,
         });
     }
-    let emit_bulb = row.show_number
-        && gutter_lightbulb::should_emit_lightbulb(context, row.line_number, row.active);
+    let emit_bulb = row.show_number && gutter_lightbulb::should_emit_lightbulb(context, row.line_number, row.active);
     let fold_slot_empty = row.fold_chevron.is_none();
-    if let Some(sev) = row.diag_dot
-        && (!emit_bulb || fold_slot_empty)
-    {
+    if let Some(sev) = row.diag_dot && (!emit_bulb || fold_slot_empty) {
         let dot_x = (total_gutter_w - row_chrome::GUTTER_RIGHT_CHROME_W - line_num_col_w - 6.0).max(if blame_open { blame_gutter::BLAME_GUTTER_WIDTH_PX + 1.0 } else { 2.0 });
         row_chrome::emit_gutter_diagnostic_dot(writer, context, row.node.child(10), sev, dot_x, row_h);
     }
     if let Some((collapsed, end_line)) = row.fold_chevron {
-        row_chrome::emit_fold_chevron_svg(
-            writer,
-            row.node.child(8),
-            row_chrome::FoldChevronArgs {
-                line_number: row.line_number,
-                collapsed,
-                end_line,
-                fold_slot_style: context.styles.shell.editor.tab_close,
-                icon_style: if collapsed {
-                    context.editor_font_tier.gutter_active
-                } else {
-                    context.editor_font_tier.gutter_dim
-                },
-                row_height_px: context.editor_font_tier.row_height_px,
-                toggle_route: context.routes.w10.toggle_editor_fold,
-            },
-        );
-    } else {
-        writer.begin_container(row.node.child(8), context.editor_font_tier.fold_slot);
-        writer.end();
-    }
+        row_chrome::emit_fold_chevron_svg(writer, row.node.child(8), row_chrome::FoldChevronArgs {
+            line_number: row.line_number, collapsed, end_line, fold_slot_style: context.styles.shell.editor.tab_close,
+            icon_style: if collapsed { context.editor_font_tier.gutter_active } else { context.editor_font_tier.gutter_dim },
+            row_height_px: context.editor_font_tier.row_height_px, toggle_route: context.routes.w10.toggle_editor_fold,
+        });
+    } else { writer.begin_container(row.node.child(8), context.editor_font_tier.fold_slot); writer.end(); }
     row_chrome::emit_gutter_git_slot(
         writer,
         context,
@@ -433,34 +420,38 @@ fn emit_visual_row(writer: &mut SlotWriter, context: &RenderContext<'_>, row: Ro
         context.editor_font_tier.code_layer
     };
     writer.container(row.node.child(3), code_style, |writer| {
-        emit_row_code_layer(writer, context, &row);
+        emit_row_code_layer(writer, context, &row, scratch);
     });
     writer.end();
 }
 
 /// Emits code text, selection whitespace dots, primary + secondary carets, IME preedit, and fold pill.
-fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row: &RowEmission<'_>) {
+fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row: &RowEmission<'_>, scratch: &mut visible_lines::RowScratch) {
     decorations::emit_row_indent_guides(writer, context, row.node.child(3), row.indent_guides, row.scroll_col, row.cell_w);
     if !ime_preedit::try_emit_editor_row_preedit(writer, context, ime_preedit::EditorPreeditRow { node: row.node.child(4), text: row.text, spans: row.spans, highlights: row.highlights, local_cursor: row.local_cursor, hl_styles: row.hl_styles }) {
-        let sel_ranges: Vec<(usize, usize)> = row.highlights.iter().filter(|h| h.style() == row.hl_styles.selection_bg || h.style() == row.hl_styles.selection_inactive_bg).map(|h| (h.start_byte() as usize, h.end_byte() as usize)).collect();
+        scratch.sel_ranges.clear();
+        scratch.sel_ranges.extend(row.highlights.iter().filter(|h| h.style() == row.hl_styles.selection_bg || h.style() == row.hl_styles.selection_inactive_bg).map(|h| (h.start_byte() as usize, h.end_byte() as usize)));
         let carets = row_chrome::collect_row_caret_highlights_styled(row.text, row.local_cursor, row.slice_start_doc, &context.shell.w6.editor_extra_carets, row_chrome::CaretStyleSet { line: context.editor_font_tier.caret, block: context.styles.shell.editor.caret_block, underline: context.styles.shell.editor.caret_underline }, context.shell.settings.v5.cursor_style.as_str());
         let ws_mode = context.shell.settings.v5.render_whitespace.as_str();
         let all_ws = [(0_usize, row.text.len())];
         let ws_ranges: &[(usize, usize)] = match ws_mode {
             "all" if !row.text.is_empty() => &all_ws,
             "none" => &[],
-            _ => &sel_ranges,
+            _ => &scratch.sel_ranges,
         };
         let has_ws = !ws_ranges.is_empty() && (row.text.contains(' ') || row.text.contains('\t'));
-        let (disp_owned, spans_owned, hl_owned, sel_owned);
+        let disp_owned;
         let (disp_text, disp_spans, base_hl, disp_sel): (&str, &[_], &[_], &[(usize, usize)]) = if has_ws {
             disp_owned = decorations::format_selection_whitespace_dots(row.text, ws_ranges);
             let rm = |b: u32| decorations::remap_byte_for_whitespace_dots(row.text, b as usize, ws_ranges) as u32;
-            spans_owned = row.spans.iter().map(|s| crate::workbench_app::model::SyntaxSpanView { start_byte: rm(s.start_byte), end_byte: rm(s.end_byte), kind: s.kind }).collect::<Vec<_>>();
-            hl_owned = row.highlights.iter().filter_map(|h| TextHighlight::new_checked(rm(h.start_byte()), rm(h.end_byte()), h.style(), h.kind()).ok()).collect::<Vec<_>>();
-            sel_owned = sel_ranges.iter().map(|&(s, e)| (rm(s as u32) as usize, rm(e as u32) as usize)).collect::<Vec<_>>();
-            (&disp_owned, &spans_owned, &hl_owned, &sel_owned)
-        } else { (row.text, row.spans, row.highlights, &sel_ranges) };
+            scratch.spans_owned.clear();
+            scratch.spans_owned.extend(row.spans.iter().map(|s| crate::workbench_app::model::SyntaxSpanView { start_byte: rm(s.start_byte), end_byte: rm(s.end_byte), kind: s.kind }));
+            scratch.hl_owned.clear();
+            scratch.hl_owned.extend(row.highlights.iter().filter_map(|h| TextHighlight::new_checked(rm(h.start_byte()), rm(h.end_byte()), h.style(), h.kind()).ok()));
+            scratch.sel_owned.clear();
+            scratch.sel_owned.extend(scratch.sel_ranges.iter().map(|&(s, e)| (rm(s as u32) as usize, rm(e as u32) as usize)));
+            (&disp_owned, &scratch.spans_owned, &scratch.hl_owned, &scratch.sel_owned)
+        } else { (row.text, row.spans, row.highlights, &scratch.sel_ranges) };
         let syntax = context.editor_font_tier.syntax.with_italic_comments(context.shell.settings.v5.italic_comments);
         let hover_local = base_hl.iter().find(|h| h.style() == row.hl_styles.hover_link && h.kind() == kpui::prelude::TextHighlightKind::Underline).map(|h| (h.start_byte() as usize, h.end_byte() as usize));
         let tinted_spans = helpers::with_hover_link_tint(disp_spans, disp_text.len(), hover_local);
@@ -476,16 +467,16 @@ fn emit_row_code_layer(writer: &mut SlotWriter, context: &RenderContext<'_>, row
             writer.text_static(row.node.child(4), syntax.body, "");
             if !carets.is_empty() { writer.text_highlights(&carets); }
         } else if !carets.is_empty() {
-            let mut combined = Vec::with_capacity(base_hl.len() + carets.len());
-            combined.extend_from_slice(base_hl);
+            scratch.combined.clear();
+            scratch.combined.extend_from_slice(base_hl);
             if has_ws {
                 for c in &carets {
                     let s = decorations::remap_byte_for_whitespace_dots(row.text, c.start_byte() as usize, ws_ranges) as u32;
                     let e = decorations::remap_byte_for_whitespace_dots(row.text, c.end_byte() as usize, ws_ranges) as u32;
-                    if let Ok(hl) = TextHighlight::new_checked(s, e, c.style(), c.kind()) { combined.push(hl); }
+                    if let Ok(hl) = TextHighlight::new_checked(s, e, c.style(), c.kind()) { scratch.combined.push(hl); }
                 }
-            } else { combined.extend_from_slice(&carets); }
-            emit_styled_text_with_selection(writer, row.node.child(4), disp_text, disp_spans, &syntax, &combined, disp_sel);
+            } else { scratch.combined.extend_from_slice(&carets); }
+            emit_styled_text_with_selection(writer, row.node.child(4), disp_text, disp_spans, &syntax, &scratch.combined, disp_sel);
         } else {
             emit_styled_text_with_selection(writer, row.node.child(4), disp_text, disp_spans, &syntax, base_hl, disp_sel);
         }

@@ -5,6 +5,10 @@
 
 #[path = "tabs/nav.rs"]
 pub(crate) mod nav;
+#[path = "tabs/rename_worker.rs"]
+mod rename_worker;
+
+pub(crate) use self::rename_worker::poll_pending_tab_rename;
 
 use kode_core::services::ViewId;
 
@@ -395,56 +399,37 @@ pub(crate) fn rename_file_preserving_case(
     Ok(())
 }
 
-/// Commits an active `Shift+F6` inline tab rename atomically and rewrites open document paths.
+/// Commits an active `Shift+F6` inline tab rename off the UI thread and rewrites open paths.
 ///
-/// On validation or I/O failure, retains the active rename draft with its inline error message.
+/// Validation errors stay inline synchronously; disk rename runs on a worker thread and retains
+/// error feedback on the active rename draft if the filesystem rejects the operation.
 pub(crate) fn commit_tab_rename(state: &mut WorkbenchState) -> bool {
-    let Some(rename) = state.shell.w6.tabs_ui.rename.clone() else {
-        return false;
-    };
+    let Some(rename) = state.shell.w6.tabs_ui.rename.clone() else { return false; };
     let new_name = match validate_rename_filename(&rename.draft) {
         Ok(name) => name,
         Err(msg) => {
-            if let Some(active) = state.shell.w6.tabs_ui.rename.as_mut() {
-                active.error = Some(msg);
-            }
+            if let Some(active) = state.shell.w6.tabs_ui.rename.as_mut() { active.error = Some(msg); }
             return true;
         }
     };
-    let target_info = state.controller.try_borrow().ok().and_then(|c| {
-        let old_rel = c.display_path_for_view(ViewId::new(rename.view_raw))?;
-        let root = std::path::PathBuf::from(c.workspace_root_str());
-        Some((root, old_rel))
-    });
-    let Some((root, old_rel)) = target_info else {
+    let Some((root, old_rel, wake)) = state.controller.try_borrow().ok().and_then(|c| {
+        Some((std::path::PathBuf::from(c.workspace_root_str()), c.display_path_for_view(ViewId::new(rename.view_raw))?, c.wake_handle()))
+    }) else {
         state.shell.w6.tabs_ui.rename = None;
         return true;
     };
     let old_abs = root.join(&old_rel);
     let Some(parent) = old_abs.parent() else {
-        if let Some(active) = state.shell.w6.tabs_ui.rename.as_mut() {
-            active.error = Some("cannot determine parent directory".to_string());
-        }
+        if let Some(active) = state.shell.w6.tabs_ui.rename.as_mut() { active.error = Some("cannot determine parent directory".to_string()); }
         return true;
     };
     let new_abs = parent.join(&new_name);
-    if let Err(err) = rename_file_preserving_case(&old_abs, &new_abs) {
-        if let Some(active) = state.shell.w6.tabs_ui.rename.as_mut() {
-            active.error = Some(err);
-        }
-        return true;
+    let new_rel = new_abs.strip_prefix(&root).map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| new_name.clone());
+    if let Err(err) = rename_worker::spawn_tab_rename(rename.view_raw, old_rel, new_rel, old_abs, new_abs, wake)
+        && let Some(active) = state.shell.w6.tabs_ui.rename.as_mut()
+    {
+        active.error = Some(err.to_string());
     }
-    let new_rel = new_abs
-        .strip_prefix(&root)
-        .map(|p| p.to_string_lossy().replace('\\', "/"))
-        .unwrap_or_else(|_| new_name.clone());
-    if let Ok(mut c) = state.controller.try_borrow_mut() {
-        c.apply_path_rewrites(&[crate::explorer::ops::PathRewrite {
-            old_path: old_rel,
-            new_path: new_rel,
-        }]);
-    }
-    state.shell.w6.tabs_ui.rename = None;
     true
 }
 

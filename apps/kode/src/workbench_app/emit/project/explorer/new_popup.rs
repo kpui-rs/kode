@@ -372,19 +372,14 @@ pub(super) fn emit_inline_create_row(
     writer.end();
 }
 
-/// Resolves the target directory for `New` actions from the current Explorer selection.
+/// Resolves the target directory for `New` actions from the cached Explorer tree.
 pub(crate) fn selected_create_base_dir(state: &crate::workbench_app::messages::WorkbenchState) -> String {
     let Ok(c) = state.controller.try_borrow() else { return String::new(); };
-    let Some(sel) = c.explorer_selected_paths().into_iter().next() else {
-        return String::new();
-    };
+    let Some(sel) = c.explorer_selected_paths().into_iter().next() else { return String::new(); };
     let clean = sel.trim().replace('\\', "/").trim_matches('/').to_owned();
     if clean.is_empty() { return String::new(); }
-    if std::path::Path::new(&c.workspace_root_str()).join(&clean).is_dir() {
-        clean
-    } else {
-        clean.rsplit_once('/').map_or_else(String::new, |(p, _)| p.to_owned())
-    }
+    let is_dir = c.with_explorer_projected_rows("", |rows| rows.iter().find(|r| r.path == clean).map(|r| r.has_children)).unwrap_or(false);
+    if is_dir { clean } else { clean.rsplit_once('/').map_or_else(String::new, |(p, _)| p.to_owned()) }
 }
 
 /// Opens the `Alt+Insert` compact `New` popup anchored near the selected Explorer row.

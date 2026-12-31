@@ -49,6 +49,8 @@ mod acceptance;
 #[cfg(test)]
 mod d6_mount_regions_tests;
 #[cfg(test)]
+mod deferred_close_tests;
+#[cfg(test)]
 pub(crate) mod f1_single_editor_tests;
 #[cfg(test)]
 mod stack_size_tests;
@@ -56,6 +58,7 @@ mod stack_size_tests;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use kode_core::WorkbenchSettings;
 use kpui::platform::{PlatformCommand, PlatformEvent};
@@ -96,6 +99,7 @@ pub(crate) struct WorkbenchApp {
     clock_origin: std::time::Instant,
     backend_bridge: Option<crate::fixture::host::BackendBridge>,
     toast_wake_deadline: Cell<Option<u64>>,
+    deferred_close_requested: AtomicBool,
     region_scopes: Rc<Cell<Option<RegionScopes>>>,
     emit_counters: Arc<RegionEmitCounters>,
 }
@@ -126,6 +130,7 @@ impl WorkbenchApp {
             clock_origin: std::time::Instant::now(),
             backend_bridge: None,
             toast_wake_deadline: Cell::new(None),
+            deferred_close_requested: AtomicBool::new(false),
             region_scopes: Rc::new(Cell::new(None)),
             emit_counters: Arc::new(RegionEmitCounters::default()),
         }
@@ -251,17 +256,19 @@ impl Application for WorkbenchApp {
     }
 
     /// Vetoes unapproved destructive close while retaining the complete native prompt report.
+    ///
+    /// On transient `controller` borrow contention, queues `deferred_close_requested` so the
+    /// close request is retried on the next frame/dispatch tick instead of being silently dropped.
     fn on_close_requested(&mut self, state: &mut Self::State, window: WindowId) -> CloseDecision {
         state.0.window_id = window;
         self.window_id = window;
-        let decision = state
-            .0
-            .controller
-            .try_borrow_mut()
-            .map_or(CloseDecision::Veto, |mut c| c.resolve_close(false));
-        if matches!(decision, CloseDecision::Allow)
-            && let Ok(c) = state.0.controller.try_borrow()
-        {
+        let Ok(mut c) = state.0.controller.try_borrow_mut() else {
+            self.deferred_close_requested.store(true, Ordering::Release);
+            return CloseDecision::Veto;
+        };
+        self.deferred_close_requested.store(false, Ordering::Release);
+        let decision = c.resolve_close(false);
+        if matches!(decision, CloseDecision::Allow) {
             c.save_default_session(&state.0.shell, &state.0.w10);
         }
         decision
@@ -280,35 +287,16 @@ impl Application for WorkbenchApp {
         state.0.shell.viewport_height = viewport.height.0;
         let (drawer, diff_toolbar, diff_layout) =
             if let Ok(mut controller) = state.0.controller.try_borrow_mut() {
-                let (drawer, diff_toolbar, _) =
-                    sync_workbench_geometry(&mut controller, &state.0.shell, viewport);
+                let (drawer, diff_toolbar, _) = sync_workbench_geometry(&mut controller, &state.0.shell, viewport);
                 (drawer, diff_toolbar, controller.git_log().diff_layout())
             } else {
-                (
-                    state
-                        .0
-                        .shell
-                        .drawer_mode_with_diff(viewport.height.0, false),
-                    false,
-                    kode_git::DiffViewLayout::default(),
-                )
+                (state.0.shell.drawer_mode_with_diff(viewport.height.0, false), false, kode_git::DiffViewLayout::default())
             };
         state.0.shell.reconcile_active_input_with_diff(diff_toolbar);
-        self.last_geometry_key = Some(WorkbenchGeometryKey::capture(
-            &state.0.shell,
-            viewport,
-            diff_toolbar,
-            diff_layout,
-        ));
+        self.last_geometry_key = Some(WorkbenchGeometryKey::capture(&state.0.shell, viewport, diff_toolbar, diff_layout));
         let compact = viewport.width.0 < 680.0;
         let scale_bits = (scale_factor.value() * 100.0).round().max(0.0) as u32;
-        let next_key = (
-            viewport.width.0.round() as i32,
-            viewport.height.0.round() as i32,
-            scale_bits,
-            drawer,
-            compact,
-        );
+        let next_key = (viewport.width.0.round() as i32, viewport.height.0.round() as i32, scale_bits, drawer, compact);
         let changed = self.last_viewport_key != Some(next_key);
         self.last_viewport_key = Some(next_key);
         changed
@@ -402,6 +390,7 @@ impl Application for WorkbenchApp {
                 });
         let _ = diff_toolbar;
         self.pending_capture = capture;
+        let rename_applied = input::tabs::poll_pending_tab_rename(&mut state.0);
         let commit_applied = controller::git_commit::apply_pending_commit(&mut state.0);
         if let Some(bridge) = &self.backend_bridge {
             bridge.recovery().capture_popup(state.0.shell.open_popup);
@@ -413,7 +402,7 @@ impl Application for WorkbenchApp {
             &before,
             &after,
             input::invalidation::EventInvalidationExtras {
-                rebuild,
+                rebuild: rebuild || rename_applied,
                 heights_changed,
                 recovered,
                 notice_arrived: notice.is_some(),
@@ -476,7 +465,30 @@ impl Application for WorkbenchApp {
         if let Some(bridge) = &self.backend_bridge {
             bridge.recovery().capture_popup(state.0.shell.open_popup);
         }
+        if self.deferred_close_requested.load(Ordering::Acquire) {
+            let _ = self.drain_deferred_close(state, window);
+            if self.deferred_close_requested.load(Ordering::Acquire) && window.is_defined() {
+                commands.push(PlatformCommand::RequestRedraw { window });
+            }
+        }
         toast_wake::arm_toast_expiry_wake(self.window_id, &state.0, &self.toast_wake_deadline);
         commands
     }
+}
+
+impl WorkbenchApp {
+    /// Retries a close request deferred due to transient `controller` borrow contention.
+    pub(crate) fn drain_deferred_close(&mut self, state: &mut ValueState<WorkbenchState>, window: WindowId) -> CloseDecision {
+        if !self.deferred_close_requested.load(Ordering::Acquire) { return CloseDecision::Veto; }
+        let Ok(mut c) = state.0.controller.try_borrow_mut() else { return CloseDecision::Veto; };
+        self.deferred_close_requested.store(false, Ordering::Release);
+        state.0.window_id = window;
+        self.window_id = window;
+        let decision = c.resolve_close(false);
+        if matches!(decision, CloseDecision::Allow) { c.save_default_session(&state.0.shell, &state.0.w10); }
+        decision
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_deferred_close(&self) -> bool { self.deferred_close_requested.load(Ordering::Acquire) }
 }

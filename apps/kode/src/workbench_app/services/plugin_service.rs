@@ -124,6 +124,7 @@ pub(crate) struct PluginServiceSnapshot {
     pub(crate) diagnostics: Vec<String>,
     pub(crate) user_plugins_dir: Option<PathBuf>,
     pub(crate) workspace_plugins_dir: Option<PathBuf>,
+    pub(crate) workspace_plugins_dir_exists: bool,
     pub(crate) scanning: bool,
     pub(crate) selected_id: Option<String>,
     pub(crate) filter: PluginFilterTab,
@@ -141,6 +142,7 @@ impl Default for PluginServiceSnapshot {
             diagnostics: Vec::new(),
             user_plugins_dir: None,
             workspace_plugins_dir: None,
+            workspace_plugins_dir_exists: false,
             scanning: false,
             selected_id: None,
             filter: PluginFilterTab::All,
@@ -416,6 +418,10 @@ impl PluginService {
             diagnostics,
             user_plugins_dir: self.user_plugins_dir.clone(),
             workspace_plugins_dir: self.workspace_plugins_dir.clone(),
+            workspace_plugins_dir_exists: self
+                .workspace_plugins_dir
+                .as_deref()
+                .is_some_and(Path::is_dir),
             scanning,
             selected_id,
             filter: self.snapshot.filter,

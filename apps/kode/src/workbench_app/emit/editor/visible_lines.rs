@@ -7,12 +7,23 @@
 //! (`O(log R + K)`) directly so hot frames allocate zero `Vec<FoldRange>` and perform zero
 //! full-document linear scans.
 
-use kpui::prelude::{NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SlotWriter, TextHighlight};
 
 use super::super::common::RenderContext;
 use super::{
     EditorHighlightStyles, EditorOverlayInput, HighlightBudget, editor_row_budget, emit_line, guides,
 };
+use crate::workbench_app::model::SyntaxSpanView;
+
+/// Reusable per-frame scratch buffers eliminating per-row heap allocation churn.
+#[derive(Default)]
+pub(super) struct RowScratch {
+    pub(super) sel_ranges: Vec<(usize, usize)>,
+    pub(super) spans_owned: Vec<SyntaxSpanView>,
+    pub(super) hl_owned: Vec<TextHighlight>,
+    pub(super) sel_owned: Vec<(usize, usize)>,
+    pub(super) combined: Vec<TextHighlight>,
+}
 
 /// Emits the bounded visible code rows after subtracting pinned sticky-header rows.
 pub(crate) fn emit_visible_lines(
@@ -49,6 +60,9 @@ pub(crate) fn emit_visible_lines(
     let visible_regions = folding.regions_in_line_range(first_phys..last_phys.saturating_add(1));
     let conflict_roles = super::conflict_bar::classify_visible_conflict_lines(lines);
     let conflict_remaining = super::conflict_bar::count_visible_conflict_headers(&conflict_roles);
+    // Hoist caret-word resolution once per frame instead of repeating it on every visible row.
+    let word_occurrence = super::word_highlight::resolve_caret_word_for_emission(context, overlay.selection);
+    let mut scratch = RowScratch::default();
     let mut region_cursor = 0_usize;
     let mut remaining_word_hits = super::word_highlight::MAX_MATCHES_PER_VIEWPORT;
     let (mut emitted_rows, mut vis_idx) = (0_usize, 0_usize);
@@ -94,7 +108,8 @@ pub(crate) fn emit_visible_lines(
         let row_guides = guides.get(vis_idx).map_or(&[][..], Vec::as_slice);
         let emitted = emit_line(
             writer, context, line, lines_node, remaining, overlay, hl_styles, hl_budget,
-            &mut remaining_word_hits, chevron, row_guides, cell_w, conflict_tint,
+            word_occurrence.as_deref(), &mut remaining_word_hits, &mut scratch,
+            chevron, row_guides, cell_w, conflict_tint,
         );
         emitted_rows = emitted_rows.saturating_add(emitted);
         vis_idx += 1;
