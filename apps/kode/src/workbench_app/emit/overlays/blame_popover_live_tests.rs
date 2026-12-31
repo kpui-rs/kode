@@ -231,9 +231,6 @@ fn live_runtime_blame_click_switch_toggle_escape_and_scrim_close() {
 #[derive(Debug, Default)]
 struct CopyClickProbe {
     step: u8,
-    root: PathBuf,
-    oid: String,
-    rev: u64,
     tooltip_dismissed_on_open: bool,
     card_bounds: Option<Rect<Px>>,
     copy_bounds: Option<Rect<Px>>,
@@ -259,17 +256,7 @@ impl Application for CopyClickApp {
         if matches!(event, PlatformEvent::IdleTimeout) {
             let step = self.probe.borrow().step;
             if step == 0 {
-                let (root, oid, rev) = {
-                    let p = self.probe.borrow();
-                    (p.root.clone(), p.oid.clone(), p.rev)
-                };
-                let lines = vec![(
-                    1,
-                    blame_entry(&oid, "Alice Dev", 1_798_588_800, "feat: initial line"),
-                    1_798_588_800,
-                )];
-                state.0.shell.w6.git_gutter_sync.blame_store_for_test("demo.rs", rev, lines);
-                state.0.shell.w6.blame_visible = true;
+                crate::workbench_app::emit::editor::gutter_diff::set_blame_visible(&mut state.0, true);
                 let _ = state.0.w10.tooltip.on_hover_enter_with_text(
                     crate::workbench_app::emit::overlays::tooltip::TooltipTargetId::BlameGutterLine(1),
                     Rect::from_xywh(60.0, 120.0, 176.0, 22.0),
@@ -277,26 +264,36 @@ impl Application for CopyClickApp {
                     std::time::Instant::now() - std::time::Duration::from_secs(1),
                 );
                 let _ = state.0.w10.tooltip.poll_due(std::time::Instant::now());
-                let had_tooltip = state.0.w10.tooltip.active().is_some();
-                open_blame_popover(
-                    &mut state.0,
-                    BlamePopoverState {
-                        line_number: 1,
-                        anchor_rect: Rect::from_xywh(60.0, 120.0, 176.0, 22.0),
-                        repo_root: Some(root),
-                        repo_rel_path: "demo.rs".to_owned(),
-                        display_path: "demo.rs".to_owned(),
-                        info: blame_entry(&oid, "Alice Dev", 1_798_588_800, "feat: initial line"),
-                    },
-                );
-                let mut p = self.probe.borrow_mut();
-                p.tooltip_dismissed_on_open = had_tooltip && state.0.w10.tooltip.active().is_none();
-                p.step = 1;
+                self.probe.borrow_mut().step = 1;
                 return kpui::Invalidation::all();
             }
             if step == 1 {
+                let had_tooltip = state.0.w10.tooltip.active().is_some();
+                let lines_key = NodeKey::from_str("kode/editor/surface").child(10);
+                let row1 = kode_editor::visual_row_node_key(lines_key, 1, 0);
+                let cell_b = ctx.node_bounds(LocalNodeKey::semantic(row1.child(BLAME_CELL_CHILD_INDEX)))
+                    .unwrap_or_else(|| panic!("missing blame cell 1 bounds"));
+                let cell_pt = Point::new(
+                    Px(cell_b.origin.x.0 + cell_b.size.width.0 * 0.5),
+                    Px(cell_b.origin.y.0 + cell_b.size.height.0 * 0.5),
+                );
+                // Hover first to arm the blame tooltip, then real primary down+up (regression for tooltip-swallow bug).
+                let _ = self.inner.on_platform_event_with_ctx(state, &PlatformEvent::PointerMoved { window: WindowId::INVALID, position: cell_pt }, ctx);
+                let _ = self.inner.on_platform_event_with_ctx(state, &PlatformEvent::PointerButton { window: WindowId::INVALID, button: PointerButton::Primary, pressed: true, position: cell_pt }, ctx);
+                let _ = self.inner.on_platform_event_with_ctx(state, &PlatformEvent::PointerButton { window: WindowId::INVALID, button: PointerButton::Primary, pressed: false, position: cell_pt }, ctx);
+                assert!(
+                    is_blame_popover_open(&state.0),
+                    "hover-then-click on blame cell 1 must open popover (had_tooltip={had_tooltip}, blame_visible={}, cell_pt={cell_pt:?})",
+                    state.0.shell.w6.blame_visible
+                );
                 let mut p = self.probe.borrow_mut();
+                p.tooltip_dismissed_on_open = had_tooltip && state.0.w10.tooltip.active().is_none();
                 p.step = 2;
+                return kpui::Invalidation::all();
+            }
+            if step == 2 {
+                let mut p = self.probe.borrow_mut();
+                p.step = 3;
                 p.card_bounds = ctx.node_bounds(LocalNodeKey::semantic(BLAME_POPOVER_CARD_KEY));
                 p.copy_bounds = ctx.node_bounds(LocalNodeKey::semantic(BLAME_POPOVER_CARD_KEY.child(11)));
                 p.diff_bounds = ctx.node_bounds(LocalNodeKey::semantic(BLAME_POPOVER_CARD_KEY.child(12)));
@@ -345,7 +342,7 @@ impl RuntimeHost for RealClickHost {
     }
     fn next_event(&mut self) -> Result<Option<PlatformEvent>, HostError> {
         let mut p = self.0.borrow_mut();
-        if p.step < 2 {
+        if p.step < 3 {
             Ok(Some(PlatformEvent::IdleTimeout))
         } else {
             Ok(p.queued.pop_front())
@@ -367,12 +364,7 @@ fn live_runtime_copy_revision_pointer_click_suppresses_tooltip_and_hugs_content(
     let scopes_cell = Rc::new(Cell::new(None));
     let inner = WorkbenchApp::new(Rc::new(RefCell::new(wb)), &WorkbenchSettings::default())
         .with_regions(Rc::clone(&scopes_cell), Arc::new(RegionEmitCounters::default()));
-    let probe = Rc::new(RefCell::new(CopyClickProbe {
-        root: root.clone(),
-        oid: oid1.clone(),
-        rev,
-        ..CopyClickProbe::default()
-    }));
+    let probe = Rc::new(RefCell::new(CopyClickProbe::default()));
     let mut rt = AppRuntime::new(
         CopyClickApp { inner, probe: Rc::clone(&probe) },
         RealClickHost(Rc::clone(&probe)),
@@ -389,6 +381,11 @@ fn live_runtime_copy_revision_pointer_click_suppresses_tooltip_and_hugs_content(
         status: mk(&mut rt, REGION_STATUS), overlay: mk(&mut rt, REGION_OVERLAY),
     }));
 
+    {
+        let st = rt.state().unwrap_or_else(|e| panic!("state: {e}"));
+        let lines = vec![(1, blame_entry(&oid1, "Alice Dev", 1_798_588_800, "feat: initial line"), 1_798_588_800)];
+        st.0.shell.w6.git_gutter_sync.blame_store_for_test("demo.rs", rev, lines);
+    }
     rt.rebuild_frame().unwrap_or_else(|e| panic!("init frame: {e}"));
     let _ = rt.run_until_close();
 
@@ -407,23 +404,21 @@ fn live_runtime_copy_revision_pointer_click_suppresses_tooltip_and_hugs_content(
     drop(p);
 
     let st = rt.state().unwrap_or_else(|e| panic!("state: {e}"));
-    assert!(
-        !is_blame_popover_open(&st.0),
-        "clicking Copy Revision Number must close blame popover"
-    );
+    assert!(!is_blame_popover_open(&st.0), "clicking Copy Revision Number must close blame popover");
     let copied = st.0.pending_commands.iter().any(|cmd| {
         matches!(cmd, PlatformCommand::SetClipboardText { text } if text == &oid1)
     });
-    assert!(
-        copied,
-        "clicking Copy Revision Number must emit SetClipboardText for {oid1}; commands={:?}",
-        st.0.pending_commands
-    );
+    assert!(copied, "clicking Copy Revision Number must emit SetClipboardText for {oid1}; commands={:?}", st.0.pending_commands);
     let (toasts, _) = st.0.shell.notifications.visible_toasts();
-    assert!(
-        toasts.iter().any(|t| t.severity == ToastSeverity::Success && t.body.contains(&oid1[..7])),
-        "clicking Copy Revision Number must push Success toast; toasts={toasts:?}"
-    );
+    assert!(toasts.iter().any(|t| t.severity == ToastSeverity::Success && t.body.contains(&oid1[..7])), "must push Success toast; toasts={toasts:?}");
+    let open_op = blame_open_op(1).unwrap_or_else(|| panic!("expected valid blame open op"));
+    let _ = st;
+    rt.dispatch_message(WorkbenchMsg::W10(crate::workbench_app::messages::chrome_layout::W10Msg::GutterPopupOp(open_op)))
+        .unwrap_or_else(|e| panic!("direct blame invoke: {e}"));
+    let st = rt.state().unwrap_or_else(|e| panic!("state after invoke: {e}"));
+    assert_eq!(current_blame_popover_line(&st.0), Some(1), "direct UIA Invoke blame op must open Commit Blame Details");
+    assert!(card_bounds.size.height.0 <= 165.0, "blame popover height {} must hug <= 165px", card_bounds.size.height.0);
+    let _ = st;
     drop(rt);
     let _ = fs::remove_dir_all(&root);
 }
