@@ -2,10 +2,13 @@
 
 //! Reducer wiring for Commit panel tri-state staging, push retries, updates, and branch popup.
 
+use std::time::Instant;
+
 use kode_core::i18n::ArgValue;
 use kode_git::{PushOutcome, StageCheckState};
 
 use super::CommitPushMode;
+use crate::workbench_app::emit::project::commit::actions_ops::record_stage_console;
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::shell_state::{CommitActionPrompt, PanelId, PendingPushRetry};
@@ -140,11 +143,16 @@ fn handle_toggle_stage_file(state: &mut WorkbenchState, id: u64) -> Result<(), S
         }
         Some(StageCheckState::FullyStaged) => {
             state.shell.commit_prompt = None;
-            state
+            let started = Instant::now();
+            let mut controller = state
                 .controller
                 .try_borrow_mut()
-                .map_err(|_| "workbench controller is already borrowed".to_owned())?
-                .unstage_file(&path)
+                .map_err(|_| "workbench controller is already borrowed".to_owned())?;
+            let root = controller.active_git_repo_root();
+            let res = controller.unstage_file(&path);
+            let label = format!("git reset HEAD -- {path}");
+            record_stage_console(&mut controller, Some(&root), &label, started, &res);
+            res
         }
         Some(StageCheckState::Unstaged) | None => {
             if is_dirty {
@@ -152,11 +160,16 @@ fn handle_toggle_stage_file(state: &mut WorkbenchState, id: u64) -> Result<(), S
                 Ok(())
             } else {
                 state.shell.commit_prompt = None;
-                state
+                let started = Instant::now();
+                let mut controller = state
                     .controller
                     .try_borrow_mut()
-                    .map_err(|_| "workbench controller is already borrowed".to_owned())?
-                    .stage_file_disk(&path)
+                    .map_err(|_| "workbench controller is already borrowed".to_owned())?;
+                let root = controller.active_git_repo_root();
+                let res = controller.stage_file_disk(&path);
+                let label = format!("git add -- {path}");
+                record_stage_console(&mut controller, Some(&root), &label, started, &res);
+                res
             }
         }
         _ => Ok(()),
@@ -226,11 +239,17 @@ fn handle_toggle_stage_folder(state: &mut WorkbenchState, id: u64) -> Result<(),
         }
     }
     state.shell.commit_prompt = None;
-    state
+    let started = Instant::now();
+    let mut controller = state
         .controller
         .try_borrow_mut()
-        .map_err(|_| "workbench controller is already borrowed".to_owned())?
-        .toggle_stage_folder(&folder)
+        .map_err(|_| "workbench controller is already borrowed".to_owned())?;
+    let root = controller.active_git_repo_root();
+    let res = controller.toggle_stage_folder(&folder);
+    let prefix = if fully_staged { "git reset HEAD --" } else { "git add --" };
+    let label = format!("{prefix} {folder}");
+    record_stage_console(&mut controller, Some(&root), &label, started, &res);
+    res
 }
 
 fn handle_toggle_commit_folder(state: &mut WorkbenchState, id: u64) -> Result<(), String> {

@@ -3,13 +3,17 @@
 
 //! One-click multi-repository Commit tree actions (switch active repo AND stage/open diff).
 
+use std::time::Instant;
+
 use kode_core::i18n::ArgValue;
 use kode_git::{
     ChangeTreeEntry, GitCliRepo, StageCheckState, build_change_entries, stage_whole_files,
     unstage_whole_files,
 };
 
-use super::actions_ops::preferred_diff_mode_for_entry;
+use super::actions_ops::{
+    format_stage_batch_command, preferred_diff_mode_for_entry, record_stage_console,
+};
 use super::menus::CommitMenuKind;
 use crate::workbench_app::controller::git_multi_repo::force_sync_git_multi_ui;
 use crate::workbench_app::i18n::tr_args;
@@ -137,8 +141,12 @@ pub(super) fn switch_and_toggle_stage_file(
                 Some(CommitActionPrompt::PartiallyStaged { path: rel_path })
             }
             Some(StageCheckState::FullyStaged) => {
-                unstage_whole_files(&repo, &[rel_path.as_str()])
-                    .map_err(|e| format!("unstage failed: {e}"))?;
+                let started = Instant::now();
+                let res = unstage_whole_files(&repo, &[rel_path.as_str()])
+                    .map_err(|e| format!("unstage failed: {e}"));
+                let label = format!("git reset HEAD -- {rel_path}");
+                record_stage_console(&mut controller, Some(&target_root), &label, started, &res);
+                res?;
                 refresh_active_multi_cache(&mut controller, &repo);
                 None
             }
@@ -146,8 +154,12 @@ pub(super) fn switch_and_toggle_stage_file(
                 if controller.is_open_file_dirty(&ws_rel) {
                     Some(CommitActionPrompt::DirtyOpenFile { path: rel_path })
                 } else {
-                    stage_whole_files(&repo, &[rel_path.as_str()])
-                        .map_err(|e| format!("stage failed: {e}"))?;
+                    let started = Instant::now();
+                    let res = stage_whole_files(&repo, &[rel_path.as_str()])
+                        .map_err(|e| format!("stage failed: {e}"));
+                    let label = format!("git add -- {rel_path}");
+                    record_stage_console(&mut controller, Some(&target_root), &label, started, &res);
+                    res?;
                     refresh_active_multi_cache(&mut controller, &repo);
                     None
                 }
@@ -178,13 +190,23 @@ pub(super) fn switch_and_toggle_stage_repo(
         let entries = build_change_entries(
             repo.status().map_err(|e| e.to_string())?.entries(),
         );
-        let unstaged: Vec<&str> = entries
+        let to_stage: Vec<&str> = entries
             .iter()
-            .filter(|e| e.stage_state() == StageCheckState::Unstaged)
+            .filter(|e| {
+                matches!(
+                    e.stage_state(),
+                    StageCheckState::Unstaged | StageCheckState::PartiallyStaged
+                )
+            })
             .map(ChangeTreeEntry::path)
             .collect();
-        if !unstaged.is_empty() {
-            stage_whole_files(&repo, &unstaged).map_err(|e| format!("stage failed: {e}"))?;
+        if !to_stage.is_empty() {
+            let started = Instant::now();
+            let res = stage_whole_files(&repo, &to_stage)
+                .map_err(|e| format!("stage failed: {e}"));
+            let label = format_stage_batch_command("git add --", &to_stage);
+            record_stage_console(&mut controller, Some(&target_root), &label, started, &res);
+            res?;
         } else {
             let staged: Vec<&str> = entries
                 .iter()
@@ -192,7 +214,12 @@ pub(super) fn switch_and_toggle_stage_repo(
                 .map(ChangeTreeEntry::path)
                 .collect();
             if !staged.is_empty() {
-                unstage_whole_files(&repo, &staged).map_err(|e| format!("unstage failed: {e}"))?;
+                let started = Instant::now();
+                let res = unstage_whole_files(&repo, &staged)
+                    .map_err(|e| format!("unstage failed: {e}"));
+                let label = format_stage_batch_command("git reset HEAD --", &staged);
+                record_stage_console(&mut controller, Some(&target_root), &label, started, &res);
+                res?;
             }
         }
         refresh_active_multi_cache(&mut controller, &repo);

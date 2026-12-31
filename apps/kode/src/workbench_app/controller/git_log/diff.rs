@@ -5,13 +5,15 @@
 mod async_open;
 mod view_ext;
 
+use std::io::Read;
+use std::path::Path;
 use std::time::Instant;
 
 use kode_buffer::DocumentRevision;
 use kode_git::diff_engine::{RepoDiffRequest, compute_repo_diff_document_with_request};
 use kode_git::{
-    DiffCompareMode, DiffViewLayout, DiffWhitespacePolicy, HunkId, RepositoryRevision,
-    compute_visible_connectors,
+    DiffCompareMode, DiffDocument, DiffViewLayout, DiffWhitespacePolicy, HunkId,
+    RepositoryRevision, compute_visible_connectors,
 };
 
 pub(super) use self::async_open::DiffOpenPayload;
@@ -55,13 +57,8 @@ pub(crate) fn visible_diff_rows(
         DiffViewLayout::TopBottom => (DIFF_ROW_HEIGHT_PX as f32) * 2.0 + 4.0,
         DiffViewLayout::Unified => 0.0,
     };
-    let reserved = TOP_BAR
-        + STATUSBAR_HEIGHT_PX
-        + TABBAR_HEIGHT_PX
-        + DIFF_TOOLBAR_HEIGHT_PX
-        + VERTICAL_CHROME_GAPS_PX
-        + bottom_h
-        + header_overhead;
+    let reserved = TOP_BAR + STATUSBAR_HEIGHT_PX + TABBAR_HEIGHT_PX + DIFF_TOOLBAR_HEIGHT_PX
+        + VERTICAL_CHROME_GAPS_PX + bottom_h + header_overhead;
     let available = (viewport_height - reserved).max(DIFF_ROW_HEIGHT_PX as f32);
     let total = (available as f64 / DIFF_ROW_HEIGHT_PX).floor().max(1.0) as usize;
     match layout {
@@ -76,50 +73,59 @@ pub(crate) const fn max_diff_scroll_row(total_rows: usize, visible_rows: usize) 
     total_rows.saturating_sub(page)
 }
 
+/// Mirrors `kode_git`'s detailed diff ceiling so large worktree files fall back before reading all bytes.
+const MAX_WORKTREE_DIFF_BYTES: u64 = 16 * 1024 * 1024;
+const BINARY_PROBE_BYTES: usize = 8 * 1024;
+
+/// Returns a lightweight summary `DiffDocument` for binary or oversized worktree files so
+/// `kode_git::repo_diff` never reads huge untracked payloads into memory on the UI thread.
+fn probe_worktree_summary_doc(
+    repo_root: &Path, snapshot_id: u64, rel_path: &str, mode: &DiffCompareMode, policy: DiffWhitespacePolicy,
+) -> Option<DiffDocument> {
+    if !matches!(mode, DiffCompareMode::IndexVsWorktree | DiffCompareMode::HeadVsWorktree) { return None; }
+    let norm = rel_path.replace('\\', "/");
+    let trimmed = norm.trim_start_matches("./");
+    if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.split('/').any(|s| s == "..") { return None; }
+    let mut file = std::fs::File::open(repo_root.join(trimmed)).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() { return None; }
+    let mut probe = [0_u8; BINARY_PROBE_BYTES];
+    let n = file.read(&mut probe).unwrap_or(0);
+    if meta.len() <= MAX_WORKTREE_DIFF_BYTES && !probe[..n].contains(&0) { return None; }
+    let mut doc = DiffDocument::compute(
+        snapshot_id, trimmed, mode.clone(), "", "\0",
+        RepositoryRevision::new(snapshot_id), DocumentRevision::new(1),
+    ).ok()?;
+    doc.set_whitespace_policy(policy);
+    Some(doc)
+}
+
 impl GitLogController {
     /// Returns whether the 1:1 Diff viewer is currently active in the center editor card.
     pub(crate) const fn is_diff_active(&self) -> bool { self.diff_doc.is_some() }
 
     /// Installs a standalone file-vs-file `DiffDocument` opened from CLI `kode --diff <a> <b>`.
-    pub(crate) fn set_standalone_diff_doc_with_sides(&mut self, doc: kode_git::DiffDocument, left: String, right: String) {
+    pub(crate) fn set_standalone_diff_doc_with_sides(&mut self, doc: DiffDocument, left: String, right: String) {
         self.e4.standalone_diff_sides = Some((left, right)); self.diff_scroll_row = 0; self.reset_diff_horizontal_scroll(); self.diff_doc = Some(doc); self.reconcile_active_hunk(None, 0);
     }
 
     /// Returns the currently selected visual layout for the Diff viewer.
-    pub(crate) const fn diff_layout(&self) -> DiffViewLayout {
-        self.diff_layout
-    }
+    pub(crate) const fn diff_layout(&self) -> DiffViewLayout { self.diff_layout }
 
     /// Returns the active diff path and mode when a diff document is open.
     pub(crate) fn active_diff_target(&self) -> Option<(String, DiffCompareMode)> {
-        self.diff_doc
-            .as_ref()
-            .map(|doc| (doc.path().to_owned(), doc.mode().clone()))
+        self.diff_doc.as_ref().map(|doc| (doc.path().to_owned(), doc.mode().clone()))
     }
 
     /// Opens a worktree/index/HEAD diff inside the 1:1 Diff viewer for the supplied mode.
-    pub(crate) fn open_diff_path(
-        &mut self,
-        path: &str,
-        mode: DiffCompareMode,
-    ) -> Result<(), String> {
+    pub(crate) fn open_diff_path(&mut self, path: &str, mode: DiffCompareMode) -> Result<(), String> {
         self.open_diff_path_with_old_path(path, None, mode)
     }
 
     /// Opens a diff document while retaining `old_path` for historical rename/copy comparisons.
-    pub(crate) fn open_diff_path_with_old_path(
-        &mut self,
-        path: &str,
-        old_path: Option<&str>,
-        mode: DiffCompareMode,
-    ) -> Result<(), String> {
+    pub(crate) fn open_diff_path_with_old_path(&mut self, path: &str, old_path: Option<&str>, mode: DiffCompareMode) -> Result<(), String> {
         self.ensure_repo()?;
-        let root = self
-            .repo
-            .as_ref()
-            .ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?
-            .worktree_dir()
-            .to_path_buf();
+        let root = self.repo.as_ref().ok_or_else(|| crate::workbench_app::i18n::tr("git-repo-unavailable"))?.worktree_dir().to_path_buf();
         let repo = kode_git::GitCliRepo::open(&root).map_err(|e| e.to_string())?;
         self.open_diff_path_in_repo(&repo, path, old_path, mode)
     }
@@ -133,20 +139,9 @@ impl GitLogController {
     ) -> Result<(), String> {
         let started = Instant::now();
         self.diff_snapshot_seq = self.diff_snapshot_seq.saturating_add(1);
-        let policy = if self.ignore_whitespace {
-            DiffWhitespacePolicy::IgnoreWhitespace
-        } else {
-            DiffWhitespacePolicy::Exact
-        };
-        let mode = if !matches!(
-            mode,
-            DiffCompareMode::CommitVsParent { .. }
-                | DiffCompareMode::Conflict
-                | DiffCompareMode::RefVsWorktree { .. }
-        ) && kode_git::unmerged_conflict_paths(repo)
-            .iter()
-            .any(|p| p == path)
-        {
+        let policy = if self.ignore_whitespace { DiffWhitespacePolicy::IgnoreWhitespace } else { DiffWhitespacePolicy::Exact };
+        let mode = if !matches!(mode, DiffCompareMode::CommitVsParent { .. } | DiffCompareMode::Conflict | DiffCompareMode::RefVsWorktree { .. })
+            && kode_git::unmerged_conflict_paths(repo).iter().any(|p| p == path) {
             DiffCompareMode::Conflict
         } else {
             mode
@@ -158,18 +153,15 @@ impl GitLogController {
             }
             _ => "git diff".to_owned(),
         };
-        match compute_repo_diff_document_with_request(
-            repo,
-            RepoDiffRequest {
-                snapshot_id: self.diff_snapshot_seq,
-                relative_path: path,
-                old_relative_path: old_path,
-                mode,
-                whitespace_policy: policy,
+        let doc_result = probe_worktree_summary_doc(repo.worktree_dir(), self.diff_snapshot_seq, path, &mode, policy)
+            .map(Ok)
+            .unwrap_or_else(|| compute_repo_diff_document_with_request(repo, RepoDiffRequest {
+                snapshot_id: self.diff_snapshot_seq, relative_path: path, old_relative_path: old_path,
+                mode, whitespace_policy: policy,
                 repository_revision: RepositoryRevision::new(self.diff_snapshot_seq),
                 document_revision: DocumentRevision::new(1),
-            },
-        ) {
+            }).map_err(|error| error.to_string()));
+        match doc_result {
             Ok(doc) => {
                 self.record_git_console_in_repo(Some(repo.worktree_dir()), &console_label, started, Some(0), "");
                 if self.diff_file_list.is_empty() {
@@ -188,8 +180,7 @@ impl GitLogController {
                 self.reconcile_active_hunk(None, 0);
                 Ok(())
             }
-            Err(error) => {
-                let msg = error.to_string();
+            Err(msg) => {
                 self.record_git_console_in_repo(Some(repo.worktree_dir()), &console_label, started, Some(1), &msg);
                 Err(msg)
             }
