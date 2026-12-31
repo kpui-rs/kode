@@ -360,6 +360,8 @@ fn same_preferences(a: &SettingsState, b: &SettingsState) -> bool {
         && a.confirm_close == b.confirm_close
         && a.respect_ignore_rules == b.respect_ignore_rules
         && a.explorer_auto_reveal == b.explorer_auto_reveal
+        && a.explorer_sort_by == b.explorer_sort_by
+        && a.explorer_folders_first == b.explorer_folders_first
         && a.git_auto_refresh == b.git_auto_refresh
         && a.git_allow_repository_hooks == b.git_allow_repository_hooks
         && a.lsp_enabled == b.lsp_enabled

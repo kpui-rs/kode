@@ -312,3 +312,83 @@ fn drop_target_colors_use_accent_for_valid_and_error_for_invalid_in_both_themes(
         assert!(bad_fill.to_rgba8_premul()[3] > 0 && bad_fill.to_rgba8_premul()[3] < 255);
     }
 }
+
+#[test]
+fn sort_mode_and_folders_first_persist_validate_and_hydrate_on_restart() {
+    use super::{encode_set_sort_mode, encode_toggle_folders_first};
+    use crate::fixture::create_workbench_runtime_with_settings;
+    use crate::workbench_app::WorkbenchSettings;
+    use crate::workbench_app::messages::impact::{ImpactSnapshot, classify_message_impact};
+    use crate::workbench_app::messages::WorkbenchMsg;
+    use crate::workbench_app::regions::RegionMask;
+    use crate::workbench_app::shell_state::{PanelId, SettingsState};
+    use kode_core::workbench::config::schema::{ConfigProblemSeverity, load_layered_config};
+    use kode_core::workbench::ConfigTier5;
+    use kpui::prelude::{HeadlessHost, Px, Size};
+
+    let tmp = Scratch::new("sort-persist");
+    let _ = fs::create_dir_all(tmp.0.join("zeta_dir"));
+    let _ = fs::write(tmp.0.join("alpha.toml"), "a = 1\n");
+    let _ = fs::write(tmp.0.join("beta.rs"), "fn b() {}\n");
+    let _ = fs::write(tmp.0.join("gamma.md"), "# g\n");
+    let settings_path = tmp.0.join("settings.jsonc");
+
+    let mut state = make_state(&tmp.0);
+    state.shell.activate_panel(PanelId::Project);
+    state.shell.settings = SettingsState::default().with_file_path(settings_path.clone());
+
+    let before = ImpactSnapshot::capture(&state);
+    state.shell.open_popup = Some(PopupKind::ExplorerMore);
+    let msg_type = WorkbenchMsg::ExplorerDrag(encode_set_sort_mode(ExplorerSortMode::Type));
+    reduce_explorer_drag(&mut state, encode_set_sort_mode(ExplorerSortMode::Type))
+        .unwrap_or_else(|e| panic!("{e}"));
+    let after = ImpactSnapshot::capture(&state);
+    assert!(classify_message_impact(&msg_type, &before, &after).contains(RegionMask::LEFT));
+    assert!(state.shell.open_popup.is_none());
+    assert_eq!(state.shell.w6.explorer_view_options.sort_mode, ExplorerSortMode::Type);
+
+    let msg_ff = WorkbenchMsg::ExplorerDrag(encode_toggle_folders_first());
+    reduce_explorer_drag(&mut state, encode_toggle_folders_first())
+        .unwrap_or_else(|e| panic!("{e}"));
+    let after_ff = ImpactSnapshot::capture(&state);
+    assert!(classify_message_impact(&msg_ff, &after, &after_ff).contains(RegionMask::LEFT));
+    assert!(!state.shell.w6.explorer_view_options.folders_first);
+
+    let disk = fs::read_to_string(&settings_path).unwrap_or_else(|e| panic!("read: {e}"));
+    let report = load_layered_config(&[(ConfigTier5::Global, "settings.jsonc", &disk)]);
+    assert!(
+        report.problems.iter().all(|p| p.severity != ConfigProblemSeverity::Error),
+        "explorer sort settings must validate cleanly: {:?}",
+        report.problems
+    );
+
+    let reloaded = SettingsState::load_from_file(&settings_path).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(reloaded.explorer_sort_by, ExplorerSortMode::Type);
+    assert!(!reloaded.explorer_folders_first);
+
+    // Startup hydration restores both controller and ShellState view options.
+    let session = create_workbench_runtime_with_settings(
+        &WorkbenchSettings::new(),
+        reloaded,
+        HeadlessHost::new(Size::new(Px(1280.0), Px(820.0))),
+        &tmp.0,
+        WindowId::INVALID,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let hydrated = session
+        .runtime
+        .state()
+        .unwrap_or_else(|e| panic!("{e}"))
+        .0
+        .shell
+        .w6
+        .explorer_view_options;
+    assert_eq!(hydrated.sort_mode, ExplorerSortMode::Type);
+    assert!(!hydrated.folders_first);
+    assert_eq!(
+        session.controller.borrow().explorer_view_options().sort_mode,
+        ExplorerSortMode::Type
+    );
+    assert!(!session.controller.borrow().explorer_view_options().folders_first);
+    drop(session);
+}

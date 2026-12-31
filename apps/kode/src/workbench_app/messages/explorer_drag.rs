@@ -82,6 +82,7 @@ pub(crate) const fn encode_row_click_shift(path_id: u64) -> u64 {
 }
 
 /// Encodes toggling Explorer sibling sort mode between Name and Type.
+#[cfg(test)]
 pub(crate) const fn encode_toggle_sort_mode() -> u64 {
     19
 }
@@ -104,6 +105,18 @@ pub(crate) const fn encode_new_popup_select(index: u64) -> u64 {
 /// Encodes toggling Explorer `Always Select Opened File` auto-reveal sync.
 pub(crate) const fn encode_toggle_auto_reveal() -> u64 {
     23
+}
+
+/// Encodes explicitly selecting Explorer sibling sort mode (`Name` or `Type`).
+pub(crate) const fn encode_set_sort_mode(
+    mode: crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode,
+) -> u64 {
+    24 | ((mode as u64) << 8)
+}
+
+/// Encodes toggling whether Explorer keeps folders grouped above files.
+pub(crate) const fn encode_toggle_folders_first() -> u64 {
+    25
 }
 
 /// Encodes selecting an Explorer row without reusing a directory toggle action.
@@ -171,8 +184,8 @@ pub(super) fn reduce_explorer_drag(state: &mut WorkbenchState, raw: u64) -> Resu
         let _ = crate::workbench_app::emit::project::explorer::new_popup::select_item(path_id as usize);
         return Ok(());
     }
-    if matches!(tag, 10..=13 | 19 | 20 | 23) {
-        return reduce_explorer_filter_action(state, tag);
+    if matches!(tag, 10..=13 | 19 | 20 | 23..=25) {
+        return reduce_explorer_filter_action(state, tag, path_id);
     }
     if let Some(handled) = dispatch_click_or_mode(state, tag, path_id)? {
         return Ok(handled);
@@ -334,9 +347,9 @@ fn commit_or_cancel_self(
 }
 
 /// Handles inline Explorer filter toggle/focus/clear/close and view-option actions without extra route slots.
-fn reduce_explorer_filter_action(state: &mut WorkbenchState, tag: u64) -> Result<(), String> {
+fn reduce_explorer_filter_action(state: &mut WorkbenchState, tag: u64, payload: u64) -> Result<(), String> {
     use crate::workbench_app::shell_state::PopupKind;
-    if matches!(tag, 10 | 19 | 20 | 23) && state.shell.open_popup == Some(PopupKind::ExplorerMore) {
+    if matches!(tag, 10 | 19 | 20 | 23..=25) && state.shell.open_popup == Some(PopupKind::ExplorerMore) {
         state.shell.open_popup = None;
     }
     match tag {
@@ -363,28 +376,7 @@ fn reduce_explorer_filter_action(state: &mut WorkbenchState, tag: u64) -> Result
             }
         }
         13 => state.shell.w6.close_explorer_filter(),
-        19 => {
-            let mut next = None;
-            super::reduce::with_controller(state, |c| {
-                next = Some(c.toggle_explorer_sort_mode());
-                Ok(())
-            })?;
-            if let Some(options) = next {
-                state.shell.w6.explorer_view_options = options;
-            }
-        }
-        20 => {
-            let mut next = None;
-            super::reduce::with_controller(state, |c| { next = Some(c.toggle_explorer_dotfiles()); Ok(()) })?;
-            if let Some(options) = next { state.shell.w6.explorer_view_options = options; }
-        }
-        23 => {
-            let next = !state.shell.settings.explorer_auto_reveal;
-            let lit = if next { "true" } else { "false" };
-            if let Err(err) = state.shell.settings.apply_jsonc_update("explorer.autoReveal", lit) { state.shell.notice = Some(err); }
-            state.shell.settings.explorer_auto_reveal = next;
-            if next { super::explorer_click::auto_reveal_active_file(state); }
-        }
+        19 | 20 | 23..=25 => helpers::reduce_explorer_view_option(state, tag, payload)?,
         _ => {}
     }
     Ok(())

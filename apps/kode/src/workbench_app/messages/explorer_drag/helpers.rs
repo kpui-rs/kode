@@ -187,3 +187,86 @@ pub(super) fn apply_open_terminal_at(state: &mut WorkbenchState, abs_dir: &Path)
         notify_explorer_error(state, ExplorerMenuAction::OpenInTerminal, &display, &err);
     }
 }
+
+/// Applies Explorer view-option menu actions (`sort_mode`, `folders_first`, `dotfiles`, `autoReveal`).
+///
+/// Centralizes state synchronization across controller, `ShellState`, and persisted JSONC so
+/// every menu toggle triggers immediate re-sorting and survives restart.
+pub(super) fn reduce_explorer_view_option(
+    state: &mut WorkbenchState,
+    tag: u64,
+    payload: u64,
+) -> Result<(), String> {
+    use crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode;
+    match tag {
+        19 => apply_explorer_sort_mode(state, None),
+        24 => apply_explorer_sort_mode(state, Some(ExplorerSortMode::from_payload(payload))),
+        20 => {
+            let mut next = None;
+            super::super::reduce::with_controller(state, |c| {
+                next = Some(c.toggle_explorer_dotfiles());
+                Ok(())
+            })?;
+            if let Some(options) = next {
+                state.shell.w6.explorer_view_options = options;
+            }
+            Ok(())
+        }
+        23 => {
+            let next = !state.shell.settings.explorer_auto_reveal;
+            let lit = if next { "true" } else { "false" };
+            if let Err(err) = state.shell.settings.apply_jsonc_update("explorer.autoReveal", lit) {
+                state.shell.notice = Some(err);
+            }
+            state.shell.settings.explorer_auto_reveal = next;
+            if next {
+                super::super::explorer_click::auto_reveal_active_file(state);
+            }
+            Ok(())
+        }
+        25 => {
+            let mut next = None;
+            super::super::reduce::with_controller(state, |c| {
+                next = Some(c.toggle_explorer_folders_first());
+                Ok(())
+            })?;
+            if let Some(options) = next {
+                state.shell.w6.explorer_view_options = options;
+                state.shell.settings.explorer_folders_first = options.folders_first;
+                let lit = if options.folders_first { "true" } else { "false" };
+                if let Err(err) = state.shell.settings.apply_jsonc_update("explorer.foldersFirst", lit) {
+                    state.shell.notice = Some(err);
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Sets or toggles Explorer sort mode across controller, `ShellState`, and persisted JSONC.
+fn apply_explorer_sort_mode(
+    state: &mut WorkbenchState,
+    explicit: Option<crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode>,
+) -> Result<(), String> {
+    let mut next = None;
+    super::super::reduce::with_controller(state, |c| {
+        next = Some(match explicit {
+            Some(mode) => c.set_explorer_sort_mode(mode),
+            None => c.toggle_explorer_sort_mode(),
+        });
+        Ok(())
+    })?;
+    if let Some(options) = next {
+        state.shell.w6.explorer_view_options = options;
+        state.shell.settings.explorer_sort_by = options.sort_mode;
+        if let Err(err) = state
+            .shell
+            .settings
+            .apply_jsonc_update("explorer.sortBy", options.sort_mode.json_literal())
+        {
+            state.shell.notice = Some(err);
+        }
+    }
+    Ok(())
+}

@@ -365,6 +365,63 @@ pub(super) fn emit_inline_name_input(
     writer.end();
 }
 
+/// Returns the localized concise badge text for the inline Explorer filter bar.
+///
+/// Renders `"No matches"` when zero rows match and the numeric count otherwise.
+#[must_use]
+pub(super) fn format_filter_match_badge(match_count: usize) -> String {
+    if match_count == 0 {
+        crate::workbench_app::i18n::tr("explorer-filter-no-matches")
+    } else {
+        match_count.to_string()
+    }
+}
+
+/// Emits the inline Explorer file filter bar with focus, match badge, and trailing `×` clear button.
+///
+/// Mirrors the Keymap filter affordance: the clear button and match count appear only when the
+/// query is non-empty so an idle bar stays visually uncluttered.
+pub(super) fn emit_inline_filter_bar(
+    writer: &mut SlotWriter,
+    context: &RenderContext<'_>,
+    bar_node: NodeKey,
+    query: &str,
+    match_count: usize,
+) {
+    use crate::icons::KodeIcon;
+    use crate::workbench_app::messages::explorer_drag::{encode_filter_clear, encode_filter_focus};
+    use kpui::prelude::SemanticRole;
+
+    let placeholder = crate::workbench_app::i18n::tr("explorer-filter-placeholder");
+    let clear_label = crate::workbench_app::i18n::tr("explorer-filter-clear");
+    writer.container(bar_node, context.styles.shell.editor.rename_input, |writer| {
+        writer.on_click(context.routes.explorer_drag.bind(encode_filter_focus()));
+        writer.a11y(SemanticRole::TextBox, &placeholder);
+        writer.a11y_value(query);
+        if query.is_empty() {
+            writer.text_styled(bar_node.child(1), context.styles.text.muted, &placeholder);
+        } else {
+            writer.text_styled(bar_node.child(1), context.styles.text.body, query);
+        }
+        super::super::super::common::spacer(writer, context, bar_node.child(2));
+        if !query.is_empty() {
+            if !query.trim().is_empty() {
+                let badge = format_filter_match_badge(match_count);
+                writer.text_styled(bar_node.child(3), context.styles.text.muted, &badge);
+            }
+            super::super::super::common::icon_button_a11y(
+                writer,
+                bar_node.child(4),
+                context.styles.shell.controls.header_icon_button,
+                KodeIcon::Close,
+                context.styles.text.muted,
+                context.routes.explorer_drag.bind(encode_filter_clear()),
+                (SemanticRole::Button, &clear_label),
+            );
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::format_speed_search_label;

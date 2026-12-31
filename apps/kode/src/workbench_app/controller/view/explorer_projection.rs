@@ -16,9 +16,29 @@ impl KodeWorkbench {
         self.explorer_view_options
     }
 
+    /// Applies full Explorer view options hydrated from persisted settings.
+    pub(crate) fn set_explorer_view_options(&mut self, options: ExplorerViewOptions) {
+        self.explorer_view_options = options;
+    }
+
+    /// Sets Explorer sibling sort order explicitly (`Name` or `Type`).
+    pub(crate) fn set_explorer_sort_mode(
+        &mut self,
+        sort_mode: crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode,
+    ) -> ExplorerViewOptions {
+        self.explorer_view_options.sort_mode = sort_mode;
+        self.explorer_view_options
+    }
+
     /// Toggles Explorer sibling sort order between `Name` and `Type` on the authoritative controller.
     pub(crate) fn toggle_explorer_sort_mode(&mut self) -> ExplorerViewOptions {
         self.explorer_view_options.sort_mode = self.explorer_view_options.sort_mode.toggled();
+        self.explorer_view_options
+    }
+
+    /// Toggles whether Explorer keeps directories grouped above files.
+    pub(crate) fn toggle_explorer_folders_first(&mut self) -> ExplorerViewOptions {
+        self.explorer_view_options.folders_first = !self.explorer_view_options.folders_first;
         self.explorer_view_options
     }
 
@@ -114,6 +134,7 @@ impl KodeWorkbench {
             compact_folders: true,
             sort_mode: view_options.sort_mode,
             show_dotfiles: view_options.show_dotfiles,
+            folders_first: view_options.folders_first,
         };
         let mut cache = self.explorer_cache.borrow_mut();
         let rows = cache.get_or_rebuild(key, filter, || {
@@ -216,11 +237,7 @@ fn project_rows_with_options(
             filter,
         )
     };
-    let ordered = apply_explorer_view_options(
-        &filtered,
-        view_options.sort_mode,
-        view_options.show_dotfiles,
-    );
+    let ordered = apply_explorer_view_options(&filtered, view_options);
     if compact {
         crate::explorer::compact_tree_rows(&ordered)
     } else {

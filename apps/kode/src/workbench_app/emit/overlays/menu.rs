@@ -287,79 +287,29 @@ fn emit_project_switcher(writer: &mut SlotWriter, context: &RenderContext<'_>, m
 fn emit_explorer_popup(writer: &mut SlotWriter, context: &RenderContext<'_>, menu: NodeKey) {
     use crate::workbench_app::emit::project::explorer::view_options::ExplorerSortMode;
     use crate::workbench_app::messages::explorer_drag::{
-        encode_filter_toggle, encode_toggle_auto_reveal, encode_toggle_dotfiles,
-        encode_toggle_sort_mode,
+        encode_filter_toggle, encode_set_sort_mode, encode_toggle_auto_reveal,
+        encode_toggle_dotfiles, encode_toggle_folders_first,
     };
-    let view_options = context.shell.w6.explorer_view_options;
-    let filter_label = tr("explorer-menu-filter-files");
-    let new_file_label = tr("explorer-menu-new-file");
-    let new_folder_label = tr("explorer-menu-new-folder");
-    let sort_label = tr(match view_options.sort_mode {
-        ExplorerSortMode::Name => "explorer-menu-sort-type",
-        ExplorerSortMode::Type => "explorer-menu-sort-name",
-    });
-    let dotfiles_label = tr(if view_options.show_dotfiles {
-        "explorer-menu-hide-dotfiles"
-    } else {
-        "explorer-menu-show-dotfiles"
-    });
-    let auto_reveal = context.shell.settings.explorer_auto_reveal;
-    let auto_reveal_label = tr("explorer-menu-always-select-opened");
-    let ignored_label = tr(if context.shell.show_ignored_files {
-        "explorer-menu-hide-ignored"
-    } else {
-        "explorer-menu-show-ignored"
-    });
-    let refresh_label = tr("common-refresh");
+    let opts = context.shell.w6.explorer_view_options;
+    let route = context.routes.explorer_drag;
+    let (filter_l, new_file_l, new_dir_l) = (tr("explorer-menu-filter-files"), tr("explorer-menu-new-file"), tr("explorer-menu-new-folder"));
+    let (sort_name_l, sort_type_l, folders_l) = (tr("explorer-menu-sort-name"), tr("explorer-menu-sort-type"), tr("explorer-menu-folders-first"));
+    let dotfiles_l = tr(if opts.show_dotfiles { "explorer-menu-hide-dotfiles" } else { "explorer-menu-show-dotfiles" });
+    let auto_reveal_l = tr("explorer-menu-always-select-opened");
+    let ignored_l = tr(if context.shell.show_ignored_files { "explorer-menu-hide-ignored" } else { "explorer-menu-show-ignored" });
+    let refresh_l = tr("common-refresh");
+    let check_or = |on: bool, off: KodeIcon| if on { KodeIcon::Check } else { off };
     let items = [
-        ContextMenuItem::new(
-            KodeIcon::Search,
-            &filter_label,
-            "Ctrl+Shift+E",
-            context.routes.explorer_drag.bind(encode_filter_toggle()),
-        ),
-        ContextMenuItem::new(
-            KodeIcon::NewFile,
-            &new_file_label,
-            "Ctrl+N",
-            command_action(context, Command::NewFile),
-        ),
-        ContextMenuItem::new(
-            KodeIcon::NewFolder,
-            &new_folder_label,
-            "",
-            command_action(context, Command::NewFolder),
-        ),
-        ContextMenuItem::new(
-            KodeIcon::ListFlat,
-            &sort_label,
-            "",
-            context.routes.explorer_drag.bind(encode_toggle_sort_mode()),
-        ),
-        ContextMenuItem::new(
-            KodeIcon::File,
-            &dotfiles_label,
-            "",
-            context.routes.explorer_drag.bind(encode_toggle_dotfiles()),
-        ),
-        ContextMenuItem::new(
-            if auto_reveal { KodeIcon::Check } else { KodeIcon::Locate },
-            &auto_reveal_label,
-            "",
-            context.routes.explorer_drag.bind(encode_toggle_auto_reveal()),
-        ),
-        ContextMenuItem::new(
-            KodeIcon::File,
-            &ignored_label,
-            "",
-            command_action(context, Command::ToggleIgnoredFiles),
-        ),
-        ContextMenuItem::new(
-            KodeIcon::Refresh,
-            &refresh_label,
-            "",
-            command_action(context, Command::RefreshExplorer),
-        ),
+        ContextMenuItem::new(KodeIcon::Search, &filter_l, "Ctrl+Shift+E", route.bind(encode_filter_toggle())),
+        ContextMenuItem::new(KodeIcon::NewFile, &new_file_l, "Ctrl+N", command_action(context, Command::NewFile)),
+        ContextMenuItem::new(KodeIcon::NewFolder, &new_dir_l, "", command_action(context, Command::NewFolder)),
+        ContextMenuItem::new(check_or(opts.sort_mode == ExplorerSortMode::Name, KodeIcon::ListFlat), &sort_name_l, "", route.bind(encode_set_sort_mode(ExplorerSortMode::Name))),
+        ContextMenuItem::new(check_or(opts.sort_mode == ExplorerSortMode::Type, KodeIcon::ListFlat), &sort_type_l, "", route.bind(encode_set_sort_mode(ExplorerSortMode::Type))),
+        ContextMenuItem::new(check_or(opts.folders_first, KodeIcon::Folder), &folders_l, "", route.bind(encode_toggle_folders_first())),
+        ContextMenuItem::new(KodeIcon::File, &dotfiles_l, "", route.bind(encode_toggle_dotfiles())),
+        ContextMenuItem::new(check_or(context.shell.settings.explorer_auto_reveal, KodeIcon::Locate), &auto_reveal_l, "", route.bind(encode_toggle_auto_reveal())),
+        ContextMenuItem::new(KodeIcon::File, &ignored_l, "", command_action(context, Command::ToggleIgnoredFiles)),
+        ContextMenuItem::new(KodeIcon::Refresh, &refresh_l, "", command_action(context, Command::RefreshExplorer)),
     ];
     emit_menu_items(writer, context, menu, &items);
 }

@@ -47,8 +47,9 @@ explorer-outline-empty = 当前文件无符号
 explorer-drag-rejected = 无法移动到此处（{ $reason }）
 explorer-header-filter = 筛选文件
 explorer-filter-placeholder = 筛选文件…
-explorer-filter-clear = 清除筛选
+explorer-filter-clear = 清除文件筛选
 explorer-filter-empty = 无匹配文件
+explorer-filter-no-matches = 无匹配
 explorer-drag-cycle = 无法将文件夹移动到其自身或子文件夹内
 explorer-drag-collision = 目标位置「{ $dest }」已存在同名项
 explorer-drag-stale = 拖拽期间工作区已变更，请重试
@@ -76,3 +77,9 @@ explorer-menu-always-select-opened = 始终定位已打开文件
 explorer-copied-path = 已复制路径：{ $path }
 explorer-reveal-failed = 无法在资源管理器中显示「{ $path }」：{ $reason }
 explorer-open-terminal-failed = 无法在「{ $path }」打开终端：{ $reason }
+
+# Wave 52 Explorer sort options
+explorer-menu-folders-first = 文件夹始终置顶
+explorer-setting-sort-by = 资源管理器排序方式
+explorer-setting-sort-by-desc = 按名称或文件扩展名对项目树中的同级项排序。
+explorer-setting-folders-first-desc = 排序项目树时将目录固定显示在文件上方。

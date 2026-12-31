@@ -47,8 +47,9 @@ explorer-outline-empty = No symbols in current file
 explorer-drag-rejected = Cannot move item here ({ $reason })
 explorer-header-filter = Filter Files
 explorer-filter-placeholder = Filter files...
-explorer-filter-clear = Clear Filter
+explorer-filter-clear = Clear Explorer Filter
 explorer-filter-empty = No matching files
+explorer-filter-no-matches = No matches
 explorer-drag-cycle = Cannot move a folder into itself or a subfolder
 explorer-drag-collision = An item already exists at "{ $dest }"
 explorer-drag-stale = Workspace changed during drag; please retry
@@ -76,3 +77,9 @@ explorer-menu-always-select-opened = Always Select Opened File
 explorer-copied-path = Copied path: { $path }
 explorer-reveal-failed = Failed to reveal "{ $path }": { $reason }
 explorer-open-terminal-failed = Failed to open terminal in "{ $path }": { $reason }
+
+# Wave 52 Explorer sort options
+explorer-menu-folders-first = Folders Always on Top
+explorer-setting-sort-by = Explorer Sort Order
+explorer-setting-sort-by-desc = Sort siblings in the Project tree by name or file extension.
+explorer-setting-folders-first-desc = Keep directories grouped above files when sorting the Project tree.

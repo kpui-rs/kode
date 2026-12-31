@@ -379,6 +379,15 @@ pub(super) fn hydrate_startup_settings(state: &mut WorkbenchState) {
         });
     if let Some((mut settings, lsp_status)) = loaded {
         settings.lsp_status_label = lsp_status;
+        let explorer_opts = crate::workbench_app::emit::project::explorer::view_options::ExplorerViewOptions {
+            sort_mode: settings.explorer_sort_by,
+            show_dotfiles: state.shell.w6.explorer_view_options.show_dotfiles,
+            folders_first: settings.explorer_folders_first,
+        };
+        state.shell.w6.explorer_view_options = explorer_opts;
+        if let Ok(mut c) = state.controller.try_borrow_mut() {
+            c.set_explorer_view_options(explorer_opts);
+        }
         state.shell.theme = settings.theme;
         state.shell.show_ignored_files = !settings.respect_ignore_rules;
         state.shell.settings = settings;

@@ -41,6 +41,7 @@ pub(super) fn try_handle_explorer_filter_event(
             match *virtual_key {
                 VK_ESCAPE => {
                     state.shell.w6.close_explorer_filter();
+                    state.shell.w6.explorer_tree_focused = true;
                     if let Ok(mut c) = state.controller.try_borrow_mut() {
                         let _ = c.explorer_speed_search_clear();
                     }
@@ -183,6 +184,10 @@ mod tests {
         assert_eq!(try_handle_explorer_filter_event(&mut state.0, &esc_ev), Some(true));
         assert!(!state.0.shell.w6.explorer_filter_open);
         assert!(state.0.shell.w6.explorer_filter_query.is_empty());
+        assert!(
+            state.0.shell.w6.explorer_tree_focused,
+            "Escape must return focus to the Explorer tree"
+        );
         dispatch(&mut state, WorkbenchMsg::ExplorerDrag(encode_filter_close()));
         let _ = fs::remove_dir_all(&dir);
     }
