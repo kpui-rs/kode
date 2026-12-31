@@ -120,8 +120,8 @@ pub(super) fn emit_checkbox_slot(
         writer.a11y(SemanticRole::CheckBox, a11y_label);
         let cmds = build_checkbox_commands(
             selected,
-            colors.accent,
-            kpui::kit::with_alpha(colors.text_muted, 0.72),
+            colors.accent_fill,
+            colors.text_muted,
             Color::WHITE,
         );
         writer.canvas(node.child(1), slot_style, cmds);
@@ -401,13 +401,12 @@ pub(super) fn emit_positioned_checkbox(
         writer.on_click(bound);
         writer.a11y(SemanticRole::CheckBox, a11y_label);
     }
-    let border_alpha = if action.is_some() { 0.78 } else { 0.42 };
-    let cmds = build_checkbox_commands(
-        checked,
-        colors.accent,
-        kpui::kit::with_alpha(colors.text_muted, border_alpha),
-        Color::WHITE,
-    );
+    let border_color = if action.is_some() {
+        colors.text_muted
+    } else {
+        kpui::kit::with_alpha(colors.text_muted, 0.78)
+    };
+    let cmds = build_checkbox_commands(checked, colors.accent_fill, border_color, Color::WHITE);
     writer.canvas(node.child(1), slot_style, cmds);
     if let Some(ov) = fixed_box(DIFF_CHECKBOX_SLOT_WIDTH_PX, DIFF_ROW_H_PX) {
         writer.set_layout_override(ov);
