@@ -73,6 +73,38 @@ impl DiffDocument {
         ))
     }
 
+    /// Builds a summary-only document carrying exact byte counts without allocating diff rows.
+    #[must_use]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "Mirrors DiffDocument::compute with explicit summary reason and byte counts"
+    )]
+    pub fn summary_only(
+        snapshot_id: u64,
+        path: impl Into<String>,
+        mode: DiffCompareMode,
+        reason: DiffSummaryReason,
+        old_bytes: usize,
+        new_bytes: usize,
+        repository_revision: RepositoryRevision,
+        document_revision: DocumentRevision,
+    ) -> Self {
+        let exact_snapshot = DiffSnapshot::summary_only(
+            repository_revision,
+            document_revision,
+            reason,
+            old_bytes,
+            new_bytes,
+        );
+        Self::from_snapshot(
+            snapshot_id,
+            path.into(),
+            mode,
+            exact_snapshot,
+            DiffWhitespacePolicy::Exact,
+        )
+    }
+
     /// Wraps an already computed exact `DiffSnapshot` into a foldable view document.
     #[must_use]
     pub fn from_snapshot(

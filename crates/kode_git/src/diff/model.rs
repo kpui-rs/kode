@@ -269,7 +269,19 @@ impl DiffSnapshot {
         self.hunks.iter().find(|hunk| hunk.header.id() == id)
     }
 
-    fn from_summary(
+    /// Creates a revision-bound summary-only snapshot without allocating or reading payload bytes.
+    #[must_use]
+    pub const fn summary_only(
+        repository_revision: RepositoryRevision,
+        document_revision: DocumentRevision,
+        reason: DiffSummaryReason,
+        old_bytes: usize,
+        new_bytes: usize,
+    ) -> Self {
+        Self::from_summary(repository_revision, document_revision, reason, old_bytes, new_bytes)
+    }
+
+    const fn from_summary(
         repository_revision: RepositoryRevision,
         document_revision: DocumentRevision,
         reason: DiffSummaryReason,

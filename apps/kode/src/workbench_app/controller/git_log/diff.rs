@@ -12,8 +12,8 @@ use std::time::Instant;
 use kode_buffer::DocumentRevision;
 use kode_git::diff_engine::{RepoDiffRequest, compute_repo_diff_document_with_request};
 use kode_git::{
-    DiffCompareMode, DiffDocument, DiffViewLayout, DiffWhitespacePolicy, HunkId,
-    RepositoryRevision, compute_visible_connectors,
+    DiffCompareMode, DiffDocument, DiffSummaryReason, DiffViewLayout, DiffWhitespacePolicy,
+    HunkId, RepositoryRevision, compute_visible_connectors,
 };
 
 pub(super) use self::async_open::DiffOpenPayload;
@@ -89,13 +89,20 @@ fn probe_worktree_summary_doc(
     let mut file = std::fs::File::open(repo_root.join(trimmed)).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() { return None; }
-    let mut probe = [0_u8; BINARY_PROBE_BYTES];
-    let n = file.read(&mut probe).unwrap_or(0);
-    if meta.len() <= MAX_WORKTREE_DIFF_BYTES && !probe[..n].contains(&0) { return None; }
-    let mut doc = DiffDocument::compute(
-        snapshot_id, trimmed, mode.clone(), "", "\0",
+    let file_len = usize::try_from(meta.len()).unwrap_or(usize::MAX);
+    // Short-circuit oversized payloads from metadata alone so no file bytes are read into memory.
+    let reason = if meta.len() > MAX_WORKTREE_DIFF_BYTES {
+        DiffSummaryReason::TextBudgetExceeded
+    } else {
+        let mut probe = [0_u8; BINARY_PROBE_BYTES];
+        let n = file.read(&mut probe).unwrap_or(0);
+        if !probe[..n].contains(&0) { return None; }
+        DiffSummaryReason::BinaryContent
+    };
+    let mut doc = DiffDocument::summary_only(
+        snapshot_id, trimmed, mode.clone(), reason, 0, file_len,
         RepositoryRevision::new(snapshot_id), DocumentRevision::new(1),
-    ).ok()?;
+    );
     doc.set_whitespace_policy(policy);
     Some(doc)
 }
