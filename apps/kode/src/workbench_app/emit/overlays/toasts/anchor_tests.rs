@@ -321,6 +321,7 @@ fn toast_emits_strictly_before_statusbar_eol_picker_and_interactive_overlays() {
             StatusbarPickerKind::Eol,
         ),
     ));
+    let picker_key = NodeKey::from_str("kode/statusbar/picker");
     assert_toast_behind(
         &mut session,
         NodeKey::from_str("kode/statusbar/picker/scrim"),
@@ -328,9 +329,55 @@ fn toast_emits_strictly_before_statusbar_eol_picker_and_interactive_overlays() {
     );
     assert_toast_behind(
         &mut session,
-        NodeKey::from_str("kode/statusbar/picker"),
+        picker_key,
         "statusbar EOL picker card",
     );
+    // Prove scene FramePlan quad paint order puts Toast strictly before the EOL picker card.
+    {
+        let plan = session
+            .runtime
+            .rebuild_frame()
+            .unwrap_or_else(|e| panic!("eol picker frame plan: {e}"));
+        let toast_ov = session
+            .runtime
+            .kernel()
+            .committed_layout_override(
+                session.scopes.overlay,
+                LocalNodeKey::semantic(TOAST_ROOT_KEY),
+            )
+            .unwrap_or_else(|| panic!("missing toast layout override"));
+        let picker_ov = session
+            .runtime
+            .kernel()
+            .committed_layout_override(
+                session.scopes.overlay,
+                LocalNodeKey::semantic(picker_key),
+            )
+            .unwrap_or_else(|| panic!("missing picker layout override"));
+        let find_quad = |ox: f32, oy: f32, ow: f32| {
+            plan.quads().iter().position(|q| {
+                (q.bounds[0] - ox).abs() < 2.0
+                    && (q.bounds[1] - oy).abs() < 2.0
+                    && (q.bounds[2] - ow).abs() < 2.0
+            })
+        };
+        let toast_quad_idx = find_quad(
+            toast_ov.offset_x_px(),
+            toast_ov.offset_y_px(),
+            toast_ov.width_px(),
+        )
+        .unwrap_or_else(|| panic!("missing toast quad in FramePlan"));
+        let picker_quad_idx = find_quad(
+            picker_ov.offset_x_px(),
+            picker_ov.offset_y_px(),
+            picker_ov.width_px(),
+        )
+        .unwrap_or_else(|| panic!("missing statusbar EOL picker quad in FramePlan"));
+        assert!(
+            toast_quad_idx < picker_quad_idx,
+            "toast quad ({toast_quad_idx}) must precede EOL picker quad ({picker_quad_idx}) in FramePlan paint order"
+        );
+    }
 
     // 2. Branch popup paints strictly on top of an active Toast.
     let _ = session.dispatch_message(WorkbenchMsg::Statusbar(
