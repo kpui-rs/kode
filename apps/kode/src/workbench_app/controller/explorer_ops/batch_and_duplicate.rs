@@ -27,7 +27,7 @@ pub(crate) enum ExplorerBatchTrashOutcome {
     Failed { trashed: Vec<String>, error: String },
 }
 
-/// Computes a non-colliding sibling duplicate path (`foo_copy.rs`, `foo_copy2.rs`, `dir_copy`).
+/// Computes a non-colliding sibling duplicate path (`foo_copy.rs`, `foo_copy_2.rs`, `dir_copy`).
 ///
 /// Uses `symlink_metadata` so broken symlinks are never overwritten, and preserves dotfiles
 /// (`.gitignore_copy`) and directory names containing dots (`v1.0_copy`) intact.
@@ -64,12 +64,60 @@ pub(super) fn next_duplicate_destination(
     }
     let mut counter: u32 = 2;
     loop {
-        let candidate = join(format!("{stem}_copy{counter}{ext}"));
+        let candidate = join(format!("{stem}_copy_{counter}{ext}"));
         if std::fs::symlink_metadata(root.join(&candidate)).is_err() {
             return Ok(candidate);
         }
         counter = counter.saturating_add(1);
     }
+}
+
+/// Reveals and selects a duplicated entry in Explorer, opens files in a tab, and emits a toast.
+pub(crate) fn apply_duplicated_entry(
+    state: &mut super::super::super::messages::WorkbenchState,
+    dest: &str,
+) -> Result<(), String> {
+    use crate::workbench_app::services::notifications::ToastSeverity;
+
+    let selected = dest.to_owned();
+    let is_file = {
+        let mut ctrl = state
+            .controller
+            .try_borrow_mut()
+            .map_err(|_| "workbench controller busy".to_owned())?;
+        ctrl.invalidate_quick_open_index();
+        ctrl.refresh_workspace()?;
+        let abs = Path::new(&ctrl.workspace_root_str()).join(&selected);
+        let is_file = std::fs::symlink_metadata(&abs)
+            .map(|meta| meta.file_type().is_file())
+            .unwrap_or(false);
+        ctrl.select_explorer_path(selected.clone());
+        if is_file {
+            ctrl.open_file(&selected)?;
+        }
+        is_file
+    };
+    let active_raw = is_file
+        .then(|| state.controller.try_borrow().ok().and_then(|c| c.active_view_id().map(kode_core::services::ViewId::raw)))
+        .flatten();
+    if is_file {
+        state.shell.preview_active = false;
+        state.shell.active_input = crate::workbench_app::shell_state::ActiveInput::Editor;
+        state.shell.w6.tabs_ui.reveal_active_tab(active_raw);
+    }
+    let leaf = dest.rsplit('/').next().unwrap_or(dest);
+    let msg = crate::workbench_app::i18n::tr_args(
+        "dialog-explorer-duplicated",
+        &[("path", kode_core::i18n::ArgValue::Str(leaf))],
+    );
+    state.shell.notifications.push_bridged_notice(
+        ToastSeverity::Success,
+        &msg,
+        "Explorer",
+        crate::workbench_app::messages::feedback::current_epoch_ms(),
+    );
+    state.shell.notice = Some(msg);
+    Ok(())
 }
 
 /// Splits `file_name` into `(stem, ext)` at the last dot while keeping leading dotfiles intact.

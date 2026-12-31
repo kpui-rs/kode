@@ -455,9 +455,7 @@ impl QuickOpenState {
                 self.go_to_line = parse_go_to_line(&inner, self.active_line_count, |_| max_col);
             }
             QuickOpenMode::Commands => {
-                self.items = commands_catalog::build_command_items(&inner, MAX_QUERY_RESULTS, self.keymap_preset, &self.keymap_overrides);
-                plugin_commands::merge_into_commands(&mut self.items, &self.plugin_commands, &inner, MAX_QUERY_RESULTS);
-                self.mru.sort_command_items(&mut self.items);
+                self.items = self.mru.build_ranked_command_items(&inner, MAX_QUERY_RESULTS, self.keymap_preset, &self.keymap_overrides, &self.plugin_commands);
             }
             QuickOpenMode::Symbols => {
                 self.items = filter_symbols(&self.active_symbols, &inner, MAX_QUERY_RESULTS)

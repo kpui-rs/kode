@@ -15,7 +15,7 @@ use kode_core::workspace::FileOpLifecycle;
 use kpui::platform::PlatformCommand;
 use kpui::prelude::WindowId;
 
-mod batch_and_duplicate;
+pub(crate) mod batch_and_duplicate;
 
 pub(crate) use self::batch_and_duplicate::ExplorerBatchTrashOutcome;
 pub(crate) use crate::explorer::name_input::{NameInputOutcome, NameInputState};

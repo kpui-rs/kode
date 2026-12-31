@@ -389,11 +389,16 @@ fn emit_unified_segment(
         }
         writer.begin_container(node.child(1), styles.diff_gutter);
         let num = if first_segment { item.line_number.to_string() } else { String::new() };
-        writer.text_styled(node.child(1).child(1), context.styles.text.gutter_dim, &num);
+        // Use body foreground on tinted add/del rows so all 12 themes clear WCAG AA (>= 4.5:1).
+        let line_num_style = match item.marker {
+            "+" | "-" => context.styles.text.body,
+            _ => context.styles.text.gutter_dim,
+        };
+        writer.text_styled(node.child(1).child(1), line_num_style, &num);
         writer.end();
+        // Use body foreground for +/- markers so tinted row backgrounds never drop below 4.5:1.
         let marker_style = match item.marker {
-            "+" => context.styles.text.git_a,
-            "-" => context.styles.text.git_d,
+            "+" | "-" => context.styles.text.body,
             _ => context.styles.text.dim,
         };
         let marker = if first_segment { item.marker } else { " " };
@@ -422,6 +427,10 @@ pub(super) fn truncate_line(text: &str, max_chars: usize) -> String {
     }
     format!("{prefix}…")
 }
+
+#[cfg(test)]
+#[path = "unified_wcag_tests.rs"]
+mod wcag_tests;
 
 #[cfg(test)]
 mod tests {

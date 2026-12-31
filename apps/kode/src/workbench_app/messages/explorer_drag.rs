@@ -465,11 +465,7 @@ fn apply_explorer_dispatch(
             helpers::notify_paste_outcome(state, &outcome);
         }
         D::Duplicated(dest) => {
-            let selected = dest.clone();
-            super::reduce::with_controller(state, |c| {
-                c.invalidate_quick_open_index(); c.refresh_workspace()?; c.select_explorer_path(selected); Ok(())
-            })?;
-            state.shell.notice = Some(tr_args("dialog-explorer-duplicated", &[("path", ArgValue::Str(&dest))]));
+            crate::workbench_app::controller::explorer_ops::batch_and_duplicate::apply_duplicated_entry(state, &dest)?;
         }
         D::CopyClipboardText(text) => {
             helpers::notify_copied_path(state, &text);
