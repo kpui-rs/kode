@@ -4,16 +4,13 @@
 //! Dynamic, bounded, scrollable language picker backed by `Plain Text` + `Language::ALL`.
 
 use kode_editor::{Language, LanguageResolution};
-use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SlotWriter};
+use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter};
 
 use super::actions::StatusbarMsg;
 use super::pickers::StatusbarPickerState;
 use super::styles::StatusbarStyles;
 use crate::icons::file_icons::EntryKind;
-use crate::workbench_app::chrome::tokens::{
-    STATUS_PICKER_CARD_W_PX as PICKER_CARD_WIDTH_PX,
-    STATUS_PICKER_ROW_H_PX as PICKER_ROW_HEIGHT_PX,
-};
+use crate::workbench_app::chrome::tokens::STATUS_PICKER_ROW_H_PX as PICKER_ROW_HEIGHT_PX;
 use crate::workbench_app::emit::common::RenderContext;
 use crate::workbench_app::emit::scrollbar;
 
@@ -100,6 +97,7 @@ pub(super) fn emit_language_picker(
     styles: &StatusbarStyles,
     state: &StatusbarPickerState,
     root: NodeKey,
+    card_w: f32,
 ) {
     let options = language_options();
     let total = options.len();
@@ -107,7 +105,7 @@ pub(super) fn emit_language_picker(
     let offset = state.language_scroll.min(total.saturating_sub(visible));
     let overflow = total > visible;
     let list_node = root.child(1);
-    let inner_w = (PICKER_CARD_WIDTH_PX - 12.0).max(120.0);
+    let inner_w = (card_w - super::pickers::PICKER_CARD_CHROME_X_PX).max(120.0);
     let track_h = visible as f32 * PICKER_ROW_HEIGHT_PX
         + visible.saturating_sub(1) as f32 * LANGUAGE_ROW_GAP_PX;
     writer.begin_container(list_node, context.styles.shell.controls.project_text);
@@ -166,6 +164,7 @@ fn emit_language_row(
             .statusbar
             .bind(StatusbarMsg::SetLanguage(idx as u8).encode()),
     );
+    writer.a11y(SemanticRole::MenuItem, &shown);
     writer.text_styled(row.child(1), mark_style, mark);
     writer.icon_source(row.child(2), icon_src, icon_style);
     set_fixed_size(writer, LANGUAGE_ICON_PX, LANGUAGE_ICON_PX);

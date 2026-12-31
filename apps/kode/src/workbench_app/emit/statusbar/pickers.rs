@@ -5,7 +5,19 @@
 //! indent, language, LSP status, and visibility toggles.
 
 use kpui::kit::Anchored;
-use kpui::prelude::{NodeKey, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
+
+mod layout;
+#[cfg(test)]
+pub(crate) use layout::{
+    PICKER_MARGIN_RIGHT_PX, compute_picker_card_width, compute_picker_origin,
+    estimated_picker_text_width,
+};
+pub(crate) use layout::{
+    ENCODING_REOPEN_HINT, ENCODING_SAVE_HINT, EOL_FOOTER_HINT, PICKER_CARD_CHROME_X_PX,
+    PICKER_CARD_PAD_X_PX, PICKER_DEFAULT_CARD_W_PX, compute_picker_origin_for_font,
+    picker_menu_a11y_label,
+};
 
 use super::actions::StatusbarMsg;
 use super::language_picker::{LANGUAGE_ROW_GAP_PX, emit_language_picker};
@@ -55,9 +67,7 @@ pub(crate) const INDENT_OPTIONS: [(&str, u8, bool); 6] = [
     ("Tabs: 8", 8, true),
 ];
 
-use crate::workbench_app::chrome::tokens::{
-    STATUS_PICKER_CARD_W_PX as PICKER_CARD_WIDTH_PX, STATUS_PICKER_ROW_H_PX as PICKER_ROW_HEIGHT_PX,
-};
+use crate::workbench_app::chrome::tokens::STATUS_PICKER_ROW_H_PX as PICKER_ROW_HEIGHT_PX;
 
 /// Active action mode inside the Encoding statusbar picker.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -162,47 +172,6 @@ impl StatusbarPickerState {
     }
 }
 
-/// Estimates popover height so it anchors flush above the `26px` statusbar without clipping.
-fn estimate_picker_height(kind: StatusbarPickerKind, state: &StatusbarPickerState) -> f32 {
-    let rows = match kind {
-        StatusbarPickerKind::CodeFontSize => {
-            usize::from(MAX_CODE_FONT_SIZE_PX.saturating_sub(MIN_CODE_FONT_SIZE_PX)) + 1
-        }
-        // One extra row reserves space for the byte-impact note under the options.
-        StatusbarPickerKind::Eol => EOL_OPTIONS.len() + 1,
-        StatusbarPickerKind::Encoding => {
-            ENCODING_OPTIONS.len()
-                + 3
-                + if state.encoding_dirty_confirm || state.encoding_lossy_warning {
-                    2
-                } else {
-                    0
-                }
-        }
-        StatusbarPickerKind::Indent => INDENT_OPTIONS.len(),
-        StatusbarPickerKind::Language => {
-            language_options().len().min(LANGUAGE_PICKER_VISIBLE_ROWS)
-        }
-        StatusbarPickerKind::LspStatus => 2,
-        StatusbarPickerKind::VisibilityMenu => StatusItemId::ALL.len() + 1,
-    };
-    let pitch = PICKER_ROW_HEIGHT_PX + LANGUAGE_ROW_GAP_PX;
-    (rows as f32 * pitch + 14.0).min(360.0)
-}
-
-/// Computes the clamped top-left anchor `(x, y)` positioning the picker cleanly above the statusbar.
-pub(crate) fn compute_picker_origin(
-    viewport_w: f32,
-    viewport_h: f32,
-    kind: StatusbarPickerKind,
-    state: &StatusbarPickerState,
-) -> (f32, f32, f32) {
-    let est_h = estimate_picker_height(kind, state);
-    let x = (viewport_w - PICKER_CARD_WIDTH_PX - 12.0).max(8.0);
-    let y = (viewport_h - 26.0 - 6.0 - est_h).max(8.0);
-    (x, y, est_h)
-}
-
 /// Emits the active statusbar picker wrapped in a dismissible scrim anchored above the statusbar.
 pub(crate) fn emit_open_picker(
     writer: &mut SlotWriter,
@@ -215,11 +184,12 @@ pub(crate) fn emit_open_picker(
     };
     let scrim = key("kode/statusbar/picker/scrim");
     let root = key("kode/statusbar/picker");
-    let (x, y, _est_h) = compute_picker_origin(
+    let (x, y, card_w, _est_h) = compute_picker_origin_for_font(
         context.viewport.width.0,
         context.viewport.height.0,
         kind,
         state,
+        styles.meta_px,
     );
     let sb = &context.routes.statusbar;
 
@@ -228,13 +198,17 @@ pub(crate) fn emit_open_picker(
     writer.on_click(sb.bind(StatusbarMsg::ClosePicker.encode()));
     writer.begin_container(root, styles.picker_card);
     writer.on_click(sb.bind(StatusbarMsg::Noop.encode()));
-    Anchored::apply_offset(writer, x, y);
+    // Explicitly expose Menu so UIA does not collapse descendant rows into one composite Button.
+    writer.a11y(SemanticRole::Menu, picker_menu_a11y_label(kind));
+    Anchored::apply_fixed_width(writer, x, y, card_w);
     match kind {
         StatusbarPickerKind::CodeFontSize => emit_font_size_picker(writer, context, styles, root),
         StatusbarPickerKind::Eol => emit_eol_picker(writer, context, styles, root),
         StatusbarPickerKind::Encoding => emit_encoding_picker(writer, context, styles, state, root),
         StatusbarPickerKind::Indent => emit_indent_picker(writer, context, styles, root),
-        StatusbarPickerKind::Language => emit_language_picker(writer, context, styles, state, root),
+        StatusbarPickerKind::Language => {
+            emit_language_picker(writer, context, styles, state, root, card_w);
+        }
         StatusbarPickerKind::LspStatus => {
             writer.text_styled(
                 root.child(1),
@@ -305,11 +279,7 @@ fn emit_eol_picker(
         );
     }
     // Rewrites file bytes: state the impact so the user knows this is not a view-only toggle.
-    writer.text_styled(
-        root.child(90),
-        styles.text_dim,
-        "Rewrites line endings in the file on disk",
-    );
+    writer.text_styled(root.child(90), styles.text_dim, EOL_FOOTER_HINT);
 }
 
 /// Emits split Reopen-with-Encoding and Save-with-Encoding actions with safety warnings.
@@ -394,8 +364,8 @@ fn emit_encoding_picker(
         emit_action_row(writer, styles, root.child(1 + idx as u64), &label, sb.bind(msg.encode()));
     }
     let hint = match state.encoding_mode {
-        EncodingPickerMode::Reopen => "Re-decodes file bytes from disk",
-        EncodingPickerMode::Save => "Re-encodes and saves file bytes to disk",
+        EncodingPickerMode::Reopen => ENCODING_REOPEN_HINT,
+        EncodingPickerMode::Save => ENCODING_SAVE_HINT,
     };
     writer.text_styled(root.child(102), styles.text_dim, hint);
 }
@@ -428,7 +398,7 @@ fn emit_indent_picker(
     }
 }
 
-/// Emits one clickable `tnum` row inside the statusbar picker card.
+/// Emits one clickable `tnum` menu item row inside the statusbar picker card.
 fn emit_action_row(
     writer: &mut SlotWriter,
     styles: &StatusbarStyles,
@@ -436,10 +406,10 @@ fn emit_action_row(
     label: &str,
     action: kpui::prelude::BoundAction,
 ) {
-    let a11y_label = label.trim_start_matches(['✓', ' ']);
+    let a11y_label = label.trim_start_matches(['✓', '●', '○', ' ']);
     writer.begin_container(row, styles.picker_row);
     writer.on_click(action);
-    writer.a11y(kpui::prelude::SemanticRole::Button, a11y_label);
+    writer.a11y(SemanticRole::MenuItem, a11y_label);
     writer.text_styled(row.child(1), styles.text_tnum, label);
     writer.end();
 }
@@ -465,6 +435,7 @@ fn emit_visibility_menu(
                     .bind(StatusbarMsg::ToggleVisibility(item).encode()),
             );
         }
+        writer.a11y(SemanticRole::MenuItem, item.label());
         writer.text_styled(
             row.child(1),
             if item.is_hideable() {
