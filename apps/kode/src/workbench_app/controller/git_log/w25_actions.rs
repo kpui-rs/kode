@@ -6,6 +6,7 @@
 //! commit graph navigation.
 
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use kode_core::i18n::ArgValue;
 use kode_git::{CommitHandle, GitCliRepo, detect_repo_op_state};
@@ -15,7 +16,9 @@ use super::context_menu::{CommitMenuExecution, create_pre_reset_backup_ref};
 use super::w25_helpers::{
     CommitUndoTarget, REF_CANCEL_RESET_MODAL_PAYLOAD, REF_CANCEL_REWORD_PROMPT_PAYLOAD,
     REF_CONFIRM_RESET_MODAL_PAYLOAD, REF_CONFIRM_REWORD_PROMPT_PAYLOAD, create_patch_file,
-    ref_select_reset_mode_payload, resolve_repo_branch_label, validate_undo_head_commit,
+    format_patch_command_summary, read_repo_head_message, read_repo_head_oid,
+    ref_select_reset_mode_payload, reset_mode_notices, resolve_repo_branch_label,
+    validate_undo_head_commit,
 };
 use crate::workbench_app::emit::bottom::git_log::log_models::{
     CommitContextMenuState, CommitMenuAction, ResetBranchModalState, ResetMode, RewordPromptState,
@@ -59,17 +62,20 @@ impl GitLogController {
         self.w9.reword_prompt.as_ref()
     }
 
-    /// Returns `true` if `handle` is currently pointed to by `HEAD` in the loaded snapshot.
+    /// Returns `true` if `handle` is currently pointed to by `HEAD` in its owning repository.
     pub(crate) fn is_commit_head(&self, handle: CommitHandle) -> bool {
         let Some(commit) = self.paginator.commits().iter().find(|c| c.handle == handle) else {
             return false;
         };
-        let head_target = self
-            .refs
-            .iter()
-            .find(|r| r.kind == kode_git::GitRefKind::Head)
-            .and_then(|r| r.target.as_ref());
-        head_target.is_some_and(|oid| oid == &commit.oid)
+        let same_as_primary = self.commit_repo_root_for(handle) == self.current_repo_root();
+        let matches_primary_head = same_as_primary
+            && self
+                .refs
+                .iter()
+                .find(|r| r.kind == kode_git::GitRefKind::Head)
+                .and_then(|r| r.target.as_ref())
+                .is_some_and(|oid| oid == &commit.oid);
+        matches_primary_head
             || commit
                 .refs
                 .iter()
@@ -177,38 +183,13 @@ impl GitLogController {
                 &[("op", ArgValue::Str(op.label()))],
             ));
         }
-        let (label, pending_notice, success_notice, backup_ref) = match modal.mode {
-            ResetMode::Soft => (
-                "git-w22-reset-soft-label",
-                tr_args("git-w22-reset-soft-bg", &[("short", ArgValue::Str(&modal.short_oid))]),
-                tr_args("git-w22-reset-soft-done", &[("short", ArgValue::Str(&modal.short_oid))]),
-                None,
-            ),
-            ResetMode::Mixed => (
-                "git-reset-mixed-label",
-                tr_args("git-reset-mixed-bg", &[("short", ArgValue::Str(&modal.short_oid))]),
-                tr_args("git-reset-mixed-done", &[("short", ArgValue::Str(&modal.short_oid))]),
-                None,
-            ),
-            ResetMode::Keep => (
-                "git-w25-reset-keep-label",
-                tr_args("git-w25-reset-keep-bg", &[("short", ArgValue::Str(&modal.short_oid))]),
-                tr_args("git-w25-reset-keep-done", &[("short", ArgValue::Str(&modal.short_oid))]),
-                None,
-            ),
-            ResetMode::Hard => {
-                let backup = create_pre_reset_backup_ref(&target_repo)?;
-                let args = [
-                    ("short", ArgValue::Str(&modal.short_oid)),
-                    ("ref", ArgValue::Str(&backup)),
-                ];
-                (
-                    "git-reset-hard-label",
-                    tr_args("git-reset-hard-bg", &args),
-                    tr_args("git-reset-hard-done", &args),
-                    Some(backup),
-                )
-            }
+        let (label, pending_notice, success_notice, backup_ref) = if modal.mode == ResetMode::Hard {
+            let backup = create_pre_reset_backup_ref(&target_repo)?;
+            let args = [("short", ArgValue::Str(&modal.short_oid)), ("ref", ArgValue::Str(&backup))];
+            ("git-reset-hard-label", tr_args("git-reset-hard-bg", &args), tr_args("git-reset-hard-done", &args), Some(backup))
+        } else {
+            let (label, pending, done) = reset_mode_notices(modal.mode, &modal.short_oid);
+            (label, pending, done, None)
         };
         let cmd_args = vec![
             "reset".to_owned(),
@@ -338,20 +319,31 @@ impl GitLogController {
         })
     }
 
-    /// Generates a real patch file under `.kode/patches/` for the selected commit and copies its path.
+    /// Generates a patch file under the owning repo's `.kode/patches/`, records it in Console,
+    /// and returns a toast-driving outcome (copying its path on success).
     pub(super) fn execute_create_patch(
-        &self,
+        &mut self,
         target_root: &Path,
         oid: &str,
         has_parent: bool,
     ) -> Result<CommitMenuExecution, String> {
-        let repo = GitCliRepo::open(target_root).map_err(|e| e.to_string())?;
-        let patch_path = create_patch_file(&repo, oid, has_parent)?;
-        let path_text = patch_path.to_string_lossy().replace('\\', "/");
-        Ok(CommitMenuExecution::CopiedToClipboard {
-            label: "git-w25-patch-created",
-            text: path_text,
-        })
+        let started = Instant::now();
+        let cmd_summary = format_patch_command_summary(oid, has_parent);
+        let result = GitCliRepo::open(target_root)
+            .map_err(|e| e.to_string())
+            .and_then(|repo| create_patch_file(&repo, oid, has_parent));
+        match result {
+            Ok(patch_path) => {
+                let path_text = patch_path.to_string_lossy().replace('\\', "/");
+                let file_name = patch_path.file_name().and_then(std::ffi::OsStr::to_str).unwrap_or("");
+                self.record_git_console_in_repo(Some(target_root), &cmd_summary, started, Some(0), file_name);
+                Ok(CommitMenuExecution::CopiedToClipboard { label: "git-w25-patch-created", text: path_text })
+            }
+            Err(reason) => {
+                self.record_git_console_in_repo(Some(target_root), &cmd_summary, started, Some(1), &reason);
+                Ok(CommitMenuExecution::Rejected { reason })
+            }
+        }
     }
 
     /// Opens the `Edit Commit Message…` (`F2`) reword prompt when the commit is HEAD.
@@ -366,12 +358,14 @@ impl GitLogController {
             return Err(tr("git-w25-reword-not-head"));
         }
         let target_root = self.commit_repo_root_for(handle);
-        let initial = self
-            .async_git
-            .head_meta
-            .full_message
-            .clone()
-            .filter(|msg| !msg.trim().is_empty())
+        let same_as_primary = target_root == self.current_repo_root();
+        let cached_msg = same_as_primary
+            .then(|| self.async_git.head_meta.full_message.clone())
+            .flatten()
+            .filter(|_| self.async_git.head_meta.short_oid.as_deref() == Some(commit.short_oid.as_str()))
+            .filter(|msg| !msg.trim().is_empty());
+        let initial = cached_msg
+            .or_else(|| GitCliRepo::open(&target_root).ok().and_then(|r| read_repo_head_message(&r)))
             .unwrap_or_else(|| commit.subject.clone());
         self.w9.commit_menu = None;
         self.w9.reword_prompt = Some(RewordPromptState {
@@ -409,7 +403,8 @@ impl GitLogController {
         self.w9.reword_prompt = None;
     }
 
-    /// Validates and runs `git commit --amend -m <msg>` on the owning repository.
+    /// Validates and runs `git commit --amend --only -m <msg>` on the owning repository so
+    /// unrelated staged index changes are never swept into the reworded commit.
     pub(crate) fn confirm_reword_prompt(&mut self) -> Result<String, String> {
         let Some(mut prompt) = self.w9.reword_prompt.take() else {
             return Err(tr("git-w25-reword-empty"));
@@ -422,10 +417,14 @@ impl GitLogController {
             return Err(err);
         }
         let target_root = self.ensure_non_empty_repo_root(&prompt.repo_root);
+        let repo = GitCliRepo::open(&target_root).map_err(|e| e.to_string())?;
+        if read_repo_head_oid(&repo).as_deref() != Some(prompt.target_oid.as_str()) {
+            return Err(tr("git-w25-reword-not-head"));
+        }
         let short_arg = [("short", ArgValue::Str(&prompt.short_oid))];
         self.spawn_menu_op_in_repo(
             target_root,
-            vec!["commit".to_owned(), "--amend".to_owned(), "-m".to_owned(), message],
+            vec!["commit".to_owned(), "--amend".to_owned(), "--only".to_owned(), "-m".to_owned(), message],
             "git-w25-reword-label",
             tr_args("git-w25-reword-done", &short_arg),
             false,

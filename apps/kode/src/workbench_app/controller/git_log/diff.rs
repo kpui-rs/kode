@@ -151,6 +151,13 @@ impl GitLogController {
         } else {
             mode
         };
+        let console_label = match &mode {
+            DiffCompareMode::RefVsWorktree { git_ref } => {
+                let short: String = git_ref.chars().take(7).collect();
+                format!("git diff {short}")
+            }
+            _ => "git diff".to_owned(),
+        };
         match compute_repo_diff_document_with_request(
             repo,
             RepoDiffRequest {
@@ -164,7 +171,7 @@ impl GitLogController {
             },
         ) {
             Ok(doc) => {
-                self.record_console("git diff", started, Some(0), "");
+                self.record_git_console_in_repo(Some(repo.worktree_dir()), &console_label, started, Some(0), "");
                 if self.diff_file_list.is_empty() {
                     self.diff_file_list = vec![(path.to_owned(), old_path.map(ToOwned::to_owned))];
                     self.diff_file_index = 0;
@@ -183,7 +190,7 @@ impl GitLogController {
             }
             Err(error) => {
                 let msg = error.to_string();
-                self.record_console("git diff", started, Some(1), &msg);
+                self.record_git_console_in_repo(Some(repo.worktree_dir()), &console_label, started, Some(1), &msg);
                 Err(msg)
             }
         }
