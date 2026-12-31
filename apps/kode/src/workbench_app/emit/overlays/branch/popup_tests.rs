@@ -33,83 +33,20 @@ fn branch_fixture_repo(label: &str, count: usize) -> UiTempRepo {
 fn scrolled_branch_runtime(
     tmp: &UiTempRepo,
     scroll: usize,
-) -> (AppRuntime<ScrolledBranchApp, HeadlessHost>, ScopeId) {
+) -> (AppRuntime<super::super::test_kit::SeededOverlayApp, HeadlessHost>, ScopeId) {
     let controller = std::rc::Rc::new(std::cell::RefCell::new(
         crate::workbench_app::controller::KodeWorkbench::new(&tmp.root)
             .unwrap_or_else(|e| panic!("open workbench: {e}")),
     ));
     controller.borrow_mut().ensure_branch_inventory_loaded();
-    let scopes_cell = std::rc::Rc::new(std::cell::Cell::new(None));
-    let inner = WorkbenchApp::new(std::rc::Rc::clone(&controller), &WorkbenchSettings::new())
-        .with_regions(
-            std::rc::Rc::clone(&scopes_cell),
-            std::sync::Arc::new(crate::workbench_app::regions::RegionEmitCounters::default()),
-        );
-    let app = ScrolledBranchApp { inner, scroll };
-    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
-    let mut runtime =
-        AppRuntime::new(app, host).unwrap_or_else(|e| panic!("runtime init failed: {e}"));
-    let scope = runtime
-        .create_scope()
-        .unwrap_or_else(|e| panic!("scope: {e}"));
-    runtime
-        .bind_region(crate::workbench_app::regions::REGION_OVERLAY, scope)
-        .unwrap_or_else(|e| panic!("bind overlay: {e}"));
-    let dummy = ScopeId::INVALID;
-    scopes_cell.set(Some(crate::workbench_app::regions::RegionScopes {
-        root: dummy,
-        topbar: dummy,
-        left: dummy,
-        editor: dummy,
-        bottom: dummy,
-        right: dummy,
-        status: dummy,
-        overlay: scope,
-    }));
-    runtime
-        .rebuild_frame()
-        .unwrap_or_else(|e| panic!("frame: {e}"));
-    (runtime, scope)
-}
-
-/// Minimal application wrapper seeding `branch_popup_scroll` before the first emitted frame.
-struct ScrolledBranchApp {
-    inner: WorkbenchApp,
-    scroll: usize,
-}
-
-impl Application for ScrolledBranchApp {
-    type State = ValueState<WorkbenchState>;
-    type Message = WorkbenchMsg;
-    type Routes = WorkbenchRoutes;
-
-    fn initial_state(&self) -> Self::State {
-        let mut state = <WorkbenchApp as Application>::initial_state(&self.inner);
-        state.0.shell.open_popup = Some(PopupKind::Branch);
-        state.0.shell.w6.branch_popup_scroll = self.scroll;
-        state
-    }
-
-    fn register(
-        &mut self,
-        setup: &mut AppSetup<'_, Self::State, Self::Message>,
-    ) -> Result<Self::Routes, kpui::kernel::RegisterError> {
-        <WorkbenchApp as Application>::register(&mut self.inner, setup)
-    }
-
-    fn emit(
-        &self,
-        state: &Self::State,
-        routes: &Self::Routes,
-        scope: ScopeId,
-        writer: &mut SlotWriter,
-    ) {
-        <WorkbenchApp as Application>::emit(&self.inner, state, routes, scope, writer);
-    }
-
-    fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
-        <WorkbenchApp as Application>::reducer()
-    }
+    super::super::test_kit::mount_seeded_overlay(
+        controller,
+        Size::new(Px(1280.0), Px(820.0)),
+        move |state| {
+            state.shell.open_popup = Some(PopupKind::Branch);
+            state.shell.w6.branch_popup_scroll = scroll;
+        },
+    )
 }
 
 /// Ensures the pager row is gone and only the bounded virtual branch window is emitted.

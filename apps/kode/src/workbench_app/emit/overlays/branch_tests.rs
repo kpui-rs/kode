@@ -6,8 +6,6 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use kode_core::WorkbenchSettings;
 use kode_git::{
@@ -15,6 +13,7 @@ use kode_git::{
 };
 use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
 
+use super::super::test_kit::{TempWorkspace, run_git};
 use super::*;
 use crate::fixture::create_workbench_runtime_with_settings;
 use crate::workbench_app::emit::editor::blame_ui::{
@@ -25,25 +24,16 @@ use crate::workbench_app::emit::editor::gutter_diff_popup::{
 };
 use crate::workbench_app::shell_state::SettingsState;
 
-static E5_UI_SEQ: AtomicU64 = AtomicU64::new(1);
-
 pub(super) struct UiTempRepo {
+    ws: TempWorkspace,
     pub(super) root: PathBuf,
-    extra: Vec<PathBuf>,
 }
 
 impl UiTempRepo {
     pub(super) fn new(label: &str) -> Self {
-        let seq = E5_UI_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "kode-wp-e5-ui-{label}-{}-{seq}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
-        let repo = Self {
-            root: dir,
-            extra: Vec::new(),
-        };
+        let ws = TempWorkspace::new(&format!("wp-e5-ui-{label}"));
+        let root = ws.path().to_path_buf();
+        let repo = Self { ws, root };
         repo.git(&["init", "-b", "main"]);
         repo.git(&["config", "user.name", "Alice"]);
         repo.git(&["config", "user.email", "alice@example.com"]);
@@ -51,35 +41,11 @@ impl UiTempRepo {
     }
 
     pub(super) fn git(&self, args: &[&str]) -> String {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(&self.root)
-            .args(args)
-            .output()
-            .unwrap_or_else(|e| panic!("git {args:?} failed: {e}"));
-        assert!(
-            out.status.success(),
-            "git {args:?} stderr: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-        String::from_utf8_lossy(&out.stdout).into_owned()
+        run_git(&self.root, args)
     }
 
     pub(super) fn write(&self, rel: &str, text: &str) {
-        let full = self.root.join(rel);
-        if let Some(parent) = full.parent() {
-            fs::create_dir_all(parent).unwrap_or_else(|e| panic!("mkdir parent: {e}"));
-        }
-        fs::write(&full, text.as_bytes()).unwrap_or_else(|e| panic!("write: {e}"));
-    }
-}
-
-impl Drop for UiTempRepo {
-    fn drop(&mut self) {
-        for path in self.extra.drain(..) {
-            let _ = fs::remove_dir_all(path);
-        }
-        let _ = fs::remove_dir_all(&self.root);
+        self.ws.write(rel, text);
     }
 }
 
@@ -219,7 +185,7 @@ fn force_delete_and_worktree_protection() {
     tmp.git(&["commit", "-m", "unmerged commit"]);
     tmp.git(&["checkout", "main"]);
     let wt_dir = kode_git::default_worktree_sibling_path(&tmp.root, "occupied");
-    tmp.extra.push(wt_dir.clone());
+    tmp.ws.add_extra_cleanup(wt_dir.clone());
     let cli = GitCliRepo::open(&tmp.root).unwrap_or_else(|e| panic!("open repo: {e}"));
     add_worktree(&cli, &wt_dir, "occupied", true).unwrap_or_else(|e| panic!("add wt: {e}"));
 

@@ -353,40 +353,16 @@ impl RuntimeHost for ScrimQueueHost {
 fn open_case_runtime(
     case: OverlayCase,
     ws: &TempWorkspace,
-) -> (AppRuntime<SeededOverlayApp, HeadlessHost>, ScopeId) {
+) -> (AppRuntime<super::test_kit::SeededOverlayApp, HeadlessHost>, ScopeId) {
     let controller = Rc::new(RefCell::new(
         KodeWorkbench::new(&ws.0).unwrap_or_else(|e| panic!("open workbench: {e}")),
     ));
-    let scopes_cell = Rc::new(Cell::new(None));
-    let inner = WorkbenchApp::new(controller, &WorkbenchSettings::new())
-        .with_regions(scopes_cell.clone(), Arc::new(RegionEmitCounters::default()));
-    let app = SeededOverlayApp {
-        inner,
-        case,
-        root: ws.0.clone(),
-        queue: Rc::new(RefCell::new(VecDeque::new())),
-    };
-    let host = HeadlessHost::new(Size::new(Px(1440.0), Px(900.0)));
-    let mut rt = AppRuntime::new(app, host).unwrap_or_else(|e| panic!("runtime init: {e}"));
-    let overlay = rt.create_scope().unwrap_or_else(|e| panic!("scope: {e}"));
-    rt.bind_region(REGION_OVERLAY, overlay)
-        .unwrap_or_else(|e| panic!("bind overlay: {e}"));
-    let dummy = ScopeId::INVALID;
-    scopes_cell.set(Some(RegionScopes {
-        root: dummy,
-        topbar: dummy,
-        left: dummy,
-        editor: dummy,
-        bottom: dummy,
-        right: dummy,
-        status: dummy,
-        overlay,
-    }));
-    rt.dispatch_message(WorkbenchMsg::Noop)
-        .unwrap_or_else(|e| panic!("noop: {e}"));
-    rt.rebuild_frame()
-        .unwrap_or_else(|e| panic!("{}: rebuild: {e}", case.name()));
-    (rt, overlay)
+    let root = ws.0.clone();
+    super::test_kit::mount_seeded_overlay(
+        controller,
+        Size::new(Px(1440.0), Px(900.0)),
+        move |st| case.open(st, &root),
+    )
 }
 
 fn click_outside_and_assert_dismissed(case: OverlayCase, ws: &TempWorkspace) {

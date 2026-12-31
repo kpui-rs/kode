@@ -4,15 +4,18 @@
 //! Right-click editor gutter context menu (`Annotate with Git Blame`, `Close Annotations`,
 //! `Show Commit in Git Log`, `Copy Commit Hash`, `Toggle Line Numbers`, `Copy Line Reference`).
 
-use kpui::kit::{Anchored, ContextMenuPopup, DEFAULT_POPOVER_MARGIN_PX, MenuEntry};
+use kpui::kit::{ContextMenuPopup, DEFAULT_POPOVER_MARGIN_PX, MenuEntry};
 use kpui::platform::PlatformCommand;
-use kpui::prelude::{NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
+use kpui::prelude::{NodeKey, Point, Px, Rect, Size, SlotWriter};
 use kpui::render::IconSource;
 
 use super::context_menu::{clamp_menu_placement, estimate_menu_height, status_bar_safe_viewport};
+use super::menu_kit::{
+    MenuCardSpec, emit_menu_card, emit_separator, emit_simple_menu_row, is_pointer_inside_card,
+};
 
 use crate::icons::KodeIcon;
-use crate::workbench_app::emit::common::{RenderContext, command_action, key, spacer};
+use crate::workbench_app::emit::common::{RenderContext, key, spacer};
 use crate::workbench_app::emit::editor::blame_gutter::{BLAME_REVEAL_LINE_BASE, lookup_blame_line};
 use crate::workbench_app::emit::editor::gutter_diff::{
     GutterContextMenuState, active_repo_rel_path, set_blame_visible,
@@ -130,21 +133,7 @@ pub(crate) fn keep_open_on_primary_down(
     ctx: &kpui::prelude::EventCtx<'_>,
     pos: Point<Px>,
 ) -> bool {
-    if !is_gutter_menu_open(state) {
-        return false;
-    }
-    let card_key = kpui::prelude::LocalNodeKey::semantic(GUTTER_MENU_CARD_KEY);
-    if ctx.node_bounds(card_key).is_some_and(|r| {
-        pos.x.0 >= r.origin.x.0
-            && pos.x.0 < r.origin.x.0 + r.size.width.0
-            && pos.y.0 >= r.origin.y.0
-            && pos.y.0 < r.origin.y.0 + r.size.height.0
-    }) {
-        return true;
-    }
-    ctx.hit_test(pos).is_some_and(|hit| {
-        hit.local_key() == card_key || ctx.ancestors(hit).any(|a| a.local_key() == card_key)
-    })
+    is_gutter_menu_open(state) && is_pointer_inside_card(ctx, pos, GUTTER_MENU_CARD_KEY)
 }
 
 /// Computes an `O(1)` overlay-region signature for the external `GutterContextMenuState`.
@@ -332,31 +321,26 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
         context.viewport,
     );
     let route = context.routes.w10.gutter_popup_op;
-
-    writer.begin_container(GUTTER_MENU_SCRIM_KEY, context.styles.shell.controls.popup_scrim);
-    super::mark_scrim_a11y(writer);
-    writer.on_click(route.bind(GutterMenuAction::Dismiss.raw()));
-    writer.begin_container(GUTTER_MENU_CARD_KEY, context.styles.shell.controls.menu);
-    writer.a11y(SemanticRole::Menu, popup.a11y_name());
-    Anchored::apply_offset(writer, origin.x.0, origin.y.0);
-    writer.on_click(command_action(context, Command::Noop));
-    for (idx, entry) in popup.entries().iter().enumerate() {
-        match entry {
-            MenuEntry::Separator => {
-                writer.begin_container(
-                    key("kode/editor/gutter-menu/sep").child(idx as u64),
-                    context.styles.shell.controls.menu_separator,
-                );
-                writer.end();
+    let spec = MenuCardSpec {
+        scrim_key: GUTTER_MENU_SCRIM_KEY,
+        card_key: GUTTER_MENU_CARD_KEY,
+        origin,
+        a11y_label: popup.a11y_name(),
+        dismiss_action: route.bind(GutterMenuAction::Dismiss.raw()),
+    };
+    emit_menu_card(writer, context, spec, |writer| {
+        for (idx, entry) in popup.entries().iter().enumerate() {
+            match entry {
+                MenuEntry::Separator => {
+                    emit_separator(writer, context, key("kode/editor/gutter-menu/sep").child(idx as u64));
+                }
+                MenuEntry::Item { .. } => {
+                    emit_menu_row(writer, context, route, idx as u64, entry);
+                }
+                _ => {}
             }
-            MenuEntry::Item { .. } => {
-                emit_menu_row(writer, context, route, idx as u64, entry);
-            }
-            _ => {}
         }
-    }
-    writer.end();
-    writer.end();
+    });
 }
 
 fn emit_menu_row(
@@ -366,38 +350,42 @@ fn emit_menu_row(
     slot_index: u64,
     entry: &MenuEntry,
 ) {
-    let MenuEntry::Item {
-        id,
-        label,
-        shortcut,
-        enabled,
-        ..
-    } = entry
-    else {
+    let MenuEntry::Item { id, label, shortcut, enabled, .. } = entry else {
         return;
     };
     let action = GutterMenuAction::from_raw(*id);
     let row = GUTTER_MENU_CARD_KEY.child(10 + slot_index);
-    let fg = if *enabled { context.styles.text.body } else { context.styles.text.dim };
-    let icon_fg = if *enabled { context.styles.text.muted } else { context.styles.text.dim };
-    writer.begin_container(row, context.styles.shell.controls.menu_item);
-    writer.a11y(SemanticRole::MenuItem, label);
-    if !*enabled {
-        writer.a11y_value("disabled");
-        writer.set_disabled(true);
-        writer.on_click(command_action(context, Command::Noop));
-    } else if let Some(act) = action {
-        writer.on_click(route.bind(act.raw()));
-    }
-    if let Some(act) = action {
-        writer.icon_source(row.child(1), act.icon_source(), icon_fg);
-    }
-    writer.text_styled(row.child(2), fg, label);
     if let Some(hint) = shortcut.as_deref() {
+        let fg = if *enabled { context.styles.text.body } else { context.styles.text.dim };
+        let icon_fg = if *enabled { context.styles.text.muted } else { context.styles.text.dim };
+        writer.begin_container(row, context.styles.shell.controls.menu_item);
+        writer.a11y(kpui::prelude::SemanticRole::MenuItem, label);
+        if !*enabled {
+            writer.a11y_value("disabled");
+            writer.set_disabled(true);
+            writer.on_click(crate::workbench_app::emit::common::command_action(context, Command::Noop));
+        } else if let Some(act) = action {
+            writer.on_click(route.bind(act.raw()));
+        }
+        if let Some(act) = action {
+            writer.icon_source(row.child(1), act.icon_source(), icon_fg);
+        }
+        writer.text_styled(row.child(2), fg, label);
         spacer(writer, context, row.child(3));
         writer.text_styled(row.child(4), context.styles.text.dim, hint);
+        writer.end();
+    } else {
+        emit_simple_menu_row(
+            writer,
+            context,
+            row,
+            action.map(GutterMenuAction::icon_source),
+            label,
+            action.map(|act| route.bind(act.raw())),
+            *enabled,
+            Some(crate::workbench_app::emit::common::command_action(context, Command::Noop)),
+        );
     }
-    writer.end();
 }
 
 fn clamp_gutter_menu_origin(anchor_pos: (f32, f32), menu_h: f32, viewport: Size<Px>) -> Point<Px> {

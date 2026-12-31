@@ -4,35 +4,18 @@
 //! WCAG AA contrast and settled-header regression tests for Find/Replace in Files rows.
 
 use kode_core::search::SearchHit;
-use kpui::prelude::{Color, Px, Size, TextHighlightKind, WindowId};
+use kpui::prelude::{Color, Px, Size, TextHighlightKind};
 use std::sync::Arc;
 
+use super::super::test_kit::{
+    MockWindowHost, open_mock_window_session, poll_services_until,
+};
 use super::{FindInFilesDialogState, format_header_match_summary, is_results_updating};
 use crate::search_panel::SearchPanelState;
 use crate::search_panel::view_state::SearchPanelViewState;
 use crate::theme::KodeThemeId;
 use crate::workbench_app::theme::theme_colors_for_preset;
-
-/// Computes WCAG 2.1 relative luminance for an sRGB color.
-fn relative_luminance(color: Color) -> f32 {
-    let [r, g, b, _] = color.to_rgba8_premul();
-    let linearize = |ch: u8| {
-        let v = f32::from(ch) / 255.0;
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * linearize(r) + 0.7152 * linearize(g) + 0.0722 * linearize(b)
-}
-
-/// Computes WCAG 2.1 contrast ratio (`1.0..=21.0`).
-fn contrast_ratio(fg: Color, bg: Color) -> f32 {
-    let l1 = relative_luminance(fg);
-    let l2 = relative_luminance(bg);
-    (l1.max(l2) + 0.05) / (l1.min(l2) + 0.05)
-}
+use kpui::kit::contrast_ratio;
 
 /// Verifies selected rows, unselected snippets, and right-aligned metadata clear WCAG AA
 /// (`>= 4.5:1`) across all 12 built-in Dark and Light themes.
@@ -108,59 +91,19 @@ fn find_in_files_header_clears_updating_badge_when_search_completes() {
     crate::workbench_app::i18n::set_app_locale(prev);
 }
 
-#[derive(Debug)]
-struct LightModalTestHost {
-    window_id: WindowId,
-    viewport: Size<Px>,
-    platform: kpui::platform::MockPlatformHost,
-}
-
-impl kpui::host::RuntimeHost for LightModalTestHost {
-    fn window_id(&self) -> Option<WindowId> {
-        Some(self.window_id)
-    }
-    fn viewport(&self) -> Size<Px> {
-        self.viewport
-    }
-    fn scale_factor(&self) -> kpui::prelude::ScaleFactor {
-        kpui::prelude::ScaleFactor::STANDARD_1X
-    }
-    fn platform_host(&mut self) -> Option<&mut dyn kpui::platform::PlatformHost> {
-        Some(&mut self.platform)
-    }
-    fn capabilities(&self) -> kpui::host::HostCapabilities {
-        kpui::host::HostCapabilities {
-            platform_events: true,
-            text_shaping: false,
-            frame_presentation: false,
-        }
-    }
-}
-
-impl crate::fixture::host::HitTestHostExt for LightModalTestHost {}
-
 /// Polls async services until the background search finishes with at least `min_hits`.
 fn poll_search_settled(
-    session: &mut crate::fixture::WorkbenchSession<LightModalTestHost>,
+    session: &mut crate::fixture::WorkbenchSession<MockWindowHost>,
     min_hits: usize,
 ) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while std::time::Instant::now() < deadline {
-        let done = {
-            let mut c = session.controller.borrow_mut();
-            let _ = c.poll_async_services();
-            c.search_state() == SearchPanelState::Complete && c.search_hit_count() >= min_hits
-        };
-        if done {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    poll_services_until(session, |c| {
+        c.search_state() == SearchPanelState::Complete && c.search_hit_count() >= min_hits
+    });
 }
 
 /// Asserts full opacity, solid `accent_fill` selection bar, white underline highlight, and muted location text.
 fn assert_settled_light_row_styles(
-    session: &crate::fixture::WorkbenchSession<LightModalTestHost>,
+    session: &crate::fixture::WorkbenchSession<MockWindowHost>,
 ) {
     let root_key = crate::workbench_app::emit::common::key("kode/overlay/find_in_files");
     let overlay = session.scopes.overlay;
@@ -238,31 +181,16 @@ fn assert_settled_light_row_styles(
 /// underline match highlight on row 0, and `text.body` / `text.muted` on unselected row 1.
 #[test]
 fn find_in_files_settled_light_rows_emit_crisp_opacity_and_highlights() {
-    use kpui::platform::{MockPlatformHost, PlatformEvent, PlatformHost, WindowConfig};
-
-    let dir = std::env::temp_dir().join(format!("kode-w33-find-contrast-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(
-        dir.join("regex_target.rs"),
-        "pub fn alpha_old() -> i32 { 1 }\npub fn beta_old() -> i32 { 2 }\n",
+    use kpui::platform::PlatformEvent;
+    let (_ws, platform, window, mut session) = open_mock_window_session(
+        "w33-find-contrast",
+        "find-contrast",
+        Size::new(Px(1280.0), Px(820.0)),
+        &[(
+            "regex_target.rs",
+            "pub fn alpha_old() -> i32 { 1 }\npub fn beta_old() -> i32 { 2 }\n",
+        )],
     );
-    let mut platform = MockPlatformHost::new();
-    let window = platform
-        .create_window(WindowConfig::new("find-contrast", Size::new(Px(1280.0), Px(820.0))))
-        .unwrap_or_else(|e| panic!("window create failed: {e}"));
-    let host = LightModalTestHost {
-        window_id: window,
-        viewport: Size::new(Px(1280.0), Px(820.0)),
-        platform: platform.clone(),
-    };
-    let mut session = crate::fixture::create_workbench_runtime(
-        &kode_core::WorkbenchSettings::new(),
-        host,
-        &dir,
-        window,
-    )
-    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
     session
         .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::SetTheme(
             crate::workbench_app::theme::UiTheme::Light,
@@ -285,37 +213,20 @@ fn find_in_files_settled_light_rows_emit_crisp_opacity_and_highlights() {
     poll_search_settled(&mut session, 2);
     session.runtime.rebuild_frame().unwrap_or_else(|e| panic!("rebuild failed: {e}"));
     assert_settled_light_row_styles(&session);
-    drop(session);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// Verifies empty results and preview panes suppress misleading "No matches found" /
 /// "No match selected" hints while a regex syntax error banner is active.
 #[test]
 fn find_in_files_suppresses_empty_hints_while_regex_error_is_active() {
-    use kpui::platform::{MockPlatformHost, PlatformEvent, PlatformHost, WindowConfig};
+    use kpui::platform::PlatformEvent;
     use kpui::prelude::NodeKey;
-
-    let dir = std::env::temp_dir().join(format!("kode-w49-regex-empty-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join("a.rs"), "pub fn demo() {}\n");
-    let mut platform = MockPlatformHost::new();
-    let window = platform
-        .create_window(WindowConfig::new("find-regex-err", Size::new(Px(1280.0), Px(820.0))))
-        .unwrap_or_else(|e| panic!("window create failed: {e}"));
-    let host = LightModalTestHost {
-        window_id: window,
-        viewport: Size::new(Px(1280.0), Px(820.0)),
-        platform: platform.clone(),
-    };
-    let mut session = crate::fixture::create_workbench_runtime(
-        &kode_core::WorkbenchSettings::new(),
-        host,
-        &dir,
-        window,
-    )
-    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    let (_ws, platform, window, mut session) = open_mock_window_session(
+        "w49-regex-empty",
+        "find-regex-err",
+        Size::new(Px(1280.0), Px(820.0)),
+        &[("a.rs", "pub fn demo() {}\n")],
+    );
     session
         .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::ToggleSearchRegex)
         .unwrap_or_else(|e| panic!("toggle regex failed: {e}"));
@@ -352,12 +263,10 @@ fn find_in_files_suppresses_empty_hints_while_regex_error_is_active() {
         !has_node(root_key.child(21)),
         "must suppress 'No match selected' row while regex_error is active"
     );
-    drop(session);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn assert_regex_error_cleared_modal(
-    session: &crate::fixture::WorkbenchSession<LightModalTestHost>,
+    session: &crate::fixture::WorkbenchSession<MockWindowHost>,
 ) {
     use kpui::prelude::NodeKey;
     let (search_state, hit_count, rx_err, stale, repl_ok) = {
@@ -399,31 +308,16 @@ fn assert_regex_error_cleared_modal(
 /// match summary and `(updating...)` badge while keeping the inline regex error banner visible.
 #[test]
 fn find_in_files_clears_stale_hits_updating_badge_and_preview_on_regex_error() {
-    use kpui::platform::{MockPlatformHost, PlatformEvent, PlatformHost, WindowConfig};
+    use kpui::platform::PlatformEvent;
     let _guard = crate::workbench_app::i18n::test_locale_guard();
     let prev = crate::workbench_app::i18n::app_locale();
     crate::workbench_app::i18n::set_app_locale(kode_core::i18n::LocaleId::EnUs);
-    let dir = std::env::temp_dir().join(format!("kode-w50-regex-stale-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::write(dir.join("sample.rs"), "pub fn foo() {}\n");
-
-    let mut platform = MockPlatformHost::new();
-    let window = platform
-        .create_window(WindowConfig::new("find-stale-regex", Size::new(Px(1280.0), Px(820.0))))
-        .unwrap_or_else(|e| panic!("window create failed: {e}"));
-    let host = LightModalTestHost {
-        window_id: window,
-        viewport: Size::new(Px(1280.0), Px(820.0)),
-        platform: platform.clone(),
-    };
-    let mut session = crate::fixture::create_workbench_runtime(
-        &kode_core::WorkbenchSettings::new(),
-        host,
-        &dir,
-        window,
-    )
-    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
+    let (_ws, platform, window, mut session) = open_mock_window_session(
+        "w50-regex-stale",
+        "find-stale-regex",
+        Size::new(Px(1280.0), Px(820.0)),
+        &[("sample.rs", "pub fn foo() {}\n")],
+    );
     session
         .dispatch_message(crate::workbench_app::messages::WorkbenchMsg::ToggleSearchRegex)
         .unwrap_or_else(|e| panic!("toggle regex failed: {e}"));
@@ -449,6 +343,4 @@ fn find_in_files_clears_stale_hits_updating_badge_and_preview_on_regex_error() {
     assert_regex_error_cleared_modal(&session);
 
     crate::workbench_app::i18n::set_app_locale(prev);
-    drop(session);
-    let _ = std::fs::remove_dir_all(&dir);
 }

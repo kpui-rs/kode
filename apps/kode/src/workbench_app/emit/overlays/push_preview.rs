@@ -7,10 +7,10 @@ use kode_core::i18n::ArgValue;
 use kode_git::{OutgoingRepoPreview, summarize_push_previews};
 use kpui::prelude::SlotWriter;
 
+use super::modal_kit::{ModalShellSpec, emit_modal_shell};
 use crate::workbench_app::emit::common::{RenderContext, command_action, key, text_button};
 use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
 use crate::workbench_app::i18n::{tr, tr_args};
-use crate::workbench_app::input::splitters::layout_override_fixed_w;
 use crate::workbench_app::messages::Command;
 
 const MAX_VISIBLE_COMMITS: usize = 12;
@@ -37,28 +37,18 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let previews = context.shell.outgoing_push_previews.as_slice();
     let summary = summarize_push_previews(previews);
     let width = PUSH_PREVIEW_WIDTH_PX.min((context.viewport.width.0 - 32.0).max(300.0));
-    writer.begin_container(root, context.styles.shell.controls.popup_scrim);
-    super::mark_scrim_a11y(writer);
-    writer.on_click(
-        context
-            .routes
-            .commit_e2
-            .bind(CommitE2Msg::ClosePushPreview.encode()),
-    );
     let card = root.child(1);
-    writer.begin_container(card, context.styles.shell.controls.dialog);
-    if let Some(ov) = layout_override_fixed_w(width) {
-        writer.set_layout_override(ov);
-    }
-    // Absorb clicks on the card body so they never fall through to the dismiss scrim.
-    writer.on_click(command_action(context, Command::Noop));
-    let title = tr("common-push-preview-title");
-    writer.text_styled(card.child(1), context.styles.text.title, &title);
-    emit_repo_list(writer, context, card.child(10), previews);
-    emit_error_block(writer, context, card.child(40));
-    emit_footer(writer, context, card.child(90), summary.total_commits);
-    writer.end();
-    writer.end();
+    let close = context.routes.commit_e2.bind(CommitE2Msg::ClosePushPreview.encode());
+    let spec = ModalShellSpec::standard(context, root, card, close, None)
+        .with_scrim_style(context.styles.shell.controls.popup_scrim)
+        .with_fixed_size(width, 0.0);
+    emit_modal_shell(writer, context, spec, |writer| {
+        let title = tr("common-push-preview-title");
+        writer.text_styled(card.child(1), context.styles.text.title, &title);
+        emit_repo_list(writer, context, card.child(10), previews);
+        emit_error_block(writer, context, card.child(40));
+        emit_footer(writer, context, card.child(90), summary.total_commits);
+    });
 }
 
 /// Emits target mapping, `-u` badge, diverged marker, and pending commit list rows.
@@ -211,18 +201,13 @@ mod b9_tests {
 
     use kode_core::WorkbenchSettings;
     use kode_git::{OutgoingCommitItem, OutgoingRepoPreview, RepoId};
-    use kpui::prelude::{
-        AppRuntime, AppSetup, Application, HeadlessHost, NodeKey, Px, Size, Slot, SlotWriter,
-        ValueState, WindowId,
-    };
-    use kpui::types::ScopeId;
+    use kpui::prelude::{HeadlessHost, NodeKey, Px, Size, Slot, WindowId};
 
     use crate::fixture::{WorkbenchSession, create_workbench_runtime};
-    use crate::workbench_app::WorkbenchApp;
     use crate::workbench_app::controller::git_commit::branch_ops::types::BranchRetry;
     use crate::workbench_app::controller::git_commit::branch_ops::ui::BranchFlowErrorUi;
     use crate::workbench_app::emit::project::commit::actions::CommitE2Msg;
-    use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchRoutes, WorkbenchState};
+    use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 
     fn init_repo(dir: &Path) {
         let run = |args: &[&str]| {
@@ -289,92 +274,20 @@ mod b9_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    struct SeededPushApp {
-        inner: WorkbenchApp,
-        seed: fn(&mut WorkbenchState),
-    }
-
-    impl Application for SeededPushApp {
-        type State = ValueState<WorkbenchState>;
-        type Message = WorkbenchMsg;
-        type Routes = WorkbenchRoutes;
-
-        fn initial_state(&self) -> Self::State {
-            let mut state = <WorkbenchApp as Application>::initial_state(&self.inner);
-            (self.seed)(&mut state.0);
-            state
-        }
-
-        fn register(
-            &mut self,
-            setup: &mut AppSetup<'_, Self::State, Self::Message>,
-        ) -> Result<Self::Routes, kpui::kernel::RegisterError> {
-            <WorkbenchApp as Application>::register(&mut self.inner, setup)
-        }
-
-        fn emit(
-            &self,
-            state: &Self::State,
-            routes: &Self::Routes,
-            scope: ScopeId,
-            writer: &mut SlotWriter,
-        ) {
-            <WorkbenchApp as Application>::emit(&self.inner, state, routes, scope, writer);
-        }
-
-        fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
-            <WorkbenchApp as Application>::reducer()
-        }
-    }
-
     fn push_preview_texts(root: &Path, seed: fn(&mut WorkbenchState)) -> Vec<String> {
-        use crate::workbench_app::regions::{RegionEmitCounters, RegionScopes};
         let controller = std::rc::Rc::new(std::cell::RefCell::new(
             crate::workbench_app::controller::KodeWorkbench::new(root)
                 .unwrap_or_else(|error| panic!("open workbench: {error}")),
         ));
-        let scopes_cell = std::rc::Rc::new(std::cell::Cell::new(None));
-        let inner = WorkbenchApp::new(std::rc::Rc::clone(&controller), &WorkbenchSettings::new())
-            .with_regions(
-                std::rc::Rc::clone(&scopes_cell),
-                std::sync::Arc::new(RegionEmitCounters::default()),
-            );
-        let app = SeededPushApp { inner, seed };
-        let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
-        let mut runtime = AppRuntime::new(app, host)
-            .unwrap_or_else(|error| panic!("runtime init failed: {error}"));
-        let scope = runtime
-            .create_scope()
-            .unwrap_or_else(|error| panic!("scope: {error}"));
-        let dummy = ScopeId::INVALID;
-        scopes_cell.set(Some(RegionScopes {
-            root: dummy,
-            topbar: dummy,
-            left: dummy,
-            editor: dummy,
-            bottom: dummy,
-            right: dummy,
-            status: dummy,
-            overlay: scope,
-        }));
-        runtime
-            .dispatch_message(WorkbenchMsg::Noop)
-            .unwrap_or_else(|error| panic!("noop: {error}"));
-        runtime
-            .rebuild_frame()
-            .unwrap_or_else(|error| panic!("frame: {error}"));
-        let slots = runtime
-            .kernel()
-            .committed_scope_slots(scope)
-            .unwrap_or_else(|| panic!("missing slots"));
+        let (runtime, scope) = super::super::test_kit::mount_seeded_overlay(
+            controller,
+            Size::new(Px(1280.0), Px(820.0)),
+            seed,
+        );
+        let slots = runtime.kernel().committed_scope_slots(scope).unwrap_or_else(|| panic!("missing slots"));
         slots
             .iter()
-            .filter_map(|slot| {
-                runtime
-                    .kernel()
-                    .committed_text(scope, slot)
-                    .map(str::to_string)
-            })
+            .filter_map(|slot| runtime.kernel().committed_text(scope, slot).map(str::to_string))
             .collect()
     }
 
@@ -405,26 +318,12 @@ mod b9_tests {
             state.shell.push_preview_open = true;
             state.shell.outgoing_push_previews = vec![sample_preview()];
         }
-        let dir = std::env::temp_dir().join(format!(
-            "kode-e7-push-preview-ui-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir temp dir");
-        init_repo(&dir);
-        let texts = push_preview_texts(&dir, seed);
+        let ws = super::super::test_kit::TempWorkspace::new("e7-push-preview-ui");
+        init_repo(ws.path());
+        let texts = push_preview_texts(ws.path(), seed);
         assert!(texts.iter().any(|text| text == "main -> origin/main (-u)"));
-        assert!(
-            texts
-                .iter()
-                .any(|text| text.contains("abcdef1 first push commit"))
-        );
+        assert!(texts.iter().any(|text| text.contains("abcdef1 first push commit")));
         assert!(texts.iter().any(|text| text == "Push 1 commit(s)"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -437,18 +336,9 @@ mod b9_tests {
                 retry: Some(BranchRetry::Fetch),
             });
         }
-        let dir = std::env::temp_dir().join(format!(
-            "kode-e7-push-preview-err-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir temp dir");
-        init_repo(&dir);
-        let texts = push_preview_texts(&dir, seed);
+        let ws = super::super::test_kit::TempWorkspace::new("e7-push-preview-err");
+        init_repo(ws.path());
+        let texts = push_preview_texts(ws.path(), seed);
         assert!(texts.iter().any(|text| text == "Retry"));
         assert!(
             texts.iter().any(
@@ -456,6 +346,5 @@ mod b9_tests {
             )
         );
         assert!(texts.iter().any(|text| text.contains("non-fast-forward")));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

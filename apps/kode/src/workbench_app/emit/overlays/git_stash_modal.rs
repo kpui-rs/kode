@@ -8,8 +8,9 @@ mod git_stash_preview;
 
 use kode_core::i18n::ArgValue;
 use kode_git::StashEntry;
-use kpui::prelude::{LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter};
+use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 
+use super::super::modal_kit::{ModalShellSpec, emit_input_box, emit_modal_shell};
 use crate::workbench_app::emit::bottom::git_log::log_models::{StashDialogMode, StashPreviewState};
 use crate::workbench_app::emit::common::{RenderContext, command_action, key, spacer, text_button};
 use crate::icons::KodeIcon;
@@ -38,71 +39,44 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     let node = key("kode/git_log/stash_modal_overlay");
     let controls = &context.styles.shell.controls;
     let sel = |raw| context.routes.git_log_select_branch.bind(raw);
-    writer.begin_container(node, controls.scrim);
-    crate::workbench_app::emit::overlays::mark_scrim_a11y(writer);
-    writer.on_click(sel(GitLogController::ref_stash_cancel_payload()));
-
     let dialog = node.child(1);
     let title = match &modal.mode {
         StashDialogMode::Push { .. } => tr("git-stash-modal-title"),
         StashDialogMode::Unstash { .. } => tr("git-stash-modal-unstash-title"),
     };
-    let dialog_style = match &modal.mode {
-        StashDialogMode::Push { .. } => controls.dialog,
-        StashDialogMode::Unstash { .. } => controls.wide_dialog,
-    };
-    writer.begin_container(dialog, dialog_style);
-    if matches!(&modal.mode, StashDialogMode::Unstash { .. })
-        && let Ok(ov) = LayoutOverride::new_checked(
-            unstash_modal_width_px(context.viewport.width.0),
-            0.0,
-            0.0,
-            0.0,
-            LayoutOverrideFlags::FIXED_W,
-        )
-    {
-        writer.set_layout_override(ov);
+    let is_unstash = matches!(&modal.mode, StashDialogMode::Unstash { .. });
+    let mut spec = ModalShellSpec::standard(
+        context,
+        node,
+        dialog,
+        sel(GitLogController::ref_stash_cancel_payload()),
+        Some(&title),
+    );
+    if is_unstash {
+        spec = spec
+            .with_card_style(controls.wide_dialog)
+            .with_fixed_size(unstash_modal_width_px(context.viewport.width.0), 0.0);
     }
-    writer.a11y(SemanticRole::Dialog, &title);
-    writer.on_click(command_action(context, Command::Noop));
-
-    emit_header(writer, context, dialog.child(1), &title, &modal.repo_name);
-    match &modal.mode {
-        StashDialogMode::Push {
-            message,
-            include_untracked,
-            error,
-        } => {
-            emit_push_body(
-                writer,
-                context,
-                dialog.child(2),
-                message,
-                *include_untracked,
-                error.as_deref(),
-            );
-            emit_push_footer(writer, context, dialog.child(3));
-        }
-        StashDialogMode::Unstash {
-            entries,
-            selected_index,
-            confirm_drop_selector,
-            ..
-        } => {
-            let active_confirm = confirm_drop_selector
-                .as_deref()
-                .filter(|sel| entries.get(*selected_index).is_some_and(|e| e.selector == *sel));
-            emit_unstash_body(writer, context, dialog.child(2), &modal.mode, active_confirm);
-            if active_confirm.is_some() {
-                git_stash_preview::emit_drop_confirm_footer(writer, context, dialog.child(3));
-            } else {
-                emit_unstash_footer(writer, context, dialog.child(3), !entries.is_empty());
+    emit_modal_shell(writer, context, spec, |writer| {
+        emit_header(writer, context, dialog.child(1), &title, &modal.repo_name);
+        match &modal.mode {
+            StashDialogMode::Push { message, include_untracked, error } => {
+                emit_push_body(writer, context, dialog.child(2), message, *include_untracked, error.as_deref());
+                emit_push_footer(writer, context, dialog.child(3));
+            }
+            StashDialogMode::Unstash { entries, selected_index, confirm_drop_selector, .. } => {
+                let active_confirm = confirm_drop_selector
+                    .as_deref()
+                    .filter(|sel| entries.get(*selected_index).is_some_and(|e| e.selector == *sel));
+                emit_unstash_body(writer, context, dialog.child(2), &modal.mode, active_confirm);
+                if active_confirm.is_some() {
+                    git_stash_preview::emit_drop_confirm_footer(writer, context, dialog.child(3));
+                } else {
+                    emit_unstash_footer(writer, context, dialog.child(3), !entries.is_empty());
+                }
             }
         }
-    }
-
-    writer.end();
-    writer.end();
+    });
 }
 
 fn emit_header(
@@ -135,19 +109,14 @@ fn emit_push_body(
     error: Option<&str>,
 ) {
     let controls = &context.styles.shell.controls;
-    let styles = &context.styles.shell.git_diff;
     let sel = |raw| context.routes.git_log_select_branch.bind(raw);
-
-    let input = body.child(1);
-    writer.container(input, context.styles.shell.dock.input, |writer| {
-        let placeholder = tr("git-stash-modal-msg-placeholder");
-        let (shown, style) = if message.is_empty() {
-            (placeholder.as_str(), styles.log_filter_placeholder)
-        } else {
-            (message, styles.log_filter_text)
-        };
-        writer.text_styled(input.child(1), style, shown);
-    });
+    emit_input_box(
+        writer,
+        context,
+        body.child(1),
+        message,
+        &tr("git-stash-modal-msg-placeholder"),
+    );
 
     let toggle = body.child(2);
     let label = tr("git-stash-modal-include-untracked");

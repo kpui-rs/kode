@@ -5,7 +5,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use super::super::test_kit::TempWorkspace;
 
 use kpui::platform::PlatformEvent;
 use kpui::prelude::{HeadlessHost, NodeKey, Px, Size, Slot, WindowId};
@@ -18,23 +18,19 @@ use crate::workbench_app::messages::settings_h3::{SettingsH3Action, settings_dra
 use crate::workbench_app::regions::RegionMask;
 use crate::workbench_app::shell_state::SettingsState;
 
-static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-struct TempDir(PathBuf);
+struct TempDir(PathBuf, TempWorkspace);
 
 impl TempDir {
     fn new(tag: &str) -> Self {
-        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("kode-k3-{tag}-{}-{id}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        Self(path)
+        let ws = TempWorkspace::new(&format!("k3-{tag}"));
+        let path = ws.path().to_path_buf();
+        Self(path, ws)
     }
 }
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = self.1.path();
     }
 }
 

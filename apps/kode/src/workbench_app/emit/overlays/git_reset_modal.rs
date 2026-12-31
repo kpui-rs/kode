@@ -13,11 +13,13 @@ use kpui::prelude::{NodeKey, SemanticRole, SlotWriter};
 use super::super::bottom::git_log::log_models::{
     ResetBranchModalState, ResetMode, RewordPromptState,
 };
-use super::super::common::{RenderContext, command_action, key, spacer, text_button};
+use super::super::common::{RenderContext, key};
+use super::modal_kit::{
+    ModalButtonSpec, ModalShellSpec, emit_footer_buttons, emit_input_box, emit_modal_shell,
+};
 use crate::icons::KodeIcon;
 use crate::workbench_app::controller::GitLogController;
 use crate::workbench_app::i18n::{tr, tr_args};
-use crate::workbench_app::messages::Command;
 
 /// Emits active Reset Current Branch or Reword Commit Message modal overlays.
 pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
@@ -48,51 +50,42 @@ pub(crate) fn emit_reset_branch_modal(
     node: NodeKey,
     modal: &ResetBranchModalState,
 ) {
-    let controls = &context.styles.shell.controls;
     let sel = |raw| context.routes.git_log_select_branch.bind(raw);
-    writer.begin_container(node, controls.scrim);
-    super::mark_scrim_a11y(writer);
-    writer.on_click(sel(GitLogController::ref_cancel_reset_modal_payload()));
-
     let dialog = node.child(1);
     let title = tr("git-w25-reset-modal-title");
-    writer.begin_container(dialog, controls.dialog);
-    writer.a11y(SemanticRole::Dialog, &title);
-    writer.on_click(command_action(context, Command::Noop));
-
-    writer.text_styled(dialog.child(1), context.styles.text.title, &title);
-
-    let branch_note = tr_args(
-        "git-w25-reset-modal-branch",
-        &[("branch", ArgValue::Str(&modal.branch_name))],
+    let spec = ModalShellSpec::standard(
+        context,
+        node,
+        dialog,
+        sel(GitLogController::ref_cancel_reset_modal_payload()),
+        Some(&title),
     );
-    let summary = format!(
-        "{branch_note}  \u{2192}  {}  {}",
-        modal.short_oid, modal.subject
-    );
-    writer.text_styled(dialog.child(2), context.styles.text.muted, &summary);
-
-    let options = dialog.child(3);
-    writer.container(options, context.styles.shell.git_diff.log_meta_box, |writer| {
-        for (idx, mode) in ResetMode::ALL.into_iter().enumerate() {
-            emit_reset_mode_radio(
-                writer,
-                context,
-                options.child(1 + idx as u64),
-                mode,
-                modal.mode == mode,
-                sel(GitLogController::ref_select_reset_mode_payload(mode.raw())),
-            );
+    emit_modal_shell(writer, context, spec, |writer| {
+        writer.text_styled(dialog.child(1), context.styles.text.title, &title);
+        let branch_note = tr_args(
+            "git-w25-reset-modal-branch",
+            &[("branch", ArgValue::Str(&modal.branch_name))],
+        );
+        let summary = format!("{branch_note}  \u{2192}  {}  {}", modal.short_oid, modal.subject);
+        writer.text_styled(dialog.child(2), context.styles.text.muted, &summary);
+        let options = dialog.child(3);
+        writer.container(options, context.styles.shell.git_diff.log_meta_box, |writer| {
+            for (idx, mode) in ResetMode::ALL.into_iter().enumerate() {
+                emit_reset_mode_radio(
+                    writer,
+                    context,
+                    options.child(1 + idx as u64),
+                    mode,
+                    modal.mode == mode,
+                    sel(GitLogController::ref_select_reset_mode_payload(mode.raw())),
+                );
+            }
+        });
+        if modal.mode.is_destructive() {
+            emit_reset_warning_box(writer, context, dialog.child(4), modal);
         }
+        emit_reset_modal_footer(writer, context, dialog.child(5), modal.mode.is_destructive());
     });
-
-    if modal.mode.is_destructive() {
-        emit_reset_warning_box(writer, context, dialog.child(4), modal);
-    }
-
-    emit_reset_modal_footer(writer, context, dialog.child(5), modal.mode.is_destructive());
-    writer.end();
-    writer.end();
 }
 
 fn emit_reset_warning_box(
@@ -135,31 +128,25 @@ fn emit_reset_modal_footer(
 ) {
     let controls = &context.styles.shell.controls;
     let sel = |raw| context.routes.git_log_select_branch.bind(raw);
-    writer.container(footer, context.styles.shell.frame.fit_row, |writer| {
-        spacer(writer, context, footer.child(1));
-        let cancel_label = tr("common-cancel");
-        text_button(
-            writer,
+    let cancel_label = tr("common-cancel");
+    let reset_label = tr("git-w25-reset-btn");
+    let buttons = [
+        ModalButtonSpec::new(
             footer.child(2),
-            controls.button,
             &cancel_label,
+            controls.button,
             context.styles.text.body,
             sel(GitLogController::ref_cancel_reset_modal_payload()),
-        );
-        let reset_label = tr("git-w25-reset-btn");
-        text_button(
-            writer,
+        ),
+        ModalButtonSpec::new(
             footer.child(3),
-            controls.button_for(&reset_label, !is_hard),
             &reset_label,
-            if is_hard {
-                context.styles.text.error
-            } else {
-                context.styles.text.white
-            },
+            controls.button_for(&reset_label, !is_hard),
+            if is_hard { context.styles.text.error } else { context.styles.text.white },
             sel(GitLogController::ref_confirm_reset_modal_payload()),
-        );
-    });
+        ),
+    ];
+    emit_footer_buttons(writer, context, footer, Some(footer.child(1)), &buttons);
 }
 
 fn emit_reset_mode_radio(
@@ -210,70 +197,60 @@ pub(crate) fn emit_reword_prompt_modal(
     prompt: &RewordPromptState,
 ) {
     let controls = &context.styles.shell.controls;
-    let styles = &context.styles.shell.git_diff;
     let sel = |raw| context.routes.git_log_select_branch.bind(raw);
-    writer.begin_container(node, controls.scrim);
-    super::mark_scrim_a11y(writer);
-    writer.on_click(sel(GitLogController::ref_cancel_reword_prompt_payload()));
-
     let dialog = node.child(1);
-    writer.begin_container(dialog, controls.dialog);
     let title = tr_args(
         "git-w25-reword-title",
         &[("short", ArgValue::Str(&prompt.short_oid))],
     );
-    writer.a11y(SemanticRole::Dialog, &title);
-    writer.on_click(command_action(context, Command::Noop));
-
-    let hdr = dialog.child(1);
-    writer.container(hdr, context.styles.shell.frame.fit_row, |writer| {
-        writer.icon_source(
-            hdr.child(1),
-            KodeIcon::Rename.source(),
-            context.styles.text.accent,
+    let spec = ModalShellSpec::standard(
+        context,
+        node,
+        dialog,
+        sel(GitLogController::ref_cancel_reword_prompt_payload()),
+        Some(&title),
+    );
+    emit_modal_shell(writer, context, spec, |writer| {
+        let hdr = dialog.child(1);
+        writer.container(hdr, context.styles.shell.frame.fit_row, |writer| {
+            writer.icon_source(
+                hdr.child(1),
+                KodeIcon::Rename.source(),
+                context.styles.text.accent,
+            );
+            writer.text_styled(hdr.child(2), context.styles.text.title, &title);
+        });
+        emit_input_box(
+            writer,
+            context,
+            dialog.child(2),
+            &prompt.input,
+            &tr("git-w25-reword-placeholder"),
         );
-        writer.text_styled(hdr.child(2), context.styles.text.title, &title);
-    });
-
-    let input = dialog.child(2);
-    writer.container(input, context.styles.shell.dock.input, |writer| {
-        let placeholder = tr("git-w25-reword-placeholder");
-        let (shown, style) = if prompt.input.is_empty() {
-            (placeholder.as_str(), styles.log_filter_placeholder)
-        } else {
-            (prompt.input.as_str(), styles.log_filter_text)
-        };
-        writer.text_styled(input.child(1), style, shown);
-    });
-
-    if let Some(err) = prompt.error.as_deref() {
-        writer.text_styled(dialog.child(3), context.styles.text.error, err);
-    }
-
-    let footer = dialog.child(4);
-    writer.container(footer, context.styles.shell.frame.fit_row, |writer| {
-        spacer(writer, context, footer.child(1));
+        if let Some(err) = prompt.error.as_deref() {
+            writer.text_styled(dialog.child(3), context.styles.text.error, err);
+        }
+        let footer = dialog.child(4);
         let cancel_label = tr("common-cancel");
-        text_button(
-            writer,
-            footer.child(2),
-            controls.button,
-            &cancel_label,
-            context.styles.text.body,
-            sel(GitLogController::ref_cancel_reword_prompt_payload()),
-        );
         let save_label = tr("git-w25-reword-save");
-        text_button(
-            writer,
-            footer.child(3),
-            controls.button_for(&save_label, true),
-            &save_label,
-            context.styles.text.white,
-            sel(GitLogController::ref_confirm_reword_prompt_payload()),
-        );
+        let buttons = [
+            ModalButtonSpec::new(
+                footer.child(2),
+                &cancel_label,
+                controls.button,
+                context.styles.text.body,
+                sel(GitLogController::ref_cancel_reword_prompt_payload()),
+            ),
+            ModalButtonSpec::new(
+                footer.child(3),
+                &save_label,
+                controls.button_for(&save_label, true),
+                context.styles.text.white,
+                sel(GitLogController::ref_confirm_reword_prompt_payload()),
+            ),
+        ];
+        emit_footer_buttons(writer, context, footer, Some(footer.child(1)), &buttons);
     });
-    writer.end();
-    writer.end();
 }
 
 #[cfg(test)]

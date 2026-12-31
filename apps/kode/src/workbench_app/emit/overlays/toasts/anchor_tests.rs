@@ -4,94 +4,34 @@
 //! Regression tests proving Toast cards stay anchored to the window bottom-right corner
 //! independent of open bottom docks, wrap multi-line bodies cleanly, and stay clickable.
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use kpui::host::RuntimeHost;
+use kpui::platform::{MockPlatformHost, PlatformEvent, PointerButton};
+use kpui::prelude::{LocalNodeKey, NodeKey, Point, Px, Size, WindowId};
 
-use kpui::host::{HostCapabilities, RuntimeHost};
-use kpui::platform::{MockPlatformHost, PlatformEvent, PlatformHost, PointerButton, WindowConfig};
-use kpui::prelude::{LocalNodeKey, NodeKey, Point, Px, ScaleFactor, Size, WindowId};
-
+use super::super::test_kit::{MockWindowHost, TempWorkspace, open_mock_window_session};
 use super::TOAST_ROOT_KEY;
 use super::layout::{
     MAX_TOAST_BODY_LINES, TOAST_BOTTOM_INSET_PX, TOAST_CLOSE_PX, TOAST_PAD_X_PX,
     TOAST_RIGHT_INSET_PX, toast_content_width, toast_stack_layout, wrap_toast_body,
 };
-use crate::fixture::host::HitTestHostExt;
-use crate::fixture::{WorkbenchSession, create_workbench_runtime_with_settings};
+use crate::fixture::WorkbenchSession;
 use crate::workbench_app::chrome::tokens::{STATUS_HEIGHT, STRIPE_W, TOAST_WIDTH_PX};
 use crate::workbench_app::font_metrics::text_width_px;
 use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::messages::settings_h3::SettingsH3Action;
 use crate::workbench_app::services::notifications::{NotificationRequest, ToastSeverity};
-use crate::workbench_app::shell_state::{PanelId, SettingsState};
-
-static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
-
-#[derive(Debug)]
-struct AnchorTestHost {
-    window_id: WindowId,
-    viewport: Size<Px>,
-    platform: MockPlatformHost,
-}
-
-impl RuntimeHost for AnchorTestHost {
-    fn window_id(&self) -> Option<WindowId> {
-        Some(self.window_id)
-    }
-
-    fn viewport(&self) -> Size<Px> {
-        self.viewport
-    }
-
-    fn scale_factor(&self) -> ScaleFactor {
-        ScaleFactor::STANDARD_1X
-    }
-
-    fn platform_host(&mut self) -> Option<&mut dyn PlatformHost> {
-        Some(&mut self.platform)
-    }
-
-    fn capabilities(&self) -> HostCapabilities {
-        HostCapabilities {
-            platform_events: true,
-            text_shaping: false,
-            frame_presentation: false,
-        }
-    }
-}
-
-impl HitTestHostExt for AnchorTestHost {}
+use crate::workbench_app::shell_state::PanelId;
 
 fn new_anchor_session(
     label: &str,
     viewport: Size<Px>,
-) -> (PathBuf, MockPlatformHost, WorkbenchSession<AnchorTestHost>) {
-    let seq = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-    let dir =
-        std::env::temp_dir().join(format!("kode-w27-toast-{label}-{}-{seq}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir failed: {e}"));
-    let mut platform = MockPlatformHost::new();
-    let window_id = platform
-        .create_window(WindowConfig::new("w27-toast-anchor", viewport))
-        .unwrap_or_else(|e| panic!("create_window failed: {e}"));
-    let host = AnchorTestHost {
-        window_id,
-        viewport,
-        platform: platform.clone(),
-    };
-    let session = create_workbench_runtime_with_settings(
-        &crate::workbench_app::WorkbenchSettings::new(),
-        SettingsState::default(),
-        host,
-        &dir,
-        window_id,
-    )
-    .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
-    (dir, platform, session)
+) -> (TempWorkspace, MockPlatformHost, WorkbenchSession<MockWindowHost>) {
+    let (ws, platform, _win, session) =
+        open_mock_window_session(label, "w27-toast-anchor", viewport, &[]);
+    (ws, platform, session)
 }
 
-fn push_notice(session: &mut WorkbenchSession<AnchorTestHost>) {
+fn push_notice(session: &mut WorkbenchSession<MockWindowHost>) {
     let _ = session.dispatch_message(WorkbenchMsg::SettingsH3(
         SettingsH3Action::SetThemePreset(1).encode(),
     ));
@@ -104,7 +44,7 @@ fn push_notice(session: &mut WorkbenchSession<AnchorTestHost>) {
 #[test]
 fn toast_anchor_is_identical_with_closed_terminal_and_git_log_bottom_docks() {
     let viewport = Size::new(Px(1280.0), Px(820.0));
-    let (dir, _platform, mut session) = new_anchor_session("dock-states", viewport);
+    let (_dir, _platform, mut session) = new_anchor_session("dock-states", viewport);
     push_notice(&mut session);
 
     // Cycle through closed (0px), Terminal bottom dock, and Git Log bottom dock via real routes.
@@ -181,13 +121,12 @@ fn toast_anchor_is_identical_with_closed_terminal_and_git_log_bottom_docks() {
             baseline = Some(snapshot);
         }
     }
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn toast_close_button_remains_clickable_over_open_terminal_dock() {
     let viewport = Size::new(Px(1280.0), Px(820.0));
-    let (dir, platform, mut session) = new_anchor_session("click-over-terminal", viewport);
+    let (_dir, platform, mut session) = new_anchor_session("click-over-terminal", viewport);
     let _ = session.dispatch_message(WorkbenchMsg::ToggleBottomPanel(PanelId::Terminal));
     push_notice(&mut session);
     let layout = {
@@ -227,7 +166,6 @@ fn toast_close_button_remains_clickable_over_open_terminal_dock() {
         state.0.shell.notifications.visible_toasts().0.is_empty(),
         "clicking toast close button over an open Terminal dock must dismiss the card"
     );
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -283,7 +221,7 @@ fn wrapped_multi_line_toast_stays_above_statusbar_and_left_of_right_rail() {
 }
 
 fn assert_toast_quad_before_picker(
-    session: &mut WorkbenchSession<AnchorTestHost>,
+    session: &mut WorkbenchSession<MockWindowHost>,
     picker_key: NodeKey,
 ) {
     let toast_ov = session
@@ -328,10 +266,10 @@ fn toast_emits_strictly_before_statusbar_eol_picker_and_interactive_overlays() {
     use crate::workbench_app::shell_state::PopupKind;
 
     let viewport = Size::new(Px(1280.0), Px(820.0));
-    let (dir, _platform, mut session) = new_anchor_session("zorder-eol-picker", viewport);
+    let (_dir, _platform, mut session) = new_anchor_session("zorder-eol-picker", viewport);
     push_notice(&mut session);
 
-    let assert_toast_behind = |session: &mut WorkbenchSession<AnchorTestHost>, target: NodeKey, label: &str| {
+    let assert_toast_behind = |session: &mut WorkbenchSession<MockWindowHost>, target: NodeKey, label: &str| {
         session
             .runtime
             .rebuild_frame()
@@ -412,5 +350,4 @@ fn toast_emits_strictly_before_statusbar_eol_picker_and_interactive_overlays() {
         "expected non-empty scene quads for toast + blame popover frame"
     );
 
-    let _ = std::fs::remove_dir_all(&dir);
 }

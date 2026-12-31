@@ -5,15 +5,16 @@
 
 use crate::icons::KodeIcon;
 use kpui::kernel::RegisterError;
-use kpui::kit::{Anchored, DEFAULT_POPOVER_MARGIN_PX};
+use kpui::kit::DEFAULT_POPOVER_MARGIN_PX;
 use kpui::prelude::{AppSetup, BoundAction, ColorVal, CursorIcon, Edges, NodeKey, PaintOverride, PaintStyle, Point, Px, Rect, Route, Size, Sizing, SlotWriter, StyleEntry, StyleId, TransitionSpec, ValueState, VariantSet};
 use kpui::style::AlignItems;
 use kpui::types::{Color, Corners, StateMask};
 
-use super::super::common::{RenderContext, command_action, key};
+use super::super::common::{RenderContext, key};
 use super::context_menu::{clamp_menu_placement, estimate_menu_height, status_bar_safe_viewport};
+use super::menu_kit::emit_styled_menu_card;
 use crate::workbench_app::chrome::{column, grow, row};
-use crate::workbench_app::messages::{Command, WorkbenchMsg, WorkbenchState};
+use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
 use crate::workbench_app::shell_state::{DockArea, PanelId, ShellState};
 use crate::workbench_app::theme::ThemeColors;
 
@@ -309,32 +310,23 @@ pub(crate) fn emit_stripe_context_menu(
     let origin = clamp_stripe_menu_origin(state.anchor, hidden.len(), context.viewport);
     let scrim = key("kode/stripe_menu/scrim");
     let menu = key("kode/stripe_menu/card");
-    writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
-    super::mark_scrim_a11y(writer);
-    writer.on_click(bindings.dismiss);
-    writer.begin_container(menu, styles.card);
-    writer.on_click(command_action(context, Command::Noop));
-    Anchored::apply_offset(writer, origin.x.0, origin.y.0);
-    emit_primary_actions(
+    emit_styled_menu_card(
         writer,
         context,
-        styles,
+        scrim,
         menu,
-        state.panel,
-        bindings.action_route,
+        styles.card,
+        origin,
+        None,
+        None,
+        bindings.dismiss,
+        |writer| {
+            emit_primary_actions(writer, context, styles, menu, state.panel, bindings.action_route);
+            if !hidden.is_empty() {
+                emit_restore_section(writer, context, styles, menu, &hidden, bindings.action_route);
+            }
+        },
     );
-    if !hidden.is_empty() {
-        emit_restore_section(
-            writer,
-            context,
-            styles,
-            menu,
-            &hidden,
-            bindings.action_route,
-        );
-    }
-    writer.end();
-    writer.end();
 }
 
 /// Emits the dock move and hide entries for the right-clicked stripe panel icon.

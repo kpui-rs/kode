@@ -6,13 +6,13 @@
 use kpui::kit::Anchored;
 use kpui::prelude::{BoundAction, Point, Px, Route, Size, SlotWriter};
 
-use super::super::super::common::{RenderContext, command_action, key, text_button};
+use super::super::super::common::{RenderContext, key, text_button};
+use super::super::modal_kit::{ModalButtonSpec, ModalShellSpec, emit_footer_buttons, emit_modal_shell};
 use super::LspPopupStyles;
 use crate::workbench_app::lsp_bridge::intelligence::{
     CodeActionsPopupState, WorkspaceSymbolsState, split_signature_active_param,
 };
 use crate::workbench_app::lsp_bridge::{PeekPopupState, RenamePreviewState, SignatureHelpState};
-use crate::workbench_app::messages::Command;
 
 pub(crate) use crate::workbench_app::chrome::tokens::{
     LSP_COMPLETION_FLIP_THRESHOLD_PX as COMPLETION_FLIP_THRESHOLD_PX,
@@ -133,73 +133,51 @@ pub(crate) fn emit_peek_popup(
         return;
     }
     let scrim = key("kode/lsp/peek/scrim");
-    writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
-    super::super::mark_scrim_a11y(writer);
-    writer.on_click(dismiss);
     let node = key("kode/lsp/peek");
-    writer.begin_container(node, styles.card);
-    writer.a11y(kpui::prelude::SemanticRole::Dialog, &state.title);
-    writer.on_click(command_action(context, Command::Noop));
     let card_h = peek_card_height(state.locations.len());
     let origin = state.anchor.map_or(origin, |(x, y)| {
         compute_caret_popup_origin(
             Point::new(Px(x as f32), Px(y as f32)),
             18.0,
-            Size::new(
-                crate::workbench_app::chrome::tokens::LSP_HOVER_MAX_W,
-                Px(card_h),
-            ),
+            Size::new(crate::workbench_app::chrome::tokens::LSP_HOVER_MAX_W, Px(card_h)),
             context.viewport,
         )
     });
-    Anchored::apply_fixed_height(writer, origin.x.0, origin.y.0, card_h);
-    writer.container(
-        node.child(1),
-        context.styles.shell.frame.fit_row,
-        |writer| {
-            writer.text_styled(
-                node.child(1).child(1),
-                context.styles.text.title,
-                &state.title,
-            );
+    let spec = ModalShellSpec::standard(context, scrim, node, dismiss, Some(&state.title))
+        .with_scrim_style(context.styles.shell.controls.popup_scrim)
+        .with_card_style(styles.card);
+    emit_modal_shell(writer, context, spec, |writer| {
+        Anchored::apply_fixed_height(writer, origin.x.0, origin.y.0, card_h);
+        writer.container(node.child(1), context.styles.shell.frame.fit_row, |writer| {
+            writer.text_styled(node.child(1).child(1), context.styles.text.title, &state.title);
             let close_label = crate::workbench_app::i18n::tr("common-close");
             text_button(
                 writer,
                 node.child(1).child(2),
-                context
-                    .styles
-                    .shell
-                    .controls
-                    .button_for(&close_label, false),
+                context.styles.shell.controls.button_for(&close_label, false),
                 &close_label,
                 context.styles.text.body,
                 dismiss,
             );
-        },
-    );
-    let first = state.selected.saturating_sub(6);
-    for (idx, loc) in state.locations.iter().enumerate().skip(first).take(7) {
-        let row = node.child(10 + idx as u64);
-        let row_style = if idx == state.selected {
-            styles.completion_row_selected
-        } else {
-            styles.completion_row
-        };
-        let path = format_rename_preview_path(&loc.path, context.workspace_root, 72);
-        let preview = state.previews.get(idx).map_or("", String::as_str);
-        let label = if preview.is_empty() {
-            format!("{path}:{}:{}", loc.line, loc.col)
-        } else {
-            format!("{path}:{}:{}  {preview}", loc.line, loc.col)
-        };
-        writer.begin_container(row, row_style);
-        writer.a11y(kpui::prelude::SemanticRole::ListItem, &label);
-        writer.on_click(jump_route.bind(idx as u64));
-        writer.text_styled(row.child(1), styles.row_ink, &label);
-        writer.end();
-    }
-    writer.end();
-    writer.end();
+        });
+        let first = state.selected.saturating_sub(6);
+        for (idx, loc) in state.locations.iter().enumerate().skip(first).take(7) {
+            let row = node.child(10 + idx as u64);
+            let row_style = if idx == state.selected { styles.completion_row_selected } else { styles.completion_row };
+            let path = format_rename_preview_path(&loc.path, context.workspace_root, 72);
+            let preview = state.previews.get(idx).map_or("", String::as_str);
+            let label = if preview.is_empty() {
+                format!("{path}:{}:{}", loc.line, loc.col)
+            } else {
+                format!("{path}:{}:{}  {preview}", loc.line, loc.col)
+            };
+            writer.begin_container(row, row_style);
+            writer.a11y(kpui::prelude::SemanticRole::ListItem, &label);
+            writer.on_click(jump_route.bind(idx as u64));
+            writer.text_styled(row.child(1), styles.row_ink, &label);
+            writer.end();
+        }
+    });
 }
 
 /// Emits the multi-file Rename preview dialog with editable new name and atomic apply/cancel.
@@ -215,12 +193,7 @@ pub(crate) fn emit_rename_preview_dialog(
         return;
     }
     let scrim = key("kode/lsp/rename/scrim");
-    writer.begin_container(scrim, context.styles.shell.controls.scrim);
-    super::super::mark_scrim_a11y(writer);
-    writer.on_click(cancel);
     let dialog = key("kode/lsp/rename/dialog");
-    writer.begin_container(dialog, context.styles.shell.controls.dialog);
-    writer.on_click(command_action(context, Command::Noop));
     let heading = crate::workbench_app::i18n::tr_args(
         "editor-lsp-rename-heading",
         &[
@@ -228,57 +201,44 @@ pub(crate) fn emit_rename_preview_dialog(
             ("new_name", kode_core::i18n::ArgValue::Str(&state.new_name)),
         ],
     );
-    writer.a11y(kpui::prelude::SemanticRole::Dialog, &heading);
-    writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
-    emit_rename_input_box(writer, context, styles, state, dialog.child(2));
-    let ws_root = context.workspace_root;
-    for (idx, (path, edits)) in state.files.iter().take(16).enumerate() {
-        let short_path = format_rename_preview_path(path, ws_root, 38);
-        let label = crate::workbench_app::i18n::tr_args(
-            "editor-lsp-rename-file-edits",
-            &[
-                ("path", kode_core::i18n::ArgValue::Str(&short_path)),
-                ("edits", kode_core::i18n::ArgValue::Int(*edits as i64)),
-            ],
-        );
-        writer.container(dialog.child(10 + idx as u64), styles.path_box, |writer| {
-            writer.text_styled(
-                dialog.child(10 + idx as u64).child(1),
-                context.styles.text.body,
-                &label,
+    let spec = ModalShellSpec::standard(context, scrim, dialog, cancel, Some(&heading));
+    emit_modal_shell(writer, context, spec, |writer| {
+        writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
+        emit_rename_input_box(writer, context, styles, state, dialog.child(2));
+        let ws_root = context.workspace_root;
+        for (idx, (path, edits)) in state.files.iter().take(16).enumerate() {
+            let short_path = format_rename_preview_path(path, ws_root, 38);
+            let label = crate::workbench_app::i18n::tr_args(
+                "editor-lsp-rename-file-edits",
+                &[
+                    ("path", kode_core::i18n::ArgValue::Str(&short_path)),
+                    ("edits", kode_core::i18n::ArgValue::Int(*edits as i64)),
+                ],
             );
-        });
-    }
-    writer.container(
-        dialog.child(100),
-        context.styles.shell.frame.fit_row,
-        |writer| {
-            let apply_label = crate::workbench_app::i18n::tr("editor-lsp-rename-apply");
-            text_button(
-                writer,
+            writer.container(dialog.child(10 + idx as u64), styles.path_box, |writer| {
+                writer.text_styled(dialog.child(10 + idx as u64).child(1), context.styles.text.body, &label);
+            });
+        }
+        let apply_label = crate::workbench_app::i18n::tr("editor-lsp-rename-apply");
+        let cancel_label = crate::workbench_app::i18n::tr("common-cancel");
+        let buttons = [
+            ModalButtonSpec::new(
                 dialog.child(101),
-                context.styles.shell.controls.button_for(&apply_label, true),
                 &apply_label,
+                context.styles.shell.controls.button_for(&apply_label, true),
                 context.styles.text.white,
                 confirm,
-            );
-            let cancel_label = crate::workbench_app::i18n::tr("common-cancel");
-            text_button(
-                writer,
+            ),
+            ModalButtonSpec::new(
                 dialog.child(102),
-                context
-                    .styles
-                    .shell
-                    .controls
-                    .button_for(&cancel_label, false),
                 &cancel_label,
+                context.styles.shell.controls.button_for(&cancel_label, false),
                 context.styles.text.body,
                 cancel,
-            );
-        },
-    );
-    writer.end();
-    writer.end();
+            ),
+        ];
+        emit_footer_buttons(writer, context, dialog.child(100), None, &buttons);
+    });
 }
 
 /// Emits the accessible Rename symbol input box with live selection and caret display.
@@ -372,56 +332,54 @@ pub(crate) fn emit_code_actions_popup(
         return;
     }
     let scrim = key("kode/lsp/actions/scrim");
-    writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
-    super::super::mark_scrim_a11y(writer);
-    writer.on_click(dismiss);
     let card = key("kode/lsp/actions/card");
-    writer.begin_container(card, styles.completion_list);
     let menu_label = crate::workbench_app::i18n::tr("editor-quick-fix-menu-a11y");
-    writer.a11y(kpui::prelude::SemanticRole::Menu, &menu_label);
-    writer.on_click(command_action(context, Command::Noop));
-    Anchored::apply_offset(writer, origin.x.0, origin.y.0);
-    let total = state.items.len();
-    let window = crate::workbench_app::lsp_bridge::completion_edit::sliding_window(
-        total,
-        state.selected,
-        CODE_ACTIONS_VISIBLE_ROWS,
-    );
-    for (slot_idx, idx) in window.enumerate() {
-        let Some(item) = state.items.get(idx) else {
-            continue;
-        };
-        let row = card.child(1 + slot_idx as u64);
-        let row_style = if idx == state.selected {
-            styles.action_row_selected
-        } else {
-            styles.action_row
-        };
-        writer.begin_container(row, row_style);
-        writer.a11y(kpui::prelude::SemanticRole::MenuItem, &item.title);
-        writer.on_click(apply_route.bind(idx as u64));
-        let kind_chars = item.kind.as_deref().map_or(0, |k| k.chars().count() + 2);
-        let max_title_chars = 48_usize.saturating_sub(kind_chars).max(16);
-        let display_title = elide_action_title(&item.title, max_title_chars);
-        writer.container(row.child(1), context.styles.shell.frame.fit_row, |w| {
-            w.icon_source(
-                row.child(1).child(1),
-                crate::icons::KodeIcon::Lightbulb.source(),
-                context.styles.text.warn,
+    super::super::menu_kit::emit_styled_menu_card(
+        writer,
+        context,
+        scrim,
+        card,
+        styles.completion_list,
+        origin,
+        None,
+        Some(&menu_label),
+        dismiss,
+        |writer| {
+            let total = state.items.len();
+            let window = crate::workbench_app::lsp_bridge::completion_edit::sliding_window(
+                total,
+                state.selected,
+                CODE_ACTIONS_VISIBLE_ROWS,
             );
-            w.text_styled(row.child(1).child(2), styles.row_ink, &display_title);
-        });
-        if let Some(kind) = item.kind.as_deref() {
-            writer.text_styled(row.child(2), context.styles.text.dim, kind);
-        }
-        writer.end();
-    }
-    if total > CODE_ACTIONS_VISIBLE_ROWS {
-        let indicator = format!("{}/{}", state.selected.saturating_add(1), total);
-        writer.text_styled(card.child(900), context.styles.text.dim, &indicator);
-    }
-    writer.end();
-    writer.end();
+            for (slot_idx, idx) in window.enumerate() {
+                let Some(item) = state.items.get(idx) else { continue };
+                let row = card.child(1 + slot_idx as u64);
+                let row_style = if idx == state.selected { styles.action_row_selected } else { styles.action_row };
+                writer.begin_container(row, row_style);
+                writer.a11y(kpui::prelude::SemanticRole::MenuItem, &item.title);
+                writer.on_click(apply_route.bind(idx as u64));
+                let kind_chars = item.kind.as_deref().map_or(0, |k| k.chars().count() + 2);
+                let max_title_chars = 48_usize.saturating_sub(kind_chars).max(16);
+                let display_title = elide_action_title(&item.title, max_title_chars);
+                writer.container(row.child(1), context.styles.shell.frame.fit_row, |w| {
+                    w.icon_source(
+                        row.child(1).child(1),
+                        crate::icons::KodeIcon::Lightbulb.source(),
+                        context.styles.text.warn,
+                    );
+                    w.text_styled(row.child(1).child(2), styles.row_ink, &display_title);
+                });
+                if let Some(kind) = item.kind.as_deref() {
+                    writer.text_styled(row.child(2), context.styles.text.dim, kind);
+                }
+                writer.end();
+            }
+            if total > CODE_ACTIONS_VISIBLE_ROWS {
+                let indicator = format!("{}/{}", state.selected.saturating_add(1), total);
+                writer.text_styled(card.child(900), context.styles.text.dim, &indicator);
+            }
+        },
+    );
 }
 
 /// Elides long Code Action titles on scalar boundaries so the right-side kind badge never clips.
@@ -448,46 +406,30 @@ pub(crate) fn emit_workspace_symbols_popup(
         return;
     }
     let scrim = key("kode/lsp/ws_symbols/scrim");
-    writer.begin_container(scrim, context.styles.shell.controls.scrim);
-    super::super::mark_scrim_a11y(writer);
-    writer.on_click(dismiss);
     let dialog = key("kode/lsp/ws_symbols/dialog");
-    writer.begin_container(dialog, context.styles.shell.controls.dialog);
-    writer.on_click(command_action(context, Command::Noop));
-    let heading = crate::workbench_app::i18n::tr("dialog-lsp-ws-symbols-title");
-    writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
-    let query_display = if state.query.is_empty() {
-        "|".to_owned()
-    } else {
-        format!("{}|", state.query)
-    };
-    writer.container(dialog.child(2), styles.path_box, |writer| {
-        writer.text_styled(
-            dialog.child(2).child(1),
-            context.styles.text.accent,
-            &query_display,
-        );
-    });
-    if state.items.is_empty() {
-        let empty = crate::workbench_app::i18n::tr("dialog-lsp-ws-symbols-empty");
-        writer.text_styled(dialog.child(3), context.styles.text.dim, &empty);
-    } else {
-        for (idx, sym) in state.items.iter().take(10).enumerate() {
-            let row = dialog.child(10 + idx as u64);
-            let row_style = if idx == state.selected {
-                styles.completion_row_selected
-            } else {
-                styles.completion_row
-            };
-            let short = format_rename_preview_path(&sym.path, context.workspace_root, 30);
-            let loc = format!("{}  {}:{}", sym.kind_label, short, sym.line);
-            writer.begin_container(row, row_style);
-            writer.on_click(jump_route.bind(idx as u64));
-            writer.text_styled(row.child(1), styles.row_ink, &sym.name);
-            writer.text_styled(row.child(2), context.styles.text.dim, &loc);
-            writer.end();
+    let spec = ModalShellSpec::standard(context, scrim, dialog, dismiss, None);
+    emit_modal_shell(writer, context, spec, |writer| {
+        let heading = crate::workbench_app::i18n::tr("dialog-lsp-ws-symbols-title");
+        writer.text_styled(dialog.child(1), context.styles.text.title, &heading);
+        let query_display = if state.query.is_empty() { "|".to_owned() } else { format!("{}|", state.query) };
+        writer.container(dialog.child(2), styles.path_box, |writer| {
+            writer.text_styled(dialog.child(2).child(1), context.styles.text.accent, &query_display);
+        });
+        if state.items.is_empty() {
+            let empty = crate::workbench_app::i18n::tr("dialog-lsp-ws-symbols-empty");
+            writer.text_styled(dialog.child(3), context.styles.text.dim, &empty);
+        } else {
+            for (idx, sym) in state.items.iter().take(10).enumerate() {
+                let row = dialog.child(10 + idx as u64);
+                let row_style = if idx == state.selected { styles.completion_row_selected } else { styles.completion_row };
+                let short = format_rename_preview_path(&sym.path, context.workspace_root, 30);
+                let loc = format!("{}  {}:{}", sym.kind_label, short, sym.line);
+                writer.begin_container(row, row_style);
+                writer.on_click(jump_route.bind(idx as u64));
+                writer.text_styled(row.child(1), styles.row_ink, &sym.name);
+                writer.text_styled(row.child(2), context.styles.text.dim, &loc);
+                writer.end();
+            }
         }
-    }
-    writer.end();
-    writer.end();
+    });
 }

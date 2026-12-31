@@ -4,17 +4,14 @@
 //! End-to-end tests for Wave 40 `Compare with Branch…`, context-menu wiring, and picker focus.
 
 use std::cell::RefCell;
-use std::fs;
-use std::path::PathBuf;
-use std::process::Command;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use kode_git::DiffCompareMode;
 use kpui::platform::PlatformEvent;
 use kpui::prelude::WindowId;
 
 use super::super::context_menu::EditorContextAction;
+use super::super::test_kit::{TempWorkspace, run_git};
 use super::{open_for_active_file, open_for_path, short_branch_label};
 use crate::explorer::ops::ExplorerMenuAction;
 use crate::workbench_app::controller::KodeWorkbench;
@@ -24,20 +21,12 @@ use crate::workbench_app::quick_open::QuickOpenAction;
 use crate::workbench_app::services::notifications::ToastSeverity;
 use crate::workbench_app::shell_state::ActiveInput;
 
-static SEQ: AtomicU64 = AtomicU64::new(1);
-
-struct TempRepo(PathBuf);
+struct TempRepo(TempWorkspace);
 
 impl TempRepo {
     fn new(label: &str) -> Self {
-        let id = SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "kode-w40-compare-{label}-{}-{id}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
-        let repo = Self(dir);
+        let ws = TempWorkspace::new(&format!("w40-compare-{label}"));
+        let repo = Self(ws);
         repo.git(&["init", "-b", "main"]);
         repo.git(&["config", "user.name", "Tester"]);
         repo.git(&["config", "user.email", "tester@example.com"]);
@@ -46,31 +35,18 @@ impl TempRepo {
     }
 
     fn git(&self, args: &[&str]) {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(&self.0)
-            .args(args)
-            .output()
-            .unwrap_or_else(|e| panic!("git {args:?}: {e}"));
-        assert!(
-            out.status.success(),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        let _ = run_git(self.0.path(), args);
     }
 
     fn write(&self, rel: &str, text: &str) {
-        let full = self.0.join(rel);
-        if let Some(parent) = full.parent() {
-            fs::create_dir_all(parent).unwrap_or_else(|e| panic!("mkdir parent: {e}"));
-        }
-        fs::write(full, text.as_bytes()).unwrap_or_else(|e| panic!("write: {e}"));
+        self.0.write(rel, text);
     }
 }
 
-impl Drop for TempRepo {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+impl std::ops::Deref for TempRepo {
+    type Target = TempWorkspace;
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }
 
@@ -133,7 +109,7 @@ fn compare_with_branch_filters_selects_and_opens_readonly_sbs_diff_against_workt
     // Dirty worktree differs from both branches.
     repo.write("src/app.rs", "fn main() {\n    let v = 99;\n}\n");
 
-    let mut wb = KodeWorkbench::new(&repo.0).unwrap_or_else(|e| panic!("open wb: {e}"));
+    let mut wb = KodeWorkbench::new(repo.0.path()).unwrap_or_else(|e| panic!("open wb: {e}"));
     wb.open_file("src/app.rs").unwrap_or_else(|e| panic!("open file: {e}"));
     let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
     state.shell.active_input = ActiveInput::Terminal;
@@ -195,7 +171,7 @@ fn compare_with_branch_impact_snapshot_invalidates_overlay_on_open_filter_nav_an
     repo.git(&["branch", "feature/one"]);
     repo.git(&["branch", "feature/two"]);
 
-    let wb = KodeWorkbench::new(&repo.0).unwrap_or_else(|e| panic!("open wb: {e}"));
+    let wb = KodeWorkbench::new(repo.0.path()).unwrap_or_else(|e| panic!("open wb: {e}"));
     let mut state = WorkbenchState::new(Rc::new(RefCell::new(wb)), WindowId::INVALID);
 
     let s_closed = ImpactSnapshot::capture(&state);

@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
+use super::super::test_kit::TempWorkspace;
 use kpui::prelude::{HeadlessHost, Px, Size, WindowId};
 
 use super::schema::SettingsPageId;
@@ -20,23 +20,19 @@ use crate::workbench_app::picker::key_recorder::{RecordedBinding, UserKeymapFile
 use crate::workbench_app::shell_state::SettingsState;
 use crate::workbench_app::theme::UiTheme;
 
-static NEXT: AtomicU64 = AtomicU64::new(1);
-
-struct Temp(PathBuf);
+struct Temp(PathBuf, TempWorkspace);
 
 impl Temp {
     fn new(tag: &str) -> Self {
-        let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("kode-b12-{tag}-{}-{id}", std::process::id()));
-        let _ = fs::remove_dir_all(&path);
-        fs::create_dir_all(&path).unwrap_or_else(|error| panic!("temp: {error}"));
-        Self(path)
+        let ws = TempWorkspace::new(&format!("b12-{tag}"));
+        let path = ws.path().to_path_buf();
+        Self(path, ws)
     }
 }
 
 impl Drop for Temp {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = self.1.path();
     }
 }
 

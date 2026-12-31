@@ -355,12 +355,11 @@ pub(super) fn toggle(
 #[cfg(test)]
 mod w42_keymap_filter_tests {
     use std::collections::VecDeque;
-    use std::fs;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     use kpui::platform::PlatformEvent;
     use kpui::prelude::{HeadlessHost, NodeKey, Px, SemanticRole, Size, WindowId};
 
+    use super::super::super::test_kit::{EventQueueHost, TempWorkspace};
     use super::super::schema::SettingsPageId;
     use crate::workbench_app::input::handle_platform_event;
     use crate::workbench_app::input::invalidation::{EventInvalidationExtras, classify_platform_invalidation};
@@ -368,32 +367,6 @@ mod w42_keymap_filter_tests {
     use crate::workbench_app::messages::impact::ImpactSnapshot;
     use crate::workbench_app::messages::settings_h3::settings_draft as actions;
     use crate::workbench_app::regions::REGION_OVERLAY;
-
-    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-
-    #[derive(Debug)]
-    struct QueueHost(Size<Px>, VecDeque<PlatformEvent>);
-    impl kpui::host::RuntimeHost for QueueHost {
-        fn window_id(&self) -> Option<WindowId> { Some(WindowId::INVALID) }
-        fn viewport(&self) -> Size<Px> { self.0 }
-        fn scale_factor(&self) -> kpui::prelude::ScaleFactor { kpui::prelude::ScaleFactor::STANDARD_1X }
-        fn next_event(&mut self) -> Result<Option<PlatformEvent>, kpui::host::HostError> { Ok(self.1.pop_front()) }
-        fn capabilities(&self) -> kpui::host::HostCapabilities {
-            kpui::host::HostCapabilities { platform_events: true, text_shaping: false, frame_presentation: false }
-        }
-    }
-    impl crate::fixture::host::HitTestHostExt for QueueHost {}
-
-    struct TempDir(std::path::PathBuf);
-    impl TempDir {
-        fn new() -> Self {
-            let p = std::env::temp_dir().join(format!("kode-w42-kmf-{}-{}", std::process::id(), NEXT_ID.fetch_add(1, Ordering::Relaxed)));
-            let _ = fs::remove_dir_all(&p);
-            fs::create_dir_all(&p).unwrap_or_else(|e| panic!("mkdir: {e}"));
-            Self(p)
-        }
-    }
-    impl Drop for TempDir { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
 
     fn slot_at<H: kpui::host::RuntimeHost + crate::fixture::host::HitTestHostExt>(
         session: &crate::fixture::WorkbenchSession<H>,
@@ -413,7 +386,7 @@ mod w42_keymap_filter_tests {
 
     #[test]
     fn keymap_filter_focus_a11y_invalidation_and_live_filtering_e2e() {
-        let dir = TempDir::new();
+        let dir = TempWorkspace::new("w42-kmf");
         let card = NodeKey::from_str("kode/settings/card");
         let sidebar_box = card.child(2).child(1).child(100);
         let keymap_box = card.child(2).child(2).child(3).child(7);
@@ -421,7 +394,7 @@ mod w42_keymap_filter_tests {
         let mut session = crate::fixture::create_workbench_runtime(
             &kode_core::WorkbenchSettings::new(),
             HeadlessHost::new(Size::new(Px(1440.0), Px(900.0))),
-            &dir.0,
+            dir.path(),
             WindowId::INVALID,
         ).unwrap_or_else(|e| panic!("runtime: {e}"));
         session.dispatch_message(WorkbenchMsg::ToggleSettings).unwrap_or_else(|e| panic!("{e}"));
@@ -466,8 +439,8 @@ mod w42_keymap_filter_tests {
         ]);
         let mut q = crate::fixture::create_workbench_runtime(
             &kode_core::WorkbenchSettings::new(),
-            QueueHost(Size::new(Px(1440.0), Px(900.0)), events),
-            &dir.0,
+            EventQueueHost::new(Size::new(Px(1440.0), Px(900.0)), events),
+            dir.path(),
             WindowId::INVALID,
         ).unwrap_or_else(|e| panic!("q runtime: {e}"));
         q.dispatch_message(WorkbenchMsg::ToggleSettings).unwrap_or_else(|e| panic!("{e}"));
@@ -484,7 +457,7 @@ mod w42_keymap_filter_tests {
         assert!(!overlay_has_a11y(&q, "search.everywhere"), "unrelated rows must be filtered out");
         let empty_key = card.child(2).child(2).child(3).child(90);
         assert!(slot_at(&q, empty_key).is_none(), "empty state must stay hidden when matches exist");
-        let mut q2 = crate::fixture::create_workbench_runtime(&kode_core::WorkbenchSettings::new(), QueueHost(Size::new(Px(1440.0), Px(900.0)), VecDeque::from([PlatformEvent::TextInput { window: WindowId::INVALID, text: "zzzz".to_owned(), from_ime: false }, PlatformEvent::WindowDestroyed { window: WindowId::INVALID }])), &dir.0, WindowId::INVALID).unwrap_or_else(|e| panic!("{e}"));
+        let mut q2 = crate::fixture::create_workbench_runtime(&kode_core::WorkbenchSettings::new(), EventQueueHost::new(Size::new(Px(1440.0), Px(900.0)), VecDeque::from([PlatformEvent::TextInput { window: WindowId::INVALID, text: "zzzz".to_owned(), from_ime: false }, PlatformEvent::WindowDestroyed { window: WindowId::INVALID }])), dir.path(), WindowId::INVALID).unwrap_or_else(|e| panic!("{e}"));
         for m in [WorkbenchMsg::ToggleSettings, WorkbenchMsg::SettingsH3(actions::SELECT_PAGE | SettingsPageId::KeymapOverview as u64), WorkbenchMsg::SettingsH3(actions::FOCUS_KEYMAP_FILTER)] { q2.dispatch_message(m).unwrap_or_else(|e| panic!("{e}")); }
         q2.runtime.run_until_close().unwrap_or_else(|e| panic!("{e}"));
         q2.runtime.rebuild_frame().unwrap_or_else(|e| panic!("{e}"));

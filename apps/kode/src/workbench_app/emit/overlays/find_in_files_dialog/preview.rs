@@ -175,60 +175,14 @@ fn token_style(context: &RenderContext<'_>, kind: PreviewTokenKind) -> StyleId {
 
 #[cfg(test)]
 mod tests {
-    use kpui::platform::{MockPlatformHost, PlatformEvent, PlatformHost, WindowConfig};
-    use kpui::prelude::{DisplayMode, NodeKey, Px, ScaleFactor, Size, WindowId};
-
-    #[derive(Debug)]
-    struct ReplaceTestHost {
-        window_id: WindowId,
-        viewport: Size<Px>,
-        platform: MockPlatformHost,
-    }
-
-    impl kpui::host::RuntimeHost for ReplaceTestHost {
-        fn window_id(&self) -> Option<WindowId> {
-            Some(self.window_id)
-        }
-        fn viewport(&self) -> Size<Px> {
-            self.viewport
-        }
-        fn scale_factor(&self) -> ScaleFactor {
-            ScaleFactor::STANDARD_1X
-        }
-        fn platform_host(&mut self) -> Option<&mut dyn PlatformHost> {
-            Some(&mut self.platform)
-        }
-        fn capabilities(&self) -> kpui::host::HostCapabilities {
-            kpui::host::HostCapabilities {
-                platform_events: true,
-                text_shaping: false,
-                frame_presentation: false,
-            }
-        }
-    }
-
-    impl crate::fixture::host::HitTestHostExt for ReplaceTestHost {}
-
-    fn poll_hits(
-        session: &mut crate::fixture::WorkbenchSession<ReplaceTestHost>,
-        min_hits: usize,
-    ) {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while std::time::Instant::now() < deadline {
-            let ready = {
-                let mut c = session.controller.borrow_mut();
-                let _ = c.poll_async_services();
-                c.search_hit_count() >= min_hits
-            };
-            if ready {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-    }
+    use super::super::super::test_kit::{
+        MockWindowHost, open_mock_window_session, poll_services_until,
+    };
+    use kpui::platform::PlatformEvent;
+    use kpui::prelude::{DisplayMode, NodeKey, Px, ScaleFactor, Size};
 
     fn snapped_rect(
-        session: &crate::fixture::WorkbenchSession<ReplaceTestHost>,
+        session: &crate::fixture::WorkbenchSession<MockWindowHost>,
         snapshot: &kpui::runtime::DerivedFrameSnapshot,
         slots: &[kpui::prelude::Slot],
         key: NodeKey,
@@ -251,7 +205,7 @@ mod tests {
     }
 
     fn assert_replace_preview_layout(
-        session: &crate::fixture::WorkbenchSession<ReplaceTestHost>,
+        session: &crate::fixture::WorkbenchSession<MockWindowHost>,
         root_key: NodeKey,
     ) {
         let slots = session
@@ -325,7 +279,7 @@ mod tests {
     }
 
     fn assert_row_location_alignment(
-        session: &crate::fixture::WorkbenchSession<ReplaceTestHost>,
+        session: &crate::fixture::WorkbenchSession<MockWindowHost>,
         snapshot: &kpui::runtime::DerivedFrameSnapshot,
         slots: &[kpui::prelude::Slot],
         root_key: NodeKey,
@@ -354,34 +308,15 @@ mod tests {
 
     #[test]
     fn replace_preview_stacks_vertically_and_selected_row_right_aligns_location() {
-        let dir =
-            std::env::temp_dir().join(format!("kode-w28-rep-preview-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::create_dir_all(&dir);
-        let _ = std::fs::write(
-            dir.join("regex_target.rs"),
-            "pub fn alpha_old() -> i32 { 1 }\npub fn beta_old() -> i32 { 2 }\npub fn keep_me() -> i32 { 3 }\n",
+        let (_ws, platform, window, mut session) = open_mock_window_session(
+            "w28-rep-preview",
+            "replace-preview",
+            Size::new(Px(1280.0), Px(820.0)),
+            &[(
+                "regex_target.rs",
+                "pub fn alpha_old() -> i32 { 1 }\npub fn beta_old() -> i32 { 2 }\npub fn keep_me() -> i32 { 3 }\n",
+            )],
         );
-
-        let mut platform = MockPlatformHost::new();
-        let window = platform
-            .create_window(WindowConfig::new(
-                "replace-preview",
-                Size::new(Px(1280.0), Px(820.0)),
-            ))
-            .unwrap_or_else(|e| panic!("window create failed: {e}"));
-        let host = ReplaceTestHost {
-            window_id: window,
-            viewport: Size::new(Px(1280.0), Px(820.0)),
-            platform: platform.clone(),
-        };
-        let mut session = crate::fixture::create_workbench_runtime(
-            &kode_core::WorkbenchSettings::new(),
-            host,
-            &dir,
-            window,
-        )
-        .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
 
         // Ctrl+Shift+H opens Replace in Files; type `old` and wait for hits.
         platform.push_event(PlatformEvent::KeyInput {
@@ -400,7 +335,7 @@ mod tests {
             .runtime
             .run_until_close()
             .unwrap_or_else(|e| panic!("run failed: {e}"));
-        poll_hits(&mut session, 2);
+        poll_services_until(&mut session, |c| c.search_hit_count() >= 2);
         session
             .runtime
             .rebuild_frame()
@@ -408,7 +343,5 @@ mod tests {
 
         let root_key = crate::workbench_app::emit::common::key("kode/overlay/find_in_files");
         assert_replace_preview_layout(&session, root_key);
-        drop(session);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

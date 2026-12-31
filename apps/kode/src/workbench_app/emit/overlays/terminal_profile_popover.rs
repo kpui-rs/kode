@@ -3,18 +3,15 @@
 
 //! Floating shell profile dropdown popover anchored directly beneath the terminal `⌄` button.
 
-use kpui::kit::Anchored;
-use kpui::prelude::{
-    LayoutOverride, LayoutOverrideFlags, NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter,
-};
+use kpui::prelude::{NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
 
 use super::super::bottom::{estimate_chip_width_px, visible_terminal_tabs_for_width};
-use super::super::common::{RenderContext, command_action, key, spacer};
+use super::super::common::{RenderContext, key, spacer};
 use super::context_menu::{estimate_menu_height, popup_origin_below};
+use super::menu_kit::{emit_separator, emit_simple_menu_row, emit_styled_menu_card};
 use crate::icons::KodeIcon;
 use crate::theme::metrics::{PANEL_GAP, RIGHT_DOCK, STRIPE_W, TOP_BAR};
 use crate::workbench_app::i18n::tr;
-use crate::workbench_app::messages::Command;
 use crate::workbench_app::messages::terminal_g1::{
     RAW_OPEN_TERMINAL_SETTINGS, RAW_PROFILE_BASE, RAW_TOGGLE_PROFILE_MENU,
 };
@@ -127,47 +124,33 @@ pub(crate) fn emit(writer: &mut SlotWriter, context: &RenderContext<'_>) {
     );
     let scrim = key("kode/overlay/terminal_profile_popover/scrim");
     let card = key("kode/overlay/terminal_profile_popover/card");
-
-    writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
-    super::mark_scrim_a11y(writer);
-    writer.on_click(context.routes.terminal_g1.bind(RAW_TOGGLE_PROFILE_MENU));
-
-    writer.begin_container(card, context.styles.shell.controls.menu);
-    writer.on_click(command_action(context, Command::Noop));
-    if let Ok(ov) = LayoutOverride::new_checked(
-        POPOVER_WIDTH_PX,
-        0.0,
-        origin.x.0,
-        origin.y.0,
-        LayoutOverrideFlags::FIXED_W | LayoutOverrideFlags::OVERLAY_OFFSET,
-    ) {
-        writer.set_layout_override(ov);
-    } else {
-        Anchored::apply_offset(writer, origin.x.0, origin.y.0);
-    }
-    writer.a11y(SemanticRole::Menu, &tr("terminal-profile-picker"));
-
-    emit_profile_rows(writer, context, card, &screen.available_profiles, screen.active_profile_idx);
-
-    let divider = card.child(90);
-    writer.begin_container(divider, context.styles.shell.controls.menu_separator);
-    writer.end();
-
-    let settings_row = card.child(91);
-    let settings_lbl = tr("terminal-profile-settings");
-    writer.begin_container(settings_row, context.styles.shell.controls.menu_item);
-    writer.on_click(context.routes.terminal_g1.bind(RAW_OPEN_TERMINAL_SETTINGS));
-    writer.a11y(SemanticRole::MenuItem, &settings_lbl);
-    writer.icon_source(
-        settings_row.child(1),
-        KodeIcon::Settings.source(),
-        context.styles.text.muted,
+    let menu_label = tr("terminal-profile-picker");
+    emit_styled_menu_card(
+        writer,
+        context,
+        scrim,
+        card,
+        context.styles.shell.controls.menu,
+        origin,
+        Some(POPOVER_WIDTH_PX),
+        Some(&menu_label),
+        context.routes.terminal_g1.bind(RAW_TOGGLE_PROFILE_MENU),
+        |writer| {
+            emit_profile_rows(writer, context, card, &screen.available_profiles, screen.active_profile_idx);
+            emit_separator(writer, context, card.child(90));
+            let settings_lbl = tr("terminal-profile-settings");
+            emit_simple_menu_row(
+                writer,
+                context,
+                card.child(91),
+                Some(KodeIcon::Settings.source()),
+                &settings_lbl,
+                Some(context.routes.terminal_g1.bind(RAW_OPEN_TERMINAL_SETTINGS)),
+                true,
+                None,
+            );
+        },
     );
-    writer.text_styled(settings_row.child(2), context.styles.text.body, &settings_lbl);
-    writer.end();
-
-    writer.end();
-    writer.end();
 }
 
 /// Selects a crisp semantic icon for each discovered shell profile label.
@@ -237,121 +220,35 @@ fn emit_profile_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workbench_app::messages::{WorkbenchMsg, WorkbenchState};
+    use super::super::test_kit::{TempWorkspace, mount_region_overlay_app};
+    use crate::workbench_app::messages::WorkbenchMsg;
     use crate::workbench_app::shell_state::{ActiveInput, PanelId};
-    use crate::workbench_app::{KodeWorkbench, WorkbenchApp};
-    use kode_core::WorkbenchSettings;
     use kode_terminal::driver::TerminalTransport;
-    use kpui::prelude::{AppRuntime, AppSetup, Application, HeadlessHost, ValueState, WindowId};
+    use kpui::prelude::{AppRuntime, HeadlessHost};
     use kpui::types::{Color, ScopeId};
-    use std::cell::{Cell, RefCell};
+    use std::cell::RefCell;
     use std::rc::Rc;
 
-    /// Minimal harness binding bottom and overlay regions for terminal header/popover tests.
-    struct TerminalUiApp {
-        inner: WorkbenchApp,
-    }
-
-    impl Application for TerminalUiApp {
-        type State = ValueState<WorkbenchState>;
-        type Message = WorkbenchMsg;
-        type Routes = crate::workbench_app::messages::WorkbenchRoutes;
-
-        fn initial_state(&self) -> Self::State {
-            let mut state = <WorkbenchApp as Application>::initial_state(&self.inner);
-            state.0.shell.bottom.open = true;
-            state.0.shell.bottom.active = PanelId::Terminal;
-            state.0.shell.active_input = ActiveInput::Terminal;
-            state
-        }
-
-        fn register(
-            &mut self,
-            setup: &mut AppSetup<'_, Self::State, Self::Message>,
-        ) -> Result<Self::Routes, kpui::kernel::RegisterError> {
-            <WorkbenchApp as Application>::register(&mut self.inner, setup)
-        }
-
-        fn emit(
-            &self,
-            state: &Self::State,
-            routes: &Self::Routes,
-            scope: ScopeId,
-            writer: &mut SlotWriter,
-        ) {
-            <WorkbenchApp as Application>::emit(&self.inner, state, routes, scope, writer);
-        }
-
-        fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
-            <WorkbenchApp as Application>::reducer()
-        }
-    }
-
     fn mount_terminal_ui() -> (
-        AppRuntime<TerminalUiApp, HeadlessHost>,
-        Rc<RefCell<KodeWorkbench>>,
+        AppRuntime<super::super::test_kit::RegionOverlayApp, HeadlessHost>,
+        Rc<RefCell<crate::workbench_app::KodeWorkbench>>,
         ScopeId,
         ScopeId,
-        std::path::PathBuf,
+        TempWorkspace,
     ) {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!("kode-w27-term-{}-{nonce}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let controller = Rc::new(RefCell::new(
-            KodeWorkbench::new(&dir).unwrap_or_else(|e| panic!("controller init failed: {e}")),
-        ));
-        controller
-            .borrow_mut()
-            .terminal_slot_mut()
-            .open(TerminalTransport::LoopbackForTests)
-            .unwrap_or_else(|e| panic!("loopback open failed: {e}"));
-        let viewport = Size::new(Px(1280.0), Px(820.0));
-        let scopes_cell = Rc::new(Cell::new(None));
-        let app = TerminalUiApp {
-            inner: WorkbenchApp::new(Rc::clone(&controller), &WorkbenchSettings::new())
-                .with_host_context(viewport, Rc::new(Cell::new(viewport)), WindowId::INVALID)
-                .with_regions(
-                    Rc::clone(&scopes_cell),
-                    std::sync::Arc::new(crate::workbench_app::regions::RegionEmitCounters::default()),
-                ),
-        };
-        let mut runtime = AppRuntime::new(app, HeadlessHost::new(viewport))
-            .unwrap_or_else(|e| panic!("runtime init failed: {e}"));
-        let bottom = runtime
-            .create_scope()
-            .unwrap_or_else(|e| panic!("bottom scope failed: {e}"));
-        let overlay = runtime
-            .create_scope()
-            .unwrap_or_else(|e| panic!("overlay scope failed: {e}"));
-        runtime
-            .bind_region(crate::workbench_app::regions::REGION_BOTTOM, bottom)
-            .unwrap_or_else(|e| panic!("bind bottom failed: {e}"));
-        runtime
-            .bind_region(crate::workbench_app::regions::REGION_OVERLAY, overlay)
-            .unwrap_or_else(|e| panic!("bind overlay failed: {e}"));
-        let dummy = ScopeId::INVALID;
-        scopes_cell.set(Some(crate::workbench_app::regions::RegionScopes {
-            root: dummy,
-            topbar: dummy,
-            left: dummy,
-            editor: dummy,
-            bottom,
-            right: dummy,
-            status: dummy,
-            overlay,
-        }));
-        runtime.set_palette(crate::workbench_app::theme::palette_for_preset(
-            crate::theme::KodeThemeId::default(),
-        ));
-        runtime
-            .dispatch_message(WorkbenchMsg::Noop)
-            .unwrap_or_else(|e| panic!("noop failed: {e}"));
-        runtime
-            .rebuild_frame()
-            .unwrap_or_else(|e| panic!("rebuild failed: {e}"));
-        (runtime, controller, bottom, overlay, dir)
+        let (ws, runtime, controller, bottom, overlay) = mount_region_overlay_app(
+            "w27-term",
+            Size::new(Px(1280.0), Px(820.0)),
+            |wb| {
+                let _ = wb.terminal_slot_mut().open(TerminalTransport::LoopbackForTests);
+            },
+            Some(|state| {
+                state.shell.bottom.open = true;
+                state.shell.bottom.active = PanelId::Terminal;
+                state.shell.active_input = ActiveInput::Terminal;
+            }),
+        );
+        (runtime, controller, bottom, overlay, ws)
     }
 
     #[test]
@@ -419,7 +316,7 @@ mod tests {
             .get(active_tab.style)
             .unwrap_or_else(|e| panic!("tab style lookup failed: {e}"));
         assert_eq!(entry.paint().border_widths().bottom.0, 2.0);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = dir;
     }
 
     #[test]
@@ -473,6 +370,6 @@ mod tests {
         let state = runtime.state().unwrap_or_else(|e| panic!("state: {e}"));
         assert!(state.0.shell.settings_open);
         assert_eq!(state.0.shell.settings_category, 2);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = dir;
     }
 }

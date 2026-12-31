@@ -12,11 +12,11 @@ use super::context_menu::estimate_menu_height;
 use super::menu_kit::{
     MenuCardSpec, MenuRowSpec, clamp_origin, emit_menu_card, emit_menu_row, emit_separator,
 };
+use super::modal_kit::{ModalButtonSpec, ModalShellSpec, emit_footer_buttons, emit_modal_shell};
 use crate::workbench_app::chrome::tokens;
 use crate::workbench_app::emit::RenderContext;
-use crate::workbench_app::emit::common::{command_action, key, text_button};
+use crate::workbench_app::emit::common::{key, text_button};
 use crate::workbench_app::i18n::{app_locale, tr, tr_args};
-use crate::workbench_app::messages::Command;
 use crate::workbench_app::messages::terminal_g1::{
     RAW_ACTION_BASE, RAW_CLOSE_MENU, RAW_CONFIRM_CLOSE_CANCEL, RAW_CONFIRM_CLOSE_OK,
     RAW_CONFIRM_PASTE_CANCEL, RAW_CONFIRM_PASTE_OK, RAW_CONFIRM_PASTE_TOGGLE_SUPPRESS,
@@ -241,55 +241,38 @@ fn emit_close_confirm_modal(
 ) {
     let scrim = key("kode/overlay/terminal_close_confirm_scrim");
     let dialog = key("kode/overlay/terminal_close_confirm");
-    writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
-    super::mark_scrim_a11y(writer);
-    writer.on_click(context.routes.terminal_g1.bind(RAW_CONFIRM_CLOSE_CANCEL));
-    writer.container(dialog, context.styles.shell.controls.dialog, |writer| {
-        writer.on_click(command_action(context, Command::Noop));
-        let title = tr_or(
-            "terminal-close-confirm-title",
-            "Close Terminal Session?",
-            "关闭终端会话？",
-        );
+    let cancel = context.routes.terminal_g1.bind(RAW_CONFIRM_CLOSE_CANCEL);
+    let spec = ModalShellSpec::standard(context, scrim, dialog, cancel, None)
+        .with_scrim_style(context.styles.shell.controls.popup_scrim);
+    emit_modal_shell(writer, context, spec, |writer| {
+        let title = tr_or("terminal-close-confirm-title", "Close Terminal Session?", "关闭终端会话？");
         let body = if pending.has_foreground_child {
-            tr_args(
-                "terminal-close-confirm-running",
-                &[("label", ArgValue::Str(&pending.label))],
-            )
+            tr_args("terminal-close-confirm-running", &[("label", ArgValue::Str(&pending.label))])
         } else {
-            tr_args(
-                "terminal-close-confirm-always",
-                &[("label", ArgValue::Str(&pending.label))],
-            )
+            tr_args("terminal-close-confirm-always", &[("label", ArgValue::Str(&pending.label))])
         };
         writer.text_styled(dialog.child(1), context.styles.text.title, &title);
         writer.text_styled(dialog.child(2), context.styles.text.muted, &body);
-        writer.container(
-            dialog.child(3),
-            context.styles.shell.frame.topbar_group,
-            |writer| {
-                let close_lbl = tr_or("terminal-close-confirm-ok", "Close", "关闭");
-                text_button(
-                    writer,
-                    dialog.child(10),
-                    context.styles.shell.controls.button_for(&close_lbl, false),
-                    &close_lbl,
-                    context.styles.text.error,
-                    context.routes.terminal_g1.bind(RAW_CONFIRM_CLOSE_OK),
-                );
-                let cancel_lbl = tr_or("common-cancel", "Cancel", "取消");
-                text_button(
-                    writer,
-                    dialog.child(11),
-                    context.styles.shell.controls.button_for(&cancel_lbl, true),
-                    &cancel_lbl,
-                    context.styles.text.white,
-                    context.routes.terminal_g1.bind(RAW_CONFIRM_CLOSE_CANCEL),
-                );
-            },
-        );
+        let close_lbl = tr_or("terminal-close-confirm-ok", "Close", "关闭");
+        let cancel_lbl = tr_or("common-cancel", "Cancel", "取消");
+        let buttons = [
+            ModalButtonSpec::new(
+                dialog.child(10),
+                &close_lbl,
+                context.styles.shell.controls.button_for(&close_lbl, false),
+                context.styles.text.error,
+                context.routes.terminal_g1.bind(RAW_CONFIRM_CLOSE_OK),
+            ),
+            ModalButtonSpec::new(
+                dialog.child(11),
+                &cancel_lbl,
+                context.styles.shell.controls.button_for(&cancel_lbl, true),
+                context.styles.text.white,
+                cancel,
+            ),
+        ];
+        emit_footer_buttons(writer, context, dialog.child(3), None, &buttons);
     });
-    writer.end();
 }
 
 /// Emits the compact multiline-paste safety confirmation modal with preview and mute toggle.
@@ -300,11 +283,10 @@ fn emit_paste_confirm_modal(
 ) {
     let scrim = key("kode/overlay/terminal_paste_confirm_scrim");
     let dialog = key("kode/overlay/terminal_paste_confirm");
-    writer.begin_container(scrim, context.styles.shell.controls.popup_scrim);
-    super::mark_scrim_a11y(writer);
-    writer.on_click(context.routes.terminal_g1.bind(RAW_CONFIRM_PASTE_CANCEL));
-    writer.container(dialog, context.styles.shell.controls.dialog, |writer| {
-        writer.on_click(command_action(context, Command::Noop));
+    let cancel = context.routes.terminal_g1.bind(RAW_CONFIRM_PASTE_CANCEL);
+    let spec = ModalShellSpec::standard(context, scrim, dialog, cancel, None)
+        .with_scrim_style(context.styles.shell.controls.popup_scrim);
+    emit_modal_shell(writer, context, spec, |writer| {
         let title = tr_args(
             "terminal-paste-confirm-title",
             &[("count", ArgValue::Int(pending.line_count as i64))],
@@ -316,15 +298,11 @@ fn emit_paste_confirm_modal(
         );
         writer.text_styled(dialog.child(1), context.styles.text.title, &title);
         writer.text_styled(dialog.child(2), context.styles.text.muted, &note);
-        writer.container(
-            dialog.child(3),
-            context.styles.shell.editor.lines_col,
-            |writer| {
-                for (idx, line) in pending.preview_lines.iter().enumerate() {
-                    writer.text_styled(dialog.child(20 + idx as u64), context.styles.syntax.body, line);
-                }
-            },
-        );
+        writer.container(dialog.child(3), context.styles.shell.editor.lines_col, |writer| {
+            for (idx, line) in pending.preview_lines.iter().enumerate() {
+                writer.text_styled(dialog.child(20 + idx as u64), context.styles.syntax.body, line);
+            }
+        });
         let toggle_lbl = tr_or(
             "terminal-paste-confirm-suppress",
             "Don't ask again for this session",
@@ -338,44 +316,31 @@ fn emit_paste_confirm_modal(
         text_button(
             writer,
             dialog.child(4),
-            context
-                .styles
-                .shell
-                .controls
-                .button_for(&checkbox, pending.suppress_for_session),
+            context.styles.shell.controls.button_for(&checkbox, pending.suppress_for_session),
             &checkbox,
             context.styles.text.body,
-            context
-                .routes
-                .terminal_g1
-                .bind(RAW_CONFIRM_PASTE_TOGGLE_SUPPRESS),
+            context.routes.terminal_g1.bind(RAW_CONFIRM_PASTE_TOGGLE_SUPPRESS),
         );
-        writer.container(
-            dialog.child(5),
-            context.styles.shell.frame.topbar_group,
-            |writer| {
-                let paste_lbl = tr_or("terminal-paste-confirm-ok", "Paste", "粘贴");
-                text_button(
-                    writer,
-                    dialog.child(10),
-                    context.styles.shell.controls.button_for(&paste_lbl, true),
-                    &paste_lbl,
-                    context.styles.text.white,
-                    context.routes.terminal_g1.bind(RAW_CONFIRM_PASTE_OK),
-                );
-                let cancel_lbl = tr_or("common-cancel", "Cancel", "取消");
-                text_button(
-                    writer,
-                    dialog.child(11),
-                    context.styles.shell.controls.button_for(&cancel_lbl, false),
-                    &cancel_lbl,
-                    context.styles.text.body,
-                    context.routes.terminal_g1.bind(RAW_CONFIRM_PASTE_CANCEL),
-                );
-            },
-        );
+        let paste_lbl = tr_or("terminal-paste-confirm-ok", "Paste", "粘贴");
+        let cancel_lbl = tr_or("common-cancel", "Cancel", "取消");
+        let buttons = [
+            ModalButtonSpec::new(
+                dialog.child(10),
+                &paste_lbl,
+                context.styles.shell.controls.button_for(&paste_lbl, true),
+                context.styles.text.white,
+                context.routes.terminal_g1.bind(RAW_CONFIRM_PASTE_OK),
+            ),
+            ModalButtonSpec::new(
+                dialog.child(11),
+                &cancel_lbl,
+                context.styles.shell.controls.button_for(&cancel_lbl, false),
+                context.styles.text.body,
+                cancel,
+            ),
+        ];
+        emit_footer_buttons(writer, context, dialog.child(5), None, &buttons);
     });
-    writer.end();
 }
 
 /// Uses Fluent localization when present, falling back cleanly before Gate 4 `.ftl` updates land.

@@ -144,52 +144,13 @@ fn editor_menu_key() -> NodeKey {
 fn editor_menu_snapshot(
     controller: std::rc::Rc<std::cell::RefCell<crate::workbench_app::controller::KodeWorkbench>>,
 ) -> (bool, bool, Option<String>) {
-    use kpui::prelude::{AppRuntime, AppSetup, Application, ScopeId, SlotWriter, ValueState};
-    use crate::workbench_app::{WorkbenchApp, messages::{WorkbenchRoutes, WorkbenchState}};
-
-    struct MenuProbe {
-        inner: WorkbenchApp,
-    }
-    impl Application for MenuProbe {
-        type State = ValueState<WorkbenchState>;
-        type Message = WorkbenchMsg;
-        type Routes = WorkbenchRoutes;
-        fn initial_state(&self) -> Self::State {
-            let mut st = <WorkbenchApp as Application>::initial_state(&self.inner);
-            st.0.shell.w6.editor_context_menu = Some((120.0, 140.0));
-            st
-        }
-        fn register(
-            &mut self,
-            setup: &mut AppSetup<'_, Self::State, Self::Message>,
-        ) -> Result<Self::Routes, kpui::kernel::RegisterError> {
-            <WorkbenchApp as Application>::register(&mut self.inner, setup)
-        }
-        fn emit(&self, state: &Self::State, routes: &Self::Routes, scope: ScopeId, writer: &mut SlotWriter) {
-            <WorkbenchApp as Application>::emit(&self.inner, state, routes, scope, writer);
-        }
-        fn reducer() -> kpui::kernel::Reducer<Self::State, Self::Message> {
-            <WorkbenchApp as Application>::reducer()
-        }
-    }
-
-    let scopes_cell = std::rc::Rc::new(std::cell::Cell::new(None));
-    let inner = WorkbenchApp::new(controller, &kode_core::WorkbenchSettings::new()).with_regions(
-        std::rc::Rc::clone(&scopes_cell),
-        std::sync::Arc::new(crate::workbench_app::regions::RegionEmitCounters::default()),
+    let (rt, scope) = super::super::super::test_kit::mount_seeded_overlay(
+        controller,
+        Size::new(Px(1280.0), Px(820.0)),
+        |st| {
+            st.shell.w6.editor_context_menu = Some((120.0, 140.0));
+        },
     );
-    let host = HeadlessHost::new(Size::new(Px(1280.0), Px(820.0)));
-    let mut rt = AppRuntime::new(MenuProbe { inner }, host).unwrap_or_else(|e| panic!("probe rt: {e}"));
-    let scope = rt.create_scope().unwrap_or_else(|e| panic!("probe scope: {e}"));
-    rt.bind_region(crate::workbench_app::regions::REGION_OVERLAY, scope)
-        .unwrap_or_else(|e| panic!("bind overlay: {e}"));
-    let dummy = ScopeId::INVALID;
-    scopes_cell.set(Some(crate::workbench_app::regions::RegionScopes {
-        root: dummy, topbar: dummy, left: dummy, editor: dummy,
-        bottom: dummy, right: dummy, status: dummy, overlay: scope,
-    }));
-    rt.dispatch_message(WorkbenchMsg::Noop).unwrap_or_else(|e| panic!("noop: {e}"));
-    rt.rebuild_frame().unwrap_or_else(|e| panic!("probe frame: {e}"));
     let menu = editor_menu_key();
     let kernel = rt.kernel();
     let slots = kernel.committed_scope_slots(scope).unwrap_or(&[]);

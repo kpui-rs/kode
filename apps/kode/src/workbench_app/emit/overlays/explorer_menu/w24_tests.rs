@@ -3,12 +3,11 @@
 
 //! Wave 24 tests for disabled context-menu items, right-click mirrors, and Ctrl+Shift+E filter.
 
-use std::fs;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use kpui::prelude::{Px, SemanticRole, Size, WindowId};
 
+use super::super::test_kit::TempWorkspace;
 use super::{MenuEnableContext, is_menu_action_enabled, is_root_target};
 use crate::explorer::ops::{EXPLORER_CONTEXT_MENU, ExplorerMenuAction};
 use crate::workbench_app::emit::project::explorer::{
@@ -21,18 +20,10 @@ use crate::workbench_app::shell_state::PanelId;
 const TEST_MOD_SHIFT: u16 = 1;
 const TEST_MOD_CONTROL: u16 = 2;
 
-fn temp_ws(tag: &str) -> std::path::PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!(
-        "kode-w24-menu-{tag}-{}-{nanos}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("mkdir: {e}"));
-    fs::write(dir.join("sample.rs"), "pub fn s() {}\n").unwrap_or_else(|e| panic!("write: {e}"));
-    dir
+fn temp_ws(tag: &str) -> TempWorkspace {
+    let ws = TempWorkspace::new(&format!("w24-menu-{tag}"));
+    ws.write("sample.rs", "pub fn s() {}\n");
+    ws
 }
 
 #[test]
@@ -90,7 +81,7 @@ fn emitted_menu_disables_paste_on_empty_clipboard_and_mutators_on_root() {
     let mut session = crate::fixture::create_workbench_runtime(
         &kode_core::WorkbenchSettings::default(),
         host,
-        &dir,
+        dir.path(),
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("runtime: {e}"));
@@ -136,7 +127,6 @@ fn emitted_menu_disables_paste_on_empty_clipboard_and_mutators_on_root() {
         );
     }
     drop(session);
-    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -148,7 +138,7 @@ fn right_click_rename_and_cut_sync_mirrors_and_ctrl_shift_e_toggles_filter() {
     let mut session = crate::fixture::create_workbench_runtime(
         &kode_core::WorkbenchSettings::default(),
         host,
-        &dir,
+        dir.path(),
         WindowId::INVALID,
     )
     .unwrap_or_else(|e| panic!("runtime: {e}"));
@@ -219,5 +209,4 @@ fn right_click_rename_and_cut_sync_mirrors_and_ctrl_shift_e_toggles_filter() {
     assert!(!standalone.shell.w6.explorer_filter_open);
 
     drop(session);
-    let _ = fs::remove_dir_all(&dir);
 }
