@@ -173,9 +173,9 @@ pub struct SearchPanelController {
     metadata: SearchPanelMetadata,
     state: SearchPanelState,
     mounted: bool,
-    /// Last query error (typically an invalid regex) kept visible while prior hits stay on screen.
+    /// Last query error (typically an invalid regex) displayed inline after clearing stale hits.
     regex_error: Option<String>,
-    /// True when `hits` belong to an older valid query after a rejected newer pattern.
+    /// True only when displayed `hits` predate a rejected newer pattern (cleared on invalid regex).
     results_stale: bool,
     /// False while the last query is invalid, so Replace cannot act on stale results.
     replace_enabled: bool,
@@ -236,9 +236,8 @@ impl SearchPanelController {
 
     /// Cancels prior work, starts a new generation, and clears the previous result snapshot.
     ///
-    /// An invalid regex is rejected before any prior hits are cleared: the previous valid hits stay
-    /// visible (marked stale), the error is retained for display, and Replace stays disabled. This
-    /// joins the validation and presentation paths so "old results wiped by a typo" cannot happen.
+    /// An invalid regex cancels any in-flight scan, clears stale hits and metadata, marks the
+    /// panel `Closed` (never stuck searching), retains the syntax error, and disables Replace.
     pub fn update_query(
         &mut self,
         query: SearchQuery,
@@ -250,15 +249,32 @@ impl SearchPanelController {
         let subscription = match self.engine.start_search(query) {
             Ok(subscription) => subscription,
             Err(error) => {
-                let prev = (self.regex_error.clone(), self.results_stale, self.replace_enabled);
                 if let SearchError::InvalidPattern { pattern } = &error {
+                    let prev_err = self.regex_error.clone();
+                    let had_state = !self.hits.is_empty()
+                        || self.state != SearchPanelState::Closed
+                        || self.generation.is_some()
+                        || self.subscription.is_some()
+                        || self.results_stale
+                        || self.replace_enabled;
+                    if let Some(old) = self.subscription.take() {
+                        old.cancel();
+                    }
+                    let _ = self.engine.close_panel();
+                    self.generation = None;
+                    self.hits.clear();
+                    self.metadata = SearchPanelMetadata::default();
+                    self.state = SearchPanelState::Closed;
                     let detail = replace_regex::validate_regex_syntax_detail(pattern)
                         .unwrap_or_else(|| format!("invalid regular-expression pattern: {pattern}"));
                     self.regex_error = Some(detail);
-                    self.results_stale = !self.hits.is_empty();
-                }
-                self.replace_enabled = false;
-                if prev != (self.regex_error.clone(), self.results_stale, self.replace_enabled) {
+                    self.results_stale = false;
+                    self.replace_enabled = false;
+                    if had_state || prev_err != self.regex_error {
+                        self.result_gen = self.result_gen.saturating_add(1);
+                    }
+                } else if self.replace_enabled {
+                    self.replace_enabled = false;
                     self.result_gen = self.result_gen.saturating_add(1);
                 }
                 return Err(SearchPanelError::Search(error));

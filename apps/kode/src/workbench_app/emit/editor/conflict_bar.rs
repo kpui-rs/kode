@@ -8,15 +8,36 @@
 //! while returning immediately with zero allocations for clean files.
 
 use kode_core::i18n::ArgValue;
-use kpui::prelude::{BoundAction, NodeKey, SemanticRole, SlotWriter, StyleId};
+use kpui::prelude::{
+    BoundAction, LayoutOverride, LayoutOverrideFlags, NodeKey, SemanticRole, SlotWriter, StyleId,
+};
 
-use super::super::common::RenderContext;
+use super::super::common::{RenderContext, spacer};
+use crate::workbench_app::chrome::tokens;
 use crate::workbench_app::controller::git_commit::conflict::{
     CONFLICT_BASE_MARKER, CONFLICT_END_MARKER, CONFLICT_SEP_MARKER, CONFLICT_START_MARKER,
     ConflictChoice, MergeConflictTarget, match_conflict_marker, pack_resolve_target,
 };
 use crate::workbench_app::i18n::{tr, tr_args};
 use crate::workbench_app::model::EditorLineView;
+
+/// Left padding configured by `chrome::layout::git_diff::fold_bar_layout`.
+const FOLD_BAR_PAD_LEFT_PX: f32 = 10.0;
+/// Inter-item gap configured by `chrome::layout::git_diff::fold_bar_layout`.
+const FOLD_BAR_GAP_PX: f32 = 6.0;
+
+/// Computes the left spacer width so the conflict badge aligns with the code column start X.
+#[must_use]
+pub(crate) fn conflict_left_indent_px(total_lines: u64, cell_w: f32, blame_open: bool) -> f32 {
+    let base_gutter_w = super::guides::gutter_width_px(total_lines, cell_w);
+    let total_gutter_w = if blame_open {
+        base_gutter_w + super::blame_gutter::BLAME_GUTTER_WIDTH_PX
+    } else {
+        base_gutter_w
+    };
+    let code_start_x = total_gutter_w + tokens::spacing().s6().0;
+    (code_start_x - FOLD_BAR_PAD_LEFT_PX - FOLD_BAR_GAP_PX).max(0.0)
+}
 
 /// Primary inline resolution choices rendered left-to-right above each conflict block.
 pub(crate) const INLINE_CONFLICT_CHOICES: [ConflictChoice; 3] = [
@@ -217,7 +238,22 @@ pub(crate) fn emit_conflict_action_strip_with_actions(
             &[("index", ArgValue::Int(conflict_number as i64))],
         )
     };
+    let cell_w = crate::workbench_app::font_metrics::TextMetrics::for_font_size(f32::from(
+        context.shell.settings.font_size.max(8),
+    ))
+    .cell_width_px();
+    let blame_open = super::blame_gutter::is_blame_gutter_active(context);
+    let left_indent = conflict_left_indent_px(context.view.editor_total_lines, cell_w, blame_open);
     writer.container(node, styles.diff_fold_bar, |writer| {
+        // Spacer aligns the conflict label directly above the opening `<<<<<<<` code column,
+        // and the trailing grow spacer prevents `diff_fold_bar`'s centering from shifting it.
+        writer.begin_container(node.child(10), context.styles.shell.frame.fit_row);
+        if let Ok(ov) =
+            LayoutOverride::new_checked(left_indent, 0.0, 0.0, 0.0, LayoutOverrideFlags::FIXED_W)
+        {
+            writer.set_layout_override(ov);
+        }
+        writer.end();
         writer.text_styled(node.child(1), context.styles.text.body, &badge);
         for (idx, choice) in INLINE_CONFLICT_CHOICES.iter().copied().enumerate() {
             let button = node.child(idx as u64 + 2);
@@ -229,6 +265,7 @@ pub(crate) fn emit_conflict_action_strip_with_actions(
             writer.text_styled(button.child(1), context.styles.text.inherit_sm, &label);
             writer.end();
         }
+        spacer(writer, context, node.child(9));
     });
 }
 
@@ -305,6 +342,7 @@ mod tests {
             let badge_ratio = contrast_ratio(colors.text_body, colors.card_elevated);
             let chip_ratio = contrast_ratio(colors.text_muted, colors.card_elevated);
             let hover_ratio = contrast_ratio(colors.text_body, colors.hover_row);
+            let strip_hover_ratio = contrast_ratio(colors.text_body, colors.active_row);
             assert!(
                 badge_ratio >= 4.5,
                 "{preset:?} badge contrast {badge_ratio:.2} < 4.5"
@@ -316,6 +354,30 @@ mod tests {
             assert!(
                 hover_ratio >= 4.5,
                 "{preset:?} chip hover contrast {hover_ratio:.2} < 4.5"
+            );
+            assert!(
+                strip_hover_ratio >= 4.5,
+                "{preset:?} strip hover contrast {strip_hover_ratio:.2} < 4.5"
+            );
+        }
+    }
+
+    #[test]
+    fn conflict_left_indent_aligns_badge_with_code_column() {
+        let cell_w = 8.0_f32;
+        for (total_lines, blame_open) in [(40_u64, false), (1200, false), (40, true)] {
+            let indent = conflict_left_indent_px(total_lines, cell_w, blame_open);
+            let expected_gutter = super::super::guides::gutter_width_px(total_lines, cell_w)
+                + if blame_open {
+                    super::super::blame_gutter::BLAME_GUTTER_WIDTH_PX
+                } else {
+                    0.0
+                };
+            let code_start_x = expected_gutter + tokens::spacing().s6().0;
+            let badge_start_x = FOLD_BAR_PAD_LEFT_PX + indent + FOLD_BAR_GAP_PX;
+            assert!(
+                (badge_start_x - code_start_x).abs() < 0.01,
+                "lines={total_lines} blame={blame_open}: badge_x={badge_start_x} != code_x={code_start_x}"
             );
         }
     }
