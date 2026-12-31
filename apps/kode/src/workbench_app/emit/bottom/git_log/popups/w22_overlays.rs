@@ -5,11 +5,13 @@
 //! and guarded branch/tag delete confirmation dialog.
 
 use kode_core::i18n::ArgValue;
-use kpui::kit::Anchored;
+use kpui::kit::{Anchored, DEFAULT_POPOVER_MARGIN_PX};
 use kpui::prelude::{NodeKey, Point, Px, Rect, SemanticRole, Size, SlotWriter};
 
 use super::super::super::super::common::{RenderContext, command_action, spacer, text_button};
-use super::super::super::super::overlays::context_menu::solve_anchor_point;
+use super::super::super::super::overlays::context_menu::{
+    clamp_menu_placement, estimate_menu_height, status_bar_safe_viewport,
+};
 use super::super::log_models::{
     BranchDeleteConfirmState, BranchMenuAction, BranchMenuState, TagPromptState,
 };
@@ -94,6 +96,32 @@ pub(in crate::workbench_app::emit::bottom::git_log) fn emit_tag_prompt_dialog(
     writer.end();
 }
 
+/// Computes the status-bar-safe clamped origin for the Branch/Tag right-click context menu.
+#[must_use]
+pub(crate) fn compute_branch_menu_origin(origin: Point<Px>, viewport: Size<Px>) -> Point<Px> {
+    let menu_h = estimate_menu_height(1 + BranchMenuAction::ALL.len(), 0);
+    let safe_viewport = status_bar_safe_viewport(viewport);
+    let margin = Px(DEFAULT_POPOVER_MARGIN_PX);
+    clamp_menu_placement(
+        Rect {
+            origin,
+            size: Size::new(Px(1.0), Px(1.0)),
+        },
+        Size::new(tokens::GIT_LOG_POPUP_W, Px(menu_h)),
+        safe_viewport,
+        margin,
+    )
+    .map(kpui::kit::PopoverPlacement::origin)
+    .unwrap_or_else(|| {
+        let max_x = (safe_viewport.width.0 - tokens::GIT_LOG_POPUP_W.0 - margin.0).max(margin.0);
+        let max_y = (safe_viewport.height.0 - menu_h - margin.0).max(margin.0);
+        Point::new(
+            Px(origin.x.0.clamp(margin.0, max_x)),
+            Px(origin.y.0.clamp(margin.0, max_y)),
+        )
+    })
+}
+
 /// Emits the anchored right-click context menu for one Branch/Tag tree row.
 pub(in crate::workbench_app::emit::bottom::git_log) fn emit_branch_context_menu(
     writer: &mut SlotWriter,
@@ -109,15 +137,7 @@ pub(in crate::workbench_app::emit::bottom::git_log) fn emit_branch_context_menu(
             Px((context.viewport.height.0 - 220.0).max(80.0)),
         )
     });
-    let clamped = solve_anchor_point(
-        Rect {
-            origin,
-            size: Size::new(Px(1.0), Px(1.0)),
-        },
-        Size::new(tokens::GIT_LOG_POPUP_W, Px(140.0)),
-        context.viewport,
-        context.shell.scale_factor,
-    );
+    let clamped = compute_branch_menu_origin(origin, context.viewport);
     writer.begin_container(node, controls.popup_scrim);
     crate::workbench_app::emit::overlays::mark_scrim_a11y(writer);
     writer.on_click(sel(GitLogController::ref_close_branch_menu_payload()));
@@ -284,6 +304,27 @@ mod scrim_a11y_unit_tests {
                     &confirm,
                 );
             },
+        );
+    }
+
+    #[test]
+    fn branch_menu_origin_clamps_strictly_above_status_bar() {
+        let viewport = Size::new(Px(1280.0), Px(720.0));
+        let menu_h = estimate_menu_height(1 + BranchMenuAction::ALL.len(), 0);
+        let safe_bottom = viewport.height.0 - tokens::STATUS_HEIGHT - DEFAULT_POPOVER_MARGIN_PX;
+        let safe_right = viewport.width.0 - DEFAULT_POPOVER_MARGIN_PX;
+        let origin = compute_branch_menu_origin(Point::new(Px(1270.0), Px(710.0)), viewport);
+        assert!(origin.x.0 >= DEFAULT_POPOVER_MARGIN_PX);
+        assert!(origin.y.0 >= DEFAULT_POPOVER_MARGIN_PX);
+        assert!(
+            origin.x.0 + tokens::GIT_LOG_POPUP_W.0 <= safe_right + 0.01,
+            "branch menu overflowed right edge: x={}",
+            origin.x.0
+        );
+        assert!(
+            origin.y.0 + menu_h <= safe_bottom + 0.01,
+            "branch menu overlapped status bar: y={} + h={menu_h} > safe_bottom={safe_bottom}",
+            origin.y.0
         );
     }
 }

@@ -24,6 +24,7 @@ mod w25_parity;
 mod w33_filters;
 mod w36_stash;
 mod w46_commit_menu_multi_repo;
+mod w50_git_log_menu_depth_multi_repo;
 mod w9;
 mod wp_e4;
 

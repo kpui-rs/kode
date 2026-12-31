@@ -125,6 +125,80 @@ pub(crate) fn validate_undo_head_commit(
     Ok(())
 }
 
+/// Formats a concise, redacted `git format-patch` command summary for `Git -> Console`.
+pub(crate) fn format_patch_command_summary(oid: &str, has_parent: bool) -> String {
+    let mut args = vec!["format-patch".to_owned(), "-1".to_owned()];
+    if !has_parent {
+        args.push("--root".to_owned());
+    }
+    args.push("-o".to_owned());
+    args.push(".kode/patches".to_owned());
+    args.push(oid.to_owned());
+    super::console_log::format_git_command_summary(&args)
+}
+
+/// Reads the live `HEAD` commit OID for `repo`, returning `None` for unborn or unreadable repos.
+pub(crate) fn read_repo_head_oid(repo: &GitCliRepo) -> Option<String> {
+    let args = [
+        OsString::from("-C"),
+        repo.worktree_dir().as_os_str().to_os_string(),
+        OsString::from("rev-parse"),
+        OsString::from("--verify"),
+        OsString::from("HEAD"),
+    ];
+    GitCommandIsolation::build_command(GitOpKind::ReadOnly, repo, false, args)
+        .ok()
+        .and_then(|mut cmd| cmd.output().ok())
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .filter(|oid| !oid.is_empty())
+}
+
+/// Reads the full `HEAD` commit message for `repo` so multi-repo reword never prefills another repo.
+pub(crate) fn read_repo_head_message(repo: &GitCliRepo) -> Option<String> {
+    let args = [
+        OsString::from("-C"),
+        repo.worktree_dir().as_os_str().to_os_string(),
+        OsString::from("log"),
+        OsString::from("-1"),
+        OsString::from("--format=%B"),
+        OsString::from("HEAD"),
+    ];
+    GitCommandIsolation::build_command(GitOpKind::ReadOnly, repo, false, args)
+        .ok()
+        .and_then(|mut cmd| cmd.output().ok())
+        .filter(|out| out.status.success())
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .filter(|msg| !msg.is_empty())
+}
+
+/// Returns the `(console_label, pending_notice, success_notice)` tuple for a non-hard reset mode.
+pub(crate) fn reset_mode_notices(mode: ResetMode, short_oid: &str) -> (&'static str, String, String) {
+    let short = [("short", ArgValue::Str(short_oid))];
+    match mode {
+        ResetMode::Soft => (
+            "git-w22-reset-soft-label",
+            tr_args("git-w22-reset-soft-bg", &short),
+            tr_args("git-w22-reset-soft-done", &short),
+        ),
+        ResetMode::Mixed => (
+            "git-reset-mixed-label",
+            tr_args("git-reset-mixed-bg", &short),
+            tr_args("git-reset-mixed-done", &short),
+        ),
+        ResetMode::Keep => (
+            "git-w25-reset-keep-label",
+            tr_args("git-w25-reset-keep-bg", &short),
+            tr_args("git-w25-reset-keep-done", &short),
+        ),
+        ResetMode::Hard => (
+            "git-reset-hard-label",
+            String::new(),
+            String::new(),
+        ),
+    }
+}
+
 /// Reads the checked-out short branch name for `repo`, falling back to `HEAD` when detached.
 pub(crate) fn resolve_repo_branch_label(repo: &GitCliRepo) -> String {
     let args = [
