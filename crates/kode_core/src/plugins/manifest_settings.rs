@@ -32,8 +32,9 @@ pub(super) fn collect_settings_sections(
     Ok(())
 }
 
-/// Collects flat `[[settings]]` / `[[contributes.settings]]` items into one section when present.
+/// Collects flat `[[settings]]` / `[[contributes.settings]]` items into one plugin-scoped section.
 pub(super) fn collect_flat_settings(
+    plugin_id: &str,
     nodes: [Option<&Node>; 3],
     out: &mut Vec<PluginContribution>,
 ) -> Result<(), PluginManifestError> {
@@ -62,7 +63,7 @@ pub(super) fn collect_flat_settings(
     }
     if !fields.is_empty() {
         out.push(PluginContribution::SettingsSection {
-            id: "default".to_owned(),
+            id: format!("{plugin_id}.default"),
             title: "Settings".to_owned(),
             fields,
         });

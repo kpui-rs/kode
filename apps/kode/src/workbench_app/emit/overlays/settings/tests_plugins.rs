@@ -361,3 +361,5 @@ mod ecosystem;
 mod custom_theme;
 #[path = "tests_plugins_sb_settings.rs"]
 mod sb_settings;
+#[path = "tests_plugins_full_lifecycle.rs"]
+mod full_lifecycle;

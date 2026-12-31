@@ -3,6 +3,9 @@
 
 //! Contribution snapshot materialization and `WorkbenchContributions` publication helpers.
 
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+
 use crate::contributions::{
     LanguageContribution, PanelContribution, StatusbarContribution, WorkbenchContributions,
 };
@@ -16,28 +19,95 @@ use super::proxy::{
 };
 use super::types::{PluginContribution, PluginDescriptor};
 
-/// Builds a flat immutable contribution snapshot from all currently enabled descriptors.
-pub(super) fn build_contribution_snapshot(
+/// Canonical prefix distinguishing live cross-plugin contribution conflict warnings.
+pub(super) const CONTRIBUTION_CONFLICT_PREFIX: &str = "warning: contribution conflict ";
+
+/// Builds a flat immutable contribution snapshot from all active descriptors with
+/// deterministic precedence (`WorkspaceDir > UserDir > Builtin`, then lexicographical plugin ID).
+///
+/// Clears previously attached conflict warnings on every descriptor before recomputing fresh
+/// diagnostics so disabling a winning plugin promotes shadowed contributions immediately.
+pub(super) fn rebuild_snapshot_and_conflicts(
     generation: u64,
-    descriptors: &[PluginDescriptor],
-) -> PluginContributionSnapshot {
+    descriptors: &mut [PluginDescriptor],
+) -> (PluginContributionSnapshot, Vec<String>) {
+    for desc in descriptors.iter_mut() {
+        desc.diagnostics
+            .retain(|msg| !msg.starts_with(CONTRIBUTION_CONFLICT_PREFIX));
+    }
+
+    let mut active_indices: Vec<usize> = descriptors
+        .iter()
+        .enumerate()
+        .filter(|(_, desc)| desc.enabled && desc.status.is_active())
+        .map(|(idx, _)| idx)
+        .collect();
+    active_indices.sort_by(|&a, &b| {
+        let da = &descriptors[a];
+        let db = &descriptors[b];
+        Reverse(da.source.precedence())
+            .cmp(&Reverse(db.source.precedence()))
+            .then_with(|| da.manifest.id.cmp(&db.manifest.id))
+            .then_with(|| a.cmp(&b))
+    });
+
     let mut snap = PluginContributionSnapshot {
         generation,
         ..PluginContributionSnapshot::default()
     };
-    for desc in descriptors {
-        if !desc.enabled || !desc.status.is_active() {
-            continue;
+    let mut claimed: BTreeMap<String, String> = BTreeMap::new();
+    let mut conflict_diagnostics = Vec::new();
+
+    for idx in active_indices {
+        let pid = descriptors[idx].manifest.id.as_str().to_owned();
+        let contrib_len = descriptors[idx].manifest.contributions.len();
+        let mut local_warnings = Vec::new();
+        for c_idx in 0..contrib_len {
+            let (kind, cid) = contribution_identity(&descriptors[idx].manifest.contributions[c_idx]);
+            let key = format!("{kind}:{cid}");
+            if let Some(winner) = claimed.get(&key) {
+                let msg = format!(
+                    "{CONTRIBUTION_CONFLICT_PREFIX}({kind} `{cid}`): plugin `{pid}` shadowed by `{winner}`"
+                );
+                conflict_diagnostics.push(msg.clone());
+                local_warnings.push(msg);
+                continue;
+            }
+            claimed.insert(key, pid.clone());
+            let desc = &descriptors[idx];
+            push_contribution(&mut snap, desc, &desc.manifest.contributions[c_idx]);
         }
-        for contrib in &desc.manifest.contributions {
-            push_contribution(&mut snap, desc, contrib);
-        }
+        descriptors[idx].diagnostics.extend(local_warnings);
     }
+
     snap.status_bar_items
         .sort_by(|a, b| a.priority.cmp(&b.priority).then_with(|| a.id.cmp(&b.id)));
     snap.context_menu_items
         .sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.id.cmp(&b.id)));
-    snap
+    (snap, conflict_diagnostics)
+}
+
+/// Builds a snapshot without mutating descriptor diagnostics (used during initial seeding).
+pub(super) fn build_contribution_snapshot(
+    generation: u64,
+    descriptors: &[PluginDescriptor],
+) -> PluginContributionSnapshot {
+    let mut cloned = descriptors.to_vec();
+    rebuild_snapshot_and_conflicts(generation, &mut cloned).0
+}
+
+fn contribution_identity(contrib: &PluginContribution) -> (&'static str, &str) {
+    match contrib {
+        PluginContribution::Command { id, .. } => ("command", id.as_str()),
+        PluginContribution::Panel { id, .. } => ("panel", id.as_str()),
+        PluginContribution::StatusBarItem { id, .. } => ("statusbar", id.as_str()),
+        PluginContribution::ContextMenuItem { id, .. } => ("menu", id.as_str()),
+        PluginContribution::Language { id, .. } => ("language", id.as_str()),
+        PluginContribution::LspServer { server_name, .. } => ("lsp", server_name.as_str()),
+        PluginContribution::Formatter { formatter_id, .. } => ("formatter", formatter_id.as_str()),
+        PluginContribution::Theme { id, .. } => ("theme", id.as_str()),
+        PluginContribution::SettingsSection { id, .. } => ("settings", id.as_str()),
+    }
 }
 
 fn push_contribution(

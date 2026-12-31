@@ -211,40 +211,37 @@ fn build_manifest(root: &Node) -> Result<PluginManifest, PluginManifestError> {
     let author = opt_str(root, "author").unwrap_or_default();
     let capabilities = parse_capabilities(root.get("capabilities"))?;
     let mut contributions = Vec::new();
-    let nested = root.get("contributions");
-    let contributes = root.get("contributes");
-    collect_commands(root.get("commands"), &mut contributions)?;
-    collect_commands(nested.and_then(|n| n.get("commands")), &mut contributions)?;
-    collect_commands(contributes.and_then(|n| n.get("commands")), &mut contributions)?;
-    collect_panels(root.get("panels"), &mut contributions)?;
-    collect_panels(nested.and_then(|n| n.get("panels")), &mut contributions)?;
-    collect_panels(contributes.and_then(|n| n.get("panels")), &mut contributions)?;
-    collect_status_items(root.get("status_bar_items"), &mut contributions)?;
-    collect_status_items(root.get("status_bar"), &mut contributions)?;
-    collect_status_items(nested.and_then(|n| n.get("status_bar_items")), &mut contributions)?;
-    collect_status_items(nested.and_then(|n| n.get("status_bar")), &mut contributions)?;
-    collect_status_items(contributes.and_then(|n| n.get("status_bar_items")), &mut contributions)?;
-    collect_status_items(contributes.and_then(|n| n.get("status_bar")), &mut contributions)?;
-    collect_context_menus(root.get("context_menu_items"), &mut contributions)?;
-    collect_context_menus(root.get("context_menus"), &mut contributions)?;
-    collect_context_menus(nested.and_then(|n| n.get("context_menu_items")), &mut contributions)?;
-    collect_context_menus(contributes.and_then(|n| n.get("context_menu_items")), &mut contributions)?;
-    collect_languages(root.get("languages"), &mut contributions)?;
-    collect_languages(nested.and_then(|n| n.get("languages")), &mut contributions)?;
-    collect_lsp_servers(root.get("lsp_servers"), &mut contributions)?;
-    collect_lsp_servers(nested.and_then(|n| n.get("lsp_servers")), &mut contributions)?;
-    collect_formatters(root.get("formatters"), &mut contributions)?;
-    collect_formatters(nested.and_then(|n| n.get("formatters")), &mut contributions)?;
-    collect_themes(root.get("themes"), &mut contributions)?;
-    collect_themes(nested.and_then(|n| n.get("themes")), &mut contributions)?;
-    super::manifest_settings::collect_settings_sections(root.get("settings_sections"), &mut contributions)?;
-    super::manifest_settings::collect_settings_sections(nested.and_then(|n| n.get("settings_sections")), &mut contributions)?;
-    super::manifest_settings::collect_settings_sections(contributes.and_then(|n| n.get("settings_sections")), &mut contributions)?;
+    let scopes = [Some(root), root.get("contributions"), root.get("contributes")];
+    collect_from_scopes(&scopes, &["commands"], collect_commands, &mut contributions)?;
+    collect_from_scopes(&scopes, &["panels"], collect_panels, &mut contributions)?;
+    collect_from_scopes(
+        &scopes,
+        &["status_bar_items", "status_bar"],
+        collect_status_items,
+        &mut contributions,
+    )?;
+    collect_from_scopes(
+        &scopes,
+        &["context_menu_items", "context_menus"],
+        collect_context_menus,
+        &mut contributions,
+    )?;
+    collect_from_scopes(&scopes, &["languages"], collect_languages, &mut contributions)?;
+    collect_from_scopes(&scopes, &["lsp_servers"], collect_lsp_servers, &mut contributions)?;
+    collect_from_scopes(&scopes, &["formatters"], collect_formatters, &mut contributions)?;
+    collect_from_scopes(&scopes, &["themes"], collect_themes, &mut contributions)?;
+    collect_from_scopes(
+        &scopes,
+        &["settings_sections"],
+        super::manifest_settings::collect_settings_sections,
+        &mut contributions,
+    )?;
     super::manifest_settings::collect_flat_settings(
+        id.as_str(),
         [
             root.get("settings"),
-            nested.and_then(|n| n.get("settings")),
-            contributes.and_then(|n| n.get("settings")),
+            scopes[1].and_then(|n| n.get("settings")),
+            scopes[2].and_then(|n| n.get("settings")),
         ],
         &mut contributions,
     )?;
@@ -259,6 +256,20 @@ fn build_manifest(root: &Node) -> Result<PluginManifest, PluginManifestError> {
         capabilities,
         contributions,
     })
+}
+
+fn collect_from_scopes(
+    scopes: &[Option<&Node>; 3],
+    keys: &[&str],
+    collector: fn(Option<&Node>, &mut Vec<PluginContribution>) -> Result<(), PluginManifestError>,
+    out: &mut Vec<PluginContribution>,
+) -> Result<(), PluginManifestError> {
+    for scope in scopes.iter().flatten() {
+        for key in keys {
+            collector(scope.get(key), out)?;
+        }
+    }
+    Ok(())
 }
 
 fn parse_capabilities(node: Option<&Node>) -> Result<Vec<PluginCapability>, PluginManifestError> {
