@@ -35,47 +35,23 @@ const VK_BACK: u32 = 0x08;
 const VK_ESCAPE: u32 = 0x1B;
 const VK_A: u32 = 0x41;
 
-fn open_settings_session(
-    ws: &TempWorkspace,
-    initial_jsonc: &str,
-) -> (PathBuf, crate::fixture::WorkbenchSession<HeadlessHost>) {
+fn open_settings_session(ws: &TempWorkspace, initial_jsonc: &str) -> (PathBuf, crate::fixture::WorkbenchSession<HeadlessHost>) {
     let settings_path = ws.write("settings.jsonc", initial_jsonc);
     let mut session = open_session(ws.path(), UiTheme::Dark);
-    session
-        .dispatch_message(WorkbenchMsg::ToggleSettings)
-        .unwrap_or_else(|e| panic!("open settings: {e}"));
+    session.dispatch_message(WorkbenchMsg::ToggleSettings).unwrap_or_else(|e| panic!("open settings: {e}"));
     (settings_path, session)
 }
 
 fn slot_style(session: &crate::fixture::WorkbenchSession<HeadlessHost>, key: NodeKey) -> StyleId {
-    session
-        .runtime
-        .kernel()
-        .committed_scope_slots(session.scopes.overlay)
-        .unwrap_or(&[])
-        .iter()
-        .find(|slot| slot.key == key)
-        .map_or(StyleId::DEFAULT, |slot| slot.style)
+    session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[]).iter().find(|s| s.key == key).map_or(StyleId::DEFAULT, |s| s.style)
 }
 
 fn has_slot(session: &crate::fixture::WorkbenchSession<HeadlessHost>, key: NodeKey) -> bool {
-    session
-        .runtime
-        .kernel()
-        .committed_scope_slots(session.scopes.overlay)
-        .unwrap_or(&[])
-        .iter()
-        .any(|slot| slot.key == key)
+    session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[]).iter().any(|s| s.key == key)
 }
 
 fn slot_enabled(session: &crate::fixture::WorkbenchSession<HeadlessHost>, key: NodeKey) -> bool {
-    session
-        .runtime
-        .kernel()
-        .committed_scope_slots(session.scopes.overlay)
-        .unwrap_or(&[])
-        .iter()
-        .any(|slot| slot.key == key && slot.binding != Slot::NONE_INDEX)
+    session.runtime.kernel().committed_scope_slots(session.scopes.overlay).unwrap_or(&[]).iter().any(|s| s.key == key && s.binding != Slot::NONE_INDEX)
 }
 
 #[test]
