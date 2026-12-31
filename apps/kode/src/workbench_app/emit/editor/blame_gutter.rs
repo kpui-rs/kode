@@ -122,11 +122,23 @@ pub(crate) fn is_dark_surface(colors: ThemeColors) -> bool {
 pub(crate) fn age_shade_color(bucket: u8, is_dark: bool, colors: ThemeColors) -> Color {
     let idx = usize::from(bucket.min(AGE_SHADE_STEPS - 1));
     let alpha = if is_dark {
-        [0.20, 0.145, 0.10, 0.055, 0.018][idx]
+        [0.13, 0.095, 0.065, 0.038, 0.015][idx]
     } else {
         [0.14, 0.105, 0.072, 0.04, 0.012][idx]
     };
     with_alpha(colors.accent, alpha)
+}
+
+/// Returns the uncommitted blame row background tint preserving `>= 4.5:1` contrast in both themes.
+#[must_use]
+pub(crate) fn uncommitted_tint_color(is_dark: bool, colors: ThemeColors) -> Color {
+    with_alpha(colors.accent, if is_dark { 0.14 } else { 0.16 })
+}
+
+/// Returns the hover/selected highlight background for interactive blame annotation rows.
+#[must_use]
+pub(crate) fn blame_hover_color(colors: ThemeColors) -> Color {
+    colors.hover_row
 }
 
 /// Formats the compact single-line `ShortDate  Author` annotation text (blank on continuations).
@@ -193,7 +205,13 @@ pub(crate) fn emit_blame_gutter_cell(
         .then(|| lookup_blame_line(&context.shell.w6.blame_lines, line_number))
         .flatten();
     let committed = entry.is_some_and(|(_, info, _)| !info.is_uncommitted());
-    let slot_style = if committed {
+    let selected = context
+        .shell
+        .w6
+        .git_gutter_sync
+        .blame_popover()
+        .is_some_and(|p| p.line_number == line_number);
+    let slot_style = if entry.is_some() {
         context.styles.shell.editor.tab_close
     } else {
         context.styles.shell.frame.fit_row
@@ -215,39 +233,45 @@ pub(crate) fn emit_blame_gutter_cell(
             info.oid.as_str(),
         );
         let colors = context.shell.theme.colors();
+        let is_dark = is_dark_surface(colors);
         let bucket = if info.is_uncommitted() {
             0
         } else {
             age_shade_bucket(info.author_time_secs, *now_secs)
         };
-        let tint = if info.is_uncommitted() {
-            with_alpha(colors.accent, if is_dark_surface(colors) { 0.24 } else { 0.16 })
+        let tint = if selected {
+            blame_hover_color(colors)
+        } else if info.is_uncommitted() {
+            uncommitted_tint_color(is_dark, colors)
         } else {
-            age_shade_color(bucket, is_dark_surface(colors), colors)
+            age_shade_color(bucket, is_dark, colors)
         };
         emit_cell_background(writer, cell_node.child(0), row_h, tint, !continuation, colors);
-        if committed {
-            writer.on_click(
-                context
-                    .routes
-                    .w10
-                    .gutter_popup_op
-                    .bind(BLAME_REVEAL_LINE_BASE.saturating_add(line_number)),
-            );
+        // Bind Noop on click so pointer-up never double-fires after `try_handle_blame_primary_click`.
+        writer.on_click(crate::workbench_app::emit::common::command_action(
+            context,
+            crate::workbench_app::messages::Command::Noop,
+        ));
+        let a11y = if committed {
             let short = short_commit_oid(info.oid.as_str());
-            let a11y = tr_args(
+            tr_args(
                 "git-blame-hunk-a11y",
                 &[
                     ("short", kode_core::i18n::ArgValue::Str(short)),
                     ("author", kode_core::i18n::ArgValue::Str(info.author.trim())),
                     ("summary", kode_core::i18n::ArgValue::Str(info.summary.trim())),
                 ],
-            );
-            writer.a11y(SemanticRole::Button, &a11y);
-        }
+            )
+        } else {
+            tr_args(
+                "git-blame-uncommitted-a11y",
+                &[("line", kode_core::i18n::ArgValue::Int(line_number as i64))],
+            )
+        };
+        writer.a11y(SemanticRole::Button, &a11y);
         let label = format_blame_gutter_label(info, continuation);
         if !label.is_empty() {
-            emit_blame_label(writer, context, cell_node, row_h, info.is_uncommitted(), &label);
+            emit_blame_label(writer, context, cell_node, row_h, info.is_uncommitted() || selected, &label);
         }
     } else {
         let colors = context.shell.theme.colors();
@@ -262,13 +286,15 @@ fn emit_blame_label(
     context: &RenderContext<'_>,
     cell_node: NodeKey,
     row_h: f32,
-    is_uncommitted: bool,
+    emphasize: bool,
     label: &str,
 ) {
-    let fg = if is_uncommitted {
-        context.styles.text.accent
+    // Use `text.body` for uncommitted/selected rows and `text.status` (`colors.text_muted` at 12px)
+    // for committed rows so every age-shade bucket clears WCAG AA >= 4.5:1 in Dark and Light.
+    let fg = if emphasize {
+        context.styles.text.body
     } else {
-        context.styles.text.dim_ellipsis
+        context.styles.text.status
     };
     let font_px = crate::workbench_app::chrome::tokens::font_scale().sm().0;
     let fitted = crate::workbench_app::font_metrics::truncate_prefix_with_ellipsis(
@@ -336,8 +362,8 @@ pub(crate) fn hit_test_blame_tooltip(
     if !state.shell.w6.blame_visible {
         return None;
     }
-    let rel = super::gutter_diff::active_repo_rel_path(state).map(|(_, p)| p)?;
-    if !state.shell.w6.git_gutter_sync.blame_matches_active(&rel) {
+    let target = super::blame_ui::resolve_active_blame_target(state)?;
+    if !state.shell.w6.git_gutter_sync.blame_matches_active(&target.display_path) {
         return None;
     }
     let (line_number, rect) = hit_test_blame_cell_rect(state, ctx, pos)?;
@@ -346,7 +372,7 @@ pub(crate) fn hit_test_blame_tooltip(
     Some((TooltipTargetId::BlameGutterLine(line_number), rect, Some(text)))
 }
 
-/// Handles primary click on a blame annotation row to reveal that commit in Git Log.
+/// Handles primary click on a blame annotation row to open, switch, or toggle its commit popover.
 pub(crate) fn try_handle_blame_primary_click(
     state: &mut WorkbenchState,
     ctx: &EventCtx<'_>,
@@ -355,30 +381,34 @@ pub(crate) fn try_handle_blame_primary_click(
     if !state.shell.w6.blame_visible {
         return false;
     }
-    let Some(rel) = super::gutter_diff::active_repo_rel_path(state).map(|(_, p)| p) else {
+    let Some(target) = super::blame_ui::resolve_active_blame_target(state) else {
         return false;
     };
-    if !state.shell.w6.git_gutter_sync.blame_matches_active(&rel) {
+    if !state.shell.w6.git_gutter_sync.blame_matches_active(&target.display_path) {
         return false;
     }
-    let Some((line_number, _)) = hit_test_blame_cell_rect(state, ctx, pos) else {
+    let Some((line_number, rect)) = hit_test_blame_cell_rect(state, ctx, pos) else {
         return false;
     };
-    let Some(oid) = lookup_blame_line(&state.shell.w6.blame_lines, line_number)
-        .filter(|(_, info, _)| !info.is_uncommitted())
-        .map(|(_, info, _)| info.oid.as_str().to_owned())
-    else {
-        state.shell.notice = Some(tr("git-blame-commit-unavailable"));
-        return true;
+    let Some((_, info, _)) = lookup_blame_line(&state.shell.w6.blame_lines, line_number) else {
+        return false;
     };
-    crate::workbench_app::controller::git_log::reveal::reveal_active_file_commit_in_git_log(
-        state, &oid,
+    let popover = crate::workbench_app::emit::overlays::blame_popover::BlamePopoverState {
+        line_number,
+        anchor_rect: rect,
+        repo_root: Some(target.repo_root),
+        repo_rel_path: target.repo_rel_path,
+        display_path: target.display_path,
+        info: info.clone(),
+    };
+    let _ = crate::workbench_app::emit::overlays::blame_popover::toggle_or_switch_blame_popover(
+        state, popover,
     );
     true
 }
 
 /// Resolves `(line_number, cell_rect)` when `pos` lies inside a visible blame gutter cell.
-fn hit_test_blame_cell_rect(
+pub(crate) fn hit_test_blame_cell_rect(
     state: &WorkbenchState,
     ctx: &EventCtx<'_>,
     pos: Point<Px>,

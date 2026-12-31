@@ -212,6 +212,88 @@ pub(crate) fn reveal_active_file_commit_in_git_log(state: &mut WorkbenchState, c
     }
 }
 
+/// Activates Git Log, switches to the owning sub-repo when multi-repo, and reveals `commit_oid`.
+pub(crate) fn reveal_commit_oid_in_active_repo_or_path(
+    state: &mut WorkbenchState,
+    repo_root: Option<&Path>,
+    display_path: &str,
+    commit_oid: &str,
+) {
+    let ws_root = state
+        .controller
+        .try_borrow()
+        .ok()
+        .map(|c| PathBuf::from(c.workspace_root_str()));
+    let Some(ws_root) = ws_root else {
+        return;
+    };
+    let outcome = {
+        let Ok(mut c) = state.controller.try_borrow_mut() else {
+            return;
+        };
+        let multi_idx = repo_root.and_then(|root| {
+            let target_norm = norm_path(root);
+            c.git_multi
+                .repos
+                .iter()
+                .position(|r| norm_path(&r.dirs.worktree_root) == target_norm)
+        });
+        if c.git_multi.repos.len() > 1
+            && let Some(idx) = multi_idx
+        {
+            let _ = c.select_git_log_repo(Some(idx));
+        }
+        let log = c.git_log_mut();
+        if let Some(root) = repo_root {
+            log.e4.repo_filter_root = Some(root.to_path_buf());
+            if let Some(idx) = multi_idx
+                && log.e4.discovered_repos.len() > 1
+            {
+                log.e4.selected_repo_section = Some((idx, kode_git::GitRefKind::Head));
+            }
+        }
+        let res = log.reveal_commit_oid_for_path(&ws_root, display_path, commit_oid);
+        let selected = log.selected_handle_for_ui().is_some();
+        res.map(|short| (short, selected, multi_idx))
+    };
+    match outcome {
+        Ok((short, was_selected, multi_idx)) => {
+            if state.shell.w6.git_multi.is_multi_repo()
+                && let Some(idx) = multi_idx
+            {
+                state.shell.w6.git_multi.log_filter_repo_index = Some(idx);
+            }
+            state.shell.activate_panel(PanelId::Git);
+            state.shell.branch_flow.w23.reflog_active = false;
+            state.shell.git_console = false;
+            if !was_selected {
+                state.shell.git_filter_bar_open = true;
+                state.shell.w6.git_log_query = short.clone();
+            }
+            let notice = crate::workbench_app::i18n::tr_args(
+                "git-blame-revealed-commit",
+                &[("short", kode_core::i18n::ArgValue::Str(&short))],
+            );
+            state.shell.notifications.push_bridged_notice(
+                crate::workbench_app::services::notifications::ToastSeverity::Info,
+                &notice,
+                "Git",
+                crate::workbench_app::messages::feedback::current_epoch_ms(),
+            );
+            state.shell.notice = Some(notice);
+        }
+        Err(err) => {
+            state.shell.notifications.push_bridged_notice(
+                crate::workbench_app::services::notifications::ToastSeverity::Error,
+                &err,
+                "Git",
+                crate::workbench_app::messages::feedback::current_epoch_ms(),
+            );
+            state.shell.notice = Some(err);
+        }
+    }
+}
+
 /// Finds a matching loaded commit handle scoped to `owner_root`.
 fn find_loaded_handle(
     controller: &super::GitLogController,
