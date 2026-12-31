@@ -9,8 +9,8 @@ use kpui::prelude::{HeadlessHost, NodeKey, Px, SemanticRole, Size, WindowId};
 
 use super::super::actions::StatusbarMsg;
 use super::super::pickers::{
-    EOL_DISPLAY_LABELS, EncodingPickerMode, StatusbarPickerKind, StatusbarPickerState,
-    compute_picker_origin,
+    EOL_DISPLAY_LABELS, EncodingPickerMode, PICKER_MARGIN_RIGHT_PX, StatusbarPickerKind,
+    StatusbarPickerState, compute_picker_card_width, compute_picker_origin,
 };
 use crate::workbench_app::messages::WorkbenchMsg;
 use crate::workbench_app::messages::impact::ImpactSnapshot;
@@ -78,22 +78,39 @@ fn all_statusbar_picker_scrims_expose_region_and_clamp_above_statusbar() {
             Some(SemanticRole::Region),
             "{kind:?} scrim must expose SemanticRole::Region, got {a11y:?}"
         );
+        let root_idx = kernel
+            .committed_scope_slots(overlay)
+            .unwrap_or(&[])
+            .iter()
+            .position(|slot| slot.key == picker_root)
+            .unwrap_or_else(|| panic!("missing picker root for {kind:?}"));
+        let root_a11y = kernel.committed_a11y(overlay, root_idx as u32);
+        assert_eq!(
+            root_a11y.map(|(role, _)| role),
+            Some(SemanticRole::Menu),
+            "{kind:?} picker card must expose SemanticRole::Menu, got {root_a11y:?}"
+        );
         let ov = kernel
             .committed_layout_override(overlay, kpui::types::LocalNodeKey::semantic(picker_root))
             .unwrap_or_else(|| panic!("missing anchored offset for {kind:?}"));
-        assert!(ov.offset_x_px() >= 8.0 && ov.offset_x_px() < 1280.0);
+        let card_w =
+            compute_picker_card_width(1280.0, kind, &StatusbarPickerState::default());
+        assert!(ov.offset_x_px() >= 8.0 && ov.offset_x_px() + card_w <= 1280.0 - PICKER_MARGIN_RIGHT_PX + f32::EPSILON);
+        assert!((ov.width_px() - card_w).abs() < f32::EPSILON);
         assert!(ov.offset_y_px() >= 8.0 && ov.offset_y_px() < 820.0 - 26.0);
 
         let (x, y, est_h) =
             compute_picker_origin(1280.0, 820.0, kind, &StatusbarPickerState::default());
-        assert!(x >= 8.0 && x + 200.0 <= 1280.0 - 12.0 + f32::EPSILON);
+        assert!(x >= 8.0 && x + card_w <= 1280.0 - PICKER_MARGIN_RIGHT_PX + f32::EPSILON);
         assert!(y >= 8.0 && y + est_h <= 820.0 - 26.0 - 6.0 + f32::EPSILON);
     }
-    // Tiny viewport keeps origin safely inside positive screen coordinates.
-    let (tx, ty, _) =
-        compute_picker_origin(200.0, 120.0, StatusbarPickerKind::Eol, &StatusbarPickerState::default());
+    // Tiny viewport keeps origin safely inside positive screen coordinates and right margin.
+    let tiny_state = StatusbarPickerState::default();
+    let (tx, ty, _) = compute_picker_origin(200.0, 120.0, StatusbarPickerKind::Eol, &tiny_state);
+    let tiny_w = compute_picker_card_width(200.0, StatusbarPickerKind::Eol, &tiny_state);
     assert_eq!(tx, 8.0);
     assert_eq!(ty, 8.0);
+    assert!(tx + tiny_w <= 200.0 - PICKER_MARGIN_RIGHT_PX + f32::EPSILON);
 }
 
 /// Verifies clicking `Ln X, Col Y` opens Go to Line populated with active document metadata.
@@ -153,29 +170,11 @@ fn eol_picker_converts_with_success_toast_and_single_undo_restores_lf() {
         let _ = st.0.controller.borrow_mut().open_file("main.rs");
     }
 
-    // Open EOL picker and verify descriptive Unix/Windows labels expose Button a11y roles.
+    // Open EOL picker and verify descriptive Unix/Windows labels expose MenuItem a11y roles.
     let _ = session.dispatch_message(WorkbenchMsg::Statusbar(StatusbarMsg::TogglePicker(
         StatusbarPickerKind::Eol,
     )));
-    let overlay_texts = scope_text_labels(&session, session.scopes.overlay);
-    for desc in EOL_DISPLAY_LABELS {
-        assert!(
-            overlay_texts.iter().any(|t| t.contains(desc)),
-            "expected EOL picker label `{desc}` in {overlay_texts:?}"
-        );
-    }
-    let picker_root = NodeKey::from_str("kode/statusbar/picker");
-    let kernel = session.runtime.kernel();
-    let row_idx = kernel
-        .committed_scope_slots(session.scopes.overlay)
-        .unwrap_or(&[])
-        .iter()
-        .position(|s| s.key == picker_root.child(2))
-        .unwrap_or_else(|| panic!("missing CRLF row"));
-    assert_eq!(
-        kernel.committed_a11y(session.scopes.overlay, row_idx as u32),
-        Some((SemanticRole::Button, "CRLF (Windows)"))
-    );
+    assert_eol_menu_roles(&session);
 
     // Select CRLF -> converts bytes, updates pill live, emits Success toast.
     session
@@ -224,6 +223,37 @@ fn eol_picker_converts_with_success_toast_and_single_undo_restores_lf() {
         "statusbar pill must revert live to LF after single undo"
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn assert_eol_menu_roles(session: &crate::fixture::WorkbenchSession<HeadlessHost>) {
+    let overlay_texts = scope_text_labels(session, session.scopes.overlay);
+    for desc in EOL_DISPLAY_LABELS {
+        assert!(
+            overlay_texts.iter().any(|t| t.contains(desc)),
+            "expected EOL picker label `{desc}` in {overlay_texts:?}"
+        );
+    }
+    let picker_root = NodeKey::from_str("kode/statusbar/picker");
+    let kernel = session.runtime.kernel();
+    let slots = kernel.committed_scope_slots(session.scopes.overlay).unwrap_or(&[]);
+    let card_idx = slots
+        .iter()
+        .position(|s| s.key == picker_root)
+        .unwrap_or_else(|| panic!("missing picker card"));
+    assert_eq!(
+        kernel.committed_a11y(session.scopes.overlay, card_idx as u32).map(|(r, _)| r),
+        Some(SemanticRole::Menu)
+    );
+    for (child_idx, expected) in [(1_u64, "LF (Unix)"), (2_u64, "CRLF (Windows)")] {
+        let row_idx = slots
+            .iter()
+            .position(|s| s.key == picker_root.child(child_idx))
+            .unwrap_or_else(|| panic!("missing EOL row {expected}"));
+        assert_eq!(
+            kernel.committed_a11y(session.scopes.overlay, row_idx as u32),
+            Some((SemanticRole::MenuItem, expected))
+        );
+    }
 }
 
 /// Verifies `Spaces: 4` -> `Spaces: 2` and `Tabs: 4` update the pill live and affect Tab edits.

@@ -50,6 +50,7 @@ pub(crate) struct StatusbarStyles {
     pub(crate) text_dim: StyleId,
     pub(crate) picker_card: StyleId,
     pub(crate) picker_row: StyleId,
+    pub(crate) meta_px: f32,
     pub(crate) vim_pill_normal: StyleId,
     pub(crate) vim_pill_insert: StyleId,
     pub(crate) vim_pill_visual: StyleId,
@@ -139,6 +140,7 @@ impl StatusbarStyles {
                 pill_h,
                 meta_px,
             )?,
+            meta_px,
             vim_pill_normal: intern_vim_pill(
                 setup,
                 colors.accent,
@@ -338,8 +340,13 @@ fn intern_picker_card(
             .with_layout(
                 LayoutStyle::new()
                     .with_display(kpui::prelude::DisplayMode::FlexCol)
-                    .with_width(fixed(200.0))
-                    .with_padding(Edges::all(sp.s6()))
+                    .with_width(fixed(super::pickers::PICKER_DEFAULT_CARD_W_PX))
+                    .with_padding(Edges::new(
+                        sp.s6(),
+                        Px(super::pickers::PICKER_CARD_PAD_X_PX),
+                        sp.s6(),
+                        Px(super::pickers::PICKER_CARD_PAD_X_PX),
+                    ))
                     .with_gap(TIGHT_GAP),
             )
             .with_paint(

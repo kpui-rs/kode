@@ -19,6 +19,8 @@ mod compact_layout;
 mod pickers_io;
 #[cfg(test)]
 mod w54_pickers;
+#[cfg(test)]
+mod w55_pickers;
 
 use super::breadcrumbs::{
     BreadcrumbDropdownEntry, BreadcrumbDropdownState, CollapsedSegment,
