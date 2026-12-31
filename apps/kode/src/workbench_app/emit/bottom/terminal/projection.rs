@@ -25,6 +25,7 @@ pub(crate) struct RowOverlays<'a> {
     pub(crate) find_matches: &'a [(TerminalFindMatch, bool)],
     pub(crate) link_ranges: &'a [Range<usize>],
     pub(crate) find_active_bg: Option<StyleId>,
+    pub(crate) find_active_fg: Option<StyleId>,
     pub(crate) find_match_bg: Option<StyleId>,
 }
 
@@ -107,7 +108,12 @@ pub(crate) fn project_row_decorations_with_overlays(
         &boundaries,
     );
 
-    let spans = merge_cursor_into_spans(fg_spans, cursor, &boundaries, rendered);
+    let active_fg_span = active_find_fg_override(overlays, abs_row, &boundaries);
+    let spans = apply_fg_override(
+        apply_fg_override(fg_spans, active_fg_span),
+        cursor.map(|((s, e), style)| (s, e, style)),
+    );
+    let spans = finalize_paint_spans(spans, &boundaries, rendered);
     let highlights_ok = validate_text_highlights(rendered.len(), &bg_highlights).is_ok()
         && bg_highlights.iter().all(|hl| {
             rendered.is_char_boundary(hl.start_byte() as usize)
@@ -121,9 +127,8 @@ pub(crate) fn project_row_decorations_with_overlays(
 
 /// Appends background highlight bands for visible terminal search matches on `abs_row`.
 ///
-/// Prefers the theme's warm amber/gold `editor_highlights` find styles so active and inactive
-/// matches stay unmistakable on both Dark and Light themes instead of blending into dark ANSI
-/// background slots.
+/// Emits passive amber tints before the active match fill so the active match always layers
+/// cleanly on top of selection and adjacent passive matches on both Dark and Light themes.
 fn push_find_match_highlights(
     out: &mut Vec<TextHighlight>,
     overlays: RowOverlays<'_>,
@@ -131,6 +136,10 @@ fn push_find_match_highlights(
     palette: Option<&AnsiPalette>,
     boundaries: &[usize],
 ) {
+    if overlays.find_matches.is_empty() {
+        return;
+    }
+    let mut active_hl = None;
     for &(m, is_active) in overlays.find_matches {
         if m.abs_row != abs_row as u64 {
             continue;
@@ -154,9 +163,34 @@ fn push_find_match_highlights(
             continue;
         };
         if let Ok(hl) = TextHighlight::new_checked(s, e, bg_style, TextHighlightKind::Background) {
-            out.push(hl);
+            if is_active {
+                active_hl = Some(hl);
+            } else {
+                out.push(hl);
+            }
         }
     }
+    if let Some(hl) = active_hl {
+        out.push(hl);
+    }
+}
+
+/// Resolves the high-contrast foreground override span for an active find match on `abs_row`.
+fn active_find_fg_override(
+    overlays: RowOverlays<'_>,
+    abs_row: usize,
+    boundaries: &[usize],
+) -> Option<(usize, usize, StyleId)> {
+    let fg_style = overlays.find_active_fg?;
+    let (m, _) = overlays
+        .find_matches
+        .iter()
+        .find(|&&(m, is_active)| is_active && m.abs_row == abs_row as u64)?;
+    let (Ok(s32), Ok(e32)) = (u32::try_from(m.start_byte), u32::try_from(m.end_byte)) else {
+        return None;
+    };
+    let (s, e) = clamp_to_grapheme_bounds(s32, e32, boundaries)?;
+    Some((s as usize, e as usize, fg_style))
 }
 
 /// Appends underline highlights for detected safe URL and `file:line[:col]` link ranges.
@@ -213,49 +247,62 @@ pub(crate) fn format_line_with_cursor(line: &str, cursor_col: usize) -> (String,
     (out, cursor_range.unwrap_or((0, 0)))
 }
 
-/// Inserts an optional cursor span, splitting any overlapping ANSI foreground span cleanly.
-fn merge_cursor_into_spans(
+/// Splices one higher-priority foreground override span without overlapping existing spans.
+fn apply_fg_override(
     fg_spans: Vec<(u32, u32, StyleId)>,
-    cursor: Option<((usize, usize), StyleId)>,
+    override_span: Option<(usize, usize, StyleId)>,
+) -> Vec<(u32, u32, StyleId)> {
+    let Some(((o_start, o_end), style)) =
+        override_span.map(|(s, e, st)| ((s, e), st))
+    else {
+        return fg_spans;
+    };
+    let (Ok(os), Ok(oe)) = (u32::try_from(o_start), u32::try_from(o_end)) else {
+        return fg_spans;
+    };
+    if os >= oe {
+        return fg_spans;
+    }
+    let mut out = Vec::with_capacity(fg_spans.len().saturating_add(2));
+    let mut inserted = false;
+    for (s, e, existing) in fg_spans {
+        if e <= os {
+            out.push((s, e, existing));
+            continue;
+        }
+        if !inserted {
+            if s < os {
+                out.push((s, os, existing));
+            }
+            out.push((os, oe, style));
+            inserted = true;
+            if e > oe {
+                out.push((oe, e, existing));
+            }
+            continue;
+        }
+        if s < oe && e > oe {
+            out.push((oe, e, existing));
+        } else if s >= oe {
+            out.push((s, e, existing));
+        }
+    }
+    if !inserted {
+        out.push((os, oe, style));
+    }
+    out
+}
+
+/// Converts raw span tuples into validated `TextPaintSpan` entries.
+fn finalize_paint_spans(
+    fg_spans: Vec<(u32, u32, StyleId)>,
     boundaries: &[usize],
     rendered: &str,
 ) -> Vec<TextPaintSpan> {
-    let mut out = Vec::with_capacity(fg_spans.len().saturating_add(2));
-    if let Some(((c_start, c_end), cursor_style)) = cursor
-        && let (Ok(cs), Ok(ce)) = (u32::try_from(c_start), u32::try_from(c_end))
-        && cs < ce
-    {
-        let mut cursor_pushed = false;
-        for (s, e, style) in fg_spans {
-            if e <= cs {
-                out.push(TextPaintSpan::new(s, e, style));
-                continue;
-            }
-            if !cursor_pushed {
-                if s < cs {
-                    out.push(TextPaintSpan::new(s, cs, style));
-                }
-                out.push(TextPaintSpan::new(cs, ce, cursor_style));
-                cursor_pushed = true;
-                if e > ce {
-                    out.push(TextPaintSpan::new(ce, e, style));
-                }
-                continue;
-            }
-            if s < ce && e > ce {
-                out.push(TextPaintSpan::new(ce, e, style));
-            } else if s >= ce {
-                out.push(TextPaintSpan::new(s, e, style));
-            }
-        }
-        if !cursor_pushed {
-            out.push(TextPaintSpan::new(cs, ce, cursor_style));
-        }
-    } else {
-        for (s, e, style) in fg_spans {
-            out.push(TextPaintSpan::new(s, e, style));
-        }
-    }
+    let out: Vec<TextPaintSpan> = fg_spans
+        .into_iter()
+        .map(|(s, e, style)| TextPaintSpan::new(s, e, style))
+        .collect();
     if validate_text_paint_spans(rendered, &out, boundaries).is_ok() {
         out
     } else {
@@ -265,23 +312,9 @@ fn merge_cursor_into_spans(
 
 /// Clamps raw byte offsets inward to valid UAX #29 grapheme boundaries inside `boundaries`.
 fn clamp_to_grapheme_bounds(start: u32, end: u32, boundaries: &[usize]) -> Option<(u32, u32)> {
-    let s_target = start as usize;
-    let e_target = end as usize;
-    let s = boundaries
-        .iter()
-        .copied()
-        .find(|&b| b >= s_target)
-        .unwrap_or(0);
-    let e = boundaries
-        .iter()
-        .copied()
-        .rev()
-        .find(|&b| b <= e_target)
-        .unwrap_or(0);
-    if s >= e {
-        return None;
-    }
-    Some((u32::try_from(s).ok()?, u32::try_from(e).ok()?))
+    let s = boundaries.iter().copied().find(|&b| b >= start as usize).unwrap_or(0);
+    let e = boundaries.iter().copied().rev().find(|&b| b <= end as usize).unwrap_or(0);
+    (s < e).then_some((u32::try_from(s).ok()?, u32::try_from(e).ok()?))
 }
 
 #[cfg(test)]
@@ -322,7 +355,11 @@ mod tests {
         for (i, slot) in bg.iter_mut().enumerate() {
             *slot = StyleId(200 + i as u32);
         }
-        let palette = AnsiPalette { fg, bg };
+        let palette = AnsiPalette {
+            fg,
+            bg,
+            find_styles: None,
+        };
         let runs = [AnsiStyleRun {
             start_byte: 0,
             end_byte: 5,
@@ -390,7 +427,11 @@ mod tests {
         for (i, slot) in bg.iter_mut().enumerate() {
             *slot = StyleId(200 + i as u32);
         }
-        let palette = AnsiPalette { fg, bg };
+        let palette = AnsiPalette {
+            fg,
+            bg,
+            find_styles: None,
+        };
         let matches = [
             (
                 TerminalFindMatch {
@@ -410,7 +451,7 @@ mod tests {
             ),
         ];
         let link = 8..27;
-        let (_, highlights) = project_row_decorations_with_overlays(
+        let (spans, highlights) = project_row_decorations_with_overlays(
             "foo foo https://example.com",
             &[],
             5,
@@ -421,16 +462,16 @@ mod tests {
                 find_matches: &matches,
                 link_ranges: std::slice::from_ref(&link),
                 find_active_bg: Some(StyleId(777)),
+                find_active_fg: Some(StyleId(888)),
                 find_match_bg: Some(StyleId(776)),
             },
         );
+        assert_eq!(spans.len(), 1);
+        assert_eq!((spans[0].start_byte(), spans[0].end_byte(), spans[0].style()), (0, 3, StyleId(888)));
         assert_eq!(highlights.len(), 3);
-        assert_eq!(highlights[0].style(), StyleId(106));
-        assert_eq!(highlights[0].kind(), TextHighlightKind::Underline);
-        assert_eq!(highlights[1].style(), StyleId(777));
-        assert_eq!(highlights[1].kind(), TextHighlightKind::Background);
-        assert_eq!(highlights[2].style(), StyleId(776));
-        assert_eq!(highlights[2].kind(), TextHighlightKind::Background);
+        assert_eq!((highlights[0].style(), highlights[0].kind()), (StyleId(106), TextHighlightKind::Underline));
+        assert_eq!((highlights[1].style(), highlights[1].kind()), (StyleId(776), TextHighlightKind::Background));
+        assert_eq!((highlights[2].style(), highlights[2].kind()), (StyleId(777), TextHighlightKind::Background));
 
         // Fallback to ANSI background slots when explicit theme find styles are omitted.
         let (_, fallback_hl) = project_row_decorations_with_overlays(
@@ -440,15 +481,8 @@ mod tests {
             None,
             Some(&palette),
             None,
-            RowOverlays {
-                find_matches: &matches,
-                link_ranges: &[],
-                find_active_bg: None,
-                find_match_bg: None,
-            },
+            RowOverlays { find_matches: &matches, ..RowOverlays::default() },
         );
-        assert_eq!(fallback_hl.len(), 2);
-        assert_eq!(fallback_hl[0].style(), StyleId(203));
-        assert_eq!(fallback_hl[1].style(), StyleId(206));
+        assert_eq!((fallback_hl.len(), fallback_hl[0].style(), fallback_hl[1].style()), (2, StyleId(206), StyleId(203)));
     }
 }

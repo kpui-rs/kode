@@ -312,9 +312,9 @@ impl TerminalSlot {
 
     /// Scrolls the active mirror so `abs_row` is centered inside the visible viewport.
     ///
-    /// Keeps the current offset unchanged when `abs_row` already lies comfortably within the
-    /// viewport (with at least `2` top context rows when `rows > 5`, guarding against shorter
-    /// docks when the find bar opens), and flushes any pending snap before bumping `delta_gen`.
+    /// Uses `min(mirror.screen_rows(), desired_size.1)` so scrolling never assumes rows clipped
+    /// below a shorter dock are visible, reserves space for the docked find bar when open, clamps
+    /// cleanly to `[0, max_scrollback]`, and flushes pending snap before bumping `delta_gen`.
     pub(super) fn scroll_to_find_match(&mut self, abs_row: usize) {
         let snapped = self.flush_pending_snap();
         let divisor = match self.extras.split_tree.as_ref() {
@@ -342,23 +342,32 @@ impl TerminalSlot {
             }
             return;
         }
-        let rows = (mirror.screen_rows() / divisor).max(1);
-        let max_offset = total.saturating_sub(rows);
+        let dock_rows = usize::from(self.desired_size.1.max(1));
+        let raw_rows = (mirror.screen_rows().min(dock_rows) / divisor).max(1);
+        let find_bar_rows = if self.extras.find.open && raw_rows > 4 {
+            2
+        } else {
+            0
+        };
+        let visible_rows = raw_rows.saturating_sub(find_bar_rows).max(1);
+        let max_offset = total.saturating_sub(raw_rows);
         let current = mirror.scroll_offset().min(max_offset);
         let current_end = total.saturating_sub(current);
-        let current_start = current_end.saturating_sub(rows);
-        let margin = if rows > 5 { 2 } else { 0 };
+        let current_start = current_end.saturating_sub(raw_rows);
+        let visible_end = current_start.saturating_add(visible_rows).min(current_end);
+        let margin = if visible_rows > 5 { 2 } else { 0 };
         if abs_row >= current_start.saturating_add(margin)
-            && abs_row < current_end.saturating_sub(margin)
+            && abs_row < visible_end.saturating_sub(margin)
         {
             if snapped {
                 self.delta_gen = self.delta_gen.saturating_add(1);
             }
             return;
         }
-        let desired_end = abs_row.saturating_add(1).saturating_add(rows / 2).min(total);
+        let desired_start = abs_row.saturating_sub(visible_rows / 2);
+        let desired_end = desired_start.saturating_add(raw_rows).min(total);
         let desired_offset = total.saturating_sub(desired_end).min(max_offset);
-        let scrolled = mirror.scroll_by(current as i64 - desired_offset as i64, rows);
+        let scrolled = mirror.scroll_by(current as i64 - desired_offset as i64, raw_rows);
         if snapped || scrolled {
             self.delta_gen = self.delta_gen.saturating_add(1);
         }

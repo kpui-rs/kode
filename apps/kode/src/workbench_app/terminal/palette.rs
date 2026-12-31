@@ -28,11 +28,24 @@ pub(crate) const ANSI_BG_SLOTS: usize = TERMINAL_ANSI_BG_SLOTS;
 /// Sentinel `bg_idx` indicating the terminal cell uses the default transparent background.
 pub(crate) const BG_DEFAULT: u8 = 0xFF;
 
-/// Fixed 49-style ANSI palette for one appearance (33 foreground + 16 background `StyleId`s).
+/// Minimum WCAG 2.1 contrast ratio enforced for active terminal find match text.
+pub(crate) const MIN_FIND_ACTIVE_CONTRAST_RATIO: f32 = 4.5; // TOKEN-ALLOW: WCAG 2.1 AA text contrast ratio
+
+/// Theme-derived styles for terminal search match bands and high-contrast active match ink.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TerminalFindStyles {
+    pub(crate) passive_bg: StyleId,
+    pub(crate) active_bg: StyleId,
+    pub(crate) active_fg: StyleId,
+}
+
+/// Fixed 49-style ANSI palette for one appearance (33 foreground + 16 background `StyleId`s),
+/// plus optional high-contrast search-match highlight tokens derived from the active theme.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AnsiPalette {
     pub(crate) fg: [StyleId; ANSI_FG_SLOTS],
     pub(crate) bg: [StyleId; ANSI_BG_SLOTS],
+    pub(crate) find_styles: Option<TerminalFindStyles>,
 }
 
 impl AnsiPalette {
@@ -62,9 +75,70 @@ impl AnsiPalette {
     pub(crate) const fn selection_bg_style(&self) -> StyleId {
         self.bg[4]
     }
+
+    /// Returns theme-derived high-contrast search match styles when registered.
+    #[inline]
+    pub(crate) const fn find_styles(&self) -> Option<TerminalFindStyles> {
+        self.find_styles
+    }
 }
 
-/// Registers the fixed 49-style ANSI palette (33 foreground + 16 background) for `theme`.
+/// Computes `(passive_bg, active_bg, active_fg)` colors for terminal search matches.
+///
+/// Passive matches use a soft translucent amber tint preserving readability across Dark and Light
+/// canvases. Active matches use a high-opacity amber fill paired with the highest-contrast ink
+/// (`card` or `text_body`, nudged if needed so WCAG 2.1 contrast is strictly `>= 4.5:1`).
+#[must_use]
+pub(crate) fn terminal_find_colors(
+    colors: crate::workbench_app::theme::ThemeColors,
+    is_dark: bool,
+) -> (kpui::prelude::Color, kpui::prelude::Color, kpui::prelude::Color) {
+    use super::truecolor::wcag_contrast_ratio;
+    use kpui::prelude::Color;
+
+    let passive_alpha = if is_dark { 0.28 } else { 0.20 };
+    let active_alpha = 0.95_f32;
+    let passive_bg = kpui::kit::with_alpha(colors.warn, passive_alpha);
+    let active_bg = kpui::kit::with_alpha(colors.warn, active_alpha);
+    let active_bg_rgba = composite_premul_over_opaque(active_bg, colors.card);
+    let card_rgba = opaque_color_to_rgba(colors.card);
+    let text_rgba = opaque_color_to_rgba(colors.text_body);
+    let base_fg_rgba = if wcag_contrast_ratio(card_rgba, active_bg_rgba)
+        >= wcag_contrast_ratio(text_rgba, active_bg_rgba)
+    {
+        card_rgba
+    } else {
+        text_rgba
+    };
+    let guarded_fg_rgba =
+        enforce_min_contrast(base_fg_rgba, active_bg_rgba, MIN_FIND_ACTIVE_CONTRAST_RATIO);
+    let active_fg = Color::from_rgba8_unpremultiplied(
+        ((guarded_fg_rgba >> 24) & 0xFF) as u8,
+        ((guarded_fg_rgba >> 16) & 0xFF) as u8,
+        ((guarded_fg_rgba >> 8) & 0xFF) as u8,
+        255,
+    );
+    (passive_bg, active_bg, active_fg)
+}
+
+/// Composites a premultiplied foreground color over an opaque background into `0xRR_GG_BB_FF`.
+fn composite_premul_over_opaque(fg: kpui::prelude::Color, bg: kpui::prelude::Color) -> u32 {
+    let [fpr, fpg, fpb, fa] = fg.to_rgba8_premul();
+    let [br, bg_c, bb, _] = bg.to_rgba8_premul();
+    let inv = 255_u16.saturating_sub(u16::from(fa));
+    let r = (u16::from(fpr) + (u16::from(br) * inv + 127) / 255).min(255) as u32;
+    let g = (u16::from(fpg) + (u16::from(bg_c) * inv + 127) / 255).min(255) as u32;
+    let b = (u16::from(fpb) + (u16::from(bb) * inv + 127) / 255).min(255) as u32;
+    (r << 24) | (g << 16) | (b << 8) | 0xFF
+}
+
+/// Extracts an opaque `Color` into packed `0xRR_GG_BB_FF`.
+const fn opaque_color_to_rgba(color: kpui::prelude::Color) -> u32 {
+    let [r, g, b, _] = color.to_rgba8_premul();
+    ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xFF
+}
+
+/// Registers the fixed 49-style ANSI palette (33 foreground + 16 background) and find styles.
 pub(crate) fn register_ansi_palette(
     setup: &mut AppSetup<'_, ValueState<WorkbenchState>, WorkbenchMsg>,
     theme: UiTheme,
@@ -96,7 +170,32 @@ pub(crate) fn register_ansi_palette(
         )?;
     }
 
-    Ok(AnsiPalette { fg, bg })
+    let (passive_bg, active_bg, active_fg) = terminal_find_colors(theme.colors(), dark);
+    let find_styles = Some(TerminalFindStyles {
+        passive_bg: chrome::intern(
+            setup,
+            StyleEntry::new().with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(passive_bg))
+                    .with_font_size(font_size),
+            ),
+        )?,
+        active_bg: chrome::intern(
+            setup,
+            StyleEntry::new().with_paint(
+                PaintStyle::new()
+                    .with_background(ColorVal::literal(active_bg))
+                    .with_font_size(font_size),
+            ),
+        )?,
+        active_fg: chrome::mono_text(setup, active_fg, font_size)?,
+    });
+
+    Ok(AnsiPalette {
+        fg,
+        bg,
+        find_styles,
+    })
 }
 
 /// Quantizes a packed `0xRR_GG_BB_AA` foreground color onto the fixed `0..=32` palette slots.
@@ -252,4 +351,45 @@ const fn unpack_rgb(rgba: u32) -> [u8; 3] {
 #[cfg(test)]
 const fn pack_rgba(r: u8, g: u8, b: u8) -> u32 {
     ((r as u32) << 24) | ((g as u32) << 16) | ((b as u32) << 8) | 0xFF
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::KodeThemeId;
+    use crate::workbench_app::terminal::truecolor::wcag_contrast_ratio;
+    use crate::workbench_app::theme::theme_colors_for_preset;
+
+    #[test]
+    fn terminal_find_colors_meet_wcag_aa_across_all_12_presets() {
+        for preset in KodeThemeId::ALL {
+            let is_dark = preset.tokens().dark;
+            let colors = theme_colors_for_preset(preset);
+            let (passive_bg, active_bg, active_fg) = terminal_find_colors(colors, is_dark);
+
+            // Active match must stand out sharply over passive tint.
+            assert!(
+                active_bg.alpha() > passive_bg.alpha(),
+                "{preset:?}: active alpha {} must exceed passive alpha {}",
+                active_bg.alpha(),
+                passive_bg.alpha()
+            );
+
+            let active_comp = composite_premul_over_opaque(active_bg, colors.card);
+            let active_fg_rgba = opaque_color_to_rgba(active_fg);
+            let active_ratio = wcag_contrast_ratio(active_fg_rgba, active_comp);
+            assert!(
+                active_ratio >= MIN_FIND_ACTIVE_CONTRAST_RATIO,
+                "{preset:?}: active match contrast {active_ratio:.2} < 4.5"
+            );
+
+            let passive_comp = composite_premul_over_opaque(passive_bg, colors.card);
+            let body_rgba = opaque_color_to_rgba(colors.text_body);
+            let passive_ratio = wcag_contrast_ratio(body_rgba, passive_comp);
+            assert!(
+                passive_ratio >= MIN_FIND_ACTIVE_CONTRAST_RATIO,
+                "{preset:?}: passive match contrast {passive_ratio:.2} < 4.5"
+            );
+        }
+    }
 }

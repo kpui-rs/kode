@@ -54,11 +54,17 @@ pub(super) fn emit_terminal_row(
         Some(ref range) => std::slice::from_ref(range),
         None => &[],
     };
+    let find_styles = extras.palette.and_then(|p| p.find_styles());
     let overlays = RowOverlays {
         find_matches: row.find_matches,
         link_ranges,
-        find_active_bg: Some(context.styles.editor_highlights.find_active_bg),
-        find_match_bg: Some(context.styles.editor_highlights.find_all_bg),
+        find_active_bg: Some(
+            find_styles.map_or(context.styles.editor_highlights.find_active_bg, |s| s.active_bg),
+        ),
+        find_active_fg: find_styles.map(|s| s.active_fg),
+        find_match_bg: Some(
+            find_styles.map_or(context.styles.editor_highlights.find_all_bg, |s| s.passive_bg),
+        ),
     };
     writer.container(node, context.styles.shell.editor.row, |writer| {
         if let Some(block) = row.block {
