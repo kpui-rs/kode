@@ -383,3 +383,74 @@ fn multicursor_changes_invalidate_editor_and_status_regions() {
 
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Verifies plain typing and vertical scrolling in a normal `.rs` file only dirty minimal regions
+/// and skip inactive blame/preview work.
+#[test]
+fn typing_and_vertical_scroll_only_invalidate_minimal_editor_regions() {
+    use crate::workbench_app::emit::editor::gutter_diff;
+
+    let root = std::env::temp_dir().join(format!(
+        "kode-w57-impact-minimal-{}-{}",
+        std::process::id(),
+        NEXT_DIR.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap_or_else(|e| panic!("mkdir: {e}"));
+    let src: String = (0..120).map(|i| format!("let line_{i} = {i};\n")).collect();
+    std::fs::write(root.join("main.rs"), src).unwrap_or_else(|e| panic!("write: {e}"));
+    let mut controller = KodeWorkbench::new(&root).unwrap_or_else(|e| panic!("workbench: {e}"));
+    controller
+        .open_file("main.rs")
+        .unwrap_or_else(|e| panic!("open: {e}"));
+    let mut state = WorkbenchState::new(Rc::new(RefCell::new(controller)), WindowId::INVALID);
+
+    // Idle async gutter poll with no pending results must short-circuit cleanly.
+    assert!(!gutter_diff::poll_gutter_async(&mut state));
+
+    // Plain typing invalidates only EDITOR and STATUS (never LEFT/RIGHT/BOTTOM/TOPBAR/OVERLAY/ROOT).
+    let before_type = ImpactSnapshot::capture(&state);
+    {
+        let mut c = state.controller.borrow_mut();
+        let _ = c.replace_selection_or_insert("a");
+    }
+    let after_type = ImpactSnapshot::capture(&state);
+    let type_mask = diff_impact_snapshots(&before_type, &after_type);
+    assert!(type_mask.contains(RegionMask::EDITOR), "typing must dirty EDITOR");
+    assert!(type_mask.contains(RegionMask::STATUS), "typing must dirty STATUS");
+    for forbidden in [
+        RegionMask::ROOT,
+        RegionMask::TOPBAR,
+        RegionMask::LEFT,
+        RegionMask::RIGHT,
+        RegionMask::BOTTOM,
+        RegionMask::OVERLAY,
+    ] {
+        assert!(!type_mask.contains(forbidden), "typing dirtied unexpected region: {forbidden:?}");
+    }
+
+    // Vertical scrolling invalidates only EDITOR and skips inactive Markdown preview metric sync.
+    let before_scroll = ImpactSnapshot::capture(&state);
+    {
+        let mut c = state.controller.borrow_mut();
+        let (scrolled, _) = c.scroll_active_by_px(88.0, 20);
+        assert!(scrolled);
+        assert!(!c.sync_preview_from_source());
+    }
+    let after_scroll = ImpactSnapshot::capture(&state);
+    let scroll_mask = diff_impact_snapshots(&before_scroll, &after_scroll);
+    assert!(scroll_mask.contains(RegionMask::EDITOR), "scroll must dirty EDITOR");
+    for forbidden in [
+        RegionMask::ROOT,
+        RegionMask::TOPBAR,
+        RegionMask::LEFT,
+        RegionMask::RIGHT,
+        RegionMask::BOTTOM,
+        RegionMask::STATUS,
+        RegionMask::OVERLAY,
+    ] {
+        assert!(!scroll_mask.contains(forbidden), "scroll dirtied unexpected region: {forbidden:?}");
+    }
+
+    let _ = std::fs::remove_dir_all(&root);
+}

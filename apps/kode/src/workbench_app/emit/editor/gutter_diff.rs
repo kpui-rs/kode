@@ -220,7 +220,8 @@ pub(crate) fn poll_gutter_async(state: &mut WorkbenchState) -> bool {
         }
         items
     };
-    let active_blame_key = super::blame_ui::resolve_active_blame_target(state).map(|t| (t.display_path, t.doc_rev));
+    if drained.is_empty() { return false; }
+    let active_blame_key = drained.iter().any(|item| matches!(item, GutterJobResult::Blame { .. })).then(|| super::blame_ui::resolve_active_blame_target(state).map(|t| (t.display_path, t.doc_rev))).flatten();
     for item in drained {
         match item {
             GutterJobResult::HeadBlob { rel_path, text } => {
