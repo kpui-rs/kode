@@ -334,10 +334,6 @@ fn toast_emits_strictly_before_statusbar_eol_picker_and_interactive_overlays() {
     );
     // Prove scene FramePlan quad paint order puts Toast strictly before the EOL picker card.
     {
-        let plan = session
-            .runtime
-            .rebuild_frame()
-            .unwrap_or_else(|e| panic!("eol picker frame plan: {e}"));
         let toast_ov = session
             .runtime
             .kernel()
@@ -354,6 +350,20 @@ fn toast_emits_strictly_before_statusbar_eol_picker_and_interactive_overlays() {
                 LocalNodeKey::semantic(picker_key),
             )
             .unwrap_or_else(|| panic!("missing picker layout override"));
+        let (tx, ty, tw) = (
+            toast_ov.offset_x_px(),
+            toast_ov.offset_y_px(),
+            toast_ov.width_px(),
+        );
+        let (px, py, pw) = (
+            picker_ov.offset_x_px(),
+            picker_ov.offset_y_px(),
+            picker_ov.width_px(),
+        );
+        let plan = session
+            .runtime
+            .rebuild_frame()
+            .unwrap_or_else(|e| panic!("eol picker frame plan: {e}"));
         let find_quad = |ox: f32, oy: f32, ow: f32| {
             plan.quads().iter().position(|q| {
                 (q.bounds[0] - ox).abs() < 2.0
@@ -361,18 +371,10 @@ fn toast_emits_strictly_before_statusbar_eol_picker_and_interactive_overlays() {
                     && (q.bounds[2] - ow).abs() < 2.0
             })
         };
-        let toast_quad_idx = find_quad(
-            toast_ov.offset_x_px(),
-            toast_ov.offset_y_px(),
-            toast_ov.width_px(),
-        )
-        .unwrap_or_else(|| panic!("missing toast quad in FramePlan"));
-        let picker_quad_idx = find_quad(
-            picker_ov.offset_x_px(),
-            picker_ov.offset_y_px(),
-            picker_ov.width_px(),
-        )
-        .unwrap_or_else(|| panic!("missing statusbar EOL picker quad in FramePlan"));
+        let toast_quad_idx =
+            find_quad(tx, ty, tw).unwrap_or_else(|| panic!("missing toast quad in FramePlan"));
+        let picker_quad_idx = find_quad(px, py, pw)
+            .unwrap_or_else(|| panic!("missing statusbar EOL picker quad in FramePlan"));
         assert!(
             toast_quad_idx < picker_quad_idx,
             "toast quad ({toast_quad_idx}) must precede EOL picker quad ({picker_quad_idx}) in FramePlan paint order"
