@@ -26,6 +26,20 @@ const MODE_MARKDOWN_FENCE: u32 = 5;
 const MODE_STRING: u32 = 6;
 const AUX_SHIFT: u32 = 8;
 
+/// Tokenizes inline Markdown constructs (`code`, links, bold, italic, strike) on one line.
+pub(super) fn tokenize_markdown_inline_fragment(line: &str, out: &mut Vec<HighlightSpan>) {
+    markdown::tokenize_inline_markdown(line.as_bytes(), out);
+}
+
+/// Tokenizes leading Markdown blockquote and list prefix markers before `inline_col`.
+pub(super) fn tokenize_markdown_line_prefix(
+    line: &str,
+    inline_col: usize,
+    out: &mut Vec<HighlightSpan>,
+) {
+    markdown::tokenize_markdown_prefix_markers(line.as_bytes(), inline_col, out);
+}
+
 /// Scans one UTF-8 fragment and retains multiline state when more fragments follow.
 pub(super) fn tokenize_fragment(
     language: Language,
